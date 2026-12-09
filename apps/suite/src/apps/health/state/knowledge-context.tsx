@@ -44,11 +44,18 @@ interface KnowledgeContextValue {
   correct(fact: HealthFact, replacement: Fact): Promise<boolean>;
 }
 const Context = createContext<KnowledgeContextValue | null>(null);
+/**
+ * The knowledge view reads only the fictional sample and local files, so the Health layout lets
+ * it skip the boot owner-only storage check (`HealthProvider enabled={false}`). It therefore gets
+ * no pod access: before this provider reads or writes the pod, run that boot check on this route
+ * first (sst-fz07). `test/health-knowledge-boot.test.ts` holds this line.
+ */
+export type KnowledgeSession = Pick<PodSession, "mode" | "webId">;
 export function KnowledgeProvider({
   session,
   children,
 }: {
-  session: PodSession;
+  session: KnowledgeSession;
   children: ReactNode;
 }) {
   const [data, setData] = useState<KnowledgeData | null>(null);
