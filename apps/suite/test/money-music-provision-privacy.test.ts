@@ -68,8 +68,8 @@ describe("Money provision (sst-xthy)", () => {
       false,
       false,
     ]);
-    // One storage client per provisioning run.
-    expect(mocks.open).toHaveBeenCalledTimes(2);
+    // One storage client per session, shared by its provisioning runs and its writes.
+    expect(mocks.open).toHaveBeenCalledTimes(1);
   });
 
   it("refuses before creating any child of a container that is not owner-only", async () => {

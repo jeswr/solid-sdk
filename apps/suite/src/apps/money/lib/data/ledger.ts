@@ -240,19 +240,17 @@ async function deleteAtVersion(
       if (!loaded.document.transactions().some((value) => sameTransaction(value, row)))
         throw new MoneyIoError(412);
       const headers = conditionalHeaders(loaded.condition);
-      const store = storeOf({
-        ...client,
-        fetch: (input, init) =>
-          client.fetch(
-            input,
-            init?.method === "PUT"
-              ? {
-                  ...init,
-                  headers: { ...Object.fromEntries(new Headers(init.headers)), ...headers },
-                }
-              : init,
-          ),
-      });
+      const store = storeOf(client, (input, init) =>
+        client.fetch(
+          input,
+          init?.method === "PUT"
+            ? {
+                ...init,
+                headers: { ...Object.fromEntries(new Headers(init.headers)), ...headers },
+              }
+            : init,
+        ),
+      );
       await store.deleteTransaction(transactionKey(row.id), row.postingTime);
     },
     () => storeOf(client).read(loaded.url),

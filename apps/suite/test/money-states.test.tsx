@@ -844,7 +844,7 @@ it("reads rules.json through a streaming byte cap (F7)", async () => {
     },
   });
   const client = {
-    storageUrl: f.session.storageUrl,
+    ...f.session,
     fetch: vi.fn(async () => new Response(body, { status: 200 })),
   };
   await expect(loadRules(client)).rejects.toBeInstanceOf(RulesFileError);

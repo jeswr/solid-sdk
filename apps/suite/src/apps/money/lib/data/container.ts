@@ -1,34 +1,47 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
+import { type ContainerOwner, ownerOnlyContainers } from "@/lib/private-container";
 import { createMoneyStore, MoneyIoError } from "../model";
-export interface MoneyClient {
-  fetch: typeof globalThis.fetch;
-  storageUrl: string;
-}
+/**
+ * The trusted session's transport, storage, owner and mode. Owner and mode drive the
+ * owner-only check that every Money write passes.
+ */
+export type MoneyClient = Pick<ContainerOwner, "fetch" | "storageUrl" | "webId" | "mode">;
+/** Kept for callers that provision; every Money client now carries the owner. */
+export type MoneyOwnerClient = MoneyClient;
 export const moneyRoot = (client: MoneyClient) => new URL("money/", client.storageUrl).href;
-export const storeOf = (client: MoneyClient) => createMoneyStore(client.fetch, moneyRoot(client));
-/** A client that may provision: the trusted session's owner and mode, for the owner-only check. */
-export type MoneyOwnerClient = MoneyClient & Pick<ContainerOwner, "webId" | "mode">;
+const privacyOf = (client: MoneyClient) => ownerOnlyContainers(client, "Money");
+/**
+ * The Money store for a client. Every write first proves the folder it lands in is the
+ * owner's alone (verified once per session, never rewritten), and refuses with
+ * PrivateContainerError otherwise. `transport` replaces the request transport only; the
+ * check still runs through the client's own session.
+ */
+export const storeOf = (client: MoneyClient, transport: typeof globalThis.fetch = client.fetch) =>
+  createMoneyStore(transport, moneyRoot(client), { beforeWrite: privacyOf(client).beforeWrite });
+/** Create a Money container if absent, then seal it (created) or verify it (already there). */
+export async function ensureContainer(client: MoneyClient, path: string) {
+  const url = new URL(path, moneyRoot(client));
+  const response = await client.fetch(url, {
+    method: "PUT",
+    redirect: "error",
+    headers: {
+      "if-none-match": "*",
+      "content-type": "text/turtle",
+      link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+    },
+    body: "",
+  });
+  if (!response.ok && response.status !== 412) throw new MoneyIoError(response.status);
+  await privacyOf(client).require(url.href, response.ok);
+}
 /**
  * Provision only absent containers; a 412 means another caller already created it. Each
- * container this call creates is sealed owner-only and each existing one is verified, so
- * financial data is never written into a container that is not the owner's alone.
+ * container this call creates is sealed owner-only and each existing one is verified. Writes
+ * made later through storeOf verify their own folder too, so financial data is never written
+ * into a Money folder that is not the owner's alone.
  */
-export async function provision(client: MoneyOwnerClient) {
-  const requirePrivate = privateContainerCheck(client, "Money");
-  for (const path of ["", "accounts/", "transactions/", "statements/"]) {
-    const response = await client.fetch(new URL(path, moneyRoot(client)), {
-      method: "PUT",
-      redirect: "error",
-      headers: {
-        "if-none-match": "*",
-        "content-type": "text/turtle",
-        link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
-      },
-      body: "",
-    });
-    if (!response.ok && response.status !== 412) throw new MoneyIoError(response.status);
-    await requirePrivate(new URL(path, moneyRoot(client)).href, response.ok);
-  }
+export async function provision(client: MoneyClient) {
+  for (const path of ["", "accounts/", "transactions/", "statements/"])
+    await ensureContainer(client, path);
 }

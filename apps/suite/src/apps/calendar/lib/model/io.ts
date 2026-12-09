@@ -97,8 +97,10 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
     ) => put(url, buildCalendar(url, data), precondition),
     /**
      * An update re-reads the stored document first so objects the model cannot show (a Place
-     * node or IRI location) are kept (sst-j7vy). The If-Match PUT only succeeds when that read
-     * saw the `etag` version, since a document's versions never repeat.
+     * node or IRI location) are kept (sst-j7vy). The update is refused unless that read
+     * returned exactly the `etag` version the If-Match PUT names: writing without it would
+     * silently drop those objects. A document that is gone or has moved on is a conflict
+     * (412, as the PUT would report); any other refusal (403, 5xx) keeps the server's status.
      */
     async saveEvent(
       url: string,
@@ -107,19 +109,23 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
     ): Promise<string | null> {
       let previous: DatasetCore | undefined;
       if ("etag" in precondition) {
-        strongEtag(precondition.etag);
+        const expected = strongEtag(precondition.etag);
+        let stored: Awaited<ReturnType<typeof fetchRdf>>;
         try {
-          const stored = await fetchRdf(document(url), {
+          stored = await fetchRdf(document(url), {
             fetch: scoped,
             headers: { "Cache-Control": "no-cache" },
           });
-          // Never merge another document's objects into this one.
-          if (stored.url === document(url)) previous = stored.dataset;
         } catch (error) {
-          // An HTTP refusal (a missing document, a conflict) is left to the If-Match PUT below,
-          // which reports the server's own status and ETag. Transport errors propagate.
+          // Transport errors propagate as they are.
           if (!(error instanceof RdfFetchError && error.status !== undefined)) throw error;
+          const gone = error.status === 404 || error.status === 410;
+          throw new CalendarHttpError(gone ? 412 : error.status, null);
         }
+        // Never merge another document's objects, or another version's, into this one.
+        if (stored.url !== document(url) || stored.etag !== expected)
+          throw new CalendarHttpError(412, stored.etag ?? null);
+        previous = stored.dataset;
       }
       return put(url, buildEvent(url, data, previous), precondition);
     },

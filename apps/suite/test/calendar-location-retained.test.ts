@@ -117,4 +117,62 @@ describe("retained location objects (sst-j7vy)", () => {
       io.saveEvent(url, { ...event, name: "Stale" }, { etag: etag as string }),
     ).rejects.toMatchObject({ status: 412 });
   });
+
+  /** A pod whose GET of the event answers `status`; every other request reaches the pod. */
+  async function refusingReads(status: number) {
+    const pod = createDemoPod({ root, latency: 0 });
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle", "if-none-match": "*" },
+      body: await serializeDataset(await storedWithPlace()),
+    });
+    const loaded = await calendarIO(pod.fetch, root).loadEvent(url);
+    const puts: string[] = [];
+    let refuse = false;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const method = init?.method ?? "GET";
+      if (method === "PUT") puts.push(String(input));
+      if (refuse && method === "GET") return new Response(null, { status });
+      return pod.fetch(input, init);
+    };
+    refuse = true;
+    return { pod, puts, io: calendarIO(fetch, root), etag: loaded?.etag as string };
+  }
+
+  it.each([
+    [403, 403],
+    [500, 500],
+    [404, 412],
+  ])("refuses an update whose re-read fails with %i, keeping the Place", async (status, reported) => {
+    const { pod, puts, io, etag } = await refusingReads(status);
+    await expect(io.saveEvent(url, { ...event, name: "Lost?" }, { etag })).rejects.toMatchObject({
+      status: reported,
+    });
+    expect(puts).toEqual([]);
+    const { dataset } = await fetchRdf(url, { fetch: pod.fetch });
+    expect(places(dataset).placeName).toEqual(literal("Room 4"));
+    expect(parseEvent(url, dataset)?.name).toBe("Planning");
+  });
+
+  it("refuses an update whose re-read returned another version, before any PUT", async () => {
+    const pod = createDemoPod({ root, latency: 0 });
+    const puts: string[] = [];
+    const io = calendarIO(async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if ((init?.method ?? "GET") === "PUT") puts.push(String(input));
+      else if (response.ok) {
+        // A read that reports a version the PUT does not name.
+        const headers = new Headers(response.headers);
+        headers.set("etag", '"elsewhere"');
+        return new Response(response.body, { status: response.status, headers });
+      }
+      return response;
+    }, root);
+    const etag = await io.saveEvent(url, event, { create: true });
+    puts.length = 0;
+    await expect(
+      io.saveEvent(url, { ...event, name: "Moved" }, { etag: etag as string }),
+    ).rejects.toMatchObject({ status: 412, etag: '"elsewhere"' });
+    expect(puts).toEqual([]);
+  });
 });
