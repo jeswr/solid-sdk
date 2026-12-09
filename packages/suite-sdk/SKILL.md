@@ -99,8 +99,8 @@ Routing-critical rules:
 - **Never act as another account.** `useStorage()` is one stable façade per account session.
   After a switch or sign-out its calls reject `SessionEndedError` (`unknown`); while signed out,
   expired or after restore ends without a session, a plain `unauthenticated` (`reauth`). Both
-  carry `code: "unauthenticated"`. Active expiry (and any expiry during start-up restore) is
-  `status: "expired"`: nothing connects until `signIn({ webId })`, an explicit switch/add/remove,
+  carry `code: "unauthenticated"`. Active expiry (and any expiry during start-up restore, or a
+  last-used account that did not restore while another did) is `status: "expired"`: nothing connects until `signIn({ webId })`, an explicit switch/add/remove,
   `dismissExpired` or `signOut()`.
 - **Interactive only on user actions.** Only imperative `useStorage()` calls use pod-auth's
   interactive `fetch`. Discovery (once), `useResource`/`useContainer`, `useSearch`, outbox replay,

@@ -585,3 +585,41 @@ test("extra resources work when the issuer advertises no dynamic registration en
     200,
   );
 });
+
+// sst-0d95: the handle's fallback for in-storage URLs outside the extra origins never signs in.
+test("an extra-origin handle never starts interaction for a storage context without a session", async () => {
+  const other = "https://pod.example/other/";
+  const op = createMockOp({ refreshTokens: true, protectedUrls: [`${relay}/`, other] });
+  vi.stubGlobal("fetch", op.fetch);
+  const ui = {
+    getWebId: vi.fn(async () => op.webId!),
+    getCode: vi.fn(op.getCode),
+    chooseIssuer: vi.fn(async (issuers: string[]) => issuers[0]!),
+  };
+  const auth = createPodAuth({
+    clientId: op.clientId,
+    redirectUri: op.redirectUri,
+    storage: { sessions: createMemoryStore(), caches: createMemoryStore() },
+    boundary: { roots: [op.root, other], automatic: false },
+    ui,
+  });
+  await auth.login({ issuer: op.issuer });
+  ui.getCode.mockClear();
+  const authorizations = op.stats.authorizations;
+  const scoped = auth.fetchFor(
+    { webId: op.webId ?? null, issuer: op.issuer },
+    { extraResourceOrigins: [relay] },
+  );
+  // The signed-in storage context and the extra origin still work.
+  expect((await scoped(op.root + "private")).status).toBe(200);
+  expect((await scoped(path)).status).toBe(200);
+  // Another storage context has no session: the challenge is returned, no authorization opens.
+  expect((await scoped(other + "doc")).status).toBe(401);
+  expect(ui.getWebId).not.toHaveBeenCalled();
+  expect(ui.chooseIssuer).not.toHaveBeenCalled();
+  expect(ui.getCode).not.toHaveBeenCalled();
+  expect(op.stats.authorizations).toBe(authorizations);
+  // The ordinary interactive fetch would have signed in for it.
+  expect((await auth.fetch(other + "doc")).status).toBe(200);
+  expect(ui.getCode).toHaveBeenCalledOnce();
+});

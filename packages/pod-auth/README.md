@@ -33,7 +33,15 @@ unsubscribe();
 ```
 
 `ui.getCode` returns the complete callback URL, including its `state`, `code` and `iss` parameters.
-The UI hook owns popup/redirect cleanup and must honor its abort signal. To let the user cancel a
+The UI hook owns popup/redirect cleanup and must honor its abort signal. Its third argument, an
+`AuthorizationRequestContext`, says what the authorization is for, so a host can bind or check its
+sign-in window per account rather than only per attempt: `issuer` is the issuer whose authorization
+endpoint the URL is, as its metadata names it (null when two issuers advertise the same endpoint);
+`webId` is the WebID the account was selected with (the hint or `ui.getWebId` answer during
+`login()`, otherwise the signed-in or restored account's selection; null for an issuer-only
+selection or before any account is selected); `sessionScope` is the core's `sessionScope` (each
+account manager account has its own) or null. It is context, not proof: the engine still validates
+the callback's `state` and `iss`. Hooks that ignore it keep working. To let the user cancel a
 sign-in, pass `auth.login(hint, { signal })`: on abort the popup's signal and the attempt's requests
 abort, and the call rejects once the attempt has wound down, with stored sessions left alone. If a
 grant had already arrived when the abort was seen, pod-auth discards it with a full `logout()` first. Protocol validation, PKCE,
@@ -95,7 +103,9 @@ endpoints advertised by its OIDC issuer are excluded, including endpoints on oth
 requests with query parameters. Extra resources reuse its existing
 Solid-OIDC access token, DPoP key and refresh rotation, refuse redirects and omit cookies; they
 never start sign-in or perform LWS/UMA exchange. No tokens are returned to the application.
-Ordinary pod URLs retain their usual provider routing. The extra origins do not change
+Ordinary pod URLs retain their usual provider routing, but non-interactively, as
+`nonInteractiveFetch` does: a storage context without a session returns its challenged 401
+instead of opening `ui.getWebId`, `ui.chooseIssuer` or `ui.getCode`. The extra origins do not change
 `auth.fetch`, storage discovery or `Identity.storages`. A scoped handle becomes unusable after
 logout, including another tab's logout, even if the same account signs in again. Obtain a new
 handle after restore/login. Omitting the options retains the normal boundary with the same
@@ -542,6 +552,8 @@ await manager.nonInteractiveFetch(thumbnail); // active account, never signs in
 await manager.fetchFor(bobWebId, { interactive: false })(bobThumbnail); // Bob, never signs in
 const stop = manager.on('expired', webId => showExpired(webId));
 await manager.remove(bobWebId);
+await manager.restore?.(carolWebId); // retry one account that missed restoreAll()
+await manager.forget?.(daveWebId); // sign out a remembered account that never restored
 stop();
 manager.dispose(); // cancel work and release listeners; keep remembered sessions
 ```
@@ -563,7 +575,20 @@ retain their pointers for retry. The persisted active account wins if it restore
 restored account wins. An expiry event carries that account's WebID. `rememberedActive()` returns the
 WebID the last completed `restoreAll()` found remembered as active before it reselected (null before
 any restore, when no remembered entry was active, and after `dispose()`), so a caller can tell an
-expiry of the account last in use from an expiry of an inactive one. It is a pointer, not a session. `authFor(webId)` exposes its
+expiry of the account last in use from an expiry of an inactive one. It is a pointer, not a session.
+
+`remembered()` lists every remembered pointer in catalogue order as `{ webId, live, active }`,
+including accounts that did not restore (`live: false`). `restore(webId)` retries exactly one of
+them without touching live accounts: it resolves the live account unchanged (no requests) when it is
+already live under its remembered scope, null when its session still cannot be restored (with the
+same `refused` and `expired` events as `restoreAll()`), and rejects with `UnknownAccountError` when no
+pointer names the WebID. It never interacts, and the restored account becomes active only when none
+is. `forget(webId)` signs out an account even when it never restored: a live account is removed as
+`remove()` does; otherwise the session scope its pointer currently names is revoked and purged with a
+scoped logout, then the pointer is dropped. The pointer is dropped even when revocation fails, and
+that failure then rejects (`Logout cleanup failed`), as `remove()` reports it. All three are optional
+members of the `AccountManager` interface so that existing implementations stay valid;
+`createAccountManager` provides them. `authFor(webId)` exposes its
 actual core for adapters; `authFor(null)` supplies an anonymous adapter whose login calls `add()`.
 WebID-less agent sessions are outside this manager's contract.
 
