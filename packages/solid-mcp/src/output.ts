@@ -16,7 +16,12 @@ import { podScopedUrlOrUndefined, requirePodScopedUrl, requirePodScopedWriteUrl 
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { requireContainerCreationBody } from "./container-mutation.js";
 import { MAX_CONTENT_BYTES, mediaType, RDF_MEDIA_TYPES, resourceTitle } from "./content.js";
-import { contextTypeIndex, SHARED_CONTEXT_PATH } from "./context-discovery.js";
+import {
+  contextTypeIndex,
+  ProfileUnavailableError,
+  registeredContextCandidates,
+  SHARED_CONTEXT_PATH,
+} from "./context-discovery.js";
 import {
   AUXILIARY_MUTATION_DENIED,
   MUTATION_DISCOVERY_UNAVAILABLE,
@@ -444,19 +449,24 @@ export class PodOutput {
 }
 
 /**
- * The shared context registered in the owner's private Type Index, wherever it lives. The
- * conventional `agent/context/` path is reserved by every generic operation; a registration
- * elsewhere must not let generic reads bypass context_read's ACL checks and redaction
- * (sst-ofi). Discovery that fails makes context_read refuse too, so it identifies no
- * document to withhold here: the result is then empty, as it is without an owner WebID.
+ * Every document the owner's private Type Index registers as the shared context, wherever it
+ * lives. The conventional `agent/context/` path is reserved by every generic operation; a
+ * registration elsewhere must not let generic reads bypass context_read's ACL checks and
+ * redaction (sst-ofi). Withholding fails closed: it does not depend on strict discovery, which
+ * refuses ambiguous, container, malformed or outside-pod registrations and untrusted pointer
+ * ACLs, but reads the private Type Index permissively and withholds every instance any
+ * SharedContext registration names. When a preferences or private-index document the profile
+ * names cannot be read (other than 404/410), this throws the fixed personal-data diagnostic so
+ * the caller refuses. Without an owner WebID, or when the profile itself cannot be read, there is
+ * no private Type Index to consult and nothing is withheld beyond the reserved path.
  */
 export async function registeredContextUrls(pod: PodPort): Promise<readonly string[]> {
   if (!pod.webId) return [];
   try {
-    const context = await withPodReadLimits(() => contextTypeIndex(pod).discover());
-    return context ? [context] : [];
-  } catch {
-    return [];
+    return await withPodReadLimits(() => registeredContextCandidates(pod));
+  } catch (error) {
+    if (error instanceof ProfileUnavailableError) return [];
+    throw new Error(PERSONAL_DATA_DENIED);
   }
 }
 

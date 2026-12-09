@@ -771,10 +771,22 @@ Generic reads withhold a registered context wherever it lives. `pod_read`, `soli
 `fetch`, resource reads, `readResource`, `readRdf` and `fetchDocument` refuse the document the
 private Type Index registers as the shared context (request or final URL) with
 `Personal data requires a purpose-limited tool`, and `search` drops it from its hits, so its
-text reaches the model only through `context_read`'s ACL checks and redaction. `search`
-discovers the context first, on its own resource budget and deadline. Discovery that fails
-(the same cases in which `context_read` refuses) withholds nothing beyond the reserved
-`agent/context/` path. Listings still name the document; they never return its text.
+text reaches the model only through `context_read`'s ACL checks and redaction. Withholding
+fails closed and does not rely on `context_read`'s strict discovery: it reads the profile, its
+preferences files and every private Type Index they name (following the pod-scoped redirects
+search seeding follows) and withholds every `solid:instance` and `solid:instanceContainer` of
+any registration for `agent:SharedContext` or a legacy alias. So a registration that
+`context_read` refuses (ambiguous, duplicate, container, malformed or outside-pod, behind an
+untrusted pointer ACL, or in an index lacking `solid:TypeIndex`) is still withheld, and a
+registered container withholds everything inside it. When a preferences file or private index
+the profile names cannot be read or parsed (other than 404/410), the registered context cannot
+be identified, so every generic read and `search` refuse with the same diagnostic until it can.
+When the owner's profile itself cannot be read, there is no private Type Index to consult
+(`context_read` and search seeding cannot reach one either) and nothing is withheld beyond the
+reserved `agent/context/` path. `search` runs this first, on its own resource budget and
+deadline; when the budget runs out first, the search returns no hits. Each generic read repeats
+these reads (profile, preferences, index); they are not cached across calls. Listings still
+name the document; they never return its text.
 
 The fetch port's HEAD throws on malformed, ambiguous or unsupported access-control links;
 a port that returns instead sets `PodHeadResult.aclError`. Shared-context trust checks
