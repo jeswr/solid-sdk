@@ -14,21 +14,30 @@ import { useTheme } from "next-themes";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Toaster as Sonner, type ToasterProps as SonnerProps } from "sonner";
 
+import { replayLiveToasts } from "./toast.js";
+
 export { toast, toastDurations } from "./toast.js";
 
 export interface ToasterProps extends SonnerProps {
   /**
-   * Render only while no other unnamed `Toaster` without `fallback` is mounted. The shell
-   * mounts a fallback region so routes without their own still show toasts.
+   * Yield the shared region to other unnamed Toasters. `true` marks a wrapper's default
+   * region, which yields to any Toaster without `fallback`; `"shell"` marks the page shell's
+   * last-resort region, which yields to every other.
    */
-  fallback?: boolean;
+  fallback?: boolean | "shell";
 }
 
 // Every unnamed Toaster renders every `toast()`, so two mounted at once show each toast twice
-// and add two "Notifications" landmarks with the same label. Only one renders: the first
-// mounted non-fallback instance, else the first mounted fallback. A Toaster with an `id`
-// receives only toasts sent to that id, so it is independent.
-let mounted: { key: symbol; fallback: boolean }[] = [];
+// and add two "Notifications" landmarks with the same label. Only one renders, so only its
+// props apply: the highest-ranked mounted instance (no `fallback`, then `fallback`, then
+// `fallback="shell"`), the earliest mounted among equals. Rank, not mount order, decides
+// between an app's region and the regions wrapping it. A Toaster with an `id` receives only
+// toasts sent to that id, so it is independent.
+const rankOf = (fallback: ToasterProps["fallback"]) =>
+  fallback === "shell" ? 0 : fallback ? 1 : 2;
+let mounted: { key: symbol; rank: number }[] = [];
+// The instance whose sonner region holds the live shared toasts.
+let host: symbol | undefined;
 const listeners = new Set<() => void>();
 const notify = () => {
   for (const listener of listeners) listener();
@@ -37,24 +46,41 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
-const activeToaster = () => (mounted.find((entry) => !entry.fallback) ?? mounted[0])?.key;
+const activeToaster = () => {
+  let best: (typeof mounted)[number] | undefined;
+  for (const entry of mounted) if (!best || entry.rank > best.rank) best = entry;
+  return best?.key;
+};
 const noToaster = () => undefined;
 
 const Toaster = ({ fallback = false, ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme();
   const [key] = useState(() => Symbol("toaster"));
   const shared = props.id === undefined;
+  const rank = rankOf(fallback);
   useEffect(() => {
     if (!shared) return;
-    mounted = [...mounted, { key, fallback }];
+    mounted = [...mounted, { key, rank }];
     notify();
     return () => {
       mounted = mounted.filter((entry) => entry.key !== key);
+      if (mounted.length === 0) host = undefined;
       notify();
     };
-  }, [key, fallback, shared]);
+  }, [key, rank, shared]);
   const active = useSyncExternalStore(subscribe, activeToaster, noToaster);
-  if (shared && active !== key) return null;
+  const hosting = shared && active === key;
+  // Sonner keeps its toasts in the region's own state, so a region taking over starts empty.
+  // Re-send the toasts still live in the previous one, with their actions and dismiss
+  // callbacks (an Undo window restarts), so a hand-over never drops a pending Undo or commit.
+  // This runs after the child region has subscribed.
+  useEffect(() => {
+    if (!hosting) return;
+    const previous = host;
+    host = key;
+    if (previous !== undefined && previous !== key) replayLiveToasts();
+  }, [hosting, key]);
+  if (shared && !hosting) return null;
 
   return (
     <Sonner

@@ -579,3 +579,92 @@ test("a Toaster with its own id still renders beside the shared region", () => {
   );
   expect(regions()).toHaveLength(2);
 });
+
+test("rank, not mount order, picks the region whose props apply", async () => {
+  // The app's region mounts after the session's and the shell's, or before them: it wins.
+  const view = render(
+    <>
+      <Toaster fallback="shell" position="top-left" />
+      <Toaster fallback position="top-right" />
+    </>,
+  );
+  expect(regions()).toHaveLength(1);
+  act(() => {
+    toast("Ranked", { id: "ranked" });
+  });
+  await screen.findByText("Ranked");
+  // The session's default region outranks the shell's, though mounted after it.
+  expect(regions()[0]?.querySelector("ol")?.getAttribute("data-x-position")).toBe("right");
+  view.rerender(
+    <>
+      <Toaster fallback="shell" position="top-left" />
+      <Toaster fallback position="top-right" />
+      <Toaster position="bottom-center" />
+    </>,
+  );
+  expect(regions()).toHaveLength(1);
+  // The live toast moves to the app's region with it.
+  await vi.waitFor(() =>
+    expect(regions()[0]?.querySelector("ol")?.getAttribute("data-x-position")).toBe("center"),
+  );
+  expect(screen.getAllByText("Ranked")).toHaveLength(1);
+});
+
+test("a hand-over keeps live toasts, their Undo and their dismiss callbacks", async () => {
+  const onDismiss = vi.fn();
+  const onAutoClose = vi.fn();
+  const undo = vi.fn();
+  const view = render(
+    <>
+      <Toaster fallback="shell" />
+      <Toaster position="bottom-center" />
+    </>,
+  );
+  act(() => {
+    toast("Deleted 'Plan'", {
+      id: "handover-undo",
+      action: { label: "Undo", onClick: undo },
+      onDismiss,
+      onAutoClose,
+    });
+    toast("Routed elsewhere", { id: "handover-named", toasterId: "panel" });
+    toast("Already gone", { id: "handover-gone" });
+    toast.dismiss("handover-gone");
+  });
+  await screen.findByText("Deleted 'Plan'");
+  await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  // The app's region unmounts: the shell's takes over and shows what was still live.
+  view.rerender(<Toaster fallback="shell" />);
+  expect(regions()).toHaveLength(1);
+  expect(await screen.findByText("Deleted 'Plan'")).toBeTruthy();
+  expect(screen.queryByText("Routed elsewhere")).toBeNull();
+  expect(screen.queryByText("Already gone")).toBeNull();
+  // Closing it in the new region still runs the owner's commit callback.
+  fireEvent.click(screen.getByRole("button", { name: "Close toast" }));
+  await vi.waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1));
+  expect(undo).not.toHaveBeenCalled();
+});
+
+test("a hand-over does not bring back toasts cleared by dismiss-all", async () => {
+  const view = render(
+    <>
+      <Toaster fallback="shell" />
+      <Toaster />
+    </>,
+  );
+  act(() => {
+    toast("Cleared by a switch", { id: "handover-cleared" });
+  });
+  await screen.findByText("Cleared by a switch");
+  act(() => {
+    toast.dismiss();
+  });
+  view.rerender(<Toaster fallback="shell" />);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(screen.queryByText("Cleared by a switch")).toBeNull();
+  // A toast raised again with the same ID is live once more.
+  act(() => {
+    toast("Cleared by a switch", { id: "handover-cleared" });
+  });
+  expect(await screen.findByText("Cleared by a switch")).toBeTruthy();
+});

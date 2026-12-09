@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, Toaster } from "@jeswr/suite-ui";
 import { type ComponentType, Fragment, type ReactNode, Suspense } from "react";
@@ -69,7 +70,8 @@ export function AppSession({ boundary: Boundary = Fragment, suspense, ...props }
           ) : (
             gate
           )}
-          <Toaster position="bottom-center" />
+          {/* The session's default region: an app that mounts its own Toaster outranks it. */}
+          <Toaster fallback position="bottom-center" />
         </Boundary>
       </PodSessionProvider>
     </AppSessionGuard>
