@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 
 import { isomorphic } from "rdf-isomorphic";
 import { missingLabels } from "../lib/compose/planning";
@@ -20,6 +21,7 @@ import { projectColour } from "../lib/views/project-colours";
 import { compareTasks } from "../lib/views/project-groups";
 import { applySkip, planSkip, type SkipPlan, skipMatches } from "../lib/views/skip";
 import { type TaskView, toTaskView } from "../lib/views/types";
+import type { ArchiveJournal } from "./archive-journal";
 import { changeProject, changeTask, moveItem, optimisticValue, sortedProjects } from "./mutations";
 
 export interface TaskLoad {
@@ -253,6 +255,8 @@ export class TasksCache {
     private readonly onFailure: MutationFailure,
     private readonly webId: string,
     private readonly onNotice: (message: string) => void = () => {},
+    /** Unconfirmed archives, resumed on the next start (sst-9w43). */
+    private readonly archives?: ArchiveJournal,
   ) {
     this.inboxUrl = `${store.projects}inbox.ttl`;
   }
@@ -318,9 +322,18 @@ export class TasksCache {
     try {
       await this.store.bootstrapInbox();
       await this.refreshProjects();
+      this.resumeArchives();
     } catch (error) {
       this.baseline = { ...this.baseline, status: "error", error };
       this.emit();
+    }
+  }
+  /** An archive the page left before confirming runs again, unless the pod already holds it. */
+  private resumeArchives() {
+    for (const entry of this.archives?.entries() ?? []) {
+      const project = this.baseline.projects.find((item) => item.url === entry.url);
+      if (!project || project.tracker.archivedAt) this.archives?.remove(entry.url);
+      else void this.archiveProject(project, entry.children, entry.scope);
     }
   }
   readonly retry = () => {
@@ -2228,7 +2241,17 @@ export class TasksCache {
     project: StoredProject,
     children: "cascade" | "promote" = "promote",
     confirmedScope?: readonly string[],
-  ) => this.changeProjectFamily(project, "archive", children, confirmedScope);
+  ) => {
+    this.archives?.add({
+      url: project.url,
+      children,
+      ...(confirmedScope ? { scope: [...confirmedScope] } : {}),
+    });
+    // Settled (archived, failed with a Retry, or awaiting confirmation): nothing to resume.
+    return this.changeProjectFamily(project, "archive", children, confirmedScope).finally(() =>
+      this.archives?.remove(project.url),
+    );
+  };
   moveProject(project: StoredProject, direction: "up" | "down") {
     const tree = this.projectTree;
     const parent = tree.find((node) => node.project.url === project.url)?.parentUrl;

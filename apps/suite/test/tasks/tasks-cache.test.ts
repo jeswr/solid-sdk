@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { duplicateTaskData } from "../../src/apps/tasks/lib/detail/task-data";
 import { ModelError } from "../../src/apps/tasks/lib/model/errors";
 import { TaskStore } from "../../src/apps/tasks/lib/model/store";
+import { archiveJournal } from "../../src/apps/tasks/state/archive-journal";
 import {
   changeProject,
   changeTask,
@@ -214,6 +215,47 @@ describe("Tasks cache and pure optimistic helpers", () => {
     expect(cache.getSnapshot().projects.map((project) => project.url)).not.toContain(home.url);
     await cache.deleteProject(work);
     expect(cache.getSnapshot().projects).toHaveLength(1);
+  });
+  it("resumes an archive the page left before it landed (sst-9w43)", async () => {
+    const { cache, pod, store } = await setup();
+    const home = await cache.createProject("Home");
+    if (!home) throw new Error("Expected project");
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
+    };
+    const journal = archiveJournal("archives", storage);
+    const left = new TasksCache(store, vi.fn(), webId, undefined, journal);
+    await left.start();
+    // The page unloads while the archive is still reading: its write never reaches the pod.
+    const stalled = deferred<Response | undefined>();
+    pod.intercept = (request) => (request.method === "PUT" ? stalled.promise : undefined);
+    void left.archiveProject(home);
+    expect(left.getSnapshot().archived?.map((project) => project.url)).toEqual([home.url]);
+    await vi.waitFor(() =>
+      expect(journal.entries()).toEqual([{ url: home.url, children: "promote" }]),
+    );
+    pod.intercept = undefined;
+    const reloaded = new TasksCache(store, vi.fn(), webId, undefined, journal);
+    await reloaded.start();
+    await vi.waitFor(async () =>
+      expect((await store.readProject(home.url)).tracker.archivedAt).toBeInstanceOf(Date),
+    );
+    await vi.waitFor(() => expect(journal.entries()).toEqual([]));
+    expect(reloaded.getSnapshot().archived?.map((project) => project.url)).toEqual([home.url]);
+    // Already archived on the pod: a stale entry is dropped without another write.
+    journal.add({ url: home.url, children: "promote" });
+    const writes = pod.mutations().length;
+    await new TasksCache(store, vi.fn(), webId, undefined, journal).start();
+    expect(journal.entries()).toEqual([]);
+    expect(
+      pod
+        .mutations()
+        .slice(writes)
+        .filter((request) => request.url === home.url),
+    ).toEqual([]);
   });
   it("retains a cached empty list during refresh and re-reads when a notification arrives mid-read", async () => {
     const { cache, store, inbox } = await setup();

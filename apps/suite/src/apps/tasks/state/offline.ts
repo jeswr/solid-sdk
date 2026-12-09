@@ -12,6 +12,7 @@ import { DataFactory, NS, node, parse, SCHEMA, serialize } from "../lib/model/rd
 import type { TaskStore } from "../lib/model/store";
 import { createTask, TaskItem, taskDetails, validateTask } from "../lib/model/task";
 import { TaskTracker } from "../lib/model/tracker";
+import { archiveJournalKey } from "./archive-journal";
 import { CACHE_PREFIX, cacheKey } from "./offline-cache-key";
 
 export const TASKS_REPLAY = "tasks.intent.v1";
@@ -29,6 +30,7 @@ export function clearTasksCache(
 ) {
   try {
     storage?.removeItem(cacheKey(webId, storageUrl));
+    storage?.removeItem(archiveJournalKey(webId, storageUrl));
   } catch {
     /* Unavailable storage. */
   }

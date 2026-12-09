@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
 import { toast } from "@jeswr/suite-ui";
@@ -18,6 +19,7 @@ import type { StoredProject } from "../lib/model/store";
 import { TasksSharingAdapter } from "../lib/share/adapter";
 import { ensurePrivateIndexAccess, ensurePrivateTasksAccess, supportsTasksSharing } from "./access";
 import { pendingDeletes } from "./actions";
+import { archiveJournal, archiveJournalKey, localStorageOrUndefined } from "./archive-journal";
 import { completionVisuals } from "./completion-visuals";
 import { OfflineTaskStore } from "./offline";
 import { TasksConflicts, useTasksOffline } from "./offline-session";
@@ -61,6 +63,10 @@ function useTasksValue(session: PodSession) {
       },
       session.webId,
       (message) => toast.info(message),
+      archiveJournal(
+        archiveJournalKey(session.webId, session.storageUrl),
+        localStorageOrUndefined(),
+      ),
     );
   });
   // Issues writes go straight to the pod: the Tasks replay cannot merge an Issues document.
