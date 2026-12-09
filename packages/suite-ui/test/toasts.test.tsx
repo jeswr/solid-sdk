@@ -668,3 +668,62 @@ test("a hand-over does not bring back toasts cleared by dismiss-all", async () =
   });
   expect(await screen.findByText("Cleared by a switch")).toBeTruthy();
 });
+
+test("a hand-over within Sonner's removal delay does not bring back a closed toast", async () => {
+  const undo = vi.fn();
+  const onAutoClose = vi.fn();
+  const onDismiss = vi.fn();
+  const handOver = async (text: string, close: () => void | Promise<void>) => {
+    const view = render(
+      <>
+        <Toaster fallback="shell" />
+        <Toaster />
+      </>,
+    );
+    await close();
+    // Sonner removes a closed toast from its store only after a 200 ms timer; the app's region
+    // unmounts before that, so the timer's update never runs.
+    view.rerender(<Toaster fallback="shell" />);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(screen.queryByText(text)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    view.unmount();
+  };
+  // Undo pressed: the toast must not offer Undo again in the shell's region.
+  await handOver("Deleted 'Plan'", async () => {
+    act(() => {
+      toast("Deleted 'Plan'", {
+        id: "closed-undo",
+        action: { label: "Undo", onClick: undo },
+        onDismiss,
+      });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  });
+  expect(undo).toHaveBeenCalledTimes(1);
+  // Auto-closed: its commit has run and must not run again.
+  await handOver("Saved", async () => {
+    act(() => {
+      toast("Saved", { id: "closed-auto", duration: 30, onAutoClose });
+    });
+    await screen.findByText("Saved");
+    await vi.waitFor(() => expect(onAutoClose).toHaveBeenCalledTimes(1));
+  });
+  // Closed with the close button.
+  await handOver("Moved", async () => {
+    act(() => {
+      toast("Moved", { id: "closed-button", onDismiss });
+    });
+    await screen.findByText("Moved");
+    fireEvent.click(screen.getByRole("button", { name: "Close toast" }));
+    await vi.waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1));
+  });
+  render(<Toaster fallback="shell" />);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  expect(screen.queryByText("Deleted 'Plan'")).toBeNull();
+  expect(screen.queryByText("Saved")).toBeNull();
+  expect(screen.queryByText("Moved")).toBeNull();
+  expect(undo).toHaveBeenCalledTimes(1);
+  expect(onAutoClose).toHaveBeenCalledTimes(1);
+  expect(onDismiss).toHaveBeenCalledTimes(1);
+});
