@@ -129,7 +129,10 @@ export function ShareDialog({
         await assignRole(extra, ownerWebId, webId, sideRole);
       }
       // A member with its own ACL no longer inherits from the tracker (int10 625 I-8).
-      await extendCopiedAccess(members, ownerWebId, webId, values.role);
+      await extendCopiedAccess(members, ownerWebId, webId, values.role, {
+        trackerUrl: resourceUrl,
+        newGrantee: previous === undefined,
+      });
       toast.success("Access granted");
       form.reset({ webId: "", role: values.role });
       await refresh();
