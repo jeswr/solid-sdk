@@ -501,6 +501,48 @@ describe("fallback fired store", () => {
     expect((await runReminderTick(data, now, makeStore(), vi.fn())).delivered).toEqual([]);
   });
 
+  it("answers has() from this tab, then the primary, then the fallback", async () => {
+    const primary = createMemoryFiredStore();
+    const fallback = createMemoryFiredStore();
+    const store = fallbackFiredStore(primary, vi.fn(), fallback);
+    expect(await store.claim("mine")).toBe(true);
+    const primaryHas = vi.spyOn(primary, "has");
+    expect(await store.has?.("mine")).toBe(true);
+    expect(primaryHas).not.toHaveBeenCalled();
+    await primary.claim("primary");
+    await fallback.claim("fallback");
+    expect(await store.has?.("primary")).toBe(true);
+    expect(await store.has?.("fallback")).toBe(true);
+    expect(await store.has?.("unclaimed")).toBe(false);
+    // A fallback that cannot answer has() has no claim to report.
+    const bare = fallbackFiredStore(createMemoryFiredStore(), vi.fn(), { claim: async () => true });
+    expect(await bare.has?.("unclaimed")).toBe(false);
+  });
+
+  it("treats has() failures as unclaimed, falling back and reporting the first failure", async () => {
+    const primaryFailure = new Error("Primary blocked");
+    const fallbackFailure = new Error("Fallback blocked");
+    const fallback = createMemoryFiredStore();
+    await fallback.claim("saved");
+    const report = vi.fn();
+    const store = fallbackFiredStore(
+      { claim: async () => true, has: vi.fn().mockRejectedValue(primaryFailure) },
+      report,
+      fallback,
+    );
+    expect(await store.has?.("saved")).toBe(true);
+    vi.spyOn(fallback, "has").mockRejectedValue(fallbackFailure);
+    expect(await store.has?.("saved")).toBe(false);
+    expect(report).toHaveBeenCalledExactlyOnceWith(primaryFailure);
+    const reportFallback = vi.fn();
+    const failing = fallbackFiredStore(createMemoryFiredStore(), reportFallback, {
+      claim: async () => true,
+      has: vi.fn().mockRejectedValue(fallbackFailure),
+    });
+    expect(await failing.has?.("saved")).toBe(false);
+    expect(reportFallback).toHaveBeenCalledExactlyOnceWith(fallbackFailure);
+  });
+
   it("honours an existing fallback claim even when that store cannot enumerate keys", async () => {
     const primary = createMemoryFiredStore();
     const store = fallbackFiredStore(primary, vi.fn(), { claim: async () => false });
