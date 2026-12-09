@@ -604,3 +604,28 @@ it("offers Undo after a dismissal, which restores the row and forgets the stored
   expect(view.host.querySelector("a")?.textContent).toBe("Book club");
   expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([]);
 });
+
+it("migrates a legacy room-URL dismissal to the room's current inbox items", async () => {
+  let now = 100_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  // Stored before dismissals were keyed by inbox items: the room URL itself.
+  localStorage.setItem(key(ME), JSON.stringify({ version: 1, accountId: ME, ids: [ROOM] }));
+  const first = `${ROOT}inbox/1.ttl`;
+  const read = vi.mocked(ChatClient.prototype.invitations).mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [first] },
+  });
+  const view = await mount(content());
+  // The row stays dismissed and the stored URL becomes the item key it stood for.
+  expect(view.host.querySelector("li")).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([first]);
+  // An Offer that arrives after the migration shows the row again.
+  read.mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [`${ROOT}inbox/2.ttl`, first] },
+  });
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(view.host.querySelector("a")?.textContent).toBe("Book club");
+});
