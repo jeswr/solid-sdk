@@ -452,22 +452,15 @@ export function createNoteDocsConverter() {
      * failed copy's clean-up then removes its images and folders. Public content needs no proof.
      */
     /**
-     * Delete the unconfirmed document, always conditionally: without a strong ETag from the
-     * write, a fresh HEAD supplies one; with none there either, the copy is reported `left`.
+     * Delete the unconfirmed document, only at the version this copy wrote: without the write's
+     * own strong ETag the copy is reported `left`. A fresh HEAD's validator could name someone
+     * else's later write, and the folder has just failed its owner-only confirmation.
      */
     const removeUnconfirmed = async (document: StoredDocument) => {
-      let version: string | null | undefined = document.etag;
-      if (typeof version !== "string" || !version.startsWith('"')) {
-        const current = await fetchImpl(document.url, {
-          method: "HEAD",
-          headers: { "cache-control": "no-cache" },
-        });
-        if (current.status === 404 || current.status === 410) return;
-        if (!current.ok) throw new Error("The copy's current version is unknown");
-        version = current.headers.get("etag");
-      }
-      // `deleteRdf` refuses a missing or weak validator rather than deleting unconditionally.
-      await deleteRdf(document.url, fetchImpl, version ?? null);
+      const version = document.etag;
+      if (typeof version !== "string" || !version.startsWith('"'))
+        throw new Error("The copy's own version is unknown");
+      await deleteRdf(document.url, fetchImpl, version);
     };
     const confirmWritten = async (document: StoredDocument) => {
       const { assets } = docContainerUrls(document.url);
