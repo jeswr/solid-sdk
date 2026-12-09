@@ -110,10 +110,11 @@ the check cannot be established and the copy is refused.
 
 After the write, unless the note and its images are proven public, the new document and each
 image the copy created are confirmed owner-only again at the ETag written
-(`confirmPrivateWrite`). If that fails, the document is removed (always with If-Match: without
-an ETag from the write, a fresh HEAD supplies one, and with none there the copy is reported as
-not removed) with its images and folders and the copy is refused; a Move keeps the note. If the document cannot be removed,
-the message says so and links to it.
+(`confirmPrivateWrite`). If that fails, the document is removed with its images and folders and
+the copy is refused; a Move keeps the note. The document is removed only with If-Match on the
+strong ETag its own write returned: a fresh HEAD could name someone else's later write, so
+without that ETag nothing is deleted and the copy is reported as not removed. If the document
+cannot be removed, the message says so and links to it.
 
 A copy that fails or is abandoned removes what it reserved in Docs. So that a reload, a closed
 tab or a lost response cannot orphan it, each unfinished copy keeps a record in this browser's

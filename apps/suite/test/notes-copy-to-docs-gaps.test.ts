@@ -660,40 +660,27 @@ it("drops an abandoned copy's record once its document turns out to be published
   expect(f.http.mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
 });
 
-/** The document's create answers without an ETag; `head` decides what a HEAD of it returns. */
-function etaglessDocument(
-  f: Awaited<ReturnType<typeof fixture>>,
-  head?: (response: Response) => Response,
-) {
-  f.dependencies.confirmPrivateWrite.mockResolvedValue(false);
-  f.http.mockImplementation(async (url, init) => {
-    const response = await f.pod.fetch(url, init);
-    if (String(url) !== `${ROOT}docs/birds.ttl`) return response;
-    if (init?.method === "PUT") return new Response(null, { status: response.status });
-    if (init?.method === "HEAD" && head) return head(response);
-    return response;
-  });
-}
 const documentDeletes = (f: Awaited<ReturnType<typeof fixture>>) =>
   f.http.mock.calls.filter(
     ([url, init]) => init?.method === "DELETE" && String(url) === `${ROOT}docs/birds.ttl`,
   );
 
-it("removes an unconfirmed copy stored without an ETag against a fresh validator (sst-yavk)", async () => {
+it.each([
+  "no",
+  "a weak",
+])("reports an unconfirmed copy stored with %s ETag as left, without deleting it (sst-yavk)", async (kind) => {
   const f = await fixture();
-  etaglessDocument(f);
-  const error = await f.convert(note, "copy", f.dependencies).catch((e) => e);
-  expect(error).toBeInstanceOf(CopyToDocsPrivacyError);
-  expect(error.left).toBeUndefined();
-  expect(f.documents()).toEqual([]);
-  const deletes = documentDeletes(f);
-  expect(deletes).toHaveLength(1);
-  expect(new Headers(deletes[0]?.[1]?.headers).get("if-match")).toMatch(/^"/u);
-});
-
-it("never deletes an unconfirmed copy unconditionally: with no validator it is reported left (sst-yavk)", async () => {
-  const f = await fixture();
-  etaglessDocument(f, (response) => new Response(null, { status: response.status }));
+  f.dependencies.confirmPrivateWrite.mockResolvedValue(false);
+  f.http.mockImplementation(async (url, init) => {
+    const response = await f.pod.fetch(url, init);
+    if (String(url) !== `${ROOT}docs/birds.ttl` || init?.method !== "PUT") return response;
+    // The write answers without its own strong validator; a HEAD would still offer one, but it
+    // may name a later write by someone else.
+    return new Response(null, {
+      status: response.status,
+      headers: kind === "no" ? {} : { etag: 'W/"weak"' },
+    });
+  });
   const error = await f.convert(note, "copy", f.dependencies).catch((e) => e);
   expect(error).toBeInstanceOf(CopyToDocsPrivacyError);
   expect(error.left).toBe(`${ROOT}docs/birds.ttl`);
