@@ -92,10 +92,16 @@ const QUICK_MS = 2000;
  */
 const DOUBT_MS = 1000;
 /**
- * Set (to "1", never a WebID) when the person signed out but the extension kept this origin's
- * binding. localStorage is per origin, as the binding is.
+ * Set when the person signed out but the extension kept this origin's binding. localStorage is
+ * per origin, as the binding is. The value is a JSON list with one random marker per sign-out
+ * (never a WebID), so that a tab whose disconnect is confirmed takes back only its own marker
+ * and tabs do not clear each other's. A new approval removes the whole key. Any other value,
+ * such as the "1" an earlier build stored, reads as one marker that no tab owns.
  */
 export const EXTENSION_SIGNED_OUT_KEY = "suite.extension.signed-out.v1";
+const LEGACY_MARKER = "1";
+/** Far more than tabs can add (each needs a session, and the first marker ends the others). */
+const MAX_MARKERS = 32;
 /**
  * Shown, until closed, after such a sign-out. The catalog text (`account.extensionStillConnected`)
  * follows the extension's side panel, whose button is "Revoke".
@@ -151,6 +157,29 @@ function readGrant(value: unknown): SolidExtensionGrant | undefined {
   }
 }
 
+/** The sign-out markers in a stored value of EXTENSION_SIGNED_OUT_KEY; none when it is unset. */
+function readMarkers(raw: string | null | undefined): string[] {
+  if (raw === null || raw === undefined) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string"))
+      return value.slice(-MAX_MARKERS);
+  } catch {
+    /* Not a list: read as set, below. */
+  }
+  return [LEGACY_MARKER];
+}
+
+/** Unique among the tabs of one origin; it is not a secret. */
+function newMarker(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    // No `randomUUID` outside a secure context.
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
 /** True when the page shows a binding for a WebID this browser does not list. */
 function bindingMoved(win: BackendWindow, remembered: ReadonlySet<string>): boolean {
   // readSolidExtension never throws: it reads the page-realm properties inside its own guard.
@@ -169,8 +198,8 @@ export class ExtensionBackend implements SessionBackend {
   private again = false;
   /** Stands in for EXTENSION_SIGNED_OUT_KEY only while browser storage is blocked. */
   private leftConnected = false;
-  /** Counts sign-outs, so a slow earlier one cannot clear a later one's key. */
-  private signOuts = 0;
+  /** The latest sign-out's marker here, so a slow earlier one cannot clear a later one's. */
+  private signedOutAs: string | undefined;
   private readonly listeners = new Set<(accountId?: string) => void>();
 
   constructor(private readonly deps: ExtensionBackendDeps = {}) {}
@@ -199,13 +228,45 @@ export class ExtensionBackend implements SessionBackend {
     }
   }
 
-  private setSignedOutButConnected(value: boolean): void {
+  /** Adds a marker for one sign-out and returns it; other tabs' markers stay. */
+  private markSignedOut(): string {
+    const marker = newMarker();
     try {
-      if (value) this.storage().setItem(EXTENSION_SIGNED_OUT_KEY, "1");
-      else this.storage().removeItem(EXTENSION_SIGNED_OUT_KEY);
+      const storage = this.storage();
+      const markers = [...readMarkers(storage.getItem(EXTENSION_SIGNED_OUT_KEY)), marker];
+      storage.setItem(EXTENSION_SIGNED_OUT_KEY, JSON.stringify(markers.slice(-MAX_MARKERS)));
       this.leftConnected = false;
     } catch {
-      this.leftConnected = value;
+      this.leftConnected = true;
+    }
+    return marker;
+  }
+
+  /** Whether this sign-out's own marker is still stored: no approval has ended it. */
+  private marked(marker: string): boolean {
+    try {
+      return readMarkers(this.storage().getItem(EXTENSION_SIGNED_OUT_KEY)).includes(marker);
+    } catch {
+      return this.leftConnected;
+    }
+  }
+
+  /**
+   * Takes back one sign-out's marker (its disconnect is confirmed) and leaves the others, or
+   * with no marker removes the key: a new approval ends every earlier sign-out.
+   */
+  private clearSignedOut(marker?: string): void {
+    this.leftConnected = false;
+    try {
+      const storage = this.storage();
+      const markers = readMarkers(storage.getItem(EXTENSION_SIGNED_OUT_KEY));
+      const others = marker === undefined ? [] : markers.filter((item) => item !== marker);
+      // Nothing of ours to take back: write nothing, so other tabs see no change.
+      if (others.length === markers.length) return;
+      if (others.length) storage.setItem(EXTENSION_SIGNED_OUT_KEY, JSON.stringify(others));
+      else storage.removeItem(EXTENSION_SIGNED_OUT_KEY);
+    } catch {
+      /* Blocked storage: the in-memory flag above is all there is. */
     }
   }
 
@@ -366,9 +427,12 @@ export class ExtensionBackend implements SessionBackend {
     const unsubscribe = subscribeSolidExtension(() => void this.check(), win);
     // Another tab signed this origin out of the extension: this tab leaves too, so no tab
     // keeps (or writes back) an account whose binding is being ended.
+    // A list that only lost markers is a confirmed disconnect elsewhere, not a sign-out.
     const onStorage = (event?: unknown) => {
-      const { key, newValue } = event as StorageEvent;
-      if (key === EXTENSION_SIGNED_OUT_KEY && newValue !== null) this.lose(held);
+      const { key, oldValue, newValue } = event as StorageEvent;
+      if (key !== EXTENSION_SIGNED_OUT_KEY) return;
+      const before = readMarkers(oldValue);
+      if (readMarkers(newValue).some((marker) => !before.includes(marker))) this.lose(held);
     };
     win.addEventListener("storage", onStorage);
     const held: Held = {
@@ -490,7 +554,7 @@ export class ExtensionBackend implements SessionBackend {
       if ((await requestStorageAccess(api)) !== true)
         throw new ExtensionSessionError("not-granted");
       // Approved in the extension's own window: the earlier sign-out no longer applies.
-      this.setSignedOutButConnected(false);
+      this.clearSignedOut();
       signal.throwIfAborted();
       grant = await this.liveGrant(win, api, signal);
     }
@@ -614,13 +678,11 @@ export class ExtensionBackend implements SessionBackend {
   }
 
   /**
-   * Whether a sign-out is still the last word: no later sign-out here, the key still set (any
-   * tab's approval clears it), and no session or sign-in in this tab.
+   * Whether a sign-out is still the last word: no later sign-out here, its own marker still
+   * stored (any tab's approval removes it), and no session or sign-in in this tab.
    */
-  private stands(signOut: number): boolean {
-    return (
-      signOut === this.signOuts && this.signedOutButConnected() && !this.held && !this.signingIn
-    );
+  private stands(marker: string): boolean {
+    return marker === this.signedOutAs && this.marked(marker) && !this.held && !this.signingIn;
   }
 
   /**
@@ -629,12 +691,12 @@ export class ExtensionBackend implements SessionBackend {
    * session: the session refuses once it is stale (an expired grant, a moment without a
    * binding), and the binding may be there all the same.
    */
-  private async disconnected(held: Held, signOut: number): Promise<boolean> {
+  private async disconnected(held: Held, marker: string): Promise<boolean> {
     const deadline = Date.now() + SIGN_OUT_MS;
     for (let attempt = 0; ; attempt++) {
       // The first answer may come late, after the person approved a new sign-in (here or in
       // another tab): a second disconnect would end that new binding, so none is sent.
-      if (attempt > 0 && !this.stands(signOut)) return false;
+      if (attempt > 0 && !this.stands(marker)) return false;
       // No extension, or the binding now belongs to another profile: not ours to end.
       if (this.binding(held) === "gone") return true;
       let answer: unknown;
@@ -673,15 +735,16 @@ export class ExtensionBackend implements SessionBackend {
    * The suite's account is removed whatever the extension answers, so a disconnect that fails
    * would leave a binding that signs the next person in without a consent window. Sign-out is
    * kept honest in the smallest way that does not need the extension to cooperate:
-   * 1. EXTENSION_SIGNED_OUT_KEY is set at once and this returns, so neither the redirect nor
-   *    a following sign-in waits for the extension. While the key is set, `restore` restores
-   *    nothing and `connect` skips the already-approved path: signing in again takes a new
-   *    approval in the extension's consent window, which clears the key.
+   * 1. A marker is added under EXTENSION_SIGNED_OUT_KEY at once and this returns, so neither
+   *    the redirect nor a following sign-in waits for the extension. While the key is set,
+   *    `restore` restores nothing and `connect` skips the already-approved path: signing in
+   *    again takes a new approval in the extension's consent window, which clears the key.
    * 2. `disconnect` is always sent while the stub is there, then checked against the page and
    *    `listGrants` and tried once more (`disconnected`, at most SIGN_OUT_MS in all).
-   * 3. The key is removed only when the binding is known to be gone. Otherwise `later` carries
-   *    a notice that says the extension still has access and names the side panel's "Revoke".
-   *    Nothing claims a disconnect that did not happen.
+   * 3. This sign-out's marker is removed only when the binding is known to be gone; another
+   *    tab's marker is never touched. Otherwise `later` carries a notice that says the
+   *    extension still has access and names the side panel's "Revoke". Nothing claims a
+   *    disconnect that did not happen.
    */
   async signOut(account: SuiteAccount): Promise<SignOutResult> {
     const held = this.held;
@@ -689,18 +752,19 @@ export class ExtensionBackend implements SessionBackend {
     // Stop watching first: the extension's own broadcast must not report this as a loss.
     this.detach(held);
     held.token.live = false;
-    const signOut = ++this.signOuts;
-    this.setSignedOutButConnected(true);
+    const marker = this.markSignedOut();
+    this.signedOutAs = marker;
     // Accepted: a page closed before this settles never shows the notice (the key stays set,
     // so the next visit still restores nothing and asks for a new approval).
-    const later = this.disconnected(held, signOut).then((gone) => {
+    const later = this.disconnected(held, marker).then((gone) => {
       if (gone) {
         // A late answer changes the key only while this sign-out still stands.
-        if (this.stands(signOut)) this.setSignedOutButConnected(false);
+        if (this.stands(marker)) this.clearSignedOut(marker);
         return undefined;
       }
-      // A new approval meanwhile made the binding wanted again: nothing left to say.
-      return this.signedOutButConnected() ? EXTENSION_STILL_CONNECTED_NOTICE : undefined;
+      // A new approval meanwhile made the binding wanted again: nothing left to say, also
+      // when a later sign-out (another tab's) has set the key since.
+      return this.marked(marker) ? EXTENSION_STILL_CONNECTED_NOTICE : undefined;
     });
     return { later };
   }
