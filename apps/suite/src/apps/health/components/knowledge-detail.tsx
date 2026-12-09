@@ -19,7 +19,7 @@ import {
   SheetDescription,
   SheetTitle,
 } from "@jeswr/suite-ui";
-import { safeHref } from "@jeswr/suite-ui/sign-in";
+import { hostOf, safeHref } from "@jeswr/suite-ui/sign-in";
 import { type FormEvent, useRef, useState } from "react";
 import {
   beliefLabel,
@@ -366,28 +366,35 @@ export function KnowledgeDetail({
               <p>Batch: {fact.provenance.batch}</p>
               <p>Attributed to: {fact.provenance.attributedTo.join(" · ") || "Not recorded"}</p>
               <h4>Sources</h4>
-              {fact.provenance.sources.map((source) => (
-                <article className="hlt-panel" key={source.iri}>
-                  <h5>{source.title ?? "Untitled source"}</h5>
-                  <p>{source.kind ?? "Kind not recorded"}</p>
-                  <p>Model: {source.model ?? "Not recorded"}</p>
-                  <p>Created {formatKnowledgeDate(source.created)}</p>
-                  {source.url && safeHref(source.url) && (
-                    <a
-                      href={safeHref(source.url)}
-                      rel="noopener noreferrer"
-                      referrerPolicy="no-referrer"
-                    >
-                      Open source: {source.title ?? "document"}
-                    </a>
-                  )}
-                  <details>
-                    <summary>Source identifiers</summary>
-                    <p>{source.iri}</p>
-                    <p>Thread: {source.threadId ?? "Not recorded"}</p>
-                  </details>
-                </article>
-              ))}
+              {fact.provenance.sources.map((source) => {
+                // The URL and title come from the graph: open it away from the Health tab and
+                // name the destination host, not the file's own label (K8).
+                const href = safeHref(source.url);
+                const host = href && hostOf(href);
+                return (
+                  <article className="hlt-panel" key={source.iri}>
+                    <h5>{source.title ?? "Untitled source"}</h5>
+                    <p>{source.kind ?? "Kind not recorded"}</p>
+                    <p>Model: {source.model ?? "Not recorded"}</p>
+                    <p>Created {formatKnowledgeDate(source.created)}</p>
+                    {href && host && (
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        referrerPolicy="no-referrer"
+                      >
+                        Open source on {host} (opens in a new tab)
+                      </a>
+                    )}
+                    <details>
+                      <summary>Source identifiers</summary>
+                      <p>{source.iri}</p>
+                      <p>Thread: {source.threadId ?? "Not recorded"}</p>
+                    </details>
+                  </article>
+                );
+              })}
               {!fact.provenance.sources.length && <p>Source not recorded.</p>}
               <h4>Evidence</h4>
               {fact.provenance.evidence.map((evidence, index) => (

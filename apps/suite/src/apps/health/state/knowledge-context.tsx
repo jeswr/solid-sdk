@@ -13,7 +13,6 @@ import type { Fact, NanopubStore } from "@jeswr/pkg-memory";
 import { toast } from "@jeswr/suite-ui";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
-import { createKnowledgeDemo } from "../lib/knowledge/demo";
 import { MAX_KNOWLEDGE_FACTS, MAX_KNOWLEDGE_FILE_BYTES } from "../lib/knowledge/view-model";
 
 const TOO_LARGE_FILE =
@@ -44,11 +43,18 @@ interface KnowledgeContextValue {
   correct(fact: HealthFact, replacement: Fact): Promise<boolean>;
 }
 const Context = createContext<KnowledgeContextValue | null>(null);
+/**
+ * The knowledge view reads only the fictional sample and local files, so the Health layout lets
+ * it skip the boot owner-only storage check (`HealthProvider enabled={false}`). It therefore gets
+ * no pod access: before this provider reads or writes the pod, run that boot check on this route
+ * first (sst-fz07). `test/health-knowledge-boot.test.ts` holds this line.
+ */
+export type KnowledgeSession = Pick<PodSession, "mode" | "webId">;
 export function KnowledgeProvider({
   session,
   children,
 }: {
-  session: PodSession;
+  session: KnowledgeSession;
   children: ReactNode;
 }) {
   const [data, setData] = useState<KnowledgeData | null>(null);
@@ -63,7 +69,10 @@ export function KnowledgeProvider({
   useEffect(() => {
     const request = ++generation.current;
     if (session.mode === "demo") {
-      void createKnowledgeDemo()
+      // The sample is built with pkg-health's and pkg-memory's `/testing` fixtures over an
+      // in-memory port. Load it on demand so only demo sessions fetch that code (sst-21o7).
+      void import("../lib/knowledge/demo")
+        .then(({ createKnowledgeDemo }) => createKnowledgeDemo())
         .then(({ owner: demoOwner, store, value }) => {
           const view = projectHealthFacts(value, { owner: demoOwner });
           if (generation.current !== request) return;
