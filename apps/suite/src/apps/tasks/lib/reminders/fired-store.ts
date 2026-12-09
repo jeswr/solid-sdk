@@ -183,9 +183,16 @@ export async function clearFiredRemindersFor(
   } catch {
     /* Unavailable or corrupt storage. */
   }
-  if (!options.indexedDB) return;
+  const factory = options.indexedDB;
+  if (!factory) return;
   try {
-    await deleteFiredKeys(options.indexedDB, (key) => key.startsWith(prefix));
+    // Opening a database that does not exist creates it, and its open request waits on the
+    // event loop: an account that never claimed a reminder here has nothing to clear (sst-1wq3).
+    if (typeof factory.databases === "function") {
+      const existing = await factory.databases();
+      if (!existing.some((database) => database.name === "tasks")) return;
+    }
+    await deleteFiredKeys(factory, (key) => key.startsWith(prefix));
   } catch {
     /* Blocked or unavailable IndexedDB. */
   }
