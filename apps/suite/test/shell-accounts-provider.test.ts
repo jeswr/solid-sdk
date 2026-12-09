@@ -916,6 +916,8 @@ describe("several accounts from one backend (SH-03)", () => {
     );
     const m = multi([solidOne, two, three]);
     m.solid.restoreAll = vi.fn(async () => [solidOne, two]);
+    const discard = vi.fn();
+    m.solid.discard = discard;
     await mount(h(AccountsProvider, { backends: [m.solid], children: h(Probe) }));
     let finish: (account: SuiteAccount) => void = () => {};
     m.signIn.mockImplementationOnce(
@@ -936,5 +938,7 @@ describe("several accounts from one backend (SH-03)", () => {
       await expect(added).rejects.toThrow("The account changed while signing in");
     });
     expect(accounts.accounts.map((account) => account.id)).toEqual([one.id]);
+    // The backend had committed it: it is told to remove the session nobody lists.
+    expect(discard).toHaveBeenCalledExactlyOnceWith(three);
   });
 });
