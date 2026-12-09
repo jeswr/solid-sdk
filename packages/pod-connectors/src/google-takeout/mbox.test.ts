@@ -41,3 +41,23 @@ describe("mbox receiver separator clocks", () => {
     expect(dates).toEqual([undefined, undefined]);
   });
 });
+
+it("honours an explicit zone on a separator date instead of assuming UTC", async () => {
+  const dates: (Date | undefined)[] = [];
+  const sink = mboxSink(
+    async (_raw, date) => {
+      dates.push(date);
+    },
+    () => {},
+  );
+  await sink.push(
+    new TextEncoder().encode(
+      "From sender Thu, 01 Jan 2026 09:00:00 +0100\nFrom: a@example.test\n\nbody\nFrom sender Thu, 01 Jan 2026 09:00:00 GMT\nFrom: b@example.test\n\nbody\n",
+    ),
+    true,
+  );
+  expect(dates.map((date) => date?.toISOString())).toEqual([
+    "2026-01-01T08:00:00.000Z",
+    "2026-01-01T09:00:00.000Z",
+  ]);
+});

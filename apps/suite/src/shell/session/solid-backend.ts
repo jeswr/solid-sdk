@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import {
   AmbiguousIssuerError,
@@ -766,6 +767,31 @@ export class SolidBackend implements SessionBackend {
       await remove();
     }
     // The restore above cannot bring the account back: its epoch advanced first.
+  }
+
+  /**
+   * Remove a sign-in the accounts provider discarded after pod-auth had committed it (a
+   * sign-out won while its profile loaded, say). Left alone, its grant would stay stored but
+   * unlisted and `restoreAll` would list the account again after a reload. Only the exact
+   * account a sign-in or restore returned is removed: a later sign-in of the same WebID is
+   * another object, and so is kept. Nothing is reported through `onExpired`, because the
+   * provider does not list the account.
+   */
+  discard(account: SuiteAccount): void {
+    const live = this.#live.get(account.id);
+    if (live?.account !== account) return;
+    const { webId } = live.identity;
+    // Fence pending work first, as sign-out does.
+    this.#epochs.set(webId, this.#epoch(webId) + 1);
+    this.#live.delete(account.id);
+    // The removal below is queued behind pod-auth's lock, and the manager lists the grant
+    // until then: a sign-in of this WebID meanwhile must authorize anew, not revive it.
+    this.#ended.set(webId, live.identity.grantId);
+    // Another tab may already have removed or replaced the grant: that one is not ours to end.
+    if (!this.#holds(live.identity)) return;
+    // The manager forgets the stored session before it revokes; a failed revocation changes
+    // nothing here, as for a cancelled sign-in.
+    void this.#manager?.remove(webId).catch(() => undefined);
   }
 
   /** The exact live account and grant this handle was made for, or nothing. */

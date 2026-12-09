@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { ResourceWriteError } from "../../pod/resource.js";
@@ -377,8 +378,7 @@ export function createLinkStore(
     (error instanceof ResourceWriteError || error instanceof IntegrationSyncError) &&
     error.status === 412;
   function unindex(url: string): void {
-    // A member set can outlive its index entry: a concurrent host may have stored the same
-    // URL in another document of the chain, and index() then moved the entry there.
+    // index() calls this for every URL it takes, indexed before or not.
     const previous = byPod.get(url);
     if (!previous) return;
     if (previous.remoteId && byRemote.get(previous.remoteId)?.podUrl === url)
@@ -392,6 +392,9 @@ export function createLinkStore(
     docOf.delete(url);
   }
   function index(link: SyncLink, slug: string, identity = true): void {
+    // A URL sits in one member set. commit() has already checked that a record indexed
+    // under another document is no longer stored there, so the record follows it here.
+    unindex(link.podUrl);
     byPod.set(link.podUrl, link);
     docOf.set(link.podUrl, slug);
     let members = docMembers.get(slug);
@@ -431,6 +434,29 @@ export function createLinkStore(
       )
         throw new DuplicateSyncIdentityError();
       remoteIds.add(link.remoteId);
+    }
+  }
+  /**
+   * A pod URL belongs to one document of its chain: `load()` refuses a URL stored in two, and
+   * so does a write that re-reads a document. A record this store indexes under another
+   * document is followed here only when that document no longer stores it (another host
+   * moved it); while both documents store it nothing is written.
+   */
+  async function checkOneDocument(
+    slug: string,
+    shard: number,
+    records: ReadonlyMap<string, SyncLink>,
+  ): Promise<void> {
+    const owners = new Map<string, StoredDoc>();
+    for (const url of records.keys()) {
+      const owner = docOf.get(url);
+      if (owner === undefined || owner === slug) continue;
+      let stored = owners.get(owner);
+      if (!stored) {
+        stored = await readDoc(shard, docIndex(owner));
+        owners.set(owner, stored);
+      }
+      if (stored.records.has(url)) throw new Error("Malformed or oversized sync links.");
     }
   }
   function docIndex(slug: string): number {
@@ -558,6 +584,7 @@ export function createLinkStore(
         throw new IntegrationSyncError(adapterId, "The sync link changed concurrently.", {
           status: 412,
         });
+      await checkOneDocument(slug, shard, doc.records);
       mutate(doc.records);
       if (doc.records.size > MAX_LINKS_PER_SHARD) throw new Error("Sync link shard is full.");
       // Validate the merged document BEFORE committing: a 412 may introduce a record

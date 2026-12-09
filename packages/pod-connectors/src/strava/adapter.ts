@@ -122,6 +122,7 @@ export function createStravaAdapter(limits?: RunLimits): IntegrationAdapter {
 
       for (const a of list) {
         // An activity with no id has no stable fragment IRI — skip it.
+        /* v8 ignore next -- @preserve: the window loop above only lists activities that have an id */
         if (!a || a.id === undefined || a.id === null) {
           skipped.skip();
           continue;
@@ -191,6 +192,7 @@ function nextCursor(
 ): string | undefined {
   let newest = previous ? Number.parseInt(previous, 10) || 0 : undefined;
   for (const activity of activities) {
+    /* v8 ignore next -- @preserve: its only caller passes the import's id-checked activity list */
     if (!activity || activity.id === undefined || activity.id === null) continue;
     const epoch = activityEpoch(activity);
     if (epoch !== undefined) newest = newest === undefined ? epoch : Math.max(newest, epoch);

@@ -61,6 +61,15 @@ describe("apple-health file import", () => {
     ).rejects.toThrow(/No importable records/);
   });
 
+  it("ignores a malformed self-closing Workout tag", async () => {
+    expect(
+      await workouts(
+        `<Workout/ workoutActivityType="HKWorkoutActivityTypeYoga">
+         <Workout workoutActivityType="HKWorkoutActivityTypeRunning"/>`,
+      ),
+    ).toEqual(["Running|-|-"]);
+  });
+
   it("stops at the row cap", async () => {
     const adapter: FileImportAdapter = {
       ...appleHealthFileAdapter,

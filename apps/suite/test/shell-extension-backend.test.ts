@@ -1316,6 +1316,30 @@ describe("sign-out", () => {
       Object.assign(new Event("storage"), { key: EXTENSION_SIGNED_OUT_KEY, newValue }),
     );
 
+  it("still marks the sign-out where the page has no randomUUID (an insecure context)", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    failing(f);
+    const uuid = vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+      throw new TypeError("crypto.randomUUID is not a function");
+    });
+    try {
+      expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    } finally {
+      uuid.mockRestore();
+    }
+    const stored = JSON.parse(String(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY))) as string[];
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatch(/^[0-9a-z]+-[0-9a-z]+$/);
+    // The marker still asks for a new approval before the next sign-in.
+    const later = another(f);
+    vi.mocked(f.stub.requestAccess as () => Promise<{ ok: boolean }>).mockResolvedValueOnce({
+      ok: false,
+    });
+    await expect(later.signIn(hint)).rejects.toEqual(new ExtensionSessionError("not-granted"));
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+  });
+
   it("says so when the extension keeps the binding, and asks for a new approval to sign in again", async () => {
     const f = fixture({ granted: true });
     await f.backend.signIn(hint);
@@ -1332,7 +1356,11 @@ describe("sign-out", () => {
     expect(f.listGrants).toHaveBeenCalledTimes(3); // Sign-in, then one check per failed attempt.
     await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
     // Remembered per origin, without a WebID or any other value.
-    expect(f.storage.setItem).toHaveBeenCalledExactlyOnceWith(EXTENSION_SIGNED_OUT_KEY, "1");
+    // The value is one random marker for this sign-out.
+    expect(f.storage.setItem).toHaveBeenCalledExactlyOnceWith(
+      EXTENSION_SIGNED_OUT_KEY,
+      expect.stringMatching(/^\["[0-9a-f-]{36}"\]$/),
+    );
 
     // The binding is still live, but signing in again takes the extension's consent window,
     // also from another tab or after a reload (a new backend over the same storage).
@@ -1343,7 +1371,7 @@ describe("sign-out", () => {
     });
     await expect(later.signIn(hint)).rejects.toEqual(new ExtensionSessionError("not-granted"));
     expect(f.stub.requestAccess).toHaveBeenCalledOnce();
-    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1"); // Declined: still signed out.
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull(); // Declined: still signed out.
     expect(await later.signIn(hint)).toEqual(account);
     expect(f.stub.requestAccess).toHaveBeenCalledTimes(2);
     // Approved in the extension: the next sign-in is an ordinary one again.
@@ -1357,7 +1385,7 @@ describe("sign-out", () => {
     await f.backend.signIn(hint);
     vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockResolvedValue(false);
     expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
-    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
     // The account list still (or again) names the account: a second tab that never saw a
     // state message (the binding is intact) published its own in-memory list.
     expect(await another(f).restore()).toBeNull();
@@ -1378,7 +1406,7 @@ describe("sign-out", () => {
     const result = await f.backend.signOut(account);
     expect(result).toEqual({ later: expect.any(Promise) });
     await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
-    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
     expect(await another(f).restore()).toBeNull();
     // Meanwhile a sign-in is not held up, and takes a new approval.
     expect(await f.backend.signIn(hint)).toEqual(account);
@@ -1463,7 +1491,7 @@ describe("sign-out", () => {
     expect(f.stub.disconnect).toHaveBeenCalledOnce();
     // Nothing was confirmed and nothing approved: the person is still told.
     expect(await result.later).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
-    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
     approve({ ok: true });
     expect(await signing).toEqual(account);
     expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
@@ -1490,10 +1518,10 @@ describe("sign-out", () => {
     answer(true);
     expect(await result.later).toBeUndefined();
     // Only the approval clears the key: until then a silent sign-in stays impossible.
-    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
     approve({ ok: false });
     await expect(signing).rejects.toThrow();
-    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
   });
 
   it("does not restore when another tab signs out while the restore is reading", async () => {
@@ -1520,7 +1548,7 @@ describe("sign-out", () => {
     expect(await restoring).toBeNull();
     await vi.advanceTimersByTimeAsync(5000);
     expect(await result.later).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
-    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
     expect(expiredB).not.toHaveBeenCalled();
     await expect(tabB.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
   });
@@ -1541,7 +1569,7 @@ describe("sign-out", () => {
     await vi.advanceTimersByTimeAsync(10);
     const result = (await f.backend.signOut(account)) as { later: Promise<unknown> };
     signedOutElsewhere(f);
-    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
     expect(f.stub.requestAccess).not.toHaveBeenCalled();
     answer([grantFor()]);
     // Signed in only through the consent window, which clears the key.
@@ -1567,7 +1595,7 @@ describe("sign-out", () => {
     const second = (await f.backend.signOut(account)) as { later: Promise<unknown> };
     answer(true);
     expect(await first.later).toBeUndefined();
-    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
     expect(await second.later).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
   });
 
@@ -1645,6 +1673,127 @@ describe("sign-out", () => {
     expect(f.stub.requestAccess).toHaveBeenCalledOnce();
   });
 
+  /** A disconnect that answers when the test says so. */
+  const answeringLater = (f: ReturnType<typeof fixture>) => {
+    let answer!: (ok: boolean) => void;
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    return (ok: boolean) => answer(ok);
+  };
+
+  it("does not let one tab's confirmed sign-out clear another tab's key", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    // Both tabs hold the account, and both sign out before either hears of the other.
+    const tabB = another(f);
+    expect(await tabB.restore()).toEqual(account);
+    const answer = answeringLater(f);
+    const first = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    failing(f);
+    const second = (await tabB.signOut(account)) as { later: Promise<unknown> };
+    expect(JSON.parse(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY) ?? "null")).toHaveLength(2);
+    // Tab A's disconnect is confirmed: it takes back its own marker and no other.
+    answer(true);
+    expect(await first.later).toBeUndefined();
+    expect(JSON.parse(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY) ?? "null")).toHaveLength(1);
+    // Tab B's was not: it still says so, and signing in still takes a new approval.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await second.later).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(await another(f).restore()).toBeNull();
+    await another(f).signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    // One approval ends every earlier sign-out, whichever tab made it.
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+  });
+
+  it("does not take a later sign-out in another tab for its own", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    const answer = answeringLater(f);
+    const first = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    // Another tab signs in through the consent window, then signs out; the binding stays.
+    const tabB = another(f);
+    expect(await tabB.signIn(hint)).toEqual(account);
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+    failing(f);
+    const second = (await tabB.signOut(account)) as { later: Promise<unknown> };
+    // Tab A's late answer belongs to a sign-out that the approval already ended.
+    answer(true);
+    expect(await first.later).toBeUndefined();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await second.later).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(f.stub.disconnect).toHaveBeenCalledTimes(3); // Tab A's one, tab B's two.
+    expect(await another(f).restore()).toBeNull();
+  });
+
+  it("gives no notice for a sign-out that an approval ended, though a later one set the key", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockReturnValueOnce(
+      new Promise(() => {}),
+    );
+    const first = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    // Another tab's approval ends that sign-out; its own sign-out then leaves the binding.
+    const tabB = another(f);
+    await tabB.signIn(hint);
+    failing(f);
+    const second = (await tabB.signOut(account)) as { later: Promise<unknown> };
+    await vi.advanceTimersByTimeAsync(5000);
+    // Only the tab whose sign-out still stands says so.
+    expect(await second.later).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(await first.later).toBeUndefined();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
+  });
+
+  it.each([
+    ["an earlier build's value", "1"],
+    ["an empty list", "[]"],
+    ["a list of something else", "[1]"],
+    ["text that is not JSON", "{"],
+  ])("reads %s as signed out, and one approval clears it", async (_label, value) => {
+    const f = fixture({ granted: true });
+    f.storage.setItem(EXTENSION_SIGNED_OUT_KEY, value);
+    expect(await f.backend.restore()).toBeNull();
+    expect(f.listGrants).not.toHaveBeenCalled();
+    expect(await f.backend.signIn(hint)).toEqual(account);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+    // A stale marker cannot hide the fresh sign-in after a reload.
+    expect(await another(f).restore()).toEqual(account);
+  });
+
+  it("keeps a marker it did not set (an earlier build's too) when its own sign-out is confirmed", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    // A tab still on the earlier build signed out; its storage event has not arrived here.
+    f.storage.setItem(EXTENSION_SIGNED_OUT_KEY, "1");
+    expect(await leave(f.backend)).toBeUndefined();
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe('["1"]');
+    expect(await another(f).restore()).toBeNull();
+  });
+
+  it("stays signed in when another tab takes its marker back and others remain", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    const changed = (oldValue: string | null, newValue: string | null) =>
+      f.win.dispatchEvent(
+        Object.assign(new Event("storage"), { key: EXTENSION_SIGNED_OUT_KEY, oldValue, newValue }),
+      );
+    // A list that only shrinks is a confirmed disconnect elsewhere, not a new sign-out.
+    changed('["a","b"]', '["b"]');
+    changed('["a","b"]', '["b","a"]');
+    expect(f.expired).not.toHaveBeenCalled();
+    await f.backend.fetchFor(account)(ROOT);
+    // A marker that was not there before is one.
+    changed('["b"]', '["b","c"]');
+    expect(f.expired).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
   it("leaves when another tab signs this origin out of the extension", async () => {
     const f = fixture({ granted: true });
     await f.backend.signIn(hint);
@@ -1693,7 +1842,7 @@ describe("sign-out", () => {
     failing(f);
     f.listGrants.mockRejectedValue(new Error("worker"));
     expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
-    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).not.toBeNull();
   });
 
   it("is an ordinary sign-out when a disconnect that failed is found to have happened", async () => {

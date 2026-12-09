@@ -192,6 +192,7 @@ class FileIndex {
     if (path) {
       for (const ancestor of pathAncestors(path)) {
         const node = this.paths.get(ancestor);
+        /* v8 ignore next -- @preserve: an indexed subject is in every ancestor node of its path, so each exists */
         if (!node) continue;
         node.exact.delete(subject);
         node.subtree.delete(subject);
