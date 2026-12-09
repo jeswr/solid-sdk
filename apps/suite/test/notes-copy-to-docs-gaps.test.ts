@@ -6,6 +6,8 @@ import { DocsStore } from "../src/apps/docs/lib/model/store";
 import {
   CopyToDocsPrivacyError,
   createNoteDocsConverter,
+  RESERVATION_GRACE_MS,
+  sweepAbandonedCopies,
 } from "../src/apps/notes/lib/copy-to-docs";
 import { readCappedBlob, UnreadableBodyError } from "../src/apps/notes/lib/images";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
@@ -27,6 +29,7 @@ const note: StoredNote = {
   etag: '"v1"',
 };
 beforeEach(() => {
+  localStorage.clear();
   vi.spyOn(DocsStore.prototype, "ensureRegistered").mockResolvedValue();
 });
 afterEach(() => vi.restoreAllMocks());
@@ -332,4 +335,195 @@ it("removes the folder made at an address that then collided, and keeps the copy
   expect(left).toContain(`${ROOT}docs/birds-2/`);
   expect(left).toContain(`${ROOT}docs/birds-2/assets/`);
   expect(left).toContain(`${ROOT}docs/birds-2.ttl`);
+});
+
+// pr539 D2 remainder (sst-zblo): a durable record, and folders whose create response was lost.
+const WEBID = `${ROOT}profile/card#me`;
+const LEDGER = `suite.notes.docs-reservations.${JSON.stringify([WEBID, ROOT])}`;
+type LedgerRecord = {
+  at: number;
+  reservation?: string;
+  images: [string, string][];
+  folders: string[];
+};
+const ledger = (): Record<string, LedgerRecord> => JSON.parse(localStorage.getItem(LEDGER) ?? "{}");
+/** Re-file every record as if an earlier, closed session had left it a day ago. */
+function fromClosedSession() {
+  const records = Object.values(ledger());
+  localStorage.setItem(
+    LEDGER,
+    JSON.stringify(
+      Object.fromEntries(
+        records.map((entry, index) => [`closed-${index}`, { ...entry, at: entry.at - 1 }]),
+      ),
+    ),
+  );
+}
+const sweep = (f: Awaited<ReturnType<typeof fixture>>, now = Date.now() + RESERVATION_GRACE_MS) =>
+  sweepAbandonedCopies({ fetchImpl: f.http, podRoot: ROOT, webId: WEBID, now });
+
+it("records an unfinished copy durably, and a later session removes what it left (sst-zblo)", async () => {
+  const f = await fixture();
+  breakSecondImage(f);
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Image unavailable");
+  const [entry] = Object.values(ledger());
+  expect(entry?.reservation).toBe(`${ROOT}docs/birds.ttl`);
+  expect(entry?.images).toHaveLength(1);
+  expect(entry?.folders).toEqual([]);
+  // The tab closes without abandoning: the copy's own record is never swept while it is live.
+  await sweep(f);
+  expect(reserved(f).length).toBeGreaterThan(1);
+  fromClosedSession();
+  // Too young: a copy in another tab may still be retried.
+  await sweep(f, Date.now());
+  expect(reserved(f).length).toBeGreaterThan(1);
+  await sweep(f);
+  expect(reserved(f)).toEqual([]);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+  expect((await f.pod.fetch(SOURCE)).status).toBe(200);
+});
+
+it("drops the record of a finished copy, and of one abandoned and cleaned up (sst-zblo)", async () => {
+  const f = await fixture();
+  await f.convert(note, "copy", f.dependencies);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+  const g = await fixture();
+  breakSecondImage(g);
+  await expect(g.convert(note, "copy", g.dependencies)).rejects.toThrow("Image unavailable");
+  expect(localStorage.getItem(LEDGER)).not.toBeNull();
+  await g.convert.abandon();
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+});
+
+it("keeps the record when the abandoned copy's clean-up cannot reach the pod (sst-zblo)", async () => {
+  const f = await fixture();
+  const state = breakSecondImage(f);
+  const broken = f.http.getMockImplementation() as typeof fetch;
+  let offline = false;
+  f.http.mockImplementation(async (url, init) => {
+    if (offline) throw new TypeError("Failed to fetch");
+    return broken(url, init);
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Image unavailable");
+  offline = true;
+  await f.convert.abandon();
+  expect(Object.values(ledger())[0]?.reservation).toBe(`${ROOT}docs/birds.ttl`);
+  // Still unreachable in the next session: the record stays.
+  await sweep(f);
+  expect(Object.values(ledger())).toHaveLength(1);
+  offline = false;
+  state.broken = false;
+  await sweep(f);
+  expect(reserved(f)).toEqual([]);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+});
+
+it("removes a folder whose create response was lost, and starts the retry at the same address (sst-zblo)", async () => {
+  const f = await fixture();
+  let lost = true;
+  f.http.mockImplementation(async (url, init) => {
+    const response = await f.pod.fetch(url, init);
+    if (lost && init?.method === "PUT" && String(url) === `${ROOT}docs/birds/updates/`) {
+      lost = false;
+      throw new TypeError("Lost response");
+    }
+    return response;
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Lost response");
+  expect(reserved(f)).toEqual([]);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+  expect((await f.convert(note, "copy", f.dependencies)).url).toBe(`${ROOT}docs/birds.ttl`);
+});
+
+it("never removes a lost-response folder that belongs to an existing document (sst-zblo)", async () => {
+  const f = await fixture();
+  await f.pod.fetch(`${ROOT}docs/birds.ttl`, {
+    method: "PUT",
+    body: "<#it> a <https://schema.org/DigitalDocument> .",
+    headers: { "content-type": "text/turtle" },
+  });
+  await f.pod.fetch(`${ROOT}docs/birds/`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+  });
+  f.http.mockImplementation(async (url, init) => {
+    // The server refused (the folder exists), but the answer never arrived.
+    if (init?.method === "PUT" && String(url) === `${ROOT}docs/birds/`)
+      throw new TypeError("Lost response");
+    return f.pod.fetch(url, init);
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Lost response");
+  expect(reserved(f)).toContain(`${ROOT}docs/birds/`);
+  expect(f.http.mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+});
+
+it("keeps a part-made folder it could not reach for a later session, then removes it (sst-zblo)", async () => {
+  const f = await fixture();
+  let offline = false;
+  f.http.mockImplementation(async (url, init) => {
+    if (offline) throw new TypeError("Failed to fetch");
+    if (init?.method === "PUT" && String(url) === `${ROOT}docs/birds/updates/`) {
+      offline = true;
+      return new Response(null, { status: 503 });
+    }
+    return f.pod.fetch(url, init);
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow();
+  expect(Object.values(ledger())[0]?.folders).toEqual([`${ROOT}docs/birds/`]);
+  await f.convert.abandon();
+  expect(Object.values(ledger())[0]?.folders).toEqual([`${ROOT}docs/birds/`]);
+  offline = false;
+  await sweep(f);
+  expect(reserved(f)).toEqual([]);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+});
+
+it("starts afresh when a retried copy's reservation was swept meanwhile (sst-zblo)", async () => {
+  const f = await fixture();
+  const state = breakSecondImage(f);
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Image unavailable");
+  // Another session removed the reservation and its image.
+  for (const [url] of [...f.pod.snapshot().resources, ...f.pod.snapshot().containers]
+    .filter(([url]) => url.startsWith(`${ROOT}docs/birds`))
+    .sort(([a], [b]) => b.length - a.length))
+    await f.pod.fetch(url, { method: "DELETE" });
+  state.broken = false;
+  const document = await f.convert(note, "copy", f.dependencies);
+  expect(document.url).toBe(`${ROOT}docs/birds.ttl`);
+  expect(f.images()).toHaveLength(2);
+  expect(reserved(f)).toContain(`${ROOT}docs/birds/comments/`);
+});
+
+it("ignores malformed or out-of-scope records, and copies without storage (sst-zblo)", async () => {
+  const f = await fixture();
+  const valid = { at: 0, images: [], folders: [] };
+  localStorage.setItem(
+    LEDGER,
+    JSON.stringify({
+      a: null,
+      b: { ...valid, at: "0" },
+      c: { ...valid, folders: [`${ROOT}notes/`] },
+      d: { ...valid, folders: [`${ROOT}docs/../notes/`] },
+      e: { ...valid, images: [[`${ROOT}notes/media/bird.png`, '"1"']] },
+      f: { ...valid, images: [[`${ROOT}docs/x/assets/a.png`, 1]] },
+      g: { ...valid, images: ["x"] },
+      h: { ...valid, reservation: `${ROOT}docs/x/` },
+      i: { ...valid, reservation: `${ROOT}notes/x.ttl` },
+      j: { ...valid, folders: "x" },
+      k: { ...valid, images: "x" },
+    }),
+  );
+  await sweep(f);
+  expect(f.http).not.toHaveBeenCalled();
+  localStorage.setItem(LEDGER, "not json");
+  await sweep(f);
+  expect(f.http).not.toHaveBeenCalled();
+  // Storage that refuses writes never fails a copy.
+  vi.spyOn(Object.getPrototypeOf(localStorage), "setItem").mockImplementation(() => {
+    throw new Error("QuotaExceededError");
+  });
+  breakSecondImage(f);
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Image unavailable");
+  await f.convert.abandon();
+  expect(reserved(f)).toEqual([]);
 });

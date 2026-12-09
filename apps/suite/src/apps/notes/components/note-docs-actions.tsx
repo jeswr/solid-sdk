@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
 import {
@@ -22,10 +23,14 @@ import {
   createNoteDocsConverter,
   createNoteDocsPrivacy,
   type NoteDocsMode,
+  sweepAbandonedCopies,
 } from "../lib/copy-to-docs";
 import type { StoredNote } from "../lib/model/store";
 import { useNotesContext } from "../state/notes-context";
 import { ConfirmDialog } from "./controls";
+
+/** Accounts and pods whose abandoned Copy to Docs records this tab has already swept. */
+const swept = new Set<string>();
 
 export function NoteDocsActions({
   disabled,
@@ -49,6 +54,17 @@ export function NoteDocsActions({
 }) {
   const { session, store, move } = useNotesContext();
   const converter = useRef(createNoteDocsConverter());
+  useEffect(() => {
+    // Once per tab and account: remove what copies of a closed or reloaded session left in Docs.
+    const key = JSON.stringify([session.webId, session.storageUrl]);
+    if (swept.has(key)) return;
+    swept.add(key);
+    void sweepAbandonedCopies({
+      fetchImpl: session.fetch,
+      podRoot: session.storageUrl,
+      webId: session.webId,
+    }).catch(() => {});
+  }, [session]);
   useEffect(() => {
     const owned = converter.current;
     // A failed copy that nobody can retry any more must not leave its Docs folders behind.
