@@ -7,21 +7,21 @@ import { createPodClient } from "@jeswr/storage-client";
 import { Authorization } from "@solid/object";
 import { DataFactory } from "n3";
 import { expect, it } from "vitest";
-import { createDiaryStore } from "../src/apps/health/lib/data/diary";
+import { createDiaryStore, type DiaryDraft } from "../src/apps/health/lib/data/diary";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { toTurtle } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const ROOT = "https://diary-acl.test/";
 const OWNER = `${ROOT}profile#me`;
-const meal = {
+const meal: DiaryDraft = {
   kind: "meal",
   at: new Date("2026-11-01T12:00:00Z"),
   foods: ["Oats"],
   ingredients: "",
   tags: [],
   note: "",
-} as const;
+};
 
 async function ownerOnly(fetch: typeof globalThis.fetch, url: string) {
   const { storage } = await createPodClient({ fetch, storage: ROOT });
