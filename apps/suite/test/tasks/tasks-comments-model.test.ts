@@ -25,6 +25,35 @@ describe("task annotations", () => {
     expect(comments.container).toBe(`${folder}comments/`);
     expect((await comments.create("Comment")).target).toBe(task.task.id);
   });
+  it("opening a task reads only its own and un-prefixed legacy comments (sst-hin2)", async () => {
+    const { comments, pod, store, inbox, task } = await setup();
+    const other = await store.createTask(inbox, { state: "open", title: "Other" });
+    const theirs = store.comments(inbox, other);
+    for (const text of ["One", "Two", "Three"]) await theirs.create(text, webId, now);
+    const root = await comments.create("Mine", webId, now);
+    expect(root.url).toMatch(
+      new RegExp(`/comments/${task.url.split("/").pop()?.replace(".ttl", "")}\\.[0-9a-f-]+\\.ttl$`),
+    );
+    await comments.reply(root, "Reply");
+    // A comment an older client wrote under a bare UUID is still found.
+    const legacy = `${comments.container}${crypto.randomUUID()}.ttl`;
+    const data = await pod.dataset(root.url);
+    const moved = (await serialize(data)).replaceAll(root.url, legacy);
+    pod.seed(legacy, moved);
+    const before = pod.requests.length;
+    const threads = await comments.list();
+    expect(threads.map(({ root }) => root.text)).toEqual(["Mine", "Mine"]);
+    expect(threads.flatMap(({ replies }) => replies.map((reply) => reply.text))).toEqual(["Reply"]);
+    const reads = pod.requests
+      .slice(before)
+      .filter((request) => request.method === "GET" && request.url !== comments.container);
+    expect(reads).toHaveLength(3);
+    expect((await theirs.list()).map(({ root }) => root.text).sort()).toEqual([
+      "One",
+      "Three",
+      "Two",
+    ]);
+  });
   it("breaks creation-time ties by resource URL and rejects replies targeting replies", async () => {
     const { comments, pod } = await setup();
     const a = await comments.create("A", webId, now);
