@@ -129,8 +129,8 @@
     "@types/node": "^25.9.2",
     "jsonld-streaming-parser": "^5.0.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11",
-    "@vitest/coverage-v8": "^4.1.11",
+    "vitest": "^4.1.12",
+    "@vitest/coverage-v8": "^4.1.12",
     "@rdfjs/types": "^2.0.1"
   },
   "mirrorPublish": {

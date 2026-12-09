@@ -171,13 +171,32 @@ describe("§10 task merge — preserves untouched triples + the dual-predicate c
       return existing.getObjects(TASK_SUBJ, `${WF}dateDue`, null).map((o) => o.value);
     };
     const zoneless = '"2026-03-01T10:00:00"^^xsd:dateTime';
+    const clear = () => {
+      const prefixes = `@prefix wf: <${WF}> . @prefix dct: <${DCT}> . @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .`;
+      const existing = parseTurtle(
+        `${prefixes} <${TASK_SUBJ}> a wf:Task ; dct:title "Old" ; wf:dateDue ${zoneless} .`,
+        TASK_URL,
+      );
+      (document.createElement("test-task-form") as TestTaskForm).runMerge(
+        parseTurtle(`${prefixes} <urn:m> a wf:Task ; dct:title "New" .`, TASK_URL),
+        existing,
+        TASK_URL,
+      );
+      return existing.getObjects(TASK_SUBJ, `${WF}dateDue`, null).map((o) => o.value);
+    };
+    // A form that emits no due date at all still clears it.
+    expect(clear()).toEqual([]);
     // Unchanged: the foreign literal stays exactly as stored, whatever the host zone.
     expect(run(zoneless, zoneless)).toEqual(["2026-03-01T10:00:00"]);
     // Changed: the new zoneless value is converted to an instant with an explicit Z.
     const changed = run(zoneless, '"2026-03-02T10:00:00"^^xsd:dateTime');
     expect(changed).toEqual([new Date("2026-03-02T10:00:00").toISOString()]);
-    // A plain string that merely looks like a dateTime is not written as a due date.
-    expect(run(zoneless, '"2026-03-01T10:00:00"')).toEqual([]);
+    // A plain string that merely looks like a dateTime is not written as a due date, and it
+    // does not clear the stored one either (lane 5 part 2 review, D6 nit).
+    expect(run(zoneless, '"2026-03-02T10:00:00"')).toEqual(["2026-03-01T10:00:00"]);
+    expect(run('"2026-03-01T10:00:00Z"^^xsd:dateTime', '"not a date"')).toEqual([
+      "2026-03-01T10:00:00Z",
+    ]);
   });
 
   it("does NOT do a naive replace: a foreign predicate the shape ignores is kept", () => {

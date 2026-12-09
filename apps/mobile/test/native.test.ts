@@ -785,7 +785,7 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(ios).toContain("pnpm --filter @jeswr/app-mobile run sync:ios");
     expect(ios.replace(releaseGuard, "")).not.toMatch(/MOBILE_DEBUG|SUITE_URL|ios-e2e\.mjs/);
     expect(job).toContain("runs-on: macos-15");
-    expect(job).toContain("timeout-minutes: 45");
+    expect(job).toContain("timeout-minutes: 75");
     expect(job).toContain("node-version: 24");
     expect(job).toContain("SUITE_URL: http://localhost:4173");
     expect(job).toContain('MOBILE_DEBUG: "1"');
@@ -836,6 +836,22 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(job).toContain("TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}");
   });
 
+  test("runs the bundled-origin check after the remote fixture, without the fixture origin (MOB-P3c)", () => {
+    const step =
+      job.match(/ {6}- name: Exercise the bundled origin[\s\S]*?(?= {6}- |$(?![\s\S]))/)?.[0] ?? "";
+    expect(step).toContain("node apps/mobile/e2e/ios-bundled.mjs");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
+    expect(step).toContain("TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
+    expect(step).toContain("if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}");
+    expect(job.indexOf("node apps/mobile/e2e/ios-e2e.mjs")).toBeLessThan(job.indexOf(step));
+    const driver = read("e2e/ios-bundled.mjs");
+    expect(driver).toContain('"-only-testing:AppUITests/FixtureTests/testBundledOrigin"');
+    expect(driver).toContain('SUITE_MODE: "bundled"');
+    expect(driver).toContain("delete env.SUITE_URL");
+    expect(read("ios/App/AppUITests/FixtureTests.swift")).toContain("func testBundledOrigin()");
+  });
+
   test("uploads the result bundle and artifacts on failure", () => {
     expect(job).toContain("if: failure()");
     expect(job).toContain("uses: actions/upload-artifact@v4");
@@ -843,7 +859,9 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(job).toContain("path: apps/mobile/e2e/artifacts/");
     const driver = read("e2e/ios-e2e.mjs");
     expect(driver).toContain('join(artifacts, "AppUITests.xcresult")');
-    expect(driver).toContain('"-only-testing:AppUITests"');
+    expect(driver).toContain(
+      '"-only-testing:AppUITests/FixtureTests/testFixtureAndForeignNavigation"',
+    );
     expect(driver).toMatch(/"-configuration",\s*"Debug"/);
   });
 });

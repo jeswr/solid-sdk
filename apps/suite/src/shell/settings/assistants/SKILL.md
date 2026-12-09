@@ -17,14 +17,22 @@ unknown RDF fields. Reconnect reloads, and errors offer Retry. Container 404 is 
 
 Demo fixtures use typed accessors and n3.Writer, with a literal-value privacy regression fixture.
 Test copy, tabs, configuration and all audit states; run the six viewport/theme functional and
-visual specs. Record/revoke UI is outside S1. Mention token rotation for single-user servers.
+visual specs. ConnectedAssistants lists <=100 direct 32-hex TTL records with concurrency 6 through the
+owner session and generated parser. Report unreadable counts, sort active rows by last used,
+and keep disconnected/expired entries under Previously connected. Label unverified app names
+for opaque DCR client IDs. Disconnect uses AlertDialog, fresh GET + strong ETag and If-Match,
+refetching/reapplying once on 412. Already revoked succeeds; all other failures show only
+"Couldn't disconnect. Try again." Abort on account/offline transitions and ignore late replies.
+Show matched connection names in audit rows without expanding its field whitelist. Browser,
+shell-css and six-project visual specs include connected/disconnect states; never cache authority. Mention token rotation for single-user servers.
 
 Use mcp-connections' personalDataCategoryLabel for every audit category, and map the four
 decision tokens to readable text. Format dates with Intl.DateTimeFormat in the viewer's
 local timezone (do not force UTC). Only a /clients/ URL whose host equals the configured
 MCP server host gets the registered-assistant label; otherwise show host and shortened path.
 Never display query or fragment. Session Retry remounts PodSessionProvider to reopen it.
-The transport consumes readBoundedText from guarded-fetch with a 256 KiB cap and abort
-signal; retain fixed, cause-free errors. useOnline and dpvPurposeLabel live in shell/lib.
+One readDocument path consumes readBoundedText from guarded-fetch with a 256 KiB audit/listing
+cap, a 64 KiB connection-record cap and an abort signal; require HTTP 200 and fresh uncached
+bytes, and retain fixed, cause-free errors. useOnline and dpvPurposeLabel live in shell/lib.
 Share e2e/visual/baselines.ts with the component spec: screenshot 375-light and 1280-dark,
-run axe for every viewport/theme. Keep read.ts and copy.ts at 100% coverage.
+run axe for every viewport/theme. Keep all assistants/*.ts logic, including connections.ts, at 100% coverage.

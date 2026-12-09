@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { expect, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/__tasks-test-reset", (route) =>
@@ -17,6 +19,8 @@ test.beforeEach(async ({ page }) => {
     });
   });
   await page.unroute("**/__tasks-test-reset");
+  // Tasks sits behind the session guard: start with the demo account remembered.
+  await seedDemoSession(page);
 });
 
 async function sidebar(page: Page) {

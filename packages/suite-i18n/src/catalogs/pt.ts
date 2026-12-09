@@ -94,6 +94,8 @@ export const pt = {
     signOut: "Terminar sessão",
     signOutAll: "Sair de todas as contas",
     signOutError: "Sessão terminada aqui. O fornecedor não conseguiu concluir.",
+    extensionStillConnected:
+      "A extensão Solid ainda tem acesso a este site. Para o remover, abra o painel lateral da extensão e escolha «Revoke».",
     shortcuts: "Atalhos de teclado",
     report: "Comunicar um problema",
     about: "Sobre o Solid Suite",

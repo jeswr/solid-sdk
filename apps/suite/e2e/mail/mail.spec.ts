@@ -1,36 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, type TestInfo, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
-import { seedDemoSession } from "../demo-session";
+import { resetMailDemo } from "./helpers";
 
 const sample = fileURLToPath(new URL("../../public/samples/sample-mailbox.mbox", import.meta.url));
 test.use({ locale: "en" });
 test.beforeEach(async ({ page }) => {
-  await page.route("**/__mail-test-reset", (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      body: "<!doctype html><title>Reset demo pod</title>",
-    }),
-  );
-  await page.goto("/__mail-test-reset");
-  await page.evaluate(async () => {
-    localStorage.clear();
-    sessionStorage.clear();
-    await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.deleteDatabase("solid-suite-demo");
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
-      request.onblocked = () => reject(new Error("Demo pod database deletion blocked"));
-    });
-  });
-  await page.unroute("**/__mail-test-reset");
-  await seedDemoSession(page);
-  await page.goto("/mail");
-  await expect(page.getByRole("heading", { name: "Mail", level: 1, exact: true })).toBeVisible();
+  await resetMailDemo(page);
 });
 async function capture(page: Page, info: TestInfo, view: string) {
   await page.evaluate(() => document.fonts.ready);

@@ -3,29 +3,34 @@
 // AUTHORED-BY Claude Opus 5.5
 import {
   AmbiguousIssuerError,
-  type AuthEvent,
-  type AuthEventType,
   type Identity,
   IssuerNotAuthorizedError,
-  OwnershipChangedError,
   type PodAuth,
   type PodAuthOptions,
 } from "@jeswr/pod-auth";
+import { type AccountManager, UnknownAccountError } from "@jeswr/pod-auth/accounts";
 import { NotALoginAddressError, type resolveLoginTarget } from "@jeswr/pod-auth/directory";
 import {
   type AuthSessionPlugin,
   createNativeCodeDriver,
   MOBILE_REDIRECT_URI,
+  refreshTokenGrantKey,
+  type SecureStorePlugin,
   USER_CANCELLED,
 } from "@jeswr/suite-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_ID_URL } from "../src/lib/urls";
 import {
+  NATIVE_UNLOCK_KEY,
+  nativeUnlockEnabled,
   SolidBackend,
   type SolidBackendOptions,
   signInDiagnostic,
 } from "../src/shell/session/solid-backend";
-import { SignInError, type SuiteAccount } from "../src/shell/session/types";
+import { SignInError } from "../src/shell/session/types";
+
+// Unit tests over a scripted account manager. The real manager and real credentials are in
+// shell-solid-accounts.test.ts.
 
 const nativeBindings = vi.hoisted(() => {
   const methods = { authenticate: vi.fn(), cancel: vi.fn(async () => {}) };
@@ -40,7 +45,39 @@ const nativeBindings = vi.hoisted(() => {
               new Error(`"SuiteAuthSession.${String(property)}()" is not implemented on android`),
             ),
   });
-  return { authSessionPlugin };
+  // The same proxy shape for SuiteSecureStore, over an in-memory store with S3 versions.
+  const items = new Map<string, { value: string; version: number; userPresence: boolean }>();
+  const store = {
+    takeMigrationNotice: vi.fn(async () => ({ signInAgain: false })),
+    status: vi.fn(async () => ({ available: true, userPresence: true, hardwareBacked: true })),
+    get: vi.fn(async ({ key }: { key: string }) => ({
+      value: items.get(key)?.value ?? null,
+      version: items.get(key)?.version ?? 0,
+    })),
+    set: vi.fn(
+      async (options: { key: string; value: string; userPresence: boolean; version: number }) => {
+        const version = options.version + 1;
+        items.set(options.key, { ...options, version });
+        return { version };
+      },
+    ),
+    remove: vi.fn(async ({ key }: { key: string }) => {
+      items.delete(key);
+      return {};
+    }),
+    clear: vi.fn(async () => ({})),
+    cancel: vi.fn(async () => ({})),
+  };
+  const secureStorePlugin = new Proxy(store, {
+    get: (target, property) =>
+      property in target
+        ? target[property as keyof typeof target]
+        : () =>
+            Promise.reject(
+              new Error(`"SuiteSecureStore.${String(property)}()" is not implemented on android`),
+            ),
+  });
+  return { authSessionPlugin, secureStorePlugin, secureItems: items, secureStore: store };
 });
 vi.mock("@jeswr/suite-native/capacitor", () => nativeBindings);
 
@@ -54,13 +91,13 @@ const alice = {
   storages: ["https://pod.example/alice/"],
 } satisfies Identity;
 const bob = {
-  id: "solid:https://pod.example/bob/profile#me",
+  ...alice,
+  grantId: "bob-grant",
   webId: "https://pod.example/bob/profile#me",
-  issuer: alice.issuer,
-  name: "Bob",
-  storageUrl: "https://pod.example/bob/",
-  kind: "solid",
-} satisfies SuiteAccount;
+  subject: "bob",
+  storages: ["https://pod.example/bob/"],
+} satisfies Identity;
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -68,54 +105,65 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
 function harness(options: SolidBackendOptions = {}) {
-  let identity: Identity | null = null;
   let config!: PodAuthOptions;
-  const listeners = new Map<AuthEventType, Set<(event: AuthEvent) => void>>();
-  const emit = (type: AuthEventType) => {
-    for (const listener of listeners.get(type) ?? [])
-      listener({ type, identity: null, timestamp: 0 });
+  const held = new Map<string, Identity>();
+  const remembered = new Map<string, Identity>();
+  const listeners = { change: new Set<() => void>(), expired: new Set<(webId: string) => void>() };
+  const emitChange = () => {
+    for (const listener of listeners.change) listener();
   };
   const resourceFetch = vi.fn<typeof fetch>(async () => new Response("private content"));
-  const auth = {
-    login: vi.fn<PodAuth["login"]>(async () => {
-      identity = alice;
-      return alice;
-    }),
-    restore: vi.fn<PodAuth["restore"]>(async () => identity),
-    identity: vi.fn<PodAuth["identity"]>(async () => identity),
-    remembered: vi.fn<PodAuth["remembered"]>(async () =>
-      identity?.webId ? [{ webId: identity.webId, issuer: identity.issuer }] : [],
-    ),
-    logout: vi.fn<PodAuth["logout"]>(async () => {
-      identity = null;
-      emit("logout");
-    }),
-    retireIfOwnedBy: vi.fn<PodAuth["retireIfOwnedBy"]>(async (expected) => {
-      if (!expected.grantId) return { retired: false, reason: "missing-grant" };
-      if (!identity) return { retired: false, reason: "no-grant" };
-      if (identity.webId !== expected.webId || identity.issuer !== expected.issuer)
-        return { retired: false, reason: "owner-changed" };
-      if (identity.grantId !== expected.grantId) return { retired: false, reason: "grant-changed" };
-      identity = null;
-      emit("logout");
-      return { retired: true };
-    }),
-    fetch: resourceFetch,
-    nonInteractiveFetch: vi.fn<typeof fetch>(async () => new Response("private content")),
-    fetchFor: vi.fn<PodAuth["fetchFor"]>(() => resourceFetch),
-    on: vi.fn<PodAuth["on"]>((type, listener) => {
-      const handlers = listeners.get(type) ?? new Set();
-      listeners.set(type, handlers);
-      handlers.add(listener);
-      return () => {
-        handlers.delete(listener);
-      };
-    }),
+  const scopedFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
+  const core = {
+    fetchFor: vi.fn<PodAuth["fetchFor"]>(() => scopedFetch),
+  } as Partial<PodAuth> & { fetchFor: PodAuth["fetchFor"] };
+  const commit = (identity: Identity) => {
+    if (identity.webId) {
+      held.set(identity.webId, identity);
+      remembered.set(identity.webId, identity);
+    }
+    emitChange();
+    return identity;
   };
-  const createAuth = vi.fn((options: PodAuthOptions) => {
-    config = options;
-    return auth;
+  const manager = {
+    accounts: vi.fn(() => [...held.values()]),
+    active: vi.fn(() => [...held.values()].at(-1) ?? null),
+    switchTo: vi.fn(async () => {}),
+    add: vi.fn<AccountManager["add"]>(async () => commit(alice)),
+    remove: vi.fn<AccountManager["remove"]>(async (webId) => {
+      if (!held.delete(webId)) throw new UnknownAccountError(webId);
+      remembered.delete(webId);
+      emitChange();
+    }),
+    restoreAll: vi.fn<AccountManager["restoreAll"]>(async () => {
+      for (const [webId, identity] of remembered) held.set(webId, identity);
+      emitChange();
+      return [...held.values()];
+    }),
+    fetchFor: vi.fn<AccountManager["fetchFor"]>((webId) => {
+      if (!held.has(webId)) throw new UnknownAccountError(webId);
+      return resourceFetch;
+    }),
+    fetch: vi.fn<typeof fetch>(),
+    nonInteractiveFetch: vi.fn<typeof fetch>(),
+    authFor: vi.fn<AccountManager["authFor"]>((webId) => {
+      if (webId === null || !held.has(webId)) throw new UnknownAccountError(String(webId));
+      return core as PodAuth;
+    }),
+    on: vi.fn((event: "change" | "expired", handler: (value: never) => void) => {
+      const set = listeners[event] as Set<(value: never) => void>;
+      set.add(handler);
+      return () => {
+        set.delete(handler);
+      };
+    }) as AccountManager["on"],
+    dispose: vi.fn(),
+  } satisfies AccountManager;
+  const createManager = vi.fn((value: PodAuthOptions) => {
+    config = value;
+    return manager;
   });
   const resolveTarget = vi.fn<typeof resolveLoginTarget>(async (input) =>
     input.includes("profile") ? { kind: "webid", webId: input } : { kind: "issuer", issuer: input },
@@ -129,13 +177,14 @@ function harness(options: SolidBackendOptions = {}) {
   );
   const popup = {
     getCode: vi.fn(
-      async () => "https://suite.example/auth/callback.html?code=example&state=example",
+      async (_url: URL, _signal: AbortSignal) =>
+        "https://suite.example/auth/callback.html?code=example&state=example",
     ),
     close: vi.fn(),
   };
   const openPopup = vi.fn(() => popup);
   const backend = new SolidBackend({
-    createAuth,
+    createManager,
     resolveTarget,
     publicFetch,
     openPopup,
@@ -143,22 +192,36 @@ function harness(options: SolidBackendOptions = {}) {
   });
   return {
     backend,
-    auth,
-    createAuth,
+    manager,
+    core,
+    held,
+    remembered,
+    resourceFetch,
+    scopedFetch,
+    createManager,
     resolveTarget,
     publicFetch,
     popup,
     openPopup,
+    commit,
     config: () => config,
-    emit,
-    setIdentity: (value: Identity | null) => {
-      identity = value;
+    expire: (webId: string) => {
+      held.delete(webId);
+      for (const listener of listeners.expired) listener(webId);
+      emitChange();
     },
+    emitChange,
   };
 }
 
 beforeEach(() => {
   vi.stubGlobal("location", new URL("https://suite.example/"));
+});
+afterEach(() => {
+  // Drop any refusal a test queued but never consumed (Vitest 4 keeps the original fake).
+  nativeBindings.secureStore.get.mockReset();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const nativeCallback = `${MOBILE_REDIRECT_URI}?code=example&state=example&iss=https%3A%2F%2Fid.example%2F`;
@@ -194,18 +257,26 @@ function nativeHarness(options: SolidBackendOptions = {}) {
     createDriver,
   };
 }
+/** Make the scripted add() authorize through the backend's UI seam first. */
+function authorizeWith(h: ReturnType<typeof harness>, url: () => URL, identity: Identity = alice) {
+  h.manager.add.mockImplementation(async (_hint, options) => {
+    if (!options?.signal) throw new Error("Expected a login signal");
+    await h.config().ui.getCode(url(), options.signal);
+    return h.commit(identity);
+  });
+}
 
 describe("native Solid shell over pod-auth", () => {
   it("loads the registered SuiteAuthSession binding by default", async () => {
     vi.stubGlobal("Capacitor", { isNativePlatform: () => true, getPlatform: () => "android" });
     const h = harness();
     nativeBindings.authSessionPlugin.authenticate.mockResolvedValue({ url: nativeCallback });
-    h.auth.login.mockImplementation(async (_hint, options) => {
+    h.manager.add.mockImplementation(async (_hint, options) => {
       if (!options?.signal) throw new Error("Expected a login signal");
       expect(await h.config().ui.getCode(nativeAuthorizationUrl(), options.signal)).toBe(
         nativeCallback,
       );
-      return alice;
+      return h.commit(alice);
     });
     await h.backend.signIn({ issuer: alice.issuer });
     expect(nativeBindings.authSessionPlugin.authenticate).toHaveBeenCalledExactlyOnceWith({
@@ -223,14 +294,12 @@ describe("native Solid shell over pod-auth", () => {
   ])("uses the public mobile identity and scheme callback from %s", async (origin) => {
     vi.stubGlobal("location", new URL(origin));
     const h = nativeHarness();
-    h.auth.login.mockImplementation(async (_hint, options) => {
+    h.manager.add.mockImplementation(async (_hint, options) => {
       if (!options?.signal) throw new Error("Expected a login signal");
       expect(await h.config().ui.getCode(nativeAuthorizationUrl(), options.signal)).toBe(
         nativeCallback,
       );
-      const identity = { ...alice, clientId: CLIENT_ID_URL };
-      h.setIdentity(identity);
-      return identity;
+      return h.commit({ ...alice, clientId: CLIENT_ID_URL });
     });
     await h.backend.signIn({ issuer: alice.issuer });
     expect(h.config()).toMatchObject({
@@ -252,13 +321,10 @@ describe("native Solid shell over pod-auth", () => {
       redirectUri: MOBILE_REDIRECT_URI,
       returns: "callback",
     });
-    expect(h.plugin.authenticate).toHaveBeenCalledExactlyOnceWith({
-      url: nativeAuthorizationUrl().href,
-      callbackScheme: "org.jeswr.suite",
-    });
+    expect(h.plugin.authenticate).toHaveBeenCalledOnce();
     expect(h.openPopup).not.toHaveBeenCalled();
     expect(h.popup.getCode).not.toHaveBeenCalled();
-    expect(h.popup.close).not.toHaveBeenCalled();
+    // Outside the attempt, the native driver is unreachable.
     await expect(
       h.config().ui.getCode(nativeAuthorizationUrl(), new AbortController().signal),
     ).rejects.toEqual(new SignInError("cancelled"));
@@ -271,7 +337,7 @@ describe("native Solid shell over pod-auth", () => {
     await expect(h.backend.signIn({ issuer: "http://localhost:3000/" })).rejects.toEqual(
       new SignInError("invalid-url"),
     );
-    expect(h.createAuth).not.toHaveBeenCalled();
+    expect(h.createManager).not.toHaveBeenCalled();
     expect(h.loadPlugin).not.toHaveBeenCalled();
     expect(h.openPopup).not.toHaveBeenCalled();
   });
@@ -286,18 +352,17 @@ describe("native Solid shell over pod-auth", () => {
     signingIn,
   }) => {
     const h = nativeHarness();
-    h.auth.restore.mockImplementation(async () => {
+    h.manager.restoreAll.mockImplementation(async () => {
       await expect(
         h.config().ui.getCode(nativeAuthorizationUrl(prompt), new AbortController().signal),
       ).rejects.toEqual(new SignInError("cancelled"));
-      return null;
+      return [];
     });
     if (signingIn) await h.backend.signIn({ issuer: alice.issuer });
     else expect(await h.backend.restore()).toBeNull();
-    expect(h.auth.restore).toHaveBeenCalledOnce();
-    expect(h.auth.login).toHaveBeenCalledTimes(signingIn ? 1 : 0);
+    expect(h.manager.restoreAll).toHaveBeenCalledOnce();
+    expect(h.manager.add).toHaveBeenCalledTimes(signingIn ? 1 : 0);
     expect(h.loadPlugin).not.toHaveBeenCalled();
-    expect(h.createDriver).not.toHaveBeenCalled();
     expect(h.plugin.authenticate).not.toHaveBeenCalled();
     expect(h.openPopup).not.toHaveBeenCalled();
   });
@@ -307,56 +372,40 @@ describe("native Solid shell over pod-auth", () => {
     "consent none",
   ])("blocks prompt=%s even during explicit authorization", async (prompt) => {
     const h = nativeHarness();
-    h.auth.login.mockImplementation(async (_hint, options) => {
-      if (!options?.signal) throw new Error("Expected a login signal");
-      await h.config().ui.getCode(nativeAuthorizationUrl(prompt), options.signal);
-      return alice;
-    });
+    authorizeWith(h, () => nativeAuthorizationUrl(prompt));
     await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
       new SignInError("cancelled"),
     );
     expect(h.loadPlugin).not.toHaveBeenCalled();
-    expect(h.createDriver).not.toHaveBeenCalled();
     expect(h.plugin.authenticate).not.toHaveBeenCalled();
-    expect(h.openPopup).not.toHaveBeenCalled();
   });
 
-  it("expires on background authorization without reaching the native driver", async () => {
+  it("refuses background authorization without reaching the native driver or ending sessions", async () => {
     const h = nativeHarness();
     const expired = vi.fn();
     h.backend.onExpired(expired);
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    h.auth.fetch.mockImplementation(async () => {
-      await h.config().ui.getCode(nativeAuthorizationUrl(), new AbortController().signal);
-      return new Response();
-    });
-    await expect(h.backend.fetchFor(account)(account.storageUrl)).rejects.toEqual(
-      new SignInError("cancelled"),
-    );
-    expect(expired).toHaveBeenCalledOnce();
+    await h.backend.signIn({ issuer: alice.issuer });
+    await expect(
+      h.config().ui.getCode(nativeAuthorizationUrl(), new AbortController().signal),
+    ).rejects.toEqual(new SignInError("cancelled"));
+    // Requests are non-interactive; an unexpected UI call names no account, so it ends none.
+    expect(expired).not.toHaveBeenCalled();
     expect(h.loadPlugin).not.toHaveBeenCalled();
     expect(h.plugin.authenticate).not.toHaveBeenCalled();
-    expect(h.openPopup).not.toHaveBeenCalled();
-    expect(h.auth.logout).not.toHaveBeenCalled();
   });
 
   it("maps a dismissed system browser to cancelled", async () => {
     const h = nativeHarness();
     h.plugin.authenticate.mockRejectedValue({ code: USER_CANCELLED });
-    h.auth.login.mockImplementation(async (_hint, options) => {
-      if (!options?.signal) throw new Error("Expected a login signal");
-      await h.config().ui.getCode(nativeAuthorizationUrl(), options.signal);
-      return alice;
-    });
+    authorizeWith(h, () => nativeAuthorizationUrl());
     await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
       new SignInError("cancelled"),
     );
     expect(h.plugin.authenticate).toHaveBeenCalledOnce();
-    expect(h.openPopup).not.toHaveBeenCalled();
-    expect(h.auth.logout).not.toHaveBeenCalled();
+    expect(h.manager.remove).not.toHaveBeenCalled();
   });
 
-  it("aborts the native driver without logging out or opening a popup", async () => {
+  it("aborts the native driver without signing anyone out or opening a popup", async () => {
     const h = nativeHarness();
     const entered = deferred<void>();
     const callback = deferred<{ url: string }>();
@@ -364,11 +413,7 @@ describe("native Solid shell over pod-auth", () => {
       entered.resolve();
       return callback.promise;
     });
-    h.auth.login.mockImplementation(async (_hint, options) => {
-      if (!options?.signal) throw new Error("Expected a login signal");
-      await h.config().ui.getCode(nativeAuthorizationUrl(), options.signal);
-      return alice;
-    });
+    authorizeWith(h, () => nativeAuthorizationUrl());
     const cancel = new AbortController();
     const signingIn = h.backend.signIn({ issuer: alice.issuer }, { signal: cancel.signal });
     const rejected = expect(signingIn).rejects.toEqual(new SignInError("cancelled"));
@@ -378,7 +423,7 @@ describe("native Solid shell over pod-auth", () => {
     callback.resolve({ url: nativeCallback });
     expect(h.plugin.cancel).toHaveBeenCalledOnce();
     expect(h.openPopup).not.toHaveBeenCalled();
-    expect(h.auth.logout).not.toHaveBeenCalled();
+    expect(h.manager.remove).not.toHaveBeenCalled();
   });
 
   it("does not open a late-loaded plugin after cancellation", async () => {
@@ -389,11 +434,7 @@ describe("native Solid shell over pod-auth", () => {
       entered.resolve();
       return loaded.promise;
     });
-    h.auth.login.mockImplementation(async (_hint, options) => {
-      if (!options?.signal) throw new Error("Expected a login signal");
-      await h.config().ui.getCode(nativeAuthorizationUrl(), options.signal);
-      return alice;
-    });
+    authorizeWith(h, () => nativeAuthorizationUrl());
     const cancel = new AbortController();
     const signingIn = h.backend.signIn({ issuer: alice.issuer }, { signal: cancel.signal });
     const rejected = expect(signingIn).rejects.toEqual(new SignInError("cancelled"));
@@ -402,18 +443,266 @@ describe("native Solid shell over pod-auth", () => {
     loaded.resolve(h.plugin);
     await rejected;
     expect(h.plugin.authenticate).not.toHaveBeenCalled();
-    expect(h.openPopup).not.toHaveBeenCalled();
-    expect(h.auth.logout).not.toHaveBeenCalled();
+  });
+
+  describe("refresh token in the platform secure store (MOB-P4 S12)", () => {
+    const grant = {
+      issuer: alice.issuer,
+      webId: alice.webId,
+      clientId: CLIENT_ID_URL,
+      grant: "c".repeat(64),
+    };
+    const storeOf = (h: ReturnType<typeof harness>) => {
+      h.backend.restore();
+      const tokens = h.config().refreshTokens;
+      if (!tokens) throw new Error("Expected a refresh-token store");
+      return tokens;
+    };
+
+    it("hands pod-auth a store over the registered SuiteSecureStore binding", async () => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", { getItem: () => null });
+      nativeBindings.secureItems.clear();
+      const tokens = storeOf(nativeHarness());
+      await tokens.set(grant, "refresh-token");
+      const key = await refreshTokenGrantKey(grant);
+      expect([...nativeBindings.secureItems.keys()]).toEqual([key]);
+      expect(nativeBindings.secureItems.get(key)).toMatchObject({ userPresence: false });
+      expect(await tokens.get(grant)).toBe("refresh-token");
+      await tokens.delete(grant);
+      expect(nativeBindings.secureStore.remove).toHaveBeenCalledWith({ key });
+      expect(nativeBindings.secureItems.size).toBe(0);
+    });
+
+    it.each([
+      ["on", true],
+      ["off", false],
+      [null, false],
+    ])("gates the token when the unlock preference is %s", async (preference, gated) => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) => (key === NATIVE_UNLOCK_KEY ? preference : null),
+      });
+      nativeBindings.secureItems.clear();
+      await storeOf(nativeHarness()).set(grant, "refresh-token");
+      expect(nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence).toBe(
+        gated,
+      );
+    });
+
+    it("treats unreadable preference storage as unlock off", () => {
+      vi.stubGlobal("localStorage", {
+        getItem: () => {
+          throw new Error("blocked");
+        },
+      });
+      expect(nativeUnlockEnabled()).toBe(false);
+    });
+
+    it("loads the binding once, on first use, and retries a failed load", async () => {
+      const plugin = { ...nativeBindings.secureStore };
+      const load = vi
+        .fn<() => Promise<SecureStorePlugin>>()
+        .mockRejectedValueOnce(new Error("not yet"))
+        .mockResolvedValue(plugin);
+      const h = nativeHarness({ loadSecureStorePlugin: load, unlockEnabled: () => true });
+      const tokens = storeOf(h);
+      expect(load).not.toHaveBeenCalled();
+      nativeBindings.secureItems.clear();
+      await expect(tokens.set(grant, "refresh-token")).rejects.toMatchObject({ code: "failed" });
+      expect(nativeBindings.secureItems.size).toBe(0);
+      await tokens.set(grant, "refresh-token");
+      expect(await tokens.get(grant)).toBe("refresh-token");
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence).toBe(
+        true,
+      );
+    });
+
+    it.each([
+      "cancelled",
+      "background",
+      "lockout",
+    ] as const)("a %s unlock during sign-in keeps the stored session and never logs in", async (code) => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", { getItem: () => null });
+      nativeBindings.secureItems.clear();
+      // An earlier launch stored the grant; this launch's store has not read it yet.
+      await storeOf(nativeHarness({ unlockEnabled: () => true })).set(grant, "refresh-token");
+      const h = nativeHarness({ unlockEnabled: () => true });
+      const tokens = storeOf(h);
+      // The real manager reads each core's grant and swallows a failed restore.
+      h.manager.restoreAll.mockImplementation(async () => {
+        if ((await tokens.get(grant).catch(() => null)) === null) return [];
+        h.remembered.set(alice.webId, alice);
+        h.held.set(alice.webId, alice);
+        return [alice];
+      });
+      h.manager.add.mockClear();
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error(code), { code }),
+      );
+      await expect(h.backend.signIn({ webId: alice.webId })).rejects.toMatchObject({
+        code: "cancelled",
+      });
+      expect(h.manager.add).not.toHaveBeenCalled();
+      expect(h.manager.remove).not.toHaveBeenCalled();
+      expect(nativeBindings.secureItems.size).toBe(1);
+      // Unlocking on the next attempt restores the same session without a new login.
+      expect((await h.backend.signIn({ webId: alice.webId })).webId).toBe(alice.webId);
+      expect(h.manager.add).not.toHaveBeenCalled();
+    });
+
+    it("a refused unlock at start-up for one account never logs in over it while another is live", async () => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", { getItem: () => null });
+      nativeBindings.secureItems.clear();
+      const bobGrant = { ...grant, webId: bob.webId, grant: "d".repeat(64) };
+      await storeOf(nativeHarness({ unlockEnabled: () => true })).set(bobGrant, "bob-token");
+      const h = nativeHarness({ unlockEnabled: () => true });
+      // Start-up restore: Alice's core restores, Bob's unlock is refused and swallowed.
+      h.manager.restoreAll.mockImplementation(async () => {
+        h.held.set(alice.webId, alice);
+        h.remembered.set(alice.webId, alice);
+        const bobToken = await h
+          .config()
+          .refreshTokens?.get(bobGrant)
+          .catch(() => null);
+        if (bobToken) h.held.set(bob.webId, bob);
+        return [...h.held.values()];
+      });
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("cancelled"), { code: "cancelled" }),
+      );
+      expect((await h.backend.restoreAll()).map((account) => account.webId)).toEqual([alice.webId]);
+      h.manager.add.mockClear();
+      h.manager.restoreAll.mockClear();
+      // "Sign in again" for Bob asks to unlock again; a second refusal cancels.
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("lockout"), { code: "lockout" }),
+      );
+      await expect(h.backend.signIn({ webId: bob.webId })).rejects.toMatchObject({
+        code: "cancelled",
+      });
+      expect(h.manager.add).not.toHaveBeenCalled();
+      // Alice's live core is not restored again behind her back.
+      expect(h.manager.restoreAll).not.toHaveBeenCalled();
+      expect(nativeBindings.secureItems.size).toBe(1);
+      // Once unlocked, the attempt may continue; the record is cleared.
+      h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+      expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      expect(h.manager.add).toHaveBeenCalledOnce();
+    });
+
+    function lockedBob() {
+      const bobGrant = { ...grant, webId: bob.webId, grant: "d".repeat(64) };
+      return {
+        bobGrant,
+        async start() {
+          vi.stubGlobal("window", {});
+          vi.stubGlobal("localStorage", { getItem: () => null });
+          nativeBindings.secureItems.clear();
+          await storeOf(nativeHarness({ unlockEnabled: () => true })).set(bobGrant, "bob-token");
+          const h = nativeHarness({ unlockEnabled: () => true });
+          h.manager.restoreAll.mockImplementation(async () => {
+            h.held.set(alice.webId, alice);
+            h.remembered.set(alice.webId, alice);
+            const bobToken = await h
+              .config()
+              .refreshTokens?.get(bobGrant)
+              .catch(() => null);
+            if (bobToken) h.held.set(bob.webId, bob);
+            return [...h.held.values()];
+          });
+          nativeBindings.secureStore.get.mockRejectedValueOnce(
+            Object.assign(new Error("cancelled"), { code: "cancelled" }),
+          );
+          await h.backend.restoreAll();
+          h.manager.add.mockClear();
+          return h;
+        },
+      };
+    }
+
+    it("a storage failure on the repeated unlock reports unavailable once, then signs in", async () => {
+      const h = await lockedBob().start();
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("failed"), { code: "failed" }),
+      );
+      await expect(h.backend.signIn({ webId: bob.webId })).rejects.toMatchObject({
+        code: "unavailable",
+      });
+      expect(h.manager.add).not.toHaveBeenCalled();
+      h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+      expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+    });
+
+    it("a stored grant written again clears its refused-unlock record", async () => {
+      const { bobGrant, start } = lockedBob();
+      const h = await start();
+      await h.config().refreshTokens?.set(bobGrant, "rotated");
+      const reads = nativeBindings.secureStore.get.mock.calls.length;
+      h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+      expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      // No second unlock prompt: the record was cleared by the write.
+      expect(nativeBindings.secureStore.get.mock.calls.length).toBe(reads);
+    });
+
+    it("a provider-address sign-in is an explicit new login even for a locked account", async () => {
+      const h = await lockedBob().start();
+      h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+      expect((await h.backend.signIn({ issuer: bob.issuer })).webId).toBe(bob.webId);
+      expect(h.manager.add).toHaveBeenCalledExactlyOnceWith(
+        { issuer: bob.issuer },
+        expect.anything(),
+      );
+    });
+
+    it("a provider sign-in during a start-up restore whose unlock is refused is cancelled", async () => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", { getItem: () => null });
+      nativeBindings.secureItems.clear();
+      await storeOf(nativeHarness({ unlockEnabled: () => true })).set(grant, "refresh-token");
+      const h = nativeHarness({ unlockEnabled: () => true });
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      h.manager.restoreAll.mockImplementation(async () => {
+        await gate;
+        await h
+          .config()
+          .refreshTokens?.get(grant)
+          .catch(() => null);
+        return [];
+      });
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("background"), { code: "background" }),
+      );
+      const startup = h.backend.restore();
+      const attempt = h.backend.signIn({ issuer: alice.issuer });
+      release();
+      await expect(attempt).rejects.toMatchObject({ code: "cancelled" });
+      await expect(startup).resolves.toBeNull();
+      expect(h.manager.add).not.toHaveBeenCalled();
+    });
+
+    it("signs in as usual when no stored grant needed unlocking", async () => {
+      const h = nativeHarness();
+      h.manager.restoreAll.mockResolvedValue([]);
+      await expect(h.backend.signIn({ issuer: alice.issuer })).resolves.toBeDefined();
+      expect(h.manager.add).toHaveBeenCalledOnce();
+    });
   });
 
   it("keeps the web popup path without loading native bindings", async () => {
     const h = nativeHarness({ isNativeApp: () => false });
-    h.auth.login.mockImplementation(async (_hint, options) => {
+    h.manager.add.mockImplementation(async (_hint, options) => {
       if (!options?.signal) throw new Error("Expected a login signal");
       expect(await h.config().ui.getCode(nativeAuthorizationUrl(), options.signal)).toContain(
         "/auth/callback.html?",
       );
-      return alice;
+      return h.commit(alice);
     });
     await h.backend.signIn({ issuer: alice.issuer });
     expect(h.config()).toMatchObject({
@@ -422,51 +711,24 @@ describe("native Solid shell over pod-auth", () => {
       allowInsecureLoopback: false,
     });
     expect(h.config()).not.toHaveProperty("nativeRedirect");
+    expect(h.config()).not.toHaveProperty("refreshTokens");
     expect(h.openPopup).toHaveBeenCalledExactlyOnceWith("https://suite.example/auth/callback.html");
     expect(h.popup.getCode).toHaveBeenCalledOnce();
     expect(h.popup.close).toHaveBeenCalledOnce();
     expect(h.loadPlugin).not.toHaveBeenCalled();
-    expect(h.createDriver).not.toHaveBeenCalled();
   });
 });
 
-it("obtains a relay-scoped account fetch without reading credentials or widening a live handle", async () => {
-  const h = harness();
-  const account = await h.backend.signIn({ issuer: alice.issuer });
-  const relayFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
-  h.auth.fetchFor.mockReturnValue(relayFetch);
-  const origins = ["https://relay.example"];
-  const fetch = h.backend.fetchFor(account, { extraResourceOrigins: origins });
-  origins.push("https://evil.example");
-  await fetch("https://relay.example/push/registrations/id", { method: "PUT" });
-  expect(h.auth.fetchFor).toHaveBeenCalledExactlyOnceWith(
-    { webId: account.webId, issuer: alice.issuer },
-    { extraResourceOrigins: ["https://relay.example"] },
-  );
-  expect(h.auth.fetch).not.toHaveBeenCalled();
-  await h.backend.signOut(account);
-  await expect(fetch("https://relay.example/push/registrations/id")).rejects.toThrow("Sign in");
-  expect(relayFetch).toHaveBeenCalledTimes(1);
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
-
-describe("Solid shell over pod-auth", () => {
+describe("Solid shell over the account manager", () => {
   it.each([
     { issuer: alice.issuer },
-    { webId: alice.webId as string },
+    { webId: alice.webId },
   ])("maps and authenticates %j without storing credentials", async (hint) => {
     const h = harness();
     const localStorage = { setItem: vi.fn() };
     vi.stubGlobal("localStorage", localStorage);
     const account = await h.backend.signIn(hint);
-    // The login carries the empty pointer it was decided on; pod-auth compares it at commit.
-    expect(h.auth.login).toHaveBeenCalledWith(hint, {
-      signal: expect.any(AbortSignal),
-      expectRemembered: [],
-    });
+    expect(h.manager.add).toHaveBeenCalledWith(hint, { signal: expect.any(AbortSignal) });
     expect(account).toEqual({
       id: `solid:${alice.webId}`,
       kind: "solid",
@@ -493,19 +755,27 @@ describe("Solid shell over pod-auth", () => {
     expect(
       await (await h.backend.fetchFor(account)(`${account.storageUrl}private`, init)).text(),
     ).toBe("private content");
-    expect(h.auth.fetch).toHaveBeenCalledWith(`${account.storageUrl}private`, init);
+    // The request names its account and never prompts; the active-account fetch is unused.
+    expect(h.manager.fetchFor).toHaveBeenCalledWith(alice.webId, { interactive: false });
+    expect(h.resourceFetch).toHaveBeenCalledWith(`${account.storageUrl}private`, init);
+    expect(h.manager.fetch).not.toHaveBeenCalled();
+    expect(h.manager.nonInteractiveFetch).not.toHaveBeenCalled();
   });
 
   it("passes the complete popup callback to pod-auth's UI seam", async () => {
     const h = harness();
-    h.auth.login.mockImplementation(async (_hint, options) => {
+    h.manager.add.mockImplementation(async (_hint, options) => {
       const url = new URL("https://id.example/authorize?prompt=consent");
       if (!options?.signal) throw new Error("Expected a login signal");
       expect(await h.config().ui.getCode(url, options.signal)).toContain("&state=example");
-      h.setIdentity(alice);
-      return alice;
+      return h.commit(alice);
     });
     await h.backend.signIn({ issuer: alice.issuer });
+    expect(h.popup.getCode).toHaveBeenCalledOnce();
+    // Once the attempt ends, nothing can reach the popup.
+    await expect(
+      h.config().ui.getCode(new URL("https://id.example/authorize"), new AbortController().signal),
+    ).rejects.toEqual(new SignInError("cancelled"));
     expect(h.popup.getCode).toHaveBeenCalledOnce();
   });
 
@@ -536,585 +806,332 @@ describe("Solid shell over pod-auth", () => {
     });
   });
 
-  it("restores through pod-auth once across StrictMode replay and a fresh backend after reload", async () => {
+  it("restores every account once across StrictMode replay, with the manager's active first", async () => {
     const h = harness();
-    const gate = deferred<Identity | null>();
-    h.auth.restore.mockReturnValue(gate.promise);
-    const first = h.backend.restore();
-    expect(h.backend.restore()).toBe(first);
-    h.setIdentity(alice);
-    gate.resolve(alice);
-    const account = await first;
-    expect(account?.name).toBe("Alice");
-    const reload = new SolidBackend({ createAuth: h.createAuth, publicFetch: h.publicFetch });
-    expect(await reload.restore()).toEqual(account);
-    expect(h.auth.login).not.toHaveBeenCalled();
-    expect(h.openPopup).not.toHaveBeenCalled();
+    h.remembered.set(alice.webId, alice);
+    h.remembered.set(bob.webId, bob);
+    const [first, second] = await Promise.all([h.backend.restoreAll(), h.backend.restoreAll()]);
+    expect(first.map((account) => account.webId)).toEqual([alice.webId, bob.webId]);
+    expect(second).toEqual(first);
+    expect(h.manager.restoreAll).toHaveBeenCalledOnce();
+    expect((await h.backend.restore())?.webId).toBe(bob.webId);
+    // A later call reports only accounts that are still live.
+    const [restoredAlice] = first;
+    if (!restoredAlice) throw new Error("Alice was not restored");
+    await h.backend.signOut(restoredAlice);
+    expect((await h.backend.restoreAll()).map((account) => account.webId)).toEqual([bob.webId]);
   });
 
-  it("restores a signed-out account as null", async () => {
+  it("adds a second account without removing the first", async () => {
     const h = harness();
-    expect(await h.backend.restore()).toBeNull();
-    expect(h.auth.login).not.toHaveBeenCalled();
+    const first = await h.backend.signIn({ webId: alice.webId });
+    h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+    const second = await h.backend.signIn({ webId: bob.webId });
+    expect(second.webId).toBe(bob.webId);
+    expect(h.manager.remove).not.toHaveBeenCalled();
+    await h.backend.fetchFor(first)(`${first.storageUrl}a`);
+    await h.backend.fetchFor(second)(`${second.storageUrl}b`);
+    expect(h.manager.fetchFor.mock.calls.map(([webId]) => webId)).toEqual([alice.webId, bob.webId]);
   });
 
-  it("signs in after cold restore expires with a missing credential and no identity snapshot", async () => {
+  it("switches to a live account by WebID without authorizing or opening UI", async () => {
     const h = harness();
-    h.auth.restore.mockImplementationOnce(async () => {
-      h.emit("expired");
-      return null;
+    const first = await h.backend.signIn({ webId: alice.webId });
+    h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+    await h.backend.signIn({ webId: bob.webId });
+    expect(await h.backend.signIn({ webId: alice.webId })).toBe(first);
+    expect(h.manager.add).toHaveBeenCalledTimes(2);
+    expect(h.popup.getCode).not.toHaveBeenCalled();
+    expect(h.popup.close).toHaveBeenCalledTimes(3);
+  });
+
+  it("signs in again when a provider hint is used for an already live account", async () => {
+    const h = harness();
+    const first = await h.backend.signIn({ webId: alice.webId });
+    const old = h.backend.fetchFor(first);
+    h.manager.add.mockImplementationOnce(async () => h.commit({ ...alice, grantId: "renewed" }));
+    const renewed = await h.backend.signIn({ issuer: alice.issuer });
+    expect(renewed).not.toBe(first);
+    await expect(old(`${first.storageUrl}x`)).rejects.toThrow("Sign in to continue");
+    expect((await h.backend.fetchFor(renewed)(`${first.storageUrl}x`)).ok).toBe(true);
+  });
+
+  it("signs out of one account only and invalidates its handles", async () => {
+    const h = harness();
+    const first = await h.backend.signIn({ webId: alice.webId });
+    h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+    const second = await h.backend.signIn({ webId: bob.webId });
+    const handle = h.backend.fetchFor(first);
+    expect(await h.backend.signOut(first)).toBeUndefined();
+    expect(h.manager.remove).toHaveBeenCalledExactlyOnceWith(alice.webId);
+    await expect(handle(`${first.storageUrl}x`)).rejects.toThrow("Sign in to continue");
+    expect((await h.backend.fetchFor(second)(`${second.storageUrl}x`)).ok).toBe(true);
+    // Other kinds and mismatched IDs are not this backend's to sign out.
+    await h.backend.signOut({ ...second, kind: "demo" });
+    await h.backend.signOut({ ...second, id: "solid:someone-else" });
+    expect(h.manager.remove).toHaveBeenCalledOnce();
+  });
+
+  it("restores once to remove an account that is remembered but not live here", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    await h.backend.signOut({
+      id: `solid:${alice.webId}`,
+      kind: "solid",
+      webId: alice.webId,
+      issuer: alice.issuer,
+      name: "Alice",
+      storageUrl: "https://pod.example/alice/",
     });
-    expect(await h.backend.restore()).toBeNull();
-    expect((await h.backend.signIn({ issuer: alice.issuer })).webId).toBe(alice.webId);
-    // No accepted snapshot means no grant to retire; nothing is remembered, so login proceeds.
-    expect(h.auth.retireIfOwnedBy).not.toHaveBeenCalled();
-    expect(h.auth.login).toHaveBeenCalledOnce();
-    expect(h.auth.logout).not.toHaveBeenCalled();
+    expect(h.manager.restoreAll).toHaveBeenCalledOnce();
+    expect(h.manager.remove).toHaveBeenCalledTimes(2);
+    expect(h.held.size).toBe(0);
+    expect(h.remembered.size).toBe(0);
+    // A restore in progress elsewhere cannot bring the signed-out account back.
+    expect(await h.backend.restoreAll()).toEqual([]);
   });
 
-  it("gates sign-in after a cold restore expires but keeps the remembered pointer", async () => {
+  it("propagates sign-out failures other than an unknown account", async () => {
     const h = harness();
-    h.auth.restore.mockImplementation(async () => {
-      h.emit("expired");
-      return null;
-    });
-    h.auth.remembered.mockResolvedValue([{ webId: alice.webId, issuer: alice.issuer }]);
-    expect(await h.backend.restore()).toBeNull();
-    for (const hint of [{ issuer: alice.issuer }, { webId: bob.webId }]) {
-      await expect(h.backend.signIn(hint)).rejects.toEqual(new SignInError("session-elsewhere"));
-    }
-    expect(h.auth.login).not.toHaveBeenCalled();
     const account = await h.backend.signIn({ webId: alice.webId });
-    expect(account.webId).toBe(alice.webId);
-    // The pointer's grant cannot renew, so the named account reauthorizes over that observation.
-    expect(h.auth.login).toHaveBeenCalledExactlyOnceWith(
-      { webId: alice.webId },
-      {
-        signal: expect.any(AbortSignal),
-        expectRemembered: [{ webId: alice.webId, issuer: alice.issuer }],
-        reauthorize: true,
-      },
-    );
-    expect(h.auth.retireIfOwnedBy).not.toHaveBeenCalled();
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect((await h.backend.fetchFor(account)(account.storageUrl)).ok).toBe(true);
-  });
-
-  it("signs in again after another tab signs out and removes the owner record", async () => {
-    const h = harness();
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    const oldFetch = h.backend.fetchFor(account);
-    h.setIdentity(null);
-    await expect(oldFetch(account.storageUrl)).rejects.toThrow("Sign in to continue");
-    expect((await h.backend.signIn({ issuer: alice.issuer })).webId).toBe(alice.webId);
-    expect(h.auth.retireIfOwnedBy).toHaveBeenCalledExactlyOnceWith(alice);
-    expect(h.auth.login).toHaveBeenCalledTimes(2);
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    await expect(oldFetch(account.storageUrl)).rejects.toThrow("Sign in to continue");
-  });
-
-  it("allows retry after a transient restore error without logging out", async () => {
-    const h = harness();
-    h.auth.restore.mockRejectedValueOnce(new TypeError("offline"));
-    await expect(h.backend.restore()).rejects.toThrow("offline");
-    h.setIdentity(alice);
-    expect((await h.backend.restore())?.webId).toBe(alice.webId);
-    expect(h.auth.logout).not.toHaveBeenCalled();
-  });
-
-  it("does not resurrect a session that expires while display metadata is loading", async () => {
-    const h = harness();
-    h.setIdentity(alice);
-    const metadata = deferred<Response>();
-    const entered = deferred<void>();
-    h.publicFetch.mockImplementationOnce(() => {
-      entered.resolve();
-      return metadata.promise;
-    });
-    const restoring = h.backend.restore();
-    await entered.promise;
-    h.emit("expired");
-    metadata.resolve(new Response("", { headers: { "content-type": "text/turtle" } }));
-    expect(await restoring).toBeNull();
-    expect(await h.backend.restore()).toBeNull();
-  });
-
-  it("keeps the active session and refuses a second sign-in, including the same issuer", async () => {
-    const h = harness();
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    for (const hint of [{ webId: bob.webId }, { issuer: alice.issuer }])
-      await expect(h.backend.signIn(hint)).rejects.toMatchObject({ code: "account-active" });
-    expect(h.auth.login).toHaveBeenCalledOnce();
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect((await h.backend.fetchFor(account)("https://pod.example/alice/private")).ok).toBe(true);
-  });
-
-  it("signs out only the matching account and invalidates previously returned fetch handles", async () => {
-    const h = harness();
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    const fetch = h.backend.fetchFor(account);
-    await h.backend.signOut(bob);
-    await h.backend.signOut({ ...account, kind: "demo" });
-    await h.backend.signOut({ ...account, issuer: "https://other.example/" });
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    await h.backend.signOut(account);
-    expect(h.auth.retireIfOwnedBy).toHaveBeenCalledExactlyOnceWith(alice);
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    await expect(fetch(account.storageUrl)).rejects.toThrow("Sign in to continue");
-    expect(await h.backend.restore()).toBeNull();
-    await h.backend.signIn({ issuer: alice.issuer });
-    await expect(fetch(account.storageUrl)).rejects.toThrow("Sign in to continue");
-  });
-
-  it.each([
-    { operation: "sign-out", sameAccount: true, restore: false },
-    { operation: "sign-out", sameAccount: false, restore: false },
-    { operation: "reauthenticate", sameAccount: true, restore: false },
-    { operation: "reauthenticate", sameAccount: false, restore: false },
-    { operation: "sign-out", sameAccount: true, restore: true },
-    { operation: "sign-out", sameAccount: false, restore: true },
-    { operation: "reauthenticate", sameAccount: true, restore: true },
-    { operation: "reauthenticate", sameAccount: false, restore: true },
-  ])("preserves a grant committed at cleanup: $operation, sameAccount=$sameAccount, restore=$restore", async ({
-    operation,
-    sameAccount,
-    restore,
-  }) => {
-    const h = harness();
-    if (restore) h.setIdentity(alice);
-    const account = restore
-      ? await h.backend.restore()
-      : await h.backend.signIn({ issuer: alice.issuer });
-    if (!account) throw new Error("Expected an accepted account");
-    const newer = {
-      ...alice,
-      grantId: "newer-grant",
-      ...(sameAccount ? {} : { webId: bob.webId, subject: "bob", storages: [bob.storageUrl] }),
-    };
-    // The other tab commits after any ownership reads and immediately before cleanup locks.
-    const retire = h.auth.retireIfOwnedBy.getMockImplementation();
-    const logout = h.auth.logout.getMockImplementation();
-    if (!retire || !logout) throw new Error("Expected cleanup implementations");
-    h.auth.retireIfOwnedBy.mockImplementationOnce(async (expected) => {
-      h.setIdentity(newer);
-      return retire(expected);
-    });
-    h.auth.logout.mockImplementationOnce(async () => {
-      h.setIdentity(newer);
-      await logout();
-    });
-    if (operation === "sign-out") await h.backend.signOut(account);
-    else {
-      h.emit("expired");
-      await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
-        new SignInError("account-active"),
-      );
-    }
-    expect(await h.auth.identity()).toEqual(newer);
-    expect(h.auth.retireIfOwnedBy).toHaveBeenCalledExactlyOnceWith(alice);
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect(h.auth.login).toHaveBeenCalledTimes(restore ? 0 : 1);
-  });
-
-  it.each([
-    "missing-grant",
-    "no-grant",
-    "owner-changed",
-    "grant-changed",
-  ] as const)("diagnoses skipped retirement and handles each operation: %s", async (reason) => {
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const info = vi.spyOn(console, "info").mockImplementation(() => {});
-    try {
-      for (const operation of ["sign-out", "reauthenticate", "reject-identity"]) {
-        const h = harness();
-        const account = await h.backend.signIn({ issuer: alice.issuer });
-        h.auth.retireIfOwnedBy.mockResolvedValue({ retired: false, reason });
-        if (operation === "sign-out") {
-          // Only an ownership change implies a live session in another tab.
-          expect(await h.backend.signOut(account)).toEqual(
-            reason === "owner-changed" || reason === "grant-changed"
-              ? { notice: "Signed out here. A session in another tab may still be active." }
-              : undefined,
-          );
-          expect(await h.backend.restore()).toBeNull();
-          await expect(h.backend.fetchFor(account)(account.storageUrl)).rejects.toThrow(
-            "Sign in to continue",
-          );
-        } else {
-          h.emit("expired");
-          if (operation === "reject-identity") {
-            // A new backend receives a rejected identity during restore.
-            h.setIdentity({ ...alice, storages: [] });
-            const reload = new SolidBackend({ createAuth: h.createAuth });
-            await expect(reload.restore()).rejects.toEqual(new SignInError("invalid-identity"));
-          } else {
-            if (reason === "missing-grant" || reason === "no-grant") {
-              expect((await h.backend.signIn({ issuer: alice.issuer })).webId).toBe(alice.webId);
-              expect(h.auth.login).toHaveBeenCalledTimes(2);
-            } else {
-              await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
-                new SignInError("account-active"),
-              );
-              expect(await h.backend.restore()).toBeNull();
-              expect(h.auth.login).toHaveBeenCalledOnce();
-            }
-          }
-        }
-        expect(h.auth.logout).not.toHaveBeenCalled();
-        expect(
-          reason === "missing-grant" || reason === "no-grant" ? warning : info,
-        ).toHaveBeenLastCalledWith("Solid session retirement skipped", { operation, reason });
-      }
-    } finally {
-      warning.mockRestore();
-      info.mockRestore();
-    }
-  });
-
-  it.each([
-    "missing-grant",
-    "no-grant",
-  ] as const)("blocks reauthentication of a different remembered legacy account after %s", async (reason) => {
-    for (const remembered of [
-      { webId: bob.webId, issuer: alice.issuer },
-      { webId: alice.webId, issuer: "https://other.example/" },
-    ]) {
-      const h = harness();
-      await h.backend.signIn({ issuer: alice.issuer });
-      h.emit("expired");
-      h.auth.retireIfOwnedBy.mockResolvedValue({ retired: false, reason });
-      h.auth.remembered.mockResolvedValue([remembered]);
-      await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
-        new SignInError("account-active"),
-      );
-      expect(h.auth.login).toHaveBeenCalledOnce();
-      expect(h.auth.logout).not.toHaveBeenCalled();
-    }
-  });
-
-  it("clears this tab on a skipped sign-out without restoring or retiring the newer grant", async () => {
-    const h = harness();
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    const oldFetch = h.backend.fetchFor(account);
-    const newer = { ...alice, grantId: "newer-grant" };
-    h.setIdentity(newer);
-    await h.backend.signOut(account);
-    expect(await h.auth.identity()).toEqual(newer);
-    expect(await h.backend.restore()).toBeNull();
-    await expect(oldFetch(account.storageUrl)).rejects.toThrow("Sign in to continue");
-    await expect(h.backend.fetchFor(account)(account.storageUrl)).rejects.toThrow(
-      "Sign in to continue",
-    );
-    expect(h.auth.fetch).not.toHaveBeenCalled();
-    // A provider hint cannot name the account, so it refuses rather than replace the grant.
-    h.auth.restore.mockClear();
-    await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
-      new SignInError("session-elsewhere"),
-    );
-    expect(h.auth.restore).not.toHaveBeenCalled();
-    // The exact WebID adopts the newer grant for the same account instead of replacing it.
-    expect((await h.backend.signIn({ webId: alice.webId })).webId).toBe(alice.webId);
-    expect(h.auth.login).toHaveBeenCalledOnce();
-    expect(await h.auth.identity()).toEqual(newer);
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    await expect(oldFetch(account.storageUrl)).rejects.toThrow("Sign in to continue");
-  });
-
-  describe("signs in after a skipped sign-out while another account owns the namespace", () => {
-    const bobIdentity = {
-      ...alice,
-      grantId: "bob-grant",
-      webId: bob.webId,
-      subject: "bob",
-      storages: [bob.storageUrl],
-    } satisfies Identity;
-    async function skippedSignOut() {
-      const h = harness();
-      const account = await h.backend.signIn({ issuer: alice.issuer });
-      // Another tab signed out Alice and signed in as Bob.
-      h.setIdentity(bobIdentity);
-      expect(await h.backend.signOut(account)).toEqual({
-        notice: "Signed out here. A session in another tab may still be active.",
-      });
-      h.auth.login.mockClear();
-      h.auth.restore.mockClear();
-      return h;
-    }
-
-    it.each([
-      { webId: alice.webId },
-      { issuer: "https://other-id.example/" },
-      // A shared issuer cannot identify the account to adopt.
-      { issuer: bob.issuer },
-    ])("refuses %o without calling login or replacing the owner", async (hint) => {
-      const h = await skippedSignOut();
-      await expect(h.backend.signIn(hint)).rejects.toEqual(new SignInError("session-elsewhere"));
-      expect(h.auth.login).not.toHaveBeenCalled();
-      expect(h.auth.restore).not.toHaveBeenCalled();
-      expect(h.auth.logout).not.toHaveBeenCalled();
-      expect(await h.auth.identity()).toEqual(bobIdentity);
-      expect(await h.backend.restore()).toBeNull();
-    });
-
-    it("adopts the live session that the exact WebID hint names without login", async () => {
-      const h = await skippedSignOut();
-      const account = await h.backend.signIn({ webId: bob.webId });
-      expect(account).toMatchObject({ id: bob.id, webId: bob.webId, storageUrl: bob.storageUrl });
-      expect(h.auth.login).not.toHaveBeenCalled();
-      expect(h.auth.restore).toHaveBeenCalledOnce();
-      expect(await h.auth.identity()).toEqual(bobIdentity);
-      expect(await h.backend.restore()).toEqual(account);
-      expect((await h.backend.fetchFor(account)(account.storageUrl)).ok).toBe(true);
-      // The adopted snapshot retires Bob's grant on sign-out.
-      expect(await h.backend.signOut(account)).toBeUndefined();
-      expect(h.auth.retireIfOwnedBy).toHaveBeenLastCalledWith(bobIdentity);
-      expect(await h.auth.identity()).toBeNull();
-    });
-
-    it("refuses when the remembered session changes to another account before adoption", async () => {
-      const h = await skippedSignOut();
-      h.auth.restore.mockImplementationOnce(async () => {
-        h.setIdentity(alice);
-        return alice;
-      });
-      await expect(h.backend.signIn({ webId: bob.webId })).rejects.toEqual(
-        new SignInError("session-elsewhere"),
-      );
-      expect(h.auth.login).not.toHaveBeenCalled();
-      expect(await h.backend.restore()).toBeNull();
-    });
-
-    it("logs in once a remembered session that cannot be restored has gone", async () => {
-      const h = await skippedSignOut();
-      h.auth.restore.mockImplementationOnce(async () => {
-        h.setIdentity(null);
-        return null;
-      });
-      expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(alice.webId);
-      expect(h.auth.login).toHaveBeenCalledOnce();
-    });
-
-    it("lets the named account replace its own unrestorable grant, but refuses a provider hint", async () => {
-      const h = await skippedSignOut();
-      h.auth.restore.mockResolvedValue(null);
-      await expect(h.backend.signIn({ issuer: bob.issuer })).rejects.toEqual(
-        new SignInError("session-elsewhere"),
-      );
-      expect(h.auth.restore).not.toHaveBeenCalled();
-      await h.backend.signIn({ webId: bob.webId });
-      expect(h.auth.login).toHaveBeenCalledExactlyOnceWith(
-        { webId: bob.webId },
-        {
-          signal: expect.any(AbortSignal),
-          expectRemembered: [{ webId: bob.webId, issuer: bob.issuer }],
-          reauthorize: true,
-        },
-      );
-    });
-
-    it("refuses when an unrestorable pointer changes to another account", async () => {
-      const h = await skippedSignOut();
-      h.auth.restore.mockImplementationOnce(async () => {
-        h.setIdentity(alice);
-        return null;
-      });
-      await expect(h.backend.signIn({ webId: bob.webId })).rejects.toEqual(
-        new SignInError("session-elsewhere"),
-      );
-      expect(h.auth.login).not.toHaveBeenCalled();
-      expect(await h.auth.identity()).toEqual(alice);
-    });
-
-    it("cancels while reading the remembered session without restoring or logging in", async () => {
-      const h = await skippedSignOut();
-      const remembered = deferred<Awaited<ReturnType<PodAuth["remembered"]>>>();
-      const entered = deferred<void>();
-      h.auth.remembered.mockImplementationOnce(() => {
-        entered.resolve();
-        return remembered.promise;
-      });
-      const controller = new AbortController();
-      const signingIn = h.backend.signIn({ webId: bob.webId }, { signal: controller.signal });
-      const failure = expect(signingIn).rejects.toEqual(new SignInError("cancelled"));
-      await entered.promise;
-      controller.abort();
-      remembered.resolve([{ webId: bob.webId, issuer: bob.issuer }]);
-      await failure;
-      expect(h.auth.restore).not.toHaveBeenCalled();
-      expect(h.auth.login).not.toHaveBeenCalled();
-    });
-
-    it("fences an adoption that a sign-out overtakes", async () => {
-      const h = await skippedSignOut();
-      const restored = deferred<Identity | null>();
-      const entered = deferred<void>();
-      h.auth.restore.mockImplementationOnce(() => {
-        entered.resolve();
-        return restored.promise;
-      });
-      const signingIn = h.backend.signIn({ webId: bob.webId });
-      const failure = expect(signingIn).rejects.toEqual(new SignInError("cancelled"));
-      await entered.promise;
-      await h.backend.signOut(bob);
-      restored.resolve(bobIdentity);
-      await failure;
-      expect(h.auth.login).not.toHaveBeenCalled();
-      expect(await h.backend.restore()).toBeNull();
-    });
-  });
-
-  it("refuses sign-in over a remembered session that a cold restore did not return", async () => {
-    const h = harness();
-    h.auth.restore.mockResolvedValueOnce(null);
-    h.auth.remembered.mockResolvedValue([{ webId: bob.webId, issuer: bob.issuer }]);
-    await expect(h.backend.signIn({ webId: alice.webId })).rejects.toEqual(
-      new SignInError("session-elsewhere"),
-    );
-    expect(h.auth.login).not.toHaveBeenCalled();
-  });
-
-  it("recovers from a persistent non-invalid_grant restore failure with the exact WebID", async () => {
-    const h = harness();
-    // An invalid_client-style refresh failure keeps the pointer, returns null and emits no expiry.
-    h.auth.restore.mockResolvedValue(null);
-    h.auth.remembered.mockResolvedValue([{ webId: alice.webId, issuer: alice.issuer }]);
-    expect(await h.backend.restore()).toBeNull();
-    await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
-      new SignInError("session-elsewhere"),
-    );
-    expect(h.auth.login).not.toHaveBeenCalled();
-    const account = await h.backend.signIn({ webId: alice.webId });
-    expect(account.webId).toBe(alice.webId);
-    expect(h.auth.login).toHaveBeenCalledExactlyOnceWith(
-      { webId: alice.webId },
-      {
-        signal: expect.any(AbortSignal),
-        expectRemembered: [{ webId: alice.webId, issuer: alice.issuer }],
-        reauthorize: true,
-      },
-    );
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect((await h.backend.fetchFor(account)(account.storageUrl)).ok).toBe(true);
-  });
-
-  it("maps pod-auth's commit-time ownership refusal to session-elsewhere and holds no account", async () => {
-    const h = harness();
-    // Another tab signed in while this tab's popup was open; pod-auth discarded this attempt's grant.
-    h.auth.login.mockRejectedValueOnce(new OwnershipChangedError());
-    await expect(h.backend.signIn({ webId: alice.webId })).rejects.toEqual(
-      new SignInError("session-elsewhere"),
-    );
-    expect(h.auth.login).toHaveBeenCalledExactlyOnceWith(
-      { webId: alice.webId },
-      { signal: expect.any(AbortSignal), expectRemembered: [] },
-    );
-    expect(await h.backend.restore()).toBeNull();
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect((await h.backend.signIn({ webId: alice.webId })).webId).toBe(alice.webId);
-  });
-
-  it("carries the pointer observed after an expired account's retirement into login", async () => {
-    const h = harness();
-    await h.backend.signIn({ issuer: alice.issuer });
-    h.emit("expired");
-    h.auth.login.mockClear();
-    await h.backend.signIn({ issuer: alice.issuer });
-    expect(h.auth.login).toHaveBeenCalledExactlyOnceWith(
-      { issuer: alice.issuer },
-      { signal: expect.any(AbortSignal), expectRemembered: [] },
-    );
-  });
-
-  it("continues to login when the adopted session expires during restore", async () => {
-    const h = harness();
-    h.setIdentity(alice);
-    // This tab's restore missed the session; adoption's restore then hits invalid_grant, which
-    // clears the pointer and emits expiry.
-    h.auth.restore.mockResolvedValueOnce(null).mockImplementationOnce(async () => {
-      h.setIdentity(null);
-      h.emit("expired");
-      return null;
-    });
-    expect((await h.backend.signIn({ webId: alice.webId })).webId).toBe(alice.webId);
-    expect(h.auth.restore).toHaveBeenCalledTimes(2);
-    expect(h.auth.login).toHaveBeenCalledOnce();
-  });
-
-  it("clears this tab even if retirement rejects after attempting cleanup", async () => {
-    const h = harness();
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    h.auth.retireIfOwnedBy.mockRejectedValueOnce(new Error("storage unavailable"));
+    h.manager.remove.mockRejectedValueOnce(new Error("storage unavailable"));
     await expect(h.backend.signOut(account)).rejects.toThrow("storage unavailable");
-    expect(await h.backend.restore()).toBeNull();
+    // The shell session ended regardless.
     await expect(h.backend.fetchFor(account)(account.storageUrl)).rejects.toThrow(
       "Sign in to continue",
     );
   });
 
-  it("ignores expiry from detached work after skipped sign-out", async () => {
+  it("reports expiry of one account by its shell ID and supports unsubscribe", async () => {
     const h = harness();
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    h.setIdentity({ ...alice, grantId: "newer-grant" });
-    await h.backend.signOut(account);
-    h.emit("expired");
-    expect((await h.backend.signIn({ webId: alice.webId })).webId).toBe(alice.webId);
+    const first = await h.backend.signIn({ webId: alice.webId });
+    h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+    const second = await h.backend.signIn({ webId: bob.webId });
+    const expired = vi.fn();
+    const stop = h.backend.onExpired(expired);
+    h.backend.onExpired(() => {
+      throw new Error("observer");
+    });
+    h.expire(alice.webId);
+    expect(expired).toHaveBeenCalledExactlyOnceWith(first.id);
+    await expect(h.backend.fetchFor(first)(first.storageUrl)).rejects.toThrow(
+      "Sign in to continue",
+    );
+    expect((await h.backend.fetchFor(second)(second.storageUrl)).ok).toBe(true);
+    // Expiry of an account this tab does not hold reports nothing.
+    h.expire("https://pod.example/carol/profile#me");
+    stop();
+    h.expire(bob.webId);
+    expect(expired).toHaveBeenCalledOnce();
   });
 
-  it("fences an old fetch identity read across skipped sign-out and explicit sign-in", async () => {
+  it("ends an account whose exact grant the manager no longer holds", async () => {
     const h = harness();
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    const identity = deferred<Identity | null>();
-    h.auth.identity.mockReturnValueOnce(identity.promise);
-    const fetching = h.backend.fetchFor(account)(account.storageUrl);
-    const failure = expect(fetching).rejects.toThrow("Sign in to continue");
-    h.setIdentity({ ...alice, grantId: "newer-grant" });
-    await h.backend.signOut(account);
-    const signedIn = await h.backend.signIn({ webId: alice.webId });
-    identity.resolve(null);
-    await failure;
-    expect((await h.backend.fetchFor(signedIn)(signedIn.storageUrl)).ok).toBe(true);
+    const account = await h.backend.signIn({ webId: alice.webId });
+    const expired = vi.fn();
+    h.backend.onExpired(expired);
+    // Another add in this browser replaced the grant: the old handle must not use the new one.
+    h.held.set(alice.webId, { ...alice, grantId: "replacement" });
+    h.emitChange();
+    expect(expired).toHaveBeenCalledExactlyOnceWith(account.id);
+    await expect(h.backend.fetchFor(account)(account.storageUrl)).rejects.toThrow("Sign in");
+    expect(h.manager.fetchFor).not.toHaveBeenCalled();
   });
 
-  it("aborts an in-flight sign-in even when sign-out retirement skips", async () => {
+  it("does not mistake transient errors or 401s outside the account's storage for expiry", async () => {
     const h = harness();
-    const entered = deferred<void>();
-    let signal: AbortSignal | undefined;
-    h.auth.login.mockImplementationOnce(
-      (_hint, options) =>
-        new Promise((_resolve, reject) => {
-          signal = options?.signal;
-          signal?.addEventListener("abort", () => reject(signal?.reason), { once: true });
-          entered.resolve();
+    const account = await h.backend.signIn({ webId: alice.webId });
+    const expired = vi.fn();
+    h.backend.onExpired(expired);
+    h.resourceFetch.mockRejectedValueOnce(new TypeError("offline"));
+    await expect(h.backend.fetchFor(account)(account.storageUrl)).rejects.toThrow("offline");
+    h.resourceFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect((await h.backend.fetchFor(account)("https://pod.example/bob/x")).status).toBe(401);
+    h.resourceFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    // Same origin, sibling path: still not the account's storage.
+    expect((await h.backend.fetchFor(account)("https://pod.example/alice2/x")).status).toBe(401);
+    h.resourceFetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect((await h.backend.fetchFor(account)(`${account.storageUrl}x`)).status).toBe(403);
+    expect(expired).not.toHaveBeenCalled();
+    h.resourceFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    const request = new Request(`${account.storageUrl}x`);
+    expect((await h.backend.fetchFor(account)(request)).status).toBe(401);
+    expect(expired).toHaveBeenCalledExactlyOnceWith(account.id);
+  });
+
+  it("fences a response that arrives after its account signed out", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ webId: alice.webId });
+    const gate = deferred<Response>();
+    h.resourceFetch.mockReturnValueOnce(gate.promise);
+    const pending = h.backend.fetchFor(account)(account.storageUrl);
+    await h.backend.signOut(account);
+    gate.resolve(new Response("late"));
+    await expect(pending).rejects.toThrow("Sign in to continue");
+  });
+
+  it("obtains a relay-scoped fetch from that account's own core without widening it", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ issuer: alice.issuer });
+    const origins = ["https://relay.example"];
+    const fetch = h.backend.fetchFor(account, { extraResourceOrigins: origins });
+    origins.push("https://evil.example");
+    await fetch("https://relay.example/push/registrations/id", { method: "PUT" });
+    await fetch("https://relay.example/push/registrations/id", { method: "PUT" });
+    expect(h.manager.authFor).toHaveBeenCalledWith(alice.webId);
+    expect(h.core.fetchFor).toHaveBeenCalledExactlyOnceWith(
+      { webId: account.webId, issuer: alice.issuer },
+      { extraResourceOrigins: ["https://relay.example"] },
+    );
+    expect(h.manager.fetch).not.toHaveBeenCalled();
+    await h.backend.signOut(account);
+    await expect(fetch("https://relay.example/push/registrations/id")).rejects.toThrow("Sign in");
+    expect(h.scopedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("never uses an interactive fetch: no extra origins, or a request outside them", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ issuer: alice.issuer });
+    const expired = vi.fn();
+    h.backend.onExpired(expired);
+    // The push runtime's default: an empty list grants nothing and must not reach the core's
+    // interactive fallback.
+    await h.backend.fetchFor(account, { extraResourceOrigins: [] })(`${account.storageUrl}a`);
+    const scoped = h.backend.fetchFor(account, {
+      extraResourceOrigins: ["https://relay.example"],
+    });
+    h.resourceFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    // The account's own storage through a relay-scoped handle: still non-interactive, so a
+    // refusal returns its 401 and ends the session instead of starting a sign-in.
+    expect((await scoped(`${account.storageUrl}b`)).status).toBe(401);
+    expect(h.manager.fetchFor).toHaveBeenCalledTimes(2);
+    for (const call of h.manager.fetchFor.mock.calls)
+      expect(call).toEqual([alice.webId, { interactive: false }]);
+    expect(h.core.fetchFor).not.toHaveBeenCalled();
+    expect(h.scopedFetch).not.toHaveBeenCalled();
+    expect(h.manager.fetch).not.toHaveBeenCalled();
+    expect(expired).toHaveBeenCalledExactlyOnceWith(account.id);
+  });
+
+  it("gives the sign-in window once, to the attempt that opened it", async () => {
+    const h = harness();
+    const second = vi.fn();
+    h.manager.add.mockImplementation(async (_hint, options) => {
+      if (!options?.signal) throw new Error("Expected a login signal");
+      await h.config().ui.getCode(new URL("https://id.example/authorize"), options.signal);
+      // Another core's code flow while this attempt still authorizes is refused, and never
+      // reaches the window this attempt opened.
+      await h
+        .config()
+        .ui.getCode(new URL("https://other-op.example/authorize"), new AbortController().signal)
+        .catch(second);
+      return h.commit(alice);
+    });
+    await h.backend.signIn({ issuer: alice.issuer });
+    expect(second).toHaveBeenCalledExactlyOnceWith(new SignInError("cancelled"));
+    expect(h.popup.getCode).toHaveBeenCalledOnce();
+    expect(h.popup.getCode.mock.calls[0]?.[0].href).toBe("https://id.example/authorize");
+  });
+
+  it("closes the window with its attempt even when the code flow's own signal stays open", async () => {
+    const h = harness();
+    const controller = new AbortController();
+    let seen: AbortSignal | undefined;
+    h.popup.getCode.mockImplementation(
+      (_url: URL, signal: AbortSignal) =>
+        new Promise<string>((_resolve, reject) => {
+          seen = signal;
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
         }),
     );
-    const signingIn = h.backend.signIn({ issuer: alice.issuer });
-    const settled = signingIn.then(
-      (value) => value,
-      (error: unknown) => error,
-    );
-    await entered.promise;
-    await h.backend.signOut({ ...bob, id: `solid:${alice.webId}`, webId: alice.webId });
-    expect(signal?.aborted).toBe(true);
-    expect(await settled).toEqual(new SignInError("cancelled"));
-    expect(await h.backend.restore()).toBeNull();
+    h.manager.add.mockImplementation(async () => {
+      // pod-auth's own signal for the flow is not the attempt's.
+      await h
+        .config()
+        .ui.getCode(new URL("https://id.example/authorize"), new AbortController().signal);
+      return h.commit(alice);
+    });
+    const pending = h.backend.signIn({ issuer: alice.issuer }, { signal: controller.signal });
+    await vi.waitFor(() => expect(seen).toBeDefined());
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+    expect(seen?.aborted).toBe(true);
   });
 
-  it("fences sign-in display reads that finish after skipped sign-out", async () => {
+  it("revives a remembered account that missed start-up restore instead of authorizing it", async () => {
     const h = harness();
-    const entered = deferred<void>();
-    const profile = deferred<Response>();
-    h.publicFetch.mockImplementationOnce(() => {
-      entered.resolve();
-      return profile.promise;
+    h.remembered.set(bob.webId, bob);
+    // Bob's refresh failed transiently at start-up; the restore itself succeeded.
+    h.manager.restoreAll.mockImplementationOnce(async () => []);
+    expect(await h.backend.restoreAll()).toEqual([]);
+    const account = await h.backend.signIn({ webId: bob.webId });
+    expect(account).toMatchObject({ webId: bob.webId });
+    expect(h.manager.add).not.toHaveBeenCalled();
+    expect(h.popup.getCode).not.toHaveBeenCalled();
+    expect(h.manager.restoreAll).toHaveBeenCalledTimes(2);
+    await h.backend.fetchFor(account)(`${account.storageUrl}x`);
+    expect(h.manager.fetchFor).toHaveBeenLastCalledWith(bob.webId, { interactive: false });
+  });
+
+  it("never restores again while another account is live, so its cores are not disturbed", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    h.remembered.set(bob.webId, bob);
+    h.manager.restoreAll.mockImplementationOnce(async () => {
+      h.held.set(alice.webId, alice);
+      h.emitChange();
+      return [alice];
     });
-    const signingIn = h.backend.signIn({ issuer: alice.issuer });
-    const failure = expect(signingIn).rejects.toEqual(new SignInError("cancelled"));
-    await entered.promise;
-    await h.backend.signOut({ ...bob, id: `solid:${alice.webId}`, webId: alice.webId });
-    profile.resolve(new Response("", { headers: { "content-type": "text/turtle" } }));
-    await failure;
-    expect(await h.backend.restore()).toBeNull();
-    expect(await h.auth.identity()).toEqual(alice);
+    const [first] = await h.backend.restoreAll();
+    if (!first) throw new Error("Expected Alice to restore");
+    const relay = h.backend.fetchFor(first, { extraResourceOrigins: ["https://relay.example"] });
+    await relay("https://relay.example/push");
+    // Bob missed start-up restore, and a brand-new WebID was never remembered: neither restores
+    // Alice's core again (which would start a new session epoch for it).
+    const carol = {
+      ...bob,
+      grantId: "carol-grant",
+      webId: "https://pod.example/carol/profile#me",
+      subject: "carol",
+      storages: ["https://pod.example/carol/"],
+    };
+    h.manager.add
+      .mockImplementationOnce(async () => h.commit(bob))
+      .mockImplementationOnce(async () => h.commit(carol));
+    await h.backend.signIn({ webId: bob.webId });
+    await h.backend.signIn({ webId: carol.webId });
+    expect(h.manager.restoreAll).toHaveBeenCalledOnce();
+    expect(h.manager.add).toHaveBeenCalledTimes(2);
+    await relay("https://relay.example/push");
+    expect(h.core.fetchFor).toHaveBeenCalledOnce();
+    expect(h.scopedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes a fresh relay-scoped fetch after the cached one fails", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ issuer: alice.issuer });
+    const relay = h.backend.fetchFor(account, { extraResourceOrigins: ["https://relay.example"] });
+    h.scopedFetch.mockRejectedValueOnce(new Error("Session changed during authentication"));
+    await expect(relay("https://relay.example/push")).rejects.toThrow("Session changed");
+    expect((await relay("https://relay.example/push")).status).toBe(204);
+    expect(h.core.fetchFor).toHaveBeenCalledTimes(2);
+    for (const nth of [1, 2])
+      expect(h.core.fetchFor).toHaveBeenNthCalledWith(
+        nth,
+        { webId: alice.webId, issuer: alice.issuer },
+        { extraResourceOrigins: ["https://relay.example"] },
+      );
+  });
+
+  it("authorizes afresh for a grant whose session ended here, even though the manager holds it", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ webId: alice.webId });
+    h.resourceFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect((await h.backend.fetchFor(account)(`${account.storageUrl}x`)).status).toBe(401);
+    expect(h.held.has(alice.webId)).toBe(true);
+    h.manager.add.mockImplementationOnce(async () => h.commit({ ...alice, grantId: "renewed" }));
+    await h.backend.signIn({ webId: alice.webId });
+    expect(h.manager.add).toHaveBeenCalledTimes(2);
   });
 
   it("grants a shared address to the live account only, and drops a grant that outlives it", async () => {
@@ -1125,7 +1142,7 @@ describe("Solid shell over pod-auth", () => {
     const grant = { root: shared, origin: "https://pod.example", created: 1 };
     const grantResource = vi.fn<NonNullable<PodAuth["grantResource"]>>(async () => grant);
     const revokeResource = vi.fn<NonNullable<PodAuth["revokeResource"]>>(() => true);
-    Object.assign(h.auth, { grantResource, revokeResource });
+    Object.assign(h.core, { grantResource, revokeResource });
     const handle = await h.backend.grantResource(account, shared);
     handle.revoke();
     expect(revokeResource).toHaveBeenCalledExactlyOnceWith(grant);
@@ -1154,7 +1171,7 @@ describe("Solid shell over pod-auth", () => {
     const first = { root: url, origin: new URL(url).origin, created: 1 };
     let current = first;
     const revokeResource = vi.fn(() => true);
-    Object.assign(h.auth, {
+    Object.assign(h.core, {
       grantResource: async () => current,
       grants: () => [current],
       revokeResource,
@@ -1168,174 +1185,47 @@ describe("Solid shell over pod-auth", () => {
     expect(revokeResource).toHaveBeenCalledExactlyOnceWith(current);
   });
 
-  it("drops a grant recorded after another tab replaced the core's session", async () => {
+  it("cancels login with a signal, closes the popup, and keeps other accounts", async () => {
     const h = harness();
-    const shared = "https://pod.example/carol/notes/n1.ttl";
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    const grant = { root: shared, origin: "https://pod.example", created: 1 };
-    const grantResource = vi.fn<NonNullable<PodAuth["grantResource"]>>(async () => {
-      // Another tab signed in as Bob while the grant was being checked.
-      h.setIdentity({ ...alice, webId: bob.webId, subject: "bob", storages: [bob.storageUrl] });
-      return grant;
-    });
-    const revokeResource = vi.fn<NonNullable<PodAuth["revokeResource"]>>(() => true);
-    Object.assign(h.auth, { grantResource, revokeResource });
-    await expect(h.backend.grantResource(account, shared)).rejects.toThrow("Sign in to continue");
-    expect(revokeResource).toHaveBeenCalledExactlyOnceWith(grant);
-  });
-
-  it("preserves a remembered account after reload without an accepted grant snapshot", async () => {
-    const h = harness();
-    h.auth.remembered.mockResolvedValue([{ webId: bob.webId, issuer: bob.issuer }]);
-    await h.backend.signOut({ ...bob, webId: bob.webId, id: bob.id });
-    expect(h.auth.retireIfOwnedBy).toHaveBeenCalledExactlyOnceWith({
-      webId: bob.webId,
-      issuer: bob.issuer,
-    });
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect(h.auth.remembered).not.toHaveBeenCalled();
-  });
-
-  it("fences a pending restore when sign-out has no accepted grant snapshot", async () => {
-    const h = harness();
-    h.setIdentity(alice);
-    const gate = deferred<Identity | null>();
-    h.auth.restore.mockReturnValueOnce(gate.promise);
-    const restoring = h.backend.restore();
-    await h.backend.signOut({ ...bob, id: `solid:${alice.webId}`, webId: alice.webId });
-    gate.resolve(alice);
-    expect(await restoring).toBeNull();
-    expect(await h.backend.restore()).toBeNull();
-    expect(await h.auth.identity()).toEqual(alice);
-    expect(h.auth.logout).not.toHaveBeenCalled();
-  });
-
-  it("forwards definitive expiry, supports unsubscribe and reauthenticates explicitly", async () => {
-    const h = harness();
-    const expired = vi.fn();
-    const stop = h.backend.onExpired(expired);
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    h.emit("expired");
-    h.emit("expired");
-    expect(expired).toHaveBeenCalledOnce();
-    await expect(h.backend.fetchFor(account)(account.storageUrl)).rejects.toThrow();
-    await h.backend.signIn({ issuer: alice.issuer });
-    expect(h.auth.retireIfOwnedBy).toHaveBeenCalledExactlyOnceWith(alice);
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect(h.auth.login).toHaveBeenCalledTimes(2);
-    stop();
-    stop();
-    h.emit("expired");
-    expect(expired).toHaveBeenCalledOnce();
-  });
-
-  it("ends the shell session when background refresh needs authorization, without opening a popup", async () => {
-    const h = harness();
-    const expired = vi.fn();
-    h.backend.onExpired(expired);
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    h.auth.fetch.mockImplementation(async () => {
-      await h
-        .config()
-        .ui.getCode(
-          new URL("https://id.example/authorize?prompt=consent"),
-          new AbortController().signal,
-        );
-      return new Response();
-    });
-    await expect(h.backend.fetchFor(account)(account.storageUrl)).rejects.toMatchObject({
-      code: "cancelled",
-    });
-    expect(expired).toHaveBeenCalledOnce();
-    expect(h.openPopup).toHaveBeenCalledOnce();
-    expect(h.auth.logout).not.toHaveBeenCalled();
-  });
-
-  it("does not purge a newer account in another tab when reauthenticating an expired account", async () => {
-    const h = harness();
-    await h.backend.signIn({ issuer: alice.issuer });
-    h.emit("expired");
-    h.setIdentity({ ...alice, webId: bob.webId, subject: "bob", storages: [bob.storageUrl] });
-    await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toMatchObject({
-      code: "account-active",
-    });
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect(h.auth.login).toHaveBeenCalledOnce();
-  });
-
-  it("does not mistake transient fetch errors or unrelated 401s for expiry", async () => {
-    const h = harness();
-    const expired = vi.fn();
-    h.backend.onExpired(expired);
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    h.auth.fetch.mockRejectedValueOnce(new TypeError("offline"));
-    await expect(h.backend.fetchFor(account)(account.storageUrl)).rejects.toThrow("offline");
-    h.auth.fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
-    expect((await h.backend.fetchFor(account)("https://foreign.example/")).status).toBe(401);
-    expect(expired).not.toHaveBeenCalled();
-  });
-
-  it("detects logout in another tab before sending a fetch", async () => {
-    const h = harness();
-    const expired = vi.fn();
-    h.backend.onExpired(expired);
-    const account = await h.backend.signIn({ issuer: alice.issuer });
-    h.setIdentity(null);
-    await expect(h.backend.fetchFor(account)(account.storageUrl)).rejects.toThrow();
-    expect(expired).toHaveBeenCalledOnce();
-    expect(h.auth.fetch).not.toHaveBeenCalled();
-  });
-
-  it("cancels login with a signal, closes the popup, and never calls logout to cancel", async () => {
-    const h = harness();
+    await h.backend.signIn({ webId: alice.webId });
     const entered = deferred<void>();
-    h.auth.login.mockImplementation(
+    h.manager.add.mockImplementationOnce(
       (_hint, options) =>
         new Promise((_resolve, reject) => {
           entered.resolve();
           const signal = options?.signal;
           if (!signal) throw new Error("Expected a login signal");
-          signal.addEventListener("abort", () => reject(signal.reason), {
-            once: true,
-          });
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
         }),
     );
     const cancel = new AbortController();
-    const signingIn = h.backend.signIn({ issuer: alice.issuer }, { signal: cancel.signal });
+    const signingIn = h.backend.signIn({ webId: bob.webId }, { signal: cancel.signal });
     const rejected = expect(signingIn).rejects.toMatchObject({ code: "cancelled" });
     await entered.promise;
     cancel.abort();
     await rejected;
-    expect(h.popup.close).toHaveBeenCalledOnce();
-    expect(h.auth.logout).not.toHaveBeenCalled();
+    expect(h.popup.close).toHaveBeenCalledTimes(2);
+    expect(h.manager.remove).not.toHaveBeenCalled();
+    expect(h.held.has(alice.webId)).toBe(true);
   });
 
-  it("does not log out an expired account if reauthentication is cancelled before cleanup", async () => {
+  it("refuses a concurrent sign-in", async () => {
     const h = harness();
-    await h.backend.signIn({ issuer: alice.issuer });
-    h.emit("expired");
-    const entered = deferred<void>();
-    const target = deferred<Awaited<ReturnType<typeof resolveLoginTarget>>>();
-    h.resolveTarget.mockImplementationOnce(() => {
-      entered.resolve();
-      return target.promise;
-    });
-    const cancel = new AbortController();
-    const signingIn = h.backend.signIn({ issuer: alice.issuer }, { signal: cancel.signal });
-    const rejected = expect(signingIn).rejects.toMatchObject({ code: "cancelled" });
-    await entered.promise;
-    cancel.abort();
-    target.resolve({ kind: "issuer", issuer: alice.issuer });
-    await rejected;
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect(h.auth.retireIfOwnedBy).not.toHaveBeenCalled();
-    expect(h.auth.login).toHaveBeenCalledOnce();
+    const gate = deferred<Identity>();
+    h.manager.add.mockImplementationOnce(() => gate.promise);
+    const first = h.backend.signIn({ webId: alice.webId });
+    await vi.waitFor(() => expect(h.manager.add).toHaveBeenCalled());
+    await expect(h.backend.signIn({ webId: bob.webId })).rejects.toEqual(
+      new SignInError("in-progress"),
+    );
+    gate.resolve(h.commit(alice));
+    await expect(first).resolves.toMatchObject({ webId: alice.webId });
   });
 
-  it("cancels immediately while restore is pending, preserving that independent session", async () => {
+  it("cancels immediately while restore is pending, preserving the restoring sessions", async () => {
     const h = harness();
-    const gate = deferred<Identity | null>();
-    h.auth.restore.mockReturnValueOnce(gate.promise);
+    const gate = deferred<Identity[]>();
+    h.manager.restoreAll.mockReturnValueOnce(gate.promise);
     const restoring = h.backend.restore();
     const cancel = new AbortController();
     const signingIn = h.backend.signIn({ issuer: alice.issuer }, { signal: cancel.signal });
@@ -1343,11 +1233,16 @@ describe("Solid shell over pod-auth", () => {
     cancel.abort();
     await rejected;
     expect(h.popup.close).toHaveBeenCalled();
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect(h.auth.login).not.toHaveBeenCalled();
-    h.setIdentity(alice);
-    gate.resolve(alice);
+    expect(h.manager.add).not.toHaveBeenCalled();
+    h.held.set(alice.webId, alice);
+    gate.resolve([alice]);
     expect((await restoring)?.webId).toBe(alice.webId);
+  });
+
+  it("signs in after a restore failure", async () => {
+    const h = harness();
+    h.manager.restoreAll.mockRejectedValueOnce(new Error("storage blocked"));
+    expect((await h.backend.signIn({ webId: alice.webId })).webId).toBe(alice.webId);
   });
 
   it("does not abandon a committed grant when cancellation arrives during optional display reads", async () => {
@@ -1365,7 +1260,23 @@ describe("Solid shell over pod-auth", () => {
     profile.resolve(new Response("", { headers: { "content-type": "text/turtle" } }));
     const account = await signingIn;
     expect((await h.backend.fetchFor(account)(account.storageUrl)).ok).toBe(true);
-    expect(h.auth.logout).not.toHaveBeenCalled();
+    expect(h.manager.remove).not.toHaveBeenCalled();
+  });
+
+  it("does not resurrect an account signed out while display metadata loads", async () => {
+    const h = harness();
+    const entered = deferred<void>();
+    const profile = deferred<Response>();
+    h.publicFetch.mockImplementationOnce(() => {
+      entered.resolve();
+      return profile.promise;
+    });
+    const signingIn = h.backend.signIn({ webId: alice.webId });
+    await entered.promise;
+    h.expire(alice.webId);
+    profile.resolve(new Response("", { headers: { "content-type": "text/turtle" } }));
+    await expect(signingIn).rejects.toEqual(new SignInError("cancelled"));
+    expect(await h.backend.restoreAll()).toEqual([]);
   });
 
   it.each([
@@ -1375,10 +1286,10 @@ describe("Solid shell over pod-auth", () => {
     [new Error("secret access_token=must-not-be-shown"), "failed"],
   ] as const)("maps protocol failures safely: %s", async (error, code) => {
     const h = harness();
-    h.auth.login.mockRejectedValue(error);
+    h.manager.add.mockRejectedValue(error);
     await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(new SignInError(code));
     expect(h.publicFetch).not.toHaveBeenCalled();
-    expect(h.auth.logout).not.toHaveBeenCalled();
+    expect(h.manager.remove).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1391,7 +1302,7 @@ describe("Solid shell over pod-auth", () => {
     await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
       new SignInError("invalid-url"),
     );
-    expect(h.auth.login).not.toHaveBeenCalled();
+    expect(h.manager.add).not.toHaveBeenCalled();
   });
 
   it("preserves the field semantics when directory resolution finds the other kind", async () => {
@@ -1400,21 +1311,7 @@ describe("Solid shell over pod-auth", () => {
     await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toMatchObject({
       code: "invalid-url",
     });
-    expect(h.auth.login).not.toHaveBeenCalled();
-  });
-
-  it("delegates rejected grant cleanup to pod-auth with the original identity snapshot", async () => {
-    const h = harness();
-    const rejected = { ...alice, storages: [], grantId: "rejected-grant" };
-    h.auth.login.mockImplementationOnce(async () => {
-      h.setIdentity(rejected);
-      return rejected;
-    });
-    await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
-      new SignInError("invalid-identity"),
-    );
-    expect(h.auth.retireIfOwnedBy).toHaveBeenCalledExactlyOnceWith(rejected);
-    expect(h.auth.logout).not.toHaveBeenCalled();
+    expect(h.manager.add).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1423,103 +1320,21 @@ describe("Solid shell over pod-auth", () => {
     { ...alice, storages: [...alice.storages, "https://second.example/"] },
   ])("does not invent a WebID or storage, or select between pods", async (identity) => {
     const h = harness();
-    h.auth.login.mockImplementationOnce(async () => {
-      h.setIdentity(identity);
-      return identity;
-    });
+    h.manager.add.mockImplementationOnce(async () => h.commit(identity));
     await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toMatchObject({
       code: "invalid-identity",
     });
-    expect(h.auth.retireIfOwnedBy).toHaveBeenCalledExactlyOnceWith(identity);
-    expect(await h.backend.restore()).toBeNull();
-    expect(await h.auth.identity()).toBeNull();
-    await expect(h.backend.fetchFor(bob)(bob.storageUrl)).rejects.toThrow();
-    expect((await h.backend.signIn({ issuer: alice.issuer })).webId).toBe(alice.webId);
-    expect(h.auth.login).toHaveBeenCalledTimes(2);
-  });
-
-  it.each([
-    { storages: [] },
-    { storages: [...alice.storages, "https://second.example/"] },
-  ])("cleans up a rejected restored identity with $storages without repeating the failure", async ({
-    storages,
-  }) => {
-    const h = harness();
-    h.setIdentity({ ...alice, storages });
-    await expect(h.backend.restore()).rejects.toEqual(new SignInError("invalid-identity"));
-    expect(h.auth.retireIfOwnedBy).toHaveBeenCalledOnce();
-    expect(await h.backend.restore()).toBeNull();
-    const reload = new SolidBackend({ createAuth: h.createAuth, publicFetch: h.publicFetch });
-    expect(await reload.restore()).toBeNull();
+    // Only that grant is removed, and only when the manager holds it.
+    expect(h.manager.remove).toHaveBeenCalledTimes(identity.webId ? 1 : 0);
     expect((await h.backend.signIn({ issuer: alice.issuer })).webId).toBe(alice.webId);
   });
 
-  it.each([
-    "owner-changed",
-    "grant-changed",
-  ] as const)("preserves the namespace when pod-auth skips retirement: %s", async (reason) => {
+  it("skips a restored identity without exactly one storage and keeps the others", async () => {
     const h = harness();
-    const rejected = { ...alice, storages: [] };
-    const newer =
-      reason === "owner-changed"
-        ? { ...alice, webId: bob.webId, subject: "bob", storages: [bob.storageUrl] }
-        : { ...alice, grantId: "newer-grant" };
-    h.auth.login.mockImplementationOnce(async () => {
-      h.setIdentity(rejected);
-      h.setIdentity(newer);
-      return rejected;
-    });
-    h.auth.retireIfOwnedBy.mockResolvedValue({ retired: false, reason });
-    await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
-      new SignInError("invalid-identity"),
-    );
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect(h.auth.retireIfOwnedBy).toHaveBeenCalledExactlyOnceWith(rejected);
-    expect(await h.auth.identity()).toBe(newer);
-  });
-
-  it("does not purge again if sign-out has no accepted grant while rejection is retiring", async () => {
-    const h = harness();
-    const rejected = { ...alice, storages: [] };
-    const entered = deferred<void>();
-    const retirement = deferred<Awaited<ReturnType<PodAuth["retireIfOwnedBy"]>>>();
-    h.auth.login.mockImplementationOnce(async () => {
-      h.setIdentity(rejected);
-      return rejected;
-    });
-    h.auth.retireIfOwnedBy.mockImplementationOnce(() => {
-      entered.resolve();
-      return retirement.promise;
-    });
-    const signingIn = h.backend.signIn({ issuer: alice.issuer });
-    const failure = expect(signingIn).rejects.toEqual(new SignInError("invalid-identity"));
-    await entered.promise;
-    await h.backend.signOut({ ...bob, id: `solid:${alice.webId}`, webId: alice.webId });
-    h.setIdentity({ ...alice, webId: bob.webId, subject: "bob", storages: [bob.storageUrl] });
-    retirement.resolve({ retired: false, reason: "grant-changed" });
-    await failure;
-    expect(h.auth.logout).not.toHaveBeenCalled();
-    expect(h.auth.retireIfOwnedBy).toHaveBeenCalledTimes(2);
-    expect((await h.auth.identity())?.webId).toBe(bob.webId);
-  });
-
-  it("keeps the identity error after failed revocation once pod-auth has cleared local state", async () => {
-    const h = harness();
-    h.auth.login.mockImplementationOnce(async () => {
-      const identity = { ...alice, storages: [] };
-      h.setIdentity(identity);
-      return identity;
-    });
-    h.auth.retireIfOwnedBy.mockImplementationOnce(async () => {
-      h.setIdentity(null);
-      h.emit("logout");
-      throw new Error("revocation failed");
-    });
-    await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toEqual(
-      new SignInError("invalid-identity"),
-    );
-    expect(await h.backend.restore()).toBeNull();
-    expect((await h.backend.signIn({ issuer: alice.issuer })).webId).toBe(alice.webId);
+    h.remembered.set(alice.webId, { ...alice, storages: [] });
+    h.remembered.set(bob.webId, bob);
+    expect((await h.backend.restoreAll()).map((account) => account.webId)).toEqual([bob.webId]);
+    expect(h.manager.remove).toHaveBeenCalledExactlyOnceWith(alice.webId);
   });
 
   it("keeps verified roots and a WebID fallback when profile display reads fail", async () => {

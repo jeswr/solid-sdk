@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
 import { readContainerMembers } from "@jeswr/ldp-container";
 import { z } from "zod";
@@ -30,6 +31,15 @@ const MAX_SIDECAR_BYTES = 16 * 1024;
 const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 /** Sidecar fetches per listing. Names start with a timestamp, so these are the newest. */
 const MAX_VERSIONS = 500;
+/** A snapshot name exactly as `capture` writes it: `<epoch ms>-<UUID>.json`. */
+const SNAPSHOT_NAME = /^(\d{1,16})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/;
+/**
+ * A snapshot with no sidecar is an orphan only when it is at least this old. A capture
+ * writes its snapshot first and its sidecar second, so a young one may be mid-capture.
+ */
+const ORPHAN_AGE = 7 * 24 * 60 * 60 * 1000;
+/** Orphans examined per prune, so one save never starts an unbounded run of requests. */
+const MAX_ORPHANS = 20;
 
 class BodyTooLargeError extends Error {
   constructor(max: number) {
@@ -89,12 +99,14 @@ export function createVersionHistory(options: {
   const http = createPodScopedFetch(container, { fetch: refuseRedirects(options.fetch) });
   const now = options.now ?? (() => new Date());
   let lastSaved: number | undefined;
-  let pending: { etag: string | null; time: number } | undefined;
+  let pending: { etag: string | null; time: number; url: string } | undefined;
   /**
    * The version this instance wrote last. Pruning orders by the client's clock, so a device
    * whose clock is behind would otherwise prune, in the same save, the copy it just made.
    */
   let lastCaptured: string | undefined;
+  /** One set per running prune: the versions captured since that prune began. */
+  const running = new Set<Set<string>>();
 
   const isMetadataUrl = (url: string) =>
     url.startsWith(root) && /^[\w-]+\.meta\.json$/.test(url.slice(root.length));
@@ -127,10 +139,13 @@ export function createVersionHistory(options: {
       etag: response.headers.get("etag"),
     };
   }
-  async function list(): Promise<SheetVersion[]> {
+  async function memberUrls(): Promise<string[]> {
     const members = await readContainerMembers(http, root, { scope: container });
+    return (members ?? []).map((member) => member.url);
+  }
+  async function list(members?: string[]): Promise<SheetVersion[]> {
     const versions: SheetVersion[] = [];
-    let urls = (members ?? []).map((member) => member.url).filter(isMetadataUrl);
+    let urls = (members ?? (await memberUrls())).filter(isMetadataUrl);
     if (urls.length > MAX_VERSIONS)
       urls = urls.sort((a, b) => b.localeCompare(a)).slice(0, MAX_VERSIONS);
     for (const url of urls) {
@@ -175,13 +190,64 @@ export function createVersionHistory(options: {
     await request(`${root}${stem}.json`, { method: "PUT", headers, body });
     await request(url, { method: "PUT", headers, body: JSON.stringify(metadata) });
     lastCaptured = url;
-    return { etag, time };
+    for (const since of running) since.add(url);
+    return { etag, time, url };
   }
-  async function prune() {
-    const automatic = (await list()).filter((version) => version.name === undefined);
-    const candidates = automatic.filter((version) => version.url !== lastCaptured);
-    // The protected copy still counts towards the fifty automatic versions kept.
-    for (const version of candidates.slice(50 - (automatic.length - candidates.length))) {
+  /**
+   * `captured` is the version the finished save made. A second capture can land before this
+   * background prune has listed, so the save names its own copy; the newest copy and every
+   * copy captured while this prune runs are protected as well.
+   */
+  async function prune(captured = lastCaptured) {
+    const since = new Set<string>();
+    running.add(since);
+    try {
+      await pruneExcept((url) => url === captured || url === lastCaptured || since.has(url));
+    } finally {
+      running.delete(since);
+    }
+  }
+  /**
+   * Remove snapshots that no sidecar names (pr564 F7): a capture whose sidecar write failed,
+   * or a pruned version whose snapshot delete failed. Each is a whole workbook nobody can
+   * list. Only a file named exactly as `capture` names one is considered, and only when
+   *  - its sidecar is absent from the listing and still answers 404 or 410 just before;
+   *  - both the time in its name and its Last-Modified are at least `ORPHAN_AGE` old, so a
+   *    capture between its two writes is never swept (unknown age: kept);
+   *  - it has a strong ETag, which the DELETE is conditional on.
+   */
+  async function sweepOrphans(members: string[], isProtected: (url: string) => boolean) {
+    const present = new Set(members);
+    const cutoff = now().getTime() - ORPHAN_AGE;
+    let examined = 0;
+    // Only direct members of the versions folder are candidates.
+    for (const url of members.filter((member) => member.startsWith(root))) {
+      const named = SNAPSHOT_NAME.exec(url.slice(root.length));
+      const sidecar = url.replace(/\.json$/, ".meta.json");
+      if (!named || Number(named[1]) > cutoff || present.has(sidecar) || isProtected(sidecar))
+        continue;
+      if (++examined > MAX_ORPHANS) return;
+      try {
+        const snapshot = await request(url, { method: "HEAD" });
+        const etag = validator(snapshot.headers.get("etag"));
+        // A missing header parses as NaN, which the comparison below treats as unknown age.
+        const modified = Date.parse(String(snapshot.headers.get("last-modified")));
+        if (!(modified <= cutoff)) continue;
+        const check = await http(sidecar, { method: "HEAD", cache: "no-store" });
+        if (check.status !== 404 && check.status !== 410) continue;
+        await request(url, { method: "DELETE", headers: { "If-Match": etag } });
+      } catch {
+        // Missing validators, permission failures and concurrent writes leave data intact.
+      }
+    }
+  }
+  async function pruneExcept(isProtected: (url: string) => boolean) {
+    const members = await memberUrls();
+    const automatic = (await list(members)).filter((version) => version.name === undefined);
+    const candidates = automatic.filter((version) => !isProtected(version.url));
+    // The protected copies still count towards the fifty automatic versions kept.
+    const keep = Math.max(0, 50 - (automatic.length - candidates.length));
+    for (const version of candidates.slice(keep)) {
       try {
         const url = version.url.replace(".meta.json", ".json");
         const snapshot = await request(url, { method: "HEAD" });
@@ -196,9 +262,12 @@ export function createVersionHistory(options: {
         // Missing validators, permission failures and concurrent writes leave data intact.
       }
     }
+    // From the listing taken before the deletes above: a snapshot one of them just failed
+    // to remove still has its sidecar there, and is too young to sweep in any case.
+    await sweepOrphans(members, isProtected);
   }
   return {
-    list,
+    list: () => list(),
     async load(url: string) {
       const response = await request(metadataUrl(url).replace(".meta.json", ".json"));
       return decode(await readCappedText(response, MAX_SNAPSHOT_BYTES));
@@ -233,9 +302,10 @@ export function createVersionHistory(options: {
       }
       return () => {
         if (!pending) return false;
+        const { url } = pending;
         lastSaved = pending.time;
         pending = undefined;
-        return true;
+        return url;
       };
     },
     prune,

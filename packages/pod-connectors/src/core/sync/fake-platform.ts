@@ -184,6 +184,7 @@ export function createMemorySyncPod(options: MemorySyncPodOptions = {}) {
     confirmed,
     async put(slug: string, name: string, modifiedAt = "2026-01-01T00:00:00Z") {
       await writer.write(fakeSyncDocument(resolve(slug), name));
+      // A test may have replaced writer.write with one that stores nothing.
       const stored = documents.get(resolve(slug));
       if (stored) stored.lastModified = modifiedAt;
     },

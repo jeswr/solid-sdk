@@ -6,7 +6,7 @@ import { runTarget } from "./harness.js";
 import { casesFor } from "./sparq-cases.js";
 import { selectTargets } from "./targets/index.js";
 
-// sparq 0.1.6 cannot complete discovery. Explicit TARGET runs still fail closed.
+// Pinned sparq 0.1.8 (like 0.1.6) cannot complete discovery. Explicit TARGET runs still fail closed.
 for (const target of selectTargets(process.env.TARGET ?? "memory")) {
   // sparq-lws needs $SPARQ_LWS_BIN; without it the test is visibly skipped, never passed.
   test.skipIf(Boolean(target.unavailable?.()))(

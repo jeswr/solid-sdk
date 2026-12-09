@@ -202,8 +202,10 @@ it("notifies once when an open session later crosses a warning boundary", async 
   store({ plan: p, etag: '"today"' });
   render(tree());
   await waitFor(() => expect(actions.session).toBeTruthy());
-  const callback = interval.mock.calls.find(([, delay]) => delay === 60000)?.[0];
-  expect(typeof callback).toBe("function");
+  // The session is set during render and the timer in an effect after it, so wait for the timer.
+  const minuteTimer = () => interval.mock.calls.find(([, delay]) => delay === 60000)?.[0];
+  await waitFor(() => expect(typeof minuteTimer()).toBe("function"));
+  const callback = minuteTimer();
   // Wall-clock time advances (e.g. across a sleep); no monotonic delta is relied on.
   vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
   (callback as () => void)();

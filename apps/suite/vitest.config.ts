@@ -68,7 +68,7 @@ export default defineConfig({
         "src/apps/whiteboard/lib/**/*.ts",
         "src/apps/whiteboard/state/**/*.ts",
         "src/shell/lib/**/*.ts",
-        "src/shell/settings/assistants/{read,copy}.ts",
+        "src/shell/settings/assistants/*.ts",
         "src/shell/sync/connection-state.ts",
         "src/shell/search/local-source.ts",
         "src/shell/notifications/pod-source.ts",

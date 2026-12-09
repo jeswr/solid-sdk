@@ -24,6 +24,7 @@ export * from "./components/atoms/app-icon.js";
 export * from "./components/atoms/count-badge.js";
 export * from "./components/atoms/file-type-icon.js";
 export * from "./components/atoms/kbd.js";
+export * from "./components/atoms/presence-avatars.js";
 export * from "./components/atoms/provenance-badge.js";
 export * from "./components/atoms/status-dot.js";
 export type {

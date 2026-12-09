@@ -107,3 +107,35 @@ it("keeps a thread creation time the model cannot read when a draft is sent", as
   const stored = (await client.store.load(documentOf(draft.thread))).mailbox;
   expect([...stored.match(subject, created, undefined)].map((q) => q.object)).toEqual([day]);
 });
+
+it("leaves an unsent draft out of archive, whatever the caller passes (M4)", async () => {
+  const { pod, client, root } = setup();
+  await client.importMailbox(account, bytes(letters(1)[0] as string));
+  const inbox = folderIriFromKey(root, "inbox");
+  const thread = (await client.threads(account, inbox)).items[0]?.iri as string;
+  const received = (await client.thread(thread)).messages[0]?.iri as string;
+  const draft = await client.saveDraft(account, {
+    to: ["bob@example.org"],
+    cc: [],
+    subject: "Re: Garden plans 1",
+    text: "Soon.",
+    inReplyTo: received,
+  });
+  const etag = async () => (await pod.fetch(documentOf(draft.iri))).headers.get("etag");
+  const before = await etag();
+  // The whole conversation, draft included, as a caller without the UI's filter would send it.
+  const result = await client.archive([received, draft.iri]);
+  expect(result).toEqual({ done: [received, draft.iri], failed: [] });
+  expect(await etag()).toBe(before);
+  const view = await client.thread((await client.draft(draft.iri)).thread);
+  const labels = (iri: string) => view.messages.find((message) => message.iri === iri)?.labels;
+  expect(labels(draft.iri)).toEqual([folderIriFromKey(root, "drafts")]);
+  expect(labels(received)).toContain(folderIriFromKey(root, "archive"));
+  expect(labels(received)).not.toContain(inbox);
+  const archived = await client.threads(account, folderIriFromKey(root, "archive"));
+  expect(archived.total).toBe(1);
+  // The open compose tab's version is still current.
+  await expect(
+    client.saveDraft(account, { to: [], cc: [], subject: "x", text: "y" }, draft),
+  ).resolves.toBeDefined();
+});

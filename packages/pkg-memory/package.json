@@ -47,11 +47,11 @@
   "devDependencies": {
     "@jeswr/solid-federation-vocab": "workspace:*",
     "@types/n3": "^1.26.1",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/coverage-v8": "^4.1.12",
     "rdf-isomorphic": "^2.0.1",
     "rdf-validate-shacl": "0.6.5",
     "@biomejs/biome": "^2.5.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }

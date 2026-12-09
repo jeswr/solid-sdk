@@ -1236,6 +1236,23 @@ export class TasksCache {
     else this.hiddenTasks.delete(url);
     this.emit();
   }
+  /** Views of the rows a pending delete-with-Undo hides: they are absent from `views`. */
+  hiddenTaskViews(): TaskView[] {
+    if (!this.hiddenTasks.size) return [];
+    const visible = optimisticValue(
+      this.baseline,
+      this.pending.map((entry) => entry.apply),
+    );
+    return visible.projects.flatMap(
+      (project) =>
+        projectTasks(
+          project,
+          (visible.tasks[project.url]?.items ?? []).filter((item) =>
+            this.hiddenTasks.has(item.url),
+          ),
+        ).views,
+    );
+  }
   /** Recover committed completions first; the skip itself never creates completion history. */
   async skipTask(item: StoredTask, now = new Date()): Promise<SkipPlan | undefined> {
     let current = Object.values(this.snapshot.tasks)

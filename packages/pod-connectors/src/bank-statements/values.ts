@@ -109,7 +109,9 @@ export function bankDate(
     )
       return undefined;
     const time = Date.parse(text);
-    return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
+    return Number.isFinite(time)
+      ? new Date(time).toISOString()
+      : /* v8 ignore next -- @preserve: the calendar day, clock fields and offset were all validated above */ undefined;
   }
   const local = text.slice(0, 19);
   const nominal = Date.parse(`${local}Z`);

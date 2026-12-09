@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2 (OFX year bound)
 /**
  * Generic CSV and OFX/QFX keep the original shared Finance Invoice document. Known-bank CSV
  * exports write Suite Money's generated model per account and month (money-documents.ts).
@@ -343,6 +344,10 @@ export function parseOfxDate(raw: string | undefined): Date | undefined {
   const m = raw.trim().match(/^(\d{4})(\d{2})(\d{2})/);
   if (!m) return undefined;
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  // The lenient rollover is kept (compatibility policy), except past year 9999: that has no
+  // xsd:dateTime lexical form, so it is no date.
+  if (d.getUTCFullYear() > 9999) return undefined;
+  /* v8 ignore next -- @preserve: Date.UTC of a 4-digit year and 2-digit month and day is always finite */
   return Number.isNaN(d.getTime()) ? undefined : d;
 }
 
@@ -365,6 +370,7 @@ export function parseFlexibleDate(raw: string | undefined): Date | undefined {
     if (month > 12 && day <= 12) [day, month] = [month, day];
     if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
     const d = new Date(Date.UTC(year, month - 1, day));
+    /* v8 ignore next -- @preserve: year, month and day were range-checked above, so Date.UTC is finite */
     return Number.isNaN(d.getTime()) ? undefined : d;
   }
   return undefined;

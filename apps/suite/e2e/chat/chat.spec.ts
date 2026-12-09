@@ -12,43 +12,12 @@ import {
   buildActivity,
   serializeTurtle,
 } from "../../../../packages/solid-agent-notify/src/activity";
-import { seedDemoSession } from "../demo-session";
+import { createRoom, resetChatDemo, send } from "./helpers";
 
 const BOB = "https://bob.example.org/profile/card#me";
 test.use({ locale: "en" });
 test.beforeEach(async ({ page }) => {
-  await page.route("**/__chat-test-reset", (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      body: "<!doctype html><title>Reset Chat demo</title>",
-    }),
-  );
-  await page.goto("/__chat-test-reset");
-  await page.evaluate(async () => {
-    localStorage.clear();
-    sessionStorage.clear();
-    await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.deleteDatabase("solid-suite-demo");
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
-      request.onblocked = () => reject(new Error("Demo pod database deletion blocked"));
-    });
-  });
-  await page.unroute("**/__chat-test-reset");
-  await seedDemoSession(page);
-  await page.goto("/chat");
-  await expect(page.getByRole("heading", { name: "Chat", level: 1, exact: true })).toBeVisible();
-  // Observe clipboard writes without requiring a platform clipboard in CI.
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: async (text: string) => {
-          sessionStorage.setItem("chat-test-clipboard", text);
-        },
-      },
-    });
-  });
+  await resetChatDemo(page);
 });
 async function accessible(page: Page) {
   await expect(page).toHaveTitle("Chat · Solid Suite");
@@ -76,23 +45,6 @@ async function newConversation(page: Page) {
   await navigation.getByRole("link", { name: "New room", exact: true }).click();
   if ((page.viewportSize()?.width ?? 1280) < 1024) await expect(navigation).toBeHidden();
   await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeVisible();
-}
-async function createRoom(page: Page, name = "Book club") {
-  await page.goto("/chat/new");
-  await page.getByRole("textbox", { name: "Room name", exact: true }).fill(name);
-  await page.getByRole("button", { name: "Create room", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeHidden();
-  await expect(page.getByRole("heading", { name, level: 2, exact: true })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
-}
-async function send(page: Page, text: string) {
-  const composer = page.getByRole("textbox", { name: "Message", exact: true });
-  await composer.fill(text);
-  await composer.press("Enter");
-  const article = page.getByRole("article").filter({ hasText: text });
-  await expect(article).toBeVisible();
-  await expect(article.getByText("Sending…", { exact: true })).toBeHidden();
-  return article;
 }
 test("empty state and the new room dialog are accessible", async ({ page }, info) => {
   await page.goto("/chat");
@@ -355,7 +307,7 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   );
   await page.goto("/chat");
   if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const invitations = page.getByRole("region", { name: "Invitations", exact: true });
   await expect(
     invitations.getByRole("link", { name: "Invited book club", exact: true }),
@@ -364,12 +316,18 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   await invitations.getByRole("link").click();
   await page.getByRole("button", { name: "Join room", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
-  if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  // On a phone the region lives in the drawer: see the drawer open before reading its absence.
+  const drawer = page.getByRole("dialog", { name: "Chat navigation", exact: true });
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    await expect(drawer).toBeVisible();
+  }
   await expect(invitations).toBeHidden();
   await page.reload();
-  if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    await expect(drawer).toBeVisible();
+  }
   await expect(invitations).toBeHidden();
 });
 

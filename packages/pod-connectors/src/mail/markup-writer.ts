@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2
+// AUTHORED-BY Claude Fable 5.2 (refused-item allowance)
 import { serialize } from "@jeswr/rdf-serialize";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
@@ -212,7 +213,8 @@ export function createMailMarkupWriter(
     maxWrites,
   );
   const perMessage = markupLimit(options.maxItems, 100, MAX_MARKUP_ITEMS);
-  // Only items accepted for writing count, so skipped or rejected items never spend budget.
+  // Only items accepted for writing count, so skipped or rejected items never spend the item
+  // allowance. PUT attempts are charged separately, failures included (maxTotalWrites).
   const accepted: Record<MailMarkupTrust, number> = { verified: 0, unverified: 0 };
   const remaining = (trust: MailMarkupTrust) => allowance[trust] - accepted[trust];
   let writes = 0;
@@ -431,6 +433,8 @@ export function createMailMarkupWriter(
           } catch (error) {
             abort();
             if (error instanceof Error && error.name === "DocumentTooLargeError") {
+              // Refused, not written: return its item allowance. The PUT attempt stays charged.
+              accepted[trust]--;
               errors.add("markup-item-too-large");
               release(plan.slug);
               continue;

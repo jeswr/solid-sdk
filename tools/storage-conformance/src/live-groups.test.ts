@@ -176,7 +176,7 @@ describe("SC-AUTH", () => {
   test("passes against a server that challenges, scopes and clears credentials", async () => {
     const auth = fakeAuth("https://pod.example/");
     await authRoundtrip("https://pod.example/", auth, auth.transport);
-    const wire = observedTransport(auth.transport);
+    const wire = observedTransport(auth.transport as typeof fetch);
     await wire.fetch("https://pod.example/", { headers: { DPoP: "proof" } });
     expect(wire.records).toEqual([{ url: "https://pod.example/", credentialed: true }]);
   });
@@ -382,7 +382,6 @@ describe("SC-ACCESS", () => {
       const { grants } = await readGrants(url, {
         fetch: target.fetch,
         root: target.root,
-        webId: target.webId,
         kind: "document",
       });
       const viewer = grants.some((grant) => grant.agent.type === "webid" && grant.agent.id === BOB);

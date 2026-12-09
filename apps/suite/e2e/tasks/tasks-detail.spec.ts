@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { Parser, Store } from "n3";
 import { NS, SCHED, SCHEMA } from "../../src/apps/tasks/lib/model/rdf";
 import { encodeRef } from "../../src/lib/refs";
+import { seedDemoSession } from "../demo-session";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -22,6 +24,8 @@ test.beforeEach(async ({ page }) => {
     });
   });
   await page.unroute("**/__tasks-test-reset");
+  // Tasks sits behind the session guard: start with the demo account remembered.
+  await seedDemoSession(page);
 });
 
 /** Inspect the durable demo pod cache, without adding a production window hook. */

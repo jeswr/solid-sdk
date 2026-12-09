@@ -177,15 +177,17 @@ export async function readBytes(
   let size = 0;
   if (res.body) {
     const reader = res.body.getReader();
-    let abort: (() => void) | undefined;
+    let stop!: (error: Error) => void;
     const aborted = new Promise<never>((_, reject) => {
-      abort = () => {
-        void reader.cancel().catch(() => undefined);
-        reject(new IntegrationSyncError(adapterId, "Source response cancelled or timed out."));
-      };
-      signal?.addEventListener("abort", abort, { once: true });
-      if (signal?.aborted) abort();
+      stop = reject;
     });
+    const abort = () => {
+      void reader.cancel().catch(() => undefined);
+      stop(new IntegrationSyncError(adapterId, "Source response cancelled or timed out."));
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    // A host object read above (the response's own accessors) may have aborted synchronously.
+    if (signal?.aborted) abort();
     try {
       for (;;) {
         const { done, value } = await Promise.race([reader.read(), aborted]);
@@ -202,7 +204,7 @@ export async function readBytes(
       void reader.cancel().catch(() => undefined);
       throw error;
     } finally {
-      if (abort) signal?.removeEventListener("abort", abort);
+      signal?.removeEventListener("abort", abort);
       reader.releaseLock();
     }
   }

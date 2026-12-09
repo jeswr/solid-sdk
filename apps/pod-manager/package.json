@@ -57,6 +57,6 @@
     "oauth4webapi": "^3.8.6",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }

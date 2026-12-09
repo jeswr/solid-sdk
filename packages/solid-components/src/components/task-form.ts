@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 //
 // <jeswr-task-form> — an EDITABLE `wf:Task` form, bound to `@jeswr/solid-task-model`.
 // It renders the editable <jeswr-shacl-form> against the task SHACL shape + the
@@ -114,7 +115,12 @@ export class JeswrTaskForm extends AbstractFormElement {
       formDue !== undefined &&
       ZONELESS_DATE_TIME.test(formDue) &&
       formDue === dueLexical(existing, writeSubject);
-    if (!unchanged) target.dueDate = localDueDate(formGraph, readSubject) ?? edited.dueDate;
+    const nextDue = localDueDate(formGraph, readSubject) ?? edited.dueDate;
+    // A value the form emitted but the model cannot read as a dateTime (an untyped string,
+    // say) is not a cleared field: the stored date stays. Only an absent value clears it.
+    const unreadable =
+      nextDue === undefined && formGraph.getObjects(readSubject, WF_DATE_DUE, null).length > 0;
+    if (!unchanged && !unreadable) target.dueDate = nextDue;
     target.priority = edited.priority;
     // Stamp a fresh modified time on each save (the model has a typed setter).
     target.modified = new Date();

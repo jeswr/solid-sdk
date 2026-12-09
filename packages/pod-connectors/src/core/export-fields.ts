@@ -75,8 +75,8 @@ export function finiteNumber(raw: string | undefined): number | undefined {
   if (typeof raw !== "string") return undefined;
   const text = raw.trim();
   if (!/^-?\d{1,9}(?:\.\d{1,9})?$/.test(text)) return undefined;
-  const value = Number(text);
-  return Number.isFinite(value) ? value : undefined;
+  // At most nine integer and nine fraction digits: always finite.
+  return Number(text);
 }
 
 /**

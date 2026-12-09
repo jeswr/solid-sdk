@@ -52,7 +52,7 @@
   },
   "peerDependencies": {
     "react": "^19.2.7",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -65,7 +65,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11",
+    "vitest": "^4.1.12",
     "@types/node": "^25.9.2",
     "@types/n3": "^1.26.1",
     "react": "^19.2.0",

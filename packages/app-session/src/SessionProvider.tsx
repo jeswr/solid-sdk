@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Claude Fable 5.2 (review follow-ups: pinned fetch, verified roots, cross-tab re-check)
+// AUTHORED-BY Claude Fable 5.2 (review follow-ups: pinned fetch, verified roots, cross-tab re-check,
+// pod root derived during render)
 import type { Identity, LoginHint, PodAuth } from "@jeswr/pod-auth";
 import { createRecentProvidersStore, resolveLoginTarget } from "@jeswr/pod-auth/directory";
 import { sameIssuer } from "@jeswr/reactive-authentication";
@@ -150,7 +151,11 @@ export function SessionProvider({
   const [startupFailed, setStartupFailed] = useState(false);
   const [auth, setAuth] = useState<PodAuth | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
-  const [session, setSession] = useState<DerivedSession | null>(null);
+  // The last settled profile read, with the verified-storage list it was derived under. The
+  // session handed to the app is derived from it during render (see `session` below).
+  const [settled, setSettled] = useState<{ session: DerivedSession; verified: string } | null>(
+    null,
+  );
   const [restoringSession, setRestoringSession] = useState(false);
   const [ready, setReady] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
@@ -192,7 +197,7 @@ export function SessionProvider({
               ++generation.current;
               activeLogin.current = null;
               setPending(null);
-              setSession(null);
+              setSettled(null);
               setRecentAccounts(suggestedAccounts());
             }
           }),
@@ -243,14 +248,15 @@ export function SessionProvider({
   useEffect(() => {
     let disposed = false;
     if (!identityWebId) {
-      setSession(null);
+      setSettled(null);
       return;
     }
     const webId = identityWebId;
     // The core's verified roots: the only places credentials attach.
     const verified = verifiedStorages ? verifiedStorages.split("\n") : [];
-    // Another account's session never survives; the same account keeps its tree while re-read.
-    setSession((previous) => (previous?.webId === webId ? previous : null));
+    // Another account's session never survives; the same account keeps its tree (name and avatar)
+    // while its profile is re-read. Its pod root follows the verified storages during render.
+    setSettled((previous) => (previous?.session.webId === webId ? previous : null));
     // A stalled WebID host must not hold the gate on "Loading" for ever; abort also on cleanup.
     const controller = new AbortController();
     const { signal } = controller;
@@ -271,7 +277,7 @@ export function SessionProvider({
       .catch(() => deriveSession({ webId, name: webId, storages: verified, oidcIssuers: [] }))
       .then((derived) => {
         clearTimeout(timer);
-        if (!disposed) setSession(derived);
+        if (!disposed) setSettled({ session: derived, verified: verifiedStorages });
       });
     return () => {
       disposed = true;
@@ -279,6 +285,31 @@ export function SessionProvider({
       controller.abort();
     };
   }, [identityWebId, verifiedStorages, profileReader, profileTimeoutMs]);
+
+  // The session of this render. The pod root is derived here, not in the effect above, so the
+  // render that first carries a changed list of verified storages already carries the new first
+  // one: no render names a root the core no longer credentials. The profile read only supplies
+  // the display fields then. Another account's settled session is never shown.
+  const session = useMemo<DerivedSession | null>(() => {
+    if (!settled || settled.session.webId !== identityWebId) return null;
+    const previous = settled.session;
+    if (!verifiedStorages) {
+      // Nothing is verified now. A root that was derived under an earlier, verified list is no
+      // longer one the core vouches for: flag it until the profile read under way decides.
+      return settled.verified === verifiedStorages
+        ? previous
+        : { ...previous, podRootIsFallback: true };
+    }
+    const { podRoot } = deriveSession({
+      webId: previous.webId,
+      name: previous.webId,
+      storages: verifiedStorages.split("\n"),
+      oidcIssuers: [],
+    });
+    return previous.podRoot === podRoot && !previous.podRootIsFallback
+      ? previous
+      : { ...previous, podRoot, podRootIsFallback: false };
+  }, [settled, identityWebId, verifiedStorages]);
 
   // pod-auth emits `logout` only in the tab that signed out; another tab's sign-out or account
   // switch surfaces only through `auth.identity()` (which consults the cross-tab fence). Re-ask
@@ -300,7 +331,7 @@ export function SessionProvider({
             ++generation.current;
             activeLogin.current = null;
             setPending(null);
-            setSession(null);
+            setSettled(null);
             setIdentity(null);
           } else {
             setIdentity(current);
@@ -421,7 +452,7 @@ export function SessionProvider({
     activeLogin.current = null;
     setPending(null);
     setIdentity(null);
-    setSession(null);
+    setSettled(null);
     setError(null);
     setIssuerChoice(undefined);
     try {
@@ -461,7 +492,7 @@ export function SessionProvider({
     retry,
     startupFailed,
     webId: identity?.webId ?? null,
-    session: session?.webId === identity?.webId ? session : null,
+    session,
     fetch: auth?.fetch ?? publicFetch,
     accountFetch,
     logout,

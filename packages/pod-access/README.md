@@ -973,6 +973,11 @@ exactly, so Delete, Create alone or Modify without Create never round up and are
 never inherited (targets are exact), `source` is the grant record, and `purpose`/`expiresAt`
 come from the record's constraints. One row is returned per contributing record. `version` is an
 opaque token over the ids and ETags of the records touching `url` and the comments container.
+`unshown` lists, once per agent, `{ url, agent, reason }` for access the rows do not show:
+`unprojected` when the agent's access on the resource fits no role, otherwise `comments-only` when
+it holds comments-container access that is not the Append of one of its commenter rows. These are
+the agents an unchanged round-trip through `setLwsGrants` reports in `kept`; show them beside the
+rows so the list is not read as complete. `setLwsGrants` ignores `unshown` in `expected`.
 
 `setLwsGrants(urls, grants, options)` validates the whole selection before any I/O: WebIDs and the
 public only (agent classes such as `acp:PublicAgent`, `acp:AuthenticatedAgent`,
@@ -1138,6 +1143,21 @@ are automatic. Native moves retain the existing storage backend path unchanged.
 
 ### Solid access requests
 
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+Unreadable members: `denyUnreadable({ id }, listOptions)` records the owner's denial of an inbox
+member that `listRequests()` reports as `unreadable`, and later listings leave it out. It refuses
+before any write unless `id` is a listed member of the owner's inbox inside `storage` and still
+can't be read as a request (readable requests go through `decide()`). The denial is a create-only
+record in the sealed `settings/access-records/` folder, named from the records key and the member
+URL; the member is not changed, nobody is notified, and repeating the call returns the same
+`{ status: "denied", recordUrl }`. A listing that can't check the records keeps the item listed.
+
+Requester side: `request(req, options)` (see **Sending a request** below) is the one sender. With
+a session `fetch` it reads storage discovery on the first target's origin and uses the session
+only inside the targets' described storage root; everything else goes through `publicFetch` or
+is refused with `no-inbox`. Known limit: `decide()` resolves data types through the owner's Type
+Index, so a single-resource request is listed and can be denied but not yet approved.
+
 ```ts
 import { listRequests, previewDecision, decide, accessModel } from "@jeswr/pod-access/requests-solid";
 
@@ -1166,7 +1186,8 @@ elsewhere is read only through `publicFetch` (never the session), and is skipped
 including streamed responses. Results can be incomplete at these caps. A malformed, oversized,
 missing, or non-request member becomes `{ id, status: "unreadable" }`; containers and ACLs are skipped.
 Other statuses are `pending`, `approving`, `approved`, and `denied`. Entries carry `requester`,
-notification-local `requesterName?`, `purpose?` (IRI or label), `dataTypes`, `modes`
+notification-local `requesterName?`, `purpose?` (IRI or label), `message?` (the requester's
+`dct:description` note), `dataTypes`, `modes`
 (`read`, `write`, `append`), `modesByType` (a rule targeting a data type applies to that type
 only; a rule with any other target applies to every requested type), `requestedDuration?`, `expiresAt?`, `created?`, `decidedAt?`,
 and `recorded?`. Foreign dates and durations retain lexical strings. Listing never dereferences requesters or purposes.
@@ -1325,22 +1346,44 @@ serialised with regenerated blank-node labels, validated language tags and no na
 foreign JSON-LD label or tag cannot inject Turtle.
 
 <!-- AUTHORED-BY Claude Opus 5.5 -->
-**Sending a request.** `request(req, { publicFetch, inbox?, now?, signal? })` POSTs an access
-request to the owner's LDN inbox, in the shape `listRequests` reads back: an ODRL `Offer` (also
-typed `as:Offer`, with `as:actor`) whose subject is the created document itself (`<>`), one
-permission per data class or target and mode with the requester as assignee, `accm:dataClass`
-per class, `accm:status accm:Pending`, `dct:created` and optional `foaf:name` for the requester.
-`req` is `{ owner, requester, requesterName?, dataTypes?, targets?, modes, purpose?, expiresAt? }`.
-A purpose IRI becomes an ODRL `purpose eq` constraint, other purpose text `dpv:hasPurpose` (both
-at most `MAX_PURPOSE_LENGTH`, 500 characters, as is `requesterName`); `expiresAt` must be in the
-future and becomes `dateTime lteq`. At most `MAX_REQUEST_TARGETS` (100) classes plus targets.
-Everything is validated before any I/O. The inbox is discovered from the owner's public profile
-(exactly one `ldp:inbox`) and must be public HTTPS without query or fragment. Profile and POST use
-only `publicFetch`, forced to `credentials: "omit"` and `redirect: "error"`, so the inbox must
-accept public Append (Solid inboxes do); the requester's session never reaches the owner's
-server. The result is `{ inbox, url? }`: `url` is the server's `Location` only when it resolves
-inside that inbox; any other Location is dropped, never followed. `requestTurtle(req, now)` returns
-the same body for apps that deliver it themselves.
+**Sending a request.** `request(req, { publicFetch?, fetch?, inbox?, now?, signal? })` is the
+only code path that builds and POSTs an access request to the owner's LDN inbox, in the shape
+`listRequests` reads back: an ODRL `Offer` (also typed `as:Offer`, with `as:actor`) whose subject
+is the created document itself (`<>`), one permission per data class or target and mode with the
+requester as assignee, `accm:dataClass` per class, `accm:status accm:Pending`, `dct:created`,
+optional `dct:description` (`message`) and optional `foaf:name` for the requester.
+`req` is `{ owner?, requester, requesterName?, dataTypes?, targets?, modes, purpose?, message?,
+expiresAt? }`. `modes` must include read or write (append alone can't be approved); `targets`
+are resource URLs without query or fragment, written in their normalised form (dot segments
+resolved, host lower-cased), the form every scope check sees. A purpose IRI becomes an ODRL
+`purpose eq` constraint on every permission (the approval binds it; before this sender it was a
+`dpv:hasPurpose` NamedNode), other purpose text `dpv:hasPurpose`; text is trimmed, blank text is left out, and
+purpose and `requesterName` are capped at `MAX_PURPOSE_LENGTH` (500), `message` at
+`MAX_REQUEST_TEXT` (1000). `expiresAt` must be in the future and becomes `dateTime lteq`. At most
+`MAX_REQUEST_TARGETS` (100) classes plus targets. Everything, including a given `inbox`, is
+validated before any I/O. The inbox is `inbox`, else the single NamedNode `ldp:inbox` of the
+owner's profile (`owner`, else the targets' storage description's `solid:owner`), and must be a
+container without query or fragment. Transport: the session `fetch` (optional) reads storage
+discovery only on the first target's origin, and reads the profile and POSTs only inside the
+targets' storage root as its storage description establishes it (an ancestor advertising
+`rel="type"` pim:Storage within the description walk, never an assumed origin root; every target
+must lie in that root, else the session and the described owner are both ignored), so another
+pod on a shared origin gets no credentials. A discovered inbox and its owner's profile use the
+session only when the owner is the storage description's `solid:owner` (no `owner` given, or one
+equal to it); a caller-supplied `owner` the storage doesn't name reaches its profile and inbox
+only through `publicFetch`, so a third-party profile can't steer the session into a container in
+the storage. A caller-supplied `inbox` is trusted as given. Anything elsewhere goes only through `publicFetch`
+(forced to `credentials: "omit"` and `redirect: "error"`, public HTTPS only; the inbox must
+accept public Append, as Solid inboxes do), and without it the call refuses. The suite's WAC
+sharing adapter passes no `publicFetch`. Failures throw `AccessRequestError` with `code`:
+`invalid` (validation), `no-inbox` (discovery, or an unreachable owner or inbox), `forbidden`
+(inbox 401/403) or `failed`; only `failed` can follow a write attempt, and an abort rethrows the
+abort. The result is `{ inbox, url? }`: `url` is the server's `Location` only when it resolves
+inside that inbox as a member (not the inbox, its slashless alias or the inbox with a query);
+any other Location is dropped, never followed. `requestTurtle(req, now)`
+returns the same body (and throws the same `invalid` errors) for apps that deliver it themselves.
+`requestAccess` (single target, session) was folded into `request()`: pass
+`{ requester: webId, targets: [target], modes, ... }` with `{ fetch, publicFetch? }`.
 
 **Purpose on role rows.** `readGrantsWithReceipts(url, { ...rolesOptions, storage, signal? })`
 returns `readGrants(url)` (same `version`) plus `truncated`, with `purpose` and `expiresAt`

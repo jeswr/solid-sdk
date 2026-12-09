@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # @jeswr/pod-auth
 
@@ -559,7 +560,10 @@ WebID. These pointers never establish identity: `restoreAll()` asks each core to
 refresh record and non-extractable key under the existing refresh lock. Accounts restore independently;
 expired or temporarily unavailable accounts cannot prevent another from restoring. Transient failures
 retain their pointers for retry. The persisted active account wins if it restores, otherwise the first
-restored account wins. An expiry event carries that account's WebID. `authFor(webId)` exposes its
+restored account wins. An expiry event carries that account's WebID. `rememberedActive()` returns the
+WebID the last completed `restoreAll()` found remembered as active before it reselected (null before
+any restore, when no remembered entry was active, and after `dispose()`), so a caller can tell an
+expiry of the account last in use from an expiry of an inactive one. It is a pointer, not a session. `authFor(webId)` exposes its
 actual core for adapters; `authFor(null)` supplies an anonymous adapter whose login calls `add()`.
 WebID-less agent sessions are outside this manager's contract.
 
@@ -687,6 +691,42 @@ and storage failures reject after cleanup has been attempted and the event emitt
 outside the auth namespace is preserved. Local logout does not sign out the OP browser session.
 Listen for `logout` to clear application capability caches. A subsequent login can select another account.
 
+### Refresh tokens in a separate store (`refreshTokens`, MOB-P4 S12)
+
+A native app passes `refreshTokens: { get, set, delete }` (for the Capacitor suite,
+`createRefreshTokenStore` from `@jeswr/suite-native`, over the platform secure store). Each call
+receives a `RefreshTokenGrant`: `{ issuer, webId, clientId }` plus `grant`, the lowercase hex SHA-256
+of the stored credential tuple, which separates independent grants of one account and survives
+rotation. Without the option nothing changes: records keep their refresh token, as on the web.
+
+With it, every record in `storage.sessions` is written without `refreshToken`. The token is written
+first, then the record, so a failed write never leaves a record whose token belongs to another write.
+The DPoP key pair is validated before the token is read, and only reads that need a refresh read it:
+`remembered()` and the restore presence check never do, so a refused unlock prompts at most once per
+restore.
+
+Records that still carry a token (written before the option was set) are moved once per instance,
+before the first read (presence checks included). The move covers every catalogued grant, including
+superseded grants and other login contexts that are never restored, so no token stays beside its
+DPoP key in `storage.sessions`. For each record it checks the store for that grant: a token already
+there wins over the record's copy (left by an interrupted earlier move, or a rotation that
+committed first). Otherwise it writes the record's token. Either way it then rewrites the record
+without the token. The check reads that grant's own, normally empty, entry, so it prompts only after
+an interrupted move of a gated token. A record that cannot move keeps its token, and the read that
+needs it retries the move and reports any failure. Logout reads a token in place without moving it.
+
+If the token store cannot write a rotated token, the session ends, exactly as a failed
+`storage.sessions` write does: the issuer has already consumed the old token. Signing out revokes
+each grant, so it must read the token: a native store may ask to unlock first, and a cancelled
+unlock purges the grant locally without revoking it.
+
+A token store error propagates as a storage failure (`restore()` rejects with the store's own error)
+and deletes nothing: the pointer, record and token stay, and no `expired` event fires, so the user is
+signed out but can unlock and restore later. Logout and retirement still purge a grant whose token
+cannot be read, without revoking it. `get` resolving `null` means the token is gone: that grant is
+discarded like any unusable credential. Deleting a grant (logout, `invalid_grant`, a rejected login,
+an invalid record) deletes its token too.
+
 Use `retireIfOwnedBy(identity)` when rejecting an earlier login/restore result. Pass the original
 credential-free identity snapshot (or its `{ webId, issuer, grantId }` fields): an account comparison
 alone cannot distinguish a newer sign-in for the same WebID. OIDC identities now include an opaque
@@ -758,6 +798,144 @@ const agent = await forCid({
 Node factories accept an optional trusted `fetch`, captured at construction without changing
 `globalThis.fetch`. Protocol endpoint and loopback checks still apply on every hop.
 
+### Keeping a client-credentials session across processes (`sessionStore`)
+
+By default a Node agent keeps everything in memory and its DPoP key is generated non-extractable,
+so a new process always requests a new token. Passing `sessionStore` is the opt-in to change that:
+
+```ts
+import {
+  fileSessionStore, forClientCredentials, restoreClientCredentials,
+} from '@jeswr/pod-auth/node';
+
+const options = {
+  issuer: 'https://op.example/', clientId, clientSecret,
+  boundary: ['https://pod.example/agent/'],
+  sessionStore: fileSessionStore('/var/lib/my-agent/session.json'),
+};
+// Resume the stored session if there is one; otherwise log in (which stores the new one).
+const agent = (await restoreClientCredentials(options)) ?? (await forClientCredentials(options));
+```
+
+**The trade-off.** Resuming means the DPoP private key has to leave the process. With
+`sessionStore`, pod-auth generates the ES256 key pair extractable, exports the private key once as
+a JWK, and from then on signs with a non-extractable import of it. pod-auth drops its copy of the
+JWK as soon as the token it belongs to has been written. Without `sessionStore` nothing changes:
+the key is never extractable and nothing is written anywhere.
+
+**What is stored.** One record per issuer and client identifier, under a key that is a SHA-256 hash
+of both (several agents can share a store). The issuer and client identifier are in the clear. The
+access token, its expiry and the private DPoP key are sealed with AES-256-GCM under a key derived
+from the client secret (HKDF-SHA-256, with the issuer and client identifier bound in). The client
+secret itself is never stored, and neither is a WebID, storage roots or anything else. A token the
+issuer returns without an expiry, or with one more than 24 hours ahead, is not stored.
+
+**What the sealing does and does not give you.**
+
+- Someone who can read the store, or a backup or snapshot of it, but does not have the client
+  secret cannot use the token or the key.
+- Someone who can write the store cannot plant a session: a record that was not sealed with this
+  client secret, or was changed afterwards, does not open, counts as "no session" and is deleted.
+  So `restoreClientCredentials` with the wrong `clientSecret` resolves `null`.
+- A writer can still delete a record (the agent logs in again) or put back an earlier record of
+  the same agent that it copied, including after a logout. That record works until its token
+  expires. Keep write access as closed as read access.
+- Whoever has both the store and the client secret has the token until it expires, from any
+  machine, which the non-extractable default prevents. They could request tokens anyway.
+- The client secret must be high-entropy, as issuers generate them. A record lets its holder test
+  guesses of the secret offline, so never use this with a short or human-chosen secret. A secret
+  shorter than 16 characters is never used to seal or open a record: the agent then works in
+  memory only, `onSessionStoreError` is told once per token, and `restoreClientCredentials`
+  resolves `null`. Length is only a floor; it does not make a guessable secret safe.
+
+**`logout()` does not revoke the token.** It ends the session in this process and deletes the
+stored record for this issuer and client, whichever process wrote it. Client-credentials tokens
+cannot be revoked here, so the token stays valid at the issuer until it expires: a copy of the
+record taken earlier, together with the client secret, keeps working until then. Another running
+process that shares the record keeps its in-memory session and stores a new record at its next
+renewal.
+
+**`restoreClientCredentials(options)`** takes the same options as `forClientCredentials` and
+requires `sessionStore`. It resolves a ready `PodAuth`, or `null` when there is no usable session.
+It never requests a token: the only network request it makes is issuer discovery.
+
+- The record must open with the client secret for exactly the issuer and client identifier in the
+  options, hold a well-formed token (RFC 6750 `b64token`) and an ES256 key whose halves match, and
+  by `clock` (default `Date.now`) have more than 30 seconds and at most 24 hours left. The protocol
+  engine applies the same 30 second margin by the wall clock. Anything else is "no session" and the
+  record is deleted. A failed discovery is also `null`, and keeps the record.
+- The credential boundary and the identity come from the options, exactly as for a new login. The
+  record cannot widen the boundary or supply a WebID or storage list: none is read from it.
+- After a restore the agent behaves like any other: when the token is close to expiry or a server
+  rejects it, the next request obtains a new one with the client secret and stores it.
+
+**Store failures.** A write or removal that fails never fails a login or a request; the session
+is then just not restorable. A store call that has not settled after 5 seconds is abandoned and
+treated as failed, so a stalled store delays a login by at most two such waits.
+`onSessionStoreError(error)` is called with the store's own error each time (a fixed `Error` when
+a record could not be sealed). A read that fails makes `restoreClientCredentials` reject with that
+error, and a removal that fails during `logout()` makes it reject after the in-memory session is
+gone and the `logout` event was emitted. pod-auth never puts token or key text in an error; a
+custom store must not either.
+
+**Order of store calls.** One agent's calls reach the store one at a time, in the order it issued
+them, and an abandoned call still runs to its end before the next one starts. So a slow write
+that lands after its 5 seconds can never land after a removal issued later: `logout()` resolves
+only once its removal has run behind that write, or rejects if that takes more than 5 seconds
+(the removal still runs when the write finally settles). A store call that never settles holds
+back every later call of that agent; each is reported as timed out. Order between different
+agents or processes sharing a custom store is that store's own business; `fileSessionStore`
+provides it.
+
+**`fileSessionStore(path)`** is a `KvStore` in one JSON file. Put the file in a directory that
+only the agent's user can write, such as a 0700 directory of its own:
+
+- It creates the file with mode 0600, and a missing parent directory with mode 0700.
+- Several processes, or several store objects, may share the file. Every change takes a lock file
+  (`<file>.lock`, created exclusively), re-reads the file under it, writes a temporary file in the
+  same directory and renames it over the old one. Changes are applied one after another and none
+  is lost, so a logout in one process cannot be undone by a renewal in another that started
+  earlier, and a crash leaves the old file or the new one, never part of either. A change waits up
+  to 3 seconds for the lock and is then refused (reported like any store failure). A lock older
+  than 2 seconds was left by a writer that died and is taken over; a writer that finds its own
+  lock taken refuses to write.
+- On POSIX it refuses a parent directory that is a symbolic link, is owned by another user, or is
+  writable by group or others without the sticky bit. In such a directory another user could
+  replace the file between a check and its use. A sticky directory you own that others can write
+  is accepted: they cannot read or replace the session file there, but they can stop sessions
+  being stored by creating the session file or a lock file first. Prefer a 0700 directory.
+- It refuses to use (rejects, without reading the contents) a symbolic link, anything but a regular
+  file, a file with a second hard link, a file over 256 KiB and, on POSIX, a file with any mode bit
+  outside 0600 or not owned by the effective user. An empty file is an empty store. A file system
+  that reports more than one link for an ordinary file (some FUSE and network mounts) is therefore
+  not usable. Reads take no lock: a reader whose file is replaced while it reads gets the whole
+  version it opened.
+- It refuses a file that is not one of its own session files and does not overwrite or delete it,
+  so a mistyped path does not destroy another file. This is a check before the write: it holds
+  against other users because the directory is private, not against the same user.
+- Removing the last entry deletes the file. Temporary files left by a crash (which hold a sealed
+  record) are removed by the next change, and by the first use of a store once a minute old.
+- Not covered: ancestors of the directory are not checked, so do not use a path that another user
+  can rename further up; ACLs that grant more than the mode bits show are not seen; and a session
+  file that is itself a bind mount cannot be renamed over, so nothing is ever stored there (mount
+  the directory instead).
+- Limits of the lock. It is a file, checked and then acted on, so two rare cases remain. A writer
+  paused (suspended machine, stopped process) for more than 2 seconds between its last check and
+  its rename can write over a change another writer made meanwhile, which could put back a
+  record a logout removed. And lock age compares the lock file's time with this machine's clock:
+  a clock step of 2 seconds or more, or a file server whose clock differs by that much, makes a
+  live lock look dead or a dead one look live for a while. Do not share the file between machines
+  whose clocks differ by seconds. Anything unusual at the lock path that this store did not put
+  there (a directory, for example) is left alone, and changes are refused until it is removed.
+- On Windows there are no POSIX modes or owners: the directory, mode and owner checks are skipped,
+  links are only checked before the open, and the file inherits its directory's permissions. Keep
+  it in a directory only the service account can use.
+
+Any other `KvStore` (the same `getItem`/`setItem`/`removeItem` shape as `storage.sessions`) works;
+it receives a plain JSON object. Protect it against writers as well as readers, and remember that
+its backups hold a usable token for anyone who also has the client secret, until the token
+expires. CID agents (`forCid`) do not persist sessions and reject a `sessionStore`.
+
 The same Node entry exports `createNodeOidcClient`, `ServerAuthorizationState`,
 `exportServerDpopKey`, `importServerDpopKey` and `SERVER_MAX_REPLAY_BODY_BYTES` for trusted
 server login brokers. This split callback protocol delegates to reactive-authentication's
@@ -783,8 +961,9 @@ The equivalent core configuration is
 `lws: { subject: { cid: { documentUrl, keyId, privateKey } } }`. CID mode is an agent identity,
 so UI hooks are unused; configuration without a signing key fails closed. CID URLs require HTTPS and
 `keyId` must be an absolute fragment URL in the same document. ES256 is the supported agent algorithm.
-Agent credentials, access tokens and keys stay in memory. `restore()` returns an existing live identity
-or null; `remembered()` is empty. Logout fences outstanding work, clears token caches, and requires
+Agent credentials, access tokens and keys stay in memory unless a client-credentials agent is given a
+`sessionStore` (above). `restore()` on an agent returns its existing live identity or null and never
+reads a store; use `restoreClientCredentials`. `remembered()` is empty. Logout fences outstanding work, clears token caches, and requires
 CID resolution again on the next login. The caller owns provisioning and retention of the signing key.
 Node factories require explicit static roots. Core CID mode also needs configured roots for authenticated
 resource access: a CID subject does not implicitly authorize storage origins.

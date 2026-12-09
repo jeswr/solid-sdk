@@ -15,6 +15,7 @@ const axe = requireUi(
   "axe-core",
 ) as typeof import("../../../packages/suite-ui/node_modules/axe-core");
 
+import { MAX_PURPOSE_LENGTH } from "@jeswr/pod-access/requests-solid";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
 import { RequestAccess } from "../src/shell/share/request-access";
 import { ShareDialog, type ShareDialogProps } from "../src/shell/share/share-dialog";
@@ -228,9 +229,10 @@ it("requests access only after an accepted write, reports errors, retries, and f
   fireEvent.change(screen.getByRole("textbox", { name: "Message (optional)" }), {
     target: { value: "Please share" },
   });
-  fireEvent.change(screen.getByRole("textbox", { name: "What is this for?" }), {
-    target: { value: "Planning" },
-  });
+  const purpose = screen.getByRole("textbox", { name: "What is this for?" });
+  // The input stops at the sender's purpose cap rather than failing the request later.
+  expect(purpose.getAttribute("maxlength")).toBe(String(MAX_PURPOSE_LENGTH));
+  fireEvent.change(purpose, { target: { value: "Planning" } });
   fireEvent.click(screen.getByRole("button", { name: "Request access" }));
   expect(screen.queryByText("Request sent to the owner")).toBeNull();
   expect(request).toHaveBeenCalledWith(url, {

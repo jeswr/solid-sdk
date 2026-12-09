@@ -103,6 +103,18 @@ it("uploads into the sender's own container, lists the file and refuses unsafe u
     "text/xml",
     "text/javascript",
     "application/atom+xml",
+    // Legacy aliases a server or an older client may still treat as script or RDF (R3).
+    "application/x-javascript",
+    "text/x-javascript",
+    "text/javascript1.2",
+    "text/jscript",
+    "text/livescript",
+    "application/x-ecmascript",
+    "text/x-ecmascript",
+    "text/x-turtle",
+    "application/n3",
+    "text/rdf+n3",
+    "application/x-trig",
     "bad type",
   ]) {
     await client.attach(room.url, new File(["x"], "data", { type }));

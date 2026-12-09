@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   AlertDialog,
@@ -15,7 +16,11 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { TaskView } from "../../lib/views/types";
-import { conversionLosses, convertToProject, descendantUrls } from "../../state/convert-project";
+import {
+  conversionLosses,
+  conversionSubtasks,
+  convertToProject,
+} from "../../state/convert-project";
 import { useTasks } from "../../state/tasks-context";
 
 function list(items: readonly string[]): string {
@@ -39,12 +44,14 @@ export function ConvertProjectDialog({
   const tasks = useTasks();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const subtasks = descendantUrls(tasks.views, view.id).length;
+  const found = conversionSubtasks(tasks.cache, view.id);
+  const subtasks = found.urls.length;
   const losses = list(conversionLosses(view));
   const kept = [
     subtasks
-      ? `Its ${subtasks} sub-task${subtasks === 1 ? "" : "s"} move into the new project.`
+      ? `Its ${subtasks} sub-task${subtasks === 1 ? " moves" : "s move"} into the new project.`
       : "",
+    found.hidden.length ? "Sub-tasks you just deleted stay deleted." : "",
     description ? "Its description becomes the project description." : "",
   ].filter(Boolean);
   const convert = async () => {
@@ -59,6 +66,13 @@ export function ConvertProjectDialog({
     const title = result.project.tracker.title ?? view.title;
     const href = `/tasks/p/${encodeRef(result.project.url)}`;
     if (!result.complete) {
+      if (!result.total) {
+        // Nothing to count: the description copy or the final delete failed.
+        toast.error(`Couldn't finish converting '${view.title}'. The task was kept.`, {
+          action: { label: "Open project", onClick: () => router.push(href) },
+        });
+        return;
+      }
       toast.error(
         `Couldn't finish converting: ${result.moved} of ${result.total} sub-tasks moved to ${title}`,
         { action: { label: "Open project", onClick: () => router.push(href) } },

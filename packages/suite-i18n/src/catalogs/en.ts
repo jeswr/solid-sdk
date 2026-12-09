@@ -91,6 +91,8 @@ export const en = {
     signOut: "Sign out",
     signOutAll: "Sign out of all accounts",
     signOutError: "Signed out here. Your provider couldn't finish signing out.",
+    extensionStillConnected:
+      "The Solid extension still has access to this site. To remove it, open the extension's side panel and choose Revoke.",
     shortcuts: "Keyboard shortcuts",
     report: "Report a problem",
     about: "About Solid Suite",

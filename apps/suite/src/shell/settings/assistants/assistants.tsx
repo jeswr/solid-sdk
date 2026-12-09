@@ -25,6 +25,7 @@ import { CopyButton } from "@/shell/account/account-card";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
 import { useOnline } from "@/shell/lib/use-online";
+import { ConnectedAssistants } from "./connected";
 import { assistantCopy } from "./copy";
 import { auditRead } from "./read";
 import "./assistants.css";
@@ -77,15 +78,25 @@ export function ConnectAssistant({ url }: { url: string | undefined }) {
           <p>Other MCP apps: use this address with OAuth.</p>
         </>
       ) : (
-        <p>
-          This suite has no assistant server set up. Ask whoever runs your suite for its MCP
-          address.
-        </p>
+        <>
+          <p>
+            This suite has no assistant server set up. Ask whoever runs your suite for its MCP
+            address.
+          </p>
+          <a
+            href="https://github.com/jeswr/solid-sdk/tree/main/apps/mcp-server#readme"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            How to run an assistant server
+          </a>
+        </>
       )}
       <p className="assistant-note">
-        To disconnect an assistant, remove it in that assistant's connector settings. That stops it
-        using your pod. To also cut off its access on the server, ask whoever runs your assistant
-        server to revoke it.
+        To disconnect an assistant, choose Disconnect under Connected assistants; its access ends on
+        its next request. Assistants connected before connection records existed, or through a
+        single-user server, aren't listed there: ask whoever runs your assistant server to revoke
+        them.
       </p>
     </section>
   );
@@ -98,10 +109,12 @@ export function PersonalDataReads({
   session,
   serverUrl,
   source = monthlyAuditSource,
+  names = {},
 }: {
   session: PodSession;
   serverUrl?: string | undefined;
   source?: AuditSource;
+  names?: Record<string, string>;
 }) {
   const online = useOnline();
   const [attempt, setAttempt] = useState(0);
@@ -166,7 +179,9 @@ export function PersonalDataReads({
                   timeStyle: "short",
                 }).format(new Date(row.at))}
               </time>
-              <strong>{clientLabel(row.client, serverUrl)}</strong>
+              <strong>
+                {(row.client && names[row.client]) || clientLabel(row.client, serverUrl)}
+              </strong>
               {row.tool && <span>Tool: {row.tool}</span>}
               {row.purpose && (
                 <span>Purpose: {dpvPurposeLabel(row.purpose) ?? "Other purpose"}</span>
@@ -196,11 +211,23 @@ export function AssistantSettings() {
 function AssistantSettingsContent({ retrySession }: { retrySession: () => void }) {
   const env = useSuiteEnvironment();
   const state = usePodSessionState();
+  const [named, setNamed] = useState<{ session: PodSession; names: Record<string, string> }>();
   return (
     <>
       <ConnectAssistant url={env.NEXT_PUBLIC_SUITE_MCP_URL} />
       {state.status === "ready" ? (
-        <PersonalDataReads session={state.session} serverUrl={env.NEXT_PUBLIC_SUITE_MCP_URL} />
+        <>
+          <ConnectedAssistants
+            key={state.session.webId}
+            session={state.session}
+            onNames={setNamed}
+          />
+          <PersonalDataReads
+            session={state.session}
+            serverUrl={env.NEXT_PUBLIC_SUITE_MCP_URL}
+            names={named?.session === state.session ? named.names : {}}
+          />
+        </>
       ) : state.status === "loading" ? (
         <LoadingSkeleton preset="list" label="Opening your pod" />
       ) : state.status === "signed-out" ? (

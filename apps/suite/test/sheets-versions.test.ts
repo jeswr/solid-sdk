@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { assert, describe, expect, it, vi } from "vitest";
 import { WorkbookConflictError } from "../src/apps/sheets/lib/contract";
 import { createVersionHistory } from "../src/apps/sheets/lib/versions";
@@ -69,7 +70,7 @@ describe("JSON spreadsheet versions", () => {
     const first = await h.history.beforeSave(h.book.version.snapshotEtag);
     await h.history.beforeSave(h.book.version.snapshotEtag);
     expect(await h.history.list()).toHaveLength(1);
-    expect(first()).toBe(true);
+    expect(first()).toBe((await h.history.list())[0]?.url);
     expect(first()).toBe(false);
     expect((await h.history.beforeSave(h.book.version.snapshotEtag))()).toBe(false);
     expect(await h.history.list()).toHaveLength(1);
@@ -77,7 +78,9 @@ describe("JSON spreadsheet versions", () => {
     expect((await h.history.beforeSave(h.book.version.snapshotEtag))()).toBe(false);
     expect(await h.history.list()).toHaveLength(1);
     h.setDate(new Date(NOW.getTime() + 30 * 60 * 1000));
-    expect((await h.history.beforeSave(h.book.version.snapshotEtag))()).toBe(true);
+    // An accepted save is told which version it captured, so its prune can protect it.
+    const acknowledged = (await h.history.beforeSave(h.book.version.snapshotEtag))();
+    expect(acknowledged).toBe((await h.history.list()).find((v) => !v.name)?.url);
     expect(await h.history.list()).toHaveLength(2);
     (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
     expect(await h.history.list()).toHaveLength(3);
@@ -278,6 +281,144 @@ describe("JSON spreadsheet versions", () => {
   });
 });
 
+describe("orphan snapshot sweep (pr564 F7)", () => {
+  const Day = 24 * 60 * 60 * 1000;
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  /** A pod that reports Last-Modified for the snapshots named in `modified`. */
+  async function sweepFixture() {
+    const h = await fixture();
+    const modified = new Map<string, Date>();
+    const dated: Parameters<typeof h.setHook>[0] = async (call) => {
+      const at = modified.get(call.url);
+      if (call.method !== "HEAD" || !at) return undefined;
+      const response = await h.pod.fetch(call.url, call.init);
+      const headers = new Headers(response.headers);
+      headers.set("last-modified", at.toUTCString());
+      return new Response(null, { status: response.status, headers });
+    };
+    h.setHook(dated);
+    const put = async (name: string, lastModified?: Date) => {
+      const url = `${h.root}${name}`;
+      await h.pod.fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      if (lastModified) modified.set(url, lastModified);
+      return url;
+    };
+    const old = new Date(NOW.getTime() - 8 * Day);
+    const stem = (n: number, at = old) => `${at.getTime()}-${id(n)}`;
+    return { ...h, dated, modified, put, old, stem };
+  }
+  const exists = async (h: { pod: { fetch: typeof fetch } }, url: string) =>
+    (await h.pod.fetch(url, { method: "HEAD" })).ok;
+
+  it("removes only an old snapshot of its own naming that no sidecar names, conditionally", async () => {
+    const h = await sweepFixture();
+    await h.history.capture("Kept");
+    const [kept] = await h.history.list();
+    const young = new Date(NOW.getTime() - Day);
+    const orphan = await h.put(`${h.stem(1)}.json`, h.old);
+    const youngName = await h.put(`${h.stem(2, young)}.json`, h.old);
+    const youngFile = await h.put(`${h.stem(3)}.json`, young);
+    const undated = await h.put(`${h.stem(4)}.json`);
+    const foreign = await h.put("notes.json", h.old);
+    const lookalike = await h.put(`${h.stem(5)}.backup.json`, h.old);
+    // A sidecar with no readable metadata still claims its snapshot.
+    const claimed = await h.put(`${h.stem(6)}.json`, h.old);
+    await h.put(`${h.stem(6)}.meta.json`);
+    h.calls.length = 0;
+    await h.history.prune();
+    expect(await exists(h, orphan)).toBe(false);
+    for (const url of [youngName, youngFile, undated, foreign, lookalike, claimed])
+      expect(await exists(h, url)).toBe(true);
+    expect(await h.history.list()).toEqual([kept]);
+    const deletes = h.calls.filter((call) => call.method === "DELETE");
+    expect(deletes.map((call) => call.url)).toEqual([orphan]);
+    expect(deletes[0]?.headers.get("if-match")).toMatch(/^"[^"]+"$/);
+    // Files that are not candidates are never even probed.
+    const probed = h.calls.filter((call) => call.method === "HEAD").map((call) => call.url);
+    expect(probed).not.toContain(youngName);
+    expect(probed).not.toContain(foreign);
+    expect(probed).not.toContain(lookalike);
+    expect(probed).not.toContain(claimed);
+  });
+
+  it("keeps a snapshot whose sidecar appears, whose ETag is weak, or whose requests fail", async () => {
+    const h = await sweepFixture();
+    const racing = await h.put(`${h.stem(1)}.json`, h.old);
+    const weak = await h.put(`${h.stem(2)}.json`, h.old);
+    const refused = await h.put(`${h.stem(3)}.json`, h.old);
+    const unknown = await h.put(`${h.stem(4)}.json`, h.old);
+    const offline = await h.put(`${h.stem(5)}.json`, h.old);
+    h.setHook(async (call) => {
+      // Another tab finishes its capture between the listing and the sweep.
+      if (call.method === "HEAD" && call.url === racing.replace(".json", ".meta.json"))
+        return new Response(null, { status: 200 });
+      // An unreadable sidecar is not proof that there is none.
+      if (call.method === "HEAD" && call.url === unknown.replace(".json", ".meta.json"))
+        return new Response(null, { status: 403 });
+      if (call.method === "HEAD" && call.url === offline.replace(".json", ".meta.json"))
+        throw new TypeError("Failed to fetch");
+      if (call.method === "HEAD" && call.url === weak)
+        return new Response(null, {
+          headers: { etag: 'W/"1"', "last-modified": h.old.toUTCString() },
+        });
+      if (call.method === "DELETE" && call.url === refused)
+        return new Response(null, { status: 412 });
+      return h.dated(call);
+    });
+    await h.history.prune();
+    for (const url of [racing, weak, refused, unknown, offline])
+      expect(await exists(h, url)).toBe(true);
+    const deletes = h.calls.filter((call) => call.method === "DELETE");
+    expect(deletes.map((call) => call.url)).toEqual([refused]);
+  });
+
+  it("examines at most twenty orphans per prune and finishes on later ones", async () => {
+    const h = await sweepFixture();
+    const orphans: string[] = [];
+    for (let n = 1; n <= 23; n++) orphans.push(await h.put(`${h.stem(n)}.json`, h.old));
+    const left = async () => {
+      let count = 0;
+      for (const url of orphans) if (await exists(h, url)) count += 1;
+      return count;
+    };
+    await h.history.prune();
+    expect(await left()).toBe(3);
+    await h.history.prune();
+    expect(await left()).toBe(0);
+  });
+
+  it("sweeps the snapshot a failed prune delete left behind, once it is old enough", async () => {
+    const h = await sweepFixture();
+    for (let i = 0; i < 52; i++) {
+      h.setDate(new Date(NOW.getTime() + i * 1000));
+      (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    }
+    const oldest = required((await h.history.list()).at(-1));
+    const snapshotUrl = oldest.url.replace(".meta.json", ".json");
+    h.setHook((call) =>
+      call.method === "DELETE" && call.url === snapshotUrl
+        ? new Response(null, { status: 503 })
+        : undefined,
+    );
+    await h.history.prune();
+    // The sidecar is gone, the workbook copy is not: nothing lists it any more.
+    expect(await exists(h, oldest.url)).toBe(false);
+    expect(await exists(h, snapshotUrl)).toBe(true);
+    h.modified.set(snapshotUrl, NOW);
+    h.setHook(h.dated);
+    await h.history.prune();
+    expect(await exists(h, snapshotUrl)).toBe(true);
+    h.setDate(new Date(NOW.getTime() + 8 * Day));
+    await h.history.prune();
+    expect(await exists(h, snapshotUrl)).toBe(false);
+    expect(await h.history.list()).toHaveLength(50);
+  });
+});
+
 describe("workbook save hooks", () => {
   it("prunes only after acknowledging a capture, including one retained from a failed save", async () => {
     const h = await fixture();
@@ -328,6 +469,39 @@ describe("workbook save hooks", () => {
     expect(versions.at(-1)?.created).toBe(new Date(NOW.getTime() - 86_400_000).toISOString());
     // The newest regular version survives; the oldest regular one went instead.
     expect(versions.some((v) => v.created === new Date(NOW.getTime()).toISOString())).toBe(false);
+  });
+
+  it("keeps both copies when a second capture lands while a prune is still listing (pr564 F6)", async () => {
+    const h = await fixture();
+    for (let i = 0; i < 50; i++) {
+      h.setDate(new Date(NOW.getTime() + i * 1000));
+      (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    }
+    // A device whose clock is a day behind captures a copy and starts the background prune.
+    h.setDate(new Date(NOW.getTime() - 24 * 60 * 60 * 1000));
+    const first = (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    assert(first !== false);
+    let second: Promise<unknown> | undefined;
+    h.setHook(async (call) => {
+      if (call.method !== "GET" || call.url !== h.root || second) return;
+      // Two more captures finish before the first prune has read the listing.
+      h.setDate(new Date(NOW.getTime() - 24 * 60 * 60 * 1000 + 1000));
+      second = h.history.beforeSave(h.book.version.snapshotEtag, true).then((ack) => ack());
+      await second;
+      h.setDate(new Date(NOW.getTime() - 24 * 60 * 60 * 1000 + 2000));
+      (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    });
+    await h.history.prune(first);
+    const created = (await h.history.list()).map((v) => v.created);
+    expect(created).toHaveLength(50);
+    for (const offset of [0, 1000, 2000])
+      expect(created).toContain(new Date(NOW.getTime() - 86_400_000 + offset).toISOString());
+    // Later prunes protect only what they are told about and what is newest.
+    h.setHook(() => undefined);
+    await h.history.prune();
+    expect((await h.history.list()).map((v) => v.created)).toContain(
+      new Date(NOW.getTime() - 86_400_000 + 2000).toISOString(),
+    );
   });
 
   it("preserves the session baseline and throttles, restarts sessions, and captures restore's current state", async () => {

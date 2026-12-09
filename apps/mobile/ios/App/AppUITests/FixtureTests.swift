@@ -139,4 +139,21 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(reactivated["href"] as? String, before["href"] as? String)
         // The host applies all platform-specific checks.ts verdicts to both attachments.
     }
+
+    /// MOB-P3c / MOB-07b: a bundled build (e2e/ios-bundled.mjs) serves its fixture export through
+    /// SuiteSchemeHandler at capacitor://localhost; no fixture server runs. The page probes the
+    /// startup features, its build-time CSP and hostile device files, then publishes the result.
+    /// A hostile navigation that succeeded would replace the page, so the result would never finish.
+    func testBundledOrigin() throws {
+        let app = XCUIApplication(bundleIdentifier: "org.jeswr.suite")
+        app.launch()
+        defer { app.terminate() }
+        let (result, json) = try readResult(app, page: "bundled", done: true, step: "bundled probes", timeout: 180)
+        attach(result, name: "e2e-bundled.json")
+        // The host applies the bundled-checks.ts verdicts; only the origin is asserted here.
+        XCTAssertNil(json["error"])
+        // WKWebView reports the root of a non-special scheme without a trailing slash.
+        let href = json["href"] as? String ?? ""
+        XCTAssertTrue(href == "capacitor://localhost" || href.hasPrefix("capacitor://localhost/"), href)
+    }
 }

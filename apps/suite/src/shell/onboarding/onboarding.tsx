@@ -7,10 +7,11 @@
  * Only a finished signup routes here, so existing accounts never see it.
  */
 import { Button, Input, Label, LoadingSkeleton } from "@jeswr/suite-ui";
-import { HardDrive, Plug, ShieldCheck, Sparkles, Undo2, Upload } from "lucide-react";
+import { HardDrive, Plug, Puzzle, ShieldCheck, Sparkles, Undo2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
+import { companionApps } from "@/welcome/apps";
 import { START_PAGE, START_PAGE_NAME } from "../lib/next";
 import {
   moveStep,
@@ -21,12 +22,48 @@ import {
   stepCounter,
   storageHost,
 } from "../lib/onboarding";
+import { appForPath } from "../lib/registry";
 import { useAccounts } from "../session/accounts-provider";
 import { SessionGuard } from "../session/session-guard";
 import type { SuiteAccount } from "../session/types";
 import { useAllPreferences, usePreferences } from "../settings/preferences";
+import { useStartPage } from "../settings/start-page";
 import styles from "./onboarding.module.css";
-import { type ProfileEditor, profileEditorFor } from "./profile";
+import {
+  loadProfileEditor,
+  type ProfileEditor,
+  ProfileWriteError,
+  READ_ONLY_PROFILE,
+} from "./profile";
+
+/** Name and photo become editable once the profile turns out to be writable. */
+export function useProfileEditor(account: SuiteAccount): ProfileEditor {
+  const { fetchFor, status } = useAccounts();
+  const [editor, setEditor] = useState<{ id: string; editor: ProfileEditor } | null>(null);
+  // The provider hands out a new `fetchFor` (and account object) on each render; reading them
+  // through a ref keys the profile read on the account itself, so re-renders don't re-read it.
+  const latest = useRef({ account, fetchFor });
+  latest.current = { account, fetchFor };
+  const hasFetchFor = Boolean(fetchFor);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the account's identity.
+  useEffect(() => {
+    const { account, fetchFor } = latest.current;
+    if (account.kind !== "solid" || !fetchFor) return;
+    const controller = new AbortController();
+    let fetchImpl: typeof fetch;
+    try {
+      fetchImpl = fetchFor(account);
+    } catch {
+      return;
+    }
+    void loadProfileEditor(account, fetchImpl, { signal: controller.signal }).then((loaded) => {
+      if (!controller.signal.aborted) setEditor({ id: account.id, editor: loaded });
+    });
+    return () => controller.abort();
+    // `status` re-reads after a re-sign-in when the session had ended at the first read.
+  }, [account.id, account.kind, account.webId, account.storageUrl, hasFetchFor, status]);
+  return editor?.id === account.id ? editor.editor : READ_ONLY_PROFILE;
+}
 
 export function OnboardingPage() {
   return (
@@ -43,14 +80,16 @@ function Onboarding() {
   const { preferences, ready } = useAllPreferences();
   const onboarding = usePreferences("onboarding");
   const router = useRouter();
+  const startPage = useStartPage();
   const [index, setIndex] = useState<OnboardingStepIndex>(0);
   const leaving = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
   const finished = onboardingFinished(preferences.onboarding);
+  const profile = useProfileEditor(active ?? SIGNED_OUT);
   useEffect(() => {
-    if (ready && finished && !leaving.current) router.replace(START_PAGE);
-  }, [ready, finished, router]);
+    if (ready && finished && !leaving.current) router.replace(startPage);
+  }, [ready, finished, router, startPage]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus follows the step change.
   useEffect(() => {
     if (moved.current) heading.current?.focus();
@@ -83,7 +122,7 @@ function Onboarding() {
           variant="ghost"
           onClick={() => {
             finish("skipped");
-            router.replace(START_PAGE);
+            router.replace(startPage);
           }}
         >
           Skip<span className="suite-sr-only"> setup</span>
@@ -103,7 +142,7 @@ function Onboarding() {
             {step.title}
           </h1>
           {index === 0 && <PodStep account={active} />}
-          {index === 1 && <YoursStep account={active} profile={profileEditorFor(active)} />}
+          {index === 1 && <YoursStep account={active} profile={profile} />}
           {index === 2 && <DataStep onChoose={() => finish("complete")} />}
           <div className={styles.nav}>
             {index > 0 && (
@@ -118,6 +157,14 @@ function Onboarding() {
     </div>
   );
 }
+
+const SIGNED_OUT: SuiteAccount = {
+  id: "",
+  webId: "",
+  name: "",
+  storageUrl: "",
+  kind: "demo",
+};
 
 function PodStep({ account }: { account: SuiteAccount }) {
   const host = storageHost(account.storageUrl);
@@ -186,8 +233,12 @@ function YoursStep({ account, profile }: { account: SuiteAccount; profile: Profi
     try {
       await task;
       setStatus(done);
-    } catch {
-      setStatus("We couldn't save that. Please try again.");
+    } catch (cause) {
+      setStatus(
+        cause instanceof ProfileWriteError
+          ? cause.message
+          : "We couldn't save that. Please try again.",
+      );
     }
   };
   return (
@@ -274,20 +325,53 @@ const CHOICES = [
   },
 ] as const;
 
+const EXTENSION = companionApps.find((app) => app.id === "extension");
+
 function DataStep({ onChoose }: { onChoose: () => void }) {
+  // "Start fresh" opens the account's chosen start page (Settings › Appearance).
+  const startPage = useStartPage();
+  const startName = appForPath(startPage)?.name ?? START_PAGE_NAME;
+  const choices = CHOICES.map((choice) =>
+    choice.href === START_PAGE
+      ? {
+          ...choice,
+          href: startPage,
+          body: `Skip importing for now and go to ${startName}.`,
+        }
+      : choice,
+  );
   return (
-    <ul className={styles.choices}>
-      {CHOICES.map(({ href, title, body, Icon }) => (
-        <li key={title}>
-          <Link href={href} className={styles.choice} onClick={onChoose}>
-            <Icon aria-hidden="true" size={24} />
-            <span>
-              <span className={styles.choiceTitle}>{title}</span>
-              <span className={styles.choiceBody}>{body}</span>
+    <>
+      <ul className={styles.choices}>
+        {choices.map(({ href, title, body, Icon }) => (
+          <li key={title}>
+            <Link href={href} className={styles.choice} onClick={onChoose}>
+              <Icon aria-hidden="true" size={24} />
+              <span>
+                <span className={styles.choiceTitle}>{title}</span>
+                <span className={styles.choiceBody}>{body}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {EXTENSION && (
+        <a
+          href={EXTENSION.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={styles.choice}
+        >
+          <Puzzle aria-hidden="true" size={24} />
+          <span>
+            <span className={styles.choiceTitle}>Install the browser extension</span>
+            <span className={styles.choiceBody}>
+              {EXTENSION.description} Coming soon to browser stores; for now, see how to install it.
+              <span className="suite-sr-only"> (opens in a new tab)</span>
             </span>
-          </Link>
-        </li>
-      ))}
-    </ul>
+          </span>
+        </a>
+      )}
+    </>
   );
 }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { createAccountIdSet } from "@/lib/account-id-set";
 import { INBOX_SCAN_LIMIT } from "../lib/client/invitations";
 
@@ -13,13 +14,14 @@ export const invitationDismissalKey = (webId: string) =>
 export const MAX_DISMISSALS = 2 * INBOX_SCAN_LIMIT;
 export const invitationDismissals = (webId: string) =>
   createAccountIdSet(invitationDismissalKey(webId), webId, MAX_DISMISSALS);
-type Kind = "outbox" | "draft";
+type Kind = "outbox" | "draft" | "access";
 const keyFor = (kind: Kind, webId: string, room: string) =>
   `${PREFIX}${kind}:${JSON.stringify([webId, room])}`;
 
 /** Best-effort local intent storage. Identity and room are checked twice on read. */
 export class ChatLocalState {
   private drafts = new Map<string, string>();
+  private unchecked = new Map<string, boolean>();
   private listeners = new Set<() => void>();
   constructor(readonly webId: string) {}
   /** Remove legacy room queues after importing them into the SDK outbox. */
@@ -92,6 +94,26 @@ export class ChatLocalState {
   setDraft = (room: string, text: string): void => {
     this.write("draft", room, text);
     this.drafts.set(room, text);
+    for (const listener of this.listeners) listener();
+  };
+  /**
+   * Whether who can reach a room this account created still has to be checked against its
+   * member list: adding people there started and never confirmed (the recheck failed, the dialog
+   * was cancelled, or the tab closed part-way).
+   */
+  accessUnchecked = (room: string): boolean => {
+    if (!this.unchecked.has(room)) this.unchecked.set(room, this.read("access", room) === true);
+    return this.unchecked.get(room) as boolean;
+  };
+  setAccessUnchecked = (room: string, unchecked: boolean): void => {
+    if (unchecked) this.write("access", room, true);
+    else
+      try {
+        localStorage.removeItem(keyFor("access", this.webId, room));
+      } catch {
+        /* Best effort: the in-memory answer below still holds for this visit. */
+      }
+    this.unchecked.set(room, unchecked);
     for (const listener of this.listeners) listener();
   };
   subscribe = (listener: () => void): (() => void) => {

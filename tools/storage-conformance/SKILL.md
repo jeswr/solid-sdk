@@ -28,8 +28,8 @@ The root entry exports scenarios, targets, `runTarget`, `evaluateCase`, `compare
 
 Run `pnpm run conformance -- --target memory,sparq-solid` from the workspace root. It builds
 dependencies, writes per-target JSON, regenerates this tool's MATRIX.md, and exits 1 on any
-failure. The package Vitest suite defaults to both memory protocols while pinned sparq 0.1.6
-cannot complete discovery. `TARGET` explicitly selects targets and requires them to pass;
+failure. The package Vitest suite defaults to both memory protocols while pinned sparq 0.1.8
+(like 0.1.6 before it) cannot complete discovery. `TARGET` explicitly selects targets and requires them to pass;
 the CLI still defaults to all targets and reports failures. Keep the 90% coverage thresholds.
 
 Shared listing assertions must follow opaque `list()` cursors and validate complete membership
@@ -79,7 +79,7 @@ adapter. Never supply a fake second identity to the fixed-owner server. Always f
 failed setup. Keep reports free of exception text, credentials and URLs.
 
 Read README.md's current integration limitations before interpreting report failures:
-the pinned sparq 0.1.6 server has no discovery link, and Solid move is advertised as emulated
+the pinned sparq 0.1.8 WASM server (as 0.1.6) has no discovery link, and Solid move is advertised as emulated
 by the stacked SDK (so T-080's requested Solid move skip conflicts with ADR-009 D3).
 Do not bypass discovery, synthesize server advertisements or alter SDK security to hide these.
 Memory targets set `jsonLdWrites: true`: require semantic JSON-LD write round-trips, accurate

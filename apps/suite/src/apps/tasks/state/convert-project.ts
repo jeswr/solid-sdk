@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 /**
  * Task detail ⋯ → "Convert to project" (06-tasks §2.8, parity). The task's title becomes a
  * new project and its description the project's description; its direct sub-tasks become
@@ -8,10 +9,18 @@
  * leaves every sub-task still nested (some under the original task in its new project).
  * Sub-tasks deleted elsewhere meanwhile are skipped. The original task, with its comments,
  * labels, due date and repeat, is deleted only after every sub-task moved; the UI asks
- * first (`conversionLosses`).
+ * first (`conversionLosses`). A description that could not be copied to the project stops
+ * the conversion before anything moves, so the task keeps it.
+ *
+ * A sub-task hidden by a pending delete-with-Undo stays deleted: its delete is finished
+ * before the project is created, so the conversion never reverses it. Its own sub-tasks
+ * move with the rest and become top-level tasks. A pending delete that fails stops the
+ * conversion before anything is created.
  */
 import type { StoredProject, StoredTask } from "../lib/model/store";
 import type { TaskView } from "../lib/views/types";
+import { pendingDeletes } from "./actions";
+import type { DelayedDeletes } from "./delayed-delete";
 import type { TasksCache } from "./tasks-cache";
 
 export type ConvertCache = Pick<
@@ -23,6 +32,8 @@ export type ConvertCache = Pick<
   | "updateTask"
   | "moveTaskToProject"
   | "deleteTask"
+  | "hiddenTaskViews"
+  | "hideTask"
 >;
 
 export interface Conversion {
@@ -60,6 +71,26 @@ export function conversionLosses(view: TaskView): string[] {
   return [...losses, "comments"];
 }
 
+/**
+ * Descendants of `id` that move (`urls`), and those a pending delete-with-Undo hides
+ * (`hidden`), which are deleted instead. `detached` holds the ids whose children become
+ * top-level tasks of the project: `id` itself and every hidden descendant.
+ */
+export function conversionSubtasks(
+  cache: Pick<ConvertCache, "getSnapshot" | "hiddenTaskViews">,
+  id: string,
+): { urls: string[]; hidden: string[]; detached: Set<string> } {
+  const concealed = cache.hiddenTaskViews();
+  const all = descendantUrls([...cache.getSnapshot().views, ...concealed], id);
+  const pending = concealed.filter((task) => all.includes(task.url));
+  const hidden = pending.map((task) => task.url);
+  return {
+    urls: all.filter((url) => !hidden.includes(url)),
+    hidden,
+    detached: new Set([id, ...pending.map((task) => task.id)]),
+  };
+}
+
 function storedTask(cache: ConvertCache, url: string): StoredTask | undefined {
   const snapshot = cache.getSnapshot();
   for (const project of snapshot.projects) {
@@ -71,25 +102,34 @@ function storedTask(cache: ConvertCache, url: string): StoredTask | undefined {
 export async function convertToProject(
   cache: ConvertCache,
   view: TaskView,
+  deletes: Pick<DelayedDeletes, "undo"> = pendingDeletes(cache),
 ): Promise<Conversion | undefined> {
   const original = storedTask(cache, view.url);
   if (!original) return;
-  const children = descendantUrls(cache.getSnapshot().views, view.id);
-  const direct = new Set(
-    cache
-      .getSnapshot()
-      .views.filter((task) => task.parentId === view.id)
-      .map((task) => task.url),
-  );
+  const { urls: children, hidden, detached } = conversionSubtasks(cache, view.id);
+  // Finish deletes awaiting Undo first, so a sub-task the user deleted is not carried (S3).
+  for (const url of hidden) {
+    if (!deletes.undo(url)) cache.hideTask(url, false);
+    const pending = storedTask(cache, url);
+    if (pending && !(await cache.deleteTask(pending))) return;
+  }
   const created = await cache.createProject(view.title.trim() || "Untitled");
   if (!created) return;
   const description = original.task.description?.trim();
-  const project =
-    (description &&
-      (await cache.updateProject(created, (tracker) => {
+  const described = description
+    ? await cache.updateProject(created, (tracker) => {
         tracker.description = description;
-      }))) ||
-    created;
+      })
+    : created;
+  // The description was promised to the project: without it, the task must stay (N1).
+  if (!described) return { project: created, moved: 0, total: children.length, complete: false };
+  const project = described;
+  const direct = new Set(
+    cache
+      .getSnapshot()
+      .views.filter((task) => task.parentId !== undefined && detached.has(task.parentId))
+      .map((task) => task.url),
+  );
   await cache.loadTasks(project);
   const result = (moved: number, complete: boolean): Conversion => ({
     project,

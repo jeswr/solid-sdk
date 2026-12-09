@@ -45,6 +45,12 @@ export interface FakeSuiteOptions {
   signedIn?: string[];
   /** WebIDs whose remembered session expires during start-up restore. */
   expiredOnRestore?: string[];
+  /**
+   * The WebID remembered as active at the last visit, as pod-auth's `rememberedActive()` reports
+   * it after restore; it is the active account when it restores. Default: the manager has no
+   * `rememberedActive`, like a manager that predates it.
+   */
+  rememberedActive?: string;
   /** Options for every account's memory storage (protocol and root are set per account). */
   memory?: Omit<MemoryStorageOptions, "protocol" | "root">;
   /**
@@ -326,6 +332,8 @@ export function createFakeSuite(options: FakeSuiteOptions = {}): FakeSuite {
   let online = true;
   let interactionPrefix: string | null = null;
   let grants = 0;
+  let restoredOnce = false;
+  const lastActive = options.rememberedActive;
   const ownerOf = (url: string) =>
     configured.find((account) =>
       storagesOf(account).some((root) => memories.get(root)?.isWithinStorage(url) === true),
@@ -445,10 +453,17 @@ export function createFakeSuite(options: FakeSuiteOptions = {}): FakeSuite {
         const account = configured.find((candidate) => candidate.webId === webId);
         if (account !== undefined && !options.expiredOnRestore?.includes(webId)) signIn(account);
       }
-      active = live.keys().next().value ?? null;
+      active =
+        lastActive !== undefined && live.has(lastActive)
+          ? lastActive
+          : (live.keys().next().value ?? null);
+      restoredOnce = true;
       emitChange();
       return manager.accounts();
     },
+    ...(lastActive === undefined
+      ? {}
+      : { rememberedActive: () => (restoredOnce ? lastActive : null) }),
     expire: async (webId) => {
       const entry = require(webId);
       entry.expired = true;

@@ -1,9 +1,20 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # Notification relay
 
-> **Experimental — AI-agent-generated.** Node 24 LWS webhooks → browser SSE (T-043).
+> **Experimental — AI-agent-generated.** Node 24 LWS webhooks → browser SSE (T-043) and
+> encrypted mobile push (MOB-P2a, MOB-P2b).
+
+What is implemented:
+
+| Part | Scope | Source |
+| --- | --- | --- |
+| SSE relay (ADR-005) | `/register`, signed `/inbox/:id`, `/stream/:id` | `relay.ts`, `signatures.ts`, `auth.ts` |
+| MOB-P2a | Solid-OIDC resource verification, route policies, installations, device proofs, registrations, activation | `push.ts`, `resource-auth.ts`, `device-proof.ts`, `push-validation.ts`, `push-state.ts` |
+| MOB-P2b | secret inbox `POST /inbox/:id/:secret` with P6 delivery binding, RFC 8291 encryption, FCM and APNs transports, rate limits, retries and invalidation | `push-inbox.ts`, `push-crypto.ts`, `push-payload.ts`, `push-delivery.ts`, `fcm.ts`, `apns.ts`, `push-config.ts` |
+| Shared state | `RelayStore`: `InMemoryRelayStore` (default) and `RedisRelayStore` | `store.ts`, `redis-store.ts`, `store-config.ts` |
 
 Run a single instance on the AWS host behind TLS, or use the included Vercel Node function
 entry (`api/index.ts`, rewrite configuration included). No runtime pod-package dependency.
@@ -118,23 +129,194 @@ then from stored state. Device replay reservations are shared for 120 seconds pl
 A device proof authorizes attachment and cleanup; every creation, refresh or change also
 requires P2. The two DELETE routes work after offline sign-out without a token.
 
-Inject `pushSink: { send(installation, payload) }` into `createRelay` or
-`configuredRelay(env, { outboundFetch, store, pushSink })`. Installation creation and challenge
-retries return 503 without a sink. This part sends only plaintext challenge payloads
-`{ v: 1, id, kind: "challenge", nonce, sentAt }` to that interface. Nonces are random 128-bit
-values and only their hashes are stored. No other push is sent to an inactive installation.
-**P2b adds RFC 8291 encryption before transport and real FCM/APNs sinks.** The secret inbox
-POST/P6 webhook binding and delivery are also P2b; they are not implemented here. Inbox URLs
-use random 256-bit secrets, returned only at creation or rotation, with only SHA-256 hashes
-stored and a constant-time hash comparison helper for P6. Keep inbox URLs out of access logs.
+### Push sink and delivery (MOB-P2b)
 
-The exported `webhookSenderPolicy` checks the verified WebID against a stored sender without
-the mobile-client rule; P6 connects it to webhook deliveries. The shared async `RelayStore`
-holds replay reservations and transactional push state. Transactions are synchronous, pure
-callbacks on isolated snapshots; exceptions roll back. A Redis backend can WATCH a versioned
-snapshot and use MULTI/EXEC with conflict retries, or use equivalent Lua operations; replay
-reservations require SET NX PX. `InMemoryRelayStore` can be shared by relay objects, but separate
-processes need that shared backend. Existing SSE state stays local.
+The relay hands every push to `pushSink: { send(installation, payload) }` as a plaintext
+payload: `{ v: 1, id, kind: "challenge", nonce, sentAt }` for activation, or
+`{ v: 1, id, kind: "inbox" | "chat", registrationId, topicIndex, sentAt }` for an accepted
+webhook (`kind` and `topicIndex` come from the stored topic, never from the webhook body).
+Challenge nonces are random 128-bit values and only their hashes are stored. No activity push
+is sent to an inactive installation. Without a sink, installation creation and challenge
+retries return 503.
+
+The delivery sink (`createDeliverySink`) encrypts each payload to the installation's device key
+with RFC 8291 (`aes128gcm`) and sends it through FCM HTTP v1 or token-authenticated APNs over
+HTTP/2, both with a 24-hour TTL. It applies the per-registration limits (10 a minute, 60 an
+hour, then coalescing to the latest activity per topic), retries 429/5xx and network failures
+with exponential backoff (at most six attempts, `Retry-After` as a minimum), drops permanent
+payload errors, pauses a platform on provider auth errors, and reports dead tokens to
+`invalidatePush`, which removes the installation only if its `tokenVersion` (and, for APNs,
+the provider timestamp) still matches. Outcome logs hold ids, kinds and outcomes only.
+
+`configuredRelay` builds that sink when provider variables are present; a partly configured
+provider refuses startup:
+
+- FCM: `RELAY_FCM_PROJECT_ID`, `RELAY_FCM_SERVICE_ACCOUNT` (the service-account JSON).
+- APNs: `RELAY_APNS_KEY` (the `.p8` contents), `RELAY_APNS_KEY_ID`, `RELAY_APNS_TEAM_ID`,
+  `RELAY_APNS_BUNDLE_ID`, and optionally `RELAY_APNS_SANDBOX=1`.
+
+`POST /inbox/:id/:secret` is the push webhook endpoint (distinct from the SSE `/inbox/:id`).
+Inbox URLs use random 256-bit secrets, returned only at creation or rotation; only SHA-256
+hashes are stored and compared in constant time. The stored protocol selects the P6 rule:
+a Solid delivery needs the secret plus, when the topic stores a `sender`, a Solid-OIDC token
+for that WebID (`webhookSenderPolicy`, no mobile-client rule); an LWS delivery needs an
+RFC 9421 signature whose `keyid` belongs to the stored storage. Signed deliveries are
+deduplicated through the shared store. Keep inbox URLs out of access logs.
+
+Three limits of that rule as it stands:
+
+- **CSS 7.2.0 topics must be registered secret-only (no `sender`).** CSS names a `sender` in
+  every WebhookChannel2023 subscription response, but the token it then sends is refused by the
+  relay: its `iss` lacks the trailing slash that CSS's own discovery document reports, and its
+  DPoP proof carries no `ath`. Both relay checks are correct (OIDC Discovery issuer equality,
+  RFC 9449), so a topic that stores CSS's `sender` gets 401 on every delivery and no push
+  arrives. Until the maintainer decides how to handle this, do not store the `sender` from a
+  CSS subscription; such topics are accepted on the secret URL alone and the registration is
+  marked `unauthenticated`. The e2e suite registers its CSS topics this way.
+- **Secret-only Solid topics have no replay dedup, by design.** Nothing in such a delivery is
+  authenticated, so there is nothing trustworthy to key a reservation on: each accepted POST
+  becomes its own push with a fresh payload id. A pod or proxy that retries produces a
+  duplicate notification. Anyone able to replay already holds the secret URL and could post
+  new bodies anyway; the delivery sink's 10 a minute and 60 an hour limits bound the result.
+- **Store outage.** If the shared store fails while a validly signed LWS delivery is being
+  reserved, or during either push-state transaction, the inbox answers 503 and nothing is
+  pushed, so the storage can retry. The replay key is reserved only after the delivery's
+  transaction succeeds, so a failed transaction leaves nothing reserved and the retry is
+  pushed. One case still drops a delivery: if the reply to the reservation itself is lost,
+  Redis may already hold the key, and the retry is refused as a replay (fail closed, never a
+  duplicate). Apart from that case, it never answers 202 for a delivery it dropped because
+  of a store error. (Deliveries that fail verification are still answered 202 and dropped.)
+
+### Running with fake sinks
+
+No Firebase project or APNs key is needed locally. Either inject your own `pushSink` to see
+plaintext payloads, or put fake provider transports behind the real delivery sink so
+encryption, limits and retries still run (`test/fake-sinks.ts` records the wire messages;
+`test/delivery-fixtures.ts` decrypts them):
+
+```ts
+import { configuredRelay } from "./src/config.js";
+import { createRelayOutboundFetch } from "./src/outbound.js";
+import { createDeliverySink } from "./src/push-delivery.js";
+import { createFakeSinks } from "./test/fake-sinks.js";
+
+const fake = createFakeSinks(); // fake.android / fake.ios collect encrypted messages
+const sink = createDeliverySink({ ...fake, bundleId: "org.example.app" });
+const relay = configuredRelay(
+  { ...process.env, RELAY_PUBLIC_URL: "http://127.0.0.1:3000" },
+  { pushSink: sink, outboundFetch: createRelayOutboundFetch({ allowLoopbackForTests: true }) },
+);
+sink.options.onInvalid = relay.invalidatePush;
+```
+
+Serve `relay.handler` with `node:http`. This path is for local harnesses only: the deployment
+entries (`src/server.ts`, `api/index.ts`) call `productionRelay`, which refuses an injected
+transport.
+
+### Shared state: `RelayStore`
+
+The async `RelayStore` holds what every relay instance must agree on: replay reservations
+(`insertIfAbsent`: DPoP `jti` for five minutes, device proofs for 120 seconds plus 1 ms,
+signed webhook deliveries until their signature expires) and push state (`transaction`: installations and registrations).
+A transaction callback is synchronous and pure, runs on an isolated snapshot, may be rerun,
+and rolls back by throwing. Activation, registration compare-and-set, the challenge budget
+(`challengeAttempts`), `tokenVersion` checks and last-registration cleanup are all transactions.
+
+- **`InMemoryRelayStore`** (default). Atomic within one process; holds at most 100,000 live
+  reservations and fails closed beyond that. Relay objects in one process may share an
+  instance. State is lost on restart and is not visible to other processes.
+- **`RedisRelayStore`** for more than one relay process. A reservation is one
+  `SET key 1 NX PX <ms>`. Push state is one versioned JSON snapshot in a hash: a transaction
+  reads version and snapshot with one `HMGET`, runs the callback, and commits with a Lua
+  compare-and-set script (`COMMIT_SCRIPT`) that Redis executes as one step. A writer that lost
+  the race reruns on the newer snapshot, up to 32 attempts, then fails with a contention
+  error; unchanged snapshots are not written. Transactions of one process queue locally, so
+  only other processes cause retries. There is no get-then-set path. Every Redis error,
+  unexpected reply or unreadable snapshot rejects the operation; nothing falls back to memory.
+  Each command has the store's own deadline (5 s by default, `commandTimeoutMs` or
+  `RELAY_REDIS_COMMAND_TIMEOUT_MS`, 1 to 60000): a command that has not settled by then
+  rejects, so one hung connection cannot block the transactions queued behind it.
+
+`RELAY_REDIS_URL=redis://…` or `rediss://…` selects the Redis store. The store is written
+against a one-method interface (`RedisCommands.send(command)`), and **no Redis client package
+is a dependency of this app**.
+
+**The shipped entry points cannot use Redis yet.** `src/server.ts` (`pnpm start`) and
+`api/index.ts` (Vercel) call `productionRelay()` with no client, so with `RELAY_REDIS_URL` set
+they refuse to start, and without it they use the in-memory store. Using Redis today means
+writing your own entry that adds a client dependency (vetted with `pnpm run check:packages`)
+and passes a connector to `productionRelay`, which keeps the `NODE_ENV=production` gate and
+still refuses an injected transport:
+
+```ts
+import Redis from "ioredis"; // not a dependency of this app: your entry adds it
+import { productionRelay } from "./src/config.js";
+
+const relay = productionRelay(process.env, {
+  redis(url) {
+    const client = new Redis(url.href, { commandTimeout: 5_000, maxRetriesPerRequest: 1 });
+    client.on("error", () => {});
+    return { send: ([name, ...args]) => client.call(name, ...args), close: () => client.disconnect() };
+  },
+});
+await relay.checkStore(); // rejects unless Redis answers PING
+```
+
+Once `RELAY_REDIS_URL` is set the relay uses Redis or does not start: a malformed URL, a
+malformed `RELAY_REDIS_COMMAND_TIMEOUT_MS`, a missing client, a client that cannot be
+constructed, or an injected `store` alongside the variable all throw, and startup errors never
+print the URL. `src/server.ts` awaits `checkStore()` before listening. An outage after startup
+makes replay checks and push routes fail (401 or 503), never pass; a webhook delivery that
+meets the outage is answered 503 so its sender retries. The exception is a Solid delivery on a
+topic with a stored `sender`: the sender token's DPoP replay check runs inside verification, so
+an outage there is answered 401 (fail closed, but the sender is not told to retry). The key prefix (`relay:`) is a
+constructor option only, so two deployments must not share one Redis database through the
+environment-configured store.
+
+**A failed write may have been applied.** When the reply to a command is lost (the store's
+deadline, a dropped connection), Redis may already have run it; the store reports failure and
+does not guess. What that means for a client that then retries:
+
+- A reservation (`SET NX`) stands, so the same proof or DPoP `jti` is refused as a replay. Sign
+  a fresh proof and retry.
+- `POST /push/installations` answers 503, but the installation may exist. Its id was never
+  returned, so it cannot be activated or used; it counts against the per-WebID limit of 10
+  until the pending-installation expiry (24 hours) removes it. Retrying creates a new one.
+- `PUT /push/registrations/:id` answers 503, but the registration may exist. The retry then
+  finds it and answers 200 without the inbox URL (which is only returned at creation): call
+  `POST /push/registrations/:id/rotate-inbox` to obtain a usable one.
+- Activation, deletion and rotation recheck current state inside the retried transaction and
+  change nothing twice, but the retry's answer reflects the applied write: an activation that
+  did commit is refused with 401 on retry (the installation is already active and its
+  challenge is spent), and a repeated delete no longer finds its target. Read the resource
+  state before treating such an answer as a failure.
+
+Operating Redis for this store: use `maxmemory-policy noeviction` (an evicted reservation
+reopens its replay window; an evicted snapshot drops every registration), prefer `rediss://`
+with authentication because the snapshot holds push tokens and device keys, and enable
+persistence if registrations should survive a Redis restart. Expiry follows the Redis clock.
+Replication is asynchronous: a failover can lose a reservation written just before it and
+reopen that replay window, and can lose the latest snapshot commit.
+
+**Capacity: small deployments only.** All push state is one JSON snapshot that every
+transaction reads and parses in full and rewrites in full on change, and one webhook delivery
+runs two transactions (a push route two to four; each process also sweeps once a minute).
+The cost grows linearly with the number of installations. Measured in review at the
+admission limit of 10,000 installations (one registration with three topics each): a 17 MB
+snapshot and about 93 ms of blocked event loop per transaction, before the transfer from
+Redis, which is roughly 34 MB read, 200 ms blocked and at most about five webhooks a second
+per process, with SSE heartbeats and other requests stalled behind it. So the 10,000 limit is
+an admission cap, not a supported load. Scaling those figures linearly (about 1.7 kB and
+9 µs per installation; an estimate, not a measurement), a few hundred installations stay
+under 1 MB and a few milliseconds per transaction. Plan for that order of size, and treat
+anything in the thousands as needing the per-entity key layout (one key per installation and
+registration) that this store does not have yet. The in-memory store clones the same state
+per transaction, without the transfer.
+
+Not shared, even with Redis: SSE registrations, streams and replay buffers; the push delivery
+queue and its rate-limit history (so the 10/minute and 60/hour limits apply per process);
+provider auth pauses.
+
 `createRelayOutboundFetch({ allowLoopbackForTests: true })` is only for test harnesses.
 Both deployment entries require `NODE_ENV=production` and reject transport overrides;
 they always build the production guard themselves. No environment setting enables loopback.
@@ -146,14 +328,34 @@ registrations and four streams per registration. Signature fingerprints are reta
 their acceptance window ends; exhaustion at 10,000 live fingerprints returns 429. Replay
 buffer eviction/restart can lose hints, so SDK consumers must reconcile on `resync`.
 
-**Deployment constraint:** all state is in memory. Use one AWS process, or route every
-request for a registration to the same warm Vercel instance. Ordinary multi-instance
-Vercel routing/cold starts do not preserve registrations; function duration limits also
-end SSE connections. The adapter is deployable, but durable multi-instance operation needs
-a shared store (not included). The SDK rediscover/register/subscribe path recovers from
-terminal stream failures; native EventSource retries retain Last-Event-ID while the same
-registration survives.
+**Deployment constraint:** by default all state is in memory, and SSE state always is. Use
+one AWS process, or route every request for a registration to the same warm Vercel instance.
+Ordinary multi-instance Vercel routing/cold starts do not preserve SSE registrations; function
+duration limits also end SSE connections. With the Redis store, replay protection and push
+state are shared across processes; SSE still needs sticky routing. The SDK
+rediscover/register/subscribe path recovers from terminal stream failures; native EventSource
+retries retain Last-Event-ID while the same registration survives.
 
-Validate with `pnpm --filter @jeswr/app-notification-relay test` (100% coverage) and the
-repository gate. The integration test drives a memory LWS change through a signed webhook,
+Validate with `pnpm --filter @jeswr/app-notification-relay test` and the repository gate.
+`test` runs two suites in turn; `typecheck` also checks `test/**` (`tsconfig.test.json`,
+no emit), though not yet the `src/**/*.test.ts` files:
+
+- `test:unit`: everything under `src/**/*.test.ts`, with 100% coverage enforced.
+- `test:e2e`: `test/e2e/push-e2e.test.ts`, the host stage of the push end-to-end test. It
+  starts a real Community Solid Server 7.2.0 in process (a devDependency of this app) behind
+  a loopback HTTPS front, signs in through the real authorization-code flow as the mobile
+  Client ID Document, and drives the relay's Node entry with the test-only loopback
+  transport and fake FCM/APNs transports behind the real delivery sink: installation,
+  activation, registration, a pod write, the pod's webhook, and the encrypted push opened by
+  an independently written RFC 8291 receiver. It needs the `openssl` command on `PATH` (for a
+  throwaway loopback certificate) and Node.js 24.5 or newer (`tls.setDefaultCACertificates`),
+  and says so if either is missing. No coverage is collected. CSS topics are registered
+  without `sender` (see the limits under the push webhook endpoint), and the device stage
+  (emulator, native decryptors) is not part of it.
+
+The integration test drives a memory LWS change through a signed webhook,
 a local HTTP listener and Node's native EventSource into a normalized ChangeEvent.
+`test/store-contract.ts` is one `RelayStore` contract run against the in-memory store, against
+two `RedisRelayStore` instances over an in-process fake Redis (`test/fake-redis.ts`), and,
+when a `redis-server` binary is on `PATH`, against two connections to a real throwaway Redis
+(`src/redis-live.test.ts`; skipped otherwise).

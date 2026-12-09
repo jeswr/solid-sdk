@@ -43,11 +43,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@jeswr/app-extension^...
       # suite-drive.spec.ts runs the suite's production build beside the extension (bwc.2-f).
-      # Next's security-advisory nudge can stop the first build once; a retry continues.
+      # One build, no retry: a failure here is a real one.
       - name: Build the suite for the Drive proof
-        run: |
-          pnpm turbo run build --filter=@jeswr/app-suite \
-            || pnpm turbo run build --filter=@jeswr/app-suite
+        run: pnpm turbo run build --filter=@jeswr/app-suite
       - name: Install Playwright Chromium
         working-directory: apps/extension
         run: |

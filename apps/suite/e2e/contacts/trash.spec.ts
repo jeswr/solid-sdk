@@ -1,27 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { expect, type Page } from "@playwright/test";
-import { accessible, test } from "./helpers";
+import {
+  accessible,
+  contactCount as count,
+  navigateContacts as navigation,
+  contactRow as row,
+  test,
+} from "./helpers";
 
-const row = (page: Page, name: string) => page.getByRole("row", { name, exact: true });
-const count = (page: Page) => page.locator(".con-list-heading").getByRole("status");
 const trashItem = (page: Page, name: string) =>
   page.getByRole("list", { name: "Trash", exact: true }).getByRole("listitem", { name });
 
-async function navigation(page: Page, name: RegExp) {
-  if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Navigation", exact: true })
-      .getByRole("link", { name })
-      .click();
-    await expect(page.getByRole("dialog", { name: "Navigation", exact: true })).toBeHidden();
-  } else
-    await page
-      .getByRole("complementary", { name: "Contacts navigation", exact: true })
-      .getByRole("link", { name })
-      .click();
-}
 async function open(page: Page) {
   await page.goto("/contacts");
   await expect(count(page)).toHaveText("40 contacts");

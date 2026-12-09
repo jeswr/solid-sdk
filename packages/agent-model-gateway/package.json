@@ -33,7 +33,7 @@
     "test": "pnpm -w exec vitest run --root packages/agent-model-gateway --coverage"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.11"
+    "@vitest/coverage-v8": "^4.1.12"
   },
   "dependencies": {
     "@jeswr/agent-model": "workspace:*",

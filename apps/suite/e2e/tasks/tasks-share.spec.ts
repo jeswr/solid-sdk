@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { Parser, Store } from "n3";
 import { NS } from "../../src/apps/tasks/lib/model/rdf";
+import { seedDemoSession } from "../demo-session";
 
 const bob = "https://bob.example/profile#me";
 const homeUrl = "https://alice.demo.pod/tasks/projects/home.ttl";
@@ -23,6 +25,8 @@ test.beforeEach(async ({ page }) => {
     });
   });
   await page.unroute("**/__share-reset");
+  // Tasks sits behind the session guard: start with the demo account remembered.
+  await seedDemoSession(page);
 });
 async function data(page: Page, url: string) {
   const body = await page.evaluate(async (url) => {

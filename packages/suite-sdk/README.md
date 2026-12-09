@@ -78,8 +78,9 @@ Expiry is recoverable in place: when the active account expires, `status` is `ex
 another signed-in account was selected by the manager, `session.expired` lists the WebID, and
 nothing is read or written as another account until the user signs in again
 (`signIn({ webId })`), switches explicitly, dismisses the expiry, or signs out. The same holds
-at start-up: an account whose session expires during restore is reported as `expired` even when
-another remembered account restored, because pod-auth does not say which one was active last.
+at start-up when the account that was active at the last visit expires during restore: `status`
+is `expired` even when another remembered account restored. (A manager without pod-auth's
+`rememberedActive()` cannot say which account that was, so any restore-time expiry counts.)
 An inactive account expiring only adds it to `session.expired`: the active account's
 connection, data, subscriptions and outbox are kept. Writes through `useStorage()` queue
 offline by default; pass `requiresOnline: true` to send directly.

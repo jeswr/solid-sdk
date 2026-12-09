@@ -4,6 +4,7 @@ description: Use when reading, charting or correcting health facts in the person
 ---
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 Use `projectHealthFacts(parsed, { owner })` for pod or local TriG nanopublications.
 Use `importHealthExport(text, { owner })` for tolerant local exports, or parse with
@@ -46,6 +47,10 @@ in either direction. Notes never appear on the timeline.
 Body-system classification is a display heuristic, never clinical inference. Preserve
 lexical dates and units; do not invent precision, unit conversions or source metadata.
 Use `(id, subject, kind)` for UI keys when one nanopub contains multiple records.
+A code exposes `concept` (the named concept node) and `exactMatch` (its skos:exactMatch
+IRI) beside the display `iri`; a medication exposes `product.iri`. Blank nodes expose none.
+A correction reuses these so it rewrites the recorded nodes. `endInstant` is exported for
+inclusive-end arithmetic; consumers must not copy it.
 
 `forgetHealthFact` appends a retraction. `correctHealthFact` supports the condition,
 allergy and medication Fact templates, verifies the stored owner identity and appends

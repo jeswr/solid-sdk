@@ -31,6 +31,7 @@ export const installation: Installation = {
   platform: "android",
   pushToken: "device-token",
   tokenVersion: 1,
+  tokenUpdatedAt: activity.sentAt,
   devicePublicKey: receiverPublic,
   authSecret: auth,
   deviceSigningKey: {},

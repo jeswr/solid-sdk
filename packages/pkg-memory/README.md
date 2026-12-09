@@ -170,6 +170,16 @@ Digits can be any Unicode decimal digit or a character that NFKC folds to one
 by whitespace, any punctuation, invisible format characters, combining marks or
 `+ = ~ |`. Percent-decode IRIs before scanning them. Ideographic numerals are not
 covered.
+`redactCardNumbers(text, marker?)` replaces each merged span with `CARD_REDACTION`
+("[card number removed]") or the given marker and returns `{ text, count }`; it
+uses the same detector, so it over-redacts rather than under-redacts.
+
+`findCardNumbers(text)` returns merged spans into the original UTF-16 string, including
+astral digits. It checks every start with incremental Luhn prefix sums and covers up to
+19 digits after a match, including overlapping and adjacent matches.
+`redactCardNumbers(text, marker = CARD_REDACTION)` returns `{text, count}`, preserving
+everything outside those spans; `CARD_REDACTION` is `[card number removed]`.
+solid-mcp uses this same implementation for context redaction.
 
 The batch contract follows `np_builder.py` (snake-case source fields). Claims can
 supply a default-graph RDF/JS dataset or a Turtle assertion body using the reference
@@ -387,6 +397,17 @@ implicit `health:` and `core:` prefixes in `parseAssertion` stay legacy for the
 same reason. Use typed templates or explicitly declare canonical prefixes when
 authoring new Turtle assertions. Existing Python fixture identifiers remain valid.
 
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+`ensureOwnerOnlyContainer(pod, containerUrl, options?)` is the shared WAC provisioning helper.
+It validates the canonical pod root, owner and descendant container, preserves existing shared
+ancestors and their ACLs, protects new ancestors before creation, and establishes a dedicated
+owner-only Read/Write/Control ACL with an inheritable default on the target. Only discovered
+WAC ACL URLs are used; missing WAC/ACP, non-dedicated ACLs or unsafe discovery fail closed.
+Existing ACL replacement requires a strong ETag and If-Match; absent ACLs use If-None-Match: *.
+The optional allowAclUrl predicate constrains every discovered ACL before access. Transport and
+conditional-write failures propagate. NanopubStore uses this same helper without changing its
+existing Memory protection unavailable or storage-error contracts.
+
 `SPECIAL_CATEGORIES` is the frozen, readonly inventory behind `isSpecialCategory`.
 Browser consumers can import it from `@jeswr/pkg-memory/categories`, which has no Node
 or RDF imports. The root entry also exports it; financial data remains separate.
@@ -545,3 +566,12 @@ both. The result is an ordinary value that serializes and parses atomically.
 (assertion quads and provenance written straight into its named graph), so large
 batches do not hold an N3 store per claim. Terms, hashes and serialized output are
 unchanged.
+
+`ownerOnlyWacAcl(target, owner, aclUrl, inherit?)` builds the same typed authorization
+used by NanopubStore: owner Read/Write/Control, plus container defaults when requested.
+Serialize it with the existing Writer and persist with conditional headers after ACL
+discovery and dedicated-target validation. `validateOwnerOnlyWacAcl(dataset, target,
+owner, inherited?)` additionally proves no effective Write/Append/Control rule names
+another agent, a public/authenticated class, a group or an origin. Public Read-only
+rules are permitted. Inherited checks consider default/defaultForNew rules. Unknown,
+shared, malformed and named-graph ACLs fail closed; no external group is fetched.

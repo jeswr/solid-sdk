@@ -94,6 +94,8 @@ export const de = {
     signOut: "Abmelden",
     signOutAll: "Von allen Konten abmelden",
     signOutError: "Hier abgemeldet. Dein Anbieter konnte die Abmeldung nicht abschließen.",
+    extensionStillConnected:
+      "Die Solid-Erweiterung hat weiterhin Zugriff auf diese Website. Öffne zum Entfernen die Seitenleiste der Erweiterung und wähle „Revoke“.",
     shortcuts: "Tastenkürzel",
     report: "Problem melden",
     about: "Über Solid Suite",

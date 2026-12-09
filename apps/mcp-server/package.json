@@ -23,7 +23,9 @@
     "@jeswr/solid-mcp": "workspace:*",
     "@solid/object": "^0.6.0",
     "n3": "^2.1.1",
-    "@jeswr/pod-auth": "workspace:*"
+    "@jeswr/pod-auth": "workspace:*",
+    "@jeswr/mcp-connections": "workspace:*",
+    "@jeswr/pkg-memory": "workspace:*"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.31.0",
@@ -31,7 +33,7 @@
     "@types/n3": "^1.26.1",
     "@biomejs/biome": "^2.5.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11",
+    "vitest": "^4.1.12",
     "@types/node": "^25.9.2"
   }
 }

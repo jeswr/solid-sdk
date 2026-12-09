@@ -185,7 +185,16 @@ it("keeps a restore's preserve flag for one save only, even when edits arrive me
   pending.change(note, { ...draft, preserveCurrent: true }, save);
   const flushing = pending.flush(note, save);
   await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
-  pending.change(note, { ...draft, body: "Typed after", preserveCurrent: true }, save);
+  pending.change(
+    note,
+    {
+      ...draft,
+      body: "Typed after",
+      preserveCurrent: true,
+      restoredMentions: ["https://a.example/#me"],
+    },
+    save,
+  );
   first.resolve({ ...note, etag: '"v2"' });
   await flushing;
   expect(inputs).toEqual([

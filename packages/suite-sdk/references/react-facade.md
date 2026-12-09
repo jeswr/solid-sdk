@@ -32,10 +32,12 @@ only while `signed-in`. Expiry state is derived from data, never a latch:
   accounts that failed start-up restore. A WebID leaves the set when it signs in again (it was
   absent from the manager since expiring, or its `grantId` changed), on `dismissExpired(webId?)`,
   or on `signOut({ all: true })`;
-- `status === "expired"` iff the account that was **active** expired, or any account expired
-  during start-up restore (even if another restored: pod-auth does not expose which account was
-  active last, so the user chooses; `dismissExpired` carries on as the restored account). An
-  inactive account expiring only extends `session.expired`. pod-auth's manager auto-selects another account on expiry; the
+- `status === "expired"` iff the account that was **active** expired, including the account
+  active at the last visit (pod-auth's `manager.rememberedActive()`) expiring during start-up
+  restore even if another restored: the user chooses, and `dismissExpired` carries on as the
+  restored account. When the manager has no `rememberedActive`, or it returns null, any
+  restore-time expiry counts. An inactive account expiring, at start-up or later, only extends
+  `session.expired`. pod-auth's manager auto-selects another account on expiry; the
   façade does NOT follow it: no connection is made, `fetch` rejects `SessionExpiredError`, and
   storage calls reject `unauthenticated` until an explicit action: `signIn({ webId })`
   (re-auth in place), `useAccounts().switchTo/add/remove`, or `signOut()` (which, while expired,
@@ -123,7 +125,7 @@ and are capped at 80 code points. The default reader uses fetch-rdf (no redirect
 rules as `useStorage`). **`useClientId()`** → `{ url?, name?, logo? }`.
 
 **Testing (`./testing`).** `createFakeSuite({ protocol?, accounts?, signedIn?, expiredOnRestore?,
-memory?, adapters? })` → `{ Provider, manager, adapters, storage(webIdOrRoot?), setOnline,
+rememberedActive?, memory?, adapters? })` → `{ Provider, manager, adapters, storage(webIdOrRoot?), setOnline,
 setCacheProvenance, notify, closeSubscriptions, subscriptions, requests }`. `Provider` takes
 `storageUrl`, `idp`, `clientIdDocument` and `selfRegistration`. Each account has its own
 transport and a distinct `nonInteractiveFetch`; `requests` records `{ method, url, account

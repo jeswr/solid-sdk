@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
@@ -15,6 +16,12 @@ export interface DateTimeFieldProps {
   disabled?: boolean;
   /** An initial draft, useful when restoring an unfinished edit. */
   initialText?: string;
+  /**
+   * The value is wall-clock time in a zone the caller owns, written as a UTC instant
+   * (`2027-03-28T01:30:00.000Z` is 01:30 on the wall). It is shown and read without the
+   * host zone, so the host's clock changes never move it.
+   */
+  wallClock?: boolean;
 }
 export function DateTimeField({
   label,
@@ -24,9 +31,12 @@ export function DateTimeField({
   referenceDate,
   disabled = false,
   initialText,
+  wallClock = false,
 }: DateTimeFieldProps) {
   const id = useId();
-  const timeZone = useLocalTimeZone();
+  const hostZone = useLocalTimeZone();
+  // Wall-clock values need no host zone: "UTC" reads them back exactly as written.
+  const timeZone = wallClock ? "UTC" : hostZone;
   const input = useRef<HTMLInputElement>(null);
   const [clock] = useState(() => new Date());
   const signature = JSON.stringify(value);
@@ -41,13 +51,13 @@ export function DateTimeField({
     previousLocale.current = locale;
     // Accept a new controlled value before reinterpreting the previous draft.
     if (!editing || emitted.current !== signature) return;
-    const result = parseDateTime(text, locale, referenceDate ?? clock);
+    const result = parseDateTime(text, locale, referenceDate ?? clock, { wallClock });
     if (result.status !== "invalid") {
       const next = result.status === "valid" ? result.value : null;
       emitted.current = JSON.stringify(next);
       onChange(next);
     }
-  }, [locale, editing, text, referenceDate, clock, onChange, signature]);
+  }, [locale, editing, text, referenceDate, clock, onChange, signature, wallClock]);
   useEffect(() => {
     if (emitted.current !== signature) {
       setText(value ? formatDateTime(value, locale, timeZone ?? "UTC") : "");
@@ -56,7 +66,9 @@ export function DateTimeField({
     }
   }, [signature, value, locale, timeZone]);
   const parsed =
-    editing && timeZone !== undefined ? parseDateTime(text, locale, referenceDate ?? clock) : null;
+    editing && timeZone !== undefined
+      ? parseDateTime(text, locale, referenceDate ?? clock, { wallClock })
+      : null;
   const error = parsed?.status === "invalid" ? parsed.message : "";
   const interpreted = parsed?.status === "valid" ? parsed.value : !editing ? value : null;
   useEffect(() => {
@@ -80,7 +92,7 @@ export function DateTimeField({
           const draft = event.target.value;
           setText(draft);
           setEditing(true);
-          const result = parseDateTime(draft, locale, referenceDate ?? clock);
+          const result = parseDateTime(draft, locale, referenceDate ?? clock, { wallClock });
           if (result.status !== "invalid") {
             const next = result.status === "valid" ? result.value : null;
             emitted.current = JSON.stringify(next);

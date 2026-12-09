@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { createRequire } from "node:module";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Message } from "../src/apps/chat/lib/client";
 import { PreferencesStore } from "../src/apps/chat/lib/client/preferences-store";
 import { ChatModelError } from "../src/apps/chat/lib/model";
 import { ChatProvider, type ChatSession } from "../src/apps/chat/state/chat-context";
+import { ChatLocalState } from "../src/apps/chat/state/local-state";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeIdentifierRef, encodeRef } from "../src/lib/refs";
 import { act, click, h, key, mount } from "./drive-ui-dom";
@@ -36,7 +38,13 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-import { RoomPageRoute, RoomRoute, RoomView, roomHref } from "../src/apps/chat/components/room";
+import {
+  RoomPageRoute,
+  RoomRoute,
+  RoomView,
+  roomHref,
+  threadGap,
+} from "../src/apps/chat/components/room";
 import { Timeline } from "../src/apps/chat/components/timeline";
 
 const ROOT = "https://alice.example/";
@@ -283,6 +291,126 @@ it("says when a thread link is not valid or its message cannot be found", async 
   expect(view.host.querySelector(".chat-message-notice")?.textContent).toBe("");
 });
 
+it("opens the thread when a message link names a reply", async () => {
+  const { pod, room, parent, reply } = await setup();
+  routing.replace.mockClear();
+  const tree = (messageId: string, thread?: string) =>
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomView, { url: room.url, messageId, thread }),
+    });
+  // A link to a first message stays in the room.
+  const view = await mount(tree(parent.id));
+  await settle();
+  expect(routing.replace).not.toHaveBeenCalled();
+  await view.render(tree(reply.id));
+  await settle();
+  expect(routing.replace).toHaveBeenCalledWith(roomHref(room.url, reply.id));
+  // An open thread is left alone.
+  routing.replace.mockClear();
+  await view.render(tree(reply.id, parent.id));
+  await settle();
+  expect(routing.replace).not.toHaveBeenCalled();
+});
+
+it("loads the week a thread started in when it is older than the loaded history", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Old thread", members: [] });
+  const old = (id: string, day: string, extra: Partial<Message> = {}): Message => ({
+    ...message(id, 0),
+    id: `${room.url}2025/03/${day}.ttl#${id}`,
+    published: `2025-03-${day}T10:00:00.000Z`,
+    ...extra,
+  });
+  const root = old("root", "04");
+  const reply = old("reply", "06", { inReplyTo: root.id });
+  const recent = { ...message("recent", 0), id: `${room.url}2026/11/01.ttl#recent` };
+  let fail = false;
+  const loads = vi
+    .spyOn(ChatClient.prototype, "messages")
+    .mockImplementation(async (_url, options) => {
+      const since = options?.since?.toISOString();
+      if (since === "2025-03-06T00:00:00.000Z") return { messages: [reply], next: null };
+      if (since === "2025-03-04T00:00:00.000Z") {
+        if (fail) throw new Error("offline");
+        return { messages: [root, reply], next: null };
+      }
+      return {
+        messages: [recent],
+        next: new Date((options?.before?.getTime() ?? Date.now()) - 7 * 86400000),
+      };
+    });
+  const tree = (thread: string) =>
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomView, { url: room.url, thread }),
+    });
+  // Opened from the reply: its week is read, then the week of the message it answers, and the
+  // pane shows the first message and the reply.
+  const view = await mount(tree(reply.id));
+  for (let page = 0; page < 6; page++) await settle();
+  const window = loads.mock.calls
+    .map(([, options]) => options)
+    .find((options) => options?.since?.toISOString() === "2025-03-04T00:00:00.000Z");
+  expect(window?.before?.toISOString()).toBe("2025-03-10T00:00:00.000Z");
+  expect(window?.days).toBe(7);
+  const pane = view.host.querySelector("aside") as HTMLElement;
+  expect(articles(pane)).toEqual([root.id, reply.id]);
+  // The room's own timeline keeps only its continuous history.
+  expect(articles(view.host.querySelector(".chat-room") as HTMLElement)).toEqual([recent.id]);
+  await view.unmount();
+  // When that week cannot be read, or the link has no day in it, the thread is reported missing.
+  fail = true;
+  for (const thread of [root.id, `${room.url}2025/03/04.ttl#absent`, `${room.url}x#y`]) {
+    const failed = await mount(tree(thread));
+    for (let page = 0; page < 6; page++) await settle();
+    expect(failed.host.querySelector("aside")?.textContent).toContain(
+      "This thread couldn't be found in the loaded history.",
+    );
+    await failed.unmount();
+    fail = false;
+  }
+  loads.mockRestore();
+});
+
+it("loads an old thread's first week when a link names a recent reply to it", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Late reply", members: [] });
+  const root: Message = {
+    ...message("root", 0),
+    id: `${room.url}2025/03/04.ttl#root`,
+    published: "2025-03-04T10:00:00.000Z",
+  };
+  // The reply is in the loaded history; the message it answers is not.
+  const late: Message = {
+    ...message("late", 0),
+    id: `${room.url}2026/11/01.ttl#late`,
+    published: "2026-11-01T10:00:00.000Z",
+    inReplyTo: root.id,
+  };
+  const loads = vi
+    .spyOn(ChatClient.prototype, "messages")
+    .mockImplementation(async (_url, options) =>
+      options?.since?.toISOString() === "2025-03-04T00:00:00.000Z"
+        ? { messages: [root], next: null }
+        : { messages: [late], next: null },
+    );
+  const view = await mount(
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomView, { url: room.url, thread: late.id }),
+    }),
+  );
+  for (let page = 0; page < 6; page++) await settle();
+  const pane = view.host.querySelector("aside") as HTMLElement;
+  expect(pane.textContent).not.toContain("couldn't be found");
+  expect(articles(pane)).toEqual([root.id, late.id]);
+  await view.unmount();
+  loads.mockRestore();
+});
+
 it("tells a non-member they must join to reply", async () => {
   const pod = createDemoPod({ root: ROOT });
   const owner = new ChatClient(pod.fetch, ROOT, "https://bob.example/#me");
@@ -462,7 +590,36 @@ it("lets the room's creator add people from the header, and nobody else", async 
   expect(again.querySelector('[role="alert"]')?.textContent).toBe(
     "Add at most 50 people at a time.",
   );
-  const cancel = [...again.querySelectorAll("button")].find(
+  // Access that could not be confirmed is never reported as either outcome: the dialog offers
+  // the recheck, and closes once access matches the member list.
+  added.mockRejectedValueOnce(new ChatModelError("access-unverified"));
+  await click(again.querySelector('button[type="submit"]') as HTMLElement);
+  await settle();
+  const unverified =
+    "Couldn't confirm who has access to this room. Check access to match it to the member list.";
+  expect(again.querySelector('[role="alert"]')?.textContent).toBe(unverified);
+  expect(again.querySelector('button[type="submit"]')?.textContent).toBe("Check access");
+  // Nothing can be chosen during the check, so nothing chosen is dropped (C8).
+  expect(again.querySelector("fieldset")?.disabled).toBe(true);
+  const repaired = vi.spyOn(ChatClient.prototype, "repairAccess");
+  repaired.mockRejectedValueOnce(new ChatModelError("access-unverified"));
+  await click(again.querySelector('button[type="submit"]') as HTMLElement);
+  await settle();
+  expect(again.querySelector('[role="alert"]')?.textContent).toBe(unverified);
+  expect(added).toHaveBeenCalledTimes(4);
+  await click(again.querySelector('button[type="submit"]') as HTMLElement);
+  await settle();
+  expect(repaired).toHaveBeenCalledTimes(2);
+  expect(repaired).toHaveBeenLastCalledWith(room.url);
+  // The check confirmed: the people chosen before it are still there, ready to be added.
+  expect(document.querySelector('[role="dialog"]')).toBe(again);
+  expect(again.querySelector("fieldset")?.disabled).toBe(false);
+  expect(again.textContent).toContain("https://carol.example/#me");
+  expect(again.querySelector('[role="alert"]')).toBeNull();
+  const resubmit = again.querySelector('button[type="submit"]') as HTMLButtonElement;
+  expect(resubmit.textContent).toBe("Add people");
+  expect(resubmit.disabled).toBe(false);
+  const cancel = [...document.querySelectorAll('[role="dialog"] button')].find(
     (node) => node.textContent === "Cancel",
   ) as HTMLElement;
   await click(cancel);
@@ -476,4 +633,223 @@ it("lets the room's creator add people from the header, and nobody else", async 
   );
   await settle();
   expect(other.host.querySelector('button[aria-label="Add people"]')).toBeNull();
+});
+
+it("keeps a Check access prompt in the room until a recheck confirms, across reloads", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Garden", members: [] });
+  const tree = () =>
+    h(ChatProvider, { session: session(pod), children: h(RoomView, { url: room.url }) });
+  const prompt = (host: Element) => host.querySelector(".chat-access-check");
+  const view = await mount(tree());
+  await settle();
+  expect(prompt(view.host)).toBeNull();
+  await click(view.host.querySelector('button[aria-label="Add people"]') as HTMLElement);
+  const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+  await fill(dialog.querySelector('[role="combobox"]') as HTMLInputElement, BOB);
+  await click(dialog.querySelector(".su-picker-input button") as HTMLElement);
+  // The room is marked before the add's first write, so a tab that closes part-way leaves it.
+  let fail: (error: unknown) => void = () => {};
+  const added = vi.spyOn(ChatClient.prototype, "addMembers").mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  await click(dialog.querySelector('button[type="submit"]') as HTMLElement);
+  expect(dialog.querySelector('button[type="submit"]')?.textContent).toBe("Adding…");
+  expect(new ChatLocalState(ME).accessUnchecked(room.url)).toBe(true);
+  expect(new ChatLocalState(BOB).accessUnchecked(room.url)).toBe(false);
+  // The add ends unconfirmed and the creator cancels the dialog: the room keeps a prompt.
+  await act(() => fail(new ChatModelError("access-unverified")));
+  await settle();
+  await click(
+    [...dialog.querySelectorAll("button")].find(
+      (node) => node.textContent === "Cancel",
+    ) as HTMLElement,
+  );
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(prompt(view.host)?.textContent).toContain("Couldn't confirm who has access to this room.");
+  await accessible(view.host);
+  await view.unmount();
+  // After a reload the prompt is still there, and the dialog offers only the check.
+  const again = await mount(tree());
+  await settle();
+  expect(prompt(again.host)).not.toBeNull();
+  await click(again.host.querySelector('button[aria-label="Add people"]') as HTMLElement);
+  const reopened = document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(reopened.querySelector('button[type="submit"]')?.textContent).toBe("Check access");
+  expect(reopened.querySelector("fieldset")?.disabled).toBe(true);
+  expect(reopened.textContent).toContain("Couldn't confirm who has access to this room.");
+  await click(
+    [...reopened.querySelectorAll("button")].find(
+      (node) => node.textContent === "Cancel",
+    ) as HTMLElement,
+  );
+  // A recheck that cannot confirm keeps the prompt; one that confirms removes it for good.
+  const repaired = vi.spyOn(ChatClient.prototype, "repairAccess");
+  repaired.mockClear();
+  repaired.mockRejectedValueOnce(new ChatModelError("access-unverified"));
+  await click(prompt(again.host)?.querySelector("button") as HTMLElement);
+  await settle();
+  expect(prompt(again.host)).not.toBeNull();
+  await click(prompt(again.host)?.querySelector("button") as HTMLElement);
+  await settle();
+  expect(repaired).toHaveBeenCalledTimes(2);
+  expect(repaired).toHaveBeenLastCalledWith(room.url);
+  expect(prompt(again.host)).toBeNull();
+  expect(new ChatLocalState(ME).accessUnchecked(room.url)).toBe(false);
+  // With nobody chosen, a check from the dialog closes it once it confirms.
+  new ChatLocalState(ME).setAccessUnchecked(room.url, true);
+  await again.unmount();
+  const third = await mount(tree());
+  await settle();
+  await click(third.host.querySelector('button[aria-label="Add people"]') as HTMLElement);
+  await click(document.querySelector('[role="dialog"] button[type="submit"]') as HTMLElement);
+  await settle();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(prompt(third.host)).toBeNull();
+  // An add that fails before anything was confirmed wrong leaves no prompt behind.
+  await click(third.host.querySelector('button[aria-label="Add people"]') as HTMLElement);
+  const last = document.querySelector('[role="dialog"]') as HTMLElement;
+  await fill(last.querySelector('[role="combobox"]') as HTMLInputElement, BOB);
+  await click(last.querySelector(".su-picker-input button") as HTMLElement);
+  added.mockRejectedValueOnce(new Error("offline"));
+  await click(last.querySelector('button[type="submit"]') as HTMLElement);
+  await settle();
+  expect(new ChatLocalState(ME).accessUnchecked(room.url)).toBe(false);
+  await third.unmount();
+  added.mockRestore();
+  repaired.mockRestore();
+});
+
+it("says when replies between an old thread's first week and the loaded history may be missing", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Old thread", members: [] });
+  const root: Message = {
+    ...message("root", 0),
+    id: `${room.url}2025/03/04.ttl#root`,
+    published: "2025-03-04T10:00:00.000Z",
+  };
+  const recent = { ...message("recent", 0), id: `${room.url}2026/11/01.ttl#recent` };
+  const opened = Date.now();
+  let weekReads = 0;
+  let found = true;
+  let offline = false;
+  const loads = vi
+    .spyOn(ChatClient.prototype, "messages")
+    .mockImplementation(async (_url, options) => {
+      if (options?.since?.toISOString() === "2025-03-04T00:00:00.000Z") {
+        weekReads++;
+        if (offline) throw new Error("offline");
+        return { messages: found ? [root] : [], next: null };
+      }
+      const before = options?.before?.getTime() ?? opened;
+      // The sixth page reaches the room's first day.
+      return {
+        messages: [recent],
+        next: before < opened - 34 * 86400000 ? null : new Date(before - 7 * 86400000),
+      };
+    });
+  const tree = () =>
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomView, { url: room.url, thread: root.id }),
+    });
+  const refresh = async () => {
+    await act(() => window.dispatchEvent(new Event("online")));
+    for (let page = 0; page < 3; page++) await settle();
+  };
+  const view = await mount(tree());
+  for (let page = 0; page < 6; page++) await settle();
+  const pane = view.host.querySelector("aside") as HTMLElement;
+  expect(articles(pane)).toEqual([root.id]);
+  const note = () => pane.querySelector(".chat-thread-partial");
+  expect(note()?.textContent).toContain(
+    "Some replies between the start of this thread and recent messages may be missing.",
+  );
+  await accessible(pane);
+  // A timeline refresh does not read the thread's week again.
+  expect(weekReads).toBe(1);
+  await refresh();
+  await refresh();
+  expect(weekReads).toBe(1);
+  expect(articles(pane)).toEqual([root.id]);
+  // Loading the room's older history until it meets the thread's week removes the note.
+  await click(note()?.querySelector("button") as HTMLElement);
+  for (let page = 0; page < 3; page++) await settle();
+  expect(note()).toBeNull();
+  expect(weekReads).toBe(1);
+  // Once the read is over a minute old, a refresh reads the week again, so a change to an old
+  // message shows without reopening the thread.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(opened + 61_000);
+  await refresh();
+  clock.mockRestore();
+  expect(weekReads).toBe(2);
+  expect(articles(pane)).toEqual([root.id]);
+  await view.unmount();
+  // A read that failed is tried again by the next refresh.
+  offline = true;
+  weekReads = 0;
+  const failed = await mount(tree());
+  for (let page = 0; page < 6; page++) await settle();
+  const missing = failed.host.querySelector("aside") as HTMLElement;
+  expect(missing.textContent).toContain("This thread couldn't be found in the loaded history.");
+  const tries = weekReads;
+  offline = false;
+  await refresh();
+  expect(weekReads).toBe(tries + 1);
+  expect(articles(missing)).toEqual([root.id]);
+  await failed.unmount();
+  // A thread that was read but not found offers one explicit retry at a time.
+  found = false;
+  weekReads = 0;
+  const absent = await mount(tree());
+  for (let page = 0; page < 6; page++) await settle();
+  const again = absent.host.querySelector("aside") as HTMLElement;
+  expect(weekReads).toBe(1);
+  await refresh();
+  expect(weekReads).toBe(1);
+  found = true;
+  await click(
+    [...again.querySelectorAll("button")].find(
+      (node) => node.textContent === "Try again",
+    ) as HTMLElement,
+  );
+  for (let page = 0; page < 3; page++) await settle();
+  expect(weekReads).toBe(2);
+  expect(articles(again)).toEqual([root.id]);
+  await absent.unmount();
+  loads.mockRestore();
+});
+
+it("finds days left unread between a thread's weeks and the loaded history", () => {
+  const day = (n: number) => Date.UTC(2025, 2, n);
+  // Read back to the room's first day, or nothing read for the thread: nothing can be missing.
+  expect(threadGap([[day(1), day(8)]], null)).toBe(false);
+  expect(threadGap([], new Date(day(20)))).toBe(false);
+  // The cursor names the newest day not loaded: inside the week it joins up, at its end it doesn't.
+  expect(threadGap([[day(1), day(8)]], new Date(day(7)))).toBe(false);
+  expect(threadGap([[day(1), day(8)]], new Date(day(8)))).toBe(true);
+  // Two weeks read for one thread can leave days between them, in either order.
+  expect(
+    threadGap(
+      [
+        [day(15), day(22)],
+        [day(1), day(8)],
+      ],
+      new Date(day(20)),
+    ),
+  ).toBe(true);
+  expect(
+    threadGap(
+      [
+        [day(6), day(13)],
+        [day(1), day(8)],
+      ],
+      new Date(day(12)),
+    ),
+  ).toBe(false);
 });
