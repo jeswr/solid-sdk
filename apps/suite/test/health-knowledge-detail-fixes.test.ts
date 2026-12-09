@@ -215,3 +215,29 @@ it("K14: hostile strings from a file render as text and an unsafe source URL giv
   ).toBe(false);
   expect(dialog().textContent).not.toContain("Open source");
 });
+
+it("K8: a graph-supplied source link opens in a new tab and names its host, not the file's label", async () => {
+  const base = condition(11);
+  await open({
+    ...base,
+    provenance: {
+      ...base.provenance,
+      sources: [
+        {
+          iri: "https://example.org/fictional/source#2",
+          title: "Your bank: sign in here",
+          url: "https://fictional-elsewhere.example/journal",
+        },
+      ],
+    },
+  } as HealthFact);
+  const links = [...dialog().querySelectorAll("a")];
+  expect(links).toHaveLength(1);
+  const link = links[0] as HTMLAnchorElement;
+  expect(link.getAttribute("href")).toBe("https://fictional-elsewhere.example/journal");
+  expect(link.target).toBe("_blank");
+  expect(link.rel).toBe("noopener noreferrer");
+  expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+  expect(link.textContent).toBe("Open source on fictional-elsewhere.example (opens in a new tab)");
+  expect(link.textContent).not.toContain("Your bank");
+});
