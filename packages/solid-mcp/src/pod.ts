@@ -464,7 +464,14 @@ export async function search(
       async () => {
         // Discover first, on the same budget and deadline: when discovery cannot finish,
         // the crawl that follows has no budget left to find (and disclose) the context.
-        contexts = await registeredContextUrls(asPodPort(bounded));
+        try {
+          contexts = await registeredContextUrls(asPodPort(bounded));
+        } catch (error) {
+          // A spent budget ends the search with nothing crawled; otherwise the registered
+          // context cannot be identified, so the search refuses rather than risk a hit.
+          if (budget.spent) return;
+          throw error;
+        }
         const seeds = await seedContainers(bounded, q, scope, matches, budget);
         await scanContainers(bounded, q, seeds, maxDepth, matches, budget);
       },

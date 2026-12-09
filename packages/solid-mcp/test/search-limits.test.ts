@@ -163,11 +163,8 @@ describe.each([false, true])("search profile redirect policy (fetch PodPort: %s)
     const result = search(source(fetch, WEBID), "avocado", { maxTimeMs: 25 });
     await vi.advanceTimersByTimeAsync(25);
     expect(await result).toEqual([]);
-    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
-      PROFILE_DOC,
-      WEBID,
-      finalProfile,
-    ]);
+    // Shared-context withholding follows the redirect first and stalls there.
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([PROFILE_DOC, finalProfile]);
     expect(signal?.aborted).toBe(true);
     expect(cancel).toHaveBeenCalledOnce();
   });

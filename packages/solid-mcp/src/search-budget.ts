@@ -6,6 +6,7 @@ export class SearchBudget {
   private readonly claimed = new Set<string>();
   private readonly controller = new AbortController();
   private stopped = false;
+  private capped = false;
   private readonly deadline: number;
 
   constructor(
@@ -19,6 +20,11 @@ export class SearchBudget {
     return !this.stopped && Date.now() < this.deadline;
   }
 
+  /** The deadline passed, the search stopped, or a resource was refused at the cap. */
+  get spent(): boolean {
+    return this.capped || !this.active;
+  }
+
   claim(url: string): boolean {
     if (!this.active) return false;
     // Fragment identifiers address the same fetched resource.
@@ -26,7 +32,10 @@ export class SearchBudget {
     documentUrl.hash = "";
     const key = documentUrl.toString();
     if (this.claimed.has(key)) return true;
-    if (this.claimed.size >= this.maxResources) return false;
+    if (this.claimed.size >= this.maxResources) {
+      this.capped = true;
+      return false;
+    }
     this.claimed.add(key);
     return true;
   }

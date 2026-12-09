@@ -337,3 +337,87 @@ export function contextTypeIndex(
     },
   };
 }
+
+/** The owner's profile could not be read, so no private Type Index can be consulted. */
+export class ProfileUnavailableError extends Error {
+  constructor() {
+    super("profile unavailable");
+  }
+}
+
+/**
+ * Every document the owner's private Type Index could select as the shared context, read
+ * permissively (sst-ofi follow-up). Strict discovery refuses ambiguous, container, malformed,
+ * outside-pod and ACL-untrusted registrations; generic reads still have to withhold what such a
+ * registration names. This view follows every preferences and private-index pointer the profile
+ * and preferences carry, through the pod-scoped redirects search seeding follows, and returns
+ * each `solid:instance` and `solid:instanceContainer` of any registration `forClass`
+ * SharedContext (canonical or a legacy alias). A missing pointer document (404/410) registers
+ * nothing. A profile that cannot be read throws ProfileUnavailableError; any other read or parse
+ * failure throws, because what that document registers cannot be known. The result only ever
+ * widens what generic reads refuse; it never selects a context for `context_read`.
+ */
+export async function registeredContextCandidates(pod: PodPort): Promise<string[]> {
+  const read = async (url: string): Promise<Store | undefined> => {
+    let raw: PodReadResult;
+    try {
+      raw = await withPodDataAccess(pod, "profile-discovery", () =>
+        pod.read(url, { accept: "text/turtle, application/ld+json;q=0.9" }),
+      );
+    } catch (error) {
+      if ([404, 410].includes(status(error) ?? 0)) return undefined;
+      throw error;
+    }
+    if (raw.body.byteLength > MAX_CONTENT_BYTES) throw new Error("context candidates too large");
+    return parseBoundedRdf(
+      new TextDecoder("utf-8", { fatal: true }).decode(raw.body),
+      raw.contentType || "text/turtle",
+      raw.url ?? url,
+    );
+  };
+  const named = (node: MemoryNode, predicate: string) =>
+    [...node.terms(predicate)].flatMap((term) =>
+      term.termType === "NamedNode" ? [documentUrl(term.value)] : [],
+    );
+  // Read the profile as strict discovery does: an off-pod WebID keeps its exact identity.
+  const profileUrl = documentUrl(pod.webId);
+  let profile: Store | undefined;
+  try {
+    profile = await read(
+      podScopedUrlOrUndefined({ podRoot: pod.root }, profileUrl) !== undefined
+        ? profileUrl
+        : pod.webId,
+    );
+  } catch {
+    throw new ProfileUnavailableError();
+  }
+  if (!profile) return [];
+  const owner = new MemoryNode(pod.webId, profile, df);
+  const indexes = new Set(named(owner, PRIVATE));
+  for (const preferences of new Set(named(owner, PREFS))) {
+    const dataset = await read(preferences);
+    if (dataset)
+      for (const index of named(new MemoryNode(pod.webId, dataset, df), PRIVATE))
+        indexes.add(index);
+  }
+  const candidates = new Set<string>();
+  for (const index of indexes) {
+    const dataset = await read(index);
+    if (!dataset) continue;
+    for (const subject of dataset.getSubjects(null, null, null)) {
+      const reg = new MemoryNode(subject, dataset, df);
+      const classes = [...reg.terms(`${SOLID}forClass`)];
+      if (!classes.some((term) => canonicalize(term.value) === SHARED_CONTEXT_CLASS)) continue;
+      // Any value, named or literal, that resolves to a URL is withheld: over-withholding is safe.
+      for (const predicate of [`${SOLID}instance`, `${SOLID}instanceContainer`])
+        for (const term of reg.terms(predicate)) {
+          try {
+            candidates.add(new URL(term.value, index).href);
+          } catch {
+            // Not a URL: it cannot name a pod document.
+          }
+        }
+    }
+  }
+  return [...candidates];
+}

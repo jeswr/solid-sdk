@@ -529,8 +529,13 @@ describe("anonymous WebID profile redirects", () => {
       "favorite",
     );
     expect(hits).toEqual([{ url: instance, name: "favorite.ttl", snippet: "type-index instance" }]);
-    // Shared-context discovery reads the off-pod WebID first and refuses its redirect.
-    expect(profiles).toEqual([webId, webId, "https://profile.example/card"]);
+    // Shared-context withholding reads the off-pod profile first, through the same redirect.
+    expect(profiles).toEqual([
+      webId,
+      "https://profile.example/card",
+      webId,
+      "https://profile.example/card",
+    ]);
     expect(authenticated).toContain(index);
   });
 });
@@ -631,7 +636,7 @@ describe("in-pod WebID profile redirects", () => {
       });
     });
     expect(await search({ ...config, fetch, webId }, "favorite")).toEqual([]);
-    // One refused redirect for shared-context discovery, then the bounded chain.
-    expect(redirects).toBe(12);
+    // Shared-context withholding follows the bounded chain once, then search seeding does.
+    expect(redirects).toBe(22);
   });
 });
