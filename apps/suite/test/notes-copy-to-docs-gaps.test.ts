@@ -50,6 +50,7 @@ async function fixture() {
     trash: vi.fn(async () => {}),
     destinationIsOwnerOnly: vi.fn<(url: string) => Promise<boolean>>(async () => true),
     noteTreatedAsPrivate: vi.fn<(url: string) => Promise<boolean>>(async () => true),
+    confirmPrivateWrite: vi.fn<(url: string, etag?: string) => Promise<boolean>>(async () => true),
   };
   const convert = createNoteDocsConverter();
   const documents = () =>
@@ -526,4 +527,94 @@ it("ignores malformed or out-of-scope records, and copies without storage (sst-z
   await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Image unavailable");
   await f.convert.abandon();
   expect(reserved(f)).toEqual([]);
+});
+
+// N2 remainder (sst-yavk): confirm after the write.
+it("confirms the written document and each image it created, at the versions written (sst-yavk)", async () => {
+  const f = await fixture();
+  const document = await f.convert(note, "copy", f.dependencies);
+  const confirmed = f.dependencies.confirmPrivateWrite.mock.calls;
+  expect(confirmed[0]).toEqual([document.url, document.etag]);
+  expect(confirmed.slice(1).map(([url]) => url)).toEqual(f.images().map(([url]) => url));
+  expect(confirmed.slice(1).every(([, etag]) => typeof etag === "string")).toBe(true);
+});
+
+it.each([
+  ["the document", (url: string) => url.endsWith(".ttl")],
+  ["an image", (url: string) => url.endsWith(".png")],
+])("removes the copy and refuses when %s cannot be confirmed private after the write (sst-yavk)", async (_, failing) => {
+  const f = await fixture();
+  f.dependencies.confirmPrivateWrite.mockImplementation(async (url) => {
+    if (failing(url)) throw new Error("Policy unreadable");
+    return true;
+  });
+  const error = await f.convert(note, "move", f.dependencies).catch((e) => e);
+  expect(error).toBeInstanceOf(CopyToDocsPrivacyError);
+  expect(error.left).toBeUndefined();
+  expect(f.documents()).toEqual([]);
+  expect(f.images()).toEqual([]);
+  expect(reserved(f)).toEqual([]);
+  expect(f.dependencies.trash).not.toHaveBeenCalled();
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+});
+
+it("keeps a public note's copy without proof, since its content is already public (sst-yavk)", async () => {
+  const f = await fixture();
+  f.dependencies.confirmPrivateWrite.mockResolvedValue(false);
+  f.dependencies.noteTreatedAsPrivate.mockResolvedValue(false);
+  const document = await f.convert(note, "copy", f.dependencies);
+  expect(f.documents().map(([url]) => url)).toEqual([document.url]);
+});
+
+it("says so when an unconfirmed copy cannot be removed again (sst-yavk)", async () => {
+  const f = await fixture();
+  f.dependencies.confirmPrivateWrite.mockResolvedValue(false);
+  f.http.mockImplementation(async (url, init) =>
+    init?.method === "DELETE" && String(url).endsWith(".ttl")
+      ? new Response(null, { status: 500 })
+      : f.pod.fetch(url, init),
+  );
+  const error = await f.convert(note, "copy", f.dependencies).catch((e) => e);
+  expect(error).toBeInstanceOf(CopyToDocsPrivacyError);
+  expect(error.left).toBe(`${ROOT}docs/birds.ttl`);
+  expect(error.message).toContain("couldn't be removed");
+  // The document is still there, so its folders and images are left with it.
+  expect(f.documents()).toHaveLength(1);
+});
+
+it("confirms an adopted image and a document stored without an ETag by policy alone (sst-yavk)", async () => {
+  const f = await fixture();
+  let lost = false;
+  f.http.mockImplementation(async (url, init) => {
+    const response = await f.pod.fetch(url, init);
+    if (!lost && response.ok && init?.method === "PUT" && String(url).endsWith(".png")) {
+      lost = true;
+      throw new Error("Lost upload");
+    }
+    if (init?.method === "PUT" && String(url).endsWith("birds.ttl"))
+      return new Response(null, { status: response.status });
+    return response;
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Lost upload");
+  await f.convert(note, "copy", f.dependencies);
+  const calls = f.dependencies.confirmPrivateWrite.mock.calls;
+  expect(calls[0]).toEqual([`${ROOT}docs/birds.ttl`, undefined]);
+  expect(calls.filter(([, etag]) => etag === undefined)).toHaveLength(2);
+});
+
+it("confirms only the images of the address finally published (sst-yavk)", async () => {
+  const f = await fixture();
+  let collided = false;
+  f.http.mockImplementation(async (url, init) => {
+    if (!collided && init?.method === "PUT" && String(url) === `${ROOT}docs/birds.ttl`) {
+      collided = true;
+      return new Response(null, { status: 412 });
+    }
+    return f.pod.fetch(url, init);
+  });
+  const document = await f.convert(note, "copy", f.dependencies);
+  expect(document.url).toBe(`${ROOT}docs/birds-2.ttl`);
+  const confirmed = f.dependencies.confirmPrivateWrite.mock.calls.map(([url]) => url);
+  expect(confirmed).toHaveLength(3);
+  expect(confirmed.every((url) => url.startsWith(`${ROOT}docs/birds-2`))).toBe(true);
 });

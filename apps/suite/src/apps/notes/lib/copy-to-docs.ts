@@ -4,7 +4,11 @@
 // AUTHORED-BY Claude Fable 5.2
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
-import { checkOwnerOnly, createOwnerOnlyDestinationVerifier } from "@jeswr/pod-access";
+import {
+  checkOwnerOnly,
+  createOwnerOnlyDestinationChecks,
+  createOwnerOnlyDestinationVerifier,
+} from "@jeswr/pod-access";
 import type { StorageClient } from "@jeswr/storage-client";
 import { uploadPodImage } from "../../docs/lib/editor/image-upload";
 import { buildDocument, parseDocument } from "../../docs/lib/model/document";
@@ -23,9 +27,12 @@ import type { StoredNote } from "./model/store";
 export type NoteDocsMode = "copy" | "move";
 /** Raised before anything is written when the Docs destination could expose private text. */
 export class CopyToDocsPrivacyError extends Error {
-  constructor() {
+  /** `left`: a copy written before the check failed that could not be removed again. */
+  constructor(readonly left?: string) {
     super(
-      "Docs can't be confirmed as private, so this note wasn't copied. Make your Docs folder private (only you) and try again.",
+      left
+        ? "The copy in Docs couldn't be confirmed as private and couldn't be removed. Open it in Docs and check who can see it."
+        : "Docs can't be confirmed as private, so this note wasn't copied. Make your Docs folder private (only you) and try again.",
     );
     this.name = "CopyToDocsPrivacyError";
   }
@@ -36,9 +43,12 @@ export function createNoteDocsPrivacy(options: {
   podRoot: string;
   webId: string;
   openStorage: () => StorageClient | Promise<StorageClient>;
-}): Pick<Dependencies, "destinationIsOwnerOnly" | "noteTreatedAsPrivate"> {
+}): Pick<Dependencies, "destinationIsOwnerOnly" | "noteTreatedAsPrivate" | "confirmPrivateWrite"> {
   const { podRoot, webId, openStorage } = options;
+  const checks = createOwnerOnlyDestinationChecks({ podRoot, ownerWebId: webId, openStorage });
   return {
+    confirmPrivateWrite: (url, etag) =>
+      checks.confirmPrivateWrite(url, etag === undefined ? {} : { etag }),
     destinationIsOwnerOnly: createOwnerOnlyDestinationVerifier({
       podRoot,
       ownerWebId: webId,
@@ -85,6 +95,11 @@ interface Dependencies {
   trash: (note: StoredNote) => Promise<unknown>;
   /** True only when the shared owner-only verifier proves the destination owner-only. */
   destinationIsOwnerOnly: (url: string) => Promise<boolean>;
+  /**
+   * After the write: true only when the stored version (this ETag, when given) and its folder are
+   * still proven owner-only.
+   */
+  confirmPrivateWrite: (url: string, etag?: string) => Promise<boolean>;
   /**
    * False only when the shared verifier proves the note is public-readable; unverifiable, owner-only
    * and shared-with-specific-people all mean true (audiences cannot be compared).
@@ -380,7 +395,14 @@ export function createNoteDocsConverter() {
     conversion: Conversion,
     fetchImpl: typeof fetch,
   ): Promise<StoredDocument> {
-    const { podRoot, webId, trash, destinationIsOwnerOnly, noteTreatedAsPrivate } = dependencies;
+    const {
+      podRoot,
+      webId,
+      trash,
+      destinationIsOwnerOnly,
+      noteTreatedAsPrivate,
+      confirmPrivateWrite,
+    } = dependencies;
     // A private note's text and images may only go to a verified owner-only destination. Never
     // loosen an ACL to pass this: refuse. An unverifiable note or destination counts as exposed;
     // only a note that is verifiably public-readable may go to a Docs that is not owner-only.
@@ -405,6 +427,34 @@ export function createNoteDocsConverter() {
       if (!isPublic) throw new CopyToDocsPrivacyError();
     };
     const { uploads } = conversion;
+    /**
+     * Confirm after the write (N2): the document and each image it embeds from its own assets are
+     * still owner-only at the version written. Otherwise remove the document and refuse; the
+     * failed copy's clean-up then removes its images and folders. Public content needs no proof.
+     */
+    const confirmWritten = async (document: StoredDocument) => {
+      const { assets } = docContainerUrls(document.url);
+      const written = [
+        [document.url, document.etag ?? undefined] as const,
+        ...[...uploads.values()].flatMap((upload) =>
+          upload.src?.startsWith(assets)
+            ? [[upload.src, upload.created ?? undefined] as const]
+            : [],
+        ),
+      ];
+      for (const [url, etag] of written)
+        if (!(await confirmPrivateWrite(url, etag).catch(() => false))) {
+          isPublic ??= await contentIsPublic();
+          if (isPublic) return;
+          delete conversion.document;
+          try {
+            await deleteRdf(document.url, fetchImpl, document.etag);
+          } catch {
+            throw new CopyToDocsPrivacyError(document.url);
+          }
+          throw new CopyToDocsPrivacyError();
+        }
+    };
     let preparedBody = note.body;
     const prepare = async (assets: string) => {
       // The store prepares only once all four folders exist: this reservation is complete, and
@@ -509,6 +559,7 @@ export function createNoteDocsConverter() {
         return attempt(note, mode, dependencies, key, conversion, fetchImpl);
       }
     }
+    await confirmWritten(conversion.document);
     conversion.title = note.title;
     conversion.body = note.body;
     if (mode === "move") await trash(note);

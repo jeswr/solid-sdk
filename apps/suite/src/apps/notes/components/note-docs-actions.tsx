@@ -113,8 +113,13 @@ export function NoteDocsActions({
           });
         } catch (error) {
           if (!(error instanceof CopyToDocsPrivacyError)) throw error;
-          // Nothing was written. Say why, and release the editor lock the caller holds.
-          toast.error(error.message);
+          // Nothing was kept, or a copy that could not be removed: say why (and where), and
+          // release the editor lock the caller holds.
+          if (error.left)
+            toast.error(error.message, {
+              action: <Link href={`/docs/d/${encodeRef(error.left)}`}>Open document</Link>,
+            });
+          else toast.error(error.message);
           onCopied?.();
           return;
         }
