@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2 (linear start-tag and attribute scans)
 /**
  * A minimal, dependency-free reader for the *flat, attribute-only* XML that
  * Apple Health's `export.xml` is built from. It is **not** a general XML
@@ -64,16 +65,53 @@ export function* extractElements(
   tag: string,
   limit = Number.POSITIVE_INFINITY,
 ): Generator<XmlAttrs> {
-  // Match `<Tag ...>` or `<Tag .../>`; capture the attribute chunk.
-  const re = new RegExp(`<${escapeTag(tag)}((?:\\s[^>]*)?)/?>`, "g");
-  let m: RegExpExecArray | null;
+  const needle = `<${tag}`;
+  let from = 0;
   let count = 0;
-  // Bounded regex exec loop; assignments deliberately advance the parser.
-  // biome-ignore lint/suspicious/noAssignInExpressions: standard regex exec iteration
-  while (count < limit && (m = re.exec(xml)) !== null) {
-    yield parseAttrs(m[1] as string);
+  while (count < limit) {
+    const open = nextStartTag(xml, needle, from);
+    if (!open) return;
+    yield parseAttrs(xml.slice(open.attrs, open.attrsEnd));
+    from = open.end;
     count++;
   }
+}
+
+/** Whitespace as the `\s` of a regular expression reads it, one character at a time. */
+const SPACE = /\s/;
+
+interface StartTag {
+  /** The attribute chunk: from just after the tag name to the closing `>` (a `/` included). */
+  readonly attrs: number;
+  readonly attrsEnd: number;
+  /** Offset just past the tag's `>`. */
+  readonly end: number;
+  readonly selfClosing: boolean;
+}
+
+/**
+ * The first `<tag>`, `<tag/>` or `<tag` + whitespace + anything up to the next `>`, at or after
+ * `from`: what the pattern `<tag((?:\s[^>]*)?)/?>` matched, found without a regular
+ * expression. Each candidate costs a constant number of steps plus one search for `>`, and
+ * the scan stops at the first candidate that has no `>` after it (no later one can have one),
+ * so the whole iteration is linear in the input however many unterminated tags it holds.
+ */
+function nextStartTag(xml: string, needle: string, from: number): StartTag | undefined {
+  let at = xml.indexOf(needle, from);
+  while (at >= 0) {
+    const attrs = at + needle.length;
+    const next = xml.charAt(attrs);
+    if (SPACE.test(next)) {
+      const close = xml.indexOf(">", attrs);
+      if (close < 0) return undefined;
+      return { attrs, attrsEnd: close, end: close + 1, selfClosing: xml[close - 1] === "/" };
+    }
+    if (next === ">") return { attrs, attrsEnd: attrs, end: attrs + 1, selfClosing: false };
+    if (next === "/" && xml[attrs + 1] === ">")
+      return { attrs, attrsEnd: attrs, end: attrs + 2, selfClosing: true };
+    at = xml.indexOf(needle, at + 1);
+  }
+  return undefined;
 }
 
 /** One extracted element with its raw inner markup (`""` when self-closing). */
@@ -96,27 +134,28 @@ export function* extractBlocks(
   tag: string,
   limit = Number.POSITIVE_INFINITY,
 ): Generator<XmlBlock> {
-  const open = new RegExp(`<${escapeTag(tag)}((?:\\s[^>]*)?)/?>`, "g");
+  const needle = `<${tag}`;
   const close = `</${tag}>`;
+  let from = 0;
   let count = 0;
-  let m: RegExpExecArray | null;
-  // Bounded regex exec loop; assignments deliberately advance the parser.
-  // biome-ignore lint/suspicious/noAssignInExpressions: standard regex exec iteration
-  while (count < limit && (m = open.exec(xml)) !== null) {
-    const attrs = parseAttrs(m[1] as string);
-    if (m[0].endsWith("/>")) {
+  while (count < limit) {
+    const open = nextStartTag(xml, needle, from);
+    if (!open) return;
+    const attrs = parseAttrs(xml.slice(open.attrs, open.attrsEnd));
+    from = open.end;
+    if (open.selfClosing) {
       yield { attrs, inner: "" };
       count++;
       continue;
     }
-    const end = xml.indexOf(close, open.lastIndex);
+    const end = xml.indexOf(close, from);
     if (end === -1) {
       // Truncated/hostile input: take the rest rather than scanning forever.
-      yield { attrs, inner: xml.slice(open.lastIndex) };
+      yield { attrs, inner: xml.slice(from) };
       return;
     }
-    yield { attrs, inner: xml.slice(open.lastIndex, end) };
-    open.lastIndex = end + close.length;
+    yield { attrs, inner: xml.slice(from, end) };
+    from = end + close.length;
     count++;
   }
 }
@@ -136,22 +175,37 @@ export function firstTagText(xml: string, tag: string): string | undefined {
   return undefined;
 }
 
-const ATTR_RE = /([A-Za-z_:][\w:.-]*)\s*=\s*"([^"]*)"|([A-Za-z_:][\w:.-]*)\s*=\s*'([^']*)'/g;
+/** The next attribute name at or after the scan position: one class, then one greedy run. */
+const ATTR_NAME = /[A-Za-z_:][\w:.-]*/g;
+/** `=` and the opening quote that must follow a name directly (whitespace allowed around `=`). */
+const ATTR_EQUALS = /\s*=\s*(["'])/y;
 
+/**
+ * Every `name="value"` and `name='value'` in `chunk` (the last of a repeated name wins), with
+ * entity-decoded values. Text that is not an attribute is stepped over.
+ *
+ * Linear in the chunk. A name that no quoted value follows is passed in one step, because no
+ * attribute can start inside it: every later start in the same name reaches the same failure.
+ * A search for a closing quote fails at most once per quote character, since a failure means
+ * no later value can open with that quote.
+ */
 export function parseAttrs(chunk: string): XmlAttrs {
   const out: Record<string, string> = {};
-  let m: RegExpExecArray | null;
-  // Bounded regex exec loop; assignments deliberately advance the parser.
-  // biome-ignore lint/suspicious/noAssignInExpressions: standard regex exec iteration
-  while ((m = ATTR_RE.exec(chunk)) !== null) {
-    // Exactly one alternative matched: its name and value groups are both strings.
-    out[(m[1] ?? m[3]) as string] = decodeXmlEntities((m[2] ?? m[4]) as string);
+  let at = 0;
+  for (;;) {
+    ATTR_NAME.lastIndex = at;
+    const name = ATTR_NAME.exec(chunk);
+    if (!name) return out;
+    at = ATTR_NAME.lastIndex;
+    ATTR_EQUALS.lastIndex = at;
+    const equals = ATTR_EQUALS.exec(chunk);
+    if (!equals) continue;
+    const value = ATTR_EQUALS.lastIndex;
+    const close = chunk.indexOf(equals[1] as string, value);
+    if (close < 0) continue; // the quote never closes
+    out[name[0]] = decodeXmlEntities(chunk.slice(value, close));
+    at = close + 1;
   }
-  return out;
-}
-
-function escapeTag(tag: string): string {
-  return tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /** Bounded nested XML for activity exports. No DTDs, entities, external I/O or DOM.
