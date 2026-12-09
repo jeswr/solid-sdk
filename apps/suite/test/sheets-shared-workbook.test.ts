@@ -319,9 +319,10 @@ describe("shared workbook credential boundary", () => {
 describe("shared workbook owner discovery (sst-57a3)", () => {
   const Storage = "http://www.w3.org/ns/pim/space#Storage";
   const Container = "http://www.w3.org/ns/ldp#BasicContainer";
-  function reader(podRoot: string, owner: string, types: string[] | number) {
+  function reader(podRoot: string, owner: string, types: string[] | number | Error) {
     const publicFetch = vi.fn<typeof fetch>(async (input, init) => {
       if (String(input) === owner && init?.method === "HEAD") {
+        if (types instanceof Error) throw types;
         if (typeof types === "number") return new Response(null, { status: types });
         const link = types.map((type) => `<${type}>; rel="type"`).join(", ");
         return new Response(null, { status: 200, headers: { link } });
@@ -381,6 +382,8 @@ describe("shared workbook owner discovery (sst-57a3)", () => {
     [403, "https://pod.example/bob/sheets/a/", true],
     [500, "https://pod.example/bob/sheets/a/", true],
     [[] as string[], "https://pod.example/users/bob/sheets/a/", false],
+    [new TypeError("Failed to fetch"), "https://pod.example/users/bob/sheets/a/", false],
+    [new TypeError("Failed to fetch"), "https://pod.example/bob/sheets/a/", true],
   ])("falls back to the depth rule when the owner pod gives no typed answer (%s)", async (answer, link, accepted) => {
     const owner = new URL("../../", link).href;
     const r = reader("https://pod.example/alice/", owner, answer);
@@ -398,5 +401,7 @@ describe("shared workbook owner discovery (sst-57a3)", () => {
       ),
     ).toEqual(["http://www.w3.org/ns/ldp#Container", "https://pod.example/alice/#s", Storage]);
     expect(linkTypes(null, "https://pod.example/")).toEqual([]);
+    // A link without a rel parameter types nothing.
+    expect(linkTypes(`<${Storage}>; title="storage"`, "https://pod.example/")).toEqual([]);
   });
 });
