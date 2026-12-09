@@ -511,7 +511,11 @@ in the wrong shard) and the run fails with `LinkManifestLostError`. Recovery: re
 `<account>/links/manifest.ttl` from a backup, or delete the whole `<account>/links/`
 container; the next run then re-adopts items with a full inbound pass, and pod resources that
 carry import provenance but cannot be re-linked are reported as `unlinked-import`. A document 412 re-reads and merges unrelated record changes, with four
-attempts; a concurrent change to the same record fails that item. Hosts must still serialize
+attempts; a concurrent change to the same record fails that item. A pod URL belongs to one
+document of its shard chain: a URL stored in two fails `load()` with "Malformed or oversized
+sync links.", and a write that re-reads a document storing a link this store holds in another
+document checks that other document and fails with the same error, writing nothing, while both
+store it (when the other no longer does, the store follows the record). Hosts must still serialize
 runs across processes. Strong ETags are required on existing sync resources and link
 documents. New documents are create-only. Sync resource reads use the import session's
 metadata-preserving `readResource()` seam without retaining its precondition cache, so legacy

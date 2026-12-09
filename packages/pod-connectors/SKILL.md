@@ -148,7 +148,8 @@ subjects and push an update). A run with an `unlinked-import` or an ambiguous mo
 propagates no pod deletes: links are held as pending deletes and a second held run records a
 manual conflict. A missing manifest beside existing shards is `LinkManifestLostError`, never a
 new salt. Unsupported ACL discovery, absent
-strong validators (per item), incomplete listings and malformed links fail closed;
+strong validators (per item), incomplete listings and malformed links fail closed (a pod URL stored in two documents of one
+shard chain is malformed for `load()` and for a write that re-reads either document);
 sub-containers and non-RDF members are skipped. Link shards: 64 HMAC-salted base shards of 128
 records with overflow documents, a 50,000-link hard cap that skips (never throws), and
 tombstone GC after 30 days. Sync terms come from `CONNECTOR_SYNC` in `@jeswr/suite-vocab`.
