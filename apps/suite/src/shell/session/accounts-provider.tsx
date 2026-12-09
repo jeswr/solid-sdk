@@ -455,7 +455,13 @@ export function AccountsProvider({
         backendKinds: backends.map((backend) => backend.kind),
         add: signIn,
         // Not a generation change: a sign-in still in progress completes and is recorded.
-        switchTo: (id) => dispatch({ type: "switch", id }),
+        switchTo: (id) => {
+          // An Undo, View or error toast raised for one account must not stay on screen, or be
+          // actionable, under the next (sst-78ot). Sign-out notices are raised after a sign-out
+          // switches accounts, so only this in-place switch clears them.
+          if (id !== current.current.activeId) toast.dismiss();
+          dispatch({ type: "switch", id });
+        },
         signOut,
         signOutAll,
         reauth,

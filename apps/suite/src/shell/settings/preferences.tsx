@@ -162,28 +162,6 @@ export function AutosaveStatus() {
 }
 
 /** Apply per-account appearance before paint once the account's preferences are loaded. */
-const OWN_TOASTER = [
-  "/drive",
-  "/dev",
-  "/docs",
-  "/tasks",
-  "/contacts",
-  "/money",
-  "/music",
-  "/photos",
-  "/health",
-  "/mail",
-  "/chat",
-  "/home",
-  "/permissions",
-  "/connect",
-];
-
-/** True where the page mounts its own toast region, so the shell must not add a second. */
-export function ownsToaster(pathname: string): boolean {
-  return OWN_TOASTER.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
-}
-
 export function AppearanceEffect() {
   const pathname = usePathname();
   const { preferences, ready } = useAllPreferences();
@@ -204,7 +182,7 @@ export function AppearanceEffect() {
   useLayoutEffect(() => {
     applyThemeColor(document, theme);
   }, [theme, pathname]);
-  // These apps and the dev fixtures mount their own toast region; a second one would
-  // render every toast twice.
-  return ownsToaster(pathname) ? null : <Toaster />;
+  // A fallback region: it renders only on routes whose app mounts no Toaster of its own,
+  // so a toast never shows twice (sst-46o4).
+  return <Toaster fallback />;
 }

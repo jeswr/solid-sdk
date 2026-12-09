@@ -13,10 +13,10 @@ import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/s
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
 import { act, h, mount } from "./drive-ui-dom";
 
-const notices = vi.hoisted(() => ({ toast: vi.fn() }));
+const notices = vi.hoisted(() => ({ toast: vi.fn(), dismiss: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
-  toast: notices.toast,
+  toast: Object.assign(notices.toast, { dismiss: notices.dismiss }),
 }));
 
 const nativeCache = vi.hoisted(() => ({ purge: vi.fn() }));
@@ -74,6 +74,7 @@ function backend(account: SuiteAccount): SessionBackend {
 }
 beforeEach(() => {
   notices.toast.mockClear();
+  notices.dismiss.mockClear();
   nativeCache.purge.mockClear();
   localStorage.clear();
   localStorage.setItem(
@@ -941,4 +942,13 @@ describe("several accounts from one backend (SH-03)", () => {
     // The backend had committed it: it is told to remove the session nobody lists.
     expect(discard).toHaveBeenCalledExactlyOnceWith(three);
   });
+});
+
+it("dismisses the previous account's toasts on an in-place switch only (sst-78ot)", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.switchTo(one.id));
+  expect(notices.dismiss).not.toHaveBeenCalled();
+  await act(() => accounts.switchTo(two.id));
+  expect(notices.dismiss).toHaveBeenCalledExactlyOnceWith();
+  expect(accounts.active).toEqual(two);
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -261,4 +262,16 @@ test("renderAsync prioritises first-load, error, empty, then lazily renders cont
   expect(children).not.toHaveBeenCalled();
   expect(renderAsync({ children })).toBe("content");
   expect(children).toHaveBeenCalledOnce();
+});
+
+test("async states take a heading level so a page-level failure does not skip h2 (sst-46o4)", () => {
+  const { container, rerender } = render(<ErrorState error="unreachable" />);
+  expect(container.querySelector(".suite-async-state h3")).toBeTruthy();
+  rerender(<ErrorState error="unreachable" headingLevel={2} />);
+  expect(container.querySelector(".suite-async-state h2")?.textContent).toBeTruthy();
+  expect(container.querySelector("h3")).toBeNull();
+  rerender(<EmptyState headingLevel={2} />);
+  expect(container.querySelector(".suite-async-state h2")?.textContent).toBe("No files yet");
+  rerender(<EmptyState headingLevel={4} />);
+  expect(container.querySelector(".suite-async-state h4")?.textContent).toBe("No files yet");
 });
