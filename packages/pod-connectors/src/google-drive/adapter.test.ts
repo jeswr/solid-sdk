@@ -1802,6 +1802,81 @@ describe("Drive content retry list", () => {
     );
   });
 
+  // AUTHORED-BY Claude Fable 5.2
+  it("retries in id order whatever order the list was stored in", async () => {
+    const { run, pod } = setup();
+    const stale = files(3);
+    await seed(
+      pod,
+      [...stale].reverse().map((file) => [metaIri(file.id), "1"]),
+    );
+    const { api, result } = run(
+      [
+        changes({ changes: [], newStartPageToken: "1001" }),
+        ...stale.map((file) => ({ url: fileUrl(file.id), json: file })),
+      ],
+      {
+        cursor: "1000",
+        media: Object.fromEntries(stale.map((file) => [mediaUrl(file.id), bytes()])),
+      },
+    );
+    expect((await result).cursor).toBe("1001");
+    expect(retried(api)).toEqual(["retry-0", "retry-1", "retry-2"]);
+    expect(pod.get(RetryUrl)).toBeUndefined();
+  });
+
+  it("saves a failed retry together with the entries the budget did not reach", async () => {
+    const { run, pod } = setup();
+    const stale = files(3);
+    await seed(
+      pod,
+      stale.map((file) => [metaIri(file.id), "1"]),
+    );
+    const { api, result } = run(
+      [
+        changes({ changes: [], newStartPageToken: "1001" }),
+        { url: fileUrl("retry-0"), json: { error: {} }, status: 500 },
+      ],
+      { cursor: "1000", limits: { maxRequests: 2 } }, // the change page and one file's metadata
+    );
+    const report = await result;
+    expect(report.cursor).toBe("1001");
+    expect(report.skipped).toBe(1);
+    expect(retried(api)).toEqual(["retry-0"]);
+    expect(saved(pod)).toEqual(
+      new Map([
+        [metaIri("retry-0"), 2],
+        [metaIri("retry-1"), 1],
+        [metaIri("retry-2"), 1],
+      ]),
+    );
+  });
+
+  it("removes a retried file that is now trashed and skips an answer naming another file", async () => {
+    const { run, pod, state } = await imported();
+    expect(pod.get(metaUrl(BINARY.id))).toBeDefined();
+    await seed(pod, [
+      [metaIri(BINARY.id), "1"],
+      [metaIri("retry-0"), "1"],
+    ]);
+    const { result } = run(
+      [
+        changes({ changes: [], newStartPageToken: "1001" }),
+        { url: fileUrl(BINARY.id), json: { ...BINARY, trashed: true } },
+        { url: fileUrl("retry-0"), json: { ...BINARY, id: "someone-else" } },
+      ],
+      { state },
+    );
+    const report = await result;
+    expect(report.cursor).toBe("1001");
+    expect(report.skipped).toBe(1);
+    expect(pod.get(metaUrl(BINARY.id))).toBeUndefined();
+    expect(pod.bytes(contentUrl(BINARY))).toBeUndefined();
+    expect(pod.get(metaUrl("retry-0"))).toBeUndefined();
+    expect(pod.get(metaUrl("someone-else"))).toBeUndefined();
+    expect(pod.get(RetryUrl)).toBeUndefined();
+  });
+
   // The cap (MAX_RETRY_FILES) is a fixed 10,000, so proving it takes a list just over that
   // size through loadRetry, saveRetry's rebuild, the pod write and a re-parse. That is about
   // 20,000 triples per pass, linear in list size (profiled: 2.5k/5k/10k/20k entries take
