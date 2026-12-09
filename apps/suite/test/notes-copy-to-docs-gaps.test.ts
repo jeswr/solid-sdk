@@ -618,3 +618,85 @@ it("confirms only the images of the address finally published (sst-yavk)", async
   expect(confirmed).toHaveLength(3);
   expect(confirmed.every((url) => url.startsWith(`${ROOT}docs/birds-2`))).toBe(true);
 });
+
+// Review r2-A: a sweep keeps its record while the pod refuses for now, and a rollback always
+// deletes conditionally.
+it.each([
+  401, 403, 503,
+])("keeps an abandoned copy's record while the pod answers %i, then removes it (sst-zblo)", async (status) => {
+  const f = await fixture();
+  const state = breakSecondImage(f);
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Image unavailable");
+  fromClosedSession();
+  state.broken = false;
+  f.http.mockImplementation(async (url, init) =>
+    init?.method === "HEAD" ? new Response(null, { status }) : f.pod.fetch(url, init),
+  );
+  await sweep(f);
+  expect(Object.values(ledger())).toHaveLength(1);
+  expect(reserved(f).length).toBeGreaterThan(1);
+  // A refused delete keeps it as well.
+  f.http.mockImplementation(async (url, init) =>
+    init?.method === "DELETE" ? new Response(null, { status }) : f.pod.fetch(url, init),
+  );
+  await sweep(f);
+  expect(Object.values(ledger())).toHaveLength(1);
+  f.http.mockImplementation((...args) => f.pod.fetch(...args));
+  await sweep(f);
+  expect(reserved(f)).toEqual([]);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+});
+
+it("drops an abandoned copy's record once its document turns out to be published (sst-zblo)", async () => {
+  const f = await fixture();
+  breakSecondImage(f);
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Image unavailable");
+  fromClosedSession();
+  f.http.mockImplementation(async (url, init) =>
+    init?.method === "HEAD" ? new Response(null, { status: 200 }) : f.pod.fetch(url, init),
+  );
+  await sweep(f);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+  expect(f.http.mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+});
+
+/** The document's create answers without an ETag; `head` decides what a HEAD of it returns. */
+function etaglessDocument(
+  f: Awaited<ReturnType<typeof fixture>>,
+  head?: (response: Response) => Response,
+) {
+  f.dependencies.confirmPrivateWrite.mockResolvedValue(false);
+  f.http.mockImplementation(async (url, init) => {
+    const response = await f.pod.fetch(url, init);
+    if (String(url) !== `${ROOT}docs/birds.ttl`) return response;
+    if (init?.method === "PUT") return new Response(null, { status: response.status });
+    if (init?.method === "HEAD" && head) return head(response);
+    return response;
+  });
+}
+const documentDeletes = (f: Awaited<ReturnType<typeof fixture>>) =>
+  f.http.mock.calls.filter(
+    ([url, init]) => init?.method === "DELETE" && String(url) === `${ROOT}docs/birds.ttl`,
+  );
+
+it("removes an unconfirmed copy stored without an ETag against a fresh validator (sst-yavk)", async () => {
+  const f = await fixture();
+  etaglessDocument(f);
+  const error = await f.convert(note, "copy", f.dependencies).catch((e) => e);
+  expect(error).toBeInstanceOf(CopyToDocsPrivacyError);
+  expect(error.left).toBeUndefined();
+  expect(f.documents()).toEqual([]);
+  const deletes = documentDeletes(f);
+  expect(deletes).toHaveLength(1);
+  expect(new Headers(deletes[0]?.[1]?.headers).get("if-match")).toMatch(/^"/u);
+});
+
+it("never deletes an unconfirmed copy unconditionally: with no validator it is reported left (sst-yavk)", async () => {
+  const f = await fixture();
+  etaglessDocument(f, (response) => new Response(null, { status: response.status }));
+  const error = await f.convert(note, "copy", f.dependencies).catch((e) => e);
+  expect(error).toBeInstanceOf(CopyToDocsPrivacyError);
+  expect(error.left).toBe(`${ROOT}docs/birds.ttl`);
+  expect(documentDeletes(f)).toEqual([]);
+  expect(f.documents()).toHaveLength(1);
+});
