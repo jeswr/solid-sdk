@@ -65,6 +65,14 @@ test("a later reactive authorization names the signed-in account's selection", a
   ]);
 });
 
+test("a first reactive sign-in with no hint names the WebID the user just chose", async () => {
+  const f = fixture();
+  const auth = createPodAuth(f.options);
+  expect((await auth.fetch(f.op.root + "private")).status).toBe(200);
+  expect(f.ui.getWebId).toHaveBeenCalledOnce();
+  expect(f.contexts).toEqual([{ issuer: f.op.issuer, webId: f.op.webId, sessionScope: null }]);
+});
+
 test("an account manager's authorization names the account's own session scope", async () => {
   const f = fixture();
   const manager = createAccountManager(f.options);

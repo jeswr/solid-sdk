@@ -131,8 +131,9 @@ export interface AuthorizationRequestContext {
   issuer: string | null;
   /**
    * The WebID the account was selected with: the login hint or the `ui.getWebId` answer during
-   * `login()`, otherwise the signed-in or restored account's selection. Null when only an issuer
-   * was selected or no account is selected yet. A selection, not an authenticated identity.
+   * `login()` or a reactive sign-in, otherwise the signed-in or restored account's selection.
+   * Null when only an issuer was selected or no account is selected yet. A selection, not an
+   * authenticated identity.
    */
   webId: string | null;
   /** This core's `sessionScope` (an account manager gives each account its own), or null. */

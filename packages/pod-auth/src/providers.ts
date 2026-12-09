@@ -608,6 +608,11 @@ export function createProviders(
   let loginRequest: Request | undefined;
   /** The running login's resolved account selection (after any WebID prompt). */
   let attemptSelection: LoginHint | undefined;
+  /**
+   * The selection a running interactive (reactive) upgrade resolved, possibly by asking
+   * `ui.getWebId`, so that its `ui.getCode` context names the account the user just chose.
+   */
+  const upgradesInFlight: { selection: LoginHint | undefined }[] = [];
   /** Told when a running login hands an authorization code on to the token exchange. */
   let codeRedeemed: (() => void) | undefined;
   /** The running login's cancellation; UI hooks without a signal of their own are raced against it. */
@@ -627,7 +632,10 @@ export function createProviders(
     getCode: async (url, signal) => {
       secureUrl(url.href, insecure, "authorization endpoint");
       // Context for the host to check the window against; never proof of who will sign in.
-      const selection = (loginRequest === undefined ? undefined : attemptSelection) ?? hint;
+      const selection =
+        (loginRequest === undefined
+          ? upgradesInFlight.findLast((upgrade) => upgrade.selection !== undefined)?.selection
+          : attemptSelection) ?? hint;
       const value = await options.ui.getCode(url, signal, {
         issuer: authorizationIssuers.get(endpointKey(url)) ?? null,
         webId: selection.webId ?? null,
@@ -820,7 +828,12 @@ export function createProviders(
         pinnedSelections.set(attemptChallenge, attemptHint);
       }
       const selected = solid ? await selectionFor(request, attemptHint) : undefined;
-      const upgraded = await provider.upgrade(request, attemptChallenge, upgradeOptions);
+      // An interactive upgrade's authorization names the account it resolved (sst-b160).
+      const inFlight = { selection: interactive ? selected : undefined };
+      upgradesInFlight.push(inFlight);
+      const upgraded = await provider
+        .upgrade(request, attemptChallenge, upgradeOptions)
+        .finally(() => upgradesInFlight.splice(upgradesInFlight.indexOf(inFlight), 1));
       if (solid && hint !== attemptHint)
         throw new Error("Login selection changed during authentication");
       const claims = await solidProvider.identity(request);
