@@ -38,6 +38,7 @@ export default defineConfig({
         "src/google-photos/**": { branches: 100 },
         "src/google-takeout/**": { branches: 100 },
         "src/instagram/**": { branches: 100 },
+        "src/letterboxd/**": { branches: 100 },
         "src/linkedin/**": { branches: 100 },
         "src/netflix/**": { branches: 100 },
         "src/notion/**": { branches: 100 },
@@ -55,11 +56,13 @@ export default defineConfig({
         "src/uber/**": { branches: 100 },
         "src/vesync/**": { branches: 100 },
         "src/whatsapp/**": { branches: 100 },
+        "src/x-twitter/**": { branches: 100 },
         "src/youtube/**": { branches: 100 },
         // Ratchet for the whole package (the remaining adapters hold the gap). Last measured at
-        // 99.58% (13106/13160); 99.5 leaves a little room for adapter work landing from
-        // parallel branches. Raise it as adapter branches are covered, never lower it.
-        branches: 99.5,
+        // 99.81% (13116/13140). Of the 24 branches left, 22 are fallbacks no input reaches
+        // (mostly `?? ""` after a length check) and 2 are implicit else arms v8 reports with a
+        // negative count. Kept a little under the measured figure so unrelated work has headroom; raise it as branches are covered.
+        branches: 99.7,
       },
     },
   },
