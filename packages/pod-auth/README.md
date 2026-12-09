@@ -542,6 +542,8 @@ await manager.nonInteractiveFetch(thumbnail); // active account, never signs in
 await manager.fetchFor(bobWebId, { interactive: false })(bobThumbnail); // Bob, never signs in
 const stop = manager.on('expired', webId => showExpired(webId));
 await manager.remove(bobWebId);
+await manager.restore?.(carolWebId); // retry one account that missed restoreAll()
+await manager.forget?.(daveWebId); // sign out a remembered account that never restored
 stop();
 manager.dispose(); // cancel work and release listeners; keep remembered sessions
 ```
@@ -563,7 +565,20 @@ retain their pointers for retry. The persisted active account wins if it restore
 restored account wins. An expiry event carries that account's WebID. `rememberedActive()` returns the
 WebID the last completed `restoreAll()` found remembered as active before it reselected (null before
 any restore, when no remembered entry was active, and after `dispose()`), so a caller can tell an
-expiry of the account last in use from an expiry of an inactive one. It is a pointer, not a session. `authFor(webId)` exposes its
+expiry of the account last in use from an expiry of an inactive one. It is a pointer, not a session.
+
+`remembered()` lists every remembered pointer in catalogue order as `{ webId, live, active }`,
+including accounts that did not restore (`live: false`). `restore(webId)` retries exactly one of
+them without touching live accounts: it resolves the live account unchanged (no requests) when it is
+already live under its remembered scope, null when its session still cannot be restored (with the
+same `refused` and `expired` events as `restoreAll()`), and rejects with `UnknownAccountError` when no
+pointer names the WebID. It never interacts, and the restored account becomes active only when none
+is. `forget(webId)` signs out an account even when it never restored: a live account is removed as
+`remove()` does; otherwise the session scope its pointer currently names is revoked and purged with a
+scoped logout, then the pointer is dropped. The pointer is dropped even when revocation fails, and
+that failure then rejects (`Logout cleanup failed`), as `remove()` reports it. All three are optional
+members of the `AccountManager` interface so that existing implementations stay valid;
+`createAccountManager` provides them. `authFor(webId)` exposes its
 actual core for adapters; `authFor(null)` supplies an anonymous adapter whose login calls `add()`.
 WebID-less agent sessions are outside this manager's contract.
 
