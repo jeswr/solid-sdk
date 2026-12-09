@@ -306,6 +306,7 @@ async function plan(
       ? retainWacPrincipals(
           new Store([...sealed.dataset]),
           [...desired.values()].map((row) => row.agent),
+          snapshot.ownUrl,
         )
       : dropInertAcp(
           new Store([...sealed.dataset]),
@@ -368,6 +369,8 @@ async function plan(
         row.agent,
         [...(desired.get(key)?.modes ?? [])],
         folderScope(snapshot, options),
+        undefined,
+        snapshot.ownUrl,
       );
     }
     // Sealing replaces own access with exactly the desired principals: no other principal
@@ -376,6 +379,7 @@ async function plan(
       retainWacPrincipals(
         dataset,
         [...desired.values()].map((row) => row.agent),
+        snapshot.ownUrl,
       );
   } else {
     const selected = agent
@@ -993,9 +997,15 @@ async function prepareScoped(
   const modesOf = (scope: Scope, key: string) => plans[scope].desired.get(key)?.modes ?? empty;
   if (snapshot.model === "wac") {
     for (const key of changed)
-      replaceWac(dataset, url, agentOf(key), [...modesOf("folder", key)], true, [
-        ...modesOf("contents", key),
-      ]);
+      replaceWac(
+        dataset,
+        url,
+        agentOf(key),
+        [...modesOf("folder", key)],
+        true,
+        [...modesOf("contents", key)],
+        snapshot.ownUrl,
+      );
   } else {
     for (const key of changed)
       removeAcpAgent(dataset, url, snapshot.ownUrl, agentOf(key), "css", true);
