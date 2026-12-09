@@ -45,6 +45,39 @@ describe("pocket HTML items", () => {
     ]);
   });
 
+  it("keeps the title of an anchor left open at the end of the file", async () => {
+    expect(
+      await items(`${link("a")}<a href="https://example.org/open">Open <b>title</b> here`),
+    ).toEqual([
+      ["a", undefined],
+      ["Open title here", undefined],
+    ]);
+    const chunks = (async function* () {
+      yield '<h1>Unread</h1><a href="https://example.org/open">Op';
+      yield "en &amp; split";
+    })();
+    const found = await Array.fromAsync(pocketHtmlItems(chunks, vi.fn()));
+    expect(found.map((item) => [item.url, item.title, item.archived])).toEqual([
+      ["https://example.org/open", "Open & split", false],
+    ]);
+  });
+
+  it("skips an open anchor whose text overflows its bound at the end of the file", async () => {
+    const onSkip = vi.fn();
+    const big = "x".repeat(MAX_XML_TEXT_BYTES + 1);
+    expect(await items(`${link("a")}<a href="https://example.org/open">${big}`, onSkip)).toEqual([
+      ["a", undefined],
+    ]);
+    expect(onSkip).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts overflowing text outside an anchor only at the end of the file", async () => {
+    const onSkip = vi.fn();
+    const big = "x".repeat(MAX_XML_TEXT_BYTES + 1);
+    expect(await items(`${big}${link("a")}`, onSkip)).toEqual([["a", undefined]]);
+    expect(onSkip).not.toHaveBeenCalled();
+  });
+
   it("counts text overflowing its bound at the end of the file", async () => {
     const onSkip = vi.fn();
     expect(await items(`${link("a")}${"x".repeat(MAX_XML_TEXT_BYTES + 1)}`, onSkip)).toEqual([

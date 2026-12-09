@@ -1128,6 +1128,14 @@ are discarded and counted as skipped; no destructive reconciliation occurs.
 capped at 64 MiB despite ZIP's `streaming: true`. Tests use only synthetic archives;
 maintainer validation with real account exports remains necessary.
 
+A single GPX track without point times starts at the file's own time: the first `<time>`
+that is a child of `<gpx>` or of `<metadata>` and precedes the first `<trk>`, `<wpt>` or
+`<rte>`. The header is read as markup in one pass: text in comments, CDATA, processing
+instructions, a DOCTYPE or attribute values is neither a time nor the end of the header, a
+`<time>` under any other element (a stray `<trkpt>`, `<extensions>`) is never used, and a
+header with a mismatched end tag gives no time. Track extraction itself stays
+comment-blind.
+
 Maintenance constraints: read `src/garmin/archive.ts` and `health-vocab.ts`; reuse Takeout's
 ZIP validation and `core/file-json.ts`. Never recurse into Uploaded-Files FIT ZIPs, fetch
 source URLs or fall back to whole-archive text. Preserve the existing CSV/GPX/TCX units
@@ -1761,7 +1769,8 @@ are no longer written.
   (64 KiB) and text (1 MiB per anchor) with the shared bounded units, skips comments,
   expands only the XML entities and numeric references (references to code points XML 1.0
   disallows, such as NUL, other C0 controls, surrogates and U+FFFE/U+FFFF, stay literal)
-  and fails on unterminated markup. A bookmark's fragment carries a 128-bit SHA-256 hash of
+  and fails on unterminated markup. An anchor left open at the end of the file keeps the
+  text after it as its title (and is skipped when that text overflows). A bookmark's fragment carries a 128-bit SHA-256 hash of
   its link (links are attacker-chosen; a 32-bit hash collides on demand). The saved page is not
   `https://schema.org/url`, which provenance reads as the record's source: bookmarks derive
   from the export. A link saved twice is one bookmark whose tags merge.
