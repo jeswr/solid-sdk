@@ -38,7 +38,9 @@ name, rdfs label, code value/preferred label/rdfs label, then humanised kind. Se
 are recognised. `healthTimeline(view, { beliefs?, now? })` returns five lanes, including
 dated `documents`. An end at or before `now` (default: current time) is `past`, a future
 end is ongoing, an unparsable end is `neutral`; lanes sort by parsed start instant.
-Imported attribution and epistemic status are unsigned and unverified.
+Imported attribution and epistemic status are unsigned and unverified. A
+SelfReportedExplicit fact attributed to a non-owner agent (assistant import) projects
+as at most `might`; only `definitely` facts get the `active` timeline tone.
 Notes use propertyID labels and require owner additionalProperty links plus health
 categories; documents require owner about/subjectOf links and a health category or
 no categories at all. Exclude documents categorized only as non-health. Expose

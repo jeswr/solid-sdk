@@ -31,8 +31,9 @@ and retain only whole valid envelopes and batch graphs needed by kept nanopubs,
 including typed `pkg:correspondenceBatch` context on retractions. Envelopes whose
 graph names include skipped IDs are dropped transitively (`SharedGraphWithSkipped`)
 to prevent incomplete heads surviving sharing. Falsy or non-Error validation names
-are reported as `Error`. Default calls remain atomic;
-syntax and metadata errors still throw. Do not widen the literal parity set during
+are reported as `Error`. Malformed metadata skips that nanopub as
+`MALFORMED_METADATA` (its update IRIs still count). Default calls remain atomic;
+syntax errors, an empty file and the head cap still throw. Do not widen the literal parity set during
 projection work. Use `createNanopubProvenanceReader(value)` for per-projection batch
 source graph caching, with no cache surviving into another read.
 The owner WebID is mandatory; never default to a real person's identity.

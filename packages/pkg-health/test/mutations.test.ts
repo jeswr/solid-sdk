@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { createFactAssertion, type Fact, NanopubStore } from "@jeswr/pkg-memory";
 import { createMemoryPodPort } from "@jeswr/pkg-memory/testing";
 import { expect, it, vi } from "vitest";
@@ -157,4 +158,25 @@ it("supports an unchanged correction and the default clock without revising othe
   } finally {
     vi.useRealTimers();
   }
+});
+it("scopes a correction to the corrected envelope; a corroborating envelope stays current", async () => {
+  const { store } = fixtureStore();
+  const first = await batch([claim("first")], "first-batch");
+  const second = await batch([claim("second")], "second-batch");
+  await store.put(first);
+  await store.put(second);
+  const [a, b] = [first.nanopubs[0], second.nanopubs[0]];
+  if (!a || !b) throw new Error("Missing fixture");
+  // Two sources corroborate one assertion.
+  expect(a.assertionId).toBe(b.assertionId);
+  const result = await correctHealthFact(store, a.id, condition("Fictional corrected"), options);
+  const view = projectHealthFacts(await store.list(), { owner });
+  expect(view.facts.find((f) => f.id === a.id)).toMatchObject({
+    belief: "past",
+    replacedBy: [result.nanopubs[0]?.id],
+  });
+  expect(view.facts.find((f) => f.id === b.id)).toMatchObject({
+    belief: "definitely",
+    replacedBy: [],
+  });
 });
