@@ -1316,6 +1316,30 @@ describe("sign-out", () => {
       Object.assign(new Event("storage"), { key: EXTENSION_SIGNED_OUT_KEY, newValue }),
     );
 
+  it("still marks the sign-out where the page has no randomUUID (an insecure context)", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    failing(f);
+    const uuid = vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+      throw new TypeError("crypto.randomUUID is not a function");
+    });
+    try {
+      expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    } finally {
+      uuid.mockRestore();
+    }
+    const stored = JSON.parse(String(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY))) as string[];
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatch(/^[0-9a-z]+-[0-9a-z]+$/);
+    // The marker still asks for a new approval before the next sign-in.
+    const later = another(f);
+    vi.mocked(f.stub.requestAccess as () => Promise<{ ok: boolean }>).mockResolvedValueOnce({
+      ok: false,
+    });
+    await expect(later.signIn(hint)).rejects.toEqual(new ExtensionSessionError("not-granted"));
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+  });
+
   it("says so when the extension keeps the binding, and asks for a new approval to sign in again", async () => {
     const f = fixture({ granted: true });
     await f.backend.signIn(hint);
