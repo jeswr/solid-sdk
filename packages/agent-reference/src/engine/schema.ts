@@ -16,6 +16,7 @@
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import { CORE_REASON_CODES } from "../core/types.js";
 import { queryPolicyOptions } from "../derive/adapters/sparq-zk-query.js";
 import { ruleSchema, validateRules } from "../derive/rules.js";
@@ -128,7 +129,7 @@ const baseDomainProfileSchema = z.strictObject({
         z.strictObject({
           endpoint: emailAddress,
           purposes: z.array(iri),
-          validUntil: z.iso.datetime(),
+          validUntil: isoDateTime(),
         }),
       ),
     })
@@ -342,7 +343,7 @@ const ownEntry = z.strictObject({
   block: z.boolean().optional(),
   note: z.string().optional(),
   purposes: z.array(iri).optional(),
-  expiresAt: z.iso.datetime().optional(),
+  expiresAt: isoDateTime().optional(),
 });
 const sourceRule = z.strictObject({
   id: iri,
@@ -388,7 +389,7 @@ const step = z.discriminatedUnion("type", [
     type: z.literal("term-deliberation"),
     exchange: json,
     decision: z.enum(["approve", "agents-only"]),
-    validUntil: z.iso.datetime(),
+    validUntil: isoDateTime(),
   }),
   z.strictObject({
     ...base,
@@ -428,7 +429,7 @@ const step = z.discriminatedUnion("type", [
     agreement: json,
     invoice: iri,
     account: iri,
-    dueDate: z.iso.datetime(),
+    dueDate: isoDateTime(),
     amount: z.string().optional(),
     payee: iri.optional(),
   }),
@@ -502,8 +503,8 @@ const step = z.discriminatedUnion("type", [
     request: z.strictObject({
       asset: iri,
       purpose: iri,
-      at: z.iso.datetime(),
-      period: z.strictObject({ start: z.iso.datetime(), end: z.iso.datetime() }).optional(),
+      at: isoDateTime(),
+      period: z.strictObject({ start: isoDateTime(), end: isoDateTime() }).optional(),
     }),
   }),
   z.strictObject({
@@ -965,7 +966,7 @@ export const scenarioSchema = z.strictObject({
       purpose: iri,
       subject: iri,
       item: z.string().min(1),
-      notBefore: z.iso.datetime({ offset: true }).optional(),
+      notBefore: isoDateTime({ offset: true }).optional(),
       completeness: z.string().min(1).optional(),
       statistic: z.enum(["count", "sum", "count-and-sum"]),
       minimumGroup: z.number().int().nonnegative(),
@@ -1044,8 +1045,8 @@ export const scenarioSchema = z.strictObject({
         entity: iri,
         roles: strings,
         actions: strings,
-        validFrom: z.iso.datetime(),
-        validUntil: z.iso.datetime(),
+        validFrom: isoDateTime(),
+        validUntil: isoDateTime(),
         status: z.strictObject({ ref: iri, id: z.string() }),
       }),
     )
@@ -1158,8 +1159,8 @@ export const scenarioSchema = z.strictObject({
           subjects: z.array(iri),
           purposes: z.array(iri),
         }),
-        validFrom: z.iso.datetime(),
-        validUntil: z.iso.datetime(),
+        validFrom: isoDateTime(),
+        validUntil: isoDateTime(),
         status: z.strictObject({ ref: iri, id: z.string() }),
         mayDelegate: z.strictObject({ depth: z.number().int().positive() }).optional(),
         holderSet: iri.optional(),
@@ -1186,7 +1187,7 @@ export const scenarioSchema = z.strictObject({
         reader: slug,
         statements: strings,
         purpose: iri,
-        validUntil: z.iso.datetime(),
+        validUntil: isoDateTime(),
       }),
     )
     .default([]),

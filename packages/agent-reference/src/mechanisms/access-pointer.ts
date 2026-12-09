@@ -2,6 +2,7 @@
 import type { OdrlPolicy } from "@jeswr/solid-odrl";
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
+import { isoDateTime } from "../core/schema.js";
 import type { EvidenceItem } from "../core/types.js";
 import type { ItemTerms } from "../gates/common.js";
 import { inspectEvidenceJws } from "../wire/evidence-jws.js";
@@ -20,8 +21,8 @@ const schema = z.strictObject({
   item: z.strictObject({ id: name, claimType: name, issuer: name }),
   reader: z.strictObject({ actor: name, party: name }),
   modes: z.tuple([z.literal("Read")]),
-  validFrom: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  validFrom: isoDateTime(),
+  validUntil: isoDateTime(),
   purpose: name,
   agreement: name,
   terms: z.strictObject({
@@ -29,7 +30,7 @@ const schema = z.strictObject({
     grant: policy,
     termsDigest: name,
   }),
-  copy: z.strictObject({ permitted: z.literal(true), deleteBy: z.iso.datetime() }),
+  copy: z.strictObject({ permitted: z.literal(true), deleteBy: isoDateTime() }),
   policies: z.array(name).min(1).optional(),
   remainder: z.array(z.string()).optional(),
 });

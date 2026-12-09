@@ -244,8 +244,8 @@ importers:
         specifier: ^2.1.0
         version: 2.1.1
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@jeswr/agent-mandate':
         specifier: workspace:*
@@ -675,8 +675,8 @@ importers:
         specifier: ^1.4.0
         version: 1.4.0
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@playwright/test':
         specifier: ^1.60.0
@@ -768,7 +768,7 @@ importers:
         version: 2.5.3
       '@modelcontextprotocol/sdk':
         specifier: ^1.31.0
-        version: 1.32.2(zod@4.4.3)
+        version: 1.32.2(zod@4.6.6)
       '@solid/community-server':
         specifier: 8.0.0-alpha.3
         version: 8.0.0-alpha.3(jiti@2.7.0)
@@ -2459,7 +2459,7 @@ importers:
     dependencies:
       '@anthropic-ai/sdk':
         specifier: 1.4.0
-        version: 1.4.0(zod@4.4.3)
+        version: 1.4.0(zod@4.6.6)
       '@dnd-kit/core':
         specifier: 6.3.1
         version: 6.3.1(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -2797,8 +2797,8 @@ importers:
         specifier: 13.6.27
         version: 13.6.27
       zod:
-        specifier: 4.4.3
-        version: 4.4.3
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.11.1
@@ -2882,8 +2882,8 @@ importers:
         specifier: ^2.1.0
         version: 2.1.1
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@jeswr/agent-executor':
         specifier: workspace:*
@@ -3006,8 +3006,8 @@ importers:
         specifier: ^6.2.3
         version: 6.2.14
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@vitest/coverage-v8':
         specifier: ^4.1.12
@@ -3136,8 +3136,8 @@ importers:
         specifier: ^2.1.0
         version: 2.1.1
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.5.1
@@ -3168,7 +3168,7 @@ importers:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
         specifier: ^0.3.280
-        version: 0.3.310(@anthropic-ai/sdk@1.4.0(zod@4.4.3))(@modelcontextprotocol/sdk@1.32.2(zod@4.4.3))(zod@4.4.3)
+        version: 0.3.310(@anthropic-ai/sdk@1.4.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.6))(zod@4.6.6)
       '@jeswr/agent-channels':
         specifier: workspace:*
         version: link:../agent-channels
@@ -3188,8 +3188,8 @@ importers:
         specifier: workspace:*
         version: link:../solid-mcp
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@vitest/coverage-v8':
         specifier: ^4.1.12
@@ -3249,8 +3249,8 @@ importers:
         specifier: ^0.6.5
         version: 0.6.5
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.5.1
@@ -4140,7 +4140,7 @@ importers:
         version: 0.28.1
       n8n-workflow:
         specifier: 2.28.4
-        version: 2.28.4(zod@4.4.3)
+        version: 2.28.4(zod@4.6.6)
       typescript:
         specifier: ^5.6.0
         version: 5.9.3
@@ -4195,7 +4195,7 @@ importers:
         version: link:../solid-vc
       '@modelcontextprotocol/sdk':
         specifier: ^1.31.0
-        version: 1.32.2(zod@4.4.3)
+        version: 1.32.2(zod@4.6.6)
       '@solid/object':
         specifier: ^0.6.0
         version: 0.6.0
@@ -4212,12 +4212,12 @@ importers:
         specifier: ^2.1.0
         version: 2.1.1
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@anthropic-ai/claude-agent-sdk':
         specifier: ^0.3.201
-        version: 0.3.310(@anthropic-ai/sdk@1.4.0(zod@4.4.3))(@modelcontextprotocol/sdk@1.32.2(zod@4.4.3))(zod@4.4.3)
+        version: 0.3.310(@anthropic-ai/sdk@1.4.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.6))(zod@4.6.6)
       '@biomejs/biome':
         specifier: ^2.5.1
         version: 2.5.3
@@ -6080,7 +6080,7 @@ importers:
         version: link:../suite-vocab
       '@modelcontextprotocol/sdk':
         specifier: ^1.31.0
-        version: 1.32.2(zod@4.4.3)
+        version: 1.32.2(zod@4.6.6)
       '@rdfjs/types':
         specifier: ^2.0.1
         version: 2.0.1
@@ -6100,8 +6100,8 @@ importers:
         specifier: ^2.1.1
         version: 2.1.1
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.5.3
@@ -6740,8 +6740,8 @@ importers:
         specifier: workspace:*
         version: link:../solid-showcase-kit
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.5.1
@@ -6786,8 +6786,8 @@ importers:
         specifier: workspace:*
         version: link:../app-shell
       zod:
-        specifier: ^4.4.3
-        version: 4.4.3
+        specifier: ^4.6.6
+        version: 4.6.6
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.5.1
@@ -7507,8 +7507,8 @@ importers:
         specifier: 3.6.0
         version: 3.6.0
       zod:
-        specifier: 4.4.3
-        version: 4.4.3
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.5.1
@@ -20712,8 +20712,8 @@ packages:
   zod@4.1.11:
     resolution: {integrity: sha512-WPsqwxITS2tzx1bzhIKsEs19ABD5vmCVa4xBo2tq/SrV4RNZtfws1EnCWQXM6yh8bD08a1idvkB5MZSBiZsjwg==}
 
-  zod@4.4.3:
-    resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
+  zod@4.6.6:
+    resolution: {integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==}
 
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
@@ -20767,11 +20767,11 @@ snapshots:
   '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.310':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk@0.3.310(@anthropic-ai/sdk@1.4.0(zod@4.4.3))(@modelcontextprotocol/sdk@1.32.2(zod@4.4.3))(zod@4.4.3)':
+  '@anthropic-ai/claude-agent-sdk@0.3.310(@anthropic-ai/sdk@1.4.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.6))(zod@4.6.6)':
     dependencies:
-      '@anthropic-ai/sdk': 1.4.0(zod@4.4.3)
-      '@modelcontextprotocol/sdk': 1.32.2(zod@4.4.3)
-      zod: 4.4.3
+      '@anthropic-ai/sdk': 1.4.0(zod@4.6.6)
+      '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.6)
+      zod: 4.6.6
     optionalDependencies:
       '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.310
       '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.310
@@ -20782,13 +20782,13 @@ snapshots:
       '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.310
       '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.310
 
-  '@anthropic-ai/sdk@1.4.0(zod@4.4.3)':
+  '@anthropic-ai/sdk@1.4.0(zod@4.6.6)':
     dependencies:
       '@opentelemetry/api': 1.10.0
       json-schema-to-ts: 3.1.1
       standardwebhooks: 1.1.1
     optionalDependencies:
-      zod: 4.4.3
+      zod: 4.6.6
 
   '@arethetypeswrong/cli@0.18.5':
     dependencies:
@@ -27636,7 +27636,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@modelcontextprotocol/sdk@1.32.2(zod@4.4.3)':
+  '@modelcontextprotocol/sdk@1.32.2(zod@4.6.6)':
     dependencies:
       '@hono/node-server': 1.19.14(hono@4.12.29)
       ajv: 8.18.0
@@ -27653,8 +27653,8 @@ snapshots:
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
       raw-body: 3.0.2
-      zod: 4.4.3
-      zod-to-json-schema: 3.25.2(zod@4.4.3)
+      zod: 4.6.6
+      zod-to-json-schema: 3.25.2(zod@4.6.6)
     transitivePeerDependencies:
       - supports-color
 
@@ -33607,8 +33607,8 @@ snapshots:
       '@babel/parser': 7.29.7
       eslint: 9.39.5(jiti@2.7.0)
       hermes-parser: 0.25.1
-      zod: 4.4.3
-      zod-validation-error: 4.0.2(zod@4.4.3)
+      zod: 4.6.6
+      zod-validation-error: 4.0.2(zod@4.6.6)
     transitivePeerDependencies:
       - supports-color
 
@@ -35852,7 +35852,7 @@ snapshots:
       buffer: 6.0.3
       readable-stream: 4.7.0
 
-  n8n-workflow@2.28.4(zod@4.4.3):
+  n8n-workflow@2.28.4(zod@4.6.6):
     dependencies:
       '@n8n/errors': 0.10.0
       '@n8n/expression-runtime': 0.19.1
@@ -35873,7 +35873,7 @@ snapshots:
       transliteration: 2.3.5
       uuid: 11.1.1
       xml2js: 0.6.2
-      zod: 4.4.3
+      zod: 4.6.6
 
   nanoid@3.3.15: {}
 
@@ -40268,20 +40268,20 @@ snapshots:
     dependencies:
       zod: 3.25.67
 
-  zod-to-json-schema@3.25.2(zod@4.4.3):
+  zod-to-json-schema@3.25.2(zod@4.6.6):
     dependencies:
-      zod: 4.4.3
+      zod: 4.6.6
 
-  zod-validation-error@4.0.2(zod@4.4.3):
+  zod-validation-error@4.0.2(zod@4.6.6):
     dependencies:
-      zod: 4.4.3
+      zod: 4.6.6
 
   zod@3.25.67: {}
 
   zod@4.1.11:
     optional: true
 
-  zod@4.4.3: {}
+  zod@4.6.6: {}
 
   zwitch@2.0.4: {}
 

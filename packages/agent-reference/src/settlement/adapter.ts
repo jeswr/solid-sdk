@@ -5,6 +5,7 @@ import { Store } from "n3";
 import { z } from "zod";
 import { canonicalJson, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import { paymentDigest, sameAmount } from "../gates/payment.js";
 import {
   type PublicKeyRecord,
@@ -344,8 +345,8 @@ const keyClaim = z.strictObject({
   suite: z.string(),
   algorithm: z.enum(["ES256", "secp256k1"]),
   publicKey: z.union([z.string(), z.record(z.string(), z.json())]),
-  validFrom: z.iso.datetime({ offset: true }),
-  validUntil: z.iso.datetime({ offset: true }),
+  validFrom: isoDateTime({ offset: true }),
+  validUntil: isoDateTime({ offset: true }),
 });
 export async function publishProtocolKey(
   identity: SigningKey,

@@ -19,6 +19,7 @@ import {
 } from "./auth.js";
 import { chatAclAccess } from "./chat-acl.js";
 import { WRITE_CONFLICT, WRITE_ETAG_REQUIRED } from "./generic-mutation.js";
+import { offsetDateTime } from "./iso-datetime.js";
 import { PodOutput, podOutputError } from "./output.js";
 import { containerCandidates } from "./pod.js";
 import { withPodReadLimits } from "./pod-operation.js";
@@ -215,7 +216,7 @@ export function registerChatTools(server: McpServer, config: ChatPodConfig, port
             id: id.optional(),
             role: z.enum(CHAT_ROLES),
             text: z.string(),
-            createdAt: z.iso.datetime({ offset: true }),
+            createdAt: offsetDateTime(),
           }),
         ),
       },
@@ -255,7 +256,7 @@ export function registerChatTools(server: McpServer, config: ChatPodConfig, port
       inputSchema: {
         provider: provider.optional(),
         account,
-        since: z.iso.datetime({ offset: true }).optional(),
+        since: offsetDateTime().optional(),
         cursor: z.string().optional(),
         limit: z.number().int().min(1).max(100).optional(),
       },

@@ -3,6 +3,7 @@
 
 import { z } from "zod";
 import { canonicalJson } from "../../core/canonical.js";
+import { isoDateTime } from "../../core/schema.js";
 import { createHash, createHmac, timingSafeEqual } from "../../platform/index.js";
 import {
   authorizationSchema,
@@ -36,7 +37,7 @@ export const challengeSchema = z.strictObject({
   method: token,
   intent: token,
   request: z.string().regex(/^[A-Za-z0-9_-]+$/),
-  expires: z.iso.datetime({ offset: true }).optional(),
+  expires: isoDateTime({ offset: true }).optional(),
   digest: boundText.optional(),
   description: z
     .string()
@@ -57,7 +58,7 @@ export const credentialSchema = z.strictObject({
 export const receiptSchema = z.strictObject({
   status: z.literal("success"),
   method: z.literal("evm"),
-  timestamp: z.iso.datetime({ offset: true }),
+  timestamp: isoDateTime({ offset: true }),
   reference: z.string().min(1),
   challengeId: z.string().min(1),
   chainId: z.string().regex(/^[1-9]\d*$/),
