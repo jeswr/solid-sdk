@@ -1692,6 +1692,48 @@ describe("generic reads withhold a context strict discovery refuses (sst-ofi, fa
     }
   });
 
+  it("skips preferences and index pointers outside the pod for an off-pod WebID", async () => {
+    const pod = await fixture(registration([OTHER_CONTEXT, Second]));
+    const externalOwner = "https://identity.example/card#me";
+    const offPodPrefs = "https://identity.example/settings/prefs.ttl";
+    const offPodIndex = "https://identity.example/settings/private.ttl";
+    const profile = new Store();
+    // An off-pod identity keeps its preferences and one private index on the WebID host; the
+    // other private index is in the pod and still governs what generic reads withhold.
+    link(profile, externalOwner, "http://www.w3.org/ns/pim/space#preferencesFile", offPodPrefs);
+    link(profile, externalOwner, `${SOLID}privateTypeIndex`, offPodIndex);
+    link(profile, externalOwner, `${SOLID}privateTypeIndex`, INDEX);
+    const read = pod.read;
+    const port: PodPort = {
+      ...pod,
+      webId: externalOwner,
+      read: async (url, opts) => {
+        if (url === externalOwner)
+          return { body: encode(serializeBoundedTurtle(profile)), contentType: "text/turtle" };
+        // The real port refuses any other off-pod URL with an error that carries no status.
+        if (!url.startsWith(ROOT)) throw new Error("pod-scope violation: outside the pod root");
+        return read(url, opts);
+      },
+    };
+    expect(await readResource(port, Unrelated)).toMatchObject({ text: "Unrelated\n" });
+    expect(await readResource(port, Sibling)).toMatchObject({ text: "British notes\n" });
+    for (const generic of [readResource, readRdf, fetchDocument])
+      await expect(generic(port, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+    const hits = (await search(port, "notes/")).map((hit) => hit.url);
+    expect(hits).toContain(Sibling);
+    expect(hits).not.toContain(OTHER_CONTEXT);
+    expect(hits).not.toContain(Second);
+    // An in-pod pointer that cannot be read still refuses every generic read.
+    port.read = async (url, opts) => {
+      if (url === INDEX) throw new Error("failed to read: HTTP 500 Internal Server Error");
+      if (url === externalOwner)
+        return { body: encode(serializeBoundedTurtle(profile)), contentType: "text/turtle" };
+      if (!url.startsWith(ROOT)) throw new Error("pod-scope violation: outside the pod root");
+      return read(url, opts);
+    };
+    await expect(readResource(port, Unrelated)).rejects.toThrow(PERSONAL_DATA_DENIED);
+  });
+
   it("withholds nothing extra when the linked index or the profile does not exist", async () => {
     const missingIndex = await fixture(registration());
     await missingIndex.delete(INDEX, {});
