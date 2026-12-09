@@ -434,6 +434,66 @@ it("removes a discarded sign-in from pod-auth, so a reload does not list it agai
   );
 });
 
+it("authorizes anew when the same WebID signs in while its discarded grant is still being removed", async () => {
+  const f = fixture();
+  // A session store that takes 30 ms per operation stands in for pod-auth's manager lock held
+  // by another tab: the discarded grant stays in `accounts()` until its removal is persisted.
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 30));
+  const sessions = f.storage.sessions;
+  const slow: typeof f.storage = {
+    ...f.storage,
+    sessions: {
+      getItem: async (key) => {
+        await wait();
+        return sessions.getItem(key);
+      },
+      setItem: async (key, value) => {
+        await wait();
+        return sessions.setItem(key, value);
+      },
+      removeItem: async (key) => {
+        await wait();
+        return sessions.removeItem(key);
+      },
+    },
+  };
+  const shell = f.backend({
+    createManager: (options) =>
+      createAccountManager({
+        ...options,
+        clientId: f.ops.alice.clientId,
+        redirectUri: f.ops.alice.redirectUri,
+        storage: slow,
+      }),
+  });
+  const expired = vi.fn();
+  shell.onExpired(expired);
+  await f.signIn(shell, "alice");
+  const bob = await f.signIn(shell, "bob");
+  const before = f.authorizations();
+  const revocations = f.ops.bob.stats.revocations;
+  shell.discard(bob);
+  // Straight after the discard: the dying grant must not be revived as a remembered session.
+  const again = await f.signIn(shell, "bob");
+  expect(again).not.toBe(bob);
+  expect(f.authorizations()).toBe(before + 1);
+  onlyFrom(
+    await f.during(async () => {
+      expect((await shell.fetchFor(again)(`${f.roots.bob}x`)).status).toBe(200);
+    }),
+    "bob",
+  );
+  // The removal of the discarded grant lands and leaves the new sign-in alone.
+  await vi.waitFor(() => expect(f.ops.bob.stats.revocations).toBe(revocations + 1));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect((await shell.fetchFor(again)(`${f.roots.bob}x`)).status).toBe(200);
+  expect(expired).not.toHaveBeenCalled();
+  expect(f.ops.bob.stats.revocations).toBe(revocations + 1);
+  expect((await f.backend().restoreAll()).map((account) => account.webId).sort()).toEqual(
+    [f.webIds.alice, f.webIds.bob].sort(),
+  );
+});
+
 it("keeps the first account when adding a second is cancelled or refused", async () => {
   const f = fixture();
   const shell = f.backend();

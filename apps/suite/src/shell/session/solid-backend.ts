@@ -784,6 +784,9 @@ export class SolidBackend implements SessionBackend {
     // Fence pending work first, as sign-out does.
     this.#epochs.set(webId, this.#epoch(webId) + 1);
     this.#live.delete(account.id);
+    // The removal below is queued behind pod-auth's lock, and the manager lists the grant
+    // until then: a sign-in of this WebID meanwhile must authorize anew, not revive it.
+    this.#ended.set(webId, live.identity.grantId);
     // Another tab may already have removed or replaced the grant: that one is not ours to end.
     if (!this.#holds(live.identity)) return;
     // The manager forgets the stored session before it revokes; a failed revocation changes

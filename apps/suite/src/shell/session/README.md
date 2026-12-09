@@ -42,7 +42,8 @@ Lifecycle:
   the sign-in: the backend has already committed the session, so the shell records it and makes
   it active. A sign-out or a newer sign-in during the attempt still discards it, and the
   backend's `discard` then removes that account's scope from pod-auth, so a reload does not
-  restore an account the shell never listed.
+  restore an account the shell never listed. A sign-in of the same WebID while that removal is
+  still queued authorizes again instead of reviving the discarded grant.
 - `signOut(account)` removes that account's scope (revocation, credentials, key) only.
 - Expiry is per account: `onExpired(accountId)` reports the account whose grant pod-auth
   dropped, or whose own storage answered its credentials with 401. The reauthentication dialog
