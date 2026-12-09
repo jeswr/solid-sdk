@@ -2,6 +2,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41)
+// AUTHORED-BY Claude Opus 5.5 (zod 4.6 upgrade)
+import type { z } from "zod";
 import { canonicalJson, digestBytes } from "../core/canonical.js";
 import { copyData } from "../model/copy.js";
 import { strictJson } from "../wire/strict-json.js";
@@ -268,6 +270,29 @@ export function readTrace(value: unknown, options: TraceReadOptions = {}): Trace
   return readChecked(value, limits, options);
 }
 
+/**
+ * Report the issue every branch of a failed union shares, when there is one. zod 4.6 no
+ * longer narrows a union to the one branch whose only failure is a refinement (an
+ * unrecognised key no longer aborts the others), so a conflict that every packet form
+ * reports would otherwise surface as the union's generic "Invalid input".
+ */
+function sharedUnionIssue(issue: z.core.$ZodIssue | undefined): z.core.$ZodIssue | undefined {
+  while (issue?.code === "invalid_union") {
+    const [first = [], ...rest] = issue.errors;
+    const same = (a: z.core.$ZodIssue, b: z.core.$ZodIssue) =>
+      a.code === b.code &&
+      a.message === b.message &&
+      a.path.length === b.path.length &&
+      a.path.every((key, i) => key === b.path[i]);
+    const shared = first.find((candidate) =>
+      rest.every((branch) => branch.some((other) => same(candidate, other))),
+    );
+    if (!shared) break;
+    issue = { ...shared, path: [...issue.path, ...shared.path] };
+  }
+  return issue;
+}
+
 function readChecked(
   value: unknown,
   { maxExpandedBytes, maxExpandedNodes, maxDepth }: ReturnType<typeof readLimits>,
@@ -278,7 +303,7 @@ function readChecked(
   const fileBytes = measureTrace(value, maxExpandedBytes, options.fileBytes);
   const result = traceShapeSchemaWithLinkedTable(options.resolveLinkedTable).safeParse(value);
   if (!result.success) {
-    const issue = result.error.issues[0];
+    const issue = sharedUnionIssue(result.error.issues[0]);
     if (!issue) throw new TraceRecordError("$", "Invalid trace");
     if (issue.code === "invalid_key" && issue.path[0] === "records")
       throw new TraceRecordError(`records[${JSON.stringify(issue.path[1])}]`, "Invalid record key");

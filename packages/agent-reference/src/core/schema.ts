@@ -71,6 +71,27 @@ export function isIsoInstant(value: unknown): boolean {
 }
 
 export const iso = z.string().max(64).refine(isIsoInstant, "expected ISO-8601 instant");
+
+const ISO_DATE =
+  "(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))";
+const ISO_TIME = "(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?";
+const ISO_OFFSET = "([+-](?:[01]\\d|2[0-3]):[0-5]\\d)";
+
+/**
+ * `z.iso.datetime()` with the grammar zod 4.4 used: seconds are optional, so a
+ * minute-precision instant such as `2026-11-13T10:00Z` parses. zod 4.6 requires
+ * seconds whenever the time carries `Z` or an offset (RFC 3339), but the reference
+ * accepts minute precision everywhere (see `iso` and `instantClockTick`), and signed
+ * approvals, receipts and stored state already carry such instants. The pattern is
+ * zod 4.4's own, so the exported JSON Schemas keep the same `pattern`.
+ */
+export function isoDateTime(options: { offset?: boolean } = {}) {
+  const zone = options.offset ? `Z|${ISO_OFFSET}` : "Z";
+  const pattern = new RegExp(`^${ISO_DATE}T(?:${ISO_TIME}(?:${zone}))$`);
+  // zod's public params omit `pattern`, but $ZodISODateTime keeps a supplied one.
+  return z.iso.datetime({ ...options, pattern } as z.core.$ZodISODateTimeParams);
+}
+
 export const id = z
   .string()
   .min(3)
