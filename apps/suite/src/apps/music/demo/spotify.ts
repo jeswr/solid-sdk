@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { createSessionPrivateDestinationChecks, runImport } from "@jeswr/pod-connectors";
@@ -9,10 +10,10 @@ import { Store } from "../lib/model";
 
 /** The connector's recorded JSON is the only source transport: this never contacts Spotify. */
 export async function importSpotifyFixture(
-  session: Pick<PodSession, "fetch" | "storageUrl" | "webId">,
+  session: Pick<PodSession, "fetch" | "storageUrl" | "webId" | "mode">,
 ): Promise<void> {
   const { fetch, storageUrl: storage } = session;
-  await provision(fetch, storage);
+  await provision(fetch, storage, session);
   const scoped = createPodScopedFetch(storage, { fetch });
   const resolve = (slug: string) => new URL(`integrations/spotify/${slug}`, storage).href;
   await runImport({

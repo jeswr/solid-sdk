@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, podScopedUrl } from "@jeswr/guarded-fetch";
 import {
@@ -231,7 +232,19 @@ export function createSeriesIntents(
   const matches = (
     document: { dataset: DatasetCore },
     write: Create | Extract<Change, { kind: "update" }>,
-  ) => isomorphic([...document.dataset], [...buildEvent(write.url, write.data)]);
+  ) =>
+    isomorphic(
+      [...document.dataset],
+      // An update keeps the stored document's retained objects (a Place location), so compare
+      // with what the update itself would have written over this document.
+      [
+        ...buildEvent(
+          write.url,
+          write.data,
+          write.kind === "update" ? document.dataset : undefined,
+        ),
+      ],
+    );
   function stop(intent: SeriesIntent, warn = false) {
     journal.remove(intent);
     if (warn) recovery.warn(conflictWarning);

@@ -26,7 +26,12 @@ import { must } from "./money/helpers";
 
 async function fixture() {
   const pod = createDemoPod({ root: "https://round4.example/", latency: 0 });
-  const client = { fetch: pod.fetch, storageUrl: pod.root };
+  const client = {
+    fetch: pod.fetch,
+    storageUrl: pod.root,
+    webId: `${pod.root}profile#me`,
+    mode: "demo" as const,
+  };
   const account = await createAccount(client, "current", {
     name: "Current",
     type: "current",

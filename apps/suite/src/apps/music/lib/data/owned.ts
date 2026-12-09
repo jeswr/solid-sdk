@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
@@ -27,6 +28,7 @@ import {
   documentUrl,
   type Library,
   loadLibrary,
+  type MusicOwner,
   musicRoot,
   provision,
   requireEtag,
@@ -323,6 +325,7 @@ export async function uploadMusicFile(
   fetch: typeof globalThis.fetch,
   storage: string,
   file: OwnedFile,
+  owner: MusicOwner,
 ): Promise<OwnedUploadResult> {
   const type = audioType(file.name, file.type);
   if (!type) throw new Error("Choose MP3, M4A, FLAC, Ogg, WAV or WebM audio files");
@@ -348,7 +351,7 @@ export async function uploadMusicFile(
         metadata.album?.trim() || "Unknown album",
       );
   const cover = album?.imageUrl ? undefined : await extractAudioCover(file.bytes);
-  await provision(fetch, storage);
+  await provision(fetch, storage, owner);
   const written: string[] = [];
   async function write(url: string, bytes: ArrayBuffer, type: string) {
     if (await createMusicBinary(fetch, storage, url, bytes, type)) written.push(url);
@@ -406,6 +409,7 @@ export async function addDriveAudio(
   fetch: typeof globalThis.fetch,
   storage: string,
   url: string,
+  owner: MusicOwner,
 ): Promise<string> {
   const root = new URL("drive/", normalizePodBase(storage)).href;
   const target = assertWithinPodScope(root, url, { allowRoot: false });
@@ -414,7 +418,7 @@ export async function addDriveAudio(
   if (!audioType(target, response.headers.get("content-type") ?? ""))
     throw new Error("Choose an audio file from Drive");
   const metadata = await extractAudioMetadata(await response.arrayBuffer());
-  await provision(fetch, storage);
+  await provision(fetch, storage, owner);
   return linkOwnedRecording(
     fetch,
     storage,

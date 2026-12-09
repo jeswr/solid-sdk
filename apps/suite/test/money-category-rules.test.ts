@@ -2,7 +2,11 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 import { describe, expect, it } from "vitest";
 import { createAccount } from "../src/apps/money/lib/data/accounts";
-import { type MoneyClient, storeOf } from "../src/apps/money/lib/data/container";
+import {
+  type MoneyClient,
+  type MoneyOwnerClient,
+  storeOf,
+} from "../src/apps/money/lib/data/container";
 import { previewImport } from "../src/apps/money/lib/data/import";
 import {
   addTransaction,
@@ -28,9 +32,15 @@ import {
 import type { Category, Transaction } from "../src/apps/money/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
-function client(): MoneyClient & { pod: ReturnType<typeof createDemoPod> } {
+function client(): MoneyOwnerClient & { pod: ReturnType<typeof createDemoPod> } {
   const pod = createDemoPod({ root: "https://rules.example/", latency: 0 });
-  return { pod, fetch: pod.fetch, storageUrl: pod.root };
+  return {
+    pod,
+    fetch: pod.fetch,
+    storageUrl: pod.root,
+    webId: `${pod.root}profile#me`,
+    mode: "demo",
+  };
 }
 const rule = (id: string, value: string, category: string, match = "contains"): SavedRule =>
   ({ id, match, value, category }) as SavedRule;
@@ -308,7 +318,7 @@ describe("categorisation rules", () => {
     expect(ruleMatches(rules, iriCategories, stale).get(G)).toHaveLength(2);
     const s2 = stale.find((row) => row.description === "Tesco 2") as Transaction;
     await updateTransaction(c, s2, { ...s2, category: T });
-    expect(await categoriseByRules(c, rules, iriCategories)).toBe(1);
+    expect(await categoriseByRules(c, rules, iriCategories)).toEqual({ filed: 1, skipped: 0 });
     const byDescription = Object.fromEntries(
       (await allTransactions(c)).map((row) => [row.description, row.category]),
     );
@@ -318,7 +328,7 @@ describe("categorisation rules", () => {
       "Tesco 3": F,
     });
     // Running it again has nothing left to do.
-    expect(await categoriseByRules(c, rules, iriCategories)).toBe(0);
+    expect(await categoriseByRules(c, rules, iriCategories)).toEqual({ filed: 0, skipped: 0 });
     // A row filed elsewhere after the ledger was read is left alone.
     await add("s4", "Tesco 4", "2026-11-01T00:00:00Z");
     const shard = storeOf(c).resolve("transactions/2026-11.ttl");
@@ -333,7 +343,7 @@ describe("categorisation rules", () => {
         return c.fetch(input, init);
       },
     };
-    expect(await categoriseByRules(racing, rules, iriCategories)).toBe(0);
+    expect(await categoriseByRules(racing, rules, iriCategories)).toEqual({ filed: 0, skipped: 0 });
     expect(
       (await allTransactions(c)).find((value) => value.description === "Tesco 4")?.category,
     ).toBe(F);
