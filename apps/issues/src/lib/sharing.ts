@@ -207,7 +207,7 @@ export function revokeAccess(
 export class PartialSharingError extends Error {
   constructor(
     readonly failedUrls: readonly string[],
-    action: "removed" | "lowered",
+    action: "removed" | "lowered" | "granted",
     options?: { cause?: unknown },
   ) {
     super(
@@ -305,6 +305,42 @@ export async function lowerCopiedAccess(
     }
   }
   if (failed.length) throw new PartialSharingError(failed, "lowered", { cause });
+}
+
+/**
+ * Raise a person's role on each member with its own ACL to at least `role`. A WAC ACL of its own
+ * replaces inheritance, so a tracker share never reaches such a member unless it is written there
+ * too (int10 625 I-8). Members that only inherit are skipped, and a member-specific higher role is
+ * kept. Call AFTER granting the tracker; partial failures continue and then throw
+ * {@link PartialSharingError}, and retrying finishes the rest.
+ */
+export async function extendCopiedAccess(
+  memberUrls: readonly string[],
+  ownerWebId: string,
+  webId: string,
+  role: Role,
+  fetchImpl?: typeof fetch,
+): Promise<void> {
+  const failed: string[] = [];
+  let cause: unknown;
+  for (const url of memberUrls) {
+    try {
+      await guard(url, async () => {
+        const options = roleOptions(url, ownerWebId, fetchImpl);
+        if ((await readAccessModes(url, options)).governedBy !== url) return;
+        const { grants } = await readGrants(url, options);
+        const held = grants.find(
+          (g) => !g.inherited && g.agent.type === "webid" && g.agent.id === webId,
+        );
+        if (!held || ROLE_RANK[roleForPodRole(held.role)] < ROLE_RANK[role])
+          await setRole(url, ownerWebId, { type: "webid", id: webId }, role, fetchImpl);
+      });
+    } catch (error) {
+      failed.push(url);
+      cause ??= error;
+    }
+  }
+  if (failed.length) throw new PartialSharingError(failed, "granted", { cause });
 }
 
 /** Make a resource publicly readable, keeping the owner's control and all other grants. */

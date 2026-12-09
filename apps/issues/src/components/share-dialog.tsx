@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -25,6 +26,7 @@ import { PersonAvatar, PersonName } from "@/components/person";
 import { ROLE_PRESETS, ROLES, type Role } from "@/lib/roles";
 import {
   assignRole,
+  extendCopiedAccess,
   listRoleAssignments,
   lowerCopiedAccess,
   type RoleAssignment,
@@ -61,8 +63,11 @@ export function ShareDialog({
   resourceUrl: string;
   /** Additional resources that must carry the same grants (e.g. the tracker config). */
   extraResourceUrls?: string[];
-  /** Resources inside `resourceUrl` whose own ACLs may hold a copy of a revoked grant. */
-  memberUrls?: readonly string[];
+  /**
+   * Resources inside `resourceUrl` that may hold an ACL of their own. A function is called at
+   * each change, so every current member is visited, not just the ones a view has loaded.
+   */
+  memberUrls?: readonly string[] | (() => Promise<readonly string[]>);
   ownerWebId: string;
   title?: string;
   description?: string;
@@ -99,6 +104,9 @@ export function ShareDialog({
     if (open) void refresh();
   }, [open, refresh]);
 
+  const currentMembers = async () =>
+    typeof memberUrls === "function" ? await memberUrls() : memberUrls;
+
   const grant = async (values: FormValues) => {
     const webId = values.webId.trim();
     let trackerChanged = false;
@@ -106,9 +114,10 @@ export function ShareDialog({
       // Lowering a role must also lower the copies single-issue shares made, which
       // otherwise keep the higher role. Copies first, tracker last: a partial failure
       // leaves the old role listed so the change can be retried.
+      const members = await currentMembers();
       const previous = assignments.find((a) => a.subject === webId)?.role;
       if (previous && ROLE_ORDER.indexOf(values.role) < ROLE_ORDER.indexOf(previous)) {
-        await lowerCopiedAccess(memberUrls, ownerWebId, webId, values.role);
+        await lowerCopiedAccess(members, ownerWebId, webId, values.role);
       }
       await assignRole(resourceUrl, ownerWebId, webId, values.role);
       trackerChanged = true;
@@ -119,6 +128,8 @@ export function ShareDialog({
       for (const extra of extraResourceUrls) {
         await assignRole(extra, ownerWebId, webId, sideRole);
       }
+      // A member with its own ACL no longer inherits from the tracker (int10 625 I-8).
+      await extendCopiedAccess(members, ownerWebId, webId, values.role);
       toast.success("Access granted");
       form.reset({ webId: "", role: values.role });
       await refresh();
@@ -143,7 +154,7 @@ export function ShareDialog({
     try {
       // Copies first, tracker last: if anything fails the person is still listed
       // here, so the removal can be retried.
-      await revokeCopiedAccess(memberUrls, ownerWebId, webId);
+      await revokeCopiedAccess(await currentMembers(), ownerWebId, webId);
       for (const extra of extraResourceUrls) await revokeAccess(extra, ownerWebId, webId);
       await revokeAccess(resourceUrl, ownerWebId, webId);
       toast.success("Access removed");
