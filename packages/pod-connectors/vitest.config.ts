@@ -56,8 +56,8 @@ export default defineConfig({
         "src/vesync/**": { branches: 100 },
         "src/whatsapp/**": { branches: 100 },
         "src/youtube/**": { branches: 100 },
-        // Ratchet for the whole package (the remaining adapters hold the gap). Measured 99.58%
-        // (13044/13098) when set; 99.5 leaves a little room for adapter work landing from
+        // Ratchet for the whole package (the remaining adapters hold the gap). Last measured at
+        // 99.58% (13106/13160); 99.5 leaves a little room for adapter work landing from
         // parallel branches. Raise it as adapter branches are covered, never lower it.
         branches: 99.5,
       },
