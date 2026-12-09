@@ -25,6 +25,9 @@
  *     `javascript:`, … are refused outright (scheme-confusion / SSRF guard);
  *   - a scheme-relative candidate (`//host/…`) is refused BEFORE parsing — it silently
  *     re-points the origin;
+ *   - a candidate that parses as an absolute URL on its own is validated as that URL, never
+ *     re-resolved against the base: a scheme-only spelling (`https:evil.example/x`) names
+ *     `https://evil.example/x` to `fetch`, so it is checked (and refused) as that;
  *   - embedded credentials (`https://user:pass@…`) are refused, and the refusal message
  *     never echoes them (nor does any other error here — see {@link redactUserinfo});
  *   - the candidate must be SAME-ORIGIN with the base (scheme + host + port all match);
@@ -170,9 +173,14 @@ export function assertWithinPodScope(base: string, url: string, options?: PodSco
   }
   let resolved: URL;
   try {
-    // Resolve relative references against the canonical base; an absolute URL ignores the
-    // base. Either way the RESOLVED (dot-segment-collapsed) result is what gets validated.
-    resolved = new URL(trimmed, root);
+    // A candidate that parses on its own is ABSOLUTE and is validated exactly as a caller's
+    // `fetch(url)` or `new URL(url)` sees it. Resolving it against the base instead would
+    // turn a scheme-only spelling such as `https:evil.example/x` (same scheme as the base,
+    // no `//`) into a RELATIVE path under the base, while the raw string still names
+    // `https://evil.example/x` everywhere else. Only a candidate that cannot parse alone is
+    // a relative reference and is resolved against the canonical base. Either way the
+    // parsed (dot-segment-collapsed) result is what gets validated.
+    resolved = URL.canParse(trimmed) ? new URL(trimmed) : new URL(trimmed, root);
   } catch {
     throw new PodScopeError(`target URL is invalid: ${sanitizeUrl(url)}`);
   }

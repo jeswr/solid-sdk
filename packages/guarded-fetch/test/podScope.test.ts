@@ -223,6 +223,30 @@ describe("assertWithinPodScope — origin escapes (fail-closed)", () => {
     expect(isWithinPodScope(BASE, "//alice.pod.example/notes/doc")).toBe(false);
   });
 
+  it("rejects a scheme-only candidate as the absolute URL fetch would see (sst-unew)", () => {
+    // Resolved against the base these would be relative paths under it; parsed alone (as
+    // `fetch` and `new URL` see them) they name another host.
+    for (const candidate of [
+      "https:evil.example/notes/x",
+      "HTTPS:evil.example/notes/x",
+      "https:/evil.example/notes/x",
+      "https:alice.pod.example.evil/notes/x",
+    ]) {
+      expect(() => assertWithinPodScope(BASE, candidate)).toThrow(PodScopeError);
+      expect(isWithinPodScope(BASE, candidate)).toBe(false);
+      expect(podScopedUrl(BASE, candidate)).toBeUndefined();
+    }
+    const originRoot = "https://alice.pod.example/";
+    expect(podScopedUrl(originRoot, "https:/evil.example/x")).toBeUndefined();
+    expect(podScopedUrl(originRoot, "https:evil.example/x")).toBeUndefined();
+    // The returned string is the URL that was checked, so a scheme-only spelling of an
+    // in-scope address is canonicalised rather than refused.
+    expect(podScopedUrl(BASE, "https:alice.pod.example/notes/doc")).toBe(`${BASE}doc`);
+    // Plain relative references still resolve against the base.
+    expect(podScopedUrl(BASE, "doc")).toBe(`${BASE}doc`);
+    expect(podScopedUrl(BASE, "a:b/doc")).toBeUndefined();
+  });
+
   it("rejects a trailing-dot host variant (origins differ — fail-closed)", () => {
     expect(isWithinPodScope(BASE, "https://alice.pod.example./notes/doc")).toBe(false);
   });
