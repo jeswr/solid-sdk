@@ -26,6 +26,12 @@ export {
 } from "@jeswr/guarded-fetch";
 // AUTHORED-BY Claude Opus 5.5 (v2 exports below)
 export {
+  CorruptUpdateError,
+  SolidStoreError,
+  type SolidStoreErrorReason,
+  type SolidStoreOperation,
+} from "./errors.js";
+export {
   type DecodedLogBody,
   decodeLogBody,
   encodeLogBody,
