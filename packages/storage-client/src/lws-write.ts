@@ -336,6 +336,16 @@ export function lwsWrites(
       const parent = target("POST", url);
       const kind = opts.kind ?? "resource";
       if (kind !== "resource" && kind !== "container") throw new TypeError("Invalid kind");
+      // The Location screen after the POST covers every path segment, the parent's included.
+      // A parent it refuses could only commit a POST whose result is then withheld (an orphan
+      // on every create), so refuse before any request.
+      if (isUnsafeLwsCreatePath(parent))
+        throw new StorageError("bad-request", {
+          method: "POST",
+          url: parent,
+          message:
+            "Server-assigned names are refused under an ambiguous or auxiliary container path",
+        });
       const type = opts.contentType ?? (kind === "container" ? "application/lws+json" : undefined);
       contentType(type);
       const headers: Record<string, string> = { "Content-Type": type };
