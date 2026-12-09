@@ -98,8 +98,11 @@ absolute `http(s)` IRI without credentials; any other value stops startup of thi
 keep working). It is not a credential and is never derived from the secret `clientId`.
 Without it, recall and the profile, address and health tools refuse with a fixed message
 that names the setting; on a read-only server `memory_remember` and `memory_forget` refuse
-with `write disabled: server is read-only` first. The Claude Desktop bundle does not
-expose this setting yet, so personal tools stay unavailable there.
+with `write disabled: server is read-only` first. The Claude Desktop bundle asks for it as
+"Client IRI", prefilled with `https://github.com/jeswr/solid-mcp` (the bundle's own IRI); change
+it to tell installations apart in the owner policy. The packaging validator checks the default
+with `cliClientIri`. The bundle does not collect `SOLID_MCP_WEBID` yet, and the chat and
+personal tools also need the owner WebID.
 
 ### Claude Desktop
 
