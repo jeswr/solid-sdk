@@ -182,7 +182,7 @@ export function AppearanceEffect() {
   useLayoutEffect(() => {
     applyThemeColor(document, theme);
   }, [theme, pathname]);
-  // A fallback region: it renders only on routes whose app mounts no Toaster of its own,
-  // so a toast never shows twice (sst-46o4).
-  return <Toaster fallback />;
+  // The last-resort region: it renders only on routes where nothing else mounts a Toaster,
+  // so a toast never shows twice (sst-46o4), and it keeps toasts across app hand-overs.
+  return <Toaster fallback="shell" />;
 }

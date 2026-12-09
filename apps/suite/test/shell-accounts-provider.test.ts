@@ -948,7 +948,16 @@ it("dismisses the previous account's toasts on an in-place switch only (sst-78ot
   await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
   await act(() => accounts.switchTo(one.id));
   expect(notices.dismiss).not.toHaveBeenCalled();
+  // Dismissed while the previous account is still the active one. Sonner runs the dismissed
+  // toasts' callbacks a frame later; a commit they start (Tasks' pending delete) goes through
+  // the previous account's own session, which rejects it after the switch and never sends it
+  // as the next account (shell-pod-session-account-fetch.test.tsx).
+  let activeAtDismiss: unknown;
+  notices.dismiss.mockImplementationOnce(() => {
+    activeAtDismiss = accounts.active;
+  });
   await act(() => accounts.switchTo(two.id));
   expect(notices.dismiss).toHaveBeenCalledExactlyOnceWith();
+  expect(activeAtDismiss).toEqual(one);
   expect(accounts.active).toEqual(two);
 });
