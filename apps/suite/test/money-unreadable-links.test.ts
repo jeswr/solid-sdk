@@ -8,7 +8,11 @@ import {
   deleteCategory,
   saveCategories,
 } from "../src/apps/money/lib/data/categories";
-import { type MoneyClient, storeOf } from "../src/apps/money/lib/data/container";
+import {
+  type MoneyClient,
+  type MoneyOwnerClient,
+  storeOf,
+} from "../src/apps/money/lib/data/container";
 import { commitImport, previewImport, suggestMapping } from "../src/apps/money/lib/data/import";
 import {
   addTransaction,
@@ -31,7 +35,12 @@ const rule: SavedRule = { id: "r1", match: "contains", value: "tesco", category:
 
 async function setup() {
   const pod = createDemoPod({ root, latency: 0 });
-  const client: MoneyClient = { fetch: pod.fetch, storageUrl: pod.root };
+  const client: MoneyOwnerClient = {
+    fetch: pod.fetch,
+    storageUrl: pod.root,
+    webId: `${pod.root}profile#me`,
+    mode: "demo",
+  };
   const account = await createAccount(client, "current", {
     name: "Current",
     type: "current",

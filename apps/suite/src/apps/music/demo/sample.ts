@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import type { PodSession } from "@/lib/session/pod-session";
 import { createDocument, musicRoot, provision } from "../lib/data/library";
 import { createMusicBinary } from "../lib/data/owned";
@@ -21,7 +22,7 @@ import { sampleWav } from "./wav";
 
 const pending = new WeakMap<typeof globalThis.fetch, Promise<void>>();
 export function ensureSample(
-  session: Pick<PodSession, "mode" | "fetch" | "storageUrl">,
+  session: Pick<PodSession, "mode" | "fetch" | "storageUrl" | "webId">,
   now = new Date(),
 ): Promise<void> {
   let task = pending.get(session.fetch);
@@ -34,7 +35,10 @@ export function ensureSample(
   }
   return task;
 }
-async function seed(session: Pick<PodSession, "mode" | "fetch" | "storageUrl">, now: Date) {
+async function seed(
+  session: Pick<PodSession, "mode" | "fetch" | "storageUrl" | "webId">,
+  now: Date,
+) {
   if (session.mode !== "demo") return;
   const { fetch, storageUrl } = session;
   const base = musicRoot(storageUrl);
@@ -64,7 +68,7 @@ async function seed(session: Pick<PodSession, "mode" | "fetch" | "storageUrl">, 
   }
   const marker = await loadMusic(fetch, started);
   now = new Date(new MusicNode(started, marker.dataset).strings(`${S}dateCreated`)[0] as string);
-  await provision(fetch, storageUrl);
+  await provision(fetch, storageUrl, session);
   const audioUrl = `${base}files/sample-chime.wav`;
   await createMusicBinary(fetch, storageUrl, audioUrl, sampleWav(), "audio/wav");
   const artists = [
