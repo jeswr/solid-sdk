@@ -551,22 +551,31 @@ export class Repository {
     if (!res.ok && res.status !== 205) throw new WriteError(url, res.status);
   }
 
-  /** List every issue in the container (newest first), plus whether new issues can be created. */
-  async list(): Promise<{ issues: IssueRecord[]; canCreate: boolean }> {
-    let memberUrls: string[];
-    let canCreate = true;
+  /** Every issue document in the container, read now; [] while the container does not exist. */
+  async memberUrls(): Promise<string[]> {
+    return (await this.members())?.urls ?? [];
+  }
+
+  private async members(): Promise<{ urls: string[]; canCreate: boolean } | undefined> {
     try {
       const { dataset, response } = await fetchRdf(this.containerUrl, opts(this.fetchImpl));
-      canCreate = wacAllowsWrite(response);
       const container = new ContainerDataset(dataset, DataFactory).container;
-      memberUrls = [...(container?.contains ?? [])]
+      const urls = [...(container?.contains ?? [])]
         .filter((r) => !r.isContainer)
         .map((r) => r.id)
         .filter((id) => id !== this.containerUrl && id.endsWith(".ttl"));
+      return { urls, canCreate: wacAllowsWrite(response) };
     } catch (e) {
-      if (e instanceof RdfFetchError && e.status === 404) return { issues: [], canCreate: true }; // not created yet
+      if (e instanceof RdfFetchError && e.status === 404) return undefined; // not created yet
       throw e;
     }
+  }
+
+  /** List every issue in the container (newest first), plus whether new issues can be created. */
+  async list(): Promise<{ issues: IssueRecord[]; canCreate: boolean }> {
+    const members = await this.members();
+    if (!members) return { issues: [], canCreate: true };
+    const { urls: memberUrls, canCreate } = members;
 
     // Custom-field definitions live in the tracker config; a collaborator
     // without config access still sees the issues, just without field values.

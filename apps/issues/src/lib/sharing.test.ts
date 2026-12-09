@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   assignGroupRole,
   assignRole,
+  extendCopiedAccess,
   grantPublicRead,
   listRoleAssignments,
   lowerCopiedAccess,
@@ -398,6 +399,28 @@ describe("sharing via @jeswr/pod-access/roles (WAC)", () => {
       await lowerCopiedAccess([RES, Bad, inheriting], OWNER, BOB, "editor", pod.impl);
       expect(modesOf(pod.acl(ACL_URL), ACL_URL, BOB, RES)).toEqual(["Append", "Read", "Write"]);
       expect(pod.puts().some((p) => p.url === BadAcl || p.url === `${inheriting}.acl`)).toBe(false);
+    });
+
+    it("extends a tracker share to members with their own ACL, never lowering (int10 625 I-8)", async () => {
+      const pod = aclPod({
+        [`${TRACKER}.acl`]: trackerAcl(BOB),
+        [ACL_URL]: aclWith(""),
+        [BadAcl]: badAcl.replace("acl:Read, acl:Write.", "acl:Read, acl:Write, acl:Control."),
+      });
+      const inheriting = `${TRACKER}inherits.ttl`;
+      await extendCopiedAccess([RES, Bad, inheriting], OWNER, BOB, "editor", pod.impl);
+      expect(modesOf(pod.acl(ACL_URL), ACL_URL, BOB, RES)).toEqual(["Append", "Read", "Write"]);
+      // An issue-specific admin role stays; an inheriting member gets no ACL of its own.
+      expect(pod.puts().some((p) => p.url === BadAcl || p.url === `${inheriting}.acl`)).toBe(false);
+      const failing = (async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === ACL_URL && (init?.method ?? "GET").toUpperCase() === "PUT"
+          ? new Response(null, { status: 500 })
+          : pod.impl(input, init)) as typeof fetch;
+      const error = await extendCopiedAccess([RES], OWNER, CAROL, "viewer", failing).catch(
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(PartialSharingError);
+      expect((error as PartialSharingError).message).toMatch(/only partly granted/);
     });
 
     it("removes a copied partial grant when lowering rather than rounding it up", async () => {

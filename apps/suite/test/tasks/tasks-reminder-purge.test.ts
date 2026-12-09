@@ -2,6 +2,8 @@
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 import {
+  accountFiredPrefix,
+  clearFiredRemindersFor,
   createAccountFiredStore,
   createIndexedDbFiredStore,
   purgeUnscopedFiredReminders,
@@ -77,6 +79,30 @@ describe("purging unscoped fired reminders", () => {
       () => "https://pod.test/bob/profile/card#me",
     );
     expect(await other.claim("reminder-key")).toBe(true);
+  });
+
+  it("clears one account's claims at sign-out and honours pre-prefix digests (sst-1wq3)", async () => {
+    const factory = new IDBFactory();
+    const alice = "https://pod.test/alice/profile/card#me";
+    const bob = "https://pod.test/bob/profile/card#me";
+    const { createHash } = await import("node:crypto");
+    const bare = createHash("sha256").update(`${alice}\nold-key`).digest("hex");
+    await seed(factory, [[bare, new Date().toISOString()]]);
+    const store = (account: string) =>
+      createAccountFiredStore(createIndexedDbFiredStore(factory), () => account);
+    // A claim recorded before the account prefix still suppresses its reminder.
+    expect(await store(alice).claim("old-key")).toBe(false);
+    expect(await store(alice).claim("reminder-key")).toBe(true);
+    expect(await store(bob).claim("reminder-key")).toBe(true);
+    expect(
+      (await keys(factory)).filter((key) => String(key).startsWith(accountFiredPrefix(alice))),
+    ).toHaveLength(1);
+    await purgeUnscopedFiredReminders(factory);
+    expect(await keys(factory)).toHaveLength(3);
+    await clearFiredRemindersFor(alice, { indexedDB: factory });
+    expect(await keys(factory)).toHaveLength(2);
+    expect(await store(alice).claim("reminder-key")).toBe(true);
+    expect(await store(bob).claim("reminder-key")).toBe(false);
   });
 
   it.each([

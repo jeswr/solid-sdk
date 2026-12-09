@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { DataFactory, Store } from "../lib/model/rdf";
 import type { StoredProject, StoredTask } from "../lib/model/store";
 import type { TaskItem } from "../lib/model/task";
@@ -40,7 +41,17 @@ export function moveItem<T>(items: readonly T[], index: number, direction: "up" 
   [result[index], result[next]] = [result[next] as T, result[index] as T];
   return result;
 }
-/** Recompute from a confirmed baseline, never a captured optimistic snapshot. */
+/**
+ * Recompute from a confirmed baseline, never a captured optimistic snapshot. A change that
+ * rejects its input (an unsafe assignee, sst-drnj) shows nothing: its write fails with the
+ * same error and reports it, and rendering never throws.
+ */
 export function optimisticValue<T>(baseline: T, changes: readonly ((value: T) => T)[]): T {
-  return changes.reduce((value, change) => change(value), baseline);
+  return changes.reduce((value, change) => {
+    try {
+      return change(value);
+    } catch {
+      return value;
+    }
+  }, baseline);
 }

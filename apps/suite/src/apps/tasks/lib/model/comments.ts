@@ -90,6 +90,26 @@ function checkLength(value: string) {
       `Comments are limited to ${MAX_COMMENT_LENGTH.toLocaleString("en")} characters.`,
     );
 }
+/**
+ * The task document's name without `.ttl`, the prefix of its comments' file names. A name this
+ * app would not mint (another client's document) has none: its comments are un-prefixed.
+ */
+function taskName(taskUrl: string): string | undefined {
+  const name = taskUrl.slice(taskUrl.lastIndexOf("/") + 1).replace(/\.ttl$/, "");
+  return /^[A-Za-z0-9_-]+$/.test(name) ? name : undefined;
+}
+const commentFile = (name: string | undefined) =>
+  `${name ? `${name}.` : ""}${crypto.randomUUID()}.ttl`;
+/**
+ * Comments stay in one flat `comments/` container per project, so every client still finds
+ * them, but a comment is named `<task name>.<uuid>.ttl`. A task then reads only its own
+ * comments plus older un-prefixed ones, not every comment in the project (sst-hin2, int10
+ * 590-F3). The name is only a hint: each read still checks the annotation's target.
+ */
+function forTask(url: string, name: string | undefined): boolean {
+  const stem = url.slice(url.lastIndexOf("/") + 1, -".ttl".length);
+  return !name || !stem.includes(".") || stem.startsWith(`${name}.`);
+}
 const oldest = (a: TaskComment, b: TaskComment) =>
   a.created.localeCompare(b.created) || a.url.localeCompare(b.url);
 
@@ -98,6 +118,7 @@ export class TaskCommentStore {
   readonly container: string;
   private readonly target: string;
   private readonly folder: string;
+  private readonly name: string | undefined;
   private readonly io: RdfIO;
   constructor(
     project: { tracker: { stateStore?: string | undefined } },
@@ -120,6 +141,7 @@ export class TaskCommentStore {
     this.folder = folder;
     this.container = `${folder}comments/`;
     this.target = task.task.id;
+    this.name = taskName(task.url);
     this.io = new RdfIO(http);
     requireHttp(webId);
   }
@@ -172,6 +194,7 @@ export class TaskCommentStore {
     let read = 0;
     for (const url of await this.io.list(this.container)) {
       if (!isDirectChild(url, this.container) || !url.endsWith(".ttl")) continue;
+      if (!forTask(url, this.name)) continue;
       if (!strict && ++read > MAX_LISTED_COMMENTS) break;
       // Transport/redirect failures must abort a move, even when they are TypeErrors. A comment
       // deleted after the listing has nothing to move and must not block it (int10 590-F8).
@@ -248,9 +271,9 @@ export class TaskCommentStore {
     const targets = new Map(
       previous.map(({ original, destination }) => [`${original.url}#it`, `${destination.url}#it`]),
     );
+    const name = taskName(taskId.replace(/#it$/, ""));
     for (const { comment } of selected)
-      if (!targets.has(comment.id))
-        targets.set(comment.id, `${container}${crypto.randomUUID()}.ttl#it`);
+      if (!targets.has(comment.id)) targets.set(comment.id, `${container}${commentFile(name)}#it`);
     return selected.map((original) => {
       const id = targets.get(original.comment.id) as string;
       const url = id.slice(0, -3);
@@ -298,7 +321,7 @@ export class TaskCommentStore {
       throw new TypeError("The comment creator must be the signed-in account.");
     if (!value.trim()) throw new TypeError("Enter a comment.");
     checkLength(value);
-    const url = `${this.container}${crypto.randomUUID()}.ttl`;
+    const url = `${this.container}${commentFile(this.name)}`;
     const dataset = new Store();
     const annotation = node(`${url}#it`, dataset);
     annotation.types.add(`${OA}Annotation`);

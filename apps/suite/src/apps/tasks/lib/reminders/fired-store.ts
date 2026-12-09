@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { computeFireTimes, type Reminder } from "../model/reminders";
 
 export interface LegacyReminderClaim {
@@ -13,6 +14,8 @@ export interface FiredReminderStore {
   keys?(): Promise<string[]>;
   /** Called once per scheduler tick, outside the individual claim transactions. */
   prune?(): Promise<void>;
+  /** Whether a key is recorded, without claiming it. Reads claims of an earlier key format. */
+  has?(key: string): Promise<boolean>;
 }
 
 /** Legacy keys end at the fire instant; current keys also carry the due instant. */
@@ -48,6 +51,9 @@ export function createMemoryFiredStore(): FiredReminderStore {
   return {
     async keys() {
       return [...keys.keys()];
+    },
+    async has(key) {
+      return keys.has(key);
     },
     async claim(key, legacy) {
       if (keys.has(key) || legacyClaimed(keys, legacy)) return false;
@@ -128,26 +134,72 @@ function digest(text: string): string {
   return h.map((value) => (value >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
+/** The prefix of every claim one account records, so sign-out can remove them (sst-1wq3). */
+export const accountFiredPrefix = (webId: string) => `${digest(webId)}:`;
 /**
- * Scope claims to one account and keep task URLs and titles out of storage: every key becomes a
- * digest of the WebID and the key. One account's claim never suppresses another's reminder.
- * Legacy-prefix suppression is dropped: the unscoped records it matched are purged.
+ * Scope claims to one account and keep task URLs and titles out of storage: every key becomes
+ * `<digest of the WebID>:<digest of the WebID and the key>`. One account's claim never suppresses
+ * another's reminder, and {@link clearFiredRemindersFor} removes one account's claims.
+ * A bare digest recorded before the account prefix still suppresses its reminder until it
+ * expires. Legacy-prefix suppression is dropped: the unscoped records it matched are purged.
  */
 export function createAccountFiredStore(
   inner: FiredReminderStore,
   account: () => string,
 ): FiredReminderStore {
-  const scoped = (key: string) => digest(`${account()}\n${key}`);
+  const bare = (key: string) => digest(`${account()}\n${key}`);
   return {
     async claim(key) {
-      return inner.claim(scoped(key));
+      const previous = bare(key);
+      if (await inner.has?.(previous)) return false;
+      return inner.claim(`${accountFiredPrefix(account())}${previous}`);
     },
     ...(inner.prune ? { prune: () => inner.prune?.() as Promise<void> } : {}),
   };
 }
 
+/**
+ * Remove one account's fired-reminder claims from the localStorage fallback and IndexedDB.
+ * Called at sign-out. Best effort: storage may be blocked, and a failure is not reported.
+ */
+export async function clearFiredRemindersFor(
+  webId: string,
+  options: {
+    storage?: Pick<Storage, "getItem" | "setItem"> | undefined;
+    indexedDB?: IDBFactory | undefined;
+  } = {},
+): Promise<void> {
+  const prefix = accountFiredPrefix(webId);
+  try {
+    const storage = options.storage;
+    const raw = storage?.getItem(SCOPED_LOCAL_KEY);
+    if (storage && raw) {
+      const value: unknown = JSON.parse(raw);
+      if (value && typeof value === "object") {
+        const kept = Object.entries(value).filter(([key]) => !key.startsWith(prefix));
+        storage.setItem(SCOPED_LOCAL_KEY, JSON.stringify(Object.fromEntries(kept)));
+      }
+    }
+  } catch {
+    /* Unavailable or corrupt storage. */
+  }
+  if (!options.indexedDB) return;
+  try {
+    await deleteFiredKeys(options.indexedDB, (key) => key.startsWith(prefix));
+  } catch {
+    /* Blocked or unavailable IndexedDB. */
+  }
+}
+
 /** Delete pre-scoping IndexedDB records (any key that is not a digest). Best effort. */
-export async function purgeUnscopedFiredReminders(indexedDB: IDBFactory): Promise<void> {
+export function purgeUnscopedFiredReminders(indexedDB: IDBFactory): Promise<void> {
+  return deleteFiredKeys(indexedDB, (key) => !HASHED.test(key));
+}
+/** Delete every record whose key is not a string or matches `remove`, then close. */
+async function deleteFiredKeys(
+  indexedDB: IDBFactory,
+  remove: (key: string) => boolean,
+): Promise<void> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("tasks");
     request.onerror = () => reject(request.error);
@@ -163,7 +215,7 @@ export async function purgeUnscopedFiredReminders(indexedDB: IDBFactory): Promis
       scan.onsuccess = () => {
         const cursor = scan.result;
         if (!cursor) return;
-        if (typeof cursor.key !== "string" || !HASHED.test(cursor.key)) cursor.delete();
+        if (typeof cursor.key !== "string" || remove(cursor.key)) cursor.delete();
         cursor.continue();
       };
     });
@@ -176,7 +228,7 @@ const LOCAL_KEY = "tasks.firedReminders";
 export const SCOPED_LOCAL_KEY = "tasks.firedReminders.v2";
 /** The unscoped record that held task URLs and titles in clear text. Dropped, never migrated. */
 export const LEGACY_LOCAL_KEY = LOCAL_KEY;
-const HASHED = /^[0-9a-f]{64}$/;
+const HASHED = /^(?:[0-9a-f]{64}:)?[0-9a-f]{64}$/;
 
 /** The part of the Web Locks API the fallback uses to serialise its writes across tabs. */
 export interface FiredStoreLocks {
@@ -211,6 +263,9 @@ export function createLocalStorageFiredStore(
   return {
     async keys() {
       return [...read().keys()];
+    },
+    async has(key) {
+      return read().has(key);
     },
     claim: (key, legacy) =>
       exclusive(() => {
@@ -343,5 +398,16 @@ export function createIndexedDbFiredStore(indexedDB: IDBFactory): FiredReminderS
         }),
     );
   }
-  return { claim, prune };
+  async function has(key: string): Promise<boolean> {
+    if (known.has(key)) return true;
+    return withDb(
+      (database) =>
+        new Promise((resolve, reject) => {
+          const request = database.transaction(STORE).objectStore(STORE).get(key);
+          request.onsuccess = () => resolve(request.result !== undefined);
+          request.onerror = () => reject(request.error);
+        }),
+    );
+  }
+  return { claim, prune, has };
 }
