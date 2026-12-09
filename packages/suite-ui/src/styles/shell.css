@@ -374,6 +374,10 @@
     border-top: 1px solid var(--border);
     background: var(--surface);
     padding-bottom: env(safe-area-inset-bottom);
+    /* The tab bar inside is position: fixed, so this row would collapse to its 1px border
+       and the bar would cover the end of main (sst-ig5t). Reserve the bar's full height. */
+    box-sizing: border-box;
+    min-height: calc(56px + env(safe-area-inset-bottom));
   }
   .suite-topbar {
     gap: var(--space-1);
