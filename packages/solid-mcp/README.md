@@ -648,6 +648,11 @@ replay; legacy metadata may omit those fields. The account list filter matches
 the normalized, redacted label before pagination. Config `account` is consumed by
 capture/import commands; `chat_save` uses only its explicit tool input.
 
+Chat archives are not purpose-limited personal data, and this is deliberate (sst-7s10): the
+chat tools take no purpose, and `private/chats/` stays readable by `pod_read`, `fetch`,
+`pod_list` and `search`, which advertises chat titles. Generic writes still cannot provision
+or replace chat ACLs. Keep conversations that need a purpose policy out of the chat archive.
+
 Storage is `<podRoot>private/chats/<provider>/<conversationId>/`. First title and
 message contents win; retrying an existing ID skips it. IDs use 1–200 letters, digits,
 underscores or hyphens. Omitted message IDs are deterministic hashes; capture callers
