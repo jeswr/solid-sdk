@@ -5,7 +5,11 @@
 import { Parser } from "n3";
 import { expect, it, vi } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
-import { deliveryFetch, MAX_SCAN_REQUESTS } from "../src/apps/chat/lib/client/invitations";
+import {
+  deliveryFetch,
+  MAX_SCAN_REQUESTS,
+  ROOM_CHECK_TTL_MS,
+} from "../src/apps/chat/lib/client/invitations";
 import { MAX_ROOM_URL_LENGTH } from "../src/lib/chat-invitation-room";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
@@ -759,6 +763,8 @@ it("drops own-pod claims when the rooms listing is missing, without marking them
     invitations: [{ room: foreign, verified: false }],
     truncated: false,
     ownUnchecked: false,
+    // Only listed rooms name their inbox items: the dropped own-pod claim names none.
+    notifications: { [foreign]: [`${INBOX}1.ttl`] },
   });
 });
 
@@ -803,4 +809,78 @@ it("treats a request with no explicit POST as a credential-free read", async () 
   expect(open).toHaveBeenLastCalledWith("https://8.8.4.4/profile", { credentials: "omit" });
   expect(await (await fetch("https://8.8.4.4/inbox/", { method: "post" })).text()).toBe("session");
   expect(session).toHaveBeenCalledTimes(1);
+});
+
+it("starts a fresh scan after a join instead of attaching to one that read the old rooms", async () => {
+  const { client, fetch } = await inboxFixture([]);
+  const { url: room } = await client.createRoom({ name: "Club", members: [BOB] });
+  await client.leave(room);
+  await writeInbox(client, [offer(room, dated(BOB, 1))]);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let waiting = false;
+  const transport: typeof globalThis.fetch = async (input, init) => {
+    if (String(input) === INBOX && !waiting) {
+      waiting = true;
+      await gate;
+    }
+    return fetch(input, init);
+  };
+  const reader = new ChatClient(transport, ROOT, ME, transport);
+  // This scan has read the joined rooms (without the room) and waits on the inbox listing.
+  const stale = reader.invitations();
+  await vi.waitFor(() => expect(waiting).toBe(true));
+  await reader.join(room);
+  const fresh = reader.invitations();
+  release();
+  expect((await stale).invitations.map((row) => row.room)).toEqual([room]);
+  // (sst-ndcw F9) The joined room is no longer offered by the scan asked for after the join.
+  expect((await fresh).invitations).toEqual([]);
+});
+
+it("checks a room again once its cached check is older than the TTL", async () => {
+  const { client, fetch } = await inboxFixture([]);
+  const { url: room } = await client.createRoom({ name: "Later", members: [BOB] });
+  await client.leave(room);
+  await writeInbox(client, [offer(room, dated(BOB, 1))]);
+  let forbidden = true;
+  const transport: typeof globalThis.fetch = (input, init) =>
+    forbidden && String(input) === `${room}index.ttl`
+      ? Promise.resolve(new Response(null, { status: 403 }))
+      : fetch(input, init);
+  const reader = new ChatClient(transport, ROOT, ME, transport);
+  const now = vi.spyOn(Date, "now");
+  try {
+    now.mockReturnValue(1_000_000);
+    expect(await rows(reader)).toEqual([]);
+    forbidden = false;
+    // (sst-ndcw F10) Within the TTL the "missing" check is reused...
+    now.mockReturnValue(1_000_000 + ROOM_CHECK_TTL_MS - 1);
+    expect(await rows(reader)).toEqual([]);
+    // ...and after it the room is read again, so the fixed room is offered without a reload.
+    now.mockReturnValue(1_000_000 + ROOM_CHECK_TTL_MS);
+    expect(await rows(reader)).toEqual([{ room, actor: BOB, name: "Later", verified: true }]);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it("names every inbox item behind a row, so a dismissal can be keyed by them", async () => {
+  const { client } = await inboxFixture([]);
+  const { url: room } = await client.createRoom({ name: "Club", members: [BOB] });
+  await client.leave(room);
+  const far = `${FOREIGN}chat/rooms/far/`;
+  await writeInbox(client, [
+    offer(room, dated(BOB, 3)),
+    offer(room, dated("https://forged.example/#me", 2)),
+    offer(far, dated(BOB, 1)),
+  ]);
+  const found = await client.invitations();
+  expect(found.invitations.map((row) => row.room)).toEqual([room, far]);
+  expect(found.notifications).toEqual({
+    [room]: [`${INBOX}0.ttl`, `${INBOX}1.ttl`],
+    [far]: [`${INBOX}2.ttl`],
+  });
 });

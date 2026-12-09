@@ -478,7 +478,20 @@ export function RoomView({
               setBusy(true);
               void actions
                 .leave(url)
-                .catch(() => toast.error("Couldn't leave this room"))
+                .then(
+                  // Leaving needs no confirmation: it only edits the user's room list, and
+                  // Undo joins again (sst-ndcw F18).
+                  () =>
+                    toast("You left this room", {
+                      action: {
+                        label: "Undo",
+                        onClick: () => {
+                          void actions.join(url).catch(() => toast.error("Couldn't rejoin"));
+                        },
+                      },
+                    }),
+                  () => toast.error("Couldn't leave this room"),
+                )
                 .finally(() => setBusy(false));
             }}
           >

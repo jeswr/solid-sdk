@@ -98,13 +98,14 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   that the scan itself was cut off: the inbox held more children than were read, or more than 100
   existing own rooms were claimed, so the check budget ran out. The UI shows a static notice then.
   `ownUnchecked` is true when the own rooms listing failed.
-  Dismissals keep at most twice the scan limit (600) rooms and never evict a room the current scan still returns; only rooms the scan no longer returns are trimmed, oldest first. The invitations list applies local dismissals first, then shows every verified row and the
+  Dismissals are keyed by the inbox items behind a row (`notifications`, server-assigned inbox child URLs), so a later Offer for a dismissed room shows the row again; a scan that names no items falls back to the room URL. They keep at most twice the scan limit (600) keys and never evict a key the current scan still returns; only keys the scan no longer returns are trimmed, oldest first. Each dismissal offers Undo in a toast. The invitations list applies local dismissals first, then shows every verified row and the
   first 20 unverified rows; when more remain it shows a static notice with a “Show all” button
   that reveals the rest in a bounded, scrollable list. With the pod-access
   reader, a missing inbox and any profile discovery failure are empty; inbox listing 5xx/network
   errors propagate. Concurrent callers (the sidebar and drawer copies) share one in-flight scan;
   each keeps its own cancellation, and the scan is aborted only when every caller has left. Scans
-  run one at a time.
+  run one at a time. A join or leave starts a fresh scan for later callers, because a scan started
+  before it read the old joined rooms.
   Own-pod claims are verified only for rooms that exist: the scan lists the user's own
   `chat/rooms/` container once and checks, through `room()` (pod scope retained, at most four at
   once, at most 100 rooms), only claimed rooms that appear in it, so forged claims for missing or
@@ -112,8 +113,9 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   and its URL is built from the normalised storage root (trailing slash guaranteed). A listing
   failure of any kind (403, 5xx, non-RDF, oversized) does not reject the scan: foreign rows stay,
   own-pod claims come back unverified without any room check, `ownUnchecked` is true, and the UI
-  says “Invitations to rooms in your pod could not be checked.” Results are cached per room while the inbox still offers it, so
-  neither copy nor a focus refresh re-reads an index. Own-pod claims are kept per room and
+  says “Invitations to rooms in your pod could not be checked.” Results are cached per room for five minutes while the inbox still offers it, so
+  neither copy nor a focus refresh re-reads an index meanwhile, and a room fixed later is found
+  without a reload. Own-pod claims are kept per room and
   sender before de-duplication: a room is listed with the newest claimed sender who is a loaded
   member, and dropped when no claimed sender is. An own-pod room whose index fails with a 4xx
   (other than 401, 408 and 429) or holds no room is dropped too, because the owner creates their
@@ -138,7 +140,7 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   invitations” dismisses every shown row. The heading leaves with the last row once focus moves
   off it, and stays whenever a notice is shown.
   Dismissals use the shared account ID set with Chat's key prefix and an identity-checked
-  envelope, retaining at most 600 container URLs (twice the scan limit, never evicting rooms the current scan returns) in guarded localStorage keyed by WebID; inbox
+  envelope, retaining at most 600 keys (twice the scan limit, never evicting keys the current scan returns) in guarded localStorage keyed by WebID; inbox
   resources are never deleted. Sidebar and drawer copies synchronize local dismissals.
   A single reader per client retains profile/inbox discovery. Mount, explicit retry/join and
   focus refreshes (30-second throttle)

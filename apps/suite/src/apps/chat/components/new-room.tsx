@@ -49,7 +49,6 @@ export function NewRoomPage() {
   const [error, setError] = useState("");
   const [created, setCreated] = useState<Room>();
   const id = useId();
-  const creation = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -128,16 +127,14 @@ export function NewRoomPage() {
                 const sessionVersion = accounts?.sessionVersion;
                 const sameAccount = () =>
                   !accounts || (!!account && accounts.isActiveAccount(account, sessionVersion));
-                creation.current?.abort();
-                const controller = new AbortController();
-                creation.current = controller;
+                // Not cancelled: a creation finishes after unmount, and busy blocks a second
+                // submit, so its invitations are never left marked "aborted" (sst-ndcw F17).
                 void (
                   tab === "dm"
-                    ? client.createDirect(people[0]?.webId as string, { signal: controller.signal })
+                    ? client.createDirect(people[0]?.webId as string)
                     : client.createRoom({
                         name: name.trim(),
                         members: people.map((person) => person.webId),
-                        signal: controller.signal,
                       })
                 )
                   .then(
