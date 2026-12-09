@@ -350,7 +350,8 @@ export class ProfileUnavailableError extends Error {
  * permissively (sst-ofi follow-up). Strict discovery refuses ambiguous, container, malformed,
  * outside-pod and ACL-untrusted registrations; generic reads still have to withhold what such a
  * registration names. This view follows every preferences and private-index pointer the profile
- * and preferences carry, through the pod-scoped redirects search seeding follows, and returns
+ * and preferences carry inside the pod (off-pod pointers are skipped, as search seeding skips
+ * them), through the pod-scoped redirects search seeding follows, and returns
  * each `solid:instance` and `solid:instanceContainer` of any registration `forClass`
  * SharedContext (canonical or a legacy alias). A missing pointer document (404/410) registers
  * nothing. A profile that cannot be read throws ProfileUnavailableError; any other read or parse
@@ -393,11 +394,17 @@ export async function registeredContextCandidates(pod: PodPort): Promise<string[
   }
   if (!profile) return [];
   const owner = new MemoryNode(pod.webId, profile, df);
-  const indexes = new Set(named(owner, PRIVATE));
-  for (const preferences of new Set(named(owner, PREFS))) {
+  // Pointers outside the pod (normal for an off-pod WebID whose preferences or index live on the
+  // WebID host) are skipped, as search seeding skips them: pod.read refuses them, and neither
+  // this server nor context_read can reach what they register. An in-pod pointer that cannot be
+  // read still fails closed.
+  const inPod = (urls: string[]) =>
+    urls.flatMap((url) => podScopedUrlOrUndefined({ podRoot: pod.root }, url) ?? []);
+  const indexes = new Set(inPod(named(owner, PRIVATE)));
+  for (const preferences of new Set(inPod(named(owner, PREFS)))) {
     const dataset = await read(preferences);
     if (dataset)
-      for (const index of named(new MemoryNode(pod.webId, dataset, df), PRIVATE))
+      for (const index of inPod(named(new MemoryNode(pod.webId, dataset, df), PRIVATE)))
         indexes.add(index);
   }
   const candidates = new Set<string>();

@@ -37,7 +37,8 @@ Public indexes never select context. Generic reads (pod_read, fetch, readRdf, re
 refuse the registered context document wherever it lives, and search discovers it first on its
 own budget and drops it from hits. Withholding fails closed: it enumerates every
 SharedContext registration permissively, so registrations context_read refuses are withheld
-too, and an unreadable preferences file or private index makes generic reads refuse. Reject redirects and aliases for every discovery/ACL/
+too, and an unreadable in-pod preferences file or private index makes generic reads refuse
+(off-pod pointers are skipped, as search seeding skips them). Reject redirects and aliases for every discovery/ACL/
 context read without requesting their targets. Redact with pkg-memory's shared Unicode
 card detector; retain original UTF-16 spans and the exported CARD_REDACTION marker.
 Before returning text reject public Write/Append/Control in WAC-Allow and verify the

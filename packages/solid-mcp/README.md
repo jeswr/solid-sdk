@@ -778,9 +778,13 @@ search seeding follows) and withholds every `solid:instance` and `solid:instance
 any registration for `agent:SharedContext` or a legacy alias. So a registration that
 `context_read` refuses (ambiguous, duplicate, container, malformed or outside-pod, behind an
 untrusted pointer ACL, or in an index lacking `solid:TypeIndex`) is still withheld, and a
-registered container withholds everything inside it. When a preferences file or private index
-the profile names cannot be read or parsed (other than 404/410), the registered context cannot
-be identified, so every generic read and `search` refuse with the same diagnostic until it can.
+registered container withholds everything inside it. Preferences and private-index pointers
+outside the configured pod (normal for an off-pod WebID whose settings live on the WebID host)
+are skipped, as search seeding skips them: this server cannot read them, and neither
+`context_read` nor search can reach what they register. When an in-pod preferences file or
+private index the profile names cannot be read or parsed (other than 404/410), the registered
+context cannot be identified, so every generic read and `search` refuse with the same diagnostic
+until it can.
 When the owner's profile itself cannot be read, there is no private Type Index to consult
 (`context_read` and search seeding cannot reach one either) and nothing is withheld beyond the
 reserved `agent/context/` path. `search` runs this first, on its own resource budget and
