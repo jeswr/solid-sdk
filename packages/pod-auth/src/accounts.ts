@@ -81,7 +81,8 @@ export interface AccountManager {
    */
   restore?(webId: string): Promise<Identity | null>;
   /**
-   * Sign an account out even when it never restored: a live account is removed as `remove` does;
+   * Sign an account out even when it never restored: a live account is removed as `remove` does,
+   * and a pointer another manager remembered for its WebID under a newer scope is forgotten too;
    * otherwise its remembered pointer's session scope is revoked and purged, then the pointer is
    * dropped (also when revocation fails, whose error then propagates). Rejects with
    * `UnknownAccountError` when the WebID is neither live nor remembered. Optional for the same
@@ -221,6 +222,26 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
       await entry.auth.logout({ scope: "session" });
     } finally {
       release(entry);
+      emit("change", undefined);
+    }
+  };
+  // Revoke and purge a pointer's scope first, so that a pointer is never dropped while its
+  // credentials remain; the pointer is dropped even when revocation fails.
+  const forgetPointer = async (pointer: Pointer) => {
+    const core = create(pointer.scope);
+    try {
+      await core.logout({ scope: "session" });
+    } finally {
+      disposeCore(core);
+      // Re-read: drop exactly this pointer, preserving a replacement another manager committed.
+      const remembered = await read();
+      const pointers = remembered.entries.filter(
+        (entry) => entry.webId !== pointer.webId || entry.scope !== pointer.scope,
+      );
+      const selected = pointers.some((entry) => entry.webId === remembered.active)
+        ? remembered.active
+        : active;
+      await persist(pointers, selected);
       emit("change", undefined);
     }
   };
@@ -438,27 +459,23 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
       enqueue(async () => {
         assertOpen();
         const live = entries.get(webId);
-        if (live !== undefined) return await removeEntry(live);
+        if (live !== undefined) {
+          try {
+            // Another manager may have signed this WebID in again under a newer scope: forgetting
+            // signs the account out, so that pointer and its credentials go too.
+            const newer = (await read()).entries.find(
+              (entry) => entry.webId === webId && entry.scope !== live.scope,
+            );
+            if (newer !== undefined) await forgetPointer(newer);
+          } finally {
+            await removeEntry(live);
+          }
+          return;
+        }
         const pointer = (await read()).entries.find((entry) => entry.webId === webId);
         if (pointer === undefined) throw new UnknownAccountError(webId);
         assertOpen();
-        // Revoke and purge first, so that a pointer is never dropped while its credentials remain.
-        const core = create(pointer.scope);
-        try {
-          await core.logout({ scope: "session" });
-        } finally {
-          disposeCore(core);
-          // Re-read: drop exactly this pointer, preserving a replacement another manager committed.
-          const remembered = await read();
-          const pointers = remembered.entries.filter(
-            (entry) => entry.webId !== pointer.webId || entry.scope !== pointer.scope,
-          );
-          const selected = pointers.some((entry) => entry.webId === remembered.active)
-            ? remembered.active
-            : active;
-          await persist(pointers, selected);
-          emit("change", undefined);
-        }
+        await forgetPointer(pointer);
       }),
     on: (event, handler) => {
       const handlers = listeners.get(event) ?? new Set();

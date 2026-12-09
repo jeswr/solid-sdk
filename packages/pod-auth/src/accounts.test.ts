@@ -1898,6 +1898,25 @@ test("forget targets the pointer remembered now, not a scope this manager once s
   expect(await f.load().restoreAll()).toEqual([]);
 });
 
+test("forget of a stale live account also signs out a newer scope another manager remembered", async () => {
+  const f = fixture();
+  const stale = f.load();
+  await stale.add({ webId: f.alice.webId });
+  await stale.add({ webId: f.bob.webId });
+  // Another manager (another tab) signs Alice in again under a new scope.
+  const other = f.load();
+  await other.add({ webId: f.alice.webId });
+  expect(f.records().filter(([, r]) => r.identity?.webId === f.alice.webId)).toHaveLength(1);
+  const revocations = f.alice.stats.revocations;
+  await stale.forget?.(f.alice.webId!);
+  expect(f.alice.stats.revocations).toBeGreaterThan(revocations);
+  expect(stale.accounts().map((i) => i.webId)).toEqual([f.bob.webId]);
+  expect(f.records().map(([, r]) => r.identity?.webId)).toEqual([f.bob.webId]);
+  expect(await stale.remembered?.()).toEqual([{ webId: f.bob.webId, live: true, active: true }]);
+  // A fresh manager restores nothing for Alice.
+  expect((await f.load().restoreAll()).map((i) => i.webId)).toEqual([f.bob.webId]);
+});
+
 // sst-279e: single-pointer restore and the remembered list.
 test("restore(webId) retries exactly one account that missed start-up restore, leaving live ones", async () => {
   const f = fixture();
