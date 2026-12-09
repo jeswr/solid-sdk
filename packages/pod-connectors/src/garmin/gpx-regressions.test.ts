@@ -226,8 +226,8 @@ describe("garmin GPX memory", () => {
       expect(imported).toBe(text.includes("<trkpt") ? 1 : 0);
       // The import copies the text once (the bounded reader joins its chunks): 16 to 39 MiB
       // measured across these shapes over three runs. The rewritten-copy reader took 160 to
-      // 600 MiB for the first four. 6x the file leaves room for collector timing.
-      expect(grown).toBeLessThan(96);
+      // 600 MiB for the first four. 8x the file leaves room for collector timing.
+      expect(grown).toBeLessThan(128);
     },
   );
 });

@@ -1155,7 +1155,8 @@ prefix (`<gpxtpx:time>`, `<x:trk>`) is an extension and never a GPX element. The
 (`MAX_GPX_TRACKS`) and per-track point caps are unchanged and are applied as the file is
 read; nothing after the 50th track is looked at. Reading costs about the file's own size in
 memory (measured at 63 MiB: +79 to +86 MiB for a realistic track against +73 MiB before the reader
-knew about comments, and no shape tried under the 64 MiB cap exhausts a 1 GiB heap).
+knew about comments, and the reader itself stays within a 1 GiB heap on every shape tried under
+the 64 MiB cap).
 
 A well-formed GPX file with no comment, CDATA section, DOCTYPE or markup character in an
 attribute value imports exactly as it did before (`src/garmin/gpx.test.ts` compares the two
