@@ -114,7 +114,7 @@ describe("categorisation rules", () => {
     const url = storeOf(c).resolve(RULES_FILE);
     let first = true;
     const flaky: MoneyClient = {
-      storageUrl: c.storageUrl,
+      ...c,
       fetch: async (input, init) => {
         const response = await c.fetch(input, init);
         if (init?.method === "PUT" && String(input) === url && first) {
@@ -133,14 +133,14 @@ describe("categorisation rules", () => {
   it("reports read failures and conflicting edits", async () => {
     const c = client();
     const failing: MoneyClient = {
-      storageUrl: c.storageUrl,
+      ...c,
       fetch: async () => new Response(null, { status: 500 }),
     };
     await expect(loadRules(failing)).rejects.toMatchObject({ status: 500 });
     await saveRules(c, () => [rule("a", "Tesco", "groceries")]);
     const url = storeOf(c).resolve(RULES_FILE);
     const racing: MoneyClient = {
-      storageUrl: c.storageUrl,
+      ...c,
       fetch: async (input, init) => {
         if (init?.method === "PUT" && String(input) === url) {
           // Someone else saves first, so this write's ETag is stale.
@@ -237,7 +237,7 @@ describe("categorisation rules", () => {
     expect(await resetRules(c)).toBe(false);
     expect((await loadRules(c)).rules).toHaveLength(1);
     const tagless: MoneyClient = {
-      storageUrl: c.storageUrl,
+      ...c,
       fetch: async (input, init) => {
         const response = await c.fetch(input, init);
         const headers = new Headers(response.headers);
@@ -253,7 +253,7 @@ describe("categorisation rules", () => {
     await write("{");
     await expect(resetRules(tagless)).rejects.toThrow("didn't say which version");
     const weak: MoneyClient = {
-      storageUrl: c.storageUrl,
+      ...c,
       fetch: async (input, init) => {
         const response = await c.fetch(input, init);
         const headers = new Headers(response.headers);
@@ -263,7 +263,7 @@ describe("categorisation rules", () => {
     };
     await expect(resetRules(weak)).rejects.toThrow("didn't say which version");
     const failing: MoneyClient = {
-      storageUrl: c.storageUrl,
+      ...c,
       fetch: async () => new Response(null, { status: 503 }),
     };
     await expect(loadRules(failing)).rejects.not.toBeInstanceOf(RulesFileError);
@@ -334,7 +334,7 @@ describe("categorisation rules", () => {
     const shard = storeOf(c).resolve("transactions/2026-11.ttl");
     let reads = 0;
     const racing: MoneyClient = {
-      storageUrl: c.storageUrl,
+      ...c,
       fetch: async (input, init) => {
         if ((init?.method ?? "GET") === "GET" && String(input) === shard && ++reads === 2) {
           const row = (await allTransactions(c)).find((value) => value.description === "Tesco 4");
@@ -372,7 +372,7 @@ describe("categorisation rules", () => {
     const rules = [rule("a", "tesco", G)];
     let puts = 0;
     const flaky = (failAt: number): MoneyClient => ({
-      storageUrl: c.storageUrl,
+      ...c,
       fetch: async (input, init) =>
         init?.method === "PUT" && String(input).includes("/transactions/") && ++puts === failAt
           ? new Response(null, { status: 500 })
