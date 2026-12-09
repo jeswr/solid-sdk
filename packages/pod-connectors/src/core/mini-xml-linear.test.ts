@@ -8,7 +8,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as main from "../../test/mini-xml-main.js";
-import { extractBlocks, extractElements, firstTagText, parseAttrs } from "./mini-xml.js";
+import {
+  decodeXmlEntities,
+  extractBlocks,
+  extractElements,
+  firstTagText,
+  parseAttrs,
+} from "./mini-xml.js";
 
 /** Deterministic generator (mulberry32), so a failure names a reproducible case. */
 function random(seed: number): () => number {
@@ -54,6 +60,21 @@ const PIECES = [
   "&amp;",
   "&#x41;",
   "&bogus;",
+  "&",
+  ";",
+  "#",
+  "&#",
+  "&#x",
+  "&#X1F3C3;",
+  "&#0;",
+  "&#55357;",
+  "&#x110000;",
+  "&#65;",
+  "&lt;",
+  "&gt;",
+  "&quot;",
+  "&apos;",
+  "&constructor;",
   "<T",
   "<T>",
   "<T ",
@@ -101,6 +122,7 @@ const LIMITS = [undefined, 0, 1, 2];
 const shape = (attrs: object) => [Object.entries(attrs), Object.getPrototypeOf(attrs)];
 
 function compare(xml: string, tags: readonly string[]): void {
+  expect(decodeXmlEntities(xml)).toBe(main.decodeXmlEntities(xml));
   expect(shape(parseAttrs(xml))).toEqual(shape(main.parseAttrs(xml)));
   for (const tag of tags) {
     expect(firstTagText(xml, tag)).toBe(main.firstTagText(xml, tag));
@@ -158,6 +180,10 @@ describe("flat XML reader on hostile input", () => {
     // A name runs to its end before a value is looked for: `1a` and `-a` hold the name `a`.
     expect(parseAttrs(`1a="x" -b='y' a.b:c-d="z"`)).toEqual({ a: "x", b: "y", "a.b:c-d": "z" });
     expect(parseAttrs(`a="first" a='last'`)).toEqual({ a: "last" });
+    // A caller can name the attributes it wants; the rest are read past, not kept.
+    const only = new Set(["b", "missing"]);
+    expect(parseAttrs(`a="1" b="&lt;2" c='3' b='last' xb="4"`, only)).toEqual({ b: "last" });
+    expect(parseAttrs(`a="1" c='3'`, only)).toEqual({});
     expect(parseAttrs(`a="it's" b='say "hi"' c=""`)).toEqual({ a: "it's", b: 'say "hi"', c: "" });
   });
 
@@ -187,6 +213,36 @@ describe("flat XML reader on hostile input", () => {
     );
     expect(Object.keys(many).length).toBe(400_000);
     expect(many.q199999).toBe("199999");
+  });
+
+  it("decodes megabytes of references in bounded memory and linear time", {
+    timeout: 20_000,
+  }, () => {
+    // 16 MiB of text, 3.3 million references: a decoder that keeps one record per match
+    // alive needs several hundred MiB here. The resident-set high-water mark is the proxy.
+    const text = "&amp;".repeat(3_355_443);
+    const before = process.resourceUsage().maxRSS;
+    const decoded = decodeXmlEntities(text);
+    const grownMiB = (process.resourceUsage().maxRSS - before) / 1024;
+    expect(decoded.length).toBe(3_355_443);
+    expect(decoded.startsWith("&&&")).toBe(true);
+    expect(grownMiB).toBeLessThan(200);
+    for (const hostile of [
+      "&".repeat(4 * n),
+      "&#".repeat(2 * n),
+      "&a".repeat(2 * n),
+      `&${"a".repeat(4 * n)}`,
+      `&#x${"f".repeat(4 * n)}`,
+      `&#${"9".repeat(4 * n)}`,
+      "&#x;&#;&;".repeat(n / 2),
+    ])
+      expect(decodeXmlEntities(hostile)).toBe(hostile);
+    expect(decodeXmlEntities(`a&lt;${"b".repeat(n)}&#x41;&nope;&amp;`)).toBe(
+      `a<${"b".repeat(n)}A&nope;&`,
+    );
+    // Exactly a batch of pieces, and one more.
+    expect(decodeXmlEntities("&lt;".repeat(2048))).toBe("<".repeat(2048));
+    expect(decodeXmlEntities("&lt;".repeat(2049))).toBe("<".repeat(2049));
   });
 
   it("reads megabytes of unterminated start tags in linear time", { timeout: 20_000 }, () => {

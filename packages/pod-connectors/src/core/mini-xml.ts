@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-// AUTHORED-BY Claude Fable 5.2 (linear start-tag and attribute scans)
+// AUTHORED-BY Claude Fable 5.2 (linear start-tag and attribute scans, batched entity decoding)
 /**
  * A minimal, dependency-free reader for the *flat, attribute-only* XML that
  * Apple Health's `export.xml` is built from. It is **not** a general XML
@@ -26,21 +26,55 @@ const DECODE: Record<string, string> = {
   apos: "'",
 };
 
-/** Decode the five predefined XML entities plus numeric character refs. */
+/** One entity or character reference at the scan position. */
+const REFERENCE = /&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/y;
+/** Decoded pieces are joined in batches, so the pieces of a long text cost no more than it. */
+const DECODE_BATCH = 4096;
+
+/**
+ * Decode the five predefined XML entities plus numeric character refs.
+ *
+ * One forward scan from `&` to `&`, with the result built in bounded batches: a text made of
+ * millions of references costs about its own size to decode (a global `replace` with a
+ * callback keeps one match record per reference alive until it finishes: gigabytes for a
+ * 64 MiB text).
+ */
 export function decodeXmlEntities(s: string): string {
-  return s.replace(/&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (whole, body: string) => {
-    if (body[0] === "#") {
-      const code =
-        body[1] === "x" || body[1] === "X"
-          ? Number.parseInt(body.slice(2), 16)
-          : Number.parseInt(body.slice(1), 10);
-      // References to anything XML 1.0 does not allow as a character (NUL, other C0
-      // controls, surrogates, U+FFFE/U+FFFF, beyond U+10FFFF) stay literal, like any
-      // other invalid reference, instead of decoding or throwing RangeError.
-      return isXmlChar(code) ? String.fromCodePoint(code) : whole;
+  let amp = s.indexOf("&");
+  if (amp < 0) return s;
+  const batches: string[] = [];
+  let pieces: string[] = [];
+  let from = 0;
+  while (amp >= 0) {
+    REFERENCE.lastIndex = amp;
+    const match = REFERENCE.exec(s);
+    if (match) {
+      pieces.push(s.slice(from, amp), reference(match[0], match[1] as string));
+      from = REFERENCE.lastIndex;
+      if (pieces.length >= DECODE_BATCH) {
+        batches.push(pieces.join(""));
+        pieces = [];
+      }
     }
-    return Object.hasOwn(DECODE, body) ? (DECODE[body] as string) : whole;
-  });
+    amp = s.indexOf("&", match ? from : amp + 1);
+  }
+  pieces.push(s.slice(from));
+  return batches.join("") + pieces.join("");
+}
+
+/** What one reference stands for, or the reference itself when it is not a valid one. */
+function reference(whole: string, body: string): string {
+  if (body[0] === "#") {
+    const code =
+      body[1] === "x" || body[1] === "X"
+        ? Number.parseInt(body.slice(2), 16)
+        : Number.parseInt(body.slice(1), 10);
+    // References to anything XML 1.0 does not allow as a character (NUL, other C0
+    // controls, surrogates, U+FFFE/U+FFFF, beyond U+10FFFF) stay literal, like any
+    // other invalid reference, instead of decoding or throwing RangeError.
+    return isXmlChar(code) ? String.fromCodePoint(code) : whole;
+  }
+  return Object.hasOwn(DECODE, body) ? (DECODE[body] as string) : whole;
 }
 
 /** XML 1.0 `Char`: tab, LF, CR, U+0020–U+D7FF, U+E000–U+FFFD and U+10000–U+10FFFF. */
@@ -182,14 +216,16 @@ const ATTR_EQUALS = /\s*=\s*(["'])/y;
 
 /**
  * Every `name="value"` and `name='value'` in `chunk` (the last of a repeated name wins), with
- * entity-decoded values. Text that is not an attribute is stepped over.
+ * entity-decoded values. Text that is not an attribute is stepped over. With `only`, just the
+ * attributes of those names are kept (and decoded): a caller that needs two attributes does
+ * not pay for a map of every attribute a hostile tag carries.
  *
  * Linear in the chunk. A name that no quoted value follows is passed in one step, because no
  * attribute can start inside it: every later start in the same name reaches the same failure.
  * A search for a closing quote fails at most once per quote character, since a failure means
  * no later value can open with that quote.
  */
-export function parseAttrs(chunk: string): XmlAttrs {
+export function parseAttrs(chunk: string, only?: ReadonlySet<string>): XmlAttrs {
   const out: Record<string, string> = {};
   let at = 0;
   for (;;) {
@@ -203,7 +239,7 @@ export function parseAttrs(chunk: string): XmlAttrs {
     const value = ATTR_EQUALS.lastIndex;
     const close = chunk.indexOf(equals[1] as string, value);
     if (close < 0) continue; // the quote never closes
-    out[name[0]] = decodeXmlEntities(chunk.slice(value, close));
+    if (!only || only.has(name[0])) out[name[0]] = decodeXmlEntities(chunk.slice(value, close));
     at = close + 1;
   }
 }

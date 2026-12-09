@@ -2,10 +2,47 @@
 /**
  * TEST-ONLY reference: the flat XML reader of `src/core/mini-xml.ts` exactly as it stood before
  * its start-tag and attribute scans were made linear (regular expressions that re-scan an
- * unterminated tag or a long word from every position). The differential tests compare the
+ * unterminated tag or a long word from every position) and its entity decoding was batched. The differential tests compare the
  * production reader against it; nothing in `src/` may import it.
  */
-import { decodeXmlEntities, type XmlAttrs, type XmlBlock } from "../src/core/mini-xml.js";
+import type { XmlAttrs, XmlBlock } from "../src/core/mini-xml.js";
+
+const DECODE: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/** Decode the five predefined XML entities plus numeric character refs. */
+export function decodeXmlEntities(s: string): string {
+  return s.replace(/&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (whole, body: string) => {
+    if (body[0] === "#") {
+      const code =
+        body[1] === "x" || body[1] === "X"
+          ? Number.parseInt(body.slice(2), 16)
+          : Number.parseInt(body.slice(1), 10);
+      // References to anything XML 1.0 does not allow as a character (NUL, other C0
+      // controls, surrogates, U+FFFE/U+FFFF, beyond U+10FFFF) stay literal, like any
+      // other invalid reference, instead of decoding or throwing RangeError.
+      return isXmlChar(code) ? String.fromCodePoint(code) : whole;
+    }
+    return Object.hasOwn(DECODE, body) ? (DECODE[body] as string) : whole;
+  });
+}
+
+/** XML 1.0 `Char`: tab, LF, CR, U+0020–U+D7FF, U+E000–U+FFFD and U+10000–U+10FFFF. */
+function isXmlChar(code: number): boolean {
+  return (
+    code === 0x9 ||
+    code === 0xa ||
+    code === 0xd ||
+    (code >= 0x20 && code <= 0xd7ff) ||
+    (code >= 0xe000 && code <= 0xfffd) ||
+    (code >= 0x10000 && code <= 0x10ffff)
+  );
+}
 
 /**
  * Yield the attribute maps of every `<tag …>` (self-closing or open) element.
