@@ -205,18 +205,18 @@ unpadded nonzero digits. Decimals use unpadded fixed-point notation, retaining
 fractional scale and signed zero (`2.00`, `-0`, `-0.00` are supported). Booleans
 use exactly `true` or `false`. Whitespace, plus signs, integer negative zero,
 exponents, shorthand fractions, `1`/`0` booleans and invalid scalar values throw
-the exported `UnsupportedLiteralLexicalFormError` (a `TypeError` with a `datatype`
-IRI property). These are RDFlib's stable scalar spellings, including its decimal
+the exported `UnsupportedLiteralLexicalFormError` (a `TypeError` whose `datatype`
+property is always one of the supported scalar datatype IRIs, never the rejected value). These are RDFlib's stable scalar spellings, including its decimal
 scale, rather than coercions of additional lexical forms.
 
 All other literal datatypes, including derived integer
 types, floating-point types, `xsd:time`, `xsd:duration`, `xsd:token`, binary types
 and custom datatypes, throw the exported `UnsupportedLiteralDatatypeError`
-(a `TypeError` with a `datatype` IRI property).
+(a `TypeError` with a fixed message; the rejected datatype IRI is not carried).
 
 Literals containing U+2028, U+2029, U+0085, U+000B, U+000C or U+001C–U+001E
-throw the exported `UnsupportedLiteralCharacterError` (a `TypeError` with the
-numeric `codePoint` property). These characters are rejected before normalization
+throw the exported `UnsupportedLiteralCharacterError` (a `TypeError` whose numeric
+`codePoint` is always one of these eight separators). These characters are rejected before normalization
 or hashing because Python's line splitting changes the reference hash input.
 Ordinary newlines, carriage returns and tabs remain supported. Literal validation
 applies to raw RDF/JS assertions, Turtle parsing, templates, batch metadata, TriG
@@ -443,13 +443,16 @@ including the string baseIRI overload, retain atomic behaviour. Each complete
 head/assertion/provenance/pubinfo envelope is validated once per graph; invalid shared
 assertions drop every user. Referenced batch source/entity graphs must also validate,
 including retraction context declared by `pkg:correspondenceBatch`, read with the
-same typed helper as the store. Malformed correspondence declarations still throw.
+same typed helper as the store. A nanopub with malformed metadata (a duplicated or
+missing head link, a head without the nanopub type, an unknown status, a malformed
+evidence annotation or correspondence declaration) is skipped with the exported fixed
+class `MALFORMED_METADATA` (`"MalformedMetadata"`); its IRI update links are still read.
 Only graphs referenced by retained nanopubs survive, including their batch graphs.
 Envelopes referencing a skipped nanopub ID as any graph name are also dropped with
 `SharedGraphWithSkipped`, transitively. No skipped head survives via sharing, so a
 nonempty retained result round-trips through the atomic serializer/parser.
 All-skipped input returns an empty dataset and nanopub list. Malformed TriG, absent
-heads and malformed metadata still throw. Reports contain only nanopub IDs and error
+heads and more heads than the cap still throw. Reports contain only nanopub IDs and error
 class names, never rejected values, datatypes or diagnostic messages. The
 validation error name defaults to `Error` for a non-Error throw or a falsy Error name.
 The supported literal parity set is unchanged (double/dateTimeStamp remain excluded).

@@ -50,6 +50,7 @@ async function fixture() {
     trash: vi.fn(async () => {}),
     destinationIsOwnerOnly: vi.fn<(url: string) => Promise<boolean>>(async () => true),
     noteTreatedAsPrivate: vi.fn<(url: string) => Promise<boolean>>(async () => true),
+    confirmPrivateWrite: vi.fn<(url: string, etag?: string) => Promise<boolean>>(async () => true),
   };
   const convert = createNoteDocsConverter();
   const documents = () =>

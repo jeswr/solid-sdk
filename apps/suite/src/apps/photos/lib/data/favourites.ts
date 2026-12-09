@@ -1,6 +1,11 @@
 // AUTHORED-BY Codex GPT-6
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
-import { PhotoIoError, setFavourite } from "../model";
+import {
+  PhotoIoError,
+  PrivateDestinationError,
+  setFavourite,
+  type VerifyDestination,
+} from "../model";
 import { requireEtag } from "./shared";
 
 export interface Preferences {
@@ -12,7 +17,15 @@ export interface PreferenceStore {
   read(): Promise<Preferences>;
   write(value: Preferences): Promise<void>;
 }
-export function preferenceStore(fetch: typeof globalThis.fetch, storage: string): PreferenceStore {
+/** `verifyDestination` (required) must show the Photos folder owner-only before each write. */
+export function preferenceStore(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  verifyDestination: VerifyDestination,
+): PreferenceStore {
+  // Fail closed: a caller that bypasses types and omits the check gets no writer.
+  if (typeof verifyDestination !== "function")
+    throw new TypeError("Owner-only destination checks are required");
   const root = new URL("photos/", storage).href;
   const url = `${root}preferences.json`;
   const scoped = createPodScopedFetch(root, { fetch });
@@ -39,6 +52,13 @@ export function preferenceStore(fetch: typeof globalThis.fetch, storage: string)
       };
     },
     async write(value) {
+      let ok = false;
+      try {
+        ok = await verifyDestination(root);
+      } catch {
+        /* An unreadable policy is a refusal. */
+      }
+      if (!ok) throw new PrivateDestinationError();
       const response = await scoped(url, {
         method: "PUT",
         headers: {

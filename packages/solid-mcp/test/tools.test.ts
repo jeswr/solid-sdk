@@ -221,7 +221,8 @@ describe("tool registry over a fetch-free portable pod", () => {
     expect(await search(pod, "needle")).toEqual([
       { url: note, name: "note", snippet: "literal: portable needle" },
     ]);
-    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, index, note]);
+    // Shared-context discovery reads the off-pod WebID first, on the same budget claim.
+    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, pod.webId, index, note]);
   });
 
   it.each([
@@ -252,7 +253,8 @@ describe("tool registry over a fetch-free portable pod", () => {
     expect(await search(pod, "needle")).toEqual([
       { url: note, name: "note", snippet: "literal: portable needle" },
     ]);
-    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, index, note]);
+    // Shared-context discovery reads the off-pod WebID first, on the same budget claim.
+    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, pod.webId, index, note]);
   });
 
   it.each([
@@ -295,13 +297,14 @@ describe("tool registry over a fetch-free portable pod", () => {
       url: url === pod.webId ? "https://identity.example/card" : url,
     }));
     expect(await search(pod, "needle", { maxResources: 2 })).toEqual([]);
-    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, index]);
+    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, pod.webId, index]);
     expect(pod.list).not.toHaveBeenCalled();
     pod.read.mockClear();
     expect(await search(pod, "needle", { maxResources: 4 })).toEqual([
       { url: note, name: "note", snippet: "literal: portable needle" },
     ]);
-    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, index, note]);
+    // Shared-context discovery reads the off-pod WebID first, on the same budget claim.
+    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, pod.webId, index, note]);
     expect(pod.read).toHaveBeenLastCalledWith(note, {
       accept: "text/turtle, application/ld+json;q=0.9",
     });

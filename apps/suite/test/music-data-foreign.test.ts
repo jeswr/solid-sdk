@@ -14,11 +14,12 @@ import { parseMusic } from "../src/apps/music/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const root = "https://foreign.test/";
+const owner = { webId: `${root}profile#me`, mode: "demo" as const };
 const url = `${musicRoot(root)}tracks/foreign.ttl`;
 
 it("normalizes foreign metadata once, retaining every credit and both membership directions without rewriting RDF", async () => {
   const pod = createDemoPod({ root });
-  await provision(pod.fetch, root);
+  await provision(pod.fetch, root, owner);
   const dataset = await parseMusic(
     await readFile(new URL("./music/fixtures/foreign.ttl", import.meta.url), "utf8"),
     url,

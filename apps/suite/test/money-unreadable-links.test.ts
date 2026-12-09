@@ -8,7 +8,11 @@ import {
   deleteCategory,
   saveCategories,
 } from "../src/apps/money/lib/data/categories";
-import { type MoneyClient, storeOf } from "../src/apps/money/lib/data/container";
+import {
+  type MoneyClient,
+  type MoneyOwnerClient,
+  storeOf,
+} from "../src/apps/money/lib/data/container";
 import { commitImport, previewImport, suggestMapping } from "../src/apps/money/lib/data/import";
 import {
   addTransaction,
@@ -16,6 +20,7 @@ import {
   bulkCategorise,
   deleteTransaction,
   READ_ONLY_TRANSACTION,
+  TRANSFER_LEGS_TOGETHER,
   UNREADABLE_DESCRIPTION,
   updateTransaction,
 } from "../src/apps/money/lib/data/ledger";
@@ -31,7 +36,12 @@ const rule: SavedRule = { id: "r1", match: "contains", value: "tesco", category:
 
 async function setup() {
   const pod = createDemoPod({ root, latency: 0 });
-  const client: MoneyClient = { fetch: pod.fetch, storageUrl: pod.root };
+  const client: MoneyOwnerClient = {
+    fetch: pod.fetch,
+    storageUrl: pod.root,
+    webId: `${pod.root}profile#me`,
+    mode: "demo",
+  };
   const account = await createAccount(client, "current", {
     name: "Current",
     type: "current",
@@ -171,14 +181,14 @@ describe("Money records with unreadable optional links", () => {
     const bad = await add("s2", "Tesco 2", "2026-09-02");
     await add("s3", "Tesco 3", "2026-10-01");
     const shard = await inject(client, bad.id, `<${V.category}> "Groceries"`);
-    expect(await categoriseByRules(client, [rule], categories)).toBe(2);
+    expect(await categoriseByRules(client, [rule], categories)).toEqual({ filed: 2, skipped: 1 });
     const byDescription = Object.fromEntries(
       (await allTransactions(client)).map((row) => [row.description, row.category]),
     );
     expect(byDescription).toEqual({ "Tesco 1": G, "Tesco 2": undefined, "Tesco 3": G });
     expect(await shardText(client, shard)).toContain('"Groceries"');
     // Running again neither fails nor touches the bad record.
-    expect(await categoriseByRules(client, [rule], categories)).toBe(0);
+    expect(await categoriseByRules(client, [rule], categories)).toEqual({ filed: 0, skipped: 1 });
     // Bulk categorise refuses up front rather than half-applying a selection.
     const ids = (await allTransactions(client)).map((row) => row.id);
     await expect(bulkCategorise(client, ids)).rejects.toThrow("links Money can't read");
@@ -246,5 +256,36 @@ describe("deleting a category used by a record with unreadable links (int6 money
       { id: `${root}money/categories.ttl#other`, label: "Other" },
     ]);
     await deleteCategory(client, `${root}money/categories.ttl#other`);
+  });
+});
+
+describe("an older producer's transfer node without account links (int6 money F2)", () => {
+  async function withLegacyTransfer() {
+    const context = await setup();
+    const legacy = await context.add("legacy", "Tesco transfer", "2026-10-31");
+    await inject(context.client, legacy.id, `a <${V.transferClass}>`);
+    const listed = must((await allTransactions(context.client)).find((r) => r.id === legacy.id));
+    expect(listed.unreadableLinks).toBeUndefined();
+    expect(listed.debitAccount ?? listed.creditAccount).toBeUndefined();
+    return { ...context, listed };
+  }
+  it("refuses an edit or move with the transfer message, not the unreadable-links one", async () => {
+    const { client, listed } = await withLegacyTransfer();
+    for (const postingTime of ["2026-10-30", "2026-11-01"])
+      await expect(updateTransaction(client, listed, { ...listed, postingTime })).rejects.toThrow(
+        TRANSFER_LEGS_TOGETHER,
+      );
+    expect(await allTransactions(client)).toHaveLength(1);
+  });
+  it("is skipped and counted by a rule run instead of aborting it", async () => {
+    const { client, add } = await withLegacyTransfer();
+    await add("s1", "Tesco 1", "2026-10-01");
+    expect(await categoriseByRules(client, [rule], categories)).toEqual({ filed: 1, skipped: 1 });
+    // Every retry finishes instead of stopping at the same row.
+    expect(await categoriseByRules(client, [rule], categories)).toEqual({ filed: 0, skipped: 1 });
+    const byDescription = Object.fromEntries(
+      (await allTransactions(client)).map((row) => [row.description, row.category]),
+    );
+    expect(byDescription).toEqual({ "Tesco 1": G, "Tesco transfer": undefined });
   });
 });

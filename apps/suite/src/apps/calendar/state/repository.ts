@@ -9,6 +9,7 @@ import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createPodClient } from "@jeswr/storage-client";
 import { termsEqual } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
+import type { PodSession } from "@/lib/session/pod-session";
 import {
   ensureTypeRegistrations,
   ProfileTypeIndexAnchor,
@@ -23,10 +24,11 @@ export interface CalendarAccount {
   fetch: typeof globalThis.fetch;
   /** Pristine public transport, never an authenticated session fetch. */
   publicFetch?: typeof globalThis.fetch;
-  /** The session mode. Only "demo" may use the demo pod's marker, never a real pod. */
-  mode?: string;
-  /** Replaces the owner-only checks, for tests. Defaults to the shared @jeswr/pod-access ones. */
-  privateDestination?: CalendarPrivacyChecks;
+  /**
+   * The trusted session's mode (`PodSession["mode"]`, set by shell code). Only "demo" may use
+   * the demo pod's marker, never a real pod.
+   */
+  mode?: PodSession["mode"];
 }
 /** Owner-only verification before a write and confirmation of the stored version after it. */
 export interface CalendarPrivacyChecks {
@@ -55,7 +57,6 @@ export class CalendarUnconfirmedError extends CalendarPrivacyError {
   }
 }
 function privacyChecks(account: CalendarAccount): CalendarPrivacyChecks {
-  if (account.privateDestination) return account.privateDestination;
   if (account.mode === "demo") {
     const verify = (url: string) =>
       verifyPrivateDemoAccess({ ...account, mode: "demo" }, url, account.webId);
@@ -214,6 +215,11 @@ export interface CreateCalendarOptions {
    * events folder is refused instead of reused (412). For calendars that are shared on creation.
    */
   exclusive?: boolean;
+  /**
+   * Replaces the owner-only checks, for tests only. A separate argument, never a field of the
+   * account, so spreading a wider object into the account cannot replace them (review B6).
+   */
+  privacy?: CalendarPrivacyChecks;
 }
 /**
  * Deletes a resource this call created, only while it still has the ETag this call obtained.
@@ -274,7 +280,7 @@ export async function createCalendar(
     creations.set(account, attempts);
   }
   const attempt = JSON.stringify([url, title.trim(), colour]);
-  const privacy = privacyChecks(account);
+  const privacy = options.privacy ?? privacyChecks(account);
   let creation = attempts.get(attempt);
   if (!creation) {
     // Prove the destination owner-only before any private byte is sent.

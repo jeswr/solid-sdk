@@ -135,3 +135,36 @@ it("refuses a note shared with one person when docs/ is not owner-only, but allo
   const result = await createNoteDocsConverter()(note, "copy", shared.dependencies);
   expect(result.url).toMatch(/\/docs\/[^/]+\.ttl$/);
 });
+
+it.each([
+  "copy",
+  "move",
+] as const)("%s: removes the written copy and refuses when Docs stops being owner-only during the write (sst-yavk)", async (mode) => {
+  const f = await fixture();
+  const http = f.dependencies.fetchImpl;
+  const pod = http.getMockImplementation() as typeof fetch;
+  http.mockImplementation(async (url, init) => {
+    const response = await pod(url, init);
+    if (init?.method === "PUT" && /\/docs\/[^/]+\.ttl$/.test(String(url)) && response.ok)
+      await pod(`${ROOT}docs/.acl`, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: `${wac(`${ROOT}docs/`, "acl:agentClass <http://xmlns.com/foaf/0.1/Agent>", "acl:Read")}\n<#o> a <${ACL}Authorization>; <${ACL}agent> <${WEBID}>; <${ACL}accessTo> <${ROOT}docs/>; <${ACL}default> <${ROOT}docs/>; <${ACL}mode> <${ACL}Read>, <${ACL}Write>, <${ACL}Control>.`,
+      });
+    return response;
+  });
+  const error = await createNoteDocsConverter()(note, mode, f.dependencies).catch((e) => e);
+  expect(error).toBeInstanceOf(CopyToDocsPrivacyError);
+  expect(error.left).toBeUndefined();
+  expect(f.stored().filter((url) => /\/docs\/[^/]+\.ttl$|\/assets\/.+\.png$/.test(url))).toEqual(
+    [],
+  );
+  expect(f.dependencies.trash).not.toHaveBeenCalled();
+});
+
+it("confirms a stored owner-only document with or without the written ETag (sst-yavk)", async () => {
+  const f = await fixture();
+  const document = await createNoteDocsConverter()(note, "copy", f.dependencies);
+  expect(await f.dependencies.confirmPrivateWrite(document.url)).toBe(true);
+  expect(await f.dependencies.confirmPrivateWrite(document.url, '"stale"')).toBe(false);
+});

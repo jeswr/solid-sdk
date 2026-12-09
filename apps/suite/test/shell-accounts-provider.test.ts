@@ -13,10 +13,10 @@ import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/s
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
 import { act, h, mount } from "./drive-ui-dom";
 
-const notices = vi.hoisted(() => ({ toast: vi.fn() }));
+const notices = vi.hoisted(() => ({ toast: vi.fn(), dismiss: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
-  toast: notices.toast,
+  toast: Object.assign(notices.toast, { dismiss: notices.dismiss }),
 }));
 
 const nativeCache = vi.hoisted(() => ({ purge: vi.fn() }));
@@ -74,6 +74,7 @@ function backend(account: SuiteAccount): SessionBackend {
 }
 beforeEach(() => {
   notices.toast.mockClear();
+  notices.dismiss.mockClear();
   nativeCache.purge.mockClear();
   localStorage.clear();
   localStorage.setItem(
@@ -941,4 +942,22 @@ describe("several accounts from one backend (SH-03)", () => {
     // The backend had committed it: it is told to remove the session nobody lists.
     expect(discard).toHaveBeenCalledExactlyOnceWith(three);
   });
+});
+
+it("dismisses the previous account's toasts on an in-place switch only (sst-78ot)", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.switchTo(one.id));
+  expect(notices.dismiss).not.toHaveBeenCalled();
+  // Dismissed while the previous account is still the active one. Sonner runs the dismissed
+  // toasts' callbacks a frame later; a commit they start (Tasks' pending delete) goes through
+  // the previous account's own session, which rejects it after the switch and never sends it
+  // as the next account (shell-pod-session-account-fetch.test.tsx).
+  let activeAtDismiss: unknown;
+  notices.dismiss.mockImplementationOnce(() => {
+    activeAtDismiss = accounts.active;
+  });
+  await act(() => accounts.switchTo(two.id));
+  expect(notices.dismiss).toHaveBeenCalledExactlyOnceWith();
+  expect(activeAtDismiss).toEqual(one);
+  expect(accounts.active).toEqual(two);
 });

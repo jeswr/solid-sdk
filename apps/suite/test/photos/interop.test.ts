@@ -11,6 +11,9 @@ import {
 } from "../../src/apps/photos/lib/model/index.js";
 import { mockPod } from "./pod.js";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const url = "https://pod.example/photos/items/a.ttl";
 it("round-trips thumbnails and DCT timestamps independently of EXIF", () => {
   const photo = {
@@ -45,6 +48,6 @@ it("reads both Photograph items and PM ImageObject subjects without changing the
   expect([...written.types]).toEqual(["https://schema.org/Photograph"]);
   const pod = mockPod();
   pod.files.set(url, { body: turtle, type: "text/turtle", etag: '"1"' });
-  const io = photoStorage(pod.fetch, "https://pod.example/");
+  const io = photoStorage(pod.fetch, "https://pod.example/", { verifyDestination: ownerOnly });
   expect((await io.loadPhotos(url)).photos).toEqual(photos);
 });

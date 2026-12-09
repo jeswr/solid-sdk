@@ -49,6 +49,7 @@ export {
   buildNanopublications,
   CLINICAL_TYPES,
   EPISTEMIC_STATUSES,
+  MALFORMED_METADATA,
   parseAssertion,
   parseNanopublications,
   parseNanopublicationsTolerant,

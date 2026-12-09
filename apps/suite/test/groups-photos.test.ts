@@ -18,6 +18,9 @@ import type { PodSession } from "../src/lib/session/pod-session";
 import { familySpaces } from "../src/shell/groups/family-spaces";
 import { act, h, mount } from "./drive-ui-dom";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const messages = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), success: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () => ({ toast: Object.assign(vi.fn(), messages) }));
 const NOW = "2026-11-01T12:00:00Z";
@@ -48,7 +51,7 @@ async function setup() {
     { storage, fetch: pod.fetch, webId: DEMO_WEBID },
     vi.fn().mockResolvedValue({ delivered: true, inbox: null }),
   );
-  const io = photoDataStorage(pod.fetch, DEMO_ROOT);
+  const io = photoDataStorage(pod.fetch, DEMO_ROOT, { verifyDestination: ownerOnly });
   let id = 0;
   const upload = async () => {
     const [result] = await uploadFiles(
@@ -63,6 +66,7 @@ async function setup() {
       ],
       {
         verifyDestination: async () => true,
+        confirmWrite: async () => true,
         encoder: {
           dimensions: async () => ({ width: 160, height: 100 }),
           stripLocation: async (v) => v,

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   Avatar,
@@ -87,6 +88,8 @@ export interface ShareSaveEvent {
   url: string;
   change: "people" | "general" | "group" | "additional";
 }
+/** The dialog's toasts render in its own region, inside the modal's focus trap. */
+const SHARE_TOASTER = "share-dialog";
 const emptyProfile = () => ({ loading: false });
 /** AUTHORED-BY Claude Opus 5.5: how long the reload that confirms a write may take. */
 export const SAVE_RELOAD_TIMEOUT_MS = 15_000;
@@ -412,6 +415,7 @@ function SharingContent({
         toasts.current.push(
           toast(`Removed access for ${person.name ?? person.webId}`, {
             duration: 8000,
+            toasterId: SHARE_TOASTER,
             ...(!sharingGrantPolicy(loaded).disabled && {
               action: {
                 label: "Undo",
@@ -889,7 +893,9 @@ function SharingContent({
           Done
         </Button>
       </footer>
-      <Toaster />
+      {/* The dialog's own region, inside the modal: the page's region is inert while it is
+          open, so an Undo there could not be reached. */}
+      <Toaster id={SHARE_TOASTER} />
     </>
   );
 }

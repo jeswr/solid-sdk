@@ -18,8 +18,11 @@ import {
   setupSharedContext,
   sharedContextUrl,
 } from "../src/context-tools.js";
+import { fetchDocument } from "../src/fetch.js";
 import { MemoryNode } from "../src/memory-context.js";
 import { PodOutput } from "../src/output.js";
+import { PERSONAL_DATA_DENIED } from "../src/personal-data.js";
+import { readRdf, readResource, search } from "../src/pod.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
 import { createSolidMcpServer } from "../src/server.js";
 import { makeFakePod } from "./fake-pod.js";
@@ -1496,5 +1499,248 @@ it("rejects a discovered slashless container identified by the backend", async (
   expect(await readSharedContext(pod)).toEqual({
     status: "error",
     reason: "registration_container",
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("generic reads of a context registered outside agent/context/ (sst-ofi)", () => {
+  const Sibling = `${ROOT}notes/other.md`;
+  /** Both notes are also ordinary Type Index instances, so search reaches them directly. */
+  async function registeredFixture(registerContext = true) {
+    const pod = await contextFixture();
+    await pod.write(Sibling, encode("British notes\n"), "text/markdown", {});
+    const store = registerContext ? registration() : new Store();
+    link(store, INDEX, RDF_TYPE, `${SOLID}TypeIndex`);
+    link(store, `${INDEX}#notes`, RDF_TYPE, `${SOLID}TypeRegistration`);
+    link(store, `${INDEX}#notes`, `${SOLID}forClass`, "https://schema.org/DigitalDocument");
+    for (const target of [Sibling, OTHER_CONTEXT])
+      link(store, `${INDEX}#notes`, `${SOLID}instance`, target);
+    await seedRdf(pod, INDEX, store);
+    return pod;
+  }
+
+  it("refuses pod_read, readRdf and fetch of the registered document only", async () => {
+    const pod = await registeredFixture();
+    for (const read of [readResource, readRdf, fetchDocument])
+      await expect(read(pod, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+    expect(await readResource(pod, Sibling)).toMatchObject({ text: "British notes\n" });
+    const client = await connect({ pod, readOnly: true });
+    for (const [name, args] of [
+      ["pod_read", { url: OTHER_CONTEXT }],
+      ["solid_read", { url: OTHER_CONTEXT }],
+      ["fetch", { id: OTHER_CONTEXT }],
+    ] as const) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError, name).toBe(true);
+      expect(JSON.stringify(result.content), name).not.toContain("British English");
+    }
+    // context_read remains the one path to the registered document.
+    expect(parse(await client.callTool({ name: "context_read", arguments: {} }))).toMatchObject({
+      status: "ok",
+      url: OTHER_CONTEXT,
+    });
+  });
+
+  it("omits the registered document from search hits and snippets", async () => {
+    const pod = await registeredFixture();
+    expect((await search(pod, "notes/")).map((hit) => hit.url)).toEqual([Sibling]);
+    expect(await search(pod, "preferences")).toEqual([]);
+    const client = await connect({ pod, readOnly: true });
+    const result = await client.callTool({ name: "search", arguments: { query: "notes/" } });
+    expect(JSON.stringify(result.content)).toContain(Sibling);
+    expect(JSON.stringify(result.content)).not.toContain(OTHER_CONTEXT);
+  });
+
+  it("leaves the same document readable when no context registration selects it", async () => {
+    const pod = await registeredFixture(false);
+    expect(await readResource(pod, OTHER_CONTEXT)).toMatchObject({ text: MARKDOWN });
+    expect((await search(pod, "notes/")).map((hit) => hit.url).sort()).toEqual(
+      [OTHER_CONTEXT, Sibling].sort(),
+    );
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("generic reads withhold a context strict discovery refuses (sst-ofi, fail closed)", () => {
+  const Sibling = `${ROOT}notes/other.md`;
+  const Second = `${ROOT}notes/second.md`;
+  const Unrelated = `${ROOT}docs/readme.md`;
+  /** Seed `context` as the private index, plus an ordinary registration search can seed from. */
+  async function fixture(context: Store) {
+    const pod = await contextFixture();
+    for (const [url, text] of [
+      [Sibling, "British notes\n"],
+      [Second, MARKDOWN],
+      [Unrelated, "Unrelated\n"],
+    ] as const)
+      await pod.write(url, encode(text), "text/markdown", {});
+    link(context, `${INDEX}#notes`, RDF_TYPE, `${SOLID}TypeRegistration`);
+    link(context, `${INDEX}#notes`, `${SOLID}forClass`, "https://schema.org/DigitalDocument");
+    for (const target of [Sibling, OTHER_CONTEXT, Second])
+      link(context, `${INDEX}#notes`, `${SOLID}instance`, target);
+    await seedRdf(pod, INDEX, context);
+    return pod;
+  }
+  async function expectWithheld(pod: PodPort, withheld: string[], readable: string[]) {
+    for (const url of withheld)
+      for (const read of [readResource, readRdf, fetchDocument])
+        await expect(read(pod, url), url).rejects.toThrow(PERSONAL_DATA_DENIED);
+    for (const url of readable) expect(await readResource(pod, url)).toHaveProperty("text");
+    const hits = (await search(pod, "notes/")).map((hit) => hit.url);
+    for (const url of withheld) expect(hits).not.toContain(url);
+    for (const url of readable.filter((url) => url.includes("/notes/")))
+      expect(hits).toContain(url);
+    const client = await connect({ pod, readOnly: true });
+    for (const url of withheld)
+      for (const [name, args] of [
+        ["pod_read", { url }],
+        ["fetch", { id: url }],
+      ] as const) {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError, name).toBe(true);
+        expect(JSON.stringify(result.content), name).not.toContain("British English");
+      }
+  }
+
+  it("withholds every instance of an ambiguous registration", async () => {
+    const pod = await fixture(registration([OTHER_CONTEXT, Second]));
+    expect(await readSharedContext(pod)).toEqual({
+      status: "error",
+      reason: "ambiguous_registration",
+    });
+    await expectWithheld(pod, [OTHER_CONTEXT, Second], [Sibling, Unrelated]);
+  });
+
+  it("withholds instances of duplicate canonical and legacy registrations", async () => {
+    const store = registration();
+    link(store, `${INDEX}#legacy`, RDF_TYPE, `${SOLID}TypeRegistration`);
+    link(
+      store,
+      `${INDEX}#legacy`,
+      `${SOLID}forClass`,
+      "https://w3id.org/jeswr/agent#SharedContext",
+    );
+    link(store, `${INDEX}#legacy`, `${SOLID}instance`, Second);
+    const pod = await fixture(store);
+    expect(await readSharedContext(pod)).toMatchObject({ reason: "ambiguous_registration" });
+    await expectWithheld(pod, [OTHER_CONTEXT, Second], [Sibling, Unrelated]);
+  });
+
+  it.each([
+    "instanceContainer",
+    "instance",
+  ])("withholds everything inside a registered container (%s)", async (predicate) => {
+    const store = registration([]);
+    link(store, `${INDEX}#context`, `${SOLID}${predicate}`, `${ROOT}notes/`);
+    const pod = await fixture(store);
+    expect(await readSharedContext(pod)).toMatchObject({ reason: "registration_container" });
+    await expectWithheld(pod, [OTHER_CONTEXT, Second, Sibling], [Unrelated]);
+  });
+
+  it.each(["untyped", "fragment"])("withholds a malformed (%s) registration", async (kind) => {
+    const store = registration(kind === "fragment" ? [`${OTHER_CONTEXT}#part`] : undefined);
+    if (kind === "untyped") new MemoryNode(`${INDEX}#context`, store, df).terms(RDF_TYPE).clear();
+    const pod = await fixture(store);
+    expect(await readSharedContext(pod)).toMatchObject({ reason: "malformed_registration" });
+    await expectWithheld(pod, [OTHER_CONTEXT], [Sibling, Second, Unrelated]);
+  });
+
+  it("withholds the registration behind an untrusted index ACL", async () => {
+    const pod = await fixture(registration());
+    const rules = ownerOnlyWacAcl(INDEX, OWNER, `${INDEX}.acl`);
+    link(rules, `${INDEX}.acl#owner`, `${ACL}agentClass`, "http://xmlns.com/foaf/0.1/Agent");
+    await seedRdf(pod, `${INDEX}.acl`, rules);
+    expect(await readSharedContext(pod)).toMatchObject({ reason: "pointer_acl_untrusted" });
+    await expectWithheld(pod, [OTHER_CONTEXT], [Sibling, Second, Unrelated]);
+  });
+
+  it("withholds a registration in an index strict discovery cannot accept", async () => {
+    const store = registration();
+    new MemoryNode(INDEX, store, df).terms(RDF_TYPE).clear();
+    const pod = await fixture(store);
+    expect(await readSharedContext(pod)).toMatchObject({ reason: "type_index_unreadable" });
+    await expectWithheld(pod, [OTHER_CONTEXT], [Sibling, Second, Unrelated]);
+  });
+
+  it("withholds registrations reached through the preferences file", async () => {
+    const pod = await fixture(registration([OTHER_CONTEXT, Second]));
+    await linkPreferences(pod);
+    await expectWithheld(pod, [OTHER_CONTEXT, Second], [Unrelated]);
+  });
+
+  it("refuses every generic read when the private index cannot be read", async () => {
+    const pod = await fixture(registration([OTHER_CONTEXT, Second]));
+    const read = pod.read;
+    pod.read = async (url, opts) => {
+      if (url === INDEX) throw new Error(`failed to read ${INDEX}: HTTP 500 Internal Server Error`);
+      return read(url, opts);
+    };
+    for (const url of [OTHER_CONTEXT, Unrelated])
+      for (const generic of [readResource, readRdf, fetchDocument])
+        await expect(generic(pod, url)).rejects.toThrow(PERSONAL_DATA_DENIED);
+    await expect(search(pod, "notes/")).rejects.toThrow(PERSONAL_DATA_DENIED);
+    const client = await connect({ pod, readOnly: true });
+    for (const [name, args] of [
+      ["pod_read", { url: Unrelated }],
+      ["fetch", { id: OTHER_CONTEXT }],
+      ["search", { query: "notes/" }],
+    ] as const) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError, name).toBe(true);
+      expect(JSON.stringify(result.content), name).toContain(PERSONAL_DATA_DENIED);
+      expect(JSON.stringify(result.content), name).not.toContain("British English");
+    }
+  });
+
+  it("skips preferences and index pointers outside the pod for an off-pod WebID", async () => {
+    const pod = await fixture(registration([OTHER_CONTEXT, Second]));
+    const externalOwner = "https://identity.example/card#me";
+    const offPodPrefs = "https://identity.example/settings/prefs.ttl";
+    const offPodIndex = "https://identity.example/settings/private.ttl";
+    const profile = new Store();
+    // An off-pod identity keeps its preferences and one private index on the WebID host; the
+    // other private index is in the pod and still governs what generic reads withhold.
+    link(profile, externalOwner, "http://www.w3.org/ns/pim/space#preferencesFile", offPodPrefs);
+    link(profile, externalOwner, `${SOLID}privateTypeIndex`, offPodIndex);
+    link(profile, externalOwner, `${SOLID}privateTypeIndex`, INDEX);
+    const read = pod.read;
+    const port: PodPort = {
+      ...pod,
+      webId: externalOwner,
+      read: async (url, opts) => {
+        if (url === externalOwner)
+          return { body: encode(serializeBoundedTurtle(profile)), contentType: "text/turtle" };
+        // The real port refuses any other off-pod URL with an error that carries no status.
+        if (!url.startsWith(ROOT)) throw new Error("pod-scope violation: outside the pod root");
+        return read(url, opts);
+      },
+    };
+    expect(await readResource(port, Unrelated)).toMatchObject({ text: "Unrelated\n" });
+    expect(await readResource(port, Sibling)).toMatchObject({ text: "British notes\n" });
+    for (const generic of [readResource, readRdf, fetchDocument])
+      await expect(generic(port, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+    const hits = (await search(port, "notes/")).map((hit) => hit.url);
+    expect(hits).toContain(Sibling);
+    expect(hits).not.toContain(OTHER_CONTEXT);
+    expect(hits).not.toContain(Second);
+    // An in-pod pointer that cannot be read still refuses every generic read.
+    port.read = async (url, opts) => {
+      if (url === INDEX) throw new Error("failed to read: HTTP 500 Internal Server Error");
+      if (url === externalOwner)
+        return { body: encode(serializeBoundedTurtle(profile)), contentType: "text/turtle" };
+      if (!url.startsWith(ROOT)) throw new Error("pod-scope violation: outside the pod root");
+      return read(url, opts);
+    };
+    await expect(readResource(port, Unrelated)).rejects.toThrow(PERSONAL_DATA_DENIED);
+  });
+
+  it("withholds nothing extra when the linked index or the profile does not exist", async () => {
+    const missingIndex = await fixture(registration());
+    await missingIndex.delete(INDEX, {});
+    expect(await readResource(missingIndex, OTHER_CONTEXT)).toMatchObject({ text: MARKDOWN });
+    // Without a readable profile no private Type Index can be found (context_read refuses too).
+    const noProfile = await fixture(registration());
+    await noProfile.delete(PROFILE, {});
+    expect(await readResource(noProfile, Unrelated)).toMatchObject({ text: "Unrelated\n" });
   });
 });

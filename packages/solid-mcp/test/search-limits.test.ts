@@ -10,6 +10,9 @@ const POD = "https://alice.example/pod/";
 const WEBID = `${POD}profile/card#me`;
 const INDEX = `${POD}settings/index.ttl`;
 const SOLID = "http://www.w3.org/ns/solid/terms#";
+// Search first discovers the registered shared context (sst-ofi), reading the profile document
+// on the shared budget; the crawl then reads the WebID again under the same budget claim.
+const PROFILE_DOC = `${POD}profile/card`;
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -48,7 +51,8 @@ describe.each([false, true])("search profile redirect policy (fetch PodPort: %s)
         return response;
       });
       expect(await search(source(fetch, webId), "match")).toEqual([]);
-      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([webId, POD]);
+      // An off-pod WebID is read as configured, so discovery requests it first.
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([webId, webId, POD]);
       expect(fetch.mock.calls.every(([, init]) => init?.redirect === "manual")).toBe(true);
       expect(read).not.toHaveBeenCalled();
       expect(cancel).toHaveBeenCalledOnce();
@@ -72,7 +76,7 @@ describe.each([false, true])("search profile redirect policy (fetch PodPort: %s)
       });
       const fetch = vi.fn(fixture.fetch);
       expect(await search(source(fetch, WEBID), "match")).toEqual([]);
-      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([WEBID, POD]);
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([PROFILE_DOC, WEBID, POD]);
       expect(fetch.mock.calls.every(([, init]) => init?.redirect === "manual")).toBe(true);
     }
   });
@@ -107,6 +111,7 @@ describe.each([false, true])("search profile redirect policy (fetch PodPort: %s)
     });
     expect((await search(source(fetch, WEBID), "avocado")).map((hit) => hit.url)).toEqual([note]);
     expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      PROFILE_DOC,
       WEBID,
       finalProfile,
       index,
@@ -135,9 +140,10 @@ describe.each([false, true])("search profile redirect policy (fetch PodPort: %s)
     const fetch = vi.fn(fixture.fetch);
     const hits = await search(source(fetch, WEBID), "avocado", { maxResources });
     expect(hits.map((hit) => hit.url)).toEqual(maxResources >= 5 ? [note] : []);
-    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(
-      [WEBID, first, last, INDEX, note, POD].slice(0, maxResources),
-    );
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      PROFILE_DOC,
+      ...[WEBID, first, last, INDEX, note, POD].slice(0, maxResources),
+    ]);
   });
 
   it("cancels a stalled redirected profile at the shared deadline", async () => {
@@ -146,7 +152,7 @@ describe.each([false, true])("search profile redirect policy (fetch PodPort: %s)
     const cancel = vi.fn();
     let signal: AbortSignal | null | undefined;
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
-      if (String(input) === WEBID) {
+      if (String(input).split("#")[0] === PROFILE_DOC) {
         return new Response(null, { status: 302, headers: { location: finalProfile } });
       }
       signal = init?.signal;
@@ -157,7 +163,8 @@ describe.each([false, true])("search profile redirect policy (fetch PodPort: %s)
     const result = search(source(fetch, WEBID), "avocado", { maxTimeMs: 25 });
     await vi.advanceTimersByTimeAsync(25);
     expect(await result).toEqual([]);
-    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([WEBID, finalProfile]);
+    // Shared-context withholding follows the redirect first and stalls there.
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([PROFILE_DOC, finalProfile]);
     expect(signal?.aborted).toBe(true);
     expect(cancel).toHaveBeenCalledOnce();
   });
@@ -285,12 +292,12 @@ describe("one bounded search across discovery and scanning", () => {
     ).toEqual([]);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(
       stage === "profile"
-        ? [WEBID, POD]
+        ? [PROFILE_DOC, WEBID, POD]
         : stage === "index"
-          ? [WEBID, INDEX, POD]
+          ? [PROFILE_DOC, WEBID, INDEX, POD]
           : stage === "container"
             ? [POD]
-            : [WEBID, INDEX, note, POD],
+            : [PROFILE_DOC, WEBID, INDEX, note, POD],
     );
   });
 
@@ -354,9 +361,9 @@ describe("one bounded search across discovery and scanning", () => {
         stage === "container"
           ? [POD, finalUrl, note]
           : stage === "index"
-            ? [WEBID, INDEX, finalUrl, note, POD]
+            ? [PROFILE_DOC, WEBID, INDEX, finalUrl, note, POD]
             : // Portable authorization checks the resolved resource separately.
-              [WEBID, INDEX, note, finalUrl, finalUrl, POD],
+              [PROFILE_DOC, WEBID, INDEX, note, finalUrl, finalUrl, POD],
       );
     }
   });
@@ -406,7 +413,14 @@ describe("one bounded search across discovery and scanning", () => {
     const fetch = vi.fn(pod.fetch);
     const hits = await search({ fetch, podRoot: POD, webId: WEBID }, "avocado");
     expect(hits).toEqual([{ url: note, name: "123", snippet: "literal: avocado" }]);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([WEBID, INDEX, note, binary, POD]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      PROFILE_DOC,
+      WEBID,
+      INDEX,
+      note,
+      binary,
+      POD,
+    ]);
     for (const [, init] of fetch.mock.calls) {
       expect(new Headers(init?.headers).get("accept")).toContain("text/turtle");
     }
@@ -450,12 +464,12 @@ describe("one bounded search across discovery and scanning", () => {
     expect(hits).toEqual([]);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(
       stage === "profile"
-        ? [WEBID, POD]
+        ? [PROFILE_DOC, WEBID, POD]
         : stage === "index"
-          ? [WEBID, INDEX, POD]
+          ? [PROFILE_DOC, WEBID, INDEX, POD]
           : stage === "container"
             ? [POD]
-            : [WEBID, INDEX, note, POD],
+            : [PROFILE_DOC, WEBID, INDEX, note, POD],
     );
   });
 
@@ -502,7 +516,7 @@ describe("one bounded search across discovery and scanning", () => {
     });
     const hits = await search({ fetch, podRoot: POD, webId: WEBID }, "avocado");
     expect(hits.map((hit) => hit.url)).toEqual([note]);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([WEBID, index, note, POD]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([PROFILE_DOC, WEBID, index, note, POD]);
   });
 
   it.each([
@@ -544,8 +558,15 @@ describe("one bounded search across discovery and scanning", () => {
     const fetch = vi.fn(pod.fetch);
     const hits = await search({ fetch, podRoot: POD, webId: WEBID }, "match", { maxResources: 4 });
     expect(hits).toHaveLength(2);
-    expect(fetch).toHaveBeenCalledTimes(4);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([WEBID, INDEX, urls[0], urls[1]]);
+    // Discovery's profile read shares the WebID's budget claim.
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      PROFILE_DOC,
+      WEBID,
+      INDEX,
+      urls[0],
+      urls[1],
+    ]);
   });
 
   it("caps index document discovery and hinted container requests", async () => {
@@ -558,7 +579,8 @@ describe("one bounded search across discovery and scanning", () => {
     });
     const fetch = vi.fn(pod.fetch);
     await search({ fetch, podRoot: POD, webId: WEBID }, "x", { maxResources: 3 });
-    expect(fetch).toHaveBeenCalledTimes(3);
+    // Discovery's profile read shares the WebID's budget claim.
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 
   it("counts the root and each child once and respects depth zero", async () => {

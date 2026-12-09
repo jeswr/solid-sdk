@@ -33,7 +33,12 @@ or container identity. Duplicate registrations, unsafe instances and unreadable 
 malformed linked documents return `{status:"error",reason}` without registration URLs.
 Classify registrations with suite-vocab's `canonicalize`, as pod-type-index does; legacy
 SharedContext aliases count toward ambiguity and receive every canonical validation.
-Public indexes never select context. Reject redirects and aliases for every discovery/ACL/
+Public indexes never select context. Generic reads (pod_read, fetch, readRdf, resource reads)
+refuse the registered context document wherever it lives, and search discovers it first on its
+own budget and drops it from hits. Withholding fails closed: it enumerates every
+SharedContext registration permissively, so registrations context_read refuses are withheld
+too, and an unreadable in-pod preferences file or private index makes generic reads refuse
+(off-pod pointers are skipped, as search seeding skips them). Reject redirects and aliases for every discovery/ACL/
 context read without requesting their targets. Redact with pkg-memory's shared Unicode
 card detector; retain original UTF-16 spans and the exported CARD_REDACTION marker.
 Before returning text reject public Write/Append/Control in WAC-Allow and verify the

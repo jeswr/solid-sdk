@@ -248,7 +248,10 @@ test("a local fictional file changes source, reprojects another owner, and disab
   ).toBeVisible();
   await expect(sheet).toContainText("Mar 2025");
   await expect(
-    sheet.getByRole("link", { name: "Open source: Fictional imported journal", exact: true }),
+    sheet.getByRole("link", {
+      name: "Open source on example.org (opens in a new tab)",
+      exact: true,
+    }),
   ).toHaveAttribute("referrerpolicy", "no-referrer");
   await accessible(page);
   await sheet.getByRole("button", { name: "Close", exact: true }).click();

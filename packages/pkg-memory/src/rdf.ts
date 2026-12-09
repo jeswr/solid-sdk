@@ -227,7 +227,7 @@ const scalarLexicalForms = new Map([
 
 function validateLiteral(term: Literal): void {
   if (!supportedLiteralDatatypes.has(term.datatype.value))
-    throw new UnsupportedLiteralDatatypeError(term.datatype.value);
+    throw new UnsupportedLiteralDatatypeError();
   // These characters split Python's N-Triples hash input into additional lines.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: explicitly reject the control characters in the parity policy.
   const separator = /[\u2028\u2029\u0085\u000b\u000c\u001c-\u001e]/u.exec(term.value);

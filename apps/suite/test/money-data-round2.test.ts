@@ -24,7 +24,12 @@ const input = {
 } as const;
 async function setup() {
   const pod = createDemoPod({ root: "https://round2.example/", latency: 0 });
-  const client = { fetch: pod.fetch, storageUrl: pod.root };
+  const client = {
+    fetch: pod.fetch,
+    storageUrl: pod.root,
+    webId: `${pod.root}profile#me`,
+    mode: "demo" as const,
+  };
   const account = await createAccount(client, "current", input);
   const value = {
     account: account.id,
@@ -35,16 +40,16 @@ async function setup() {
   };
   return { pod, client, account, value, store: storeOf(client) };
 }
-function intercept(
-  client: MoneyClient,
+function intercept<C extends MoneyClient>(
+  client: C,
   handler: (url: string, init?: RequestInit) => Promise<Response | undefined>,
-): MoneyClient {
+): C {
   return {
     ...client,
     fetch: async (url, init) => (await handler(String(url), init)) ?? client.fetch(url, init),
   };
 }
-function lostWrite(client: MoneyClient, suffix: string) {
+function lostWrite<C extends MoneyClient>(client: C, suffix: string) {
   return intercept(client, async (url, init) => {
     if (init?.method === "PUT" && url.endsWith(suffix)) {
       await client.fetch(url, init);

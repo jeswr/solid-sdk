@@ -29,7 +29,12 @@ import { must } from "./money/helpers";
 
 async function setup() {
   const pod = createDemoPod({ root: "https://recovery.example/", latency: 0 });
-  const client = { fetch: pod.fetch, storageUrl: pod.root };
+  const client = {
+    fetch: pod.fetch,
+    storageUrl: pod.root,
+    webId: `${pod.root}profile#me`,
+    mode: "demo" as const,
+  };
   const a = await createAccount(client, "current", {
     name: "Current",
     type: "current",
@@ -46,10 +51,10 @@ async function setup() {
   });
   return { client, store: storeOf(client), a, row };
 }
-function intercept(
-  client: MoneyClient,
+function intercept<C extends MoneyClient>(
+  client: C,
   handler: (url: string, init?: RequestInit) => Promise<Response | undefined>,
-): MoneyClient {
+): C {
   return {
     ...client,
     fetch: async (input, init) => (await handler(String(input), init)) ?? client.fetch(input, init),

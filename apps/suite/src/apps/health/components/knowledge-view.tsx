@@ -26,7 +26,11 @@ type Tab = (typeof TABS)[number];
 export function KnowledgeView() {
   const { session } = useHealth();
   return (
-    <KnowledgeProvider key={`${session.mode}:${session.webId}`} session={session}>
+    <KnowledgeProvider
+      key={`${session.mode}:${session.webId}`}
+      // Only the mode and WebID: this route skips the boot storage check, so no pod access.
+      session={{ mode: session.mode, webId: session.webId }}
+    >
       <KnowledgePage />
     </KnowledgeProvider>
   );
