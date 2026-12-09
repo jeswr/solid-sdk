@@ -78,8 +78,16 @@ export interface PodAuthOptions {
   ui: {
     getWebId(): Promise<string>;
     chooseIssuer?(issuers: string[]): Promise<string>;
-    /** Return the complete callback URL, including state, code and issuer parameters. */
-    getCode(authorizationUrl: URL, signal: AbortSignal): Promise<string>;
+    /**
+     * Return the complete callback URL, including state, code and issuer parameters. `context`
+     * says which issuer and account the authorization is for, so a host can bind or check its
+     * sign-in window; pod-auth always passes it (optional only for direct callers).
+     */
+    getCode(
+      authorizationUrl: URL,
+      signal: AbortSignal,
+      context?: AuthorizationRequestContext,
+    ): Promise<string>;
   };
   lws?: { subject: "oidc-id-token" | { cid: CidSubject } };
   allowInsecureLoopback?: boolean;
@@ -108,6 +116,27 @@ export interface PodAuthOptions {
    * Not accepted together with a CID agent subject (`lws.subject.cid`).
    */
   fetch?: typeof fetch;
+}
+
+/**
+ * What a `ui.getCode` call is asked to authorize. It is context for the host's own checks, never
+ * proof of who will sign in: the protocol engine still validates the callback's state and issuer.
+ */
+export interface AuthorizationRequestContext {
+  /**
+   * The issuer whose authorization endpoint `authorizationUrl` is, as its authorization server
+   * metadata names it (the engine requires the callback's `iss` to equal it). Null when the
+   * endpoint cannot be attributed to exactly one issuer.
+   */
+  issuer: string | null;
+  /**
+   * The WebID the account was selected with: the login hint or the `ui.getWebId` answer during
+   * `login()`, otherwise the signed-in or restored account's selection. Null when only an issuer
+   * was selected or no account is selected yet. A selection, not an authenticated identity.
+   */
+  webId: string | null;
+  /** This core's `sessionScope` (an account manager gives each account its own), or null. */
+  sessionScope: string | null;
 }
 
 /** Existing CID identity and its caller-owned signing key; no key is generated implicitly. */

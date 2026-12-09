@@ -33,7 +33,15 @@ unsubscribe();
 ```
 
 `ui.getCode` returns the complete callback URL, including its `state`, `code` and `iss` parameters.
-The UI hook owns popup/redirect cleanup and must honor its abort signal. To let the user cancel a
+The UI hook owns popup/redirect cleanup and must honor its abort signal. Its third argument, an
+`AuthorizationRequestContext`, says what the authorization is for, so a host can bind or check its
+sign-in window per account rather than only per attempt: `issuer` is the issuer whose authorization
+endpoint the URL is, as its metadata names it (null when two issuers advertise the same endpoint);
+`webId` is the WebID the account was selected with (the hint or `ui.getWebId` answer during
+`login()`, otherwise the signed-in or restored account's selection; null for an issuer-only
+selection or before any account is selected); `sessionScope` is the core's `sessionScope` (each
+account manager account has its own) or null. It is context, not proof: the engine still validates
+the callback's `state` and `iss`. Hooks that ignore it keep working. To let the user cancel a
 sign-in, pass `auth.login(hint, { signal })`: on abort the popup's signal and the attempt's requests
 abort, and the call rejects once the attempt has wound down, with stored sessions left alone. If a
 grant had already arrived when the abort was seen, pod-auth discards it with a full `logout()` first. Protocol validation, PKCE,
