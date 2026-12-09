@@ -1,10 +1,17 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
+import { scenes } from "../src/apps/photos/demo/images";
+import { createAlbum } from "../src/apps/photos/lib/data/albums";
+import { preferenceStore, setFavourites } from "../src/apps/photos/lib/data/favourites";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { takeoutFailure } from "../src/apps/photos/lib/data/takeout-import";
 import { uploadFiles } from "../src/apps/photos/lib/data/upload";
-import { type ImageEncoder, PrivateDestinationError } from "../src/apps/photos/lib/model";
+import {
+  type ImageEncoder,
+  PrivateDestinationError,
+  PrivateWriteUnconfirmedError,
+} from "../src/apps/photos/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const ROOT = "https://owner.demo.pod/";
@@ -28,19 +35,38 @@ const files = [
   { name: "b.webm", original: new Blob(["b"], { type: "video/webm" }) },
 ];
 let next = 0;
-const options = (verifyDestination: (container: string) => Promise<boolean>) => ({
+const photo = {
+  name: "a",
+  contentUrl: `${ROOT}photos/originals/a.jpg`,
+  thumbnailUrl: `${ROOT}photos/thumbs/a.webp`,
+  keywords: [],
+  exif: {},
+};
+const options = (
+  verifyDestination: (container: string, flags?: { created?: boolean }) => Promise<boolean>,
+  confirmWrite: (url: string, version: { etag?: string }) => Promise<boolean> = async () => true,
+) => ({
   encoder,
   stripLocation: false,
   now: NOW,
   id: () => `photo-${++next}`,
   verifyDestination,
+  confirmWrite,
 });
 
 describe("owner-only upload destination", () => {
   it("fails closed at runtime when the check is omitted by a caller that bypasses types", async () => {
     const { io, puts } = setup();
     await expect(uploadFiles(io, files, options(undefined as never))).rejects.toThrow(TypeError);
-    await expect(io.uploadPhotos([], encoder, NOW, undefined as never)).rejects.toThrow(TypeError);
+    await expect(
+      uploadFiles(io, files, { ...options(async () => true), confirmWrite: undefined as never }),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      io.uploadPhotos([], encoder, NOW, async () => true, undefined as never),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      io.uploadPhotos([], encoder, NOW, undefined as never, async () => true),
+    ).rejects.toThrow(TypeError);
     expect(puts).toEqual([]);
   });
   it.each([
@@ -59,17 +85,29 @@ describe("owner-only upload destination", () => {
       expect(!result.ok && result.error).toBeInstanceOf(PrivateDestinationError);
     expect(puts).toEqual([]);
   });
-  it("uploads once every container is verified, checking each container once per batch", async () => {
+  it("uploads once every container is verified, re-checking for each file of a batch (N7)", async () => {
     const { io, puts } = setup();
     const verify = vi.fn(async (_container: string) => true);
     const results = await uploadFiles(io, files, options(verify));
     expect(results.every((result) => result.ok)).toBe(true);
     expect(puts.length).toBe(6);
-    expect(verify.mock.calls.map(([container]) => container).sort()).toEqual([
+    const containers = [
       `${ROOT}photos/items/`,
       `${ROOT}photos/originals/`,
       `${ROOT}photos/thumbs/`,
-    ]);
+    ];
+    expect(verify.mock.calls.map(([container]) => container).sort()).toEqual(
+      [...containers, ...containers].sort(),
+    );
+  });
+  it("tells the check which containers this upload has just created (N9)", async () => {
+    const { io } = setup();
+    const verify = vi.fn(async (_container: string, _options?: { created?: boolean }) => true);
+    await uploadFiles(io, files, options(verify));
+    const created = verify.mock.calls.map(([container, flags]) => [container, flags?.created]);
+    // The first file creates the three folders; the second finds them already there.
+    expect(created.slice(0, 3).every(([, flag]) => flag === true)).toBe(true);
+    expect(created.slice(3).every(([, flag]) => flag === false)).toBe(true);
   });
   it("does not remember a refusal and can upload after the destination is made private", async () => {
     const { io, puts } = setup();
@@ -89,6 +127,127 @@ describe("owner-only upload destination", () => {
       reason: error.message,
     });
     expect(error.message).not.toMatch(/turn off|disable/iu);
+  });
+});
+
+describe("after-write confirmation of uploads", () => {
+  it("confirms each stored resource against the ETag its write returned", async () => {
+    const { io } = setup();
+    const confirm = vi.fn(async (_url: string, _version: { etag?: string }) => true);
+    const [result] = await uploadFiles(
+      io,
+      [files[0] as never],
+      options(async () => true, confirm),
+    );
+    expect(result?.ok).toBe(true);
+    const urls = confirm.mock.calls.map(([url]) => url);
+    expect(urls).toHaveLength(3);
+    expect(urls[0]).toMatch(/photos\/items\/.+\.ttl$/u);
+    expect(urls[1]).toMatch(/photos\/originals\/.+\.webm$/u);
+    expect(urls[2]).toMatch(/photos\/thumbs\/.+\.webp$/u);
+    for (const [url, version] of confirm.mock.calls) {
+      const head = await io.read(url).catch(() => undefined);
+      if (head) expect(version.etag).toBe(head.etag);
+    }
+  });
+  it.each([
+    ["refused", async () => false],
+    [
+      "unreadable",
+      async () => {
+        throw new Error("policy unreadable");
+      },
+    ],
+  ])("removes everything the upload wrote when confirmation is %s, and never reports success", async (_name, confirm) => {
+    const { io } = setup();
+    const confirmWrite = vi.fn(confirm);
+    const [result] = await uploadFiles(
+      io,
+      [files[0] as never],
+      options(async () => true, confirmWrite),
+    );
+    expect(result?.ok).toBe(false);
+    const error = !result?.ok && result?.error;
+    expect(error).toBeInstanceOf(PrivateWriteUnconfirmedError);
+    expect((error as PrivateWriteUnconfirmedError).removed).toBe(true);
+    expect((error as Error).message).not.toMatch(/turn off|disable|https?:/iu);
+    for (const folder of ["items/", "originals/", "thumbs/"])
+      expect(await io.list(`${io.root}${folder}`)).toEqual([]);
+  });
+  it("refuses at the second resource without confirming the rest", async () => {
+    const { io } = setup();
+    const confirmWrite = vi.fn(async (url: string) => !url.includes("/originals/"));
+    const [result] = await uploadFiles(
+      io,
+      [files[0] as never],
+      options(async () => true, confirmWrite),
+    );
+    expect(!result?.ok && result?.error).toBeInstanceOf(PrivateWriteUnconfirmedError);
+    expect(confirmWrite).toHaveBeenCalledTimes(2);
+    expect(await io.list(`${io.root}items/`)).toEqual([]);
+  });
+});
+
+describe("one read of each upload (cs81 / F4)", () => {
+  it("writes the prepared bytes without reading or preparing the file a second time", async () => {
+    const { io } = setup();
+    const [scene] = scenes[0];
+    const original = new Blob([Uint8Array.from(atob(scene), (c) => c.charCodeAt(0))], {
+      type: "image/png",
+    });
+    const read = vi.spyOn(original, "arrayBuffer");
+    const dimensions = vi.spyOn(encoder, "dimensions");
+    const [result] = await uploadFiles(io, [{ name: "a.png", original }], options(async () => true));
+    expect(result?.ok).toBe(true);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(dimensions).toHaveBeenCalledTimes(1);
+    dimensions.mockRestore();
+  });
+});
+
+describe("owner-only checks on other Photos writes (N8)", () => {
+  function guarded(allow: boolean) {
+    const pod = createDemoPod({ root: ROOT });
+    const writes: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (init?.method === "PUT" && !String(input).endsWith("/")) writes.push(String(input));
+      return pod.fetch(input, init);
+    };
+    const verify = vi.fn(async (_container: string, _flags?: { created?: boolean }) => allow);
+    return {
+      io: photoDataStorage(fetch, ROOT, { verifyDestination: verify }),
+      fetch,
+      writes,
+      verify,
+    };
+  }
+  it("refuses album, keyword and trash writes into a container not shown owner-only", async () => {
+    const { io, writes, verify } = guarded(false);
+    await expect(createAlbum(io, "Holiday", NOW)).rejects.toBeInstanceOf(PrivateDestinationError);
+    await expect(
+      io.savePhoto(`${ROOT}photos/items/a.ttl`, photo, { create: true }),
+    ).rejects.toBeInstanceOf(PrivateDestinationError);
+    expect(writes).toEqual([]);
+    const containers = verify.mock.calls.map(([container]) => container);
+    expect(containers).toEqual([`${ROOT}photos/albums/`, `${ROOT}photos/items/`]);
+    // The album folder was just created by this client, so its access may be set up.
+    expect(verify.mock.calls[0]?.[1]).toEqual({ created: true });
+  });
+  it("writes once the container is shown owner-only", async () => {
+    const { io, writes } = guarded(true);
+    const album = await createAlbum(io, "Holiday", NOW);
+    expect(writes).toEqual([album.url]);
+  });
+  it("refuses a favourites write when the Photos folder is not shown owner-only", async () => {
+    const { fetch, writes } = guarded(false);
+    const store = preferenceStore(fetch, ROOT, async () => false);
+    await expect(
+      setFavourites(store, [`${ROOT}photos/items/a.ttl#it`], true),
+    ).rejects.toBeInstanceOf(PrivateDestinationError);
+    expect(writes).toEqual([]);
+    const allowed = preferenceStore(fetch, ROOT, async () => true);
+    await setFavourites(allowed, [`${ROOT}photos/items/a.ttl#it`], true);
+    expect(writes).toEqual([`${ROOT}photos/preferences.json`]);
   });
 });
 
@@ -118,5 +277,9 @@ describe("recent owner-only results across per-file uploads (N12)", () => {
     answer = true;
     expect(await guard(container)).toBe(true);
     expect(verify).toHaveBeenCalledTimes(5);
+    // A container this client has just created is always checked, so access can be set up.
+    expect(await guard(container, { created: true })).toBe(true);
+    expect(verify).toHaveBeenCalledTimes(6);
+    expect(verify).toHaveBeenLastCalledWith(container, { created: true });
   });
 });

@@ -193,7 +193,7 @@ it("uploads original, thumbnail, then metadata with create-only preconditions", 
     original: new Blob([tiffFixture()], { type: "image/tiff" }),
     stripLocation: false,
   };
-  const [uploaded] = await io.uploadPhotos([input], encoder, now, allow);
+  const [uploaded] = await io.uploadPhotos([input], encoder, now, allow, allow);
   expect(uploaded?.photo.contentUrl).toBe(`${storage}photos/originals/a.tif`);
   expect((await io.loadPhoto(url)).photo?.thumbnailUrl).toBe(`${storage}photos/thumbs/a.webp`);
   expect([...pod.files.keys()].slice(-3)).toEqual([
@@ -201,13 +201,15 @@ it("uploads original, thumbnail, then metadata with create-only preconditions", 
     `${storage}photos/thumbs/a.webp`,
     url,
   ]);
-  expect(await io.uploadPhotos([], encoder, now, allow)).toEqual([]);
-  await expect(io.uploadPhotos([input], encoder, now, allow)).rejects.toMatchObject({
+  expect(await io.uploadPhotos([], encoder, now, allow, allow)).toEqual([]);
+  await expect(io.uploadPhotos([input], encoder, now, allow, allow)).rejects.toMatchObject({
     status: 412,
   });
   const next = { ...input, id: "b" };
   pod.failures.set(`PUT ${storage}photos/thumbs/b.webp`, 507);
-  await expect(io.uploadPhotos([next], encoder, now, allow)).rejects.toMatchObject({ status: 507 });
+  await expect(io.uploadPhotos([next], encoder, now, allow, allow)).rejects.toMatchObject({
+    status: 507,
+  });
   expect(pod.files.has(`${storage}photos/items/b.ttl`)).toBe(false);
 });
 
@@ -220,10 +222,12 @@ it("uploads batches and later photos, then recovers trash with CSS response beha
     original: new Blob([tiffFixture()], { type: "image/tiff" }),
     stripLocation: false,
   };
-  expect(await io.uploadPhotos([input, { ...input, id: "b" }], encoder, now, allow)).toHaveLength(
-    2,
+  expect(
+    await io.uploadPhotos([input, { ...input, id: "b" }], encoder, now, allow, allow),
+  ).toHaveLength(2);
+  expect(await io.uploadPhotos([{ ...input, id: "c" }], encoder, now, allow, allow)).toHaveLength(
+    1,
   );
-  expect(await io.uploadPhotos([{ ...input, id: "c" }], encoder, now, allow)).toHaveLength(1);
   const actor = `${storage}profile/card#me`;
   const trash = await trashPhoto(io, url, "a", actor, now);
   expect(await restorePhoto(io, trash)).toBe(url);
@@ -253,6 +257,7 @@ it.each([
     ],
     encoder,
     now,
+    allow,
     allow,
   );
   expect(io.root).toBe(`${storage}photos/`);

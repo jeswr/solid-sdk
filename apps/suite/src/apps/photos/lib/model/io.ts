@@ -21,7 +21,7 @@ import {
 import type { DatasetCore } from "@rdfjs/types";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
-import { type ImageEncoder, preparePhoto, type UploadInput } from "./upload.js";
+import { type ImageEncoder, type PreparedPhoto, preparePhoto, type UploadInput } from "./upload.js";
 
 export class PhotoIoError extends Error {
   constructor(
@@ -41,6 +41,38 @@ export class PrivateDestinationError extends Error {
     this.name = "PrivateDestinationError";
   }
 }
+/**
+ * A written upload could not be confirmed owner-only afterwards. `removed` is true only when
+ * every resource this upload created was deleted against its own strong ETag. The message
+ * names no file, URL or policy.
+ */
+export class PrivateWriteUnconfirmedError extends PrivateDestinationError {
+  constructor(readonly removed: boolean) {
+    super();
+    this.message = removed
+      ? "Photos couldn't confirm that your upload is private to you, so it was removed."
+      : "Photos couldn't confirm that your upload is private to you. Check who can access your Photos folder.";
+    this.name = "PrivateWriteUnconfirmedError";
+  }
+}
+/**
+ * Owner-only check for a destination container. `created` is true only when this client has
+ * just created the container and written nothing into it, so owner-only access may be set up.
+ * Resolves true only when the container is verifiably owner-only; false or a throw refuses.
+ */
+export type VerifyDestination = (
+  container: string,
+  options?: { created?: boolean },
+) => Promise<boolean>;
+/** After-write check: the stored version (bound to `etag` when given) and its container are owner-only. */
+export type ConfirmPrivateWrite = (url: string, version: { etag?: string }) => Promise<boolean>;
+export interface PhotoStorageOptions {
+  /** Checked on the containing container before every RDF document write (albums, trash, edits). */
+  verifyDestination?: VerifyDestination;
+}
+function strongEtag(etag: string | null): string | undefined {
+  return etag !== null && /^"[^"\r\n]*"$/.test(etag) ? etag : undefined;
+}
 export type Precondition = { create: true } | { etag: string };
 function condition(value: Precondition): Record<string, string> {
   if ("create" in value) return { "if-none-match": "*" };
@@ -49,12 +81,28 @@ function condition(value: Precondition): Record<string, string> {
 }
 
 /** Fetch is mandatory, scoped to the app container including redirect hops. */
-export function photoStorage(fetch: typeof globalThis.fetch, storage: string) {
+export function photoStorage(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  options: PhotoStorageOptions = {},
+) {
   const base = httpIri(storage);
   if (!base.endsWith("/") || new URL(base).hash || new URL(base).search)
     throw new TypeError("Expected a storage container URL");
   const root = new URL("photos/", base).href;
   const scoped = createPodScopedFetch(root, { fetch });
+  /** Containers this client created and has not yet verified (owner-only access may be set up). */
+  const fresh = new Set<string>();
+  async function verified(check: VerifyDestination, container: string) {
+    const created = fresh.delete(container);
+    let ok = false;
+    try {
+      ok = await check(container, { created });
+    } catch {
+      /* An unreadable policy is a refusal. */
+    }
+    if (!ok) throw new PrivateDestinationError();
+  }
   async function read(url: string) {
     return fetchRdf(documentUrl(url), { fetch: scoped, headers: { "cache-control": "no-cache" } });
   }
@@ -69,6 +117,8 @@ export function photoStorage(fetch: typeof globalThis.fetch, storage: string) {
     return { etag: response.headers.get("etag") };
   }
   async function write(url: string, dataset: DatasetCore, precondition: Precondition) {
+    if (options.verifyDestination)
+      await verified(options.verifyDestination, new URL(".", documentUrl(url)).href);
     return put(url, await serializePhotos(dataset), "text/turtle", precondition);
   }
   async function remove(url: string, etag: string) {
@@ -121,6 +171,8 @@ export function photoStorage(fetch: typeof globalThis.fetch, storage: string) {
         }
       }
       if (!response.ok && response.status !== 412) throw new PhotoIoError(url, response.status);
+      // A successful create-only PUT made this container: it may be set up as owner-only.
+      if (response.ok) fresh.add(url);
     }
   }
   return {
@@ -175,41 +227,90 @@ export function photoStorage(fetch: typeof globalThis.fetch, storage: string) {
       inputs: readonly UploadInput[],
       encoder: ImageEncoder,
       now: string,
-      /** Resolves true only when a container is verifiably owner-only; false or a throw refuses. */
-      verifyDestination: (container: string) => Promise<boolean>,
+      verifyDestination: VerifyDestination,
+      confirmWrite: ConfirmPrivateWrite,
     ) {
-      // Fail closed: a caller that omits the owner-only check must not write unchecked.
-      if (typeof verifyDestination !== "function")
-        throw new TypeError("An owner-only destination check is required");
-      const uploaded = [];
+      requireChecks(verifyDestination, confirmWrite);
       // Prepare before creating/writing resources, so invalid inputs do not publish metadata.
-      for (const input of inputs) {
-        const prepared = await preparePhoto(storage, input, encoder, now);
-        await ensureContainers(["", "originals/", "thumbs/", "items/"]);
-        // Containers exist now, so their effective policy can be read; nothing private is written
-        // until every destination has been shown to be owner-only.
-        for (const path of ["originals/", "thumbs/", "items/"]) {
-          let verified = false;
-          try {
-            verified = await verifyDestination(new URL(path, root).href);
-          } catch {
-            /* An unreadable policy is a refusal. */
-          }
-          if (!verified) throw new PrivateDestinationError();
-        }
-        await put(prepared.photo.contentUrl, prepared.original, prepared.original.type, {
-          create: true,
-        });
-        await put(prepared.photo.thumbnailUrl as string, prepared.thumbnail, "image/webp", {
-          create: true,
-        });
-        const result = await write(prepared.itemUrl, buildPhoto(prepared.itemUrl, prepared.photo), {
-          create: true,
-        });
-        uploaded.push({ ...prepared, ...result });
-      }
+      const uploaded = [];
+      for (const input of inputs)
+        uploaded.push(
+          ...(await uploadPrepared(
+            [await preparePhoto(storage, input, encoder, now)],
+            verifyDestination,
+            confirmWrite,
+          )),
+        );
       return uploaded;
     },
+    /** Write photos already prepared by `preparePhoto`, without reading or stripping them again. */
+    uploadPrepared,
   };
+  async function uploadPrepared<T extends PreparedPhoto>(
+    items: readonly T[],
+    verifyDestination: VerifyDestination,
+    confirmWrite: ConfirmPrivateWrite,
+  ) {
+    requireChecks(verifyDestination, confirmWrite);
+    const uploaded = [];
+    for (const prepared of items) {
+      await ensureContainers(["", "originals/", "thumbs/", "items/"]);
+      // Containers exist now, so their effective policy can be read; nothing private is written
+      // until every destination has been shown to be owner-only. Each file re-checks, so a
+      // policy change during a long batch is seen before the next file.
+      for (const path of ["originals/", "thumbs/", "items/"])
+        await verified(verifyDestination, new URL(path, root).href);
+      const create = { create: true } as const;
+      const { contentUrl, thumbnailUrl } = prepared.photo;
+      const original = await put(contentUrl, prepared.original, prepared.original.type, create);
+      const thumbnail = await put(thumbnailUrl as string, prepared.thumbnail, "image/webp", create);
+      const result = await put(
+        prepared.itemUrl,
+        await serializePhotos(buildPhoto(prepared.itemUrl, prepared.photo)),
+        "text/turtle",
+        create,
+      );
+      // After-write confirmation: each stored version and its container are still owner-only.
+      await confirmUploaded(confirmWrite, [
+        [prepared.itemUrl, result.etag],
+        [contentUrl, original.etag],
+        [thumbnailUrl as string, thumbnail.etag],
+      ]);
+      uploaded.push({ ...prepared, ...result });
+    }
+    return uploaded;
+  }
+  /** On any refusal, delete what this upload created (item first) and refuse. */
+  async function confirmUploaded(
+    confirmWrite: ConfirmPrivateWrite,
+    written: readonly (readonly [string, string | null])[],
+  ) {
+    for (const [url, etag] of written) {
+      const bound = strongEtag(etag);
+      let ok = false;
+      try {
+        ok = await confirmWrite(url, bound === undefined ? {} : { etag: bound });
+      } catch {
+        /* An unreadable policy is a refusal. */
+      }
+      if (ok) continue;
+      let removed = true;
+      for (const [target, version] of written) {
+        const match = strongEtag(version);
+        try {
+          if (match === undefined) throw new TypeError("No strong ETag to delete against");
+          await remove(target, match);
+        } catch {
+          removed = false;
+        }
+      }
+      throw new PrivateWriteUnconfirmedError(removed);
+    }
+  }
+}
+function requireChecks(verify: unknown, confirm: unknown) {
+  // Fail closed: a caller that omits an owner-only check must not write unchecked.
+  if (typeof verify !== "function" || typeof confirm !== "function")
+    throw new TypeError("Owner-only destination checks are required");
 }
 export type PhotoStorage = ReturnType<typeof photoStorage>;

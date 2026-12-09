@@ -60,6 +60,7 @@ function setup() {
   const upload = (id = "photo", now = NOW, changes = {}) =>
     uploadFiles(io, [{ name: "photo.png", original: png, ...changes }], {
       verifyDestination: async () => true,
+      confirmWrite: async () => true,
       encoder,
       stripLocation: true,
       now,
@@ -251,6 +252,7 @@ describe("Photos recovery regressions", () => {
     const original = animatedPng();
     const options = {
       verifyDestination: async () => true,
+      confirmWrite: async () => true,
       encoder: { ...encoder, stripLocation: browserEncoder.stripLocation },
       stripLocation: true,
       now: NOW,
@@ -612,6 +614,7 @@ describe("Photos recovery regressions", () => {
       (
         await uploadFiles(s.io, [{ name: "photo.png", original: png }], {
           verifyDestination: async () => true,
+          confirmWrite: async () => true,
           encoder,
           stripLocation: false,
           now: NOW,

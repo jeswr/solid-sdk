@@ -73,15 +73,12 @@ function readAlbum(url: string, dataset: DatasetCore, tolerant: boolean): Album 
   const members = elements.length
     ? elements
         .map((element) => {
-          if (
-            !element.item ||
-            !element.position ||
-            !Number.isInteger(element.position) ||
-            element.position < 1
-          ) {
+          // Named and blank items read their position alike (pr531 F7).
+          const position = element.position ?? element.numericPosition;
+          if (!element.item || !position || !Number.isInteger(position) || position < 1) {
             throw new TypeError("Invalid album ListItem");
           }
-          return { item: element.item, position: element.position };
+          return { item: element.item, position };
         })
         .sort((a, b) => a.position - b.position || a.item.localeCompare(b.item))
         .map(({ item }) => item)

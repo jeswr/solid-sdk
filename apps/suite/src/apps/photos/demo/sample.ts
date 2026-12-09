@@ -2,7 +2,7 @@
 import type { PodSession } from "../../../lib/session/pod-session";
 import { changeMembers, coverAlbum, createAlbum, saveAlbum } from "../lib/data/albums";
 import { preferenceStore, setFavourites } from "../lib/data/favourites";
-import { destinationGuard } from "../lib/data/private-destination";
+import { destinationConfirmer, destinationGuard } from "../lib/data/private-destination";
 import { statusOf } from "../lib/data/shared";
 import { photoDataStorage } from "../lib/data/storage";
 import { uploadFiles } from "../lib/data/upload";
@@ -79,6 +79,7 @@ async function seed(session: PodSession) {
           now: date,
           id: () => `sample-${index + 1}`,
           verifyDestination: destinationGuard(session),
+          confirmWrite: destinationConfirmer(session),
         },
       )
     )[0];

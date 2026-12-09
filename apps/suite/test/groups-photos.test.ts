@@ -63,6 +63,7 @@ async function setup() {
       ],
       {
         verifyDestination: async () => true,
+        confirmWrite: async () => true,
         encoder: {
           dimensions: async () => ({ width: 160, height: 100 }),
           stripLocation: async (v) => v,

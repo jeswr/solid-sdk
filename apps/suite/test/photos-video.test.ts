@@ -402,6 +402,7 @@ describe("video upload and Takeout data paths", () => {
       now: NOW,
       stripLocation: false,
       verifyDestination: async () => true,
+      confirmWrite: async () => true,
     };
     expect((await uploadFiles(io, [input], options))[0]?.ok).toBe(false);
     fail = false;
@@ -451,6 +452,7 @@ describe("video upload and Takeout data paths", () => {
           items.map((item) => ({ name: item.name, original: item.file, metadata: item.metadata })),
           {
             verifyDestination: async () => true,
+            confirmWrite: async () => true,
             encoder: encoder(2.5),
             id: () => `takeout-${++id}`,
             now: NOW,
