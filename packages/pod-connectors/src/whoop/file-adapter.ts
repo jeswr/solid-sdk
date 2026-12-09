@@ -65,6 +65,7 @@ export function createWhoopFileAdapter(maxRecords = MAX_RECORDS): FileImportAdap
           ctx.signal?.throwIfAborted();
           if (!headers) {
             headers = parseCsv(record).headers.map(normal);
+            /* v8 ignore next -- @preserve: newestRows refused this same header before its rows reached parse */
             if (headers.some((h) => !h) || new Set(headers).size !== headers.length)
               throw new Error("Ambiguous WHOOP CSV headers.");
             const has = (header: string) => headers?.includes(normal(header));
@@ -80,7 +81,7 @@ export function createWhoopFileAdapter(maxRecords = MAX_RECORDS): FileImportAdap
                     ? "sleep"
                     : has("Cycle start time")
                       ? "cycle"
-                      : undefined;
+                      : /* v8 ignore next -- @preserve: newestRows admits only headers with one of the three start columns */ undefined;
             const required =
               kind === "workout"
                 ? "Workout start time"
@@ -209,6 +210,7 @@ export function createWhoopFileAdapter(maxRecords = MAX_RECORDS): FileImportAdap
           if (Object.keys(entry.values).length || kind === "workout") records.push(entry);
           else if (kind !== "cycle") ctx.skip();
         }
+        /* v8 ignore next -- @preserve: every call passes a header record that newestRows read from the same text */
         if (!headers) throw new Error("Missing WHOOP CSV header.");
       }
       if (await isZip(file)) {
@@ -244,6 +246,7 @@ export function createWhoopFileAdapter(maxRecords = MAX_RECORDS): FileImportAdap
           if (entry.size > MAX_WHOOP_ENTRY_BYTES)
             throw new Error("WHOOP CSV exceeds the 16 MiB entry limit.");
           const sink = cappedSink(MAX_WHOOP_ENTRY_BYTES, async (bytes) => {
+            /* v8 ignore next -- @preserve: entry.size is at most this cap and readZipEntry refuses output beyond entry.size */
             if (!bytes) throw new Error("WHOOP CSV exceeds the entry limit.");
             sources.push({ name, text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) });
           });
