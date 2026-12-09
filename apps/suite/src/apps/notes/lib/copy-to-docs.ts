@@ -4,7 +4,11 @@
 // AUTHORED-BY Claude Fable 5.2
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
-import { checkOwnerOnly, createOwnerOnlyDestinationVerifier } from "@jeswr/pod-access";
+import {
+  checkOwnerOnly,
+  createOwnerOnlyDestinationChecks,
+  createOwnerOnlyDestinationVerifier,
+} from "@jeswr/pod-access";
 import type { StorageClient } from "@jeswr/storage-client";
 import { uploadPodImage } from "../../docs/lib/editor/image-upload";
 import { buildDocument, parseDocument } from "../../docs/lib/model/document";
@@ -23,9 +27,12 @@ import type { StoredNote } from "./model/store";
 export type NoteDocsMode = "copy" | "move";
 /** Raised before anything is written when the Docs destination could expose private text. */
 export class CopyToDocsPrivacyError extends Error {
-  constructor() {
+  /** `left`: a copy written before the check failed that could not be removed again. */
+  constructor(readonly left?: string) {
     super(
-      "Docs can't be confirmed as private, so this note wasn't copied. Make your Docs folder private (only you) and try again.",
+      left
+        ? "The copy in Docs couldn't be confirmed as private and couldn't be removed. Open it in Docs and check who can see it."
+        : "Docs can't be confirmed as private, so this note wasn't copied. Make your Docs folder private (only you) and try again.",
     );
     this.name = "CopyToDocsPrivacyError";
   }
@@ -36,9 +43,12 @@ export function createNoteDocsPrivacy(options: {
   podRoot: string;
   webId: string;
   openStorage: () => StorageClient | Promise<StorageClient>;
-}): Pick<Dependencies, "destinationIsOwnerOnly" | "noteTreatedAsPrivate"> {
+}): Pick<Dependencies, "destinationIsOwnerOnly" | "noteTreatedAsPrivate" | "confirmPrivateWrite"> {
   const { podRoot, webId, openStorage } = options;
+  const checks = createOwnerOnlyDestinationChecks({ podRoot, ownerWebId: webId, openStorage });
   return {
+    confirmPrivateWrite: (url, etag) =>
+      checks.confirmPrivateWrite(url, etag === undefined ? {} : { etag }),
     destinationIsOwnerOnly: createOwnerOnlyDestinationVerifier({
       podRoot,
       ownerWebId: webId,
@@ -86,6 +96,11 @@ interface Dependencies {
   /** True only when the shared owner-only verifier proves the destination owner-only. */
   destinationIsOwnerOnly: (url: string) => Promise<boolean>;
   /**
+   * After the write: true only when the stored version (this ETag, when given) and its folder are
+   * still proven owner-only.
+   */
+  confirmPrivateWrite: (url: string, etag?: string) => Promise<boolean>;
+  /**
    * False only when the shared verifier proves the note is public-readable; unverifiable, owner-only
    * and shared-with-specific-people all mean true (audiences cannot be compared).
    */
@@ -99,6 +114,10 @@ interface Upload {
   created?: string | null;
 }
 interface Conversion {
+  /** This copy's entry in the durable reservation record. */
+  id: string;
+  /** The account and pod the copy writes to, for its durable record. */
+  owner: { webId: string; podRoot: string };
   document?: StoredDocument;
   title?: string;
   body?: string;
@@ -111,74 +130,225 @@ interface Conversion {
   partial: Set<string>;
   running?: boolean;
   abandoned?: boolean;
-  /** Remove what the unfinished copy left in Docs, with the last run's fetch. */
-  cleanup?: () => Promise<void>;
+  /**
+   * Remove what the unfinished copy left in Docs, with the last run's fetch. Resolves true when
+   * the pod could not be reached, so the durable record is kept for a later session.
+   */
+  cleanup?: () => Promise<boolean>;
 }
+
+/** True when the server answered (the error carries a status): not a lost or offline request. */
+const answered = (error: unknown) => typeof (error as { status?: unknown })?.status === "number";
 
 /**
  * Best-effort removal of what an unfinished copy reserved in Docs (pr539 D2): the images this
  * converter created, each only while unchanged, then each reserved folder only while it is
- * empty and unchanged. Anything else stops the clean-up and is left in place.
+ * empty and unchanged. Anything else stops the clean-up and is left in place. Resolves true
+ * when the clean-up could not reach the server, so a later run should try again.
  */
-async function removeLeftovers(conversion: Conversion, fetchImpl: typeof fetch, podRoot: string) {
-  const reservation = conversion.preparation?.reservation;
-  if (!reservation) return;
+async function removeLeftovers(
+  reservation: string,
+  images: Iterable<readonly [string, string]>,
+  fetchImpl: typeof fetch,
+  podRoot: string,
+): Promise<boolean> {
   try {
     // A publication whose acknowledgement was lost is a real document: leave its folders alone.
-    const published = await fetchImpl(reservation.url, { method: "HEAD" });
-    if (published.status !== 404) return;
-    const layout = docContainerUrls(reservation.url);
-    for (const upload of conversion.uploads.values())
-      if (upload.src && upload.created) await deleteRdf(upload.src, fetchImpl, upload.created);
+    const published = await fetchImpl(reservation, { method: "HEAD" });
+    if (published.status !== 404) return false;
+    const layout = docContainerUrls(reservation);
+    for (const [src, etag] of images) await deleteRdf(src, fetchImpl, etag);
     for (const container of [layout.comments, layout.updateLog, layout.assets, layout.container]) {
       const { dataset, etag } = await readRdf(container, fetchImpl);
-      if (parseContainerMembers(dataset, container, { scope: podRoot }).length) return;
+      if (parseContainerMembers(dataset, container, { scope: podRoot }).length) return false;
       await deleteRdf(container, fetchImpl, etag);
     }
-  } catch {
+    return false;
+  } catch (error) {
     // The leftovers are private and unlisted; a failed clean-up never fails the copy's error.
+    return !answered(error);
   }
 }
 
+/** The images this converter created for the copy's current reservation. */
+const createdImages = (conversion: Conversion) =>
+  [...conversion.uploads.values()].flatMap((upload) =>
+    upload.src && upload.created ? [[upload.src, upload.created] as const] : [],
+  );
+
 /**
- * The fetch the Docs store creates with: it notes each folder a create-only PUT made under
- * Docs, so a reservation that fails part-way can remove exactly the folders it made (pr539 D2).
+ * The fetch the Docs store creates with: it notes each folder a create-only PUT may make under
+ * Docs, before the request, so a reservation that fails part-way (or loses the response, or
+ * whose tab closes) can remove exactly the folders it made (pr539 D2). A folder the server
+ * did not create is forgotten again.
  */
-function notingFolders(fetchImpl: typeof fetch, docs: string, made: Set<string>): typeof fetch {
+function notingFolders(
+  fetchImpl: typeof fetch,
+  docs: string,
+  conversion: Conversion,
+): typeof fetch {
   return async (input, init) => {
-    const response = await fetchImpl(input, init);
     const url = String(input);
     if (
-      response.ok &&
-      init?.method === "PUT" &&
-      url.startsWith(docs) &&
-      url.endsWith("/") &&
-      new Headers(init.headers).get("if-none-match") === "*"
+      init?.method !== "PUT" ||
+      !url.startsWith(docs) ||
+      url === docs ||
+      !url.endsWith("/") ||
+      new Headers(init.headers).get("if-none-match") !== "*"
     )
-      made.add(url);
+      return fetchImpl(input, init);
+    conversion.partial.add(url);
+    record(conversion);
+    const response = await fetchImpl(input, init);
+    if (!response.ok) {
+      conversion.partial.delete(url);
+      record(conversion);
+    }
     return response;
   };
 }
 
 /**
  * Best-effort removal of the folders of a reservation that never completed, deepest first,
- * each only while it is empty and unchanged. The address stays free for the retry.
+ * each only while no document owns its address and it is empty and unchanged. The address
+ * stays free for the retry. Resolves the folders that could not be checked (the server was not
+ * reached), for a later run.
  */
 async function removePartialFolders(
-  conversion: Conversion,
+  folders: Iterable<string>,
   fetchImpl: typeof fetch,
   podRoot: string,
-) {
-  const folders = [...conversion.partial].sort((a, b) => b.length - a.length);
-  conversion.partial.clear();
-  for (const folder of folders) {
+): Promise<string[]> {
+  const docs = new URL(DOCS_SLUG, podRoot).href;
+  const unsettled: string[] = [];
+  for (const folder of [...folders].sort((a, b) => b.length - a.length)) {
     try {
+      // A folder noted from a lost response may be another document's: never touch that one.
+      const name = folder.slice(docs.length).split("/")[0] as string;
+      const owner = await fetchImpl(`${docs}${name}.ttl`, { method: "HEAD" });
+      if (owner.status !== 404) continue;
       const { dataset, etag } = await readRdf(folder, fetchImpl);
       if (parseContainerMembers(dataset, folder, { scope: podRoot }).length) continue;
       await deleteRdf(folder, fetchImpl, etag);
-    } catch {
+    } catch (error) {
       // Private, empty and unlisted: a folder that cannot be removed is left in place.
+      if (!answered(error)) unsettled.push(folder);
     }
+  }
+  return unsettled;
+}
+
+/**
+ * The durable record of what unfinished copies reserved in Docs (pr539 D2), per account and pod
+ * in this browser, so a reload, a closed tab or a crash cannot orphan it for good: a later
+ * Notes session removes it with `sweepAbandonedCopies`. Nothing in it is note content.
+ */
+interface ReservationRecord {
+  /** When the copy last ran. */
+  at: number;
+  reservation?: string;
+  images: [string, string][];
+  folders: string[];
+}
+const LEDGER_PREFIX = "suite.notes.docs-reservations.";
+/** A record this old belongs to no copy still in progress: a later session may clean it up. */
+export const RESERVATION_GRACE_MS = 24 * 60 * 60 * 1000;
+/** The copies of this tab that may still run or be retried: never swept. */
+const live = new Set<string>();
+const ledgerKey = (webId: string, podRoot: string) =>
+  `${LEDGER_PREFIX}${JSON.stringify([webId, podRoot])}`;
+
+/** Only well-formed records, every address canonical and inside this pod's Docs. */
+function readLedger(webId: string, podRoot: string): Record<string, ReservationRecord> {
+  const docs = new URL(DOCS_SLUG, podRoot).href;
+  const inDocs = (url: unknown): url is string =>
+    typeof url === "string" && url.startsWith(docs) && new URL(url).href === url;
+  const valid = (value: unknown): value is ReservationRecord => {
+    const entry = value as Partial<ReservationRecord> | null;
+    if (
+      typeof entry?.at !== "number" ||
+      !Array.isArray(entry.folders) ||
+      !entry.folders.every(inDocs) ||
+      !Array.isArray(entry.images) ||
+      !entry.images.every(
+        (image) => Array.isArray(image) && inDocs(image[0]) && typeof image[1] === "string",
+      )
+    )
+      return false;
+    if (entry.reservation === undefined) return true;
+    try {
+      return inDocs(entry.reservation) && !!docContainerUrls(entry.reservation);
+    } catch {
+      return false;
+    }
+  };
+  const ledger: Record<string, ReservationRecord> = {};
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(ledgerKey(webId, podRoot)) ?? "{}");
+    for (const [id, entry] of Object.entries(parsed as object))
+      if (valid(entry)) ledger[id] = entry;
+  } catch {
+    // No storage, or a record that is not ours: nothing to sweep.
+  }
+  return ledger;
+}
+function writeLedger(
+  webId: string,
+  podRoot: string,
+  change: (ledger: Record<string, ReservationRecord>) => void,
+) {
+  const ledger = readLedger(webId, podRoot);
+  change(ledger);
+  try {
+    const key = ledgerKey(webId, podRoot);
+    if (Object.keys(ledger).length) localStorage.setItem(key, JSON.stringify(ledger));
+    else localStorage.removeItem(key);
+  } catch {
+    // Storage is unavailable or full: the in-tab clean-up still runs.
+  }
+}
+
+/** Write (or drop) this copy's durable record from what it currently holds in Docs. */
+function record(conversion: Conversion) {
+  const reservation = conversion.document ? undefined : conversion.preparation?.reservation?.url;
+  const images = reservation ? createdImages(conversion).map(([src, etag]) => [src, etag]) : [];
+  const folders = [...conversion.partial];
+  writeLedger(conversion.owner.webId, conversion.owner.podRoot, (ledger) => {
+    if (reservation || folders.length)
+      ledger[conversion.id] = {
+        at: Date.now(),
+        ...(reservation && { reservation }),
+        images: images as [string, string][],
+        folders,
+      };
+    else delete ledger[conversion.id];
+  });
+}
+
+/**
+ * Remove what copies abandoned by an earlier session (a reload, a closed tab, a crash) left in
+ * Docs, once their record is past the grace period and no copy of this tab owns it. Each step
+ * is the same conditional, best-effort clean-up a failed copy runs; a record is kept only while
+ * the pod could not be reached.
+ */
+export async function sweepAbandonedCopies(options: {
+  fetchImpl: typeof fetch;
+  podRoot: string;
+  webId: string;
+  now?: number;
+}): Promise<void> {
+  const { podRoot, webId, now = Date.now() } = options;
+  const fetchImpl = refuseRedirects(options.fetchImpl);
+  for (const [id, entry] of Object.entries(readLedger(webId, podRoot))) {
+    if (live.has(id) || now - entry.at < RESERVATION_GRACE_MS) continue;
+    const folders = await removePartialFolders(entry.folders, fetchImpl, podRoot);
+    const unsettled =
+      entry.reservation !== undefined &&
+      (await removeLeftovers(entry.reservation, entry.images, fetchImpl, podRoot));
+    writeLedger(webId, podRoot, (ledger) => {
+      if (folders.length || unsettled) ledger[id] = { ...entry, folders };
+      else delete ledger[id];
+    });
   }
 }
 
@@ -225,7 +395,14 @@ export function createNoteDocsConverter() {
     conversion: Conversion,
     fetchImpl: typeof fetch,
   ): Promise<StoredDocument> {
-    const { podRoot, webId, trash, destinationIsOwnerOnly, noteTreatedAsPrivate } = dependencies;
+    const {
+      podRoot,
+      webId,
+      trash,
+      destinationIsOwnerOnly,
+      noteTreatedAsPrivate,
+      confirmPrivateWrite,
+    } = dependencies;
     // A private note's text and images may only go to a verified owner-only destination. Never
     // loosen an ACL to pass this: refuse. An unverifiable note or destination counts as exposed;
     // only a note that is verifiably public-readable may go to a Docs that is not owner-only.
@@ -250,6 +427,34 @@ export function createNoteDocsConverter() {
       if (!isPublic) throw new CopyToDocsPrivacyError();
     };
     const { uploads } = conversion;
+    /**
+     * Confirm after the write (N2): the document and each image it embeds from its own assets are
+     * still owner-only at the version written. Otherwise remove the document and refuse; the
+     * failed copy's clean-up then removes its images and folders. Public content needs no proof.
+     */
+    const confirmWritten = async (document: StoredDocument) => {
+      const { assets } = docContainerUrls(document.url);
+      const written = [
+        [document.url, document.etag ?? undefined] as const,
+        ...[...uploads.values()].flatMap((upload) =>
+          upload.src?.startsWith(assets)
+            ? [[upload.src, upload.created ?? undefined] as const]
+            : [],
+        ),
+      ];
+      for (const [url, etag] of written)
+        if (!(await confirmPrivateWrite(url, etag).catch(() => false))) {
+          isPublic ??= await contentIsPublic();
+          if (isPublic) return;
+          delete conversion.document;
+          try {
+            await deleteRdf(document.url, fetchImpl, document.etag);
+          } catch {
+            throw new CopyToDocsPrivacyError(document.url);
+          }
+          throw new CopyToDocsPrivacyError();
+        }
+    };
     let preparedBody = note.body;
     const prepare = async (assets: string) => {
       // The store prepares only once all four folders exist: this reservation is complete, and
@@ -257,6 +462,7 @@ export function createNoteDocsConverter() {
       const reserved = new URL("..", assets).href;
       for (const folder of conversion.partial)
         if (folder.startsWith(reserved)) conversion.partial.delete(folder);
+      record(conversion);
       // The verifier takes a prospective document URL, not a container: probe a child.
       await requireOwnerOnly(`${assets}${crypto.randomUUID()}`);
       const body = await copyNoteImages(note.body, podRoot, async (source) => {
@@ -276,6 +482,7 @@ export function createNoteDocsConverter() {
           upload.src = await uploadPodImage(upload.file, assets, fetchImpl, upload.id, (etag) => {
             pending.created = etag;
           });
+          record(conversion);
         }
         return upload.src;
       });
@@ -317,16 +524,28 @@ export function createNoteDocsConverter() {
         delete conversion.document;
         delete conversion.preparation;
         uploads.clear();
+        record(conversion);
       }
     }
     if (!conversion.document) {
       // Check the Docs folder itself before reserving anything under it.
       await requireOwnerOnly(`${new URL(DOCS_SLUG, podRoot).href}${crypto.randomUUID()}.ttl`);
+      const resumed = conversion.preparation?.reservation;
+      // A reservation removed meanwhile (swept by another session) is not resumed: start afresh.
+      if (
+        resumed &&
+        (await fetchImpl(docContainerUrls(resumed.url).container, { method: "HEAD" })).status ===
+          404
+      ) {
+        delete conversion.preparation;
+        uploads.clear();
+        record(conversion);
+      }
       if (!conversion.preparation) conversion.preparation = { prepare };
       conversion.preparation.prepare = prepare;
       const docs = new URL(DOCS_SLUG, podRoot).href;
       conversion.document = await createDocsStore({
-        fetchImpl: notingFolders(fetchImpl, docs, conversion.partial),
+        fetchImpl: notingFolders(fetchImpl, docs, conversion),
         podRoot,
         webId,
       }).create(input, undefined, conversion.preparation);
@@ -340,11 +559,13 @@ export function createNoteDocsConverter() {
         return attempt(note, mode, dependencies, key, conversion, fetchImpl);
       }
     }
+    await confirmWritten(conversion.document);
     conversion.title = note.title;
     conversion.body = note.body;
     if (mode === "move") await trash(note);
     const document = conversion.document;
     conversions.delete(key);
+    live.delete(conversion.id);
     return document;
   }
   /** Forget an unpublished copy that will not be retried, and remove what it reserved. */
@@ -352,7 +573,13 @@ export function createNoteDocsConverter() {
     // A published document is kept for the retry that updates it.
     if (conversion.document) return;
     conversions.delete(key);
-    await conversion.cleanup?.();
+    live.delete(conversion.id);
+    // Removed, or left deliberately (no longer ours): the record goes. Kept only if unreachable.
+    if (!(await conversion.cleanup?.())) {
+      delete conversion.preparation;
+      conversion.uploads.clear();
+    }
+    record(conversion);
   };
   async function convert(
     note: StoredNote,
@@ -365,11 +592,23 @@ export function createNoteDocsConverter() {
     const key = JSON.stringify([webId, podRoot, note.url]);
     let conversion = conversions.get(key);
     if (!conversion) {
-      conversion = { uploads: new Map(), partial: new Set() };
+      conversion = {
+        id: crypto.randomUUID(),
+        owner: { webId, podRoot },
+        uploads: new Map(),
+        partial: new Set(),
+      };
       conversions.set(key, conversion);
+      live.add(conversion.id);
     }
     const current = conversion;
-    current.cleanup = () => removeLeftovers(current, fetchImpl, podRoot);
+    current.cleanup = async () => {
+      const reservation = current.preparation?.reservation;
+      return (
+        !!reservation &&
+        removeLeftovers(reservation.url, createdImages(current), fetchImpl, podRoot)
+      );
+    };
     current.running = true;
     try {
       return await attempt(note, mode, dependencies, key, current, fetchImpl);
@@ -380,7 +619,11 @@ export function createNoteDocsConverter() {
       throw error;
     } finally {
       current.running = false;
-      await removePartialFolders(current, fetchImpl, podRoot);
+      const folders = [...current.partial];
+      current.partial.clear();
+      for (const folder of await removePartialFolders(folders, fetchImpl, podRoot))
+        current.partial.add(folder);
+      record(current);
     }
   }
   /**
