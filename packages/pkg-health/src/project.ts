@@ -64,7 +64,13 @@ export const FACT_KINDS = Object.freeze(Object.keys(models) as HealthFactKind[])
 function codingSystem(iri: string): HealthCode["system"] {
   if (/^https?:\/\/snomed\.info\/id\//.test(iri)) return "snomed";
   if (/^https?:\/\/loinc\.org\//.test(iri)) return "loinc";
-  if (/^https?:\/\/(?:id\.who\.int\/icd|purl\.bioontology\.org\/ontology\/ICD10)/i.test(iri))
+  // id.who.int also serves ICD-11 (whose codes resemble ICD-10 chapters): only the
+  // ICD-10 release path is ICD-10; other WHO ICD IRIs fall through to "other".
+  if (
+    /^https?:\/\/(?:id\.who\.int\/icd\/release\/10\/|purl\.bioontology\.org\/ontology\/ICD10)/i.test(
+      iri,
+    )
+  )
     return "icd10";
   if (/^https?:\/\/(?:www\.)?(?:whocc\.no\/atc|purl\.bioontology\.org\/ontology\/ATC)/i.test(iri))
     return "atc";
@@ -246,7 +252,7 @@ function subjectNodes(graph: DatasetCore): ReadNode[] {
   }
   return [...ids.values()]
     .map((term) => new ReadNode(term, graph))
-    .sort((a, b) => a.value.localeCompare(b.value));
+    .sort((a, b) => codePointOrder(a.value, b.value));
 }
 const observationModels = [
   entities.Observation,
@@ -491,7 +497,7 @@ export function projectHealthFacts(
       ),
     );
     view.sources = [...sources.values()].sort(
-      (a, b) => a.iri.localeCompare(b.iri) || codePointOrder(a.batch, b.batch),
+      (a, b) => codePointOrder(a.iri, b.iri) || codePointOrder(a.batch, b.batch),
     );
     return view;
   } catch (error) {

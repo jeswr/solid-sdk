@@ -46,10 +46,10 @@ export function observationSeries(
     });
     groups.set(id, group);
   }
-  const series = [...groups.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const series = [...groups.values()].sort((a, b) => codePointOrder(a.id, b.id));
   for (const group of series)
     group.points.sort(
-      (a, b) => Date.parse(a.x) - Date.parse(b.x) || a.factId.localeCompare(b.factId),
+      (a, b) => Date.parse(a.x) - Date.parse(b.x) || codePointOrder(a.factId, b.factId),
     );
   return { series, skipped };
 }
