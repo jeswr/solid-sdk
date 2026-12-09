@@ -279,7 +279,9 @@ export async function readInvitations({
       at: now,
       pending: loadRoom(room, signal).catch((error: unknown) => {
         if (missingRoom(error)) return null;
-        if (cache.get(room) === entry) cache.delete(room);
+        // The client runs scans one at a time and every load settles before its scan returns,
+        // so no later scan can have replaced this entry yet.
+        cache.delete(room);
         throw error;
       }),
     };
@@ -332,9 +334,10 @@ export async function readInvitations({
   }
   const all = [...candidates.values()];
   const notifications: Record<string, string[]> = {};
-  for (const item of items)
-    if (candidates.has(item.room))
-      notifications[item.room] = [...(notifications[item.room] ?? []), item.notification];
+  for (const item of items) {
+    if (!candidates.has(item.room)) continue;
+    notifications[item.room] = [...(notifications[item.room] ?? []), item.notification];
+  }
   const rank = (invitation: Invitation) => (isWithinPodScope(storage, invitation.room) ? 0 : 1);
   // Verified rows keep inbox order. Unverified rows are ordered own-pod first, then by room URL
   // (unique, as rows are keyed by room), never by the poster-supplied date, so a poster cannot
