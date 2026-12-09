@@ -123,6 +123,71 @@ describe("purging unscoped fired reminders", () => {
   });
 
   it.each([
+    "null",
+    "7",
+    '"text"',
+  ])("sign-out leaves a non-object localStorage record (%s) as it is", async (raw) => {
+    const storage = { getItem: vi.fn(() => raw), setItem: vi.fn() };
+    await clearFiredRemindersFor("https://pod.test/alice/profile/card#me", { storage });
+    expect(storage.getItem).toHaveBeenCalledOnce();
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it("sign-out clears an account's claims where IndexedDB cannot list databases", async () => {
+    const factory = new IDBFactory();
+    const alice = "https://pod.test/alice/profile/card#me";
+    const bob = "https://pod.test/bob/profile/card#me";
+    const store = (account: string) =>
+      createAccountFiredStore(createIndexedDbFiredStore(factory), () => account);
+    expect(await store(alice).claim("reminder-key")).toBe(true);
+    expect(await store(bob).claim("reminder-key")).toBe(true);
+    // Older browsers have no IDBFactory.databases(): the database is opened unconditionally.
+    const legacy = Object.create(factory, { databases: { value: undefined } }) as IDBFactory;
+    await clearFiredRemindersFor(alice, { indexedDB: legacy });
+    expect(await keys(factory)).toEqual([expect.stringMatching(`^${accountFiredPrefix(bob)}`)]);
+    expect(await store(alice).claim("reminder-key")).toBe(true);
+  });
+
+  it("answers has() for a key this tab claimed without opening the database", async () => {
+    const factory = new IDBFactory();
+    const fired = createIndexedDbFiredStore(factory);
+    expect(await fired.claim("reminder-key")).toBe(true);
+    const open = vi.spyOn(factory, "open");
+    expect(await fired.has?.("reminder-key")).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    // Another tab's claim is only in the database.
+    expect(await createIndexedDbFiredStore(factory).has?.("reminder-key")).toBe(true);
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("rejects has() when its read fails and still closes the database", async () => {
+    const failure = new Error("read failed");
+    const close = vi.fn();
+    const db = {
+      objectStoreNames: { contains: (name: string) => name === STORE },
+      close,
+      transaction: () => ({
+        objectStore: () => ({
+          get: () => {
+            const read = { error: failure } as unknown as IDBRequest;
+            queueMicrotask(() => read.onerror?.({} as Event));
+            return read;
+          },
+        }),
+      }),
+    } as unknown as IDBDatabase;
+    const factory = {
+      open: () => {
+        const open = { result: db } as unknown as IDBOpenDBRequest;
+        queueMicrotask(() => open.onsuccess?.({} as Event));
+        return open;
+      },
+    } as unknown as IDBFactory;
+    await expect(createIndexedDbFiredStore(factory).has?.("reminder-key")).rejects.toBe(failure);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it.each([
     "error",
     "abort",
   ] as const)("rejects on a transaction %s and still closes the database", async (mode) => {
