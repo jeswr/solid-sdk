@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import { duplicateTaskData } from "../../src/apps/tasks/lib/detail/task-data";
 import { ModelError } from "../../src/apps/tasks/lib/model/errors";
@@ -42,6 +43,20 @@ function deferred<T>() {
   return { resolve, reject, promise };
 }
 describe("Tasks cache and pure optimistic helpers", () => {
+  it("rejects an unsafe assignee without unassigning or breaking the snapshot (sst-drnj)", async () => {
+    const { cache, failures, inbox, pod } = await setup();
+    const created = await cache.createTask(inbox, { title: "Assigned", assignee: webId });
+    if (!created) throw new Error("Expected task");
+    const writes = pod.mutations().length;
+    const pending = cache.updateTask(created, (task) => {
+      task.assignee = "javascript:alert(1)";
+    });
+    expect(cache.getSnapshot().tasks[inbox.url]?.items[0]?.task.assignee).toBe(webId);
+    expect(await pending).toBeUndefined();
+    expect(failures).toHaveBeenCalledWith(expect.any(TypeError), expect.any(Function));
+    expect(pod.mutations()).toHaveLength(writes);
+    expect(cache.getSnapshot().tasks[inbox.url]?.items[0]?.task.assignee).toBe(webId);
+  });
   it("bootstraps once, publishes local rows immediately and retains conditional validators", async () => {
     const { cache, pod, inbox } = await setup();
     const listener = vi.fn();
