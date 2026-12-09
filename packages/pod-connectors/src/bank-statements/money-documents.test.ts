@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
-import { parseMoney } from "@jeswr/solid-money";
+// AUTHORED-BY Claude Fable 5.2 (stored-document edges)
+import { parseMoney, V } from "@jeswr/solid-money";
 import { describe, expect, it, vi } from "vitest";
 import {
   type FileImportAdapter,
@@ -466,4 +467,88 @@ describe("per-import budget", () => {
     await expect(result).rejects.toMatchObject({ name: "PreconditionUnsupportedError" });
     expect(write.mock.calls.map(([doc]) => doc.slug)).toEqual(["_provenance.ttl"]);
   });
+});
+
+describe("stored documents another writer shaped", () => {
+  const put = async (pod: MemoryPod, url: string, body: string) => {
+    const response = await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body,
+    });
+    expect(response.ok).toBe(true);
+  };
+  const monthUrl = async () => {
+    const { pod } = await fileImport(plannedAdapter([record(1)], {}), FILE);
+    return monthDocuments(pod)[0] as string;
+  };
+
+  it("completes a stored transaction that has no amount and keeps a foreign transaction subject", async () => {
+    const pod = createMemoryPod();
+    const url = await monthUrl();
+    // The transaction this import updates, stored without an amount node, and a transaction
+    // another app keeps in the same document under its own subject.
+    await put(
+      pod,
+      url,
+      `<#txn-${record(1).identity}> a <${V.transactionClass}> .
+       <#elsewhere> a <${V.transactionClass}> ; <https://schema.org/name> "Kept" .`,
+    );
+    await fileImport(plannedAdapter([record(1)], {}), FILE, { pod });
+    // The foreign subject is incomplete for a Money reader, so read the stored quads directly.
+    const quads = [...pod.dataset(url)];
+    const about = (subject: string) => quads.filter((quad) => quad.subject.value === subject);
+    const updated = about(`${url}#txn-${record(1).identity}`).map((quad) => quad.object.value);
+    expect(updated).toContain("Synthetic purchase 1");
+    expect(quads.map((quad) => quad.object.value)).toEqual(
+      expect.arrayContaining(["-1.25", "GBP", "Kept"]),
+    );
+    expect(about(`${url}#elsewhere`).map((quad) => quad.object.value)).toEqual(
+      expect.arrayContaining([V.transactionClass, "Kept"]),
+    );
+    // The foreign subject is not this import's record: nothing was written under its name.
+    expect(monthDocuments(pod)).toEqual([url]);
+  });
+
+  it("skips over a stored overflow part that has no first part before it", async () => {
+    const pod = createMemoryPod();
+    const first = await monthUrl();
+    const part = (n: number) => first.replace(/\.ttl$/, `-part-${n}.ttl`);
+    // Part 2 exists (and is full under this budget) although the month's first document does
+    // not: its records stay where they are and new records go around it.
+    const full = `<#txn-${record(8).identity}> a <${V.transactionClass}> .
+       <#elsewhere> a <${V.transactionClass}> .`;
+    await put(pod, part(2), full);
+    const before = pod.get(part(2));
+    await fileImport(plannedAdapter([record(1), record(2)], { transactions: 1 }), FILE, { pod });
+    expect(monthDocuments(pod)).toEqual([part(2), part(3), first].sort());
+    expect(pod.get(part(2))).toBe(before);
+    expect((await transactions(pod, [first])).map((txn) => txn.amount)).toEqual(["-1.25"]);
+    expect((await transactions(pod, [part(3)])).map((txn) => txn.amount)).toEqual(["-2.25"]);
+  });
+
+  it("checks the account document against the byte budget before the first write", async () => {
+    const pod = createMemoryPod();
+    // Every month document fits; only the account document, with its long label, does not.
+    const labelled = { ...record(1), accountLabel: "Synthetic account ".repeat(600) };
+    await expect(
+      fileImport(plannedAdapter([labelled], { bytes: 8_000 }), FILE, { pod }),
+    ).rejects.toThrow(/account\.ttl would exceed 8000 bytes/);
+    expect(bankDocuments(pod)).toEqual([]);
+    await fileImport(plannedAdapter([record(1)], { bytes: 8_000 }), FILE, { pod });
+    expect(bankDocuments(pod)).toHaveLength(2);
+  });
+});
+
+describe("row cap above the shared default", () => {
+  it("refuses an OFX statement with more records than the hard row cap", async () => {
+    // A host context may allow more rows than the shared cap; the adapter still stops there.
+    const block = "<STMTTRN><DTPOSTED>20260701<TRNAMT>-1.00<NAME>Synthetic</STMTTRN>\n";
+    const ofx = `OFXHEADER:100\n<OFX><CURDEF>GBP\n${block.repeat(100_001)}</OFX>`;
+    const ctx = { ...readOnlyContext(), maxRows: 200_000 };
+    await expect(
+      bankStatementsFileAdapter.importFile(memoryFile("big.ofx", ofx), ctx),
+    ).rejects.toThrow("Bank statement row cap exceeded; split the export");
+    expect(ctx.write).not.toHaveBeenCalled();
+  }, 60_000);
 });

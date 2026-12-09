@@ -8,12 +8,12 @@ import { HEALTH, HealthObservation } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
 import { strToU8, zipSync } from "fflate";
 import { DataFactory, type Store } from "n3";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ImportFile } from "../core/file-import.js";
 import { fileImport, sparseImport, streamedBytesFile, TEST_POD_ROOT } from "../core/testing.js";
 import { CLASSES, ExerciseAction, TravelAction } from "../core/vocab.js";
 import { garminAdapter } from "./adapter.js";
-import { garminInput } from "./archive.js";
+import { GARMIN_ARCHIVE_LIMITS, garminInput, importGarminArchive } from "./archive.js";
 import { createGarminFileAdapter, garminFileAdapter } from "./file-adapter.js";
 import { vocabMap } from "./vocab-map.js";
 
@@ -322,5 +322,36 @@ describe("Garmin live adapter and vocabulary map", () => {
       expect(subjects.has(`${iri}-code`)).toBe(false);
       expect(subjects.has(`${iri}-time`)).toBe(false);
     }
+  });
+});
+
+describe("Garmin archive shapes outside the documented exports", () => {
+  it("counts a nested array beside a wrapper once, not once per member of it", async () => {
+    const { pod, report } = await fileImport(
+      garminFileAdapter,
+      zip({
+        [ACTIVITY]: [
+          { summarizedActivitiesExport: [run] },
+          // Not a wrapper: an array where Garmin writes an object. Its three members are not
+          // root members, so the file reports one unrecognised record, not three more.
+          [{ ...run, activityId: 124 }, { ...run, activityId: 125 }, 3],
+        ],
+      }),
+    );
+    expect(actions(pod.dataset(EX_DOC)).map((a) => a.identifier)).toEqual(["123"]);
+    expect(report.unsupported).toEqual(["Garmin unrecognized-or-invalid-record: 1 skipped."]);
+    expect(report.skipped).toBe(1);
+  });
+
+  it("requires a sliceable file for a direct archive import", async () => {
+    const ctx = { progress: vi.fn(), skip: vi.fn(), write: vi.fn() };
+    await expect(
+      importGarminArchive(
+        { name: "export.zip", type: "application/zip", size: 100, text: async () => "" },
+        ctx as unknown as Parameters<typeof importGarminArchive>[1],
+        GARMIN_ARCHIVE_LIMITS,
+      ),
+    ).rejects.toThrow("Garmin ZIP imports require file.slice().");
+    expect(ctx.write).not.toHaveBeenCalled();
   });
 });

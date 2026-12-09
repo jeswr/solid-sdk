@@ -325,3 +325,114 @@ describe("markup cleanup for one message", () => {
     expect(ports.removed).toEqual([]);
   });
 });
+
+it("charges the item allowance of two messages added at once only to the first", async () => {
+  const ports = memoryPorts();
+  ports.seed("one");
+  ports.seed("two");
+  // Both messages are admitted while one item is still allowed; the second reads its source
+  // only after the first has been written.
+  let firstDone: Promise<unknown> = Promise.resolve();
+  const read = ports.ctx.read;
+  const ctx = {
+    ...ports.ctx,
+    async read(slug: string) {
+      if (slug === messageSlug(account, "two")) await firstDone;
+      return read(slug);
+    },
+  };
+  const writer = createMailMarkupWriter(ctx, account, { maxUnverifiedItems: 1 });
+  const order = (orderNumber: string) =>
+    jsonLdFixture({ "@type": "Order", orderNumber, seller: "Example Retail" });
+  const add = (id: string, orderNumber: string) =>
+    writer.add({
+      messageIri: message(id),
+      html: order(orderNumber),
+      sender: "receipts@example.test",
+    });
+  const first = add("one", "TEST-FIRST");
+  firstDone = first;
+  const second = add("two", "TEST-SECOND");
+  expect(await first).toHaveLength(1);
+  expect(await second).toEqual([]);
+  expect(writer.errors).toEqual(["markup-item-budget-exceeded"]);
+  expect(itemWrites(ports.writes)).toHaveLength(1);
+});
+
+it("accepts an item up to its size estimate and refuses it whole beyond, wherever it overflows", async () => {
+  // Many short values under one subject: the running estimate (which counts the subject for
+  // every value) reaches the limit long before the serialized item does. Growing the item one
+  // value at a time moves the overflow across a literal, the link to the nested seller and
+  // the seller node itself.
+  const names = ["name", "description", "url", "image", "orderDate", "orderStatus", "price"];
+  const outcome = async (values: number) => {
+    const ports = memoryPorts();
+    ports.seed("one");
+    const writer = createMailMarkupWriter(ports.ctx, account);
+    const items = await writer.add({
+      messageIri: message("one"),
+      html: jsonLdFixture({
+        "@type": "Order",
+        orderNumber: "TEST-ORDER-SIZE",
+        ...Object.fromEntries(
+          names.map((name, at) => [
+            name,
+            Array.from({ length: Math.max(0, Math.min(64, values - at * 64)) }, (_, i) => `v${i}`),
+          ]),
+        ),
+        seller: { name: "Example Retail" },
+      }),
+      sender: "receipts@example.test",
+    });
+    expect(itemWrites(ports.writes)).toHaveLength(items.length);
+    expect(writer.errors).toEqual(items.length ? [] : ["markup-item-too-large"]);
+    return items.length;
+  };
+  const written: number[] = [];
+  for (let values = 200; values <= names.length * 64; values++) written.push(await outcome(values));
+  // One threshold: every smaller item is stored, every larger one refused.
+  const firstRefused = written.indexOf(0);
+  expect(firstRefused).toBeGreaterThan(0);
+  expect(written.slice(0, firstRefused).every((count) => count === 1)).toBe(true);
+  expect(written.slice(firstRefused).every((count) => count === 0)).toBe(true);
+});
+
+it("refuses an item of more than 256 nodes even where short pod URLs keep its size estimate low", async () => {
+  // A host whose documents resolve to short IRIs: the per-node size estimate no longer
+  // reaches its limit before the node cap does.
+  const outcome = async (nested: number) => {
+    const ports = memoryPorts();
+    const short = new Map<string, string>();
+    const ctx = {
+      ...ports.ctx,
+      resolve(slug: string) {
+        if (!/\/(purchases|trips)\/[a-f0-9]{64}\.ttl$/.test(slug)) return `a:${slug}`;
+        if (!short.has(slug)) short.set(slug, `i:${short.size}`);
+        return short.get(slug) as string;
+      },
+    };
+    const source = `a:${messageSlug(account, "one")}#it`;
+    const dataset = new Store();
+    new MailMessage(source, dataset, DataFactory).types.add(MAIL_CLASSES.EmailMessage);
+    ports.docs.set(messageSlug(account, "one"), dataset);
+    const writer = createMailMarkupWriter(ctx, account);
+    const children = Array.from({ length: nested }, () => ({}));
+    const items = await writer.add({
+      messageIri: source,
+      html: jsonLdFixture({
+        "@type": "Order",
+        orderNumber: "TEST-ORDER-NODES",
+        orderedItem: children.slice(0, 64),
+        acceptedOffer: children.slice(64, 128),
+        offers: children.slice(128, 192),
+        itemOffered: children.slice(192, 256),
+      }),
+      sender: "receipts@example.test",
+    });
+    expect(itemWrites(ports.writes)).toHaveLength(items.length);
+    return { items: items.length, errors: writer.errors };
+  };
+  // The root and 255 nested nodes are 256 nodes; one more is over the cap.
+  expect(await outcome(255)).toEqual({ items: 1, errors: [] });
+  expect(await outcome(256)).toEqual({ items: 0, errors: ["markup-item-too-large"] });
+});

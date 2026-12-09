@@ -890,6 +890,46 @@ describe("shard capacity and concurrent writers", () => {
     links.resolved(urls[1] as string);
     expect(links.duplicates().map((entry) => entry.podUrl)).toEqual([urls[2]]);
   });
+
+  it("picks the lowest pod URL whichever order the salted shards store a duplicate pair in", async () => {
+    const pod = createMemorySyncPod();
+    const probe = await loaded(pod);
+    // The per-store salt decides which shard, and so which load position, a URL gets. Find
+    // one pair whose lower URL loads first and one whose lower URL loads last, so the load
+    // orders the two groups from opposite directions whatever the salt is.
+    const pairs: { ascending?: [string, string]; descending?: [string, string] } = {};
+    for (let i = 0; !pairs.ascending || !pairs.descending; i += 2) {
+      const [low, high] = [itemUrl(pod, `p${i}`), itemUrl(pod, `p${i + 1}`)].sort() as [
+        string,
+        string,
+      ];
+      const [lowShard, highShard] = [await probe.shardOf(low), await probe.shardOf(high)];
+      if (lowShard < highShard) pairs.ascending ??= [low, high];
+      else if (lowShard > highShard) pairs.descending ??= [low, high];
+    }
+    // Four processes that loaded before any link existed each write one record, so none of
+    // them knows the identity another one linked (even where two records share a document).
+    const records = Object.entries(pairs).flatMap(([remoteId, pair]) =>
+      pair.map((podUrl) => ({ podUrl, remoteId, remoteVersion: "v1" })),
+    );
+    const stale = [];
+    for (const _ of records) stale.push(await loaded(pod));
+    for (const [i, record] of records.entries()) await stale[i]?.put(record);
+    const links = await loaded(pod);
+    // The precondition itself: within each group the load visited the URLs in opposite orders.
+    const position = new Map(links.all().map((entry, at) => [entry.podUrl, at]));
+    const at = (url: string) => position.get(url) as number;
+    expect(at(pairs.ascending[0])).toBeLessThan(at(pairs.ascending[1]));
+    expect(at(pairs.descending[0])).toBeGreaterThan(at(pairs.descending[1]));
+    expect(links.byRemoteId("ascending")?.podUrl).toBe(pairs.ascending[0]);
+    expect(links.byRemoteId("descending")?.podUrl).toBe(pairs.descending[0]);
+    expect(
+      links
+        .duplicates()
+        .map((entry) => entry.podUrl)
+        .sort(),
+    ).toEqual([pairs.ascending[1], pairs.descending[1]].sort());
+  });
 });
 
 describe("host datasets", () => {
