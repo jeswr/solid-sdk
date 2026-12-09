@@ -1138,20 +1138,8 @@ that is a child of `<gpx>` or of `<metadata>` and precedes the first `<trk>`, `<
 instructions, a DOCTYPE or attribute values is neither a time nor the end of the header, a
 `<time>` under any other element (a stray `<trkpt>`, `<extensions>`) is never used, and a
 header with a mismatched end tag, or one nesting more than 32 elements
-(`MAX_GPX_HEADER_DEPTH`, which keeps the scan's memory constant), gives no time.
-
-Track extraction reads the same markup (`gpxElements`, one linear pass before the block
-reader): a `<trk>` or `<trkpt>` written inside a comment, CDATA section, processing
-instruction, DOCTYPE or attribute value is not a track, CDATA text is kept as text (a track
-`<name>` may hold it), and markup that never ends (an unterminated comment, CDATA section,
-declaration or tag) hides the rest of the file, so a file with nothing readable before it
-is refused as holding no importable records. A file whose root binds the GPX namespace to a
-prefix (`<gpx:gpx>`, `<gpx:trk>`, `<gpx:trkpt>`, `<gpx:time>`) is read like an unprefixed
-one, in the header and in the tracks, and is recognised by content when the file has no
-`.gpx` extension. Only the prefix of a root `<gpx>` element counts: an element under any
-other prefix (`<gpxtpx:time>`, `<x:trk>`) is an extension and never a GPX element. The 50
-track and per-run point caps are unchanged. TCX is still read by the comment-blind block
-reader.
+(`MAX_GPX_HEADER_DEPTH`, which keeps the scan's memory constant), gives no time. Track
+extraction itself stays comment-blind.
 
 Maintenance constraints: read `src/garmin/archive.ts` and `health-vocab.ts`; reuse Takeout's
 ZIP validation and `core/file-json.ts`. Never recurse into Uploaded-Files FIT ZIPs, fetch
