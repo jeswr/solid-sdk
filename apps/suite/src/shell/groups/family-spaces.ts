@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 
+import { ensurePrivateContainerAccess } from "@jeswr/pod-access/roles";
 import { createPodClient } from "@jeswr/storage-client";
 import { type FamilySpace, ownerOnlyAccess } from "@jeswr/suite-groups";
 import { createCalendar, eventContainer } from "@/apps/calendar/state/repository";
@@ -34,8 +35,18 @@ export function familySpaces(
           const album = await createAlbum(
             photoStorage(session.fetch, session.storageUrl, {
               // The album is written only into a Photos folder shown to be the owner's alone;
-              // its group access is granted on the album document afterwards.
-              verifyDestination: (container) => privateAccess(container, session.webId),
+              // its group access is granted on the album document afterwards. A Photos folder
+              // this write has just created is set up owner-only first, as Photos' own writes do
+              // (destinationGuard); an existing one is only verified, never rewritten.
+              verifyDestination: async (container, options) =>
+                options?.created === true
+                  ? (
+                      await ensurePrivateContainerAccess({ ...session, mode: "solid" }, container, {
+                        created: true,
+                        storage: (await client()).storage,
+                      })
+                    ).private
+                  : privateAccess(container, session.webId),
             }),
             "Family",
             new Date().toISOString(),
