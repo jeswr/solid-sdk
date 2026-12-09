@@ -186,10 +186,12 @@ export function Invitations() {
   };
   const latest = useRef(hidden);
   latest.current = hidden;
-  // Dismissals apply first, so dismissed rows never take a place in what is shown.
+  // Dismissals apply first, so dismissed rows never take a place in what is shown. A stored
+  // room URL (the form saved before item keys) also hides its row until it is migrated below.
   const live =
     result.data?.invitations.filter(
-      (invitation) => !keysFor(invitation.room).every((key) => hidden.has(key)),
+      (invitation) =>
+        !hidden.has(invitation.room) && !keysFor(invitation.room).every((key) => hidden.has(key)),
     ) ?? [];
   const unverified = live.filter((invitation) => !invitation.verified);
   const overflow = unverified.slice(MAX_UNVERIFIED_SHOWN);
@@ -230,6 +232,28 @@ export function Invitations() {
       new CustomEvent(DISMISSALS_CHANGED, { detail: { webId: session.webId, rooms: [...saved] } }),
     );
   };
+  // Legacy dismissals name the room URL. The first scan that names the room's inbox items
+  // replaces the URL with exactly those items, so an Offer that arrives after the migration
+  // brings the row back. Conservative: Offers that arrived between the dismissal and the
+  // migration cannot be told apart from the dismissed one, and stay dismissed with it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keysFor and commit read this render's scan and store.
+  useEffect(() => {
+    const notifications = result.data?.notifications ?? {};
+    const legacy = new Set(
+      result.data?.invitations
+        .map(({ room }) => room)
+        .filter((room) => hidden.has(room) && notifications[room]?.length),
+    );
+    if (!legacy.size) return;
+    const inScan = new Set(result.data?.invitations.flatMap(({ room }) => keysFor(room)));
+    const kept = [...hidden].filter((key) => !legacy.has(key));
+    const saved = new Set(
+      trimIds([...kept, ...[...legacy].flatMap(keysFor)], MAX_DISMISSALS, inScan),
+    );
+    store.remove?.(legacy);
+    store.save(saved, inScan);
+    commit(saved);
+  }, [result.data, hidden, store]);
   const failure = result.status === "error" && (
     <p className="chat-hint" role="status">
       Couldn't load invitations.{" "}
