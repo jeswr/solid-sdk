@@ -31,6 +31,7 @@ import {
   PERSONAL_DATA_DENIED,
   requireAuxiliaryMutationAccess,
   requireContextMutationAccess,
+  requireContextReadAccess,
   requireGenericPodAccess,
 } from "./personal-data.js";
 import type { PodChild, SearchMatch } from "./pod.js";
@@ -440,6 +441,32 @@ export class PodOutput {
         : read;
     });
   }
+}
+
+/**
+ * The shared context registered in the owner's private Type Index, wherever it lives. The
+ * conventional `agent/context/` path is reserved by every generic operation; a registration
+ * elsewhere must not let generic reads bypass context_read's ACL checks and redaction
+ * (sst-ofi). Discovery that fails makes context_read refuse too, so it identifies no
+ * document to withhold here: the result is then empty, as it is without an owner WebID.
+ */
+export async function registeredContextUrls(pod: PodPort): Promise<readonly string[]> {
+  if (!pod.webId) return [];
+  try {
+    const context = await withPodReadLimits(() => contextTypeIndex(pod).discover());
+    return context ? [context] : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Refuse generic disclosure of a registered shared context (request or final URL). */
+export async function withholdRegisteredContext(
+  pod: PodPort,
+  urls: readonly (string | undefined)[],
+): Promise<void> {
+  const contexts = await registeredContextUrls(pod);
+  for (const url of urls) if (url !== undefined) requireContextReadAccess(url, contexts);
 }
 
 /** Fixed setup diagnostics. They name configuration and fixed pod paths, never values. */
