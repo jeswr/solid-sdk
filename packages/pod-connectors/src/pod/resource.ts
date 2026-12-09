@@ -43,6 +43,7 @@ export async function writeResource(
   const body = await new Promise<string>((resolve, reject) => {
     const writer = new Writer({ format: "text/turtle", prefixes: opts.prefixes });
     for (const quad of dataset) writer.addQuad(quad);
+    /* v8 ignore next -- @preserve: N3's in-memory Writer always ends with a null error */
     writer.end((error, turtle) => (error ? reject(error) : resolve(turtle)));
   });
   const headers = new Headers({ "content-type": "text/turtle" });
