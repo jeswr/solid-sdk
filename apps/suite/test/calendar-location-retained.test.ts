@@ -1,0 +1,120 @@
+// AUTHORED-BY Claude Opus 5.5
+// sst-j7vy: a Place node or IRI `schema:location` survives the app's whole-document rewrite.
+import { fetchRdf } from "@jeswr/fetch-rdf";
+import type { DatasetCore } from "@rdfjs/types";
+import { DataFactory, Store } from "n3";
+import { isomorphic } from "rdf-isomorphic";
+import { describe, expect, it } from "vitest";
+import {
+  buildEvent,
+  type CalendarEvent,
+  calendarIO,
+  deserializeDataset,
+  parseEvent,
+  serializeDataset,
+} from "../src/apps/calendar/lib/model";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+
+const { namedNode, literal } = DataFactory;
+const SCHEMA = "https://schema.org/";
+const root = "https://pod.example/";
+const url = `${root}calendar/work/event.ttl`;
+const subject = namedNode(`${url}#it`);
+const location = namedNode(`${SCHEMA}location`);
+const event: CalendarEvent = {
+  name: "Planning",
+  start: new Date("2026-03-01T10:00:00Z"),
+  end: new Date("2026-03-01T11:00:00Z"),
+};
+
+/** A stored event whose location is a Place node and a map IRI, written by another app. */
+async function storedWithPlace(): Promise<DatasetCore> {
+  const turtle = `${await serializeDataset(buildEvent(url, event))}
+<${url}#it> <${SCHEMA}location> [ a <${SCHEMA}Place>; <${SCHEMA}name> "Room 4";
+    <${SCHEMA}geo> [ a <${SCHEMA}GeoCoordinates>; <${SCHEMA}latitude> 51.5 ] ],
+  <https://maps.example/p/1>.
+`;
+  return deserializeDataset(turtle, url);
+}
+function places(dataset: DatasetCore) {
+  const objects = [...dataset.match(subject, location, null)].map((q) => q.object);
+  const place = objects.find((o) => o.termType === "BlankNode");
+  return {
+    iris: objects.filter((o) => o.termType === "NamedNode").map((o) => o.value),
+    literals: objects.filter((o) => o.termType === "Literal").map((o) => o.value),
+    placeName: place && [...dataset.match(place, namedNode(`${SCHEMA}name`), null)][0]?.object,
+    geo: place && [...dataset.match(place, namedNode(`${SCHEMA}geo`), null)][0]?.object,
+  };
+}
+
+describe("retained location objects (sst-j7vy)", () => {
+  it("keeps a Place node, its nested nodes and an IRI when an edit rebuilds the event", async () => {
+    const previous = await storedWithPlace();
+    const edited = buildEvent(url, { ...event, name: "Planning v2" }, previous);
+    const kept = places(edited);
+    expect(kept.iris).toEqual(["https://maps.example/p/1"]);
+    expect(kept.literals).toEqual([]);
+    expect(kept.placeName).toEqual(literal("Room 4"));
+    expect(kept.geo?.termType).toBe("BlankNode");
+    expect(parseEvent(url, edited)?.name).toBe("Planning v2");
+    // Not shown as text, before or after the edit.
+    expect(parseEvent(url, edited)?.location).toBeUndefined();
+  });
+
+  it("replaces only the text location and is stable across repeated edits", async () => {
+    const previous = await storedWithPlace();
+    const once = buildEvent(url, { ...event, location: "Room 5" }, previous);
+    expect(places(once).literals).toEqual(["Room 5"]);
+    expect(parseEvent(url, once)?.location).toBe("Room 5");
+    const twice = buildEvent(url, { ...event, location: "Room 6" }, once);
+    expect(places(twice).literals).toEqual(["Room 6"]);
+    expect(places(twice).iris).toEqual(["https://maps.example/p/1"]);
+    expect(places(twice).placeName).toEqual(literal("Room 4"));
+    // Retaining is idempotent: the same edit over its own result writes the same graph.
+    const again = buildEvent(url, { ...event, location: "Room 6" }, twice);
+    expect(isomorphic([...again], [...twice])).toBe(true);
+  });
+
+  it("keeps nothing from other subjects or literal locations of the previous version", async () => {
+    const previous = new Store([...(await storedWithPlace())]);
+    previous.addQuad(namedNode(`${url}#other`), location, namedNode("https://maps.example/p/2"));
+    previous.addQuad(subject, location, literal("Old text"));
+    const edited = buildEvent(url, event, previous);
+    expect([...edited.match(namedNode(`${url}#other`), null, null)]).toHaveLength(0);
+    expect(places(edited).literals).toEqual([]);
+  });
+
+  it("saveEvent keeps the stored Place on an update, through the pod", async () => {
+    const pod = createDemoPod({ root, latency: 0 });
+    const io = calendarIO(pod.fetch, root);
+    const created = await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle", "if-none-match": "*" },
+      body: await serializeDataset(await storedWithPlace()),
+    });
+    expect(created.ok).toBe(true);
+    const loaded = await io.loadEvent(url);
+    expect(loaded?.data.location).toBeUndefined();
+    await io.saveEvent(
+      url,
+      { ...(loaded?.data as CalendarEvent), name: "Moved" },
+      {
+        etag: loaded?.etag as string,
+      },
+    );
+    const { dataset } = await fetchRdf(url, { fetch: pod.fetch });
+    expect(parseEvent(url, dataset)?.name).toBe("Moved");
+    expect(places(dataset).iris).toEqual(["https://maps.example/p/1"]);
+    expect(places(dataset).placeName).toEqual(literal("Room 4"));
+  });
+
+  it("an update with a stale ETag still fails as a conflict", async () => {
+    const pod = createDemoPod({ root, latency: 0 });
+    const io = calendarIO(pod.fetch, root);
+    const etag = await io.saveEvent(url, event, { create: true });
+    await io.saveEvent(url, { ...event, name: "Other tab" }, { etag: etag as string });
+    await expect(
+      io.saveEvent(url, { ...event, name: "Stale" }, { etag: etag as string }),
+    ).rejects.toMatchObject({ status: 412 });
+  });
+});
