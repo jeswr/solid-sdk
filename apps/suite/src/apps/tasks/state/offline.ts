@@ -239,6 +239,20 @@ export class TasksOffline {
     }
   }
   readonly online = () => this.options.online();
+  private ownStorage(url: string): boolean {
+    try {
+      const root = new URL(this.options.storageUrl);
+      const target = new URL(url);
+      return (
+        target.origin === root.origin &&
+        target.pathname.startsWith(
+          root.pathname.endsWith("/") ? root.pathname : `${root.pathname}/`,
+        )
+      );
+    } catch {
+      return false;
+    }
+  }
   private waiting(url: string, includeFailed = true) {
     return (
       this.options
@@ -371,6 +385,14 @@ export class TasksOffline {
     }
     if (!outbox || !["PUT", "DELETE"].includes(method) || this.direct(url))
       return this.options.fetch(input, init);
+    // The outbox confines every delivery to this account's storage, so a shared project in another
+    // pod can never replay: write it directly online, and refuse offline instead of queueing an
+    // entry that would fail permanently (sst-l9od, int10 591-F8).
+    if (!this.ownStorage(url)) {
+      // A move whose earlier step queued must not run this step ahead of it.
+      if (this.options.online() && !this.scope?.length) return this.options.fetch(input, init);
+      throw new Error("Reconnect to edit a project shared from another pod");
+    }
     const after = method === "PUT" ? String(init?.body ?? "") : null;
     const dataset =
       after === null ? (cached ? await parse(url, cached.body) : null) : await parse(url, after);

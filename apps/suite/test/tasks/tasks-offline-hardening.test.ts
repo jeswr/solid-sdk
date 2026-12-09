@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 import { expect, it } from "vitest";
+import { serialize } from "../../src/apps/tasks/lib/model/rdf";
+import { createTask } from "../../src/apps/tasks/lib/model/task";
 import {
   clearTasksCache,
   purgeStaleTasksCaches,
@@ -171,4 +173,27 @@ it("sends the confirmed pod ETag, not a replayed synthetic validator, on a direc
   await put('"tasks-offline-1"');
   await put('"remote-2"');
   expect(sent).toEqual(['"remote-1"', '"remote-2"']);
+});
+
+it("never queues an edit to a shared project in another pod (sst-l9od, int10 591-F8)", async () => {
+  const f = await setup();
+  const url = "https://pod.test/bob/tasks/shared.ttl";
+  const dataset = createTask(url, { title: "Shared", state: "open" });
+  f.pod.seed("https://pod.test/bob/tasks/", "");
+  f.pod.seed(url, await serialize(dataset));
+  const task = await f.store.readTask(`${url}#it`);
+  // Online: the write goes straight to the other pod, never through this account's outbox.
+  const saved = await f.store.updateTask(task, (value) => {
+    value.title = "Shared, edited";
+  });
+  expect(f.outbox.pending()).toEqual([]);
+  expect((await f.remote.readTask(`${url}#it`)).task.title).toBe("Shared, edited");
+  // Offline: refused at once with a reason, not queued to fail permanently later.
+  f.connect(false);
+  await expect(
+    f.store.updateTask(saved, (value) => {
+      value.title = "Offline edit";
+    }),
+  ).rejects.toMatchObject({ cause: { message: expect.stringContaining("Reconnect to edit") } });
+  expect(f.outbox.pending()).toEqual([]);
 });
