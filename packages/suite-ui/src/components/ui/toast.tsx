@@ -16,9 +16,11 @@ type PolicyOptions = Pick<
   "id" | "action" | "cancel" | "duration" | "onAutoClose" | "onDismiss"
 >;
 const toastStates = new Map<ToastId, ToastState>();
-// Sonner's dismiss-all does not mark its toasts dismissed in its own store, so a region that
-// takes over (replayLiveToasts) must not bring them back.
-const dismissedAll = new Set<ToastId>();
+// Toasts that have closed, which a region that takes over (replayLiveToasts) must not bring back.
+// Sonner's dismiss-all does not mark its toasts dismissed in its own store, and a toast closed by
+// a button, the close button or its timer leaves the store only after a 200 ms timer that is lost
+// if its region unmounts first.
+const closed = new Set<ToastId>();
 let nextPromiseId = 0;
 
 function buttons(data: PolicyOptions, getId: () => ToastId | undefined) {
@@ -34,7 +36,10 @@ function buttons(data: PolicyOptions, getId: () => ToastId | undefined) {
               button.onClick?.(event);
               // Sonner removes button-dismissed toasts without lifecycle callbacks.
               const id = getId();
-              if (!event.defaultPrevented && id !== undefined) toastStates.delete(id);
+              if (!event.defaultPrevented && id !== undefined) {
+                toastStates.delete(id);
+                closed.add(id);
+              }
             },
           }
         : button;
@@ -61,6 +66,7 @@ function options(data: PolicyOptions = {}, error = false, getId = () => data.id)
       ? {
           onAutoClose: (entry: ToastT) => {
             toastStates.delete(entry.id);
+            closed.add(entry.id);
             data.onAutoClose?.(entry);
           },
         }
@@ -69,6 +75,7 @@ function options(data: PolicyOptions = {}, error = false, getId = () => data.id)
       ? {
           onDismiss: (entry: ToastT) => {
             toastStates.delete(entry.id);
+            closed.add(entry.id);
             data.onDismiss?.(entry);
           },
         }
@@ -96,7 +103,7 @@ function publish(
   let id: ToastId;
   const prepared = options(data, error, () => id);
   id = create({ ...data, ...prepared.options });
-  dismissedAll.delete(id);
+  closed.delete(id);
   toastStates.set(id, prepared.state);
   return id;
 }
@@ -117,7 +124,7 @@ const notify = (message: Message, data?: ExternalToast) =>
  */
 export function replayLiveToasts(): void {
   for (const entry of sonnerToast.getToasts()) {
-    if ("dismiss" in entry || entry.toasterId || dismissedAll.has(entry.id)) continue;
+    if ("dismiss" in entry || entry.toasterId || closed.has(entry.id)) continue;
     const { title, ...rest } = entry;
     // An existing ID makes sonner publish the stored record again rather than add a new one.
     sonnerToast.message(title, rest);
@@ -143,7 +150,7 @@ export const toast: typeof sonnerToast = Object.assign(notify, sonnerToast, {
   dismiss: (id?: ToastId) => {
     if (id === undefined) {
       toastStates.clear();
-      for (const entry of sonnerToast.getToasts()) dismissedAll.add(entry.id);
+      for (const entry of sonnerToast.getToasts()) closed.add(entry.id);
     } else toastStates.delete(id);
     return sonnerToast.dismiss(id);
   },
@@ -154,7 +161,7 @@ export const toast: typeof sonnerToast = Object.assign(notify, sonnerToast, {
     if (!data) return sonnerToast.promise(promise);
     // A stable ID also lets us track promises that create their first toast on settlement.
     const id = data.id ?? `suite-ui-promise-${++nextPromiseId}`;
-    dismissedAll.delete(id);
+    closed.delete(id);
     const initial = options({ ...data, id });
     toastStates.set(id, initial.state);
     let hasResult = false;
