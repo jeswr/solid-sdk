@@ -107,9 +107,9 @@ requests. The Node entry forwards this option to its inner destination guard.
   `createPinningDispatcher`.
 - Pod boundaries: `assertWithinPodScope`, `isWithinPodScope`, `podScopedUrl`,
   `createPodScopedFetch`.
-  A candidate that parses as an absolute URL on its own is checked as that URL, so a
-  scheme-only spelling such as `https:evil.example/x` is refused rather than resolved as a
-  path under the base. Use the returned canonical string as the request target.
+  A candidate that names a different URL with and without the base, such as the
+  scheme-only spelling `https:evil.example/x` (a path under the base, but another host to
+  `fetch`), is refused. Use the returned canonical string as the request target.
 - Credentialed fetches: `refuseRedirects` rejects every redirect instead of following it.
 - Input capture: `snapshotFetchInput(input, init)` returns the target string and the
   matching string or Request snapshot to validate and forward; `snapshotRequest` remains

@@ -25,9 +25,9 @@
  *     `javascript:`, … are refused outright (scheme-confusion / SSRF guard);
  *   - a scheme-relative candidate (`//host/…`) is refused BEFORE parsing — it silently
  *     re-points the origin;
- *   - a candidate that parses as an absolute URL on its own is validated as that URL, never
- *     re-resolved against the base: a scheme-only spelling (`https:evil.example/x`) names
- *     `https://evil.example/x` to `fetch`, so it is checked (and refused) as that;
+ *   - a candidate that parses on its own must name the same URL with and without the base:
+ *     a scheme-only spelling (`https:evil.example/x`) is a path under the base when resolved
+ *     against it but `https://evil.example/x` to `fetch`, so the ambiguity is refused;
  *   - embedded credentials (`https://user:pass@…`) are refused, and the refusal message
  *     never echoes them (nor does any other error here — see {@link redactUserinfo});
  *   - the candidate must be SAME-ORIGIN with the base (scheme + host + port all match);
@@ -173,20 +173,25 @@ export function assertWithinPodScope(base: string, url: string, options?: PodSco
   }
   let resolved: URL;
   try {
-    // A candidate that parses on its own is ABSOLUTE and is validated exactly as a caller's
-    // `fetch(url)` or `new URL(url)` sees it. Resolving it against the base instead would
-    // turn a scheme-only spelling such as `https:evil.example/x` (same scheme as the base,
-    // no `//`) into a RELATIVE path under the base, while the raw string still names
-    // `https://evil.example/x` everywhere else. Only a candidate that cannot parse alone is
-    // a relative reference and is resolved against the canonical base. Either way the
-    // parsed (dot-segment-collapsed) result is what gets validated.
-    resolved = URL.canParse(trimmed) ? new URL(trimmed) : new URL(trimmed, root);
+    // Resolve relative references against the canonical base; an absolute URL ignores the
+    // base. Either way the RESOLVED (dot-segment-collapsed) result is what gets validated.
+    resolved = new URL(trimmed, root);
   } catch {
     throw new PodScopeError(`target URL is invalid: ${sanitizeUrl(url)}`);
   }
   if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
     throw new PodScopeError(
       `target URL must be http(s), got protocol: ${resolved.protocol} (refused)`,
+    );
+  }
+  // A candidate that also parses ON ITS OWN must mean the same URL with and without the base.
+  // A scheme-only spelling such as `https:evil.example/x` (same scheme as the base, no `//`)
+  // resolves against the base as a RELATIVE path under it, while `fetch(url)` and
+  // `new URL(url)` read the raw string as `https://evil.example/x`. Like a scheme-relative
+  // reference, the ambiguity itself is refused, whichever host the standalone reading names.
+  if (URL.canParse(trimmed) && new URL(trimmed).href !== resolved.href) {
+    throw new PodScopeError(
+      "target URL is ambiguous: it names a different URL with and without the pod base (refused)",
     );
   }
   if (resolved.username !== "" || resolved.password !== "") {

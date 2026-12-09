@@ -239,9 +239,11 @@ describe("assertWithinPodScope — origin escapes (fail-closed)", () => {
     const originRoot = "https://alice.pod.example/";
     expect(podScopedUrl(originRoot, "https:/evil.example/x")).toBeUndefined();
     expect(podScopedUrl(originRoot, "https:evil.example/x")).toBeUndefined();
-    // The returned string is the URL that was checked, so a scheme-only spelling of an
-    // in-scope address is canonicalised rather than refused.
-    expect(podScopedUrl(BASE, "https:alice.pod.example/notes/doc")).toBe(`${BASE}doc`);
+    // The ambiguity itself is refused, even when the standalone reading is in scope.
+    expect(podScopedUrl(BASE, "https:alice.pod.example/notes/doc")).toBeUndefined();
+    expect(() => assertWithinPodScope(BASE, "https:doc")).toThrow(/ambiguous/);
+    // Unambiguous absolute spellings are unaffected.
+    expect(podScopedUrl(BASE, "HTTPS://ALICE.POD.EXAMPLE:443/notes/a/../doc")).toBe(`${BASE}doc`);
     // Plain relative references still resolve against the base.
     expect(podScopedUrl(BASE, "doc")).toBe(`${BASE}doc`);
     expect(podScopedUrl(BASE, "a:b/doc")).toBeUndefined();
