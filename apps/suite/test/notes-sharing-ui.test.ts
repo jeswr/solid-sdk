@@ -467,6 +467,37 @@ it("tells a granted reader without access to ask the owner", async () => {
   expect(revoke).toHaveBeenCalledOnce();
 });
 
+it.each([
+  ["missing", () => new Response(null, { status: 404 })],
+  ["gone", () => new Response(null, { status: 410 })],
+  [
+    "unreachable",
+    () => {
+      throw new TypeError("Failed to fetch");
+    },
+  ],
+])("revokes the account grant when a %s note's account read fails (sst-1863)", async (_, reply) => {
+  const url = "https://pod.example/bob/notes/failed.ttl";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(null, { status: 401 })),
+  );
+  const accountFetch = vi.fn(async () => reply());
+  const revoke = vi.fn();
+  const grant = vi.fn(async () => ({ revoke }));
+  await mount(
+    h(SharedNote, {
+      reference: encodeRef(url),
+      podRoot: session.storageUrl,
+      account: { id: "alice", fetch: accountFetch, grant },
+    }),
+  );
+  await click(button("Open with your account"));
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledOnce());
+  expect(accountFetch).toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')).toBeTruthy();
+});
+
 it("asks again when the shell replaces a signed-in session for the same account ID", async () => {
   const url = "https://pod.example/bob/notes/session.ttl";
   const props = { reference: encodeRef(url), podRoot: session.storageUrl };
