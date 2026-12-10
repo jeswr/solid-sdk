@@ -546,3 +546,90 @@ it("never discards a capture while another tab is sending the queue (review D4)"
     Reflect.deleteProperty(navigator, "locks");
   }
 });
+
+it("drains again soon when the lock was held, by a Discard or another tab (review F5)", async () => {
+  const s = fixture();
+  await s.mount();
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  await act(async () => {
+    await s.value.create({ title: "Blocked" }, false, "default");
+  });
+  // The first drain finds the lock held; the retry gets it.
+  let held = true;
+  const request = vi.fn(
+    async (name: string, _options: LockOptions, callback: (lock: Lock | null) => unknown) =>
+      callback(held ? null : ({ name, mode: "exclusive" } as Lock)),
+  );
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    online = true;
+    await goOnline();
+    await act(async () => {
+      await s.value.offline.retry();
+    });
+    expect(s.value.offline.queued).toHaveLength(1);
+    held = false;
+    expect(vi.getTimerCount()).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersToNextTimerAsync();
+    });
+  } finally {
+    vi.useRealTimers();
+    Reflect.deleteProperty(navigator, "locks");
+  }
+  await vi.waitFor(() => expect(s.value.offline.queued).toEqual([]));
+  expect(s.value.notes.filter((note) => note.title === "Blocked")).toHaveLength(1);
+  // Offline, a held lock schedules nothing.
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  const refused = vi.fn(
+    async (_name: string, _options: LockOptions, callback: (lock: Lock | null) => unknown) =>
+      callback(null),
+  );
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request: refused } });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      await s.value.offline.retry();
+    });
+    const calls = refused.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CAPTURE_RETRY_MS * 4);
+    });
+    expect(refused).toHaveBeenCalledTimes(calls);
+  } finally {
+    vi.useRealTimers();
+    Reflect.deleteProperty(navigator, "locks");
+  }
+});
+
+it("reports a Discard the browser's lock refused, and keeps the note (review F5)", async () => {
+  const s = fixture();
+  await s.mount();
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  await act(async () => {
+    await s.value.create({ title: "Kept" }, false, "default");
+  });
+  const [entry] = s.value.offline.queued;
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: { request: async () => Promise.reject(new DOMException("denied", "SecurityError")) },
+  });
+  try {
+    toasts.error.mockClear();
+    await act(async () => s.value.offline.discard(entry as NonNullable<typeof entry>));
+    expect(listQueuedCaptures(localStorage, WEBID)).toHaveLength(1);
+    expect(toasts.error).toHaveBeenCalledWith("This note couldn't be discarded. Try again.");
+  } finally {
+    Reflect.deleteProperty(navigator, "locks");
+  }
+});
