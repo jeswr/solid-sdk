@@ -265,16 +265,18 @@ export class OfflineReadCache {
 
   /**
    * Save the copy without its least recently read documents: first only as many as the cap
-   * needs, then (storage still refusing) every one that is not pinned. Throws when even the
-   * pinned documents cannot be saved.
+   * needs (or, when storage refused a copy within the cap, half of it, so the same full copy is
+   * never offered again), then (storage still refusing) every one that is not pinned. Throws
+   * when even the pinned documents cannot be saved.
    */
   private writeEvicted(all: Map<string, CachedDocument>, length: number) {
     const keep = new Set<string>();
     for (const urls of this.pinned.values()) for (const url of urls) keep.add(url);
     const trimmed = new Map(all);
+    const target = length > MAX_CACHE_CHARS ? MAX_CACHE_CHARS : Math.floor(length / 2);
     let size = length;
     for (const entry of all) {
-      if (size <= MAX_CACHE_CHARS) break;
+      if (size <= target) break;
       if (keep.has(entry[0])) continue;
       trimmed.delete(entry[0]);
       // The entry and the comma before or after it.

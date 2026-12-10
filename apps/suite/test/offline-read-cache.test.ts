@@ -327,6 +327,41 @@ describe("OfflineReadCache eviction", () => {
     expect(storage.getItem(KEY)).toBeNull();
   });
 
+  it("frees half the copy when storage refuses one within the cap, never resending it", async () => {
+    class SmallStorage extends MemoryStorage {
+      limit = Number.POSITIVE_INFINITY;
+      attempts: number[] = [];
+      override setItem(key: string, value: string) {
+        this.attempts.push(value.length);
+        if (value.length > this.limit) throw new DOMException("Full", "QuotaExceededError");
+        super.setItem(key, value);
+      }
+    }
+    const docs = ["list", "a", "b", "c", "d", "e", "f", "g"];
+    const small = pod(Object.fromEntries(docs.map((name) => [url(name), name] as const)));
+    const storage = new SmallStorage();
+    const cache = new OfflineReadCache(storage, KEY, options);
+    const read = async (group: string, name: string) => {
+      const recorded = cache.begin(group);
+      await cache.wrap(small.fetch)(url(name));
+      cache.persist(recorded, false);
+    };
+    await read("calendars", "list");
+    for (const name of ["a", "b", "c", "d", "e", "f"]) await read("window", name);
+    expect(names(storage)).toEqual(["list", "a", "b", "c", "d", "e", "f"]);
+    const full = storage.attempts.at(-1) as number;
+    storage.limit = full;
+    storage.attempts = [];
+    await read("window", "g");
+    // The full copy is refused once, then half of it (oldest unpinned documents first) is saved.
+    expect(storage.attempts).toHaveLength(2);
+    expect(storage.attempts[1]).toBeLessThanOrEqual(
+      Math.floor((storage.attempts[0] as number) / 2),
+    );
+    // "f" is neither pinned nor dropped: this is not the pinned-only copy.
+    expect(names(storage)).toEqual(["list", "f", "g"]);
+  });
+
   it("without eviction (Contacts), an over-large merged copy is not kept at all", async () => {
     const storage = new MemoryStorage();
     const cache = new OfflineReadCache(storage, KEY, { maxBodyBytes: MAX_CACHE_CHARS });
