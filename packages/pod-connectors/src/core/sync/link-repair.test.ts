@@ -10,7 +10,12 @@ import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { ResourceWriteError } from "../../pod/resource.js";
 import type { NormalisedDoc, WriteConditions } from "../types.js";
-import { createFakeTwoWayAdapter, createMemorySyncPod, fakeSyncName } from "./fake-platform.js";
+import {
+  createFakeTwoWayAdapter,
+  createMemorySyncPod,
+  fakeSyncDocument,
+  fakeSyncName,
+} from "./fake-platform.js";
 import { sha256, syncItemSlug } from "./hash.js";
 import {
   carryLinkRepairInterruption,
@@ -249,6 +254,15 @@ describe("repairing a link stored twice by overlapping hosts", () => {
       );
     expect(read).not.toHaveBeenCalled();
     expect(etags(f.pod)).toEqual(before);
+    // The option is validated first: a loaded store reports the invalid option, not that it
+    // is loaded.
+    const store = await loaded(createMemorySyncPod());
+    await expect(store.repair({ dryRun: 1 as unknown as boolean })).rejects.toThrow(
+      "Invalid link repair option.",
+    );
+    await expect(store.repair({ dryRun: true })).rejects.toThrow(
+      "Repair sync links before loading them.",
+    );
     expect(await unloaded(f.pod, writer).repair({ dryRun: undefined })).toMatchObject({
       dryRun: false,
       repaired: [{ rule: "cleared-baseline" }],
@@ -1095,16 +1109,33 @@ describe("ports.repairLinks", () => {
     const f = await vanishedRepaired(rule, vanished);
     f.inbound.fetch = fetch;
     const calls = { ...f.platform.calls };
+    // A renamed resource is held only for a link that keeps a baseline to pair it by. A
+    // cleared baseline can never be paired, so its renamed resource is created at once (as
+    // it would be on the run whose fetch works): one new item, nothing sent for the link.
+    const renamed = vanished === "renamed";
+    const duplicate = renamed && rule === "cleared-baseline";
     for (let runs = 0; runs < 3; runs++) {
       const report = await f.run({ repairLinks: true });
       if (runs === 0) expect(report.linkRepair?.repaired).toMatchObject([{ rule }]);
-      expect(report.outbound).toEqual({ created: 0, updated: 0, deleted: 0 });
-      expect(report).toMatchObject({ conflicts: 0, pendingDeletes: 0, moved: 0, failed: 1 });
-      // The renamed resource is neither moved nor created while the link is unverified.
-      expect(report.deferred).toBe(vanished === "renamed" ? 1 : 0);
+      expect(report.outbound).toEqual({
+        created: duplicate && runs === 0 ? 1 : 0,
+        updated: 0,
+        deleted: 0,
+      });
+      expect(report).toMatchObject({ conflicts: 0, pendingDeletes: 0, moved: 0 });
+      // The link's fetch fails on every run; so does the new item's echo once it exists.
+      expect(report.failed).toBe(duplicate && runs > 0 ? 2 : 1);
+      expect(report.skippedItems).toContainEqual({
+        direction: "inbound",
+        remoteId: "remote-1",
+        reason: "mapping-failed",
+      });
+      // With a baseline the renamed resource is neither moved nor created while the link is
+      // unverified.
+      expect(report.deferred).toBe(renamed && !duplicate ? 1 : 0);
       expect(f.platform.calls.delete).toBe(calls.delete);
-      expect(f.platform.calls.apply).toBe(calls.apply);
-      expect([...f.platform.items.keys()]).toEqual(["remote-1"]);
+      expect(f.platform.calls.apply).toBe(calls.apply + (duplicate ? 1 : 0));
+      expect(f.platform.items.size).toBe(duplicate ? 2 : 1);
       expect(f.item()).toMatchObject({ name: "one" });
       expect(f.item()?.deleted).toBeUndefined();
       // No delete-hold bookkeeping either: the link still awaits its inbound verification.
@@ -1118,7 +1149,7 @@ describe("ports.repairLinks", () => {
     // A later run whose fetch works resolves the link as any verified link.
     f.inbound.fetch = "ok";
     const report = await f.run();
-    const renamed = f.pod.writer.resolve("account/items/renamed.ttl");
+    const renamedUrl = f.pod.writer.resolve("account/items/renamed.ttl");
     const links = await loaded(f.pod);
     if (rule === "unverified-baseline") {
       expect(report.conflicts).toBe(0);
@@ -1127,8 +1158,8 @@ describe("ports.repairLinks", () => {
         expect(report).toMatchObject({ moved: 1, deferred: 0 });
         expect(report.outbound).toEqual({ created: 0, updated: 0, deleted: 0 });
         expect(links.byPodUrl(f.url)).toBeUndefined();
-        expect(links.byPodUrl(renamed)).toMatchObject({ remoteId: "remote-1" });
-        expect(links.byPodUrl(renamed)?.needsInbound).toBeUndefined();
+        expect(links.byPodUrl(renamedUrl)).toMatchObject({ remoteId: "remote-1" });
+        expect(links.byPodUrl(renamedUrl)?.needsInbound).toBeUndefined();
         expect(f.platform.calls).toEqual(calls);
         expect([...f.platform.items.keys()]).toEqual(["remote-1"]);
         return;
@@ -1148,14 +1179,11 @@ describe("ports.repairLinks", () => {
     expect(f.pod.documents.has(link.conflict?.snapshotUrl as string)).toBe(true);
     expect(f.item()).toMatchObject({ name: "one" });
     expect(f.item()?.deleted).toBeUndefined();
-    // A rename cannot be recognised without a baseline: the deferred resource is now created
-    // as a second provider item, as in a run whose fetch worked from the start.
-    expect(report.outbound).toEqual({
-      created: vanished === "renamed" ? 1 : 0,
-      updated: 0,
-      deleted: 0,
-    });
-    expect(f.platform.items.size).toBe(vanished === "renamed" ? 2 : 1);
+    // A rename cannot be recognised without a baseline: the renamed resource was created as
+    // a second provider item on the first run, as in a run whose fetch worked from the start.
+    expect(report.outbound).toEqual({ created: 0, updated: 0, deleted: 0 });
+    expect(f.platform.items.size).toBe(renamed ? 2 : 1);
+    expect(f.platform.calls.apply).toBe(calls.apply + (renamed ? 1 : 0));
   });
 
   it("creates a new pod resource while an unverified link's own resource is present", async () => {
@@ -1169,9 +1197,11 @@ describe("ports.repairLinks", () => {
     expect((await loaded(f.pod)).byPodUrl(f.url)?.needsInbound).toBe(true);
   });
 
-  it("defers a new pod resource while an unverified link's resource cannot be read", async () => {
+  it("defers a resource carrying the baseline content while an unverified link's resource cannot be read", async () => {
     const f = await synced({ propagateDeletes: true });
     await f.storeCopy(rules["unverified-baseline"]);
+    // Same mapped content as the link's baseline, and an unrelated resource beside it.
+    await f.pod.put("account/items/same.ttl", "one");
     await f.pod.put("account/items/new.ttl", "two");
     f.inbound.fetch = "fail";
     const read = f.pod.writer.read;
@@ -1181,13 +1211,165 @@ describe("ports.repairLinks", () => {
     };
     const report = await f.run({ repairLinks: true });
     f.pod.writer.read = read;
-    // Unreadable counts as gone: nothing is created, and nothing deleted either.
-    expect(report.outbound).toEqual({ created: 0, updated: 0, deleted: 0 });
+    // Unreadable counts as gone: the possible rename is not created, and nothing is deleted.
+    // The unrelated resource could never be paired with the link, so it is created.
+    expect(report.outbound).toEqual({ created: 1, updated: 0, deleted: 0 });
     expect(report.deferred).toBe(1);
-    expect(f.platform.items.size).toBe(1);
+    expect(report.skippedItems).toContainEqual({
+      direction: "outbound",
+      podUrl: f.pod.writer.resolve("account/items/same.ttl"),
+      reason: "deferred",
+    });
+    expect([...f.platform.items.values()].map((item) => item.name).sort()).toEqual(["one", "two"]);
+    // The link's resource is readable again and was never gone: the other one is a new item.
     f.inbound.fetch = "ok";
     expect((await f.run()).outbound).toEqual({ created: 1, updated: 0, deleted: 0 });
-    expect(f.platform.items.size).toBe(2);
+    expect(f.platform.items.size).toBe(3);
+  });
+
+  /** An ordinary link awaiting the echo of a pushed edit, its pod resource then deleted. */
+  async function awaitingEcho() {
+    const f = await synced({ propagateDeletes: true });
+    await f.pod.put(f.itemSlug, "edited");
+    expect((await f.run()).outbound).toEqual({ created: 0, updated: 1, deleted: 0 });
+    const stored = async () => (await loaded(f.pod)).byPodUrl(f.url) as SyncLink;
+    expect(await stored()).toMatchObject({ remoteId: "remote-1", needsInbound: true });
+    await f.pod.writer.remove?.(f.itemSlug);
+    f.inbound.fetch = "fail";
+    const names = () => [...f.platform.items.values()].map((item) => item.name).sort();
+    return { ...f, stored, names, calls: { ...f.platform.calls } };
+  }
+  /** Store `name` at `slug` in a document that names `source` through PROV. */
+  async function putDerived(f: { pod: Pod }, slug: string, name: string, source: string) {
+    const url = f.pod.writer.resolve(slug);
+    const doc = fakeSyncDocument(url, name);
+    const dataset = new Store([...doc.dataset]);
+    dataset.addQuad(
+      DataFactory.namedNode(`${url}#item`),
+      DataFactory.namedNode("http://www.w3.org/ns/prov#wasDerivedFrom"),
+      DataFactory.namedNode(source),
+    );
+    await f.pod.writer.write({ ...doc, dataset });
+    return url;
+  }
+
+  it("creates unrelated new resources on every run while a link stays unverified and its resource is gone", async () => {
+    const f = await awaitingEcho();
+    await f.pod.put("account/items/a.ttl", "alpha");
+    await f.pod.put("account/items/b.ttl", "beta");
+    for (let runs = 0; runs < 4; runs++) {
+      // A resource added during the hold is created on the next run as well.
+      if (runs === 2) await f.pod.put("account/items/c.ttl", "gamma");
+      const report = await f.run();
+      expect(report.outbound).toEqual({
+        created: runs === 0 ? 2 : runs === 2 ? 1 : 0,
+        updated: 0,
+        deleted: 0,
+      });
+      expect(report).toMatchObject({ deferred: 0, moved: 0, conflicts: 0, pendingDeletes: 0 });
+      expect(report.skippedItems).toContainEqual({
+        direction: "inbound",
+        remoteId: "remote-1",
+        reason: "mapping-failed",
+      });
+      // Nothing is sent for the unverified link itself.
+      expect(f.platform.calls.delete).toBe(f.calls.delete);
+      expect(f.platform.items.get("remote-1")).toMatchObject({ name: "edited" });
+      expect(f.platform.items.get("remote-1")?.deleted).toBeUndefined();
+      const link = await f.stored();
+      expect(link).toMatchObject({ remoteId: "remote-1", needsInbound: true });
+      expect(link.pendingDelete).toBeFalsy();
+      expect(link.deleteHeldRuns).toBeUndefined();
+    }
+    expect(f.names()).toEqual(["alpha", "beta", "edited", "gamma"]);
+  });
+
+  it("defers only the resource carrying the unverified link's content, then pairs it as a move", async () => {
+    const f = await awaitingEcho();
+    await f.pod.put("account/items/renamed.ttl", "edited");
+    await f.pod.put("account/items/other.ttl", "other");
+    const renamed = f.pod.writer.resolve("account/items/renamed.ttl");
+    for (let runs = 0; runs < 3; runs++) {
+      const report = await f.run();
+      expect(report.outbound).toEqual({ created: runs === 0 ? 1 : 0, updated: 0, deleted: 0 });
+      expect(report).toMatchObject({ deferred: 1, moved: 0, conflicts: 0, pendingDeletes: 0 });
+      expect(report.skippedItems).toContainEqual({
+        direction: "outbound",
+        podUrl: renamed,
+        reason: "deferred",
+      });
+      expect(f.names()).toEqual(["edited", "other"]);
+      expect((await f.stored()).needsInbound).toBe(true);
+    }
+    const applied = f.platform.calls.apply;
+    f.inbound.fetch = "ok";
+    const report = await f.run();
+    // The fetch verified the link, so the rename is a move: no provider call for it.
+    expect(report).toMatchObject({ moved: 1, deferred: 0, conflicts: 0 });
+    expect(report.outbound).toEqual({ created: 0, updated: 0, deleted: 0 });
+    expect(f.platform.calls.apply).toBe(applied);
+    expect(f.platform.calls.delete).toBe(f.calls.delete);
+    const links = await loaded(f.pod);
+    expect(links.byPodUrl(f.url)).toBeUndefined();
+    expect(links.byPodUrl(renamed)).toMatchObject({ remoteId: "remote-1" });
+    expect(links.byPodUrl(renamed)?.needsInbound).toBeUndefined();
+    expect(f.names()).toEqual(["edited", "other"]);
+  });
+
+  it("defers a resource that refers to the unverified link's URL, then pairs it as a move", async () => {
+    const f = await awaitingEcho();
+    const renamed = await putDerived(f, "account/items/renamed.ttl", "rewritten", f.url);
+    // A reference to some other URL is no reason to hold.
+    await putDerived(f, "account/items/other.ttl", "other", `${f.url}-elsewhere`);
+    for (let runs = 0; runs < 2; runs++) {
+      const report = await f.run();
+      expect(report.outbound).toEqual({ created: runs === 0 ? 1 : 0, updated: 0, deleted: 0 });
+      expect(report).toMatchObject({ deferred: 1, moved: 0 });
+      expect(f.names()).toEqual(["edited", "other"]);
+    }
+    f.inbound.fetch = "ok";
+    const report = await f.run();
+    // A reference pair is a move that also pushes the new content as an update.
+    expect(report).toMatchObject({ moved: 1, deferred: 0 });
+    expect(report.outbound).toEqual({ created: 0, updated: 1, deleted: 0 });
+    expect((await loaded(f.pod)).byPodUrl(renamed)).toMatchObject({ remoteId: "remote-1" });
+    expect(f.names()).toEqual(["other", "rewritten"]);
+  });
+
+  it("holds nothing for an unverified link without a baseline", async () => {
+    const f = await vanishedRepaired("cleared-baseline", "deleted");
+    // Neither pairing of move detection applies to a link without a baseline.
+    await f.pod.put("account/items/same.ttl", "one");
+    await putDerived(f, "account/items/derived.ttl", "derived", f.url);
+    f.inbound.fetch = "fail";
+    const report = await f.run({ repairLinks: true });
+    expect(report.linkRepair?.repaired).toMatchObject([{ rule: "cleared-baseline" }]);
+    expect(report.outbound).toEqual({ created: 2, updated: 0, deleted: 0 });
+    expect(report).toMatchObject({ deferred: 0, moved: 0, pendingDeletes: 0 });
+    const link = await f.stored();
+    expect(link).toMatchObject({ remoteId: "remote-1", needsInbound: true });
+    expect(link.lastSyncedHash).toBeUndefined();
+    expect(f.platform.items.size).toBe(3);
+  });
+
+  it("flags the missing resource of an unverified link as a pending delete when write-back is off", async () => {
+    const f = await synced({ writeBack: false });
+    await f.pod.writer.remove?.(f.itemSlug);
+    await f.storeCopy(rules["unverified-baseline"]);
+    f.inbound.fetch = "fail";
+    const calls = { ...f.platform.calls };
+    for (let runs = 0; runs < 3; runs++) {
+      const report = await f.run({ repairLinks: true });
+      // Nothing can reach the provider without write-back, so the owner is told as usual.
+      expect(report).toMatchObject({ pendingDeletes: 1, conflicts: 0, failed: 1 });
+      expect(report.outbound).toEqual({ created: 0, updated: 0, deleted: 0 });
+      const link = (await loaded(f.pod)).byPodUrl(f.url) as SyncLink;
+      expect(link).toMatchObject({ remoteId: "remote-1", needsInbound: true, pendingDelete: true });
+      expect(link.deleteHeldRuns).toBeUndefined();
+      expect(link.conflict).toBeUndefined();
+      expect(f.platform.calls).toEqual(calls);
+    }
+    expect(f.platform.items.get("remote-1")?.deleted).toBeUndefined();
   });
 
   it.each([

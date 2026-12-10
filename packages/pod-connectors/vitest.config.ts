@@ -59,7 +59,7 @@ export default defineConfig({
         "src/x-twitter/**": { branches: 100 },
         "src/youtube/**": { branches: 100 },
         // Ratchet for the whole package (the remaining adapters hold the gap). Last measured at
-        // 99.83% (13387/13409). The 22 branches left are all in adapters outside `src/core`;
+        // 99.83% (13398/13420). The 22 branches left are all in adapters outside `src/core`;
         // they are mostly fallbacks no input reaches (`?? ""` after a length check). Kept a little under the measured figure so unrelated work has headroom; raise it as branches are covered.
         branches: 99.7,
       },
