@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
-// AUTHORED-BY Claude Opus 5.5 (discovery over the private and public Type Index, 404/410)
+// AUTHORED-BY Claude Opus 5.5 (discovery over the private and public Type Index, 404/410,
+// the preferences file)
 //
 // MusicStore — the pod I/O layer for Pod Music. Composes the typed model
 // (model.ts) + the type-index model (typeIndex.ts) with @jeswr/fetch-rdf for
@@ -7,7 +8,7 @@
 //
 // Pod-shaped: tracks/albums/artists/playlists/listens are resources inside
 // per-class containers under a pod base; the app's primary class (mo:Track) is
-// discovered through the profile's private and public type indexes.
+// discovered through the private (profile or preferences file) and public type indexes.
 //
 // WAC-aware: a 401/403 read becomes an AccessDeniedError (a hint is not a grant
 // — never silently swallow it); a 404 on a required GET becomes
@@ -15,19 +16,11 @@
 // via the constructor; the default is unauthenticated globalThis.fetch.
 
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
-import {
-  DCTERMS_TITLE,
-  LDP_CONTAINS,
-  MO_TRACK,
-  RDFS_LABEL,
-  SCHEMA_NAME,
-  SOLID_PRIVATE_TYPE_INDEX,
-  SOLID_PUBLIC_TYPE_INDEX,
-} from "../vocab/iris.js";
+import { DCTERMS_TITLE, LDP_CONTAINS, MO_TRACK, RDFS_LABEL, SCHEMA_NAME } from "../vocab/iris.js";
 import { AccessDeniedError, InvalidModelError, ResourceNotFoundError } from "./errors.js";
 import { Album, Artist, ListenAction, Playlist, Track } from "./model.js";
 import { emptyDataset, factory, serializeTurtle } from "./rdf.js";
-import { TypeIndexDataset } from "./typeIndex.js";
+import { TypeIndexDataset, TypeIndexLinks } from "./typeIndex.js";
 
 /** The per-class container layout under a pod base, all trailing-slashed. */
 export interface MusicLayout {
@@ -226,41 +219,46 @@ export class MusicStore {
   // --- Type index ---
 
   /**
-   * Read the type indexes a WebID profile links (`solid:privateTypeIndex` first, then
-   * `solid:publicTypeIndex`) and return the container IRIs registered for mo:Track (the app's
-   * primary class), private ones first. Empty when the profile links no index, a linked index
-   * answers 404/410 (it registers nothing), or no index registers the class.
+   * Read the type indexes a WebID links and return the container IRIs registered for mo:Track
+   * (the app's primary class), private ones first. The private index is looked up on the
+   * profile and in every preferences file it links (`pim:space#preferencesFile`, where the
+   * Type Index spec and CSS/ESS/NSS pods put it); the public index on the profile and in the
+   * preferences files. Empty when no index is linked, a linked index answers 404/410 (it
+   * registers nothing), or no index registers the class.
    *
-   * An index that cannot be read (401/403, a server or parse error) does not stop the other one
-   * from being consulted. When no readable index registers the class, the first such error is
-   * thrown, so the caller can say "could not read" instead of "nothing registered".
+   * A preferences file or index that cannot be read (401/403, a server or parse error) does
+   * not stop the others from being consulted; a 404/410 preferences file links nothing. When
+   * no readable index registers the class, the first such error is thrown, so the caller can
+   * say "could not read" instead of "nothing registered".
    */
   async findTrackContainers(webId: string): Promise<string[]> {
-    const { dataset } = await this.read(webId);
-    const indexes: string[] = [];
-    for (const predicate of [SOLID_PRIVATE_TYPE_INDEX, SOLID_PUBLIC_TYPE_INDEX]) {
-      for (const quad of dataset.match(
-        factory.namedNode(webId),
-        factory.namedNode(predicate),
-        null,
-        null,
-      )) {
-        if (!indexes.includes(quad.object.value)) indexes.push(quad.object.value);
-      }
-    }
-    const containers: string[] = [];
     let unreadable: unknown;
-    for (const indexIri of indexes) {
-      let idx: TypeIndexDataset;
+    /** Read a linked document; undefined when it is gone (404/410) or unreadable. */
+    const readLinked = async (iri: string) => {
       try {
-        idx = new TypeIndexDataset((await this.read(indexIri)).dataset, factory);
+        return (await this.read(iri)).dataset;
       } catch (error) {
-        // An advertised index that does not exist registers nothing.
         const gone = error instanceof RdfFetchError && error.status === 410;
         if (!(error instanceof ResourceNotFoundError) && !gone) unreadable ??= error;
-        continue;
+        return undefined;
       }
-      containers.push(...idx.containersForClass(MO_TRACK));
+    };
+    const profile = new TypeIndexLinks(webId, (await this.read(webId)).dataset, factory);
+    const linkSets = [profile];
+    for (const preferences of profile.preferencesFiles) {
+      // The preferences file is a separate (often owner-only) document; read it with the
+      // store's authenticated fetch. It describes the same WebID.
+      const dataset = await readLinked(preferences);
+      if (dataset !== undefined) linkSets.push(new TypeIndexLinks(webId, dataset, factory));
+    }
+    const indexes = new Set<string>();
+    for (const links of linkSets) for (const iri of links.privateTypeIndexes) indexes.add(iri);
+    for (const links of linkSets) for (const iri of links.publicTypeIndexes) indexes.add(iri);
+    const containers: string[] = [];
+    for (const indexIri of indexes) {
+      const dataset = await readLinked(indexIri);
+      if (dataset === undefined) continue;
+      containers.push(...new TypeIndexDataset(dataset, factory).containersForClass(MO_TRACK));
     }
     if (containers.length === 0 && unreadable !== undefined) throw unreadable;
     return containers;

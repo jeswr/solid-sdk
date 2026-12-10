@@ -9,6 +9,7 @@ import {
   SCHEMA_NAME,
   SOLID_PRIVATE_TYPE_INDEX,
   SOLID_PUBLIC_TYPE_INDEX,
+  SPACE_PREFERENCES_FILE,
 } from "../src/vocab/iris.js";
 
 const BASE = "https://alice.example/music/";
@@ -381,6 +382,69 @@ describe("MusicStore type index", () => {
     await expect(store.findTrackContainers(WEBID)).rejects.not.toBeInstanceOf(
       ResourceNotFoundError,
     );
+  });
+
+  // r4 M3: standard pods link the private index from the preferences file, not the profile.
+  const PREFS = "https://alice.example/settings/prefs.ttl";
+  const prefsLinks = `<${WEBID}> <${SPACE_PREFERENCES_FILE}> <${PREFS}> ;
+    <${SOLID_PUBLIC_TYPE_INDEX}> <${PUBLIC_INDEX}> .`;
+  const prefsBody = `<${WEBID}> <${SOLID_PRIVATE_TYPE_INDEX}> <${PRIVATE_INDEX}> .`;
+
+  it("follows the preferences file to the private type index", async () => {
+    const { fetch, calls } = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(prefsLinks),
+      [`GET ${PREFS}`]: () => turtleResponse(prefsBody),
+      [`GET ${PRIVATE_INDEX}`]: () => turtleResponse(registering(PRIVATE_INDEX, `${BASE}tracks/`)),
+      [`GET ${PUBLIC_INDEX}`]: () =>
+        turtleResponse(registering(PUBLIC_INDEX, "https://alice.example/old/tracks/")),
+    });
+    const store = new MusicStore({ base: BASE, fetch });
+    expect(await store.findTrackContainers(WEBID)).toEqual([
+      `${BASE}tracks/`,
+      "https://alice.example/old/tracks/",
+    ]);
+    expect(calls.map((c) => c.url)).toEqual([WEBID, PREFS, PRIVATE_INDEX, PUBLIC_INDEX]);
+  });
+
+  it("finds a private index linked only from the preferences file", async () => {
+    const profile = `<${WEBID}> <${SPACE_PREFERENCES_FILE}> <${PREFS}> .`;
+    const { fetch } = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(profile),
+      [`GET ${PREFS}`]: () => turtleResponse(prefsBody),
+      [`GET ${PRIVATE_INDEX}`]: () => turtleResponse(registering(PRIVATE_INDEX, `${BASE}tracks/`)),
+    });
+    const store = new MusicStore({ base: BASE, fetch });
+    expect(await store.findTrackContainers(WEBID)).toEqual([`${BASE}tracks/`]);
+  });
+
+  it.each([
+    401, 403, 404, 410,
+  ])("still reads the public index when the preferences file answers %i", async (status) => {
+    const { fetch } = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(prefsLinks),
+      [`GET ${PREFS}`]: () => new Response("no", { status }),
+      [`GET ${PUBLIC_INDEX}`]: () => turtleResponse(registering(PUBLIC_INDEX, `${BASE}tracks/`)),
+    });
+    const store = new MusicStore({ base: BASE, fetch });
+    expect(await store.findTrackContainers(WEBID)).toEqual([`${BASE}tracks/`]);
+  });
+
+  it("reports an unreadable preferences file when nothing else registers the class", async () => {
+    const profile = `<${WEBID}> <${SPACE_PREFERENCES_FILE}> <${PREFS}> .`;
+    const denied = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(profile),
+      [`GET ${PREFS}`]: () => new Response("no", { status: 403 }),
+    });
+    await expect(
+      new MusicStore({ base: BASE, fetch: denied.fetch }).findTrackContainers(WEBID),
+    ).rejects.toBeInstanceOf(AccessDeniedError);
+    const missing = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(profile),
+      [`GET ${PREFS}`]: () => new Response("missing", { status: 404 }),
+    });
+    expect(
+      await new MusicStore({ base: BASE, fetch: missing.fetch }).findTrackContainers(WEBID),
+    ).toEqual([]);
   });
 
   it("builds and serialises a track registration document", async () => {
