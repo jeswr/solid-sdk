@@ -1158,6 +1158,14 @@ memory (measured at 63 MiB: +79 to +86 MiB for a realistic track against +73 MiB
 knew about comments, and the reader itself stays within a 1 GiB heap on every shape tried under
 the 64 MiB cap).
 
+Record fragments are bounded the same way for every adapter: `slugify` (`src/core/slug.ts`,
+behind `recordFragment` and `strongRecordFragment`) folds a label 1,024 characters at a time
+and stops reading once the 48 kept characters are found, so a name of any length costs one
+piece of memory. A 63 MiB track name of punctuation and letters, which used to exhaust a
+1 GiB heap, is slugged in well under a second. Slugs are unchanged for every input
+(`src/core/slug-bounded.test.ts` compares the function with its whole-input predecessor on
+every code point and on fuzzed labels).
+
 A well-formed GPX file with no comment, CDATA section, DOCTYPE or markup character in an
 attribute value imports exactly as it did before (`src/garmin/gpx.test.ts` compares the two
 readers over realistic exports and generated files). The earlier rules are kept on purpose:
