@@ -516,10 +516,61 @@ document of its shard chain: a URL stored in two fails `load()` with "Malformed 
 sync links.", and a write that re-reads a document storing a link this store holds in another
 document checks that other document and fails with the same error, writing nothing, while both
 store it (when the other no longer does, the store follows the record). Hosts must still serialize
-runs across processes. Strong ETags are required on existing sync resources and link
+runs across processes; when two overlapping hosts have stored a link twice, repair it as described
+under "Repairing a link stored twice" below instead of deleting the links container. Strong ETags are required on existing sync resources and link
 documents. New documents are create-only. Sync resource reads use the import session's
 metadata-preserving `readResource()` seam without retaining its precondition cache, so legacy
 suite vocabulary aliases are normalized before canonical hashing and typed outbound access.
+
+#### Repairing a link stored twice
+
+Two hosts whose runs overlap can store one pod URL in two documents of a shard chain with an
+ordinary delete and put (the documents differ, so their ETags do not collide). `load()` and
+writes keep refusing that state. The first recourse is the explicit repair, not deleting
+`<account>/links/` (which loses every baseline, intent and conflict record):
+
+```ts
+// Diagnose (reads only; no link document is written):
+const report = await createLinkStore(podWriter, account).repair({ dryRun: true });
+// Repair as part of one run, through the run's destination-verified writer:
+const { linkRepair } = await runTwoWaySync(adapter, connection, { ...ports, repairLinks: true });
+```
+
+`repair()` works only on a store that has not loaded (`load()` afterwards reads the repaired
+state). `ports.repairLinks` is a per-run opt-in: do not set it on every run. Use it for private
+connectors, so the rewrites pass the private-destination gate; calling `repair()` directly
+with a host writer is for diagnosis and for connectors without that gate. The report
+(`LinkRepairReport`) lists, per pod URL in URL order, the rule used, the kept copy (document
+and record as stored after the repair) and every dropped copy; refused URLs list every copy
+and are not changed. It is owner-only link data: show it to the owner, do not log it.
+
+Link records carry no version counter and `remoteVersion` is an opaque provider string, so
+copies cannot be ordered by age. The rule therefore keeps a copy only where the choice is
+safe whichever copy is newer, and refuses otherwise:
+
+| Copies of one pod URL | Result |
+|---|---|
+| All identical | `identical`: the earliest document of the chain keeps it. |
+| Different `remoteId`, or differing copies without one | Refused, `identity`: choosing would re-point the pod resource to another provider item. |
+| A live copy carries a create intent, conflict, move marker, held or pending delete, trash or deletion time | Refused, `state`: dropping it would lose an intent or an owner decision. |
+| Same `remoteId`, one tombstone (`status` set) beside plain live copies | `tombstone`: the tombstone is kept. The runner never revives a tombstone, so the live copy is the stale one; a deleted item cannot come back from it. |
+| Same `remoteId`, tombstones that differ | Refused, `tombstones`. |
+| Same `remoteId`, plain live copies with different baselines | `unverified-baseline`: the earliest document's copy is kept whole and stored with `needsInbound`. The next run sends nothing outbound for it, fetches the item (`pendingRemoteIds()`), and re-derives the baseline from content hashes; if pod and provider differ it records a conflict under the connection's policy, with a snapshot. |
+
+Fields of two copies are never merged, no record changes document and no document is created,
+so a party able to write link documents gains nothing it could not do by editing one record.
+The whole store is read and validated as by `load()` (placement, record identity, URL
+confinement, strong ETags, document, record and link caps) before the first write; any other
+malformation throws and nothing is written. Each changed document is rewritten once with
+`If-Match` on the validator it was read with: a concurrent writer fails the repair with a 412
+and its write stands. Documents are written in chain order, so a `needsInbound` mark is stored
+before the other copy is dropped; an interrupted repair is resumed by running it again, and a
+repair of a consistent store reads and writes nothing. A run with `repairLinks` that leaves a
+refused URL fails with `LinkRepairRefusedError` (its `report.refused` holds the copies);
+reconcile those by hand, deleting one copy's record, or as a last resort delete the links
+container. A link removed outright by one host (no tombstone) while another host's stale copy
+remains is stored once, which no rule can tell from a link the other host created: it is
+followed as before. Serializing runs remains the requirement.
 
 The link-store terms come from `CONNECTOR_SYNC` in `@jeswr/suite-vocab` (all under `NS.CORE`):
 `ConnectorSyncLink`, `ConnectorSyncLinkShard`, `ConnectorSyncManifest` and

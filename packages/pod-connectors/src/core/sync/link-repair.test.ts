@@ -1,0 +1,686 @@
+// AUTHORED-BY Claude Fable 5.2
+/**
+ * Explicit repair of a pod URL stored in two documents of one shard chain. `load()` and every
+ * write keep refusing that state; `repair()` keeps one stored copy by a fixed rule or refuses,
+ * writes conditionally, and reports every copy it kept, dropped or left alone.
+ */
+import { DataFactory, Store } from "n3";
+import { describe, expect, it, vi } from "vitest";
+import { ResourceWriteError } from "../../pod/resource.js";
+import type { NormalisedDoc, WriteConditions } from "../types.js";
+import { createFakeTwoWayAdapter, createMemorySyncPod } from "./fake-platform.js";
+import { sha256, syncItemSlug } from "./hash.js";
+import {
+  createLinkStore,
+  LinkRepairRefusedError,
+  type LinkRepairReport,
+  MAX_LINK_DOCUMENTS,
+  MAX_LINKS_PER_SHARD,
+  MAX_SYNC_LINKS,
+} from "./link-store.js";
+import { runTwoWaySync } from "./runner.js";
+import type { SyncLink, SyncPodWriter, SyncPorts } from "./types.js";
+import { LinkRecord, LinkShardHeader, SYNC } from "./vocab.js";
+
+type Pod = ReturnType<typeof createMemorySyncPod>;
+const MALFORMED = "Malformed or oversized sync links.";
+const hash64 = "c".repeat(64);
+
+const itemUrl = (pod: Pod, name: string) => pod.writer.resolve(`account/items/${name}.ttl`);
+const link = (pod: Pod, name: string, extra: Partial<SyncLink> = {}): SyncLink => ({
+  podUrl: itemUrl(pod, name),
+  remoteId: `remote-${name}`,
+  remoteVersion: "v1",
+  ...extra,
+});
+const shardSlug = (shard: number, index = 0) =>
+  `account/links/${shard.toString(16).padStart(2, "0")}${index ? `-${index}` : ""}.ttl`;
+const unloaded = (pod: Pod, writer: SyncPodWriter = pod.writer) =>
+  createLinkStore(writer, "account");
+async function loaded(pod: Pod, writer: SyncPodWriter = pod.writer) {
+  const links = unloaded(pod, writer);
+  await links.load();
+  return links;
+}
+/** Store one link document directly, as another host or a hostile co-writer would. */
+async function storeDocument(
+  pod: Pod,
+  slug: string,
+  records: readonly SyncLink[],
+  overflowCount = 0,
+  subject: (link: SyncLink) => Promise<string> | string = async (item) =>
+    `${pod.writer.resolve(slug)}#${await sha256(item.podUrl)}`,
+) {
+  const dataset = new Store();
+  for (const item of records) {
+    const record = new LinkRecord(await subject(item), dataset, DataFactory);
+    record.types.add(SYNC.Link);
+    record.record = item;
+  }
+  if (overflowCount) {
+    const header = new LinkShardHeader(`${pod.writer.resolve(slug)}#shard`, dataset, DataFactory);
+    header.types.add(SYNC.LinkShard);
+    header.overflowCount = overflowCount;
+  }
+  await pod.writer.write({ slug, dataset, category: "sync-links", forClass: SYNC.Link });
+}
+/** Every link record a stored document holds, by pod URL. */
+function storedRecords(pod: Pod, slug: string): Map<string, SyncLink> {
+  const dataset = pod.documents.get(pod.writer.resolve(slug))?.dataset as Store;
+  const records = new Map<string, SyncLink>();
+  for (const quad of dataset.match(null, DataFactory.namedNode(SYNC.podUrl), null)) {
+    const record = new LinkRecord(quad.subject.value, dataset, DataFactory).record as SyncLink;
+    records.set(record.podUrl, JSON.parse(JSON.stringify(record)));
+  }
+  return records;
+}
+const etags = (pod: Pod) => new Map([...pod.documents].map(([url, doc]) => [url, doc.etag]));
+/** Record every write; `before` runs ahead of one and may fail it with a status. */
+function watched(
+  pod: Pod,
+  before: (doc: NormalisedDoc, count: number) => Promise<number | undefined> | number | undefined,
+) {
+  const slugs: string[] = [];
+  const writer: SyncPodWriter = {
+    ...pod.writer,
+    async write(doc: NormalisedDoc, conditions?: WriteConditions) {
+      slugs.push(doc.slug);
+      const status = await before(doc, slugs.length);
+      if (status !== undefined) throw new ResourceWriteError(pod.writer.resolve(doc.slug), status);
+      return pod.writer.write(doc, conditions);
+    },
+  };
+  return { writer, slugs };
+}
+/**
+ * A pod with a manifest and `count` item names sharing one base shard. `copies(a, b, c)`
+ * stores the first name's link in the base document (a), overflow document 1 (b) and, when
+ * given, overflow document 2 (c), beside an unrelated link in each document.
+ */
+async function chain(count = 4) {
+  const pod = createMemorySyncPod();
+  const probe = await loaded(pod);
+  const shard = await probe.shardOf(itemUrl(pod, "seed"));
+  const names: string[] = [];
+  for (let i = 0; names.length < count; i++)
+    if ((await probe.shardOf(itemUrl(pod, `n${i}`))) === shard) names.push(`n${i}`);
+  const [twiceName, ...others] = names as [string, ...string[]];
+  const twice = itemUrl(pod, twiceName);
+  const slugs = [shardSlug(shard), shardSlug(shard, 1), shardSlug(shard, 2)] as const;
+  const copy = (extra: Partial<SyncLink> = {}) => link(pod, twiceName, extra);
+  async function copies(...stored: readonly SyncLink[]) {
+    for (const [i, record] of stored.entries())
+      await storeDocument(
+        pod,
+        slugs[i] as string,
+        [record, link(pod, others[i] as string)],
+        i === 0 ? stored.length - 1 : 0,
+      );
+  }
+  return { pod, shard, names, others, twice, slugs, copy, copies };
+}
+const snapshotUrl = (pod: Pod) => `${pod.writer.resolve("account/conflicts/")}${hash64}.ttl`;
+
+describe("repairing a link stored twice by overlapping hosts", () => {
+  it("repairs the duplicate two hosts stored through the public API, once", async () => {
+    const pod = createMemorySyncPod();
+    // The other host loads first, while the store is empty.
+    const other = await loaded(pod);
+    const links = await loaded(pod);
+    const shard = await links.shardOf(itemUrl(pod, "seed"));
+    const names: string[] = [];
+    for (let i = 0; names.length < MAX_LINKS_PER_SHARD + 2; i++)
+      if ((await links.shardOf(itemUrl(pod, `n${i}`))) === shard) names.push(`n${i}`);
+    for (const name of names) await links.put(link(pod, name));
+    const first = names[0] as string;
+    const extra = names[MAX_LINKS_PER_SHARD] as string;
+    const twice = itemUrl(pod, extra);
+    const overflowDoc = shardSlug(shard, 1);
+    expect(links.documentOf(twice)).toBe(overflowDoc);
+    // An ordinary delete frees a place in the base document; the other host, which still
+    // sees an empty store, puts a newer version of the same link there.
+    await links.delete(itemUrl(pod, first));
+    await other.put(link(pod, extra, { remoteVersion: "v2" }));
+    expect(storedRecords(pod, shardSlug(shard)).get(twice)?.remoteVersion).toBe("v2");
+    expect(storedRecords(pod, overflowDoc).get(twice)?.remoteVersion).toBe("v1");
+    await expect(loaded(pod)).rejects.toThrow(MALFORMED);
+
+    // Diagnosis first: the report names both copies and nothing is written.
+    const before = etags(pod);
+    const diagnosis = await unloaded(pod).repair({ dryRun: true });
+    const expected = {
+      podUrl: twice,
+      rule: "unverified-baseline",
+      kept: {
+        document: shardSlug(shard),
+        link: link(pod, extra, { remoteVersion: "v2", needsInbound: true }),
+      },
+      dropped: [{ document: overflowDoc, link: link(pod, extra) }],
+    };
+    expect(diagnosis).toMatchObject({ dryRun: true, repaired: [expected], refused: [] });
+    expect(etags(pod)).toEqual(before);
+    await expect(loaded(pod)).rejects.toThrow(MALFORMED);
+
+    // The repair writes the kept record's document first, then the one that loses its copy.
+    const recording = watched(pod, () => undefined);
+    const report = await unloaded(pod, recording.writer).repair();
+    expect(report).toMatchObject({ dryRun: false, repaired: [expected], refused: [] });
+    expect(recording.slugs).toEqual([shardSlug(shard), overflowDoc]);
+    const repaired = await loaded(pod);
+    expect(repaired.byPodUrl(twice)).toMatchObject({ remoteVersion: "v2", needsInbound: true });
+    expect(repaired.byRemoteId(`remote-${extra}`)?.podUrl).toBe(twice);
+    expect(repaired.documentOf(twice)).toBe(shardSlug(shard));
+    // Every other link survives: 130 stored, one deleted by its host.
+    expect(repaired.size).toBe(MAX_LINKS_PER_SHARD + 1);
+    expect(repaired.byPodUrl(itemUrl(pod, first))).toBeUndefined();
+    for (const name of names.slice(1)) expect(repaired.byPodUrl(itemUrl(pod, name))).toBeDefined();
+    await repaired.put(link(pod, extra, { remoteVersion: "v3" }));
+
+    // Idempotent: a second repair finds a consistent store, reports nothing and writes nothing.
+    const settled = etags(pod);
+    const again = watched(pod, () => undefined);
+    expect(await unloaded(pod, again.writer).repair()).toEqual({
+      dryRun: false,
+      repaired: [],
+      refused: [],
+    });
+    expect(again.slugs).toEqual([]);
+    expect(etags(pod)).toEqual(settled);
+  }, 30_000); // ~130 full-document writes.
+
+  it("leaves a consistent store, a missing manifest and a loaded store alone", async () => {
+    const empty = createMemorySyncPod();
+    expect(await unloaded(empty).repair()).toEqual({ dryRun: false, repaired: [], refused: [] });
+    // No manifest is minted by a repair: load() decides what a missing one means.
+    expect(empty.documents.size).toBe(0);
+
+    const f = await chain();
+    await storeDocument(f.pod, f.slugs[0], [f.copy(), link(f.pod, f.others[0] as string)], 1);
+    await storeDocument(f.pod, f.slugs[1], [link(f.pod, f.others[1] as string)]);
+    const before = etags(f.pod);
+    expect(await unloaded(f.pod).repair()).toEqual({ dryRun: false, repaired: [], refused: [] });
+    expect(etags(f.pod)).toEqual(before);
+    const links = await loaded(f.pod);
+    expect(links.size).toBe(3);
+    await expect(links.repair()).rejects.toThrow("Repair sync links before loading them.");
+    await expect(links.repair({ dryRun: true })).rejects.toThrow(
+      "Repair sync links before loading them.",
+    );
+    // A store that repaired may then load, and loads the repaired state.
+    const same = unloaded(f.pod);
+    await same.repair();
+    await same.load();
+    expect(same.size).toBe(3);
+  });
+
+  it("keeps the earliest document's copy of identical records without changing it", async () => {
+    const f = await chain();
+    await f.copies(f.copy(), f.copy(), f.copy());
+    const recording = watched(f.pod, () => undefined);
+    const report = await unloaded(f.pod, recording.writer).repair();
+    expect(report.refused).toEqual([]);
+    expect(report.repaired).toEqual([
+      {
+        podUrl: f.twice,
+        rule: "identical",
+        kept: { document: f.slugs[0], link: expect.objectContaining({ remoteVersion: "v1" }) },
+        dropped: [
+          { document: f.slugs[1], link: expect.objectContaining({ podUrl: f.twice }) },
+          { document: f.slugs[2], link: expect.objectContaining({ podUrl: f.twice }) },
+        ],
+      },
+    ]);
+    // The base document is not rewritten: only the two later documents lose their copy.
+    expect(recording.slugs).toEqual([f.slugs[1], f.slugs[2]]);
+    const links = await loaded(f.pod);
+    expect(links.byPodUrl(f.twice)?.needsInbound).toBeUndefined();
+    expect(links.documentOf(f.twice)).toBe(f.slugs[0]);
+    // The unrelated record of each document, and the chain length, are preserved.
+    expect(links.size).toBe(4);
+    expect(links.documentOf(itemUrl(f.pod, f.others[2] as string))).toBe(f.slugs[2]);
+  });
+
+  it.each<[string, 0 | 1]>([
+    ["a later", 1],
+    ["the base", 0],
+  ])("keeps a tombstone in %s document over a stale live copy", async (_, position) => {
+    const f = await chain();
+    const tombstone = f.copy({
+      status: "trashed",
+      pendingDelete: false,
+      deletedAt: "2026-05-01T00:00:00.000Z",
+      remoteVersion: "v2",
+    });
+    const live = f.copy({ podEtag: '"p1"', lastSyncedHash: "h1" });
+    await f.copies(...(position === 1 ? [live, tombstone] : [tombstone, live]));
+    const report = await unloaded(f.pod).repair();
+    expect(report.repaired).toMatchObject([
+      {
+        podUrl: f.twice,
+        rule: "tombstone",
+        kept: { document: f.slugs[position], link: { status: "trashed" } },
+        dropped: [{ document: f.slugs[1 - position], link: { lastSyncedHash: "h1" } }],
+      },
+    ]);
+    // The deleted link does not come back as a live record, and is not marked for a refetch.
+    const links = await loaded(f.pod);
+    expect(links.byPodUrl(f.twice)).toMatchObject({ status: "trashed", remoteVersion: "v2" });
+    expect(links.byPodUrl(f.twice)?.needsInbound).toBeUndefined();
+    expect(links.documentOf(f.twice)).toBe(f.slugs[position]);
+    expect(links.size).toBe(3);
+  });
+
+  it("keeps a record already marked for verification without rewriting its document", async () => {
+    const f = await chain();
+    await f.copies(f.copy({ needsInbound: true, remoteVersion: "v2" }), f.copy());
+    const recording = watched(f.pod, () => undefined);
+    const report = await unloaded(f.pod, recording.writer).repair();
+    expect(report.repaired[0]).toMatchObject({ rule: "unverified-baseline" });
+    expect(recording.slugs).toEqual([f.slugs[1]]);
+    expect((await loaded(f.pod)).byPodUrl(f.twice)).toMatchObject({
+      remoteVersion: "v2",
+      needsInbound: true,
+    });
+  });
+
+  it("keeps the earliest document's baseline whichever host wrote the newer one", async () => {
+    // Records carry no order: the kept baseline may be the older one, so it is only ever
+    // kept together with the mark that makes the next run verify it inbound.
+    const f = await chain();
+    await f.copies(f.copy(), f.copy({ remoteVersion: "v2", podEtag: '"p2"' }));
+    await unloaded(f.pod).repair();
+    const kept = (await loaded(f.pod)).byPodUrl(f.twice);
+    expect(kept).toMatchObject({ remoteVersion: "v1", needsInbound: true });
+    expect(kept?.podEtag).toBeUndefined();
+  });
+});
+
+describe("copies a repair refuses to choose between", () => {
+  it.each<[string, (f: Awaited<ReturnType<typeof chain>>) => SyncLink[], string]>([
+    [
+      "different provider identities",
+      (f) => [f.copy(), f.copy({ remoteId: "remote-elsewhere" })],
+      "identity",
+    ],
+    [
+      "an identity in only one copy",
+      (f) => [
+        f.copy({
+          remoteId: undefined,
+          remoteVersion: undefined,
+          pendingCreate: { key: "k", hash: "h", podEtag: '"e"', resourceUrl: snapshotUrl(f.pod) },
+        }),
+        f.copy(),
+      ],
+      "identity",
+    ],
+    [
+      "different create intents without an identity",
+      (f) =>
+        ["k1", "k2"].map((key) =>
+          f.copy({
+            remoteId: undefined,
+            remoteVersion: undefined,
+            pendingCreate: { key, hash: "h", podEtag: '"e"', resourceUrl: snapshotUrl(f.pod) },
+          }),
+        ),
+      "identity",
+    ],
+    [
+      "a live copy holding a conflict",
+      (f) => [
+        f.copy(),
+        f.copy({
+          conflict: { snapshotUrl: snapshotUrl(f.pod), remoteVersion: "v2", resolution: "manual" },
+        }),
+      ],
+      "state",
+    ],
+    [
+      "a live copy holding a delete, beside a tombstone",
+      (f) => [f.copy({ pendingDelete: true }), f.copy({ status: "pod-deleted" })],
+      "state",
+    ],
+    [
+      "a live copy holding a move marker",
+      (f) => [f.copy({ movedFrom: itemUrl(f.pod, "old") }), f.copy({ remoteVersion: "v2" })],
+      "state",
+    ],
+    [
+      "two tombstones that differ",
+      (f) => [
+        f.copy({ status: "trashed", deletedAt: "2026-05-01T00:00:00.000Z" }),
+        f.copy({ status: "pod-deleted", deletedAt: "2026-05-02T00:00:00.000Z" }),
+        f.copy(),
+      ],
+      "tombstones",
+    ],
+  ])("refuses %s and changes nothing", async (_, build, reason) => {
+    const f = await chain();
+    const stored = build(f);
+    await f.copies(...stored);
+    const before = etags(f.pod);
+    const recording = watched(f.pod, () => undefined);
+    const report = await unloaded(f.pod, recording.writer).repair();
+    expect(report.repaired).toEqual([]);
+    expect(report.refused).toHaveLength(1);
+    expect(report.refused[0]).toMatchObject({ podUrl: f.twice, reason });
+    // Every stored copy is reported, in chain order, exactly as stored.
+    expect(report.refused[0]?.copies.map((copy) => copy.document)).toEqual(
+      f.slugs.slice(0, stored.length),
+    );
+    expect(JSON.parse(JSON.stringify(report.refused[0]?.copies.map((copy) => copy.link)))).toEqual(
+      JSON.parse(JSON.stringify(stored)),
+    );
+    expect(recording.slugs).toEqual([]);
+    expect(etags(f.pod)).toEqual(before);
+    await expect(loaded(f.pod)).rejects.toThrow(MALFORMED);
+  });
+
+  it("keeps identical tombstones over a live copy, and repairs beside a refused link", async () => {
+    const f = await chain(5);
+    const tombstone = f.copy({ status: "trashed", deletedAt: "2026-05-01T00:00:00.000Z" });
+    const [a, b, c, d] = f.others as [string, string, string, string];
+    // A second link of the same chain is stored twice with two provider identities.
+    const clash = [link(f.pod, d), link(f.pod, d, { remoteId: "remote-elsewhere" })] as const;
+    await storeDocument(f.pod, f.slugs[0], [tombstone, clash[0], link(f.pod, a)], 2);
+    await storeDocument(f.pod, f.slugs[1], [f.copy(), clash[1], link(f.pod, b)]);
+    await storeDocument(f.pod, f.slugs[2], [tombstone, link(f.pod, c)]);
+    const report = await unloaded(f.pod).repair();
+    expect(report.repaired).toMatchObject([
+      {
+        podUrl: f.twice,
+        rule: "tombstone",
+        kept: { document: f.slugs[0] },
+        dropped: [{ document: f.slugs[1] }, { document: f.slugs[2] }],
+      },
+    ]);
+    expect(report.refused).toMatchObject([{ podUrl: itemUrl(f.pod, d), reason: "identity" }]);
+    expect(storedRecords(f.pod, f.slugs[0]).get(f.twice)?.status).toBe("trashed");
+    expect(storedRecords(f.pod, f.slugs[1]).has(f.twice)).toBe(false);
+    expect(storedRecords(f.pod, f.slugs[2]).has(f.twice)).toBe(false);
+    // The refused link keeps both copies, so the store still does not load.
+    expect(storedRecords(f.pod, f.slugs[0]).get(itemUrl(f.pod, d))?.remoteId).toBe(`remote-${d}`);
+    expect(storedRecords(f.pod, f.slugs[1]).get(itemUrl(f.pod, d))?.remoteId).toBe(
+      "remote-elsewhere",
+    );
+    await expect(loaded(f.pod)).rejects.toThrow(MALFORMED);
+    // Running it again repairs nothing more and refuses the same link.
+    const again = await unloaded(f.pod).repair();
+    expect(again.repaired).toEqual([]);
+    expect(again.refused).toEqual(report.refused);
+  });
+
+  it("reports links in pod URL order whatever order the documents list them in", async () => {
+    const f = await chain(5);
+    const [a, b, c, d] = f.others as [string, string, string, string];
+    const twiceToo = [link(f.pod, d), link(f.pod, d)] as const;
+    await storeDocument(f.pod, f.slugs[0], [link(f.pod, a), twiceToo[0], f.copy()], 1);
+    await storeDocument(f.pod, f.slugs[1], [f.copy(), link(f.pod, b), twiceToo[1], link(f.pod, c)]);
+    const forward = (await unloaded(f.pod).repair({ dryRun: true })).repaired;
+    await storeDocument(f.pod, f.slugs[0], [f.copy(), twiceToo[0], link(f.pod, a)], 1);
+    await storeDocument(f.pod, f.slugs[1], [link(f.pod, c), twiceToo[1], link(f.pod, b), f.copy()]);
+    const reversed = (await unloaded(f.pod).repair({ dryRun: true })).repaired;
+    expect(reversed).toEqual(forward);
+    expect(forward.map((entry) => entry.podUrl)).toEqual([f.twice, itemUrl(f.pod, d)].sort());
+  });
+});
+
+describe("a concurrent writer during a repair", () => {
+  it("fails with a lost precondition instead of overwriting the other write", async () => {
+    const f = await chain();
+    await f.copies(f.copy(), f.copy());
+    const newcomer = link(f.pod, f.others[2] as string);
+    // Another host stores a link in the overflow document after the repair read it.
+    const racing = watched(f.pod, async (doc) => {
+      if (doc.slug === f.slugs[1])
+        await storeDocument(f.pod, f.slugs[1], [
+          f.copy(),
+          link(f.pod, f.others[1] as string),
+          newcomer,
+        ]);
+      return undefined;
+    });
+    await expect(unloaded(f.pod, racing.writer).repair()).rejects.toMatchObject({ status: 412 });
+    expect(racing.slugs).toEqual([f.slugs[1]]);
+    // The other host's write stands, and the duplicate is still there to repair.
+    expect(storedRecords(f.pod, f.slugs[1]).has(newcomer.podUrl)).toBe(true);
+    await expect(loaded(f.pod)).rejects.toThrow(MALFORMED);
+    const report = await unloaded(f.pod).repair();
+    expect(report.repaired).toMatchObject([{ podUrl: f.twice, rule: "identical" }]);
+    const links = await loaded(f.pod);
+    expect(links.size).toBe(4);
+    expect(links.byPodUrl(newcomer.podUrl)).toBeDefined();
+  });
+
+  it("converges after a crash between the kept record's write and the dropped copy's", async () => {
+    const f = await chain();
+    await f.copies(f.copy({ remoteVersion: "v2" }), f.copy());
+    const crashing = watched(f.pod, (_, count) => (count === 2 ? 500 : undefined));
+    await expect(unloaded(f.pod, crashing.writer).repair()).rejects.toMatchObject({ status: 500 });
+    // The mark is stored before any copy is dropped: no state holds an unmarked survivor.
+    expect(crashing.slugs).toEqual([f.slugs[0], f.slugs[1]]);
+    expect(storedRecords(f.pod, f.slugs[0]).get(f.twice)?.needsInbound).toBe(true);
+    expect(storedRecords(f.pod, f.slugs[1]).has(f.twice)).toBe(true);
+    await expect(loaded(f.pod)).rejects.toThrow(MALFORMED);
+    const resumed = watched(f.pod, () => undefined);
+    const report = await unloaded(f.pod, resumed.writer).repair();
+    expect(report.repaired).toMatchObject([
+      { rule: "unverified-baseline", kept: { document: f.slugs[0] } },
+    ]);
+    expect(resumed.slugs).toEqual([f.slugs[1]]);
+    expect((await loaded(f.pod)).byPodUrl(f.twice)).toMatchObject({
+      remoteVersion: "v2",
+      needsInbound: true,
+    });
+  });
+
+  it("fails when the kept record's document changed since it was read", async () => {
+    const f = await chain();
+    await f.copies(f.copy({ remoteVersion: "v2" }), f.copy());
+    // The other host updates the base copy before the repair marks it.
+    const racing = watched(f.pod, async (doc, count) => {
+      if (count === 1)
+        await storeDocument(
+          f.pod,
+          f.slugs[0],
+          [f.copy({ remoteVersion: "v3" }), link(f.pod, f.others[0] as string)],
+          1,
+        );
+      return doc.slug === f.slugs[0] ? undefined : 500;
+    });
+    await expect(unloaded(f.pod, racing.writer).repair()).rejects.toMatchObject({ status: 412 });
+    expect(racing.slugs).toEqual([f.slugs[0]]);
+    expect(storedRecords(f.pod, f.slugs[0]).get(f.twice)?.remoteVersion).toBe("v3");
+    expect(storedRecords(f.pod, f.slugs[1]).has(f.twice)).toBe(true);
+  });
+});
+
+describe("tampered documents and caps during a repair", () => {
+  it("gives a planted copy nothing: another identity is refused, a later baseline loses", async () => {
+    const f = await chain();
+    const genuine = f.copy({ podEtag: '"p1"', lastSyncedHash: "h1" });
+    // A co-writer plants a copy pointing the pod resource at a provider item of its choosing.
+    await f.copies(genuine, f.copy({ remoteId: "remote-attacker", lastSyncedHash: "h9" }));
+    expect((await unloaded(f.pod).repair()).refused).toMatchObject([{ reason: "identity" }]);
+    expect(storedRecords(f.pod, f.slugs[0]).get(f.twice)?.remoteId).toBe(genuine.remoteId);
+    // The same identity with a baseline of its choosing: the earlier document's record is
+    // kept whole (no field of the planted copy is merged in) and is verified inbound.
+    await f.copies(genuine, f.copy({ podEtag: '"p9"', lastSyncedHash: "h9", remoteVersion: "v9" }));
+    await unloaded(f.pod).repair();
+    expect((await loaded(f.pod)).byPodUrl(f.twice)).toEqual({
+      ...JSON.parse(JSON.stringify(genuine)),
+      needsInbound: true,
+    });
+  });
+
+  it.each<[string, (f: Awaited<ReturnType<typeof chain>>) => Promise<void>, string]>([
+    [
+      "a copy under a subject that is not its pod URL's",
+      async (f) => {
+        await storeDocument(
+          f.pod,
+          f.slugs[1],
+          [f.copy()],
+          0,
+          () => `${f.pod.writer.resolve(f.slugs[1])}#${hash64}`,
+        );
+      },
+      "Invalid sync record identity.",
+    ],
+    [
+      "a copy whose trash URL leaves the account",
+      async (f) => {
+        await storeDocument(f.pod, f.slugs[1], [
+          f.copy({ status: "trashed", trashUrl: `https://elsewhere.test/trash/${hash64}.ttl` }),
+        ]);
+      },
+      "Sync link URL escapes its account.",
+    ],
+    [
+      "a copy in a document of another shard",
+      async (f) => {
+        const slug = shardSlug((f.shard + 1) % 64);
+        await storeDocument(f.pod, slug, [f.copy()]);
+      },
+      "Misplaced sync record.",
+    ],
+    [
+      "a document without a strong validator",
+      async (f) => {
+        const stored = f.pod.documents.get(f.pod.writer.resolve(f.slugs[1]));
+        if (stored) stored.etag = 'W/"weak"';
+      },
+      "Sync requires a strong ETag.",
+    ],
+    [
+      "a chain longer than the connection may hold",
+      async (f) => {
+        await storeDocument(f.pod, f.slugs[0], [f.copy()], MAX_LINK_DOCUMENTS - 64 + 1);
+      },
+      MALFORMED,
+    ],
+  ])("throws on %s and writes nothing", async (_, tamper, message) => {
+    const f = await chain();
+    await f.copies(f.copy(), f.copy());
+    await tamper(f);
+    const before = etags(f.pod);
+    const recording = watched(f.pod, () => undefined);
+    await expect(unloaded(f.pod, recording.writer).repair()).rejects.toThrow(message);
+    expect(recording.slugs).toEqual([]);
+    expect(etags(f.pod)).toEqual(before);
+  });
+
+  it("applies the connection's link cap to the distinct pod URLs it reads", async () => {
+    const pod = createMemorySyncPod();
+    const probe = await loaded(pod);
+    // 50,001 pod URLs, at most seven full documents per shard.
+    const perShard = 7 * MAX_LINKS_PER_SHARD;
+    const shards: string[][] = Array.from({ length: 64 }, () => []);
+    let total = 0;
+    for (let i = 0; total <= MAX_SYNC_LINKS; i++) {
+      const names = shards[await probe.shardOf(itemUrl(pod, `n${i}`))] as string[];
+      if (names.length >= perShard) continue;
+      names.push(`n${i}`);
+      total++;
+    }
+    for (const [shard, names] of shards.entries()) {
+      const documents = Math.ceil(names.length / MAX_LINKS_PER_SHARD);
+      for (let index = 0; index < documents; index++)
+        await storeDocument(
+          pod,
+          shardSlug(shard, index),
+          names
+            .slice(index * MAX_LINKS_PER_SHARD, (index + 1) * MAX_LINKS_PER_SHARD)
+            .map((name) => link(pod, name)),
+          index === 0 ? documents - 1 : 0,
+        );
+    }
+    const recording = watched(pod, () => undefined);
+    await expect(unloaded(pod, recording.writer).repair()).rejects.toThrow(MALFORMED);
+    expect(recording.slugs).toEqual([]);
+  }, 120_000);
+});
+
+describe("ports.repairLinks", () => {
+  async function synced() {
+    const pod = createMemorySyncPod();
+    const { adapter, platform } = createFakeTwoWayAdapter("account");
+    const ports: SyncPorts = {
+      podWriter: pod.writer,
+      sourceAuth: { fetch: vi.fn() },
+      scopes: ["fake:write"],
+    };
+    const run = (extra: Partial<SyncPorts> = {}) =>
+      runTwoWaySync(adapter, { account: "account", writeBack: true }, { ...ports, ...extra });
+    platform.set("one", "remote-1");
+    await run();
+    const url = pod.writer.resolve(await syncItemSlug("account/items", "remote-1"));
+    const links = await loaded(pod);
+    const stored = links.byPodUrl(url) as SyncLink;
+    const shard = await links.shardOf(url);
+    /** Another host stores a second copy of the link in an overflow document. */
+    async function storeCopy(extra: Partial<SyncLink>) {
+      await storeDocument(pod, shardSlug(shard), [stored], 1);
+      await storeDocument(pod, shardSlug(shard, 1), [{ ...stored, ...extra }]);
+    }
+    return { pod, platform, run, url, stored, storeCopy, slug: shardSlug(shard) };
+  }
+
+  it("repairs before loading only when the run opts in, and reports what it kept", async () => {
+    const f = await synced();
+    const clean = await f.run({ repairLinks: true });
+    expect(clean.linkRepair).toEqual({ dryRun: false, repaired: [], refused: [] });
+    expect((await f.run()).linkRepair).toBeUndefined();
+
+    await f.storeCopy({ remoteVersion: "stale", lastSyncedHash: "stale" });
+    // Fail closed stays the default, run after run.
+    await expect(f.run()).rejects.toThrow(MALFORMED);
+    await expect(f.run({ repairLinks: false })).rejects.toThrow(MALFORMED);
+    await expect(f.run({ repairLinks: "yes" as unknown as boolean })).rejects.toThrow(
+      "Invalid sync opt-in.",
+    );
+    const report = await f.run({ repairLinks: true });
+    const repair = report.linkRepair as LinkRepairReport;
+    expect(repair.refused).toEqual([]);
+    expect(repair.repaired).toMatchObject([
+      {
+        podUrl: f.url,
+        rule: "unverified-baseline",
+        kept: { document: f.slug, link: { remoteVersion: f.stored.remoteVersion } },
+        dropped: [{ link: { remoteVersion: "stale" } }],
+      },
+    ]);
+    // The same run fetched the item inbound, verified the kept baseline and cleared the mark.
+    const links = await loaded(f.pod);
+    expect(links.size).toBe(1);
+    expect(links.byPodUrl(f.url)).toMatchObject({
+      remoteId: "remote-1",
+      remoteVersion: f.stored.remoteVersion,
+      lastSyncedHash: f.stored.lastSyncedHash,
+    });
+    expect(links.byPodUrl(f.url)?.needsInbound).toBeUndefined();
+    expect(f.platform.calls.apply).toBe(0);
+    expect(report.conflicts).toBe(0);
+    expect((await f.run()).linkRepair).toBeUndefined();
+  });
+
+  it("fails the run with every copy of a link it cannot reconcile", async () => {
+    const f = await synced();
+    await f.storeCopy({ remoteId: "remote-2" });
+    const failure = await f.run({ repairLinks: true }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(LinkRepairRefusedError);
+    const { report, message, name } = failure as LinkRepairRefusedError;
+    expect([name, message]).toEqual(["LinkRepairRefusedError", "Sync links need a manual repair."]);
+    expect(report.refused).toMatchObject([
+      {
+        podUrl: f.url,
+        reason: "identity",
+        copies: [{ link: { remoteId: "remote-1" } }, { link: { remoteId: "remote-2" } }],
+      },
+    ]);
+    // Owner-only link data stays on the report, out of the message a host may log.
+    expect(message).not.toContain(f.url);
+    await expect(f.run()).rejects.toThrow(MALFORMED);
+  });
+});
