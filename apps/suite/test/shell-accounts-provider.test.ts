@@ -6,7 +6,12 @@
 import { de } from "@jeswr/suite-i18n";
 import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AccountsProvider, useAccounts } from "../src/shell/session/accounts-provider";
+import {
+  AccountsProvider,
+  BEFORE_SWITCH_BOUND_MS,
+  onBeforeSwitch,
+  useAccounts,
+} from "../src/shell/session/accounts-provider";
 import { EXTENSION_STILL_CONNECTED_NOTICE } from "../src/shell/session/extension-backend";
 import { onBeforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/session/types";
@@ -960,4 +965,115 @@ it("dismisses the previous account's toasts on an in-place switch only (sst-78ot
   expect(notices.dismiss).toHaveBeenCalledExactlyOnceWith();
   expect(activeAtDismiss).toEqual(one);
   expect(accounts.active).toEqual(two);
+});
+
+it("waits, bounded, for before-switch work of the account being left", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.switchTo(one.id));
+  let release!: () => void;
+  const handler = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const failing = vi.fn(() => {
+    throw new Error("cannot commit");
+  });
+  const stop = onBeforeSwitch(handler);
+  const stopFailing = onBeforeSwitch(failing);
+  try {
+    // Re-selecting the active account runs nothing.
+    await act(() => accounts.switchTo(one.id));
+    expect(handler).not.toHaveBeenCalled();
+    await act(() => accounts.switchTo(two.id));
+    expect(handler).toHaveBeenCalledExactlyOnceWith(one);
+    // Not switched, and toasts kept, until the pending work has settled.
+    expect(accounts.active).toEqual(one);
+    expect(notices.dismiss).not.toHaveBeenCalled();
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(accounts.active).toEqual(two);
+    expect(notices.dismiss).toHaveBeenCalledOnce();
+    // Work that never settles holds the switch for at most the bound.
+    handler.mockImplementation(() => new Promise<void>(() => {}));
+    vi.useFakeTimers();
+    try {
+      accounts.switchTo(one.id);
+      // A later request supersedes the earlier one.
+      accounts.switchTo(one.id);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(BEFORE_SWITCH_BOUND_MS - 1);
+      });
+      expect(accounts.active).toEqual(two);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(accounts.active).toEqual(one);
+    } finally {
+      vi.useRealTimers();
+    }
+  } finally {
+    stop();
+    stopFailing();
+  }
+  handler.mockClear();
+  await act(() => accounts.switchTo(two.id));
+  expect(handler).not.toHaveBeenCalled();
+  expect(accounts.active).toEqual(two);
+});
+
+it("tells the person, after switching, about before-switch work that did not finish", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.switchTo(one.id));
+  const order: string[] = [];
+  notices.dismiss.mockImplementation(() => order.push("dismiss"));
+  const stuck = vi.fn();
+  const declined = vi.fn();
+  const finished = vi.fn();
+  const failed = vi.fn();
+  const stops = [
+    onBeforeSwitch(
+      () => new Promise<void>(() => {}),
+      () => {
+        order.push("stuck");
+        stuck();
+      },
+    ),
+    onBeforeSwitch(async () => false, declined),
+    onBeforeSwitch(async () => true, finished),
+    onBeforeSwitch(() => {
+      throw new Error("cannot commit");
+    }, failed),
+    // A handler with no notice is never reported.
+    onBeforeSwitch(async () => false),
+  ];
+  vi.useFakeTimers();
+  try {
+    accounts.switchTo(two.id);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BEFORE_SWITCH_BOUND_MS);
+    });
+    expect(accounts.active).toEqual(two);
+    // Raised after the switch dismissed the old account's toasts, so it stays visible.
+    expect(order).toEqual(["dismiss", "stuck"]);
+    expect(declined).toHaveBeenCalledOnce();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(finished).not.toHaveBeenCalled();
+    // A superseded switch reports nothing; the switch that replaces it reports once.
+    stuck.mockClear();
+    accounts.switchTo(one.id);
+    accounts.switchTo(one.id);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BEFORE_SWITCH_BOUND_MS);
+    });
+    expect(accounts.active).toEqual(one);
+    expect(stuck).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    for (const stop of stops) stop();
+    notices.dismiss.mockReset();
+  }
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { useOutbox as useDurableOutbox } from "@jeswr/suite-sdk/offline";
 import { toast } from "@jeswr/suite-ui";
@@ -54,6 +55,11 @@ export function useTasksOffline(session: PodSession) {
     },
     [accounts, offline],
   );
+  // Records whether Tasks changes are queued, so a purge drops replay state nothing needs.
+  useEffect(() => {
+    if (!shell || shell.account.webId !== session.webId) return;
+    return offline.watchQueue(shell.outbox);
+  }, [offline, shell, session.webId]);
   useEffect(() => {
     if (!shell || shell.account.webId !== session.webId || !shell.storage) return;
     const unregister = shell.registerReplayDelegate(

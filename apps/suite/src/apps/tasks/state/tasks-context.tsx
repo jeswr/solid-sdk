@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { onBeforeSwitch } from "../../../shell/session/accounts-provider";
 import { classifyError } from "../lib/model/errors";
 import type { StoredProject } from "../lib/model/store";
 import { TasksSharingAdapter } from "../lib/share/adapter";
@@ -21,7 +22,7 @@ import { ensurePrivateIndexAccess, ensurePrivateTasksAccess, supportsTasksSharin
 import { pendingDeletes } from "./actions";
 import { archiveJournal, archiveJournalKey, localStorageOrUndefined } from "./archive-journal";
 import { completionVisuals } from "./completion-visuals";
-import { OfflineTaskStore } from "./offline";
+import { failureMessage, OfflineTaskStore } from "./offline";
 import { TasksConflicts, useTasksOffline } from "./offline-session";
 import {
   setPreferencesIdentity,
@@ -34,6 +35,9 @@ export type { NewTask, TaskLoad, TasksSnapshot } from "./tasks-cache";
 export type TasksContextValue = Omit<ReturnType<typeof useTasksValue>["value"], "groupSession"> & {
   groupSession?: PodSession;
 };
+/** Shown under the next account when a delete could not be confirmed before the switch. */
+export const UNFINISHED_DELETE_NOTICE =
+  "A task you deleted before switching accounts may not have been deleted. Switch back to check it.";
 const TasksContext = createContext<TasksContextValue | null>(null);
 function useTasksValue(session: PodSession) {
   const offline = useTasksOffline(session);
@@ -55,9 +59,7 @@ function useTasksValue(session: PodSession) {
         toast.error(
           classifyError(error) === "conflict"
             ? "Changed elsewhere — refreshed"
-            : error instanceof Error
-              ? error.message
-              : "Couldn't save your changes",
+            : failureMessage(error),
           { action: { label: "Retry", onClick: retry } },
         );
       },
@@ -109,6 +111,26 @@ function useTasksValue(session: PodSession) {
       flush();
     };
   }, [cache]);
+  // A delete confirmed inside its Undo window commits under this account before a switch:
+  // afterwards this account's session rejects the write. One that cannot be confirmed in time
+  // is reported under the next account rather than lost silently.
+  useEffect(
+    () =>
+      onBeforeSwitch(
+        (from) => {
+          if (from.webId !== session.webId || from.storageUrl !== session.storageUrl) return;
+          completionVisuals(cache).flush();
+          return pendingDeletes(cache).settle();
+        },
+        // An instruction is never timed out (WCAG 2.2.1): it stays until the person closes it.
+        () =>
+          toast.warning(UNFINISHED_DELETE_NOTICE, {
+            duration: Number.POSITIVE_INFINITY,
+            closeButton: true,
+          }),
+      ),
+    [cache, session.webId, session.storageUrl],
+  );
   useEffect(() => {
     void cache.start();
   }, [cache]);

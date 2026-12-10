@@ -27,6 +27,7 @@ import { ROLE_PRESETS, ROLES, type Role } from "@/lib/roles";
 import {
   assignRole,
   extendCopiedAccess,
+  holdsAccess,
   listRoleAssignments,
   lowerCopiedAccess,
   type RoleAssignment,
@@ -119,6 +120,9 @@ export function ShareDialog({
       if (previous && ROLE_ORDER.indexOf(values.role) < ROLE_ORDER.indexOf(previous)) {
         await lowerCopiedAccess(members, ownerWebId, webId, values.role);
       }
+      // New only when the tracker grants the person nothing at all: the role list can be stale
+      // (another tab) and omits grants that map to no role (sst-ea42).
+      const newGrantee = !(await holdsAccess(resourceUrl, ownerWebId, webId));
       await assignRole(resourceUrl, ownerWebId, webId, values.role);
       trackerChanged = true;
       // Collaborators need the side resources too (sprint membership / label
@@ -131,7 +135,7 @@ export function ShareDialog({
       // A member with its own ACL no longer inherits from the tracker (int10 625 I-8).
       await extendCopiedAccess(members, ownerWebId, webId, values.role, {
         trackerUrl: resourceUrl,
-        newGrantee: previous === undefined,
+        newGrantee,
       });
       toast.success("Access granted");
       form.reset({ webId: "", role: values.role });

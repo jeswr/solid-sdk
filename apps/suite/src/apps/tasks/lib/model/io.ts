@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
 import { isomorphic } from "rdf-isomorphic";
@@ -147,6 +148,27 @@ export class RdfIO {
     if (!resource) return [];
     if (strict) this.requireContainer(resource);
     return [...node(resource.url, resource.dataset).iris(`${NS.LDP}contains`)];
+  }
+  /**
+   * The container's members with the modification time its listing reports, when it reports
+   * one (`dcterms:modified`, or POSIX `stat:mtime` in seconds), in milliseconds.
+   */
+  async members(url: string): Promise<{ url: string; modified: number | undefined }[]> {
+    const resource = await this.optional(url);
+    if (!resource) return [];
+    return [...node(resource.url, resource.dataset).iris(`${NS.LDP}contains`)].map((member) => {
+      const entry = node(member, resource.dataset);
+      const modified = entry.date(`${NS.DCT}modified`)?.getTime();
+      const mtime = entry.number(`${NS.POSIX}mtime`);
+      return {
+        url: member,
+        modified: Number.isFinite(modified)
+          ? modified
+          : mtime !== undefined && Number.isFinite(mtime)
+            ? mtime * 1000
+            : undefined,
+      };
+    });
   }
 }
 export function requireEtag(value: string | null): string {
