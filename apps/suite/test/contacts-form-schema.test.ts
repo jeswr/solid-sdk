@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type AddressFormValues,
+  type ContactFormValues,
   contactFormData,
   contactFormDefaults,
   contactFormSchema,
@@ -36,6 +37,8 @@ describe("contact form validation and normalization", () => {
       addresses: [],
       webId: "",
       note: "",
+      birthday: "",
+      photo: "",
       labels: [],
     });
     const values = contactFormDefaults(
@@ -95,6 +98,37 @@ describe("contact form validation and normalization", () => {
     });
   });
   // AUTHORED-BY Claude Opus 5.5
+  it("edits a birthday and an https photo, refusing impossible dates and insecure images (sst-4b1z)", () => {
+    expect(
+      contactFormDefaults({
+        name: "Mira",
+        birthday: "1990-04-21",
+        photo: "https://a.example/p.jpg",
+      }),
+    ).toMatchObject({ birthday: "1990-04-21", photo: "https://a.example/p.jpg" });
+    expect(
+      contactFormData({
+        ...contactFormDefaults(),
+        name: "Mira",
+        birthday: " 1990-04-21 ",
+        photo: " https://A.example/p.jpg ",
+      }),
+    ).toMatchObject({ birthday: "1990-04-21", photo: "https://a.example/p.jpg" });
+    const messages = (values: Partial<ContactFormValues>) =>
+      contactFormSchema
+        .safeParse({ ...contactFormDefaults(), name: "Mira", ...values })
+        .error?.issues.map((issue) => issue.message);
+    expect(messages({ birthday: "1990-02-30" })).toEqual([
+      "Enter a real date, such as 1990-04-21.",
+    ]);
+    expect(messages({ birthday: "21/04/1990" })).toEqual([
+      "Enter a real date, such as 1990-04-21.",
+    ]);
+    expect(messages({ photo: "http://a.example/p.jpg" })).toEqual([
+      "Enter an image address that starts with https://.",
+    ]);
+    expect(messages({ photo: "javascript:alert(1)" })).toHaveLength(1);
+  });
   it("edits postal addresses: defaults, trimming, blank street lines and empty rows", () => {
     const defaults = contactFormDefaults({
       name: "Mira",

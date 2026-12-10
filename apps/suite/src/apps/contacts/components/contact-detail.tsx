@@ -23,6 +23,7 @@ import { useContact, useContactMutations, useStarred } from "../state/contacts-c
 import {
   contactLabels,
   displayAddress,
+  displayBirthday,
   displayPhone,
   homeCountry,
   projectContact,
@@ -71,9 +72,14 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
           return (
             <>
               <header className="con-detail-header">
-                <ContactAvatar contact={contact} large />
+                <ContactAvatar contact={contact} large photo={person.data.photo} />
                 <h2>{person.data.name}</h2>
                 {person.data.organization && <p>{person.data.organization}</p>}
+                {person.data.birthday && (
+                  <p className="con-detail-birthday">
+                    Birthday: {displayBirthday(person.data.birthday)}
+                  </p>
+                )}
               </header>
               <div className="con-detail-actions">
                 <button

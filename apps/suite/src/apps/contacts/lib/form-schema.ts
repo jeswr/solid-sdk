@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
+import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
 import { z } from "zod";
 import type { ContactAddress, ContactData } from "./model";
 import { MAX_ADDRESSES } from "./model/data";
@@ -114,6 +116,20 @@ const contactFormBase = z.object({
       "Enter an absolute HTTPS WebID (HTTP is allowed only on localhost).",
     ),
   note: z.string().trim(),
+  birthday: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === "" || birthdayOrUndefined(value) === value,
+      "Enter a real date, such as 1990-04-21.",
+    ),
+  photo: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === "" || secureContactUrl(value),
+      "Enter an image address that starts with https://.",
+    ),
   labels: z.array(z.string()),
   addresses: z.array(addressRow),
 });
@@ -146,6 +162,8 @@ export function contactFormDefaults(
     })),
     webId: data.webId ?? "",
     note: data.note ?? "",
+    birthday: data.birthday ?? "",
+    photo: data.photo ?? "",
     labels,
   };
 }
@@ -168,5 +186,7 @@ export function contactFormData(values: ContactFormValues, schema = contactFormS
       .filter((address): address is ContactAddress => address !== undefined),
     webId: clean.webId ? new URL(clean.webId).href : undefined,
     note: clean.note || undefined,
+    birthday: clean.birthday || undefined,
+    photo: clean.photo ? new URL(clean.photo).href : undefined,
   };
 }

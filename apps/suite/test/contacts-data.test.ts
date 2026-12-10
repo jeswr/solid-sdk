@@ -124,6 +124,8 @@ describe("contacts pure data", () => {
         phones: ["+44 (123) 4-5", "tel:123"],
         webId: "https://a.example/#me",
         created: new Date(),
+        birthday: "1990-04-21",
+        photo: "https://a.example/p.jpg",
       }),
     ).not.toThrow();
     for (const data of [
@@ -132,6 +134,8 @@ describe("contacts pure data", () => {
       { name: "A", phones: ["javascript:1"] },
       { name: "A", webId: "javascript:bad" },
       { name: "A", created: new Date("bad") },
+      { name: "A", birthday: "1990-02-30" },
+      { name: "A", photo: "javascript:alert(1)" },
     ]) {
       expect(() => validateContact(data)).toThrow(TypeError);
     }
@@ -456,4 +460,27 @@ describe("postal addresses through the app mapping", () => {
     expect(write([{ locality: 1 as unknown as string }])).toThrow("Invalid address.");
     expect(write([{ kind: "work", street: "y".repeat(2048) }])).not.toThrow();
   });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+test("reads, replaces and clears a birthday and a photo through the typed model (sst-4b1z)", () => {
+  const dataset = buildPerson(ALICE, {
+    name: "Alice",
+    birthday: "1990-04-21",
+    photo: "https://a.example/p.jpg",
+  });
+  const contact = new Contact(`${ALICE}#this`, dataset, DataFactory);
+  expect(contactData(contact)).toMatchObject({
+    birthday: "1990-04-21",
+    photo: "https://a.example/p.jpg",
+  });
+  applyContact(contact, { ...contactData(contact), birthday: "1991-05-22" });
+  expect(contactData(contact)).toMatchObject({
+    birthday: "1991-05-22",
+    photo: "https://a.example/p.jpg",
+  });
+  const { birthday: _birthday, photo: _photo, ...rest } = contactData(contact);
+  applyContact(contact, rest);
+  expect(contactData(contact).birthday).toBeUndefined();
+  expect(contactData(contact).photo).toBeUndefined();
 });

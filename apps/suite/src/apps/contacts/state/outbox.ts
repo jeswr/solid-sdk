@@ -29,6 +29,8 @@ export const FIELDS = [
   "addresses",
   "webId",
   "note",
+  "birthday",
+  "photo",
 ] as const;
 type Field = (typeof FIELDS)[number];
 /** Field values as stored: `null` is a cleared field (JSON has no `undefined`). */
