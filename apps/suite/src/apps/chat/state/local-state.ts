@@ -88,6 +88,30 @@ export class ChatLocalState {
       /* Unavailable storage holds nothing to remove. */
     }
   }
+  /**
+   * How many unsent messages this account keeps in localStorage: legacy queue entries and
+   * non-empty drafts. Never throws.
+   */
+  unsentCount(): number {
+    let count = 0;
+    try {
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = String(localStorage.key(index));
+        const room = this.outboxRoom(key);
+        if (room !== undefined) {
+          const queued = this.read("outbox", room);
+          if (Array.isArray(queued)) count += queued.length;
+        } else if (this.ownKey(key, "draft")) {
+          const [, draftRoom] = JSON.parse(key.slice(`${PREFIX}draft:`.length)) as unknown[];
+          const draft = typeof draftRoom === "string" ? this.read("draft", draftRoom) : undefined;
+          if (typeof draft === "string" && draft.trim()) count++;
+        }
+      }
+    } catch {
+      /* Unavailable storage holds nothing. */
+    }
+    return count;
+  }
   private ownKey(key: string, kind: Kind): boolean {
     if (!key.startsWith(`${PREFIX}${kind}:`)) return false;
     try {

@@ -11,6 +11,8 @@ import { DAY_DOCUMENT, landedAs } from "../lib/timeline";
 import { ChatLocalState } from "./local-state";
 
 const TAG = "chat.message.v1";
+/** The guard tag on every queued Chat message. */
+export const CHAT_MESSAGE_TAG = TAG;
 /**
  * Chat's own solid-offline queue for one account: the shell's queue and sync sheet never see its
  * records, and each (WebID, storage) pair gets its own database, channel and replay lock (the

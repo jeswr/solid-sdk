@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { createOutbox } from "@jeswr/suite-sdk/offline";
 import { describe, expect, it, vi } from "vitest";
-import { discardUnsentChat } from "../src/apps/chat/state/discard-unsent";
+import { countUnsentChat, discardUnsentChat } from "../src/apps/chat/state/discard-unsent";
 import { ChatLocalState } from "../src/apps/chat/state/local-state";
 import { chatOutboxNamespace, formerChatOutboxNamespace } from "../src/apps/chat/state/outbox";
 import { box, idb, room, storageUrl, stubLocalStorage, webId } from "./chat-outbox-helpers";
@@ -49,6 +49,46 @@ describe("discardUnsentChat (PR 601 F6, F14)", () => {
     expect(new ChatLocalState(other).draft(room)).toBe("Bob's draft");
     expect(data.get("solid-suite:chat:v1:draft:not json")).toBe("kept");
     expect(data.get("unrelated")).toBe("kept");
+  });
+
+  it("counts this account's queued messages, legacy copies and non-empty drafts (review M2)", async () => {
+    const data = stubLocalStorage();
+    const { queue, close } = box(undefined, () => false);
+    await queue.ready;
+    await queue.send(room, "queued");
+    close();
+    // Legacy copies written after the queue's one-time import (a tab of an older version).
+    const mine = new ChatLocalState(webId);
+    mine.write("outbox", room, [
+      { localId: "a", at: "2026-06-01T12:00:00Z", draft: "one" },
+      { localId: "b", at: "2026-06-01T12:01:00Z", draft: "two" },
+    ]);
+    mine.write("outbox", `${room}x/`, "not a list");
+    mine.setDraft(room, "half-typed");
+    mine.setDraft(`${room}empty/`, "   ");
+    new ChatLocalState(other).setDraft(room, "Bob's draft");
+    data.set(`solid-suite:chat:v1:draft:${JSON.stringify([webId, 7])}`, "odd key");
+    data.set(`solid-suite:chat:v1:draft:${JSON.stringify([webId, `${room}y/`])}`, "{corrupt");
+    // A record under another tag is not a Chat message.
+    const sdk = createOutbox({ webId, idb, namespace: chatOutboxNamespace(storageUrl) });
+    await sdk.ready;
+    await sdk.enqueue({
+      op: "write",
+      url: `${storageUrl}notes/a.ttl`,
+      body: "{}",
+      contentType: "application/json",
+      guard: { tag: "other.tag" },
+    });
+    sdk.close();
+    expect(await countUnsentChat({ webId, storageUrl }, idb)).toBe(4);
+    await discardUnsentChat({ webId, storageUrl }, idb);
+    expect(await countUnsentChat({ webId, storageUrl }, idb)).toBe(0);
+  });
+
+  it("counts nothing without IndexedDB or localStorage", async () => {
+    vi.stubGlobal("localStorage", undefined);
+    vi.stubGlobal("indexedDB", undefined);
+    await expect(countUnsentChat({ webId, storageUrl })).resolves.toBe(0);
   });
 
   it("also empties the queue under the root's former namespace (D8)", async () => {
