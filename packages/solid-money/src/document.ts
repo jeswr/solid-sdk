@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { NS } from "@jeswr/suite-vocab";
 import type { BlankNode, DatasetCore, Quad, Term } from "@rdfjs/types";
 import { LiteralAs, OptionalFrom, TermAs } from "@rdfjs/wrapper";
@@ -10,7 +11,16 @@ import { categoryTree } from "./helpers.js";
 import { migrateMoney } from "./migration.js";
 import { MoneyNode, rdfAmount, singleValue } from "./node.js";
 import { optionalLinks, required } from "./records.js";
-import type { Account, Balance, Category, Money, Transaction, TransactionLink } from "./types.js";
+import type {
+  Account,
+  Balance,
+  Category,
+  Money,
+  SkippedTransaction,
+  Transaction,
+  TransactionLink,
+  TransactionListing,
+} from "./types.js";
 import { instant, iri, validateMoney, validateTransaction } from "./validation.js";
 import { V } from "./vocab.js";
 
@@ -107,7 +117,38 @@ export class MoneyDocument {
       };
     });
   }
+  /**
+   * Every transaction of this document, read strictly: one subject that cannot be read
+   * (incomplete, or written by another application in another form) throws for the whole
+   * document, so a total over the result never misses a stored record. Use
+   * `listTransactions()` to read the valid records of such a document.
+   */
   transactions(): Transaction[] {
+    return this.transactionNodes().map((node) => this.readTransaction(node));
+  }
+  /**
+   * The readable transactions, plus every transaction subject that could not be read and
+   * why, so that one such subject does not hide the rest of the month. A skipped subject
+   * may be a real transaction whose amount is missing from any sum over `items`: a caller
+   * that totals them should tell the person when `skipped` is not empty.
+   */
+  listTransactions(): TransactionListing {
+    const items: Transaction[] = [];
+    const skipped: SkippedTransaction[] = [];
+    for (const node of this.transactionNodes()) {
+      try {
+        items.push(this.readTransaction(node));
+      } catch (error) {
+        skipped.push({
+          id: node.value,
+          reason: error instanceof Error ? error.message : "Unreadable money RDF record",
+        });
+      }
+    }
+    return { items, skipped };
+  }
+  /** The subjects typed as a transaction, each once, in dataset order per class. */
+  private transactionNodes(): MoneyNode[] {
     // Standalone Transfer/Payment classes occur in older finance producers.
     const nodes = new Map<string, MoneyNode>();
     for (const type of [
@@ -117,27 +158,29 @@ export class MoneyDocument {
       `${NS.FINANCE}CardPayment`,
     ])
       for (const node of this.nodes(type)) nodes.set(node.value, node);
-    return [...nodes.values()].map((node) => {
-      const entity = [
-        entities.Transaction,
-        entities.Transfer,
-        entities.Payment,
-        entities.CardPayment,
-      ].find((entity) => node.types.has(entity.typeIri));
-      const core = required(required(entity).parse(node.value, this.dataset));
-      const unreadableLinks = this.unreadableLinks(node, core);
-      const result: Transaction = {
-        id: node.value,
-        account: core.account,
-        postingTime: required(node.postingTime),
-        description: core.description ?? DEFAULT_DESCRIPTION,
-        ...this.money(node),
-        ...optionalLinks(core),
-        ...(unreadableLinks.length ? { unreadableLinks } : {}),
-      };
-      validateTransaction(result);
-      return result;
-    });
+    return [...nodes.values()];
+  }
+  /** One transaction subject, read strictly: an incomplete or invalid record throws. */
+  private readTransaction(node: MoneyNode): Transaction {
+    const entity = [
+      entities.Transaction,
+      entities.Transfer,
+      entities.Payment,
+      entities.CardPayment,
+    ].find((entity) => node.types.has(entity.typeIri));
+    const core = required(required(entity).parse(node.value, this.dataset));
+    const unreadableLinks = this.unreadableLinks(node, core);
+    const result: Transaction = {
+      id: node.value,
+      account: core.account,
+      postingTime: required(node.postingTime),
+      description: core.description ?? DEFAULT_DESCRIPTION,
+      ...this.money(node),
+      ...optionalLinks(core),
+      ...(unreadableLinks.length ? { unreadableLinks } : {}),
+    };
+    validateTransaction(result);
+    return result;
   }
   /**
    * A present optional link that does not project would be erased by the next save, so a
