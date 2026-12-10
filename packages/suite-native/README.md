@@ -162,8 +162,11 @@ Known limits (tracked for follow-up):
   token is gated.
 - **Signing out may prompt for an unlock (review L6).** To revoke a grant at the issuer, logout
   must read its token. On a cold, locked app, "Sign out" therefore shows Face ID or the
-  fingerprint prompt. If the user cancels, the grant is still purged locally, but it is not
-  revoked.
+  fingerprint prompt. pod-auth purges a grant whose read is refused without revoking it, so the
+  suite asks to unlock before it starts pod-auth's logout, and a refused unlock keeps the grant,
+  still gated, and tells the user to unlock and sign out again (sst-htgg). Superseded grants that
+  this run never read can still prompt during pod-auth's logout, and a refusal there drops them
+  unrevoked.
 
 Private at 0.1.0. From the workspace root:
 

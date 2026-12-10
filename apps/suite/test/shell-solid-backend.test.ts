@@ -21,6 +21,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_ID_URL } from "../src/lib/urls";
 import {
+  lockedSignOut,
   NATIVE_UNLOCK_KEY,
   nativeUnlockEnabled,
   SolidBackend,
@@ -656,6 +657,81 @@ describe("native Solid shell over pod-auth", () => {
         { issuer: bob.issuer },
         expect.anything(),
       );
+    });
+
+    describe("signing out of a locked account (sst-htgg)", () => {
+      const bobAccount = {
+        id: `solid:${bob.webId}`,
+        kind: "solid" as const,
+        webId: bob.webId,
+        issuer: bob.issuer,
+        storageUrl: "https://pod.example/bob/",
+        name: bob.webId,
+      };
+
+      it.each([
+        "cancelled",
+        "background",
+        "lockout",
+      ] as const)("a %s unlock keeps the grant, revokes nothing and says so", async (code) => {
+        const h = await lockedBob().start();
+        h.manager.remove.mockClear();
+        h.manager.restoreAll.mockClear();
+        nativeBindings.secureStore.get.mockRejectedValueOnce(
+          Object.assign(new Error(code), { code }),
+        );
+        expect(await h.backend.signOut(bobAccount)).toBe(lockedSignOut);
+        expect(lockedSignOut.persistent).toBe(true);
+        // pod-auth never ran its logout, so it could not purge the grant unrevoked.
+        expect(h.manager.remove).not.toHaveBeenCalled();
+        expect(h.manager.restoreAll).not.toHaveBeenCalled();
+        expect(nativeBindings.secureItems.size).toBe(1);
+        // Unlocked on the next try, the grant is restored from memory and removed (revoked).
+        await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+        expect(h.manager.remove).toHaveBeenCalledWith(bob.webId);
+        expect(h.held.has(bob.webId)).toBe(false);
+      });
+
+      it("unlocks once: the revocation reads the token without a second prompt", async () => {
+        const h = await lockedBob().start();
+        const reads = nativeBindings.secureStore.get.mock.calls.length;
+        await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+        expect(nativeBindings.secureStore.get.mock.calls.length).toBe(reads + 1);
+        expect(h.manager.remove).toHaveBeenLastCalledWith(bob.webId);
+        expect(h.held.has(bob.webId)).toBe(false);
+      });
+
+      it("a storage failure on that unlock lets sign-out go on", async () => {
+        const h = await lockedBob().start();
+        nativeBindings.secureStore.get.mockRejectedValueOnce(
+          Object.assign(new Error("failed"), { code: "failed" }),
+        );
+        await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+        expect(h.manager.restoreAll).toHaveBeenCalledTimes(2);
+      });
+
+      it("a refusal during sign-out's own restore keeps the grant", async () => {
+        vi.stubGlobal("window", {});
+        vi.stubGlobal("localStorage", { getItem: () => null });
+        nativeBindings.secureItems.clear();
+        const bobGrant = { ...grant, webId: bob.webId, grant: "d".repeat(64) };
+        await storeOf(nativeHarness({ unlockEnabled: () => true })).set(bobGrant, "bob-token");
+        const h = nativeHarness({ unlockEnabled: () => true });
+        h.manager.restoreAll.mockImplementation(async () => {
+          const bobToken = await h
+            .config()
+            .refreshTokens?.get(bobGrant)
+            .catch(() => null);
+          if (bobToken) h.held.set(bob.webId, bob);
+          return [...h.held.values()];
+        });
+        nativeBindings.secureStore.get.mockRejectedValueOnce(
+          Object.assign(new Error("cancelled"), { code: "cancelled" }),
+        );
+        expect(await h.backend.signOut(bobAccount)).toBe(lockedSignOut);
+        expect(h.manager.remove).toHaveBeenCalledOnce();
+        expect(nativeBindings.secureItems.size).toBe(1);
+      });
     });
 
     it("a provider sign-in during a start-up restore whose unlock is refused is cancelled", async () => {

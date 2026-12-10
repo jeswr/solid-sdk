@@ -41,6 +41,7 @@ import {
   SignInError,
   type SignInHint,
   type SignInOptions,
+  type SignOutNotice,
   type SuiteAccount,
 } from "./types";
 
@@ -213,6 +214,17 @@ function inStorage(url: string, storageUrl: string): boolean {
 export const LEGACY_PURGED_KEY = "suite.auth.legacy-purged.v1";
 
 const signInAgain = () => new Error("Sign in to continue");
+
+/**
+ * Sign-out of a locked account whose unlock was refused (sst-htgg): nothing was revoked or
+ * deleted. The shell has already unlisted the account; the grant comes back, still locked, at
+ * the next start, where unlocking it and signing out again ends it at the provider too.
+ */
+export const lockedSignOut: SignOutNotice = {
+  notice:
+    "Sign-out isn't finished: Solid Suite needs you to unlock it to end your sign-in with your provider. Your sign-in stays locked on this device. Unlock Solid Suite when it next asks, then sign out again.",
+  persistent: true,
+};
 
 /**
  * Any number of Solid accounts signed in at once, over pod-auth's account manager: each account
@@ -736,9 +748,13 @@ export class SolidBackend implements SessionBackend {
     }
   }
 
-  /** Sign out of this account only: its scope's credentials and key; other accounts stay. */
-  async signOut(account: SuiteAccount): Promise<void> {
-    if (account.kind !== "solid" || account.id !== accountId(account.webId)) return;
+  /**
+   * Sign out of this account only: its scope's credentials and key; other accounts stay. On
+   * native, a grant that stayed locked asks to unlock first (sst-htgg); if that is refused, the
+   * grant is kept and the returned notice says so.
+   */
+  async signOut(account: SuiteAccount): Promise<SignOutNotice | undefined> {
+    if (account.kind !== "solid" || account.id !== accountId(account.webId)) return undefined;
     // Fence pending work first, so nothing can bring the removed account back.
     this.#epochs.set(account.webId, this.#epoch(account.webId) + 1);
     this.#live.delete(account.id);
@@ -748,7 +764,7 @@ export class SolidBackend implements SessionBackend {
       (this.#options.createManager || typeof location !== "undefined"
         ? this.#accounts()
         : undefined);
-    if (!manager) return;
+    if (!manager) return undefined;
     const remove = async () => {
       try {
         await manager.remove(account.webId);
@@ -758,15 +774,42 @@ export class SolidBackend implements SessionBackend {
         return false;
       }
     };
+    // sst-htgg: revoking a grant at the issuer needs its refresh token, and pod-auth purges a
+    // grant whose read is refused without revoking it. So a locked grant is unlocked first, and
+    // a refused unlock ends here: the grant stays stored, still gated, instead of being dropped
+    // while the issuer keeps it alive.
+    if (!(await this.#unlockToSignOut(account.webId))) return lockedSignOut;
     // Not live here (another tab signed it in, or this tab's restore failed): restore the
     // remembered sessions once so its credentials can be revoked and purged, then remove it.
     // A pointer pod-auth still cannot restore keeps its record; the account manager has no
     // way to forget it without a live session.
     if (!(await remove())) {
       await manager.restoreAll().catch(() => []);
+      // That restore asked to unlock this grant and was refused: keep it, as above.
+      if (this.#locked.has(account.webId)) return lockedSignOut;
       await remove();
     }
     // The restore above cannot bring the account back: its epoch advanced first.
+  }
+
+  /**
+   * Whether sign-out may go on for a WebID whose stored grant stayed locked: true when there is
+   * no such grant or the user unlocks it now (the adapter then keeps the token in memory, so
+   * the revocation that follows reads it without a second prompt). Only a refused unlock
+   * (`cancelled`, `background`, `lockout`) returns false. Any other storage failure lets
+   * sign-out go on: that token cannot be read, so it cannot be revoked from here either way.
+   */
+  async #unlockToSignOut(webId: string): Promise<boolean> {
+    const grant = this.#locked.get(webId);
+    if (!grant || !this.#tokens) return true;
+    try {
+      await this.#tokens.get(grant);
+      return true;
+    } catch (error) {
+      if (isUnlockRefused(error)) return false;
+      this.#locked.delete(webId);
+      return true;
+    }
   }
 
   /**
