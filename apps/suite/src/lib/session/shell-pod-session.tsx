@@ -93,8 +93,11 @@ export function ShellPodSessionProvider({
   const session = useMemo<PodSession | undefined>(() => {
     if (!account) return undefined;
     const version = binding.current.version;
-    const usable = () =>
-      mounted.current &&
+    // A keepalive request is an app's teardown flush (a pending delete or save sent as it
+    // unmounts, say on a move to another app): like the page, it may outlive the app's provider,
+    // but never its account.
+    const usable = (keepalive = false) =>
+      (mounted.current || keepalive) &&
       binding.current.version === version &&
       latest.current.status === "ready" &&
       latest.current.active === account &&
@@ -103,15 +106,17 @@ export function ShellPodSessionProvider({
       latest.current.isActiveAccount(account.id, accounts.sessionVersion);
     const sendAsAccount = accountFetch(latest, account);
     const authenticatedFetch: typeof globalThis.fetch = async (input, init) => {
-      if (!usable()) throw new Error("Sign in to continue");
+      const keepalive = init?.keepalive === true;
+      if (!usable(keepalive)) throw new Error("Sign in to continue");
       const response = await sendAsAccount(input, init);
-      if (!usable()) throw new Error("Sign in to continue");
+      if (!usable(keepalive)) throw new Error("Sign in to continue");
       return response;
     };
     const fetch: typeof globalThis.fetch = async (input, init) => {
-      if (!usable()) throw new Error("Sign in to continue");
+      const keepalive = init?.keepalive === true;
+      if (!usable(keepalive)) throw new Error("Sign in to continue");
       const response = await (nativeCache.current?.cache.fetch ?? authenticatedFetch)(input, init);
-      if (!usable()) throw new Error("Sign in to continue");
+      if (!usable(keepalive)) throw new Error("Sign in to continue");
       return response;
     };
     const subscribe = (listener: (url: string) => void) => {
@@ -149,7 +154,7 @@ export function ShellPodSessionProvider({
       storageUrl: account.storageUrl,
       fetch,
       subscribe,
-      active: usable,
+      active: () => usable(),
     };
     if (account.kind === "demo")
       return {

@@ -10,6 +10,7 @@ export interface RequestRecord {
   method: string;
   headers: Headers;
   body: string;
+  keepalive?: boolean;
 }
 /** Real parse/serialize over an injected transport that rejects unconditional mutations. */
 export class Pod {
@@ -51,6 +52,7 @@ export class Pod {
       method,
       headers: new Headers(init?.headers),
       body: String(init?.body ?? ""),
+      keepalive: init?.keepalive === true,
     };
     this.requests.push(request);
     const injected = await this.intercept?.(request);

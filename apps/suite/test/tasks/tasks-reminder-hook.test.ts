@@ -830,6 +830,41 @@ describe("useReminderScheduler", () => {
     expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(event.tag);
   });
 
+  it("keeps another signed-in account's worker notifications for the tab that shows them (review F8)", async () => {
+    vi.useFakeTimers({ now });
+    const { accountFiredPrefix } = await import("../../src/apps/tasks/lib/reminders/fired-store");
+    const notices = ["alice", "bob", "carol"].map((account) => ({
+      tag: `tasks-reminder:${accountFiredPrefix(account)}${event.tag}`,
+      close: vi.fn(),
+    }));
+    const registration = {
+      getNotifications: vi.fn(async () => notices),
+      showNotification: vi.fn(),
+    };
+    stubServiceWorker(registration);
+    const { useReminderScheduler } = await load();
+    const { AccountsContext } = await import("../../src/shell/session/accounts-context");
+    const source = new Source(snapshot([]));
+    function Page() {
+      useReminderScheduler(source, vi.fn(), undefined, "bob");
+      return null;
+    }
+    const account = (webId: string) =>
+      ({ id: `shell-${webId}`, webId, kind: "demo", name: webId, storageUrl: project }) as const;
+    // Alice is signed in too (another tab may have her active); Carol has signed out.
+    const shell = {
+      active: account("bob"),
+      accounts: [account("alice"), account("bob")],
+      status: "ready",
+      isActiveAccount: (id: string) => id === "shell-bob",
+    } as unknown as AccountsContextValue;
+    await act(async () =>
+      root.render(createElement(AccountsContext.Provider, { value: shell }, createElement(Page))),
+    );
+    await flush();
+    expect(notices.map((item) => item.close.mock.calls.length)).toEqual([0, 0, 1]);
+  });
+
   it("keeps reminders on screen when Tasks unmounts, and retires them when the account changes (review F6)", async () => {
     vi.useFakeTimers({ now });
     vi.stubGlobal("Notification", FakeNotification);

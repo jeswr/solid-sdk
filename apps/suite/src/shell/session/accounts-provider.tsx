@@ -134,6 +134,11 @@ function noticeQueuedNotes(
   return id;
 }
 
+/** The sign-out notice runs after sign-out returns, so its failures are reported here (review L1). */
+function reportNoticeFailure(error: unknown): void {
+  console.warn("Couldn't check for unsent changes after sign-out:", error);
+}
+
 function finishSignOut(
   results: PromiseSettledResult<SignOutResult>[],
   failures: unknown[] = [],
@@ -394,7 +399,7 @@ export function AccountsProvider({
         forgottenWebIds.add(account.webId);
         void purgeNativePodCache(account.webId).catch(() => {});
       }
-      void noticeNotes([...forgottenWebIds], forgottenChat);
+      void noticeNotes([...forgottenWebIds], forgottenChat).catch(reportNoticeFailure);
     });
     const unsubscribe = backends.map((backend) =>
       backend.onExpired((accountId) => {
@@ -441,7 +446,7 @@ export function AccountsProvider({
       void noticeNotes(
         webIds,
         chat.map(({ account }) => account),
-      );
+      ).catch(reportNoticeFailure);
     }
   }, [state.accounts, noticeNotes]);
 
@@ -517,7 +522,9 @@ export function AccountsProvider({
     // offers Discard; no other account sends it unless one shares both (review M2, L1).
     const chatShared = current.current.accounts.some((item) => sameChat(item, account));
     // The notice waits on IndexedDB; sign-out never waits on the notice.
-    void noticeNotes(shared ? [] : [account.webId], chatShared ? [] : [account]);
+    void noticeNotes(shared ? [] : [account.webId], chatShared ? [] : [account]).catch(
+      reportNoticeFailure,
+    );
     try {
       const results = await Promise.allSettled([
         tasksCleanup,
@@ -567,7 +574,7 @@ export function AccountsProvider({
       .map(({ account }) => account)
       .filter((account, index, all) => all.findIndex((item) => sameChat(item, account)) === index);
     // The notice waits on IndexedDB; sign-out never waits on the notice.
-    void noticeNotes(webIds, chatAccounts);
+    void noticeNotes(webIds, chatAccounts).catch(reportNoticeFailure);
     try {
       const results = await Promise.allSettled([
         ...previous.flatMap(({ account, backend }, index) => [
