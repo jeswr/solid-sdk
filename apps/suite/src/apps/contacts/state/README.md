@@ -71,6 +71,16 @@ other properties (addresses, birthdays, other apps' RDF) and other subjects. `me
 latter, like migration's lossless check, and the review lists them before the merge. There is no
 Undo; the review asks for confirmation instead.
 
+## People index names
+
+An edit writes the contact document, then the people index (`people.ttl`) with its name; the two
+writes are not atomic, so a failure between them leaves the index naming the contact by its old
+name (an online edit or a replayed offline one alike). Every load that reaches the pod (not the
+copy, and not while the shell reports offline) compares each index name with its contact
+document's and, when any differ, rewrites those names after the writes already queued
+(`ContactsModel.renameIndexEntries`, conditional on the index as read). The repair is quiet: a
+failure is retried by the next load that still finds the names differ.
+
 ## Offline
 
 `ContactsProvider` gives the controller a `ContactsReadCache` (`offline-cache.ts`) under the

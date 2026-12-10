@@ -586,6 +586,23 @@ describe("Contacts outbox replay failures", () => {
     expect(plain.getSnapshot().queued).toBeUndefined();
   });
 
+  it("repairs the index name a replayed edit left stale when only the contact was saved", async () => {
+    // AUTHORED-BY Claude Opus 5.5
+    const { controller, pod, outbox, goOffline, reconnect } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { name: "Alicia" });
+    let refused = false;
+    pod.fail = (url, method) => {
+      if (method !== "PUT" || url !== PEOPLE || refused) return undefined;
+      refused = true;
+      return new Response(null, { status: 400 });
+    };
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, ALICE)).toContain("Alicia");
+    await vi.waitFor(() => expect(podText(pod, PEOPLE)).toContain("Alicia"));
+  });
+
   it("names a dropped edit's contact even if a refresh during the write no longer lists it", async () => {
     const { controller, outbox, goOffline, reconnect, errors } = await outboxSetup();
     await goOffline();

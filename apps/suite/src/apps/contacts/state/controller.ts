@@ -243,6 +243,8 @@ export function writeMessage(error: unknown): string {
 /** One load's recovery that could not reach the pod; rethrown unless the load is the saved copy. */
 interface Load {
   deferred?: { error: unknown };
+  /** People index names that differ from their contact documents, and the index as read. */
+  stale?: { people: Snapshot<readonly { id: string }[]>; names: Map<string, string> };
 }
 interface Mutation {
   apply(data: ContactsData): ContactsData;
@@ -419,6 +421,7 @@ export class ContactsController {
       if (load.deferred && !offline) throw load.deferred.error;
       if (!offline && recorded) this.cache?.persist(recorded, discovery);
       this.offline = offline;
+      if (load.stale && !offline && this.online) this.repairIndex(load.stale);
       return data;
     } finally {
       if (recorded) this.cache?.end(recorded);
@@ -446,11 +449,20 @@ export class ContactsController {
     ]);
     // Validate book-relative references before fetching documents from an index.
     const safe = (id: string) => decodeContactRef(book.url, encodeContactRef(book.url, id));
+    const contacts = await mapContacts(people.data, (entry) =>
+      this.model.loadContact(safe(entry.id)),
+    );
+    const names = new Map<string, string>();
+    people.data.forEach((entry, index) => {
+      const name = (contacts[index] as Snapshot<ContactData>).data.name;
+      if (entry.name !== name) names.set(entry.id, name);
+    });
+    if (names.size) load.stale = { people, names };
     return {
       book,
       ...found,
       registrationPending: this.registrationPending,
-      people: await mapContacts(people.data, (entry) => this.model.loadContact(safe(entry.id))),
+      people: contacts,
       groups: await mapContacts(groups.data, (entry) => this.model.loadGroup(safe(entry.id))),
       ...(await this.loadTrash(book.url)),
     };
@@ -534,6 +546,16 @@ export class ContactsController {
         b.data.deletedAt.getTime() - a.data.deletedAt.getTime() || a.url.localeCompare(b.url),
     );
     return { trash, trashIncomplete };
+  }
+  /**
+   * Bring the people index's names in line with the contact documents, after the writes already
+   * queued. Best effort and quiet: a failure (offline, a 412, a read-only book) is tried again by
+   * the next load that finds the names still differ.
+   */
+  private repairIndex({ people, names }: NonNullable<Load["stale"]>) {
+    this.tail = this.tail
+      .then(() => this.model.renameIndexEntries(people, names))
+      .catch(() => undefined);
   }
   /** The initial restore requires an unoccupied document. Replays check the saved UID. */
   private async unoccupied(url: string) {
