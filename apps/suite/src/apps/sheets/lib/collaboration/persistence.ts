@@ -389,6 +389,9 @@ export class WorkbookCollaboration {
   private async assertCurrent() {
     if (this.retired) throw this.retired;
     const currency = await this.instance?.currency();
+    // Another check (an append beside a sync) may have retired the log meanwhile: retire
+    // once, so listeners fire once (sst-yb8x D5).
+    if (this.retired) throw this.retired;
     if (currency === "current") {
       this.currentUntil = Date.now() + CURRENCY_TTL_MS;
     } else if (this.instance) {
