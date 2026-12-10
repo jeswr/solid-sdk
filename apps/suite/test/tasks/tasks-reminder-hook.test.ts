@@ -800,27 +800,75 @@ describe("useReminderScheduler", () => {
     await act(async () => root.render(createElement(Page)));
     await flush();
     expect(notices.map((item) => item.close.mock.calls.length)).toEqual([1, 0, 0, 1]);
+    // Leaving Tasks keeps bob's own notification (review F6).
     await act(async () => root.render(null));
-    expect(notices.map((item) => item.close.mock.calls.length)).toEqual([1, 1, 0, 1]);
+    expect(notices.map((item) => item.close.mock.calls.length)).toEqual([1, 0, 0, 1]);
   });
 
-  it("retires reminder surfaces when Tasks unmounts before the next account opens another app", async () => {
+  it("keeps reminders on screen when Tasks unmounts, and retires them when the account changes (review F6)", async () => {
     vi.useFakeTimers({ now });
     vi.stubGlobal("Notification", FakeNotification);
     FakeNotification.permission = "granted";
     const { useReminderScheduler } = await load();
+    const { retireReminderSurfaces } = await import("../../src/apps/tasks/state/reminder-surfaces");
+    const { AccountsContext } = await import("../../src/shell/session/accounts-context");
     const source = new Source(snapshot([{ offset: "-PT1H" }]));
     const store = createMemoryFiredStore();
     function Page() {
       useReminderScheduler(source, vi.fn(), store, "alice");
       return null;
     }
-    await act(async () => root.render(createElement(Page)));
+    const active = {
+      id: "shell-alice",
+      webId: "alice",
+      kind: "demo",
+      name: "Alice",
+      storageUrl: project,
+    } as const;
+    let live = true;
+    const shell = {
+      active,
+      accounts: [active],
+      status: "ready",
+      isActiveAccount: (id: string) => live && id === active.id,
+    } as unknown as AccountsContextValue;
+    await act(async () =>
+      root.render(createElement(AccountsContext.Provider, { value: shell }, createElement(Page))),
+    );
     await flush();
     expect(toast).toHaveBeenCalledOnce();
+    toast.dismiss.mockClear();
+    // Leaving Tasks for another app of the same account keeps them.
     await act(async () => root.render(null));
+    await flush();
+    retireReminderSurfaces();
+    expect(FakeNotification.instances[0]?.close).not.toHaveBeenCalled();
+    expect(toast.dismiss).not.toHaveBeenCalled();
+    // The shell switches account: the provider retires them, once.
+    live = false;
+    retireReminderSurfaces();
+    retireReminderSurfaces();
     expect(FakeNotification.instances[0]?.close).toHaveBeenCalledOnce();
-    expect(toast.dismiss).toHaveBeenCalledWith(event.tag);
+    expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(event.tag);
+  });
+
+  it("deletes only the account's reminder items from its tray (review F7)", async () => {
+    const { addLocalNotification, localNotificationSource } = await import(
+      "../../src/shell/notifications/local-store"
+    );
+    const { clearReminderTray } = await import("../../src/apps/tasks/state/reminder-surfaces");
+    const item = { kind: "task", title: "Call mum", createdAt: now, read: false } as const;
+    await addLocalNotification("shell-f7", { ...item, id: "tasks-reminder:abc:one" });
+    await addLocalNotification("shell-f7", { ...item, id: "legacy-warning" });
+    await addLocalNotification("shell-other", { ...item, id: "tasks-reminder:def:two" });
+    await clearReminderTray("shell-f7");
+    const signal = new AbortController().signal;
+    expect((await localNotificationSource("shell-f7").list(signal)).map(({ id }) => id)).toEqual([
+      "legacy-warning",
+    ]);
+    expect((await localNotificationSource("shell-other").list(signal)).map(({ id }) => id)).toEqual(
+      ["tasks-reminder:def:two"],
+    );
   });
 
   it("reports tick errors without delivering", async () => {

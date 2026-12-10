@@ -21,6 +21,7 @@ import {
 } from "@/apps/contacts/state/offline-cache";
 import { clearNotesCachesFor, discardQueuedCapturesFor } from "@/apps/notes/lib/offline/keys";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
+import { clearReminderTray, retireReminderSurfaces } from "@/apps/tasks/state/reminder-surfaces";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
 import { clearAccountPreferences } from "../lib/account-storage";
 import {
@@ -269,6 +270,9 @@ export function AccountsProvider({
   const changeStatus = useCallback((value: SessionStatus) => {
     currentStatus.current = value;
     setStatus(value);
+    // Reminders on screen belong to the account that was active: close them when it changes or
+    // its session ends, whether or not Tasks is open (review F6).
+    retireReminderSurfaces();
   }, []);
   const publish = useCallback(
     (value: AccountsState) => {
@@ -372,6 +376,8 @@ export function AccountsProvider({
         } catch {
           /* Browser storage may be blocked. */
         }
+        // The tray's reminder items name this account's tasks (review F7).
+        void clearReminderTray(account.id);
         // Unsent Chat text is kept, and counted in the notice, unless an account on the same
         // WebID and storage still sends it (review M2, L1).
         if (
@@ -513,6 +519,8 @@ export function AccountsProvider({
     try {
       const results = await Promise.allSettled([
         tasksCleanup,
+        // The tray's reminder items name this account's tasks (review F7).
+        clearReminderTray(id),
         noticeNotes(shared ? [] : [account.webId], chatShared ? [] : [account]),
         shared ? undefined : purgeNativePodCache(account.webId),
         backend?.signOut(account),
@@ -562,6 +570,7 @@ export function AccountsProvider({
         noticeNotes(webIds, chatAccounts),
         ...previous.flatMap(({ account, backend }, index) => [
           tasksCleanups[index],
+          clearReminderTray(account.id),
           purgeNativePodCache(account.webId),
           backend?.signOut(account),
         ]),

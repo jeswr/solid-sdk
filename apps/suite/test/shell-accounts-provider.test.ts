@@ -40,6 +40,14 @@ vi.mock("../src/apps/chat/state/discard-unsent", () => ({
   countUnsentChat: chat.count,
   countLocalUnsentChat: chat.local,
 }));
+const reminders = vi.hoisted(() => ({
+  retire: vi.fn(),
+  clearTray: vi.fn(async (_accountId: string) => {}),
+}));
+vi.mock("../src/apps/tasks/state/reminder-surfaces", () => ({
+  retireReminderSurfaces: reminders.retire,
+  clearReminderTray: reminders.clearTray,
+}));
 vi.mock("next/navigation", () => ({ usePathname: () => "/search" }));
 // Supplied backends own these session tests; demo seeding loads unrelated application services.
 vi.mock("../src/shell/session/demo-backend", () => ({
@@ -93,6 +101,8 @@ beforeEach(() => {
   chat.count.mockResolvedValue(0);
   chat.local.mockReset();
   chat.local.mockReturnValue(0);
+  reminders.retire.mockClear();
+  reminders.clearTray.mockClear();
   notices.toast.mockClear();
   notices.toast.dismiss.mockClear();
   nativeCache.purge.mockClear();
@@ -641,6 +651,8 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   // The forgotten twin shares one's WebID and storage; two's Chat text is kept and counted.
   await vi.waitFor(() => expect(chat.count).toHaveBeenCalledExactlyOnceWith(two, undefined, false));
   expect(chat.discard).not.toHaveBeenCalled();
+  // Both forgotten accounts' reminder tray items go (review F7).
+  expect(reminders.clearTray.mock.calls.map(([id]) => id).sort()).toEqual([twin.id, two.id].sort());
   // The forgotten account's note made offline is kept for it, and the person is told.
   expect(localStorage.getItem(notesQueueKey(two, "a"))).toBe("{}");
   await vi.waitFor(() => expect(notices.toast).toHaveBeenCalled());
@@ -1327,4 +1339,18 @@ it("counts a WebID's Chat drafts once, and never while another account of it is 
   discardLeft();
   expect(chat.discard).toHaveBeenCalledExactlyOnceWith(one, undefined, false);
   notices.toast.mockReset();
+});
+
+it("retires reminders on screen at each session change and clears the tray at sign-out (review F6, F7)", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  expect(reminders.retire).toHaveBeenCalled();
+  reminders.retire.mockClear();
+  await act(() => accounts.switchTo(two.id));
+  expect(reminders.retire).toHaveBeenCalled();
+  expect(reminders.clearTray).not.toHaveBeenCalled();
+  await act(() => accounts.signOut(one.id));
+  expect(reminders.clearTray).toHaveBeenCalledExactlyOnceWith(one.id);
+  reminders.clearTray.mockClear();
+  await act(() => accounts.signOutAll());
+  expect(reminders.clearTray).toHaveBeenCalledExactlyOnceWith(two.id);
 });

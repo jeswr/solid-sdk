@@ -3,6 +3,8 @@ import type { NotificationSource, SuiteNotification } from "../lib/notifications
 
 export interface LocalNotificationStore extends NotificationSource {
   add(notification: SuiteNotification): Promise<void>;
+  /** Delete every saved notification that `match` selects. Never rejects. */
+  remove(match: (notification: SuiteNotification) => boolean): Promise<void>;
 }
 const stores = new Map<string, LocalNotificationStore>();
 /** One store per account also shares invalidation listeners between local producers and the shell. */
@@ -19,6 +21,13 @@ export function addLocalNotification(
   notification: SuiteNotification,
 ): Promise<void> {
   return localNotificationSource(accountId).add(notification);
+}
+/** Delete an account's saved notifications that `match` selects (sign-out). Never rejects. */
+export function removeLocalNotifications(
+  accountId: string,
+  match: (notification: SuiteNotification) => boolean,
+): Promise<void> {
+  return localNotificationSource(accountId).remove(match);
 }
 export function createLocalNotificationStore(
   accountId: string,
@@ -149,6 +158,31 @@ export function createLocalNotificationStore(
         memory.set(copy.id, copy);
         return [copy];
       }),
+    remove(match) {
+      const operation = queue.then(async () => {
+        await read();
+        const ids = [...memory.values()].filter(match).map((item) => item.id);
+        if (!ids.length) return;
+        for (const id of ids) memory.delete(id);
+        if (!unavailable) {
+          try {
+            const db = await open();
+            await new Promise<void>((resolve, reject) => {
+              const transaction = db.transaction("events", "readwrite");
+              for (const id of ids) transaction.objectStore("events").delete(id);
+              transaction.oncomplete = () => resolve();
+              transaction.onerror = () => reject(transaction.error);
+              transaction.onabort = () => reject(transaction.error);
+            });
+          } catch {
+            unavailable = true;
+          }
+        }
+        for (const listener of listeners) listener();
+      });
+      queue = operation.catch(() => {});
+      return queue;
+    },
     markRead: (ids) => setRead(ids, true),
     markUnread: (ids) => setRead(ids, false, true),
     subscribe(listener) {

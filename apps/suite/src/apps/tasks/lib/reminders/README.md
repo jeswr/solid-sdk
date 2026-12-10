@@ -69,7 +69,11 @@ notification only when permission is already `granted`: through the controlling 
 worker's registration when one exists, otherwise via `new Notification`. The worker message
 carries the task link in `navigate` and `data.href`. The constructor's click and the toast's
 Open action open the same task. Signed-in shell sessions also receive an unread task-due item
-in their own tray. Leaving Tasks or switching accounts retires the toast and OS notification.
+in their own tray; signing out deletes that account's reminder tray items, which name its
+tasks (`clearReminderTray`). Leaving Tasks for another app keeps the toast and OS notification;
+switching accounts or signing out retires them (`state/reminder-surfaces.ts`, called by the
+accounts provider on every session change). A delivery in flight when Tasks unmounts stops
+without a receipt, so the next Tasks page delivers it.
 A new page checks the worker for notifications left by previous accounts. Saving a reminder
 in the detail pane or composer offers "Allow notifications" once per session.
 The offer appears only while permission is `default` and a service worker or the

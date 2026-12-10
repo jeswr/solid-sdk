@@ -24,6 +24,14 @@ import {
   type ReminderSource,
   startReminderScheduler,
 } from "../lib/reminders/runner";
+import {
+  type CloseNotification,
+  currentReminderAudience,
+  dismissReminders,
+  REMINDER_TAG_PREFIX,
+  type ReminderAudience,
+  setCurrentReminderAudience,
+} from "./reminder-surfaces";
 
 function report(...errors: unknown[]) {
   console.warn("Tasks reminders:", ...errors);
@@ -76,14 +84,9 @@ function sourceAccount(source: ReminderSource): string {
 
 const granted = () => typeof Notification !== "undefined" && Notification.permission === "granted";
 
-type CloseNotification = () => void;
-interface ReminderAudience {
-  prefix: string;
-  isCurrent(): boolean;
-  trayId: string | undefined;
-  shown: Map<string, CloseNotification | undefined>;
-}
-let currentAudience: ReminderAudience | undefined;
+/** A delivery may go on while its account is current and Tasks still runs its scheduler. */
+const deliverable = (audience?: ReminderAudience) =>
+  !audience || (!audience.detached && audience.isCurrent());
 const taskHref = (url: string) => `/tasks/inbox?task=${encodeRef(url)}`;
 
 async function showSystemNotification(
@@ -96,7 +99,7 @@ async function showSystemNotification(
     const registration = navigator.serviceWorker?.controller
       ? await navigator.serviceWorker.getRegistration()
       : undefined;
-    if (audience && !audience.isCurrent()) return;
+    if (!deliverable(audience)) return;
     if (registration) {
       const href = taskHref(event.taskUrl);
       const options = {
@@ -128,7 +131,7 @@ async function showSystemNotification(
   }
 }
 
-const OS_PREFIX = "tasks-reminder:";
+const OS_PREFIX = REMINDER_TAG_PREFIX;
 
 /** A worker notification can outlive its page, including the in-memory dismissal handles. */
 async function dismissRetiredWorkerNotifications(audience: ReminderAudience) {
@@ -152,22 +155,13 @@ async function dismissRetiredWorkerNotifications(audience: ReminderAudience) {
   }
 }
 
-function dismissReminders(audience: ReminderAudience) {
-  for (const [tag, close] of audience.shown) {
-    toast.dismiss(tag);
-    close?.();
-  }
-  audience.shown.clear();
-}
-
 /** Route every surface to the account that owned the reminder when this delivery started. */
 export async function deliverReminder(
   event: ReminderEvent,
   open: (taskUrl: string) => void,
   audience?: ReminderAudience,
 ): Promise<void> {
-  if (audience && !audience.isCurrent())
-    throw new Error("Reminder account changed before delivery.");
+  if (!deliverable(audience)) throw new Error("Reminder account changed before delivery.");
   const tag = (audience?.prefix ?? "") + event.tag;
   if (audience?.trayId) {
     await addLocalNotification(audience.trayId, {
@@ -183,7 +177,7 @@ export async function deliverReminder(
     });
   }
   const close = granted() ? await showSystemNotification(event, open, tag, audience) : undefined;
-  if (audience && !audience.isCurrent()) {
+  if (!deliverable(audience)) {
     close?.();
     throw new Error("Reminder account changed during delivery.");
   }
@@ -265,7 +259,7 @@ export function useReminderScheduler(
   useEffect(() => {
     let testNow: Date | undefined;
     const prefix = OS_PREFIX + accountFiredPrefix(account);
-    const previous = currentAudience;
+    const previous = currentReminderAudience();
     const sameSession =
       previous?.prefix === prefix && previous.trayId === shellId && previous.isCurrent();
     if (previous && !sameSession) dismissReminders(previous);
@@ -274,10 +268,10 @@ export function useReminderScheduler(
       trayId: shellId,
       shown: sameSession ? previous.shown : new Map(),
       isCurrent: () =>
-        currentAudience?.shown === audience.shown &&
+        currentReminderAudience()?.shown === audience.shown &&
         (!isActiveAccount || (!!shellId && isActiveAccount(shellId, version))),
     };
-    currentAudience = audience;
+    setCurrentReminderAudience(audience);
     void dismissRetiredWorkerNotifications(audience);
     const scheduler = startReminderScheduler({
       source,
@@ -308,14 +302,11 @@ export function useReminderScheduler(
     }
     return () => {
       scheduler.stop();
-      // A replacement effect for the same account inherits its handles. On a full exit
-      // Tasks can no longer observe account switches, so retire the transient UI.
-      queueMicrotask(() => {
-        if (currentAudience === audience) {
-          currentAudience = undefined;
-          dismissReminders(audience);
-        }
-      });
+      // Leaving Tasks keeps the reminders on screen: a replacement effect for the same account
+      // inherits their handles, and the accounts provider retires them when the account
+      // changes or signs out (retireReminderSurfaces, review F6). A delivery still in flight
+      // stops: its reminder has no receipt yet and is delivered again when Tasks next runs.
+      audience.detached = true;
       delete (window as TestWindow).tasksReminderTestHook;
     };
   }, [source, store, account, shellId, isActiveAccount, version]);
