@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 /** DOM-only classification. Calling this module never writes values or installs listeners. */
-import { call, flatStep, prop } from './dom';
+import { call, flatStep, prop, reader, remembered } from './dom';
 import { visibilityRefusal } from './visibility';
 
 export const FIELD_CATEGORIES = {
@@ -77,6 +77,16 @@ function unrendered(element: Element): boolean {
  * hosts and light-DOM ancestors around it, and a slotted control those of its slot.
  */
 export function fieldRefusalReason(element: FormFillElement): string | null {
+  const known = remembered<FormFillElement, { reason: string | null }>('refusal');
+  let found = known.get(element);
+  if (!found) {
+    found = { reason: judged(element) };
+    known.set(element, found);
+  }
+  return found.reason;
+}
+
+function judged(element: FormFillElement): string | null {
   // A page can break a read (see ./dom); a field that cannot be judged is not filled.
   try {
     return judge(element);
@@ -98,40 +108,7 @@ function judge(element: FormFillElement): string | null {
   if (tokens.includes('one-time-code')) return 'one-time-code-field';
 
   const view = prop(prop(element, 'ownerDocument'), 'defaultView');
-  let hidden = false;
-  // Form ownership and fieldset disabling stop at a shadow boundary, so the browser does
-  // not apply them to a control in a shadow root. Once the walk has left the control's
-  // own tree, apply them here instead.
-  let outerOff = false;
-  let outerUneditable = false;
-  let outside = false;
-  // Every ancestor may be a form, whose named controls shadow its built-in properties:
-  // each read below goes through ./dom, so no control name can redirect or stop the walk.
-  for (let node: Element | null = element; node; ) {
-    if (outside) {
-      if (isHtml(node, 'form') && autocompleteOff(node)) outerOff = true;
-      if (
-        call(node, 'matches', ':disabled') ||
-        call(node, 'hasAttribute', 'disabled') ||
-        call(node, 'hasAttribute', 'readonly')
-      )
-        outerUneditable = true;
-    }
-    const style = view?.getComputedStyle(node);
-    if (
-      call(node, 'hasAttribute', 'hidden') ||
-      call(node, 'hasAttribute', 'inert') ||
-      unrendered(node) ||
-      style?.display === 'none' ||
-      style?.visibility === 'hidden' ||
-      style?.visibility === 'collapse'
-    ) {
-      hidden = true;
-    }
-    const step = flatStep(node);
-    if (step.crossed) outside = true;
-    node = step.next;
-  }
+  const { hidden, outerOff, outerUneditable } = around(element, view);
 
   if (tokens.includes('off') || autocompleteOff(element.form) || outerOff)
     return 'autocomplete-off';
@@ -145,8 +122,99 @@ function judge(element: FormFillElement): string | null {
     return 'uneditable-field';
   if (hidden) return 'hidden-field';
   // What the person cannot see is not filled: the browser's answer for the rendered flat
-  // tree (closed roots, content-visibility, opacity), then the geometry rule.
-  return visibilityRefusal(element);
+  // tree (closed roots, content-visibility, opacity), then the geometry rule, then the
+  // same for each frame the field's document is shown in.
+  return visibilityRefusal(element) ?? (view ? frameRefusal(view) : null);
+}
+
+/** What a node and its flat-tree ancestors say about a control at or below the node. */
+interface Around {
+  readonly hidden: boolean;
+  /** Set only by nodes outside the control's own tree: see `around`. */
+  readonly outerOff: boolean;
+  readonly outerUneditable: boolean;
+}
+
+/**
+ * Walks from `start` up the flat tree. Form ownership and fieldset disabling stop at a
+ * shadow boundary, so the browser does not apply them to a control in a shadow root; once
+ * the walk has left the control's own tree, they are applied here instead. Every ancestor
+ * may be a form, whose named controls shadow its built-in properties: each read goes
+ * through ./dom, so no control name can redirect or stop the walk. The answer for a node
+ * is the same for every control under it, so a pass works it out once.
+ */
+function around(start: Element, view: (Window & typeof globalThis) | null): Around {
+  const known = [
+    remembered<Element, Around>('around:in'),
+    remembered<Element, Around>('around:out'),
+  ];
+  const pending: { node: Element; outside: boolean; own: Around }[] = [];
+  let result: Around | undefined;
+  let outside = false;
+  for (let node: Element | null = start; node; ) {
+    result = known[+outside].get(node);
+    if (result) break;
+    const style = view?.getComputedStyle(node);
+    pending.push({
+      node,
+      outside,
+      own: {
+        hidden:
+          call(node, 'hasAttribute', 'hidden') ||
+          call(node, 'hasAttribute', 'inert') ||
+          unrendered(node) ||
+          style?.display === 'none' ||
+          style?.visibility === 'hidden' ||
+          style?.visibility === 'collapse',
+        outerOff: outside && isHtml(node, 'form') && autocompleteOff(node),
+        outerUneditable:
+          outside &&
+          (call(node, 'matches', ':disabled') ||
+            call(node, 'hasAttribute', 'disabled') ||
+            call(node, 'hasAttribute', 'readonly')),
+      },
+    });
+    const step = flatStep(node);
+    if (step.crossed) outside = true;
+    node = step.next;
+  }
+  result ??= { hidden: false, outerOff: false, outerUneditable: false };
+  for (let index = pending.length - 1; index >= 0; index--) {
+    const { node, outside, own } = pending[index];
+    result = {
+      hidden: own.hidden || result.hidden,
+      outerOff: own.outerOff || result.outerOff,
+      outerUneditable: own.outerUneditable || result.outerUneditable,
+    };
+    known[+outside].set(node, result);
+  }
+  return result;
+}
+
+/**
+ * A field in a frame the person cannot see is not filled either: each frame element up
+ * the chain is held to the rules for a field. `frameElement` is null in the top window,
+ * and also where the parent document has another origin: such a parent cannot be read
+ * from here, so nothing above it is judged (the controller already refuses every frame
+ * whose origin differs from the top page's).
+ */
+function frameRefusal(view: Window): string | null {
+  const known = remembered<Window, { reason: string | null }>('hidden-frame');
+  const found = known.get(view);
+  if (found) return found.reason;
+  let reason: string | null = null;
+  for (let inner: Window | null = view; inner && !reason; ) {
+    const frame: Element | null = inner.frameElement;
+    if (!frame) break;
+    inner = prop(prop(frame, 'ownerDocument'), 'defaultView');
+    if (
+      around(frame, inner as (Window & typeof globalThis) | null).hidden ||
+      visibilityRefusal(frame)
+    )
+      reason = 'hidden-frame';
+  }
+  known.set(view, { reason });
+  return reason;
 }
 
 /** A well-formed autocomplete naming a field we do not fill is 'unsupported', not a guess. */
@@ -266,6 +334,16 @@ function fromHeuristics(element: FormFillElement): FieldKind | null {
 
 /** Classify one control, also usable by the writer for communication format checks. */
 export function detectField(element: FormFillElement): DetectedField | null {
+  const known = remembered<FormFillElement, { field: DetectedField | null }>('field');
+  let found = known.get(element);
+  if (!found) {
+    found = { field: classify(element) };
+    known.set(element, found);
+  }
+  return found.field;
+}
+
+function classify(element: FormFillElement): DetectedField | null {
   if (fieldRefusalReason(element)) return null;
   const autocomplete = fromAutocomplete(autocompleteTokens(element));
   if (autocomplete === 'unsupported') return null;
@@ -304,6 +382,8 @@ export function scanOpenShadowRoots(
   const owner =
     prop(scope, 'nodeType') === 9 ? (scope as Document) : prop(scope as Element, 'ownerDocument');
   let budget = limits.nodes;
+  // Every node the walker yields is an element, and all of them keep `shadowRoot` in one place.
+  let shadowOf: ((element: Element) => ShadowRoot | null) | undefined;
   function walk(tree: Node, depth: number): void {
     const walker = call(owner, 'createTreeWalker', tree, 1 /* NodeFilter.SHOW_ELEMENT */);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -313,7 +393,8 @@ export function scanOpenShadowRoots(
         if (isHtml(element, CONTROLS)) scan.controls.push(element as FormFillElement);
         else if (isHtml(element, 'form')) scan.forms.push(element as HTMLFormElement);
       }
-      const shadow = prop(element, 'shadowRoot');
+      shadowOf ??= reader(element, 'shadowRoot');
+      const shadow = shadowOf(element);
       if (shadow && depth < limits.depth && !call(element, 'hasAttribute', OWN_HOST_ATTRIBUTE)) {
         scan.roots.push(shadow);
         walk(shadow, depth + 1);
@@ -330,9 +411,11 @@ export function scanOpenShadowRoots(
  * yields the controls it owns, then the ownerless controls in open shadow roots below it:
  * form ownership does not cross a shadow boundary, so `form.elements` never lists them.
  */
-export function detectFields(root: Document | HTMLFormElement): DetectedField[] {
+export function detectFields(
+  root: Document | HTMLFormElement,
+  shadow: readonly FormFillElement[] = scanOpenShadowRoots(root).controls,
+): DetectedField[] {
   const fields: DetectedField[] = [];
-  const shadow = scanOpenShadowRoots(root).controls;
   const elements =
     prop(root, 'nodeType') === 9
       ? [

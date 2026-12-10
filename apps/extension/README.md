@@ -440,6 +440,41 @@ nested roots deep; a closed root is never entered. The content script re-checks 
 rule at write time, so a field hidden or swapped while the preview was open is not
 written. It preserves existing/user-entered values and emits native input/change events.
 
+### Hidden fields
+
+A field the person cannot see is neither listed in the preview nor filled. The rule
+(`src/content/formfill/visibility.ts`) refuses a field, on its own account or an
+ancestor's, when it is:
+
+- `hidden`, `inert`, `display: none`, `visibility: hidden` or skipped by `content-visibility`;
+- transparent: the product of `opacity` and `filter: opacity()` along its ancestors is
+  under 0.1, or a `filter` holds anything the rule cannot read as harmless (`url()`
+  included);
+- masked: any `mask`, `mask-image`, `-webkit-mask-image` or `-webkit-mask-box-image` other
+  than `none`;
+- turned away: `backface-visibility: hidden` together with any 3D transform (`transform`,
+  `rotate`, `scale`, `translate`);
+- too small: less than 8 by 8 pixels left showing, after `overflow`, `clip-path`, `clip`,
+  paint containment (`contain`, `content-visibility: auto`) and a zero-size `<svg>` have
+  cut it. A `clip-path` other than `inset()` is refused outright;
+- out of reach: placed where no scrolling brings it into view, counting a page or axis
+  that cannot be scrolled (`overflow: hidden` on the root or the body);
+- inside a same-origin frame that fails any of the above, at any depth.
+
+The list of fields is fixed before the gesture that asks for the fill: a field first found
+fillable by a scan at or after the start of that click, key press or context menu is not
+taken, so a page cannot show a field just while the extension reads the form. At write
+time every field is checked again, then every value is written, then the `input` and
+`change` events are dispatched, so no page listener runs between a check and a write.
+
+Known gaps. A field **covered by another element** (an opaque overlay, or a sibling stacked
+above it) is not detected and is filled; the preview still names every kind of value
+before anything is written. Colours are not judged either (text and borders in the
+background colour, `filter: contrast(0)`, a heavy `blur()`), nor is a parent frame of
+another origin, which cannot be read. Scans follow DOM mutations and input events, so a
+page that shows a field to every scan and hides it before every paint, through a
+stylesheet alone, is not caught.
+
 A text input marked `autocomplete="country"` receives the ISO 3166-1 alpha-2 code (for
 example `GB`), as the HTML standard defines that token, or nothing when the stored country
 cannot be coded. `country-name` receives the name, and a `<select>` is matched against its
