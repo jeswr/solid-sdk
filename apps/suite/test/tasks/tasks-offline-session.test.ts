@@ -1,12 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import type { ReplayDelegate } from "@jeswr/suite-sdk/offline";
+import { Fragment, useSyncExternalStore } from "react";
 import { expect, it, vi } from "vitest";
 import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import type { TasksOffline } from "../../src/apps/tasks/state/offline";
-import { useTasksOffline } from "../../src/apps/tasks/state/offline-session";
 import type { PodSession } from "../../src/lib/session/types";
-import { h, mount } from "../drive-ui-dom";
-import { storage, webId } from "./pod";
+import { act, click, h, mount } from "../drive-ui-dom";
+import { now, storage, webId } from "./pod";
 import { setupOffline } from "./tasks-offline-fixtures";
 
 let connection = "online";
@@ -27,11 +28,10 @@ vi.mock("../../src/shell/sync/outbox-session", () => ({
   useOutboxSession: () => shell,
 }));
 
-it("drains an online enqueue after the active replay finishes without another reconnect", async () => {
-  const f = await setupOffline(false);
-  const task = await f.cache.createTask(f.inbox, { title: "Original" });
-  if (!task) throw new Error("Missing task");
-  const drain = vi.spyOn(f.adapter, "reconnected");
+import { OfflinePill } from "@jeswr/suite-ui/sync";
+import { TasksConflicts, useTasksOffline } from "../../src/apps/tasks/state/offline-session";
+
+function connectShell(f: Awaited<ReturnType<typeof setupOffline>>) {
   shell = {
     account: { webId },
     storage: f.raw,
@@ -40,6 +40,14 @@ it("drains an online enqueue after the active replay finishes without another re
     registerReplayDelegate: (tag, factory) =>
       f.outbox.registerDelegate(tag, factory({ fetch: f.offlineOptions.fetch })),
   };
+}
+
+it("drains an online enqueue after the active replay finishes without another reconnect", async () => {
+  const f = await setupOffline(false);
+  const task = await f.cache.createTask(f.inbox, { title: "Original" });
+  if (!task) throw new Error("Missing task");
+  const drain = vi.spyOn(f.adapter, "reconnected");
+  connectShell(f);
   const session: PodSession = {
     mode: "solid",
     webId,
@@ -88,5 +96,69 @@ it("drains an online enqueue after the active replay finishes without another re
   await vi.waitFor(() => expect(f.outbox.pending()).toEqual([]));
   expect(drain.mock.calls.length).toBeGreaterThan(drains);
   expect((await f.remote.readTask(task.url)).task.title).toBe("Queued during replay");
+  await view.unmount();
+});
+
+it("scenario 11: keeps the remote rename and the offline completion when the user chooses Keep both", async () => {
+  const f = await setupOffline();
+  connectShell(f);
+  const home = await f.cache.createProject("Home");
+  if (!home) throw new Error("Missing Home");
+  await f.cache.loadTasks(home);
+  const original = await f.cache.createTask(home, { title: "Pick up parcel" });
+  if (!original) throw new Error("Missing original task");
+  function Sync() {
+    const snapshot = useSyncExternalStore(f.adapter.subscribe, f.adapter.getSnapshot);
+    return h(
+      Fragment,
+      null,
+      h(OfflinePill, {
+        snapshot: { ...snapshot, online: f.offline.online(), reconnecting: false },
+        onOpen: () => {},
+      }),
+      h(TasksConflicts, { webId, cache: f.cache, offline: f.offline }),
+    );
+  }
+  const view = await mount(h(Sync));
+  f.connect(false);
+  await act(async () => {
+    await f.cache.createTask(home, { title: "Buy stamps" });
+    await f.cache.completeTask(original, now);
+  });
+  expect(view.host.querySelector("[data-sync-kind]")?.getAttribute("aria-label")).toContain(
+    "2 changes waiting",
+  );
+  await f.remote.updateTask(original, (item) => {
+    item.title = "Pick up letter";
+  });
+  f.connect(true);
+  await act(() => f.adapter.reconnected());
+  expect(f.outbox.conflicts().map(({ url }) => url)).toEqual([original.url]);
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Title changed elsewhere",
+    );
+  });
+  const keepBoth = [...document.querySelectorAll('[role="dialog"] button')].find(
+    (button) => button.textContent === "Keep both",
+  );
+  if (!keepBoth) throw new Error("Missing Keep both button");
+  await click(keepBoth);
+  await act(async () => {
+    await vi.waitFor(() => expect(f.outbox.pending()).toHaveLength(0));
+  });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(view.host.querySelector("[data-sync-kind]")).toBeNull();
+  expect((await f.remote.readTask(original.url)).task).toMatchObject({
+    title: "Pick up letter",
+    state: "open",
+  });
+  const items = await f.remote.listTasks(home.tracker.stateStore as string);
+  expect(items.map(({ task }) => [task.title, task.state]).sort()).toEqual([
+    ["Buy stamps", "open"],
+    ["Pick up letter", "open"],
+    ["Pick up parcel (copy)", "closed"],
+  ]);
   await view.unmount();
 });

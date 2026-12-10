@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, type Page, test } from "@playwright/test";
-import { accessible, editDemo, eventEditor, prepareCalendar } from "./fixtures";
+import { accessible, chooseView, editDemo, eventEditor, prepareCalendar } from "./fixtures";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(({ page }) => prepareCalendar(page));
@@ -32,7 +32,7 @@ async function createCalendar(page: Page, name: string) {
 test("switches day, week, month and agenda while retaining the selected date", async ({ page }) => {
   await open(page);
   for (const view of ["week", "month", "agenda", "day"]) {
-    await page.getByRole("combobox", { name: "Calendar view", exact: true }).selectOption(view);
+    await chooseView(page, view);
     await expect(page).toHaveURL(new RegExp(`/calendar/${view}\\?d=2026-11-02$`));
     await expect(page.getByText(/events loaded/)).toBeAttached();
     if (view === "agenda")
@@ -120,7 +120,7 @@ test("first-run Import .ics creates a calendar and imports the fixture", async (
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   await expect(dialog.getByRole("status")).toHaveText("5 imported, 0 failed");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
-  await page.getByRole("combobox", { name: "Calendar view", exact: true }).selectOption("agenda");
+  await chooseView(page, "agenda");
   for (const name of ["breakfast", "lunch", "walk", "concert", "holiday"])
     await expect(page.getByRole("button", { name: new RegExp(`^Imported ${name},`) })).toHaveCount(
       1,

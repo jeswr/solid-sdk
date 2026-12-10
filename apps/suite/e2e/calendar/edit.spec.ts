@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
-import { accessible, prepareCalendar } from "./fixtures";
+import { accessible, chooseView, prepareCalendar } from "./fixtures";
 
 const fixture = new URL("./fixtures/five-events.ics", import.meta.url);
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -134,7 +134,7 @@ test("imports five fixture events and exports all calendar masters as parseable 
   await expect(dialog.getByRole("status")).toHaveText("5 imported, 0 failed");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await closeNavigation(page);
-  await page.getByRole("combobox", { name: "Calendar view", exact: true }).selectOption("agenda");
+  await chooseView(page, "agenda");
   for (const name of ["breakfast", "lunch", "walk", "concert", "holiday"])
     await expect(page.getByRole("button", { name: new RegExp(`^Imported ${name},`) })).toHaveCount(
       1,
@@ -225,7 +225,7 @@ test("imports five fixture events and exports all calendar masters as parseable 
   await page.getByRole("checkbox", { name: "Show Work calendar", exact: true }).uncheck();
   await page.getByRole("checkbox", { name: "Show Personal calendar", exact: true }).uncheck();
   await closeNavigation(page);
-  await page.getByRole("combobox", { name: "Calendar view", exact: true }).selectOption("agenda");
+  await chooseView(page, "agenda");
   await expect(page.getByRole("button", { name: /^Imported breakfast,/ })).toHaveCount(1);
   const edited = page.getByRole("button", { name: /^Imported breakfast edited,/ });
   await expect(edited).toHaveCount(4);

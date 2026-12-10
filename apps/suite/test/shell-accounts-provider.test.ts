@@ -13,7 +13,9 @@ import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/s
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
 import { act, h, mount } from "./drive-ui-dom";
 
-const notices = vi.hoisted(() => ({ toast: vi.fn() }));
+const notices = vi.hoisted(() => ({
+  toast: Object.assign(vi.fn(), { dismiss: vi.fn() }),
+}));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: notices.toast,
@@ -74,6 +76,7 @@ function backend(account: SuiteAccount): SessionBackend {
 }
 beforeEach(() => {
   notices.toast.mockClear();
+  notices.toast.dismiss.mockClear();
   nativeCache.purge.mockClear();
   localStorage.clear();
   localStorage.setItem(
@@ -334,10 +337,20 @@ it("shows a repeated skipped-retirement notice once when sign-out-all removes se
   const notice = "Signed out here. A session in another tab may still be active.";
   vi.spyOn(first, "signOut").mockResolvedValue({ notice });
   vi.spyOn(second, "signOut").mockResolvedValue({ notice });
+  // Contacts' and Calendar's saved copies leave with every account.
+  for (const account of [one, two]) {
+    localStorage.setItem(contactsCacheKey(account), "cached");
+    localStorage.setItem(calendarCacheKey(account), "cached");
+  }
   await mount(h(AccountsProvider, { backends: [first, second], children: h(Probe) }));
   await act(async () => {
     await accounts.signOutAll();
   });
+  expect(
+    Object.keys(localStorage).filter(
+      (key) => key.startsWith("suite.contacts.cache.v1.") || key.startsWith("suite.calendar."),
+    ),
+  ).toEqual([]);
   expect(first.signOut).toHaveBeenCalledWith(one);
   expect(second.signOut).toHaveBeenCalledWith(two);
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(notice);
@@ -410,6 +423,18 @@ function removable(account: SuiteAccount, restored: SuiteAccount | null = accoun
 }
 const tasksCacheKey = (account: SuiteAccount) =>
   `suite.tasks.cache.v1.${account.webId}\u0000${account.storageUrl}`;
+const contactsCacheKey = (account: SuiteAccount) =>
+  `suite.contacts.cache.v1.${account.webId}\u0000${account.storageUrl}`;
+const calendarCacheKey = (account: SuiteAccount) =>
+  `suite.calendar.cache.v1.${account.webId}\u0000${account.storageUrl}`;
+const notesCopyKey = (account: SuiteAccount) =>
+  `suite.notes.offline.v1\u0000${account.webId}\u0000${account.storageUrl}`;
+const notesQueueKey = (account: SuiteAccount, id: string) =>
+  `suite.notes.capture-queue.v1\u0000${account.webId}\u0000${id}`;
+const notesChangeKey = (account: SuiteAccount, id: string) =>
+  `suite.notes.change-queue.v1\u0000${account.webId}\u0000${id}`;
+const contactsOutboxKey = (account: SuiteAccount, storage = account.storageUrl) =>
+  `suite.contacts.outbox.v1.${account.webId}\u0000${storage}`;
 
 it("removes an account whose backend cannot renew a lost session, instead of asking to sign in again", async () => {
   const first = backend(one);
@@ -536,6 +561,9 @@ it.each([
     JSON.stringify({ activeId: one.id, accounts: [one, twin] }),
   );
   localStorage.setItem(tasksCacheKey(one), "cached");
+  localStorage.setItem(contactsCacheKey(one), "cached");
+  localStorage.setItem(calendarCacheKey(one), "cached");
+  localStorage.setItem(notesCopyKey(one), "cached");
   localStorage.setItem(`suite.recent.v1.${twin.id}`, "[]");
   const solid = backend(one);
   const extension = removable(twin);
@@ -546,10 +574,16 @@ it.each([
   expect(accounts.accounts).toEqual([one]);
   expect(localStorage.getItem(`suite.recent.v1.${twin.id}`)).toBeNull();
   expect(localStorage.getItem(tasksCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(contactsCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(calendarCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(notesCopyKey(one))).toBe("cached");
   expect(nativeCache.purge).not.toHaveBeenCalled();
   // The last account of that person takes the caches with it.
   await act(() => accounts.signOut(one.id));
   expect(localStorage.getItem(tasksCacheKey(one))).toBeNull();
+  expect(localStorage.getItem(contactsCacheKey(one))).toBeNull();
+  expect(localStorage.getItem(calendarCacheKey(one))).toBeNull();
+  expect(localStorage.getItem(notesCopyKey(one))).toBeNull();
   expect(nativeCache.purge).toHaveBeenCalledWith(one.webId);
 });
 
@@ -561,13 +595,186 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   );
   localStorage.setItem(tasksCacheKey(one), "cached");
   localStorage.setItem(tasksCacheKey(two), "cached");
+  localStorage.setItem(contactsCacheKey(one), "cached");
+  localStorage.setItem(calendarCacheKey(one), "cached");
+  localStorage.setItem(contactsCacheKey(two), "cached");
+  localStorage.setItem(calendarCacheKey(two), "cached");
+  localStorage.setItem(notesCopyKey(one), "cached");
+  localStorage.setItem(notesCopyKey(two), "cached");
+  localStorage.setItem(notesQueueKey(two, "a"), "{}");
   const gone: SessionBackend = { ...removable(twin, null).session };
   await mount(h(AccountsProvider, { backends: [backend(one), gone], children: h(Probe) }));
   // Both extension accounts are forgotten; only the one nobody else uses loses its caches.
   expect(accounts.accounts).toEqual([one]);
   expect(localStorage.getItem(tasksCacheKey(one))).toBe("cached");
   expect(localStorage.getItem(tasksCacheKey(two))).toBeNull();
+  expect(localStorage.getItem(contactsCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(calendarCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(contactsCacheKey(two))).toBeNull();
+  expect(localStorage.getItem(calendarCacheKey(two))).toBeNull();
+  expect(localStorage.getItem(notesCopyKey(one))).toBe("cached");
+  expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
   expect(nativeCache.purge).toHaveBeenCalledExactlyOnceWith(two.webId);
+  // The forgotten account's note made offline is kept for it, and the person is told.
+  expect(localStorage.getItem(notesQueueKey(two, "a"))).toBe("{}");
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 note you made offline is still waiting on this device. It will be saved when you sign in again.",
+    expect.objectContaining({ action: expect.objectContaining({ label: "Discard" }) }),
+  );
+});
+
+it("removes Notes device copies at sign-out and lets the person discard notes made offline", async () => {
+  localStorage.setItem(notesCopyKey(one), "cached");
+  localStorage.setItem(notesCopyKey(two), "cached");
+  for (const id of ["a", "b"]) localStorage.setItem(notesQueueKey(one, id), "{}");
+  localStorage.setItem(notesQueueKey(two, "c"), "{}");
+  localStorage.setItem(contactsCacheKey(one), "cached");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOut(one.id));
+  expect(localStorage.getItem(contactsCacheKey(one))).toBeNull();
+  expect(localStorage.getItem(notesCopyKey(one))).toBeNull();
+  expect(localStorage.getItem(notesCopyKey(two))).toBe("cached");
+  // Kept for this account only until the person decides; never silently.
+  expect(localStorage.getItem(notesQueueKey(one, "a"))).toBe("{}");
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "2 notes you made offline are still waiting on this device. They will be saved when you sign in again.",
+    {
+      duration: Number.POSITIVE_INFINITY,
+      closeButton: true,
+      dismissible: true,
+      action: { label: "Discard", onClick: expect.any(Function) },
+      onDismiss: expect.any(Function),
+    },
+  );
+  const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discard();
+  expect(localStorage.getItem(notesQueueKey(one, "a"))).toBeNull();
+  expect(localStorage.getItem(notesQueueKey(one, "b"))).toBeNull();
+  expect(localStorage.getItem(notesQueueKey(two, "c"))).toBe("{}");
+
+  // Signing out of everything clears every copy and covers every account's waiting notes.
+  localStorage.setItem(contactsCacheKey(two), "cached");
+  notices.toast.mockClear();
+  await act(() => accounts.signOutAll());
+  expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
+  expect(localStorage.getItem(contactsCacheKey(two))).toBeNull();
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 note you made offline is still waiting on this device. It will be saved when you sign in again.",
+    expect.anything(),
+  );
+  const discardAll = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discardAll();
+  expect(localStorage.getItem(notesQueueKey(two, "c"))).toBeNull();
+});
+
+it("counts waiting changes to notes in the sign-out notice", async () => {
+  localStorage.setItem(notesQueueKey(one, "a"), "{}");
+  localStorage.setItem(notesChangeKey(one, "b"), "{}");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOut(one.id));
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 note you made offline and changes to 1 note are still waiting on this device. They will be saved when you sign in again.",
+    expect.anything(),
+  );
+  const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discard();
+  expect(localStorage.getItem(notesQueueKey(one, "a"))).toBeNull();
+  expect(localStorage.getItem(notesChangeKey(one, "b"))).toBeNull();
+});
+
+it("tells the person about queued Contacts changes at sign-out, and discards them on request (review L2)", async () => {
+  localStorage.setItem(contactsOutboxKey(one), "[1,2]");
+  localStorage.setItem(contactsOutboxKey(one, "https://other.example/"), "[3]");
+  localStorage.setItem(contactsOutboxKey(two), "[4]");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOut(one.id));
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "3 changes to your contacts are still waiting on this device. They will be saved when you sign in again.",
+    expect.objectContaining({ action: expect.objectContaining({ label: "Discard" }) }),
+  );
+  const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discard();
+  expect(localStorage.getItem(contactsOutboxKey(one))).toBeNull();
+  expect(localStorage.getItem(contactsOutboxKey(one, "https://other.example/"))).toBeNull();
+  // Another account's queue is not this notice's to discard.
+  expect(localStorage.getItem(contactsOutboxKey(two))).toBe("[4]");
+
+  // Alongside notes, one notice covers both, and its Discard removes both.
+  localStorage.setItem(notesQueueKey(two, "a"), "{}");
+  notices.toast.mockClear();
+  await act(() => accounts.signOutAll());
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 note you made offline and 1 change to your contacts are still waiting on this device. They will be saved when you sign in again.",
+    expect.anything(),
+  );
+  const discardAll = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discardAll();
+  expect(localStorage.getItem(contactsOutboxKey(two))).toBeNull();
+  expect(localStorage.getItem(notesQueueKey(two, "a"))).toBeNull();
+});
+
+it("tells the person about a single queued Contacts change", async () => {
+  localStorage.setItem(contactsOutboxKey(one), "[1]");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOut(one.id));
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 change to your contacts is still waiting on this device. It will be saved when you sign in again.",
+    expect.anything(),
+  );
+});
+
+it("takes back the sign-out notice when that account signs in again (review D6)", async () => {
+  let next = 0;
+  notices.toast.mockImplementation(() => `notice-${++next}`);
+  for (const id of ["a", "b"]) localStorage.setItem(notesQueueKey(one, id), "{}");
+  localStorage.setItem(notesQueueKey(two, "c"), "{}");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOutAll());
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "3 notes you made offline are still waiting on this device. They will be saved when you sign in again.",
+    expect.anything(),
+  );
+  notices.toast.mockClear();
+  // Avery signs in again: their notes will be sent, so Discard must no longer be offered for
+  // them. Robin's waiting note still gets a notice of its own.
+  await act(async () => {
+    await accounts.signIn({ webId: one.webId });
+  });
+  expect(notices.toast.dismiss).toHaveBeenCalledExactlyOnceWith("notice-1");
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 note you made offline is still waiting on this device. It will be saved when you sign in again.",
+    expect.anything(),
+  );
+  const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discard();
+  expect(localStorage.getItem(notesQueueKey(one, "a"))).toBe("{}");
+  expect(localStorage.getItem(notesQueueKey(two, "c"))).toBeNull();
+  // A notice the person closed is gone for good: a later sign-in shows nothing again.
+  const closed = notices.toast.mock.calls[0]?.[1]?.onDismiss as () => void;
+  closed();
+  notices.toast.mockClear();
+  notices.toast.dismiss.mockClear();
+  await act(async () => {
+    await accounts.signInWith("extension", { webId: two.webId });
+  });
+  expect(notices.toast.dismiss).not.toHaveBeenCalled();
+  expect(notices.toast).not.toHaveBeenCalled();
+  notices.toast.mockReset();
+});
+
+it("says nothing about Notes when no note made offline is waiting", async () => {
+  localStorage.setItem(notesCopyKey(one), "cached");
+  localStorage.setItem(notesCopyKey(two), "cached");
+  localStorage.setItem(contactsCacheKey(one), "cached");
+  localStorage.setItem(contactsCacheKey(two), "cached");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOutAll());
+  expect(localStorage.getItem(notesCopyKey(one))).toBeNull();
+  expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
+  // Sign-out-all clears every account's Contacts copy too (review D5).
+  expect(localStorage.getItem(contactsCacheKey(one))).toBeNull();
+  expect(localStorage.getItem(contactsCacheKey(two))).toBeNull();
+  expect(notices.toast).not.toHaveBeenCalled();
 });
 
 it("removes only the account a backend names as lost", async () => {

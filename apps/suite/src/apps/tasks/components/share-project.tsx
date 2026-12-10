@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { encodeRef } from "@/lib/refs";
@@ -6,6 +7,7 @@ import { ShareDialog } from "../../../shell/share";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import type { StoredProject } from "../lib/model/store";
 import { tasksShareCapabilities } from "../lib/share/adapter";
+import { canAnnounce } from "../state/assignment-announce";
 import { useTasks } from "../state/tasks-context";
 
 export function ShareProject({
@@ -31,7 +33,7 @@ export function ShareProject({
       name={name}
       kind="folder"
       adapter={tasks.shareAdapter(project)}
-      caps={tasksShareCapabilities}
+      caps={{ ...tasksShareCapabilities, notifyAgents: canAnnounce(tasks.groupSession) }}
       suiteHref={new URL(`/tasks/p/${encodeRef(project.url)}`, window.location.href).href}
       onPeopleAdded={(count) => toast.success(`Shared ${name} with ${count} people`)}
     />

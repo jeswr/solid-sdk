@@ -226,10 +226,13 @@ it("rolls back after repeated conflicts, and skips the rollback when the room ca
   ).toHaveLength(3);
   expect(rules(pod, bob).some((rule) => rule.agent.has(CAROL))).toBe(false);
   // The descriptor read fails during rollback: grants stay rather than guessing the list.
-  let reads = 0;
+  let roomAclFailed = false;
   pod.fail((url, method) => {
-    if (method === "PUT" && url === `${ROOM}.acl`) return new Response(null, { status: 500 });
-    if (method === "GET" && url === roomIndex(ROOM) && ++reads > 1)
+    if (method === "PUT" && url === `${ROOM}.acl`) {
+      roomAclFailed = true;
+      return new Response(null, { status: 500 });
+    }
+    if (method === "GET" && url === roomIndex(ROOM) && roomAclFailed)
       return new Response(null, { status: 503 });
     return undefined;
   });
@@ -241,10 +244,13 @@ it("rolls back after repeated conflicts, and skips the rollback when the room ca
   // Nor when the descriptor no longer describes a room.
   const third = wacPod();
   await createRoom(third.as(ALICE), ROOT, "team", input);
-  let thirdReads = 0;
+  let thirdFailed = false;
   third.fail((url, method) => {
-    if (method === "PUT" && url === `${ROOM}.acl`) return new Response(null, { status: 500 });
-    if (method === "GET" && url === roomIndex(ROOM) && ++thirdReads > 1)
+    if (method === "PUT" && url === `${ROOM}.acl`) {
+      thirdFailed = true;
+      return new Response(null, { status: 500 });
+    }
+    if (method === "GET" && url === roomIndex(ROOM) && thirdFailed)
       return new Response("<#a> <#b> <#c>.", { headers: { "content-type": "text/turtle" } });
     return undefined;
   });
@@ -342,12 +348,18 @@ it("reconciles grants from every attempt when a retry fails early", async () => 
   const alice = await memberContainer(ROOM, ALICE);
   const bob = await memberContainer(ROOM, BOB);
   const carol = await memberContainer(ROOM, CAROL);
-  let indexReads = 0;
+  let lost = 0;
   // Attempt 1 rewrites every ACL and loses the descriptor write; attempt 2 cannot even read it.
   pod.fail((url, method) => {
     if (url !== roomIndex(ROOM)) return undefined;
-    if (method === "PUT") return new Response(null, { status: 412 });
-    if (method === "GET" && ++indexReads === 2) return new Response(null, { status: 503 });
+    if (method === "PUT") {
+      lost++;
+      return new Response(null, { status: 412 });
+    }
+    if (method === "GET" && lost === 1) {
+      lost++;
+      return new Response(null, { status: 503 });
+    }
     return undefined;
   });
   await expect(addRoomMembers(pod.as(ALICE), ROOT, ROOM, ALICE, [CAROL])).rejects.toMatchObject({

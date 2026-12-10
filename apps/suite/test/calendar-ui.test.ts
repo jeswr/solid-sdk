@@ -17,6 +17,12 @@ const mocks = vi.hoisted(() => ({
   query: "",
   extra: {} as Record<string, string>,
   router: { replace: vi.fn(), push: vi.fn() },
+  /** Settings > Offline as the shell's preferences report it; undefined: no shell. */
+  preferences: undefined as undefined | { ready: boolean; preferences: { offline: boolean } },
+}));
+vi.mock("@/shell/settings/preferences", async (original) => ({
+  ...(await original<typeof import("../src/shell/settings/preferences")>()),
+  useOptionalPreferences: () => mocks.preferences,
 }));
 vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () =>
@@ -70,6 +76,7 @@ beforeEach(async () => {
   mocks.date = "2026-11-01";
   mocks.query = "";
   mocks.extra = {};
+  mocks.preferences = undefined;
   mocks.status = "ready";
   mocks.router.replace.mockReset();
   mocks.router.push.mockReset();
@@ -1723,6 +1730,71 @@ it("keeps the loaded calendar on screen when a refresh finds the pod unreachable
   });
   await refresh();
 });
+it("shows the events saved on this device after an offline reload, then reloads from the pod", async () => {
+  const account = mocks.session as PodSession;
+  let down = false;
+  const reads: string[] = [];
+  mocks.session = {
+    ...account,
+    mode: "solid",
+    publicFetch: account.fetch,
+    fetch: async (input, init) => {
+      reads.push(String(input instanceof Request ? input.url : input));
+      if (down) throw new TypeError("Failed to fetch");
+      return account.fetch(input, init);
+    },
+  } as PodSession;
+  const key = `suite.calendar.cache.v1.${DEMO_WEBID}\u0000${DEMO_ROOT}`;
+  // While the settings load, nothing is written to the device yet.
+  mocks.preferences = { ready: false, preferences: { offline: true } };
+  const first = await mount(screen());
+  await settle();
+  const before = buttons(first.host, "Team stand-up").length;
+  expect(before).toBeGreaterThan(0);
+  expect(localStorage.getItem(key)).toBeNull();
+  mocks.preferences = { ready: true, preferences: { offline: true } };
+  await first.render(screen());
+  await settle();
+  expect(localStorage.getItem(key)).toContain("stand-up.ttl");
+  await first.unmount();
+  // Offline reload: the pod cannot be reached, so the saved copy is shown and labelled.
+  down = true;
+  Object.defineProperty(window.navigator, "onLine", { value: false, configurable: true });
+  onTestFinished(() => {
+    Object.defineProperty(window.navigator, "onLine", { value: true, configurable: true });
+  });
+  const second = await mount(screen());
+  await settle();
+  await settle();
+  expect(buttons(second.host, "Team stand-up")).toHaveLength(before);
+  expect(second.host.textContent).toContain("These are the events saved on this device");
+  // Back online: everything is read from the pod again and the note goes.
+  down = false;
+  reads.length = 0;
+  Object.defineProperty(window.navigator, "onLine", { value: true, configurable: true });
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  await settle();
+  await settle();
+  expect(reads.some((url) => url.endsWith("stand-up.ttl"))).toBe(true);
+  expect(second.host.textContent).not.toContain("These are the events saved on this device");
+  expect(buttons(second.host, "Team stand-up")).toHaveLength(before);
+  // Turning Settings > Offline off removes the copy.
+  mocks.preferences = { ready: true, preferences: { offline: false } };
+  await second.render(screen());
+  expect(localStorage.getItem(key)).toBeNull();
+});
+it("prints the visible range with its title", async () => {
+  const print = vi.spyOn(window, "print").mockImplementation(() => {});
+  onTestFinished(() => print.mockRestore());
+  mocks.path = "/calendar/month";
+  const mounted = await mount(screen("month"));
+  await settle();
+  expect(mounted.host.querySelector(".cal-print-title")?.textContent).toBe("November 2026");
+  await click(mounted.host.querySelector('[aria-label="Print this month"]') as HTMLElement);
+  expect(print).toHaveBeenCalledOnce();
+});
 it("hides a detached occurrence at once while its replacement write is still confirming", async () => {
   const account = mocks.session as PodSession;
   const url = `${DEMO_ROOT}calendar/work/stand-up.ttl`;
@@ -2616,4 +2688,37 @@ it("refuses a typed time that the event zone's clock change skips", async () => 
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
   expect(editor.querySelector('[role="alert"]')?.textContent).toBe(SKIPPED_TIME);
+});
+it("switches views with the segmented control and shows a second time zone column", async () => {
+  localStorage.setItem(`suite:calendar:second-zone:${DEMO_WEBID}`, "America/New_York");
+  const mounted = await mount(screen());
+  await settle();
+  const group = mounted.host.querySelector('[role="radiogroup"][aria-label="Calendar view"]');
+  const radios = [...(group?.querySelectorAll<HTMLElement>('[role="radio"]') ?? [])];
+  expect(radios.map((radio) => radio.textContent)).toEqual(["Month", "Week", "Day", "Agenda"]);
+  expect(radios[1]?.getAttribute("aria-checked")).toBe("true");
+  await click(radios[0] as HTMLElement);
+  expect(mocks.router.push).toHaveBeenLastCalledWith("/calendar/month?d=2026-11-01");
+  // The demo week runs Mon 26 Oct to Sun 1 Nov 2026 with Sunday selected. New York leaves
+  // summer time that Sunday, so the column follows Sunday and the header says so.
+  const zones = mounted.host.querySelector(".cal-two-zones") as HTMLElement;
+  const note =
+    "New York changes its clocks on Sun 1 Nov. The New York times beside the grid are for Sun 1 Nov";
+  expect(zones.querySelector(".sr-only")?.textContent).toBe(
+    `Times in New York (GMT-5) and London (GMT). ${note}`,
+  );
+  expect(
+    [...zones.querySelectorAll('[aria-hidden="true"]')].map((part) => part.textContent),
+  ).toEqual(["GMT-5", "GMT", "Clocks change Sun 1 Nov"]);
+  expect(zones.title).toBe(`${note}.`);
+  const hours = [...mounted.host.querySelectorAll(".cal-hour-gutter > span")];
+  expect(hours[0]?.textContent).toBe("20:00−100:00");
+  expect(hours[12]?.textContent).toBe("07:0012:00");
+  expect(hours[15]?.textContent).toBe("10:0015:00");
+  expect(
+    (mounted.host.querySelector(".cal-time-scroll") as HTMLElement).style.getPropertyValue(
+      "--cal-gutter",
+    ),
+  ).toBe("96px");
+  await mounted.unmount();
 });
