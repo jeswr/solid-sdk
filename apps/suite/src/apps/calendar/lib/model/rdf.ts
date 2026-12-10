@@ -338,8 +338,11 @@ export function parseCalendar(url: string, dataset: DatasetCore): Calendar | und
  * show or edit as text. The app rewrites whole documents, so an update keeps them (sst-j7vy).
  */
 const RETAINED = [`${s}location`].flatMap(aliases);
-/** Copy the retained non-literal objects of `previous`, with blank-node closures under fresh labels. */
-function retainObjects(store: Store, previous: DatasetCore, subject: string): void {
+/**
+ * Copy the retained non-literal objects of `from` in `previous` onto `to`, with blank-node
+ * closures under fresh labels.
+ */
+function retainObjects(store: Store, previous: DatasetCore, from: string, to: string): void {
   const fresh = new Map<string, BlankNode>();
   const copy = (term: Quad_Object): Quad_Object => {
     if (term.termType !== "BlankNode") return term;
@@ -352,22 +355,28 @@ function retainObjects(store: Store, previous: DatasetCore, subject: string): vo
     }
     return node;
   };
-  const node = DataFactory.namedNode(subject);
+  const target = DataFactory.namedNode(to);
   for (const predicate of RETAINED)
     for (const q of previous.match(
-      node,
+      DataFactory.namedNode(from),
       DataFactory.namedNode(predicate),
       null,
       DataFactory.defaultGraph(),
     ))
       if (q.object.termType === "NamedNode" || q.object.termType === "BlankNode")
-        store.addQuad(node, q.predicate, copy(q.object));
+        store.addQuad(target, q.predicate, copy(q.object));
 }
 /**
  * Build an event document. Pass the stored document as `previous` when updating, so objects the
- * model cannot represent (see `RETAINED`) survive the rewrite.
+ * model cannot represent (see `RETAINED`) survive the rewrite. A new document split off a series
+ * passes the series document as `previous` and its URL as `previousUrl` to copy them across.
  */
-export function buildEvent(url: string, data: CalendarEvent, previous?: DatasetCore): Store {
+export function buildEvent(
+  url: string,
+  data: CalendarEvent,
+  previous?: DatasetCore,
+  previousUrl = url,
+): Store {
   validateEvent(data);
   const target = resource(url);
   const store = buildCalendarEventFields(target, {
@@ -384,7 +393,7 @@ export function buildEvent(url: string, data: CalendarEvent, previous?: DatasetC
   doc.inCalendar = data.inCalendar;
   if (data.recurrence) writeRule(doc.link(`${c}recurrence`), data.recurrence);
   for (const reminder of data.reminders ?? []) writeReminder(doc.link(`${c}hasReminder`), reminder);
-  if (previous) retainObjects(store, previous, subject(url));
+  if (previous) retainObjects(store, previous, subject(previousUrl), subject(url));
   return store;
 }
 export function parseEvent(url: string, dataset: DatasetCore): CalendarEvent | undefined {

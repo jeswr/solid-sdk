@@ -20,7 +20,7 @@ const { provision } = await import("../src/apps/money/lib/data/container");
 const imports = await import("../src/apps/money/lib/data/import");
 const { addTransaction } = await import("../src/apps/money/lib/data/ledger");
 const { parseMoney } = await import("../src/apps/money/lib/budget");
-const { PrivateContainerError, privateContainerCheck } = await import(
+const { OWNER_ONLY_TRUST_MS, PrivateContainerError, privateContainerCheck } = await import(
   "../src/lib/private-container"
 );
 
@@ -91,6 +91,36 @@ describe("Money writes prove their folder owner-only", () => {
     // A new session verifies again.
     await saveCategories(session(), (rows) => rows);
     expect(checked()).toHaveLength(3);
+  });
+
+  it("checks a proven folder again once its trust window passes, refusing it if shared since", async () => {
+    const root = "https://writes-expiry.test/alice/";
+    const { session } = await seeded(root);
+    mocks.ensure.mockResolvedValue({ private: true });
+    const client = session();
+    const category = (label: string) => () => [
+      { id: `${root}money/categories.ttl#${label}`, label },
+    ];
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-10T10:00:00Z"));
+      await saveCategories(client, category("food"));
+      vi.setSystemTime(Date.now() + OWNER_ONLY_TRUST_MS - 1);
+      await saveCategories(client, category("rent"));
+      expect(checked()).toEqual([[`${root}money/`, false]]);
+      // The folder is shared later in the session; after the window the next write sees it.
+      mocks.ensure.mockImplementation(privateUnless(`${root}money/`));
+      vi.setSystemTime(Date.now() + 1);
+      await expect(saveCategories(client, category("fuel"))).rejects.toBeInstanceOf(
+        PrivateContainerError,
+      );
+      expect(checked()).toEqual([
+        [`${root}money/`, false],
+        [`${root}money/`, false],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refuses category, budget and import writes into a folder that is not owner-only", async () => {

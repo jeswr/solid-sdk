@@ -7,6 +7,7 @@ import {
   CATEGORY_IN_UNREADABLE_RECORD,
   deleteCategory,
   saveCategories,
+  usesCategory,
 } from "../src/apps/money/lib/data/categories";
 import {
   type MoneyClient,
@@ -26,6 +27,7 @@ import {
 } from "../src/apps/money/lib/data/ledger";
 import { categoriseByRules, type SavedRule } from "../src/apps/money/lib/data/rules";
 import { type Category, parseMoney, serialiseMoney, V } from "../src/apps/money/lib/model";
+import { readMoneySnapshot } from "../src/apps/money/state/read-snapshot";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { must } from "./money/helpers";
 
@@ -257,6 +259,26 @@ describe("deleting a category used by a record with unreadable links (int6 money
     ]);
     await deleteCategory(client, `${root}money/categories.ttl#other`);
   });
+  it("counts an ambiguous record as using every category it names", async () => {
+    const { client, add } = await withCategories();
+    const row = await add("two", "Two categories", "2026-10-31");
+    const plain = await add("plain", "Plain", "2026-10-30");
+    await bulkCategorise(client, [plain.id], G);
+    await inject(client, row.id, `<${V.category}> <${G}>, <${H}>`);
+    const { transactions } = await readMoneySnapshot(client, "2026-11-01");
+    const listed = must(transactions.find((r) => r.id === row.id));
+    expect(listed.category).toBeUndefined();
+    expect(
+      transactions
+        .filter((r) => usesCategory(r, G))
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual([plain.id, row.id].sort());
+    expect(transactions.filter((r) => usesCategory(r, H)).map((r) => r.id)).toEqual([row.id]);
+    expect(transactions.filter((r) => usesCategory(r, `${root}other`))).toEqual([]);
+    // A record whose category is readable carries no extra links.
+    expect(must(transactions.find((r) => r.id === plain.id))).not.toHaveProperty("categoryLinks");
+  });
 });
 
 describe("an older producer's transfer node without account links (int6 money F2)", () => {
@@ -287,5 +309,21 @@ describe("an older producer's transfer node without account links (int6 money F2
       (await allTransactions(client)).map((row) => [row.description, row.category]),
     );
     expect(byDescription).toEqual({ "Tesco 1": G, "Tesco transfer": undefined });
+  });
+  it("refuses a bulk categorise that includes it before any month is written", async () => {
+    const { client, add, listed } = await withLegacyTransfer();
+    const before = await add("before", "Earlier", "2026-09-30");
+    const after = await add("after", "Later", "2026-11-01");
+    await expect(bulkCategorise(client, [before.id, listed.id, after.id], G)).rejects.toThrow(
+      "Transfer legs must be changed together. Exclude transfers from your selection.",
+    );
+    expect((await allTransactions(client)).map((row) => row.category)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // Without it, the rest of the selection is filed.
+    await bulkCategorise(client, [before.id, after.id], G);
+    expect((await allTransactions(client)).filter((row) => row.category === G)).toHaveLength(2);
   });
 });

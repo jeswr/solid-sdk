@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, expect, it, vi } from "vitest";
 import {
   buildEvent,
@@ -85,6 +86,13 @@ it("refuses corrupt, foreign and invalid recovery records without discarding the
     { ...intent(), rollback: 1 },
     { ...intent(), done: "yes" },
     { ...intent(), replacementEtag: 1 },
+    // A replacement copies retained objects only from the series it replaces.
+    { ...intent(), created: { ...created, data: { ...data, retainFrom: 5 } } },
+    { ...intent(), created: { ...created, data: { ...data, retainFrom: `${root}other.ttl` } } },
+    {
+      ...intent(),
+      original: { ...original, data: { ...original.data, retainFrom: original.url } },
+    },
   ]) {
     const storage = store();
     const key = `${intentsKey(web, root)}operation`;
@@ -554,6 +562,51 @@ it("recovers an unacknowledged create with no returned ETag using full RDF", asy
   };
   await createSeriesIntents(web, send, p.allowed, p.recovery).recover();
   expect(p.send.mock.calls.map(([write]) => write.kind)).toEqual(["create", "update"]);
+  expect(p.journal.list()).toEqual([]);
+});
+it("recovers an unacknowledged create that copied the series' Place location (sst-j7vy)", async () => {
+  const p = await pod();
+  const master = p.resources.get(original.url);
+  p.resources.set(original.url, {
+    etag: original.etag,
+    turtle: `${master?.turtle}
+<${original.url}#it> <https://schema.org/location> [ <https://schema.org/name> "Room 4" ].`,
+  });
+  const copy = { ...created, data: { ...data, retainFrom: original.url } };
+  p.journal.put(intent({ created: copy }));
+  const send = async (write: EventWrite) => {
+    const result = await p.send(write);
+    return write.kind === "create" ? null : result;
+  };
+  await createSeriesIntents(web, send, p.allowed, p.recovery).recover();
+  expect(p.send.mock.calls.map(([write]) => write.kind)).toEqual(["create", "update"]);
+  expect(p.warn).not.toHaveBeenCalled();
+  expect(p.resources.get(created.url)?.turtle).toContain("Room 4");
+  expect(p.journal.list()).toEqual([]);
+});
+// Review r3-b 10: the series was deleted elsewhere before an unacknowledged replacement that
+// copied its Place location was adopted. The copied location can no longer be compared, so the
+// replacement is kept, without a conflict warning, when it differs only in retained objects.
+it.each([
+  ["only in the copied location", false],
+  ["in its own fields too", true],
+] as const)("keeps a replacement of a series deleted elsewhere that differs %s", async (_case, edited) => {
+  const p = await pod();
+  p.resources.delete(original.url);
+  await p.put(created.url, edited ? { ...data, name: "Edited copy" } : data);
+  const stored = p.resources.get(created.url);
+  p.resources.set(created.url, {
+    etag: stored?.etag ?? null,
+    turtle: `${stored?.turtle}
+<${created.url}#it> <https://schema.org/location> [ <https://schema.org/name> "Room 4" ].`,
+  });
+  const copy = { ...created, data: { ...data, retainFrom: original.url } };
+  p.journal.put(intent({ created: copy }));
+  await p.controller().recover();
+  expect(p.send).not.toHaveBeenCalled();
+  expect(p.resources.get(created.url)?.turtle).toContain("Room 4");
+  if (edited) expect(p.warn).toHaveBeenCalledWith(expect.stringContaining("duplicate"));
+  else expect(p.warn).not.toHaveBeenCalled();
   expect(p.journal.list()).toEqual([]);
 });
 it("keeps missing, weak or changed replacements rather than updating an unchanged master", async () => {

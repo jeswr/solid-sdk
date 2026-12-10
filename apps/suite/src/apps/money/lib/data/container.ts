@@ -13,7 +13,7 @@ export const moneyRoot = (client: MoneyClient) => new URL("money/", client.stora
 const privacyOf = (client: MoneyClient) => ownerOnlyContainers(client, "Money");
 /**
  * The Money store for a client. Every write first proves the folder it lands in is the
- * owner's alone (verified once per session, never rewritten), and refuses with
+ * owner's alone (verified, never rewritten, and checked again every few minutes), and refuses with
  * PrivateContainerError otherwise. `transport` replaces the request transport only; the
  * check still runs through the client's own session.
  */

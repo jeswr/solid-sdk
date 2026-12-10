@@ -107,9 +107,20 @@ export function privateContainerCheck(owner: ContainerOwner, app: string) {
 }
 
 type Check = ReturnType<typeof privateContainerCheck>;
+/**
+ * How long a folder proven owner-only is trusted before a write checks it again, so a folder
+ * shared later in the session stops receiving writes within this time (one check per folder
+ * per window, not one per write).
+ */
+export const OWNER_ONLY_TRUST_MS = 5 * 60_000;
+interface Proof {
+  proof: Promise<void>;
+  /** When the check started (Date.now()). */
+  at: number;
+}
 interface SessionContainers {
   check: Check;
-  verified: Map<string, Promise<void>>;
+  verified: Map<string, Proof>;
 }
 /** Per session transport: a new sign-in (a new fetch) starts with nothing verified. */
 const sessions = new WeakMap<typeof globalThis.fetch, Map<string, SessionContainers>>();
@@ -122,8 +133,9 @@ function containerOf(resource: string): string {
 /**
  * Owner-only checks cached for the session. `require` runs a provisioning check every time
  * and records success; `beforeWrite` verifies (never rewrites) the container a resource is
- * written into, once per session, and refuses the write when it is not the owner's alone.
- * A refusal is not cached, so a folder made private again is accepted on the next write.
+ * written into, at most once per `OWNER_ONLY_TRUST_MS` per folder, and refuses the write when
+ * it is not the owner's alone. A refusal is not cached, so a folder made private again is
+ * accepted on the next write; a proof expires, so a folder shared later is refused again.
  */
 export function ownerOnlyContainers(owner: ContainerOwner, app: string) {
   let byOwner = sessions.get(owner.fetch);
@@ -140,21 +152,22 @@ export function ownerOnlyContainers(owner: ContainerOwner, app: string) {
   const { check, verified } = state;
   return {
     async require(url: string, created: boolean): Promise<void> {
+      const at = Date.now();
       await check(url, created);
-      verified.set(url, Promise.resolve());
+      verified.set(url, { proof: Promise.resolve(), at });
     },
     async beforeWrite(resource: string): Promise<void> {
       const container = containerOf(resource);
-      let proof = verified.get(container);
-      if (!proof) {
-        const attempt = check(container, false);
-        proof = attempt;
+      let entry = verified.get(container);
+      if (!entry || Date.now() - entry.at >= OWNER_ONLY_TRUST_MS) {
+        const attempt: Proof = { proof: check(container, false), at: Date.now() };
+        entry = attempt;
         verified.set(container, attempt);
-        attempt.catch(() => {
+        attempt.proof.catch(() => {
           if (verified.get(container) === attempt) verified.delete(container);
         });
       }
-      await proof;
+      await entry.proof;
     },
   };
 }

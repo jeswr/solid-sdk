@@ -54,7 +54,13 @@ function decodeSeriesIntent(value: unknown, webId: string, storageUrl: string): 
     throw new TypeError("Calendar recovery record is invalid.");
   const created = reviveEventWrite(intent.created);
   const original = reviveEventWrite(intent.original);
-  if (created.kind !== "create" || original.kind === "create" || created.url === original.url)
+  if (
+    created.kind !== "create" ||
+    original.kind === "create" ||
+    created.url === original.url ||
+    // A replacement only ever copies objects from the series it replaces.
+    (created.data.retainFrom !== undefined && created.data.retainFrom !== original.url)
+  )
     throw new TypeError("Invalid series intent");
   for (const field of ["attemptingOriginal", "rollback", "done"] as const)
     if (intent[field] !== undefined && typeof intent[field] !== "boolean")
@@ -229,22 +235,34 @@ export function createSeriesIntents(
       throw error;
     }
   }
-  const matches = (
+  const matches = async (
     document: { dataset: DatasetCore },
     write: Create | Extract<Change, { kind: "update" }>,
-  ) =>
-    isomorphic(
+  ) => {
+    // An update keeps the stored document's retained objects (a Place location), and a
+    // replacement copies its series' ones, so compare with what the write itself would have
+    // written. A series already gone leaves nothing to compare a copied location with.
+    const retainFrom = write.kind === "create" ? write.data.retainFrom : undefined;
+    const previous =
+      write.kind === "update"
+        ? document.dataset
+        : retainFrom === undefined
+          ? undefined
+          : (await read(retainFrom))?.dataset;
+    return isomorphic(
       [...document.dataset],
-      // An update keeps the stored document's retained objects (a Place location), so compare
-      // with what the update itself would have written over this document.
-      [
-        ...buildEvent(
-          write.url,
-          write.data,
-          write.kind === "update" ? document.dataset : undefined,
-        ),
-      ],
+      [...buildEvent(write.url, write.data, previous, retainFrom)],
     );
+  };
+  /**
+   * Whether a replacement whose series is gone differs from what the write would have written
+   * only in retained objects. They were copied from the series, which can no longer be read to
+   * compare them, so the replacement's own retained objects stand in for the series'.
+   */
+  const matchesApartFromRetained = async (document: { dataset: DatasetCore }, write: Create) =>
+    write.data.retainFrom !== undefined &&
+    (await read(write.data.retainFrom)) === undefined &&
+    isomorphic([...document.dataset], [...buildEvent(write.url, write.data, document.dataset)]);
   function stop(intent: SeriesIntent, warn = false) {
     journal.remove(intent);
     if (warn) recovery.warn(conflictWarning);
@@ -255,13 +273,15 @@ export function createSeriesIntents(
     journal.put(intent);
     const replacement = await read(intent.created.url);
     if (!replacement) return stop(intent);
-    if (
-      !strong(replacement.etag) ||
-      (intent.replacementEtag !== undefined && intent.replacementEtag !== null
-        ? replacement.etag !== intent.replacementEtag
-        : !matches(replacement, intent.created))
-    )
-      return stop(intent, true);
+    if (!strong(replacement.etag)) return stop(intent, true);
+    if (intent.replacementEtag !== undefined && intent.replacementEtag !== null) {
+      if (replacement.etag !== intent.replacementEtag) return stop(intent, true);
+    } else if (!(await matches(replacement, intent.created))) {
+      // The series was deleted elsewhere, so the location this edit copied from it cannot be
+      // compared (review r3-b 10). A replacement that differs only there is this edit's own
+      // event, but it cannot be proven unchanged: keep it, without a conflict warning.
+      return stop(intent, !(await matchesApartFromRetained(replacement, intent.created)));
+    }
     // Persist the adopted ETag before deletion, including after an unacknowledged create.
     intent.replacementEtag = replacement.etag;
     journal.put(intent);
@@ -284,7 +304,7 @@ export function createSeriesIntents(
       intent.attemptingOriginal &&
       (intent.original.kind === "delete"
         ? !original
-        : original && matches(original, intent.original))
+        : original && (await matches(original, intent.original)))
     )
       return stop(intent);
     if (intent.rollback || !original || original.etag !== intent.original.etag)
@@ -302,7 +322,7 @@ export function createSeriesIntents(
       !strong(replacement.etag) ||
       (intent.replacementEtag != null
         ? replacement.etag !== intent.replacementEtag
-        : !matches(replacement, intent.created))
+        : !(await matches(replacement, intent.created)))
     )
       return stop(intent, true);
     intent.replacementEtag = replacement.etag;

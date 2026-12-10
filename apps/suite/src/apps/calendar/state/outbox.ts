@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { type CalendarDate, type CalendarEvent, validateEvent } from "../lib/model";
 import { createSeriesIntents, type SeriesRecovery } from "./intents";
 import type { EventWrite } from "./repository";
@@ -18,6 +19,11 @@ export function reviveEventWrite(write: EventWrite): EventWrite {
     throw new TypeError("Invalid ETag");
   if (write.kind === "delete") return write;
   const raw = write.data;
+  if (
+    raw.retainFrom !== undefined &&
+    (write.kind !== "create" || typeof raw.retainFrom !== "string")
+  )
+    throw new TypeError("Invalid outbox");
   const data: CalendarEvent = {
     ...raw,
     start: date(String(raw.start)),

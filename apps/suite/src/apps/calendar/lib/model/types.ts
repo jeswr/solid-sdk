@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 /** Date-only strings are civil dates; Date instances are instants. End dates are exclusive. */
 export type CalendarDate = Date | string;
 export const WEEKDAYS = {
@@ -37,6 +38,12 @@ export interface CalendarEvent {
   uid?: string | undefined;
   recurrence?: RecurrenceRule | undefined;
   reminders?: Reminder[] | undefined;
+  /**
+   * For a new document split off a series (this occurrence, the following ones, or a move):
+   * the series document whose objects the model cannot show (a Place node or IRI location)
+   * the new document copies. Never read from or written to RDF itself.
+   */
+  retainFrom?: string | undefined;
 }
 export interface Calendar {
   title: string;
