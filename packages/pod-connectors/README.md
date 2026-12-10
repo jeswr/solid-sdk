@@ -987,22 +987,42 @@ id and receives its later end time. Ids carry no device: when stays of two devic
 the same millisecond the longer one is kept and the other is counted as skipped. The device
 itself is never stored.
 
-A file speaks only for the time from its first to its last accepted point (its window), and
-each import is fitted to what the pod already holds:
+A file speaks only for its **window**, and each import is fitted to what the pod already
+holds. The first and the last accepted point of a device have one neighbour only, so the
+out-of-order check in rule 1 cannot judge them; a single wrong clock reading there (a first
+record stamped 2000, a last record stamped 2098) must not decide what the file covers. A
+device's window therefore runs from its second accepted point to its second-to-last one, and
+the file's window runs from the earliest such start to the latest such end over all devices.
+The window is file-wide, not per device, because a stored stay does not say which device it
+came from: one device's points extend the window for every device in the file. A file in
+which no device has three accepted points in order has an empty window.
 
-- **Pruning.** A stored stay is removed only when it lies wholly inside the window and this
-  file did not derive it. A stay that starts before the first point or ends after the last
-  one is kept. So a later export that starts mid-month (history auto-delete moves the start
-  every day) keeps that month's earlier stays, and an older, shorter export imported after a
-  newer one keeps the later stays. A stored `#stay-` subject that cannot be read as a stay is
-  never removed.
+- **Pruning.** A stored stay is removed only when this file did not write it and either it
+  lies wholly inside the window, or the file derived a stay with the same start and left it
+  out (for a semantic visit, below). Any other stay that starts before the window or ends
+  after it is kept. So a later export that starts mid-month (history auto-delete moves the
+  start every day) keeps that month's earlier stays, and an older, shorter export imported
+  after a newer one keeps the later stays. A stored `#stay-` subject that cannot be read as a
+  stay is never removed.
 - **Start of the file.** An export that begins inside a stored stay would derive a shorter
-  stay with a new id. Instead the stay continues the stored one (same id and position, the
-  later end) when the stored stay starts earlier, covers the new start, lies within 150 m and
-  is in the same or the previous month document. A stored stay that started more than one
-  month document earlier is not found: both stays are then kept.
-- **End of the file.** A stay still open at the last point keeps the stored end and position
-  when the stored stay of the same id ends later, so an older export does not shorten it.
+  stay with a new id. Instead the file's head stay continues the stored one (same id and
+  position, the later end) when the stored stay began before the window, starts earlier than
+  the head, covers the head's start, lies within 150 m and is in the same or the previous
+  month document. A stored stay that began inside the window is never continued: the file
+  derives or prunes that stay itself. The head is the stay that starts at the first or second
+  kept point of the device whose points open the window; a device that first reports later
+  in the file has no head, so its stay is never joined to another device's stored stay
+  (re-importing a file with two devices at one place changes nothing). A stored stay that
+  started more than one month document earlier is not found: both stays are then kept.
+- **End of the file.** A device's last stay (closed by its last point, or still open after
+  it) keeps the stored end and position when the stored stay of the same id ends later, so an
+  older export does not shorten it.
+- **Limits of this.** Ids carry no device. When two devices are cut by the start of one
+  export, only the leading device's stay continues a stored stay; the other device's cut
+  stay is written under its new start beside the stored one, and the head may continue a
+  stored stay of the other device at the same place. Two or more consecutive records with a
+  wrong time at the start or the end of a device's records are not recognised and do move the
+  window.
 - Only month documents in which this file has a stay are reconciled. A stored stay inside
   the window, in a month where the file has no stay at all, is left in place.
 

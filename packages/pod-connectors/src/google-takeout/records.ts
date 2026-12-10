@@ -38,12 +38,24 @@
  * continues the history, addresses the same stays (the last stay of the earlier export keeps
  * its id and gets its later end time). An export that begins later (history auto-delete) can
  * cut its first stay short; the importer then continues the stored stay it falls inside
- * (`adoptStoredEdges`), so the id is kept. Ids carry no device: two devices whose stays start
- * in the same millisecond keep the longer one, and the other is counted as skipped.
+ * (`adoptStoredEdges`), so the id is kept. Only a stored stay that began before the file's
+ * window is continued, and only by the device whose points open the window: a stored stay
+ * inside the window is one the file derives itself or prunes. Ids carry no device: two devices
+ * whose stays start in the same millisecond keep the longer one, and the other is counted as
+ * skipped.
  *
- * Pruning: a file speaks only for the time from its first to its last accepted point (its
- * window). A stored stay is removed only when it lies wholly inside that window and this file
- * did not derive it (`staysToKeep`).
+ * Window: the first and the last accepted point of a device have only one neighbour, so the
+ * hold-back in step 1 cannot judge them, and one wrong clock reading there (year 2000, year
+ * 2098) must not decide what the file speaks for. A device's window therefore runs from its
+ * second accepted point to its second-to-last one. The file's window is the earliest such
+ * start to the latest such end over all devices: it is file-wide, not per device, because a
+ * stored stay does not say which device it came from. For the same reason the stay that
+ * starts at a device's first or second kept point is its head, and the stay closed by a
+ * device's last point (or still open after it) is its tail.
+ *
+ * Pruning: a stored stay is removed only when this file did not write it and either it lies
+ * wholly inside the window, or the file derived a stay with the same start and left it out
+ * (`staysToKeep`).
  */
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
@@ -214,13 +226,20 @@ export interface RecordsResult {
    */
   readonly skipped: number;
   /**
-   * Times of the first and last accepted point: the period this file speaks for.
-   * `[Infinity, -Infinity]` when no point was accepted.
+   * The period this file speaks for: from the earliest second accepted point of a device to
+   * the latest second-to-last one, so that no single record sets either bound.
+   * `[Infinity, -Infinity]` when no device has two accepted points.
    */
   readonly window: readonly [first: number, last: number];
-  /** Members of `stays` that begin at a device's first kept point (possibly cut short). */
+  /**
+   * At most one: the stay that begins at the first or second kept point of the device whose
+   * points open the window (possibly cut short by the start of the file).
+   */
   readonly heads: readonly Stay[];
-  /** Members of `stays` still open at a device's last point (possibly cut short). */
+  /**
+   * Per device, the stay closed by its last accepted point or still open after it (possibly
+   * cut short by the end of the file).
+   */
   readonly tails: readonly Stay[];
 }
 
@@ -228,10 +247,16 @@ interface Device {
   readonly deriver: StayDeriver;
   /** Time of the last accepted point. */
   last: number;
+  /** Time of the accepted point before `last`: where this device's window ends. */
+  previous: number;
+  /** Time of the second accepted point: where this device's window starts. */
+  second: number | undefined;
   /** The one point held back to judge the order of the next. */
   held: Point | undefined;
-  /** Time of the first kept point. */
+  /** Times of the first and second kept points: a stay starting at either is the head. */
   first: number | undefined;
+  next: number | undefined;
+  head: Stay | undefined;
 }
 
 /** The device never leaves this module: it only separates the tracks. */
@@ -251,7 +276,6 @@ export function recordsSink(
   complete: (result: RecordsResult | undefined) => Promise<void>,
 ): EntrySink {
   const stays: Stay[] = [];
-  const heads: Stay[] = [];
   const tails: Stay[] = [];
   const devices = new Map<string, Device>();
   let failed = false;
@@ -266,16 +290,18 @@ export function recordsSink(
       return;
     }
     stays.push(stay);
-    if (stay.start === device.first) heads.push(stay);
+    // A stay that starts at the first kept point holds the second, so only one stay matches.
+    if (stay.start === device.first || stay.start === device.next) device.head = stay;
     edge?.push(stay);
   };
-  const accept = (device: Device, point: Point) => {
+  const accept = (device: Device, point: Point, edge?: Stay[]) => {
+    if (device.last !== Number.NEGATIVE_INFINITY) device.second ??= point.time;
+    device.previous = device.last;
     device.last = point.time;
-    first = Math.min(first, point.time);
-    last = Math.max(last, point.time);
     if (point.poor) return;
-    device.first ??= point.time;
-    keep(device.deriver.add(point.latitude, point.longitude, point.time), device);
+    if (device.first === undefined) device.first = point.time;
+    else device.next ??= point.time;
+    keep(device.deriver.add(point.latitude, point.longitude, point.time), device, edge);
   };
   const deviceFor = (key: string): Device | undefined => {
     let device = devices.get(key);
@@ -283,8 +309,12 @@ export function recordsSink(
       device = {
         deriver: new StayDeriver(),
         last: Number.NEGATIVE_INFINITY,
+        previous: Number.NEGATIVE_INFINITY,
+        second: undefined,
         held: undefined,
         first: undefined,
+        next: undefined,
+        head: undefined,
       };
       devices.set(key, device);
     }
@@ -321,11 +351,23 @@ export function recordsSink(
         await complete(undefined);
         return;
       }
+      let lead: Device | undefined;
       for (const device of devices.values()) {
         // A device exists only once its first point is held, and one is held from then on.
-        accept(device, device.held as Point);
+        // Its last point may be the wrong one, so a stay that point closes is a tail too.
+        accept(device, device.held as Point, tails);
         keep(device.deriver.end(), device, tails);
+        // A device with a single accepted point has no point with a neighbour: no window.
+        if (device.second === undefined) continue;
+        // Devices are visited in the order they first appear, so a tie has a fixed winner.
+        if (device.second < first) {
+          first = device.second;
+          lead = device;
+        }
+        last = Math.max(last, device.previous);
       }
+      // A device that starts after the window opens begins mid-file: it has no head.
+      const heads = lead?.head ? [lead.head] : [];
       // Devices close their stays at different times; ids are start times, so one per start.
       stays.sort((a, b) => a.start - b.start || b.end - a.end);
       const unique = stays.filter((stay, i) => stay.start !== stays[i - 1]?.start);
@@ -376,11 +418,11 @@ export function storedStays(
     if (found.has(subject.value)) continue;
     let stay: Stay | undefined;
     try {
-      const visit = new PlaceVisit(subject.value, existing, DataFactory);
-      const start = (visit.start as Date).getTime();
-      const end = (visit.end as Date).getTime();
-      const latitude = visit.latitude as number;
-      const longitude = visit.longitude as number;
+      const [start, end, latitude, longitude] = new PlaceVisit(
+        subject.value,
+        existing,
+        DataFactory,
+      ).stored();
       if ([start, end, latitude, longitude].every(Number.isFinite))
         stay = { start, end, latitude, longitude };
     } catch {
@@ -393,32 +435,38 @@ export function storedStays(
 
 /**
  * Subjects of stored stays this file must not remove: every `#stay-` subject except a
- * readable stay lying wholly inside the file's window. A stay that starts before the first
- * accepted point or ends after the last one is outside what the file can speak for.
+ * readable stay that lies wholly inside the file's window or starts when a stay this file
+ * derived starts (`derived`: the file accounts for that id even at its edges, for example
+ * when it leaves the stay out for a semantic visit). Any other stay that starts before the
+ * window or ends after it is outside what the file can speak for.
  */
 export function staysToKeep(
   existing: DatasetCore,
   document: string,
   window: readonly [first: number, last: number],
+  derived: ReadonlySet<number> = new Set(),
 ): string[] {
   const keep: string[] = [];
   for (const [subject, stay] of storedStays(existing, document))
-    if (!stay || stay.start < window[0] || stay.end > window[1]) keep.push(subject);
+    if (!stay || (!derived.has(stay.start) && (stay.start < window[0] || stay.end > window[1])))
+      keep.push(subject);
   return keep;
 }
 
 /**
  * Join the file's edge stays to the stays already stored, so an export that starts or ends
  * inside a stored stay continues it instead of duplicating or shortening it:
- * - a head stay (cut short by the start of the file) that begins inside a stored stay at the
+ * - the head stay (cut short by the start of the file) that begins inside a stored stay at the
  *   same place, in the same or the previous month document, takes that stay's start (so its
- *   id), position and the later of the two ends;
+ *   id), position and the later of the two ends, but only when the stored stay began before
+ *   the file's window: one that began inside it is a stay the file derives or prunes itself
+ *   (another device's, when two devices are at one place);
  * - a tail stay (cut short by the end of the file) whose stored stay of the same id ends
  *   later takes the stored end and position.
  * `read` returns the stored document for a slug, if any. Result is in start order.
  */
 export async function adoptStoredEdges(
-  result: Pick<RecordsResult, "stays" | "heads" | "tails">,
+  result: Pick<RecordsResult, "stays" | "heads" | "tails" | "window">,
   ctx: Pick<FileImportContext, "resolve">,
   read: (slug: string) => Promise<DatasetCore | undefined>,
 ): Promise<Stay[]> {
@@ -446,6 +494,7 @@ export async function adoptStoredEdges(
       ]
         .filter(
           (old) =>
+            old.start < result.window[0] &&
             old.start < stay.start &&
             old.end >= stay.start &&
             metresBetween(old.latitude, old.longitude, stay.latitude, stay.longitude) <=
