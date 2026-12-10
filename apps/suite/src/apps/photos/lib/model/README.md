@@ -116,10 +116,42 @@ length fields), and `colr` (`nclx` 11 bytes, `nclc` 10, an ICC `prof`/`rICC` pro
 it declares; other colour kinds stay whole) (sst-vp5y). Their lengths are checked: a box
 shorter than its fields is refused. Already exact elsewhere: `stsc`, `stsz`/`stz2`, `stco`/`co64`,
 `trex`, `tfhd`, `trun`, `hdlr` (name zeroed), `dref` entries and visual compressor names.
-Still kept whole (opaque, not trimmed): the ICC profile inside `colr` (its tags may carry free
-text), `esds` beyond its single DecoderConfigDescriptor's object type (a second one refuses), `avcC`/`hvcC`/`av1C`/`dvcC`/`vpcC`, `dOps`, `alac`, `dac3`/`dec3`,
-`btrt`, `pasp`, `clap`, `fiel`, `gama`, `chan`, `mdcv`, `clli`, `sgpd`, `sbgp`, `trep`, `sdtp`, `stsh`, `subs`, `saiz`, `saio`, `nmhd`, `gmin`, `gmhd`/`tmcd` children, the brand
-list of `ftyp`/`styp`, 12 bytes of `hdlr`, and the 4-byte vendor field of visual entries.
+
+The boxes that used to stay opaque are now read too (sst-vp5y, round 4):
+
+- Codec configuration records keep exactly their records: `avcC` (SPS and PPS arrays, plus the
+  high-profile chroma/bit-depth bytes and SPS extensions when four or more bytes follow; every
+  NAL must be of its slot's type), `hvcC` (arrays of VPS, SPS, PPS and prefix/suffix SEI only,
+  each NAL of its array's type), `vpcC` (versions 0 and 1, with its declared init data), `dOps`
+  (with the channel mapping table its family needs), `dec3` (its substreams plus the two
+  optional Dolby Atmos bytes), `chan` (its channel descriptions), the `alac` config inside an
+  `alac` entry (28 bytes), and the fixed-size `btrt`, `pasp`, `clap`, `fiel`, `gama`, `mdcv`,
+  `clli`, `CoLL`, `SmDm`, `dvcC`/`dvvC`, `dac3`, `frma`, `enda`, `nmhd`, `gmin` and `trep`.
+  `av1C` must carry its marker and only sequence-header and metadata config OBUs, which run to
+  the end of the box. A record that does not parse, or holds any other kind of unit, refuses.
+- Parameter sets, SEI and AV1 metadata OBUs are codec bitstream and are kept as the decoder
+  needs them, like the samples: x265, for one, writes its encoder settings as an SEI into
+  `hvcC`. This is the same limit as SEI inside frames, which the option text already names.
+- Sample groups keep exactly their entries: `sbgp` (versions 0 and 1), and `sgpd` whose entries
+  must be the size their grouping type defines (`roll`/`prol` 2 bytes, `rap `/`sync`/`tele`/
+  `sap ` 1, `tscl` 20, `stsa` 0, `alst` from its roll count). An `sgpd` with an entry of any
+  other size, a version above 2 or a version-0 `alst` is neutralised as `free`, like an unlisted
+  grouping type: sample groups are optional hints, so playback does not depend on them.
+  `stsh`, `saiz`, `saio` and `subs` are trimmed to their entries as well.
+- ICC profiles inside `colr` keep their header, tag table and the data of the tags a colour
+  transform reads (`wtpt`, `bkpt`, `rXYZ`/`gXYZ`/`bXYZ`, the TRCs, `chad`, `chrm`, `lumi`,
+  `cicp`, `A2B*`/`B2A*`, `gamt`, `meas`, `view`, `tech`). The data of every other tag
+  (description, copyright, device and vendor tags such as `dmnd`, `dmdd`, `mmod`), bytes no tag
+  references, the device manufacturer and model, the creator and the profile ID (an MD5 of the
+  old bytes; zero means "not computed") are zero-filled. A profile shorter than its header, with
+  more tags than its table holds, or with a tag outside it refuses.
+- `esds` is trimmed after its ES descriptor; the bodies of descriptors other than the decoder
+  configuration (0x04) and sync layer (0x06), and the ES descriptor's URL string, are zero-filled.
+
+Still kept whole: `sdtp` (one flags byte per sample), the `gmhd`/`tmcd` timecode media
+information (its `tcmi` holds a display font name), the brand list of `ftyp`/`styp`, 12 bytes of
+`hdlr`, the 4-byte vendor field of visual entries, and the decoder configuration descriptor
+inside `esds` beyond its object type (a second one refuses).
 
 The codec bitstreams of retained audio/video samples are not inspected: embedded metadata such
 as SEI user data inside H.264/HEVC frames may remain. The user-facing option text says so
