@@ -35,6 +35,8 @@ export type { NewTask, TaskLoad, TasksSnapshot } from "./tasks-cache";
 export type TasksContextValue = Omit<ReturnType<typeof useTasksValue>["value"], "groupSession"> & {
   groupSession?: PodSession;
 };
+const SHARED_POLL_MS = 30_000;
+const SHARED_POLL_MAX_MS = 5 * 60_000;
 const TasksContext = createContext<TasksContextValue | null>(null);
 function useTasksValue(session: PodSession) {
   const offline = useTasksOffline(session);
@@ -129,22 +131,22 @@ function useTasksValue(session: PodSession) {
         if (session.active?.() !== false) void cache.invalidate(changed);
       }, 150);
     });
-    let polling = false;
-    const poll = async () => {
-      if (polling || document.hidden || !offline.online() || session.active?.() === false) return;
-      const shared = cache.sharedProjectUrls();
-      if (!shared.length) return;
-      polling = true;
-      try {
-        await cache.invalidate(shared, { silent: true });
-      } finally {
-        polling = false;
-      }
-    };
     // Sessions with no remote change feed still see collaborators' edits while the page is open.
-    const interval = setInterval(poll, 30_000);
+    // A failed poll doubles the wait (up to 5 minutes); a successful one restores 30 seconds.
+    let delay = SHARED_POLL_MS;
+    let stopped = false;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (!document.hidden && offline.online() && session.active?.() !== false) {
+        const ok = await cache.pollShared().catch(() => false);
+        delay = ok ? SHARED_POLL_MS : Math.min(delay * 2, SHARED_POLL_MAX_MS);
+      }
+      if (!stopped) next = setTimeout(poll, delay);
+    };
+    next = setTimeout(poll, delay);
     return () => {
-      clearInterval(interval);
+      stopped = true;
+      clearTimeout(next);
       unsubscribe();
       clearTimeout(timer);
     };
