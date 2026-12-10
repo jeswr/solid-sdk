@@ -1,7 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
-import { type Nanopublications, parseNanopublicationsTolerant } from "@jeswr/pkg-memory";
+import {
+  type Nanopublications,
+  parseNanopublicationsTolerant,
+  TooManyNanopublicationsError,
+} from "@jeswr/pkg-memory";
 import { HealthGraphError } from "./types.js";
 
 /**
@@ -25,9 +29,7 @@ export async function importHealthExport(
   } catch (error) {
     // The parser refuses an export with too many heads before reading any graph.
     throw new HealthGraphError(
-      error instanceof Error && error.message === "Too many nanopublications"
-        ? "too-large"
-        : "read-failed",
+      error instanceof TooManyNanopublicationsError ? "too-large" : "read-failed",
     );
   }
   const { dataset, nanopubs, skipped, affected, skippedTargets, skippedTargetsOverflow } = parsed;

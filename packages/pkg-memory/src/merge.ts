@@ -4,6 +4,7 @@ import type { Quad, Term } from "@rdfjs/types";
 import { DataFactory as df, termToId } from "n3";
 import { correspondenceBatches } from "./correspondence.js";
 import { pkgId } from "./ids.js";
+import { MAX_SKIPPED_TARGETS } from "./limits.js";
 import type { Nanopublication, Nanopublications } from "./model.js";
 import { compactStore, type ReferenceStore } from "./rdf.js";
 
@@ -212,7 +213,11 @@ export function mergeNanopublications(a: Nanopublications, b: Nanopublications):
     // An unreadable update in one input may name a nanopub only the other holds.
     const skippedTargets = new Set([...(a.skippedTargets ?? []), ...(b.skippedTargets ?? [])]);
     const affected = new Set([...(a.affected ?? []), ...(b.affected ?? [])]);
-    const overflow = a.skippedTargetsOverflow || b.skippedTargetsOverflow;
+    // The union is capped like one parse's list, so repeated merges cannot grow it (M5).
+    const overflow =
+      a.skippedTargetsOverflow ||
+      b.skippedTargetsOverflow ||
+      skippedTargets.size > MAX_SKIPPED_TARGETS;
     for (const np of nanopubs.values())
       if (overflow || skippedTargets.has(np.id) || skippedTargets.has(np.assertionId))
         affected.add(np.id);
@@ -220,7 +225,7 @@ export function mergeNanopublications(a: Nanopublications, b: Nanopublications):
       dataset: compactStore(quads) as ReferenceStore,
       nanopubs: [...nanopubs.values()].sort((x, y) => (x.id < y.id ? -1 : 1)),
       affected: [...affected],
-      skippedTargets: [...skippedTargets].sort(),
+      skippedTargets: [...skippedTargets].sort().slice(0, MAX_SKIPPED_TARGETS),
       ...(overflow ? { skippedTargetsOverflow: true as const } : {}),
     };
   } catch {

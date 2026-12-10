@@ -77,6 +77,48 @@ export async function verifyContextAcl(
   }
 }
 
+// AUTHORED-BY Claude Opus 5.5
+/**
+ * True only when `url`'s effective WAC ACL (its own, or the nearest ancestor's it inherits)
+ * names the owner alone in every rule, for every mode (sst-3aca). Any public permission in
+ * `WAC-Allow`, ACP, a missing or unreadable ACL, or a rule for anyone else is false.
+ */
+export async function verifyPrivateAcl(pod: PodPort, url: string, owner: string): Promise<boolean> {
+  if (!pod.head || !owner) return false;
+  let target = url;
+  for (;;) {
+    const metadata = await pod.head(target);
+    if (metadata.aclError || metadata.acr?.length || !metadata.acl) return false;
+    if (metadata.wacAllow !== undefined) {
+      const permissions = parseWacAllow(metadata.wacAllow);
+      if (!permissions || permissions.public.length) return false;
+    }
+    let acl: string;
+    try {
+      acl = await discoverWacAcl({ root: pod.root, head: async () => metadata }, target);
+    } catch {
+      return false;
+    }
+    let dataset: Store;
+    try {
+      dataset = (await aclDataset(pod, acl)).dataset;
+    } catch (error) {
+      if (status(error) !== 404 || target === pod.root) return false;
+      target = requirePodScopedUrl(
+        { podRoot: pod.root },
+        new URL(target.endsWith("/") ? "../" : ".", target).href,
+      );
+      continue;
+    }
+    try {
+      validatePrivateAcl(dataset, target, owner, target !== url);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 /** Setup needs exclusive reads as well as exclusive mutation authority. */
 function validatePrivateAcl(dataset: Store, target: string, owner: string, inherit: boolean): void {
   validateOwnerOnlyWacAcl(dataset, target, owner, inherit);

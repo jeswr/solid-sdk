@@ -2,16 +2,20 @@
 import { serialize } from "@jeswr/rdf-serialize";
 import { DataFactory as df, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { smallestOf } from "../src/belief.js";
 import {
   buildNanopublications,
   classifyNanopublications,
   createFactAssertion,
   MAX_CLASSIFIED_NANOPUBLICATIONS,
   MAX_REPLACED_BY,
+  MAX_SKIPPED_TARGETS,
+  mergeNanopublications,
   type Nanopublication,
   type Nanopublications,
   parseNanopublications,
   parseNanopublicationsTolerant,
+  TooManyNanopublicationsError,
 } from "../src/index.js";
 import { NS, RdfNode } from "../src/rdf.js";
 
@@ -204,6 +208,23 @@ describe("R2: parse-time reads", () => {
     }
   });
 
+  // AUTHORED-BY Claude Opus 5.5
+  it("gives every head sharing assertion metadata its own field arrays (sst-b0ch M3)", async () => {
+    const parsed = await parseNanopublications(await shared(2, 2));
+    const [first, second] = parsed.nanopubs as [Nanopublication, Nanopublication];
+    expect(first.supersedes).toEqual(second.supersedes);
+    for (const key of [
+      "categories",
+      "attributedTo",
+      "evidence",
+      "supersedes",
+      "contradicts",
+    ] as const)
+      expect(first[key]).not.toBe(second[key]);
+    first.categories.push("pd:Changed");
+    expect(second.categories).not.toContain("pd:Changed");
+  });
+
   it("refuses more heads than the maximum before reading any graph, strict and tolerant", async () => {
     const heads = Array.from(
       { length: MAX_CLASSIFIED_NANOPUBLICATIONS + 1 },
@@ -220,4 +241,73 @@ describe("R2: parse-time reads", () => {
     expect(count).not.toHaveBeenCalled();
     expect(match.mock.calls.filter(([, , , g]) => g)).toHaveLength(0);
   }, 60_000);
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("sst-b0ch: classification work and limits", () => {
+  it("merges sorted lists to their smallest entries like a full sort (M1)", () => {
+    const lists = [["b", "d", "f"], [], ["a", "c"], ["e", "g", "h", "i"]];
+    const all = lists.flat().sort();
+    for (const limit of [0, 1, 3, 9, 20])
+      expect(smallestOf(lists, limit)).toEqual(all.slice(0, limit));
+    expect(smallestOf([], 5)).toEqual([]);
+    let seed = 7;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed;
+    };
+    const many = Array.from({ length: 40 }, () =>
+      Array.from({ length: random() % 12 }, () => `id-${random() % 1000}`).sort(),
+    );
+    expect(smallestOf(many, 65)).toEqual(many.flat().sort().slice(0, 65));
+  });
+
+  it("counts a group once for a target listed twice (M2)", () => {
+    const value = heads(1, 1, "none");
+    const np = value.nanopubs[0] as Nanopublication;
+    // The sole envelope of a self-revising assertion is not replaced by itself.
+    np.supersedes = [np.assertionId, np.assertionId];
+    expect(classifyNanopublications(value).map((item) => item.belief)).toEqual(["definitely"]);
+  });
+
+  it("refuses too many heads with an exported error class and code (M4)", () => {
+    const value = heads(1, 1, "none");
+    value.nanopubs = Array.from({ length: MAX_CLASSIFIED_NANOPUBLICATIONS + 1 }, (_, i) => ({
+      ...(value.nanopubs[0] as Nanopublication),
+      id: `https://example.org/np/${i}`,
+    }));
+    let error: unknown;
+    try {
+      classifyNanopublications(value);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(TooManyNanopublicationsError);
+    expect(error).toMatchObject({ code: "too-many-nanopublications" });
+  });
+
+  it("caps merged skipped targets and marks the overflow (M5)", () => {
+    const left = heads(1, 1, "none");
+    const right = heads(1, 1, "none");
+    Object.assign(right.nanopubs[0] as Nanopublication, {
+      id: "https://example.org/np/right",
+      assertionId: "https://example.org/a/right",
+      provenanceId: "https://example.org/provenance/right",
+      pubinfoId: "https://example.org/info/right",
+    });
+    const targets = (from: number) =>
+      Array.from({ length: 6000 }, (_, i) => `urn:t:${String(from + i).padStart(6, "0")}`);
+    left.skippedTargets = targets(0);
+    right.skippedTargets = targets(6000);
+    const merged = mergeNanopublications(left, right);
+    expect(merged.skippedTargets).toHaveLength(MAX_SKIPPED_TARGETS);
+    expect(merged.skippedTargets).toEqual(
+      targets(0).concat(targets(6000)).slice(0, MAX_SKIPPED_TARGETS),
+    );
+    expect(merged.skippedTargetsOverflow).toBe(true);
+    expect([...(merged.affected ?? [])].sort()).toEqual(merged.nanopubs.map((np) => np.id).sort());
+    left.skippedTargets = targets(0).slice(0, 10);
+    right.skippedTargets = targets(10).slice(0, 10);
+    expect(mergeNanopublications(left, right).skippedTargetsOverflow).toBeUndefined();
+  });
 });

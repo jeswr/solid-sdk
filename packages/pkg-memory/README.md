@@ -483,7 +483,11 @@ matching fact held by another. Keep `skippedTargets` beside `affected`: like `af
 it is derived context, not serialized into RDF, so it is lost by serializing and parsing
 again or by copying fields by name. The list holds at most `MAX_SKIPPED_TARGETS`
 (10,000) IRIs; above that it is truncated, `skippedTargetsOverflow: true` is set and
-every retained nanopub counts as affected, in the parse and in any merge. It holds IRIs
+every retained nanopub counts as affected, in the parse and in any merge. A merge caps the
+union the same way: when it exceeds the maximum it is truncated (smallest first) and the
+overflow flag set. A merge applies the list to every nanopub of both inputs, including
+assertion-wide targets that a single parse applied only to the envelope it named, so
+`merge(a, a)` can mark more than `a.affected` did; this errs toward "might". It holds IRIs
 from skipped graphs, so treat it as untrusted data.
 
 Reports never echo a rejected IRI: a skipped head whose own IRI fails validation is
@@ -498,12 +502,20 @@ assertion), emptiness is tested on the cached snapshot, and classification store
 replacements per assertion, so work is linear in envelopes plus links however many
 envelopes share an assertion (assertion IDs are content hashes, so a restated fact
 always shares one). `replacedBy` lists at most `MAX_REPLACED_BY` (64) replacing IDs,
-the smallest in code-unit order; belief never depends on the truncated list. The only
-size cap is `MAX_CLASSIFIED_NANOPUBLICATIONS` (20,000 heads): the parsers refuse more
-before reading any graph and `classifyNanopublications` refuses more, both with the
-fixed error `Too many nanopublications`. `mergeNanopublications` has no cap, so a merge
+the smallest in code-unit order (a merge of each replacing group's sorted list that stops
+at the limit); belief never depends on the truncated list. Classification reads
+`supersedes` and `contradicts` once per (provenance graph, assertion) group, from its
+first member, ignoring repeated targets: every parsed or built member carries the same
+lists, but a hand-edited value whose members differ is classified by the first. Each
+nanopub still gets its own field arrays. The only size cap is
+`MAX_CLASSIFIED_NANOPUBLICATIONS` (20,000 heads): the parsers and builders refuse more
+before reading any graph and `classifyNanopublications` refuses more, all with
+`TooManyNanopublicationsError` (`code: "too-many-nanopublications"`, fixed message
+`Too many nanopublications`); match on the class or code, not the message. `mergeNanopublications` has no cap, so a merge
 of two parses can exceed it and then be refused by classification and projection.
-`ReferenceStore.addQuad` keeps language-tag de-duplication in a constant-time index.
+`ReferenceStore.addQuad` keeps language-tag de-duplication in a constant-time index. Every
+n3 add path goes through it except `Store.addAll` between two stores that share an
+entity index, which merges indexes directly; do not use that to combine reference stores.
 
 `createNanopubProvenanceReader(value)` returns a provenance lookup with a per-invocation
 batch graph cache. Use it when projecting many nanopubs; the uncached

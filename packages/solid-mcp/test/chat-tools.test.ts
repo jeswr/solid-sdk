@@ -17,6 +17,7 @@ import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import type { SolidMcpConfig } from "../src/auth.js";
 import { createChatPodPort, registerChatTools } from "../src/chat-tools.js";
+import { POD_READ_TIMEOUT_MS } from "../src/pod-operation.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
 import { createSolidMcpServer } from "../src/server.js";
 
@@ -755,6 +756,28 @@ describe("MCP chat tools over the scoped fetch port", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  // AUTHORED-BY Claude Opus 5.5
+  it("bounds a fetch-only container listing by the pod read deadline (sst-y39x)", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        signal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      }) as unknown as typeof globalThis.fetch;
+      const port = createChatPodPort({ fetch, podRoot: ROOT, webId: OWNER });
+      const settled = port
+        .list(`${ROOT}private/chats/claude/`)
+        .catch((error: Error) => error.message);
+      await vi.advanceTimersByTimeAsync(POD_READ_TIMEOUT_MS);
+      expect(await settled).toBe("Pod read deadline reached.");
+      expect(signal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("accepts missing Content-Type and ETag, and reports primitive transport failures", async () => {
     const fetch: typeof globalThis.fetch = async (target, init) =>
       new Response(null, {
@@ -840,6 +863,117 @@ describe("MCP chat tools over the scoped fetch port", () => {
     ]);
     expect(pod.resources.has(target)).toBe(false);
     await expect(remove(target, { ifMatch: '"chat"' })).rejects.toMatchObject({ status: 404 });
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("verifies effective owner-only access for the redaction repair (sst-3aca)", async () => {
+    const pod = fakePod();
+    await seedChat(pod);
+    const config = { fetch: pod.fetch, podRoot: ROOT, webId: OWNER };
+    const verify = createChatPodPort(config).verifyOwnerOnly;
+    if (!verify) throw new Error("chat port cannot verify access");
+    const chat = `${ROOT}private/chats/claude/session-1/`;
+    const message = `${chat}m-m1.ttl`;
+    expect(await verify(chat)).toBe(true);
+    expect(await verify(message)).toBe(true);
+    // A message without its own ACL inherits the conversation's default rule.
+    pod.resources.delete(`${message}.acl`);
+    expect(await verify(message)).toBe(true);
+    // A shared rule anywhere in the effective ACL is not owner-only.
+    const acl = pod.resources.get(`${chat}.acl`);
+    if (!acl) throw new Error("missing conversation ACL");
+    const shared = await parseRdf(acl.body, "text/turtle", { baseIRI: `${chat}.acl` });
+    const friend = new Authorization(`${chat}.acl#friend`, shared, DataFactory);
+    friend.type.add("http://www.w3.org/ns/auth/acl#Authorization");
+    friend.accessTo = chat;
+    friend.default = chat;
+    friend.agent.add("https://friend.example/profile#me");
+    friend.canRead = true;
+    pod.resources.set(`${chat}.acl`, {
+      body: await serialize([...shared], { format: "text/turtle" }),
+      contentType: "text/turtle",
+    });
+    expect(await verify(chat)).toBe(false);
+    expect(await verify(message)).toBe(false);
+    pod.resources.set(`${chat}.acl`, acl);
+    // No ACL anywhere up to the root, a public WAC-Allow, ACP and scope all fail closed.
+    for (const url of [
+      `${chat}.acl`,
+      `${ROOT}private/chats/claude/.acl`,
+      `${ROOT}private/chats/.acl`,
+    ])
+      pod.resources.delete(url);
+    expect(await verify(message)).toBe(false);
+    pod.resources.set(`${chat}.acl`, acl);
+    const publicPod: typeof fetch = async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if (init?.method !== "HEAD") return response;
+      const headers = new Headers(response.headers);
+      headers.set("wac-allow", 'user="read write", public="read"');
+      return new Response(null, { status: response.status, headers });
+    };
+    expect(await createChatPodPort({ ...config, fetch: publicPod }).verifyOwnerOnly?.(chat)).toBe(
+      false,
+    );
+    pod.aclLinks.set(chat, `<${chat}.acr>; rel="acl"`);
+    expect(await verify(chat)).toBe(false);
+    pod.aclLinks.clear();
+    await expect(verify("https://evil.example/x")).rejects.toThrow(/pod-scope/);
+    expect(await createChatPodPort({ ...config, webId: undefined }).verifyOwnerOnly?.(chat)).toBe(
+      false,
+    );
+  });
+
+  it("audits access while running the redaction repair through the real port (sst-3aca)", async () => {
+    const pod = fakePod();
+    await seedChat(pod, {
+      ...input,
+      messages: [{ id: "m1", role: "user", text: "Question", createdAt: DAY1 }],
+    });
+    const chat = `${ROOT}private/chats/claude/session-1/`;
+    const message = `${chat}m-m1.ttl`;
+    const token = "ghp_fixtureMigrationToken123";
+    const stored = pod.resources.get(message);
+    if (!stored) throw new Error("missing message");
+    pod.resources.set(message, {
+      ...stored,
+      body: stored.body.replace("Question", `Use ${token}`),
+    });
+    // Reads carry the strong ETag the fake server's conditional requests expect.
+    const tagged: typeof fetch = async (target, init) => {
+      const response = await pod.fetch(target, init);
+      if ((init?.method ?? "GET") !== "GET" || !response.ok) return response;
+      const headers = new Headers(response.headers);
+      headers.set("etag", '"chat"');
+      return new Response(await response.arrayBuffer(), { status: response.status, headers });
+    };
+    const issues: { url: string; issue: string }[] = [];
+    const writer = new ChatWriter(
+      createChatPodPort({ fetch: tagged, podRoot: ROOT, webId: OWNER, readOnly: false }),
+    );
+    const clean = await writer.migrateRedaction({ dryRun: true, onIssue: (i) => issues.push(i) });
+    expect(issues).toEqual([]);
+    expect(clean).toMatchObject({ messagesRewritten: 1, failed: 0 });
+    // With no ACL up to the root, nothing proves the chat is private.
+    for (const url of [chat, message, `${ROOT}private/chats/claude/`, `${ROOT}private/chats/`])
+      pod.resources.delete(`${url}.acl`);
+    const report = await writer.migrateRedaction({ dryRun: true, onIssue: (i) => issues.push(i) });
+    expect(report).toMatchObject({ messagesRewritten: 1, notOwnerOnly: 1 });
+    expect(issues).toEqual([
+      { url: chat, issue: "not-owner-only" },
+      { url: message, issue: "not-owner-only" },
+    ]);
+    // The real run redacts through the port's conditional write (sst-y39x F10).
+    expect(await writer.migrateRedaction()).toMatchObject({
+      messagesRewritten: 1,
+      notOwnerOnly: 1,
+      failed: 0,
+      conflicts: 0,
+    });
+    expect(pod.resources.get(message)?.body).not.toContain(token);
+    expect(pod.resources.get(message)?.body).toContain("[REDACTED TOKEN]");
+    const put = pod.requests.filter((r) => r.method === "PUT" && r.url === message).at(-1);
+    expect(put?.headers.get("if-match")).toBe('"chat"');
   });
 
   // AUTHORED-BY Claude Sonnet 5.5

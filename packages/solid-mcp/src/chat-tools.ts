@@ -12,12 +12,14 @@ import {
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
+  requirePodScopedUrl,
   requirePodScopedWriteUrl,
   type SolidMcpConfig,
   scopedFetch,
   writesEnabled,
 } from "./auth.js";
 import { chatAclAccess } from "./chat-acl.js";
+import { verifyPrivateAcl } from "./context-access.js";
 import { WRITE_CONFLICT, WRITE_ETAG_REQUIRED } from "./generic-mutation.js";
 import { offsetDateTime } from "./iso-datetime.js";
 import { PodOutput, podOutputError } from "./output.js";
@@ -122,7 +124,10 @@ export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPod
           }),
         );
       }
-      return containerCandidates({ ...config, fetch: rdfFetch }, container);
+      // The fetch-only listing gets the same read limits as every other pod read.
+      return portOperation(() =>
+        withPodReadLimits(() => containerCandidates({ ...config, fetch: rdfFetch }, container)),
+      );
     },
     async write(url, body, contentType, cond) {
       if (!writesEnabled(config)) throw new Error("write disabled: server is read-only");
@@ -149,6 +154,14 @@ export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPod
           throw error;
         }
       });
+    },
+    // AUTHORED-BY Claude Opus 5.5
+    async verifyOwnerOnly(url) {
+      // Read-only: the redaction repair audits who can read what it rewrites (sst-3aca).
+      const target = requirePodScopedUrl(config, url);
+      return portOperation(() =>
+        withPodReadLimits(() => verifyPrivateAcl(currentPod, target, config.webId ?? "")),
+      );
     },
     async delete(url, cond) {
       if (!writesEnabled(config)) throw new Error("write disabled: server is read-only");

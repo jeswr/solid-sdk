@@ -7,6 +7,7 @@ import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { NamedGraphDataset } from "@rdfjs/wrapper";
 import { DataFactory as df } from "n3";
 import { correspondenceBatches } from "./correspondence.js";
+import { TooManyNanopublicationsError } from "./errors.js";
 import { canonicalizeAssertion, messageId, pkgId } from "./ids.js";
 import { MAX_CLASSIFIED_NANOPUBLICATIONS, MAX_SKIPPED_TARGETS } from "./limits.js";
 import {
@@ -468,8 +469,19 @@ function nanopubIds(dataset: Store): string[] {
   }
   if (!ids.size) throw new Error("No nanopublications");
   // Refuse before any graph is read: every later step is per head.
-  if (ids.size > MAX_CLASSIFIED_NANOPUBLICATIONS) throw new Error("Too many nanopublications");
+  if (ids.size > MAX_CLASSIFIED_NANOPUBLICATIONS) throw new TooManyNanopublicationsError();
   return [...ids].sort();
+}
+/** Each nanopub gets its own arrays, so editing one never changes another (sst-b0ch M3). */
+function ownFields(fields: AssertionFields): AssertionFields {
+  return {
+    ...fields,
+    categories: [...fields.categories],
+    attributedTo: [...fields.attributedTo],
+    evidence: fields.evidence.map((item) => ({ ...item })),
+    supersedes: [...fields.supersedes],
+    contradicts: [...fields.contradicts],
+  };
 }
 interface AssertionFields {
   epistemic: EpistemicStatus;
@@ -580,7 +592,7 @@ function readNanopublication(
     assertionId,
     provenanceId,
     pubinfoId,
-    ...readAssertion(reader, assertionId, provenanceId),
+    ...ownFields(readAssertion(reader, assertionId, provenanceId)),
     batch: info.oneText(`${NS.pkg}batch`),
     identifier: info.oneText(`${NS.dcterms}identifier`),
     generatedAt: info.oneDateTime(`${NS.prov}generatedAtTime`),
