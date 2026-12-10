@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import type { TypeIndex } from "@jeswr/pod-type-index";
 import type { Features } from "@jeswr/storage-capabilities";
 import type { StorageClient } from "@jeswr/storage-client";

@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import type { StorageClient } from "@jeswr/storage-client";
-import { type AnimationState, SNIFF_WINDOW } from "./animation.js";
+import { type AnimationState, imageAnimation, SNIFF_WINDOW } from "./animation.js";
 import { inspectImage } from "./dimensions.js";
 import {
   codeOfStorageError,
@@ -586,12 +586,13 @@ export function createMediaLoader(options: MediaLoaderOptions): MediaLoader {
     }
     const { contentType } = sniffed;
     if (contentType.startsWith("image/")) {
-      const image = inspectImage(contentType, head, chunksView(body.chunks));
+      const image = inspectImage(contentType, chunksView(body.chunks));
       if (image === undefined || image.dimensions.width < 1 || image.dimensions.height < 1) {
         return refuse("unsupported-type");
       }
       if (image.dimensions.width * image.dimensions.height > maxPixels) return refuse("too-large");
-      return { contentType, opaque: false, animated: image.animated };
+      const animated = image.animated ?? imageAnimation(contentType, head, body.size);
+      return { contentType, opaque: false, animated };
     }
     return { contentType, opaque: false };
   }

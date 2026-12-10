@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
-import { type AnimationState, imageAnimation, SNIFF_WINDOW } from "./animation.js";
+// AUTHORED-BY GPT 6.2 Astra (Codex)
+import { type AnimationState, SNIFF_WINDOW } from "./animation.js";
 import { type ByteView, bytesView } from "./view.js";
 
 export interface Dimensions {
@@ -48,7 +48,7 @@ export function inspectGif(
     const introducer = u8(b, at);
     if (introducer === 0x3b) {
       if (frames === 0) return undefined;
-      if (at < SNIFF_WINDOW && animated === "unknown") animated = "still";
+      if (frames === 1 && at < SNIFF_WINDOW) animated = "still";
       return { dimensions: best, animated };
     }
     let loopApplication = false;
@@ -270,13 +270,12 @@ export function imageDimensions(
   }
 }
 
-/** Inspect the admitted image without a second GIF frame walk. */
+/** The GIF dimension walk also supplies its animation state. */
 export function inspectImage(
   contentType: string,
-  head: Uint8Array,
   body: ByteView,
-): { dimensions: Dimensions; animated: AnimationState } | undefined {
+): { dimensions: Dimensions; animated?: AnimationState } | undefined {
   if (contentType === "image/gif") return inspectGif(body);
   const dimensions = imageDimensions(contentType, body);
-  return dimensions && { dimensions, animated: imageAnimation(contentType, head, body.length) };
+  return dimensions && { dimensions };
 }

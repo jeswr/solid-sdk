@@ -1,5 +1,5 @@
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
-<!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
 # @jeswr/pod-media-store
 
 **Experimental, AI-agent-generated. Security critical.** A generic, framework-free store for
@@ -170,7 +170,8 @@ during a `put` is the caller's bug.
 `MonthShard` with `{ key, url }`, for example `{ key: "2026/05", url: monthUrl }`.
 Years and months are newest first, with URL ordering for duplicate labels. Solid uses
 direct child container URL segments. LWS uses the listed display name, falling back to
-the URL segment when the server omitted the title. Folder discovery reads container
+the URL segment when the server omitted the title. A month URL listed under multiple
+years appears once, under its newest year/month key. Folder discovery reads container
 listings only and returns an empty array for a missing library.
 
 Pass the exact month URL as `shard` on every page. The store verifies it against the
@@ -194,8 +195,10 @@ if (month) {
 
 Both listing modes stop on a repeated storage page or a chain exceeding 10,000 pages per
 container (`failed` / `storage`). Cancellation between pages yields `failed` / `aborted`.
-A fresh store can resume an opaque cursor by retracing the container's links up to the
-saved page. Sequential requests on the same store can reuse the last visited-page set.
+The store keeps the page history for the eight most recently used continuations, keyed by
+month URL and page URL. After eviction or reopen, it fetches the saved page directly if its
+origin and path match the month's. Cycle detection and page counting then start with the
+container and the saved page. A cold cursor for another path fails with `invalid-cursor`.
 
 ## list, get, update, remove, attachThumbnail, sweepOrphans
 

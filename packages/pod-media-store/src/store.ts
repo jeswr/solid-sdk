@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import { displayNameOf, type Entry } from "@jeswr/storage-client";
 import { isExactChildUrl, retryOnConflict } from "@jeswr/storage-client/helpers";
 import { decodeCursor, encodeCursor, type ListPosition } from "./cursor.js";
@@ -64,6 +64,7 @@ import type {
 const MiB = 1024 * 1024;
 // ADR-003 bounds each container listing to this many pages.
 const MAX_LISTING_PAGES = 10_000;
+const MAX_CONTINUATIONS = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAME_TAKEN = ["conflict", "precondition-failed"];
 /** Media names this store creates on Solid: `<hash>.<ext>` and `<hash>-thumb.<ext>`. */
@@ -112,6 +113,16 @@ const usable = (value: Sniffed | undefined): value is Sniffed =>
   value !== undefined &&
   /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(value.contentType) &&
   /^\.[a-z0-9]{1,8}$/.test(value.extension);
+
+const sameContainer = (page: string, shard: string): boolean => {
+  try {
+    const left = new URL(page);
+    const right = new URL(shard);
+    return left.origin === right.origin && left.pathname === right.pathname;
+  } catch {
+    return false;
+  }
+};
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -1057,22 +1068,29 @@ export async function openMediaStore<T, I>(
     skipped: SkipCounts,
   ): Promise<YearShard[]> {
     const years: YearShard[] = [];
+    const newest = new Map<string, MonthShard>();
     for (const year of await namedContainers(lib, YEAR, signal, skipped)) {
-      if (from !== undefined && year.key > from.shard.slice(0, 4)) continue;
+      // Only LWS can list the same URL under different years. Resolve its newest key before
+      // applying the cursor, even when the canonical month precedes the cursor.
+      if (!lws && from !== undefined && year.key > from.shard.slice(0, 4)) continue;
       const months: MonthShard[] = [];
-      for (const month of await namedContainers(year.url, MONTH, signal, skipped)) {
-        const key = `${year.key}/${month.key}`;
-        if (
-          from !== undefined &&
-          (key > from.shard || (key === from.shard && month.url.localeCompare(from.shardUrl) < 0))
-        )
-          continue;
-        months.push({ key, url: month.url });
-        verifiedShards.add(month.url);
+      for (const { key, url } of await namedContainers(year.url, MONTH, signal, skipped)) {
+        const month = { key: `${year.key}/${key}`, url };
+        const previous = newest.get(url);
+        if (previous === undefined || shardOrder(month, previous) < 0) newest.set(url, month);
+        months.push(month);
+        verifiedShards.add(url);
       }
       years.push({ ...year, months });
     }
-    return years;
+    const start = from && { key: from.shard, url: from.shardUrl };
+    return years.map((year) => ({
+      ...year,
+      months: year.months.filter(
+        (month) =>
+          month === newest.get(month.url) && (start === undefined || shardOrder(month, start) >= 0),
+      ),
+    }));
   }
 
   // Duplicate year labels on LWS can interleave. Sort globally before paging all months.
@@ -1084,19 +1102,25 @@ export async function openMediaStore<T, I>(
     return lib === null ? [] : collectShards(lib, undefined, signal, emptySkips());
   }
 
-  // Keep one bounded continuation so sequential pages on this store resume directly.
-  let continuation: { shard: string; page: string; visited: Set<string> } | undefined;
+  const continuations = new Map<string, ReadonlySet<string>>();
+  const continuationKey = (shard: string, page: string | null) => JSON.stringify([shard, page]);
 
-  /** Follow only links supplied by this container. For a cold cursor, rebuild the visited set from
-   * the first page so a cycle spanning multiple public list calls cannot repeat items forever. */
+  function rememberContinuation(key: string, visited: ReadonlySet<string>) {
+    continuations.delete(key);
+    continuations.set(key, visited);
+    if (continuations.size > MAX_CONTINUATIONS) {
+      continuations.delete(continuations.keys().next().value as string);
+    }
+  }
+
   async function* monthPages(shard: string, start: string | null, signal: AbortSignal | undefined) {
-    const cached =
-      continuation?.shard === shard && continuation.page === start ? continuation : undefined;
-    // One walker owns a visited set. Concurrent callers can independently replay the cursor.
-    continuation = undefined;
-    const visited = cached?.visited ?? new Set<string>();
-    let page: string | null = cached?.page ?? null;
-    let reached = false;
+    const key = continuationKey(shard, start);
+    const cached = continuations.get(key);
+    if (cached !== undefined) rememberContinuation(key, cached);
+    else if (start !== null && !sameContainer(start, shard)) throw fail("failed", "invalid-cursor");
+    // Each walker owns its history so concurrent replays of a cursor cannot affect one another.
+    const visited = new Set(cached ?? [shard]);
+    let page = start;
     do {
       throwIfAborted(signal);
       visited.add(page ?? shard);
@@ -1108,11 +1132,9 @@ export async function openMediaStore<T, I>(
       const next: string | null = listing.next?.url ?? null;
       if (next !== null && (visited.has(next) || visited.size >= MAX_LISTING_PAGES))
         throw fail("failed", "storage");
-      if (page === start) reached = true;
-      if (reached) yield { listing, page, visited };
+      yield { listing, page, visited };
       page = next;
     } while (page !== null);
-    if (!reached) throw fail("failed", "invalid-cursor");
   }
 
   async function list(opts: ListOptions): Promise<ListPage<T>> {
@@ -1171,9 +1193,12 @@ export async function openMediaStore<T, I>(
           if (items.length >= limit) {
             const resumeAt = (target: MonthShard, at: string | null, from: number) =>
               encodeCursor({ shard: target.key, shardUrl: target.url, page: at, offset: from });
-            if (index < candidates.length || nextPage !== null) {
-              if (page !== null) continuation = { shard: shard.url, page, visited };
-              return { items, next: resumeAt(shard, page, index), skipped };
+            const withinPage = index < candidates.length;
+            if (withinPage || nextPage !== null) {
+              const resumePage = withinPage ? page : nextPage;
+              if (resumePage !== null)
+                rememberContinuation(continuationKey(shard.url, resumePage), visited);
+              return { items, next: resumeAt(shard, resumePage, withinPage ? index : 0), skipped };
             }
             const following = shards[at + 1];
             return {

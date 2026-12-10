@@ -3,7 +3,7 @@ name: pod-media-loader
 description: Use when showing authenticated pod images, audio, video or GLB models in a browser or webview through blob object URLs, or when changing @jeswr/pod-media-loader's scope, sniffing, reference counting, ETag freshness, purge-on-logout or React hook.
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
-<!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
 
 # Work with `@jeswr/pod-media-loader`
 

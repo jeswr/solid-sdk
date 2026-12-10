@@ -1,8 +1,8 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import { describe, expect, test } from "vitest";
 import { imageAnimation, SNIFF_WINDOW } from "../src/animation.js";
 import { inspectGif } from "../src/dimensions.js";
-import { createMediaLoader } from "../src/index.js";
+import { createMediaLoader, defaultSniff } from "../src/index.js";
 import { bytesView } from "../src/view.js";
 import {
   avif,
@@ -19,6 +19,7 @@ import {
   u32le,
   wav,
   webpExtended,
+  webpLossy,
 } from "./helpers.js";
 
 const pngChunk = (name: string, bytes: Uint8Array) =>
@@ -31,11 +32,26 @@ const webp = (...chunks: Uint8Array[]) => {
   return concat("RIFF", u32le(body.length), body);
 };
 const extended = webpExtended().slice(12);
+const lossy = webpLossy().slice(12);
 const gifWith = (block: Uint8Array) => concat(gif().slice(0, 13), block, gif().slice(13));
+const longComment = concat(
+  [0x21, 0xfe],
+  ...Array(257).fill(concat([255], new Uint8Array(255))),
+  [0],
+);
 const loop = (name: string) => concat([0x21, 0xff, 11], name, [3, 1, 0, 0, 0]);
 const avifImage = (brands: Uint8Array) => concat(brands, avif().slice(24));
 
 describe("animation on acquired and cached handles", () => {
+  test("a late AVIF brand leaves an MP4 classified as video/mp4", () => {
+    const mp4 = ftyp("mp42", ...Array(14).fill("mp41"), "avif");
+    expect(defaultSniff(mp4)).toEqual({ contentType: "video/mp4", extension: ".mp4" });
+  });
+
+  test("a largesize ftyp does not admit an AVIF by its extended major brand", () => {
+    expect(defaultSniff(concat(u32(1), "ftyp", u32(0), u32(24), "avif", u32(0)))).toBeUndefined();
+  });
+
   test("revalidation recomputes animation while older holders keep their version", async () => {
     const pod = await memoryPod();
     const still = concat(pngHeader, data);
@@ -85,7 +101,8 @@ describe("animation on acquired and cached handles", () => {
       "animated",
     ],
     ...["NETSCAPE2.0", "ANIMEXTS1.0"].map(
-      (name) => [name, gifWith(loop(name)), "animated"] as const,
+      (name) =>
+        [`single-frame GIF with ${name} loop extension`, gifWith(loop(name)), "still"] as const,
     ),
     [
       "not an application extension",
@@ -93,8 +110,15 @@ describe("animation on acquired and cached handles", () => {
       "still",
     ],
     [
-      "loop among multiple application sub-blocks",
-      gifWith(concat([0x21, 0xff, 11], "NETSCAPE2.0", [5, 2, 1, 0, 0, 0, 3, 1, 0, 0, 2, 0, 0, 0])),
+      "loop among multiple application sub-blocks with the trailer beyond the window",
+      gifWith(
+        concat(
+          [0x21, 0xff, 11],
+          "ANIMEXTS1.0",
+          [5, 2, 1, 0, 0, 0, 3, 1, 0, 0, 2, 0, 0, 0],
+          longComment,
+        ),
+      ),
       "animated",
     ],
     ["PNG control before data", concat(pngHeader, control, data), "animated"],
@@ -107,12 +131,21 @@ describe("animation on acquired and cached handles", () => {
     ["no PNG data header", png(), "unknown"],
     ["WebP flag", webp(concat(extended.slice(0, 8), [2], extended.slice(9))), "animated"],
     ["WebP no flag", webp(extended), "still"],
+    [
+      "VP8X still with a large VP8 payload and trailing EXIF",
+      webp(
+        concat(extended.slice(0, 8), [8], extended.slice(9)),
+        concat("VP8 ", u32le(SNIFF_WINDOW + 10), lossy.slice(8), new Uint8Array(SNIFF_WINDOW)),
+        concat("EXIF", u32le(2), [0, 0]),
+      ),
+      "still",
+    ],
     ...["ANIM", "ANMF"].map(
       (name) =>
         [
           name,
           webp(
-            extended,
+            lossy,
             concat("JUNK", u32le(1), [0, 0]),
             concat(name, u32le(16), new Uint8Array(16)),
           ),
@@ -122,7 +155,7 @@ describe("animation on acquired and cached handles", () => {
     ["AVIF major", avifImage(ftyp("avis")), "animated"],
     [
       "AVIF compatible past byte 64",
-      avifImage(ftyp("mif1", ...Array(16).fill("mif1"), "avis")),
+      avifImage(ftyp("avif", ...Array(16).fill("mif1"), "avis")),
       "animated",
     ],
     ["AVIF minor version", avifImage(box("ftyp", "avif", "avis")), "still"],
@@ -172,11 +205,15 @@ describe("bounded animation evidence", () => {
     }
     const late = paddedGif(SNIFF_WINDOW + 5, gif().slice(13, -1));
     expect(inspectGif(bytesView(late))?.animated).toBe("unknown");
-    expect(inspectGif(bytesView(gifWith(loop("other_app__"))))?.animated).toBe("still");
+    expect(inspectGif(bytesView(gifWith(concat(loop("other_app__"), longComment))))?.animated).toBe(
+      "unknown",
+    );
     for (const offset of [14, 15]) {
       const extension = loop("NETSCAPE2.0");
       extension[offset] = 0;
-      expect(inspectGif(bytesView(gifWith(extension)))?.animated).not.toBe("animated");
+      expect(inspectGif(bytesView(gifWith(concat(extension, longComment))))?.animated).not.toBe(
+        "animated",
+      );
     }
   });
 
@@ -199,15 +236,15 @@ describe("bounded animation evidence", () => {
     expect(animation(new Uint8Array(11))).toBe("unknown");
     expect(animation(webp())).toBe("unknown");
     expect(animation(webp(extended).slice(0, -1))).toBe("unknown");
-    expect(animation(webp(extended, new Uint8Array(1)))).toBe("unknown");
-    expect(animation(webp(extended, concat("ANIM", u32le(0xffffffff))))).toBe("unknown");
+    expect(animation(webp(lossy, new Uint8Array(1)))).toBe("unknown");
+    expect(animation(webp(lossy, concat("ANIM", u32le(0xffffffff))))).toBe("unknown");
     expect(animation(webp(concat("VP8X", u32le(0))))).toBe("unknown");
     expect(animation(webp(extended).slice(0, 20), 30)).toBe("unknown");
-    expect(animation(webp(extended, concat("JUNK", u32le(8), "ANIMANMF")))).toBe("still");
+    expect(animation(webp(lossy, concat("JUNK", u32le(8), "ANIMANMF")))).toBe("still");
     expect(
       animation(
         webp(
-          extended,
+          lossy,
           concat("JUNK", u32le(SNIFF_WINDOW), new Uint8Array(SNIFF_WINDOW)),
           concat("ANIM", u32le(6), new Uint8Array(6)),
         ),

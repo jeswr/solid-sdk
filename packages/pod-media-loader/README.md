@@ -1,5 +1,5 @@
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
-<!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
 
 # @jeswr/pod-media-loader
 
@@ -148,8 +148,8 @@ have `undefined`. The loader derives this once per downloaded version from at mo
 
 | Image | Evidence used |
 | --- | --- |
-| GIF | A second image descriptor or a NETSCAPE2.0 / ANIMEXTS1.0 loop extension identifies animation. A single frame ending at a trailer within the prefix is still. |
-| WebP | The VP8X animation bit or an ANIM or ANMF chunk identifies animation. Chunk sizes and RIFF padding determine where the next header starts. |
+| GIF | A second image descriptor identifies animation. A trailer after one frame within the prefix identifies a still image. When the trailer lies beyond the prefix, a NETSCAPE2.0 or ANIMEXTS1.0 loop extension within the prefix supplies animation evidence. |
+| WebP | A complete VP8X header identifies the image as animated or still from its animation bit. The chunk walk also recognises ANIM or ANMF as animation evidence. |
 | PNG | An acTL before the first IDAT identifies animation. Reaching IDAT first identifies a still image. |
 | AVIF | An `avis` major or compatible brand in the ftyp box identifies a sequence. The minor version is skipped. |
 | JPEG | Still. |

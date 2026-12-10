@@ -1,8 +1,9 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
+import { readFileSync } from "node:fs";
 import type { Entry } from "@jeswr/storage-client";
 import { describe, expect, it, vi } from "vitest";
 import { harness, must, putInput, serverNames, shardOf } from "../test/support.js";
-import { encodeCursor } from "./cursor.js";
+import { decodeCursor, encodeCursor } from "./cursor.js";
 
 const aborted = { ok: false, error: { kind: "failed", reason: "aborted" } };
 const invalidCursor = { ok: false, error: { kind: "failed", reason: "invalid-cursor" } };
@@ -141,9 +142,19 @@ describe.each(["solid", "lws"] as const)("read-only shard browsing (%s)", (proto
 });
 
 describe("LWS month page walk", () => {
-  async function fixture() {
+  it("documents the server trust and authorisation boundary for LWS shard discovery", () => {
+    const skill = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
+    const discovery = skill
+      .split(/\n\s*\n/)
+      .filter((part) => part.includes("listShards") && part.includes("LWS"))
+      .join(" ");
+    expect(discovery).toMatch(/server.{0,80}listing/s);
+    expect(discovery).toMatch(/authori[sz]ation.{0,80}independent/s);
+  });
+
+  async function fixture(count = 1) {
     const h = await harness("lws");
-    must(await h.store.put(putInput()));
+    for (let seed = 1; seed <= count; seed++) must(await h.store.put(putInput({ seed })));
     const shard = shardOf(h.store);
     const original = await h.storage.list(shard);
     const list = vi.fn(h.storage.list);
@@ -174,7 +185,134 @@ describe("LWS month page walk", () => {
     expect(page.next).toBeNull();
   });
 
-  it("rejects a cycle even across public cursors and a store reopen", async () => {
+  it("lists a shared month URL only under its newest key, including after a cursor", async () => {
+    const h = await harness("lws", {}, serverNames);
+    const recent = must(await h.store.put(putInput()));
+    const older = must(
+      await h.store.put(putInput({ seed: 2, createdAt: new Date("2025-10-01Z") })),
+    );
+    const month = (await h.storage.parentOf(recent.descriptionUrl)) as string;
+    const october = (await h.storage.parentOf(older.descriptionUrl)) as string;
+    const year = (await h.storage.parentOf(october)) as string;
+    const store = await h.reopen({
+      storage: {
+        ...h.storage,
+        async *listAll(url, opts) {
+          for await (const entry of h.storage.listAll(url, opts)) {
+            yield entry;
+            if (url === year && entry.url === october)
+              yield { ...entry, displayName: "05", url: month };
+          }
+        },
+      },
+    });
+    const years = must(await store.listShards());
+    expect(years.map((y) => y.months)).toEqual([
+      [{ key: "2026/05", url: month }],
+      [{ key: "2025/10", url: october }],
+    ]);
+    expect(must(await store.list({ shard: month, limit: 1 })).next).toBeNull();
+    expect(must(await store.list()).items.map((item) => item.descriptionUrl)).toEqual([
+      recent.descriptionUrl,
+      older.descriptionUrl,
+    ]);
+    const first = must(await store.list({ limit: 1 }));
+    const last = must(await store.list({ cursor: first.next as string }));
+    expect(last.items.map((item) => item.descriptionUrl)).toEqual([older.descriptionUrl]);
+    expect(last.next).toBeNull();
+  });
+
+  it("resumes the issued page directly after reopening when each listing mints a fresh next token", async () => {
+    const { store, original, shard, list, reopen } = await fixture(2);
+    let issued = 0;
+    list.mockImplementation(async (_url, opts) =>
+      opts?.cursor
+        ? original
+        : { ...original, items: [], next: { url: `${shard}?token=${++issued}` } },
+    );
+    const first = must(await store.list({ shard, limit: 1 }));
+    const fresh = await reopen();
+    list.mockClear();
+    const last = must(await fresh.list({ shard, cursor: first.next as string }));
+    expect(last.items).toHaveLength(1);
+    expect(last.items[0]?.descriptionUrl).not.toBe(first.items[0]?.descriptionUrl);
+    expect(last.next).toBeNull();
+    expect(list.mock.calls.map(([, opts]) => opts?.cursor?.url)).toEqual([`${shard}?token=1`]);
+  });
+
+  it("retains the eight most recently used continuations by shard and page", async () => {
+    const { store, original, shard, list } = await fixture(2);
+    let issued = 0;
+    list.mockImplementation(async (_url, opts) =>
+      opts?.cursor
+        ? original
+        : {
+            ...original,
+            items: [],
+            next: { url: `${shard}pages/${++issued}` },
+          },
+    );
+    const start = async () => must(await store.list({ shard, limit: 1 })).next as string;
+    const resume = (cursor: string) => store.list({ shard, cursor });
+    const first = await start();
+    const second = await start();
+    for (let i = 2; i < 8; i++) await start();
+    // A server-issued URL on another path can only be replayed from this store's cache.
+    expect(must(await resume(first)).items).toHaveLength(1);
+    const ninth = await start();
+    list.mockClear();
+    expect(await resume(second)).toEqual(invalidCursor);
+    expect(list).not.toHaveBeenCalled();
+    expect(must(await resume(first)).items).toHaveLength(1);
+    expect(must(await resume(ninth)).items).toHaveLength(1);
+    expect(list.mock.calls.map(([, opts]) => opts?.cursor?.url)).toEqual([
+      `${shard}pages/1`,
+      `${shard}pages/9`,
+    ]);
+  });
+
+  it("keeps interleaved month continuations scoped to the shard that issued each page", async () => {
+    const h = await harness("lws");
+    const may = must(await h.store.put(putInput()));
+    const april = must(await h.store.put(putInput({ createdAt: new Date("2026-04-01Z") })));
+    const mayUrl = (await h.storage.parentOf(may.descriptionUrl)) as string;
+    const aprilUrl = (await h.storage.parentOf(april.descriptionUrl)) as string;
+    const lastMay = must(await h.store.put(putInput({ seed: 2 })));
+    const lastApril = must(
+      await h.store.put(putInput({ seed: 2, createdAt: new Date("2026-04-01Z") })),
+    );
+    const lastEntries = new Set([lastMay.descriptionUrl, lastApril.descriptionUrl]);
+    const list = vi.fn(async (url: string, opts?: { cursor?: { url: string } }) => {
+      const page = await h.storage.list(url);
+      const items = page.items.filter((entry) => lastEntries.has(entry.url) === !!opts?.cursor);
+      return { ...page, items, next: opts?.cursor ? null : { url: `${url}continuation` } };
+    });
+    const store = await h.reopen({ storage: { ...h.storage, list } });
+    const start = async (shard: string) =>
+      must(await store.list({ shard, limit: 1 })).next as string;
+    const first = await start(mayUrl);
+    const second = await start(aprilUrl);
+    const wrongShard = encodeCursor({ ...decodeCursor(second), page: decodeCursor(first).page });
+    list.mockClear();
+    expect(await store.list({ cursor: wrongShard, shard: aprilUrl })).toEqual(invalidCursor);
+    expect(list).not.toHaveBeenCalled();
+    const resumed = await Promise.all([
+      store.list({ shard: mayUrl, cursor: first }),
+      store.list({ shard: aprilUrl, cursor: second }),
+    ]);
+    expect(resumed.map((result) => must(result).items[0]?.descriptionUrl)).toEqual([
+      lastMay.descriptionUrl,
+      lastApril.descriptionUrl,
+    ]);
+    expect(list.mock.calls.map(([url, opts]) => [url, opts?.cursor?.url]).sort()).toEqual(
+      [
+        [mayUrl, `${mayUrl}continuation`],
+        [aprilUrl, `${aprilUrl}continuation`],
+      ].sort(),
+    );
+  });
+
+  it("rejects a cycle across public cursors using history since the last reopen", async () => {
     const { store, original, shard, list, reopen } = await fixture();
     const second = `${shard}?page=2`;
     const third = `${shard}?page=3`;
@@ -185,8 +323,9 @@ describe("LWS month page walk", () => {
     let page = must(await store.list({ shard, limit: 1 }));
     const reopened = await reopen();
     page = must(await reopened.list({ shard, limit: 1, cursor: page.next as string }));
-    const cold = await reopen();
-    expect(await cold.list({ shard, limit: 1, cursor: page.next as string })).toEqual(badListing);
+    expect(await reopened.list({ shard, limit: 1, cursor: page.next as string })).toEqual(
+      badListing,
+    );
     expect(list.mock.calls.slice(-3).map(([, opts]) => opts?.cursor?.url)).toEqual([
       undefined,
       second,

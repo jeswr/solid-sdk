@@ -3,7 +3,7 @@ name: pod-media-store
 description: Use when storing, listing, editing or deleting a binary plus its RDF description document in a Solid or LWS pod with @jeswr/pod-media-store, wiring its parse/build/locate callbacks, exposure check or delete journal, or maintaining this package.
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
-<!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
 
 # @jeswr/pod-media-store
 
@@ -18,6 +18,10 @@ Call `store.list({ shard: month.url, limit, cursor, signal })` with the same mon
 each page. Use the URLs returned by discovery so equal LWS titles remain distinct. Empty
 libraries and years are valid. Propagate a failed listing, including a cycle, a page cap
 or an abort. The ordinary and scoped walks use the same candidate and skip rules.
+
+On LWS, `listShards()` trusts the server's year listing to identify month containers
+within the storage. Use those URLs for navigation. Make authorisation decisions
+independently of a URL's presence in the listing.
 
 Rules that must survive any change:
 
