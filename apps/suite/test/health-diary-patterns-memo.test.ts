@@ -67,7 +67,21 @@ it("does not rerun the analysis while the window form is edited", async () => {
     },
     { timeout: 10000 },
   );
-  const before = { ...calls };
+  // Let the initial load settle (a slow runner may still deliver a refreshed entry list) so only
+  // the typing below is measured.
+  let before = { ...calls };
+  await vi.waitFor(
+    async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      });
+      const settled = { ...calls };
+      const stable = settled.patterns === before.patterns && settled.triggers === before.triggers;
+      before = settled;
+      expect(stable).toBe(true);
+    },
+    { timeout: 10000, interval: 0 },
+  );
   // Typing re-renders the view; the entries, window and clock are unchanged.
   for (const value of ["3", "4", "5"]) await type("#hlt-pattern-min", value);
   expect(calls).toEqual(before);
