@@ -382,6 +382,14 @@ export class ContactsController {
       ...(await this.loadTrash(book.url)),
     };
   }
+  /** Whether `url` is a contact document of this address book (not its trash). */
+  private ownDocument(url: string) {
+    try {
+      return this.trashOriginal(this.bookUrl, url) === url;
+    } catch {
+      return false;
+    }
+  }
   /** A trashed contact may only return to a person document inside its own book container. */
   private trashOriginal(bookUrl: string, original: string) {
     const url = decodeContactRef(bookUrl, encodeContactRef(bookUrl, original));
@@ -514,9 +522,11 @@ export class ContactsController {
     for (;;) {
       const entry = outbox.list()[0];
       if (!entry || !this.online || this.offline) return;
-      // Already saved (by another tab, or before this tab closed): nothing left to do.
+      // Already saved (by another tab, or before this tab closed): nothing left to do. An add
+      // outside this address book (a damaged or altered queue) is never written.
       const saved =
-        entry.kind === "create" && this.baseline.people.some((p) => p.url === entry.url);
+        entry.kind === "create" &&
+        (this.baseline.people.some((p) => p.url === entry.url) || !this.ownDocument(entry.url));
       this.replaying = entry.id;
       try {
         if (!saved)
@@ -638,6 +648,7 @@ export class ContactsController {
     if (this.queues())
       return this.enqueue((outbox) => {
         this.book(this.current.data);
+        if (!this.ownDocument(url)) throw new TypeError("Invalid contact reference");
         validateContact(data);
         return outbox.queueCreate(url, data);
       }).then(() => `${url}#this`);

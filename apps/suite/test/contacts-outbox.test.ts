@@ -231,6 +231,33 @@ describe("Contacts offline outbox", () => {
     expect(pod.writes).toHaveLength(writes);
   });
 
+  it("never writes a queued add outside this address book, and refuses one offline", async () => {
+    const storage = new MemoryIntentStorage();
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup(storage);
+    await goOffline();
+    for (const url of [
+      "https://evil.example/x.ttl",
+      `${ROOT}contacts/.trash/x.ttl`,
+      `${ROOT}contacts/people/x.ttl#frag`,
+    ])
+      await expect(controller.create({ name: "Out" }, url)).rejects.toThrow(
+        "Invalid contact reference",
+      );
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith("Invalid contact reference");
+    // An altered queue is dropped without a write.
+    storage.setItem(
+      outbox.key,
+      JSON.stringify([
+        { id: "1", kind: "create", url: "https://evil.example/x.ttl", data: { name: "Out" } },
+      ]),
+    );
+    const writes = pod.writes.length;
+    await reconnect();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(pod.writes).toHaveLength(writes);
+  });
+
   it("queues while the shell reports offline, and replays when it is back", async () => {
     const { controller, pod, outbox } = await outboxSetup();
     controller.setOnline(false);
