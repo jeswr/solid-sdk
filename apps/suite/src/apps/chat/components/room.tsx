@@ -453,7 +453,10 @@ export function RoomView({
           <AppHeading>
             <RoomName room={data} />
           </AppHeading>
-          <ul className="chat-members" aria-label={`${data.members.length} members`}>
+          <ul
+            className="chat-members"
+            aria-label={`${data.members.length} ${data.members.length === 1 ? "member" : "members"}`}
+          >
             {data.members.slice(0, 4).map((member) => (
               <MemberAvatar key={member} webId={member} />
             ))}

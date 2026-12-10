@@ -32,6 +32,7 @@ export function canRemoveMember(room: Room, actor: string, member: string): bool
 /** A details-pane action that needs a connection and a confirmation before it runs. */
 function ConfirmAction({
   label,
+  accessibleLabel,
   title,
   description,
   busyLabel,
@@ -40,6 +41,8 @@ function ConfirmAction({
   failed,
 }: {
   label: string;
+  /** The trigger's name, starting with `label`, so each row's button is told apart. */
+  accessibleLabel: string;
   title: ReactNode;
   description: string;
   busyLabel: string;
@@ -52,7 +55,13 @@ function ConfirmAction({
   return (
     <>
       <RequiresOnline>
-        <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-label={accessibleLabel}
+          onClick={() => setOpen(true)}
+        >
           {label}
         </Button>
       </RequiresOnline>
@@ -90,25 +99,18 @@ function ConfirmAction({
 }
 
 /**
- * The creator's Remove control for one member. The person loses access to the room; what they
- * already posted stays in its history.
+ * The creator's Remove control for one member, named for them (`name` is plain text). The person
+ * loses access to the room; what they already posted stays in its history.
  */
-export function RemoveMember({
-  room,
-  webId,
-  name,
-}: {
-  room: Room;
-  webId: string;
-  name: ReactNode;
-}) {
+export function RemoveMember({ room, webId, name }: { room: Room; webId: string; name: string }) {
   const actions = useChatActions();
   return (
     <ConfirmAction
       label="Remove"
+      accessibleLabel={`Remove ${name}`}
       busyLabel="Removing…"
       title={<>Remove {name} from this room?</>}
-      description="They will no longer be able to read or post here. Messages they already sent stay in the conversation."
+      description="They will no longer be able to read or post here. Messages and files they already shared stay in the room."
       run={() => actions.removeMembers(room.url, [webId])}
       done="Removed from this room"
       failed={(failure) =>
@@ -126,6 +128,7 @@ export function DeleteFile({ room, file }: { room: Room; file: string }) {
   return (
     <ConfirmAction
       label="Delete"
+      accessibleLabel={`Delete ${attachmentLabel(file)}`}
       busyLabel="Deleting…"
       title={`Delete ${attachmentLabel(file)}?`}
       description="Everyone in this room loses the file. Messages that link to it will show a link that no longer opens. This can't be undone."
