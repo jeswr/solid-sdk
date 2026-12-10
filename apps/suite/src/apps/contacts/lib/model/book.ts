@@ -149,6 +149,20 @@ export class ContactsModel {
     await this.transport.commit([replacement(person, dataset), replacement(people, index)]);
   }
 
+  /**
+   * Set the people index's names of these contacts (`id` → name), conditionally on the index as
+   * read. It repairs names an edit left stale when its contact document was saved but the index
+   * write was not (the edit's two writes are not atomic).
+   */
+  async renameIndexEntries(
+    people: Snapshot<readonly { id: string }[]>,
+    names: ReadonlyMap<string, string>,
+  ): Promise<void> {
+    const index = new Store([...people.dataset]);
+    for (const [id, name] of names) new Contact(id, index, DataFactory).name = name;
+    await this.transport.commit([replacement(people, index)]);
+  }
+
   async createGroup(
     book: Snapshot<AddressBookData>,
     data: ContactGroupData,

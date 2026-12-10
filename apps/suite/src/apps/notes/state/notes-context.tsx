@@ -20,8 +20,19 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteFailures } from "../components/note-failures";
 import { ShareNote } from "../components/share-note";
-import { NoteMoveBlockedError } from "../lib/model/errors";
-import { type NoteColour, rekeyPreferences, togglePinned } from "../lib/model/prefs";
+import {
+  NoteMoveBlockedError,
+  NoteMoveCleanupError,
+  NoteMoveUncertainError,
+} from "../lib/model/errors";
+import {
+  carryPreferences,
+  forgetPreferences,
+  hasPreferences,
+  type NoteColour,
+  rekeyPreferences,
+  togglePinned,
+} from "../lib/model/prefs";
 import {
   createNotesStore,
   type NoteChanges,
@@ -245,8 +256,42 @@ function useNotesValue(session: PodSession) {
     // Cards can act on a draft whose dialog has already unmounted. Finish that
     // writer before moving its URL, so it cannot recreate the old source later.
     const saved = await pending.flush(note, (...args) => store.save(...args));
-    const moved = await mutations[action](saved);
-    updatePrefs((value) => rekeyPreferences(value, note.url, moved.url));
+    // The pin and colour wait where the move puts the note before it starts, so a page that
+    // goes away before the move finishes keeps them. A destination with its own, or a name
+    // another listed note already has (the move then takes a suffixed name), is left alone.
+    const target = store.destinationOf(saved, action);
+    const taken = [...(active.data ?? []), ...(archived.data ?? []), ...(trashed.data ?? [])].some(
+      (item) => item.url === target,
+    );
+    let lent = false;
+    if (target && !taken)
+      updatePrefs((value) => {
+        lent = !hasPreferences(value, target);
+        return lent ? carryPreferences(value, note.url, target) : value;
+      });
+    let moved: StoredNote;
+    try {
+      moved = await mutations[action](saved);
+    } catch (error) {
+      // Nothing moved, unless the move can't be confirmed or its new copy couldn't be removed
+      // (a copy remains at the destination then, and keeps what was lent).
+      if (
+        lent &&
+        !(error instanceof NoteMoveUncertainError || error instanceof NoteMoveCleanupError)
+      )
+        updatePrefs((value) => forgetPreferences(value, target as string));
+      throw error;
+    }
+    // What was lent is rebuilt from the source's current pin and colour, so a change made during
+    // the move (an unpin, a cleared colour) is kept; a taken name sent the note elsewhere, and
+    // the name's owner gets back what it had (nothing).
+    updatePrefs((value) =>
+      rekeyPreferences(
+        lent ? forgetPreferences(value, target as string) : value,
+        note.url,
+        moved.url,
+      ),
+    );
     return moved;
   };
   /** Make one change kept on this device; label changes merge with the labels in the pod. */

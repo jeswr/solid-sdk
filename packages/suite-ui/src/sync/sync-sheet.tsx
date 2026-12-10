@@ -139,7 +139,7 @@ export function SyncSheet({
           )}
         </section>
         <SheetFooter>
-          {snapshot.pending.length > 0 && (
+          {snapshot.pending.some((item) => !item.appQueued) && (
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger asChild>

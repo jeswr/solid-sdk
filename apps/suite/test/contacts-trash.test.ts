@@ -18,6 +18,7 @@ import {
   trashDocument,
   trashedPerson,
 } from "../src/apps/contacts/lib/model/trash";
+import type { QueuedDeleteToken } from "../src/apps/contacts/state/controller";
 import { ContactsController } from "../src/apps/contacts/state/controller";
 import { type DeleteToken, IntentRunner, newIntent } from "../src/apps/contacts/state/intents";
 import { type Intent, IntentJournal } from "../src/apps/contacts/state/journal";
@@ -82,7 +83,7 @@ async function harness() {
   );
   const storage = new MemoryIntentStorage();
   const errors = vi.fn();
-  const deleted = vi.fn<(token: DeleteToken) => void>();
+  const deleted = vi.fn<(token: DeleteToken | QueuedDeleteToken) => void>();
   const fresh = () =>
     new ContactsController(pod.fetch, ROOT, WEBID, errors, () => storage, deleted);
   const controller = fresh();
@@ -229,7 +230,7 @@ describe("Contacts app-managed trash", () => {
       labels: [`${FRIENDS}#this`],
       contact: { name: "Alice" },
     });
-    const token = await deletion;
+    const token = (await deletion) as DeleteToken;
     expect(token.trash).toMatch(/^https:\/\/pod\.example\/alice\/contacts\/\.trash\/.+\.ttl$/);
     expect(deleted).toHaveBeenCalledWith(token);
     expect(storage.length).toBe(0);
@@ -509,7 +510,7 @@ describe("Contacts app-managed trash", () => {
     journal.put(
       newIntent("delete", BOOK, ALICE, { person: await saveDocument(person), labels: [FRIENDS] }),
     );
-    const token = await controller.delete(`${ALICE}#this`);
+    const token = (await controller.delete(`${ALICE}#this`)) as DeleteToken;
     expect(token.trash).toBeUndefined();
     expect(trashFiles()).toEqual([]);
     await controller.undo(token);
