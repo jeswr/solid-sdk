@@ -412,7 +412,14 @@ async function holdsDirectAccess(
   place: string,
   agent: string,
 ): Promise<boolean> {
-  const snapshot = await loadPermissions({ fetch, storage, webId, resource: place });
+  // Only the place's own policy matters, so the records folder is not read once per place.
+  const snapshot = await loadPermissions({
+    fetch,
+    storage,
+    webId,
+    resource: place,
+    records: "skip",
+  });
   if (snapshot.failures.length || snapshot.truncated) throw new TargetUnreadableError();
   return snapshot.rows.some(
     (row) =>

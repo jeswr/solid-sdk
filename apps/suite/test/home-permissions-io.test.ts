@@ -804,6 +804,53 @@ describe("grant records and purpose labels", () => {
     expect(dpvPurposeLabel(`${DPV}Unknown`)).toBeUndefined();
     expect(dpvPurposeLabel("urn:Personalisation")).toBeUndefined();
   });
+  it("uses records only from an owner-only folder when asked, and can skip them (sst-6c73, sst-j3lo)", async () => {
+    const records = `${ROOT}settings/access-records/`;
+    const grant = `${records}grant.ttl`;
+    const pod = fixture({
+      [records]: { body: listing(records, [grant]) },
+      [grant]: { body: `${PREFIX} <> dct:created "2025-01-01"; accm:expiresAt "2030-01-01".` },
+      [`${ROOT}.acl`]: {
+        body: acl(
+          ROOT,
+          `<#bob> a acl:Authorization; acl:agent <${BOB}>; acl:accessTo <${ROOT}>; acl:mode acl:Read; accm:grantRef <${grant}>.`,
+        ),
+      },
+    });
+    const checked: string[] = [];
+    const trusted = await pod.load({
+      recordsOwnerOnly: async (folder) => {
+        checked.push(folder);
+        return true;
+      },
+    });
+    expect(checked).toEqual([records]);
+    expect(trusted.recordsUntrusted).toBeUndefined();
+    expect(trusted.rows[0]!.lines[0]!.expiresAt).toBe("2030-01-01T00:00:00.000Z");
+    for (const recordsOwnerOnly of [
+      async () => false,
+      async () => {
+        throw new Error("check failed");
+      },
+    ]) {
+      const untrusted = await pod.load({ recordsOwnerOnly });
+      expect(untrusted.recordsUntrusted).toBe(true);
+      expect(untrusted.rows[0]!.lines[0]!.expiresAt).toBeUndefined();
+      expect(untrusted.rows[0]!.id).toBe(BOB);
+    }
+    pod.fetch.mockClear();
+    const skipped = await pod.load({ records: "skip", recordsOwnerOnly: async () => false });
+    expect(skipped.recordsUntrusted).toBeUndefined();
+    expect(skipped.rows[0]!.id).toBe(BOB);
+    expect(pod.fetch.mock.calls.some(([url]) => String(url).startsWith(records))).toBe(false);
+    // An empty folder has nothing to believe, so it needs no check.
+    const empty = fixture({ [records]: { body: listing(records, []) } });
+    await empty.load({
+      recordsOwnerOnly: async () => {
+        throw new Error("not called");
+      },
+    });
+  });
   it("treats a missing records folder as empty, but reports unreadable records", async () => {
     const pod = fixture();
     expect((await readGrantRecords(pod.fetch, ROOT)).size).toBe(0);
