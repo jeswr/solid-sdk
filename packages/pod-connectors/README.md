@@ -1702,7 +1702,10 @@ Non-JSON readers retain chunk slices with independent UTF-8 byte limits:
 64 KiB per XML tag, 1 MiB per XML text node or text line, and 4 MiB per
 CSV data record (including quotes and embedded newlines). XML character data,
 comments and CDATA retain no text. Apple Health retains only `Workout` tags;
-ignored tag attributes are scanned without buffering. Oversized tags, text nodes, lines and CSV
+ignored tag attributes are scanned without buffering. Of a retained tag, only the attributes
+that are read are kept: Apple Health asks `parseAttrs` for its six workout attributes and the
+Pocket HTML reader for `href`, `time_added` and `tags` in any case, so a tag's other
+attributes build no map (GPX track points already did this for `lat`/`lon`). Oversized tags, text nodes, lines and CSV
 records are discarded through the next safe boundary and counted in
 `report.skipped` and `report.state.counts.skipped`. Unterminated XML markup or
 quoted CSV records fail with an explicit error. A skipped WhatsApp line also
