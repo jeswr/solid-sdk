@@ -145,7 +145,10 @@ function destinationChecks(
    * Best effort: each delete is bound to an empty listing's validator (a container that gained
    * a member, or changed at all, stays), goes through the client a run cancellation cannot stop
    * with its own deadline, and asks the guard first; the first container that cannot be removed
-   * ends the clean-up, since its parents are then not empty.
+   * ends the clean-up, since its parents are then not empty. Not atomic with other writers:
+   * another verifier may meanwhile have met this container (a 412 on its create) and be about to
+   * write into it; deleting it then lets that write recreate it implicitly. Its parent was proven
+   * owner-only and its confirmation re-checks, so that costs the write, not privacy.
    */
   async function removeCreated(created: string[], guard?: MutationGuard) {
     for (const url of created.reverse()) {
@@ -211,19 +214,28 @@ function destinationChecks(
     // Containers this call creates. A refusal removes them again, so a refused write leaves no
     // empty folder behind; one somebody else created (a 412 on create) is never listed.
     const created: string[] = [];
-    // A stored document may have its own policy even in an owner-only container.
-    const verified =
-      (await ensureContainer(storage, new URL(".", url).href, created, guard)) &&
-      ((await exists(storage, url, "resource"))
-        ? await privateAccess(storage, url, signal)
-        : !preset ||
-          (await checkPresetAccess({
-            storage,
-            url,
-            ownerWebId,
-            acpDialect,
-            ...(signal && { signal }),
-          })));
+    let verified: boolean;
+    try {
+      // A stored document may have its own policy even in an owner-only container.
+      verified =
+        (await ensureContainer(storage, new URL(".", url).href, created, guard)) &&
+        ((await exists(storage, url, "resource"))
+          ? await privateAccess(storage, url, signal)
+          : !preset ||
+            (await checkPresetAccess({
+              storage,
+              url,
+              ownerWebId,
+              acpDialect,
+              ...(signal && { signal }),
+            })));
+    } catch (error) {
+      // A rejection after a create (a failed HEAD or create, a conflict, an abort) is a refusal
+      // too: take the created containers away, then rethrow. Clean-up uses the unsignalled
+      // client with its own deadline, so it still runs after an abort.
+      await removeCreated(created, guard);
+      throw error;
+    }
     if (!verified) await removeCreated(created, guard);
     signal?.throwIfAborted();
     return verified;

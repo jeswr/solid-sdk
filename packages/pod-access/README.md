@@ -105,7 +105,13 @@ is sent with `If-Match` on it through the client a run cancellation cannot stop,
 `confirmationTimeoutMs` deadline; `beforeWrite`'s guard is asked before each delete, and a
 refusal ends the clean-up quietly (the verdict stays `false`). The first container that cannot
 be removed ends it as well, since its parents are then not empty. Clean-up is best effort and
-never changes the verdict; a rejection (abort, guard refusal, failed create) removes nothing.
+never changes the verdict. A verification that rejects after creating containers (a failed
+HEAD, a create that fails other than with 412 or times out, an owner-only conflict, an abort)
+removes them the same way before the rejection propagates; only a guard refusal removes nothing.
+The clean-up races other writers: a concurrent verifier that met one of these containers (a 412
+on its create) may be about to write into it when this clean-up deletes it, and its write then
+recreates the container implicitly with inherited access. The parent was proven owner-only and
+the after-write confirmation re-checks, so this can cost that write, not privacy.
 
 **Audience comparison for shared documents.** `checkAudienceWithin({ storage, source,
 destination, ownerWebId, acpDialect?, signal? })` resolves `{ within: true }` when everyone the
@@ -115,7 +121,9 @@ copying a document shared with specific people into a folder that is not owner-o
 Copy to Docs): owner-only destinations stay the simple case, and a destination whose audience is a
 subset of the note's reaches nobody new. Both audiences are read as `checkOwnerOnly` reads
 access (the effective WAC ACL with inheritance, or every ACP ancestor's member policies, and a
-container's member defaults), on the model `storage.features` names with a trusted `acpDialect`,
+destination container's member defaults; a source container's own members-only grants, WAC
+`acl:default`-only rules or ACP `acp:memberAccessControl`, are left out because they admit nobody
+to the source itself), on the model `storage.features` names with a trusted `acpDialect`,
 or per URL as detected (`acpDialect: 'detect'`). It is conservative both ways: the source counts
 only unconditional single-principal grants (public, authenticated agents, a WebID, a group IRI)
 without exclusions, and any source denial makes it `undecided`; every destination grant counts,
@@ -138,8 +146,10 @@ named the way its container names its own access document: the container's adver
 minus the container URL must be a suffix such as `.acl`, `.acr` or `?ext=acr`, else it refuses. An
 absent candidate (revalidated 404) passes. An existing one passes only when every rule naming the
 document is held by the exact owner, read under the vocabulary it shows: WAC, or ACP in
-`acpDialect` (`'detect'`: the dialect its modes show; without a dialect ACP refuses). Empty,
-unreadable, unparseable or unexpected documents refuse. It only ever adds a refusal, and a server
+`acpDialect` (`'detect'`: the dialect its modes show; without a dialect ACP refuses). The model
+it shows must be the pod's: the one `storage.features` names, else ACP when the container
+advertises an `acp:accessControl` relation or `acpDialect` is `'css'` or `'ess'` (so a WAC-shaped
+document on an ACP pod refuses). Empty, unreadable, unparseable or unexpected documents refuse. It only ever adds a refusal, and a server
 that names access documents in another way is not covered: the after-write confirmation remains
 the check of record. Only an aborted `signal` rejects.
 
@@ -946,12 +956,21 @@ source ACL. `removeGrant([folder], agent)` changes only the folder's ACL, so the
 copies. After removing the folder role, call:
 
 ```ts
+const all = { removed: [] as string[], remaining: [] as string[], failed: [] as unknown[], unchecked: [] as string[] };
 let copies = await removeCopiedGrants(folderUrl, agent, { fetch: authFetch, webId });
-while (copies.status === 'more')
+for (;;) {
+  // Each call reports only its own places: accumulate them.
+  all.removed.push(...copies.removed);
+  all.remaining.push(...copies.remaining);
+  all.failed.push(...copies.failed);
+  all.unchecked.push(...copies.unchecked);
+  if (copies.status !== 'more') break;
   copies = await removeCopiedGrants(folderUrl, agent, { fetch: authFetch, webId, resumeFrom: copies.next });
-// Accumulate removed/remaining/failed/unchecked across the calls.
-// status 'done': everything reached; 'partial': some places failed or could not be checked.
-// remaining: places where the agent still holds (or may hold) access of their own.
+}
+// The last status is sticky across the walk: the cursor carries earlier calls' failures, so
+// 'done' means everything was reached and nothing failed in any call; 'partial' means some
+// places failed or could not be checked (all.failed, all.unchecked).
+// all.remaining: places where the agent still holds (or may hold) access of their own.
 ```
 
 It lists the folder breadth first (`maxResources` default 1000, `maxDepth` default 16; listings
@@ -979,8 +998,17 @@ below the first folder the call lists, the result carries `next`, a JSON-safe cu
 still to list, each with what its members inherit for the agent and the last member handled, plus
 the access documents whose copies count as made inside the folder), and `status: 'more'`. Pass it
 back as `resumeFrom` with the same folder and agent to go on; the cursor is checked against the
-folder, the agent and `root` before any request and refused (`unsupported`) otherwise. A resumed
-call reports only the places it reaches (the folder's own access is reported by the first call).
+folder, the agent and `root` before any request, and its source documents against the folder
+(each must lie inside it, or be the folder's own access document) once that is read, and refused
+(`unsupported`) otherwise. `maxResources` must be a positive integer and `maxDepth` an integer of
+at least 0; other values throw a `RangeError` before any request. A resumed call reports only
+the places it reaches (the folder's own access is reported by the first call), but the cursor
+carries a `partial` mark once any call failed or left a folder unchecked, so the walk's final
+`status` is `partial` rather than `done`. The cursor's per-folder `reaches` are a snapshot from
+the call that made it and are not re-read: a folder's sharing changed between calls (the agent
+shared again on a folder, say) is not seen by the resumed walk, which may then remove copies that
+should now stay. After changing sharing inside the folder, start a new walk instead of resuming.
+An edited cursor can only make the walk remove copies inside the folder, never touch others.
 Folders whose listing could not be read, or not in full (a member `@jeswr/ldp-container`
 rejects, a listing that does not describe the folder), are listed in `unchecked`. When the walk
 is over, `status` is `done` if nothing failed and nothing was left unchecked, else `partial`:

@@ -748,7 +748,9 @@ describe("removeCopiedGrants resumable walk", () => {
       ...options,
       resumeFrom: first.next,
     });
-    expect(second).toMatchObject({ removed: [], remaining: [nested], status: "done" });
+    // The first call failed `sub`: the cursor carries that, so the walk ends partial (r4 M4).
+    expect(first.next?.partial).toBe(true);
+    expect(second).toMatchObject({ removed: [], remaining: [nested], status: "partial" });
   });
 
   it("reports folders it could not list in full as unchecked, and the walk as partial", async () => {
@@ -804,6 +806,8 @@ describe("removeCopiedGrants resumable walk", () => {
       { ...next, pending: [{ ...entry, after: 1 }] },
       { ...next, sources: [`https://elsewhere.example/.acl`] },
       { ...next, sources: "x" },
+      { ...next, partial: false },
+      { ...next, partial: "yes" },
       { ...next, pending: [null] },
     ];
     const before = mem.calls.length;
@@ -821,5 +825,79 @@ describe("removeCopiedGrants resumable walk", () => {
       resumeFrom: { ...next, pending: [{ url: sub, depth: 1, reaches: ["read"] }] },
     });
     expect(accepted.status).toBe("done");
+  });
+
+  // r4 review M4: earlier calls' failures stay in the final status.
+  it("keeps a resumed walk partial when an earlier call failed", async () => {
+    const { mem, options } = await shared();
+    mem.intercept((url, init) =>
+      url === `${file}.acl` && init.method === "PUT"
+        ? new Response(null, { status: 500 })
+        : undefined,
+    );
+    const first = await removeCopiedGrants(folder, bobRef, { ...options, maxResources: 1 });
+    expect(first).toMatchObject({ status: "more", failed: [{ url: file }] });
+    expect(first.next?.partial).toBe(true);
+    mem.intercept(() => undefined);
+    let result = first;
+    const statuses = [];
+    while (result.status === "more") {
+      result = await removeCopiedGrants(folder, bobRef, {
+        ...options,
+        maxResources: 1,
+        resumeFrom: JSON.parse(JSON.stringify(result.next)),
+      });
+      statuses.push(result.status);
+      expect(result.failed).toEqual([]);
+      if (result.next) expect(result.next.partial).toBe(true);
+    }
+    expect(statuses.at(-1)).toBe("partial");
+  });
+
+  // r4 review L1: limits that would spin or remove the bound are refused before any request.
+  it.each([
+    { maxResources: 0 },
+    { maxResources: -1 },
+    { maxResources: Number.NaN },
+    { maxResources: 1.5 },
+    { maxResources: Number.POSITIVE_INFINITY },
+    { maxDepth: -1 },
+    { maxDepth: Number.NaN },
+    { maxDepth: 0.5 },
+  ])("refuses the limits %o before any request", async (limits) => {
+    const { mem, options } = setup();
+    await expect(removeCopiedGrants(folder, bobRef, { ...options, ...limits })).rejects.toThrow(
+      RangeError,
+    );
+    expect(mem.calls).toEqual([]);
+  });
+
+  // r4 review L2: a cursor's source documents must lie inside the folder.
+  it("refuses a cursor naming a source document outside the folder, before any write", async () => {
+    const { mem, options } = await shared();
+    const first = await removeCopiedGrants(folder, bobRef, { ...options, maxResources: 1 });
+    const next = first.next as RemoveCopiedGrantsCursor;
+    const writes = mem.writes().length;
+    const error = await removeCopiedGrants(folder, bobRef, {
+      ...options,
+      resumeFrom: { ...next, sources: [...next.sources, `${root}elsewhere/.acl`] },
+    }).catch((e: unknown) => e);
+    expect(isRoleError(error) && error.code).toBe("unsupported");
+    expect(mem.writes().length).toBe(writes);
+  });
+
+  it("accepts a cursor naming the folder's own access document outside the folder", async () => {
+    const { mem, options } = setup();
+    const folderAcl = `${root}acls/notes.acl`;
+    mem.advertise(folder, folderAcl);
+    mem.put(folderAcl, required(mem.docs.get(`${folder}.acl`)).body);
+    const first = await removeCopiedGrants(folder, bobRef, { ...options, maxDepth: 0 });
+    expect(first.next?.sources).toContain(folderAcl);
+    // Places below refuse an access document outside their own scope, so the walk is partial.
+    const second = await removeCopiedGrants(folder, bobRef, {
+      ...options,
+      resumeFrom: JSON.parse(JSON.stringify(first.next)),
+    });
+    expect(second.status).toBe("partial");
   });
 });

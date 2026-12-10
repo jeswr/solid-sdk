@@ -170,6 +170,12 @@ export type OwnerOnlyAutoResult = OwnerOnlyResult & {
 interface Audience {
   grants: Grant[];
   denials: boolean;
+  /**
+   * Collect only grants that apply to the url itself: a container's own members-only grants
+   * (WAC `acl:default`-only rules, ACP `acp:memberAccessControl`) are left out. Set for a
+   * source, whose audience must never be overstated; a destination keeps them (erring wider).
+   */
+  own?: boolean;
 }
 
 interface Inspection {
@@ -278,7 +284,8 @@ async function inspect(
           (current === url && !container && grant.appliesTo === "members")
         )
           continue;
-        audience?.grants.push(grant);
+        if (!(audience?.own && current === url && grant.appliesTo === "members"))
+          audience?.grants.push(grant);
         // Exclusions and denials cannot make a potentially non-owner grant private here.
         // Requiring the exact supplied identity is the only accepted owner restriction.
         for (const clause of grant.who.length ? grant.who : [[]]) {
@@ -424,8 +431,10 @@ const DOCUMENT_SUFFIX = /^(?:\.[A-Za-z]{1,16}|\?ext=[a-z]{1,16})$/;
  * `?ext=acr`); a container whose document is named any other way refuses. A candidate that is
  * absent (revalidated 404) passes. One that exists passes only when every rule naming the
  * resource is held by the exact owner, read under the vocabulary the document shows: WAC, or ACP
- * in `acpDialect` (`"detect"`: the dialect its modes show). Everything else refuses (`false`),
- * including an empty or unreadable document and one in an unexpected dialect. It can only add a
+ * in `acpDialect` (`"detect"`: the dialect its modes show). The shown model must also be the
+ * pod's: the one `storage.features` names, else ACP when the container advertises an ACP relation
+ * or `acpDialect` is `"css"` or `"ess"`. Everything else refuses (`false`), including an empty
+ * or unreadable document and one in an unexpected model or dialect. It can only add a
  * refusal to the container check; a server that names access documents another way is not
  * covered. Rejects only with an aborted `signal`'s reason.
  */
@@ -464,6 +473,18 @@ async function preset(options: {
     const { dataset } = document;
     const model = shownModel(dataset, false);
     if (model !== "wac" && model !== "acp") return false;
+    // Judge the candidate only under the model the pod is configured for: the model the
+    // storage's features name, else ACP when the container advertises an ACP relation or the
+    // caller states an ACP dialect. A document showing another model refuses.
+    const features = storage.features.accessControl;
+    const configured =
+      features.state === "available" &&
+      (features.detail.model === "wac" || features.detail.model === "acp")
+        ? features.detail.model
+        : found.acpLink || acpDialect === "css" || acpDialect === "ess"
+          ? "acp"
+          : undefined;
+    if (configured !== undefined && configured !== model) return false;
     const shown = model === "acp" ? shownDialect(dataset) : "css";
     if (!shown || (model === "acp" && acpDialect !== "detect" && acpDialect !== shown))
       return false;
@@ -502,7 +523,9 @@ function covers(source: Subject, target: Subject): boolean {
  * Whether everyone `destination`'s access lets in (other than the exact owner) already has at
  * least the same modes on `source`: a shared document may then be copied to a destination that
  * is not owner-only without reaching anyone new. Both audiences are read like `checkOwnerOnly`
- * reads access (a container's member defaults included), on the model `storage.features`
+ * reads access (a destination container's member defaults included; a source container's own
+ * members-only grants, such as WAC `acl:default`-only rules or ACP `acp:memberAccessControl`, are
+ * left out, since they admit nobody to the source itself), on the model `storage.features`
  * names, or per URL as detected (`acpDialect: "detect"`, as `checkOwnerOnlyAuto` does). The
  * comparison is conservative in both directions: the source counts only unconditional
  * single-principal grants (public, authenticated agents, a WebID, a group IRI) without
@@ -522,9 +545,9 @@ export async function checkAudienceWithin(options: {
   signal?: AbortSignal | undefined;
 }): Promise<AudienceResult> {
   return withSignal(options.storage, options.signal, async (storage) => {
-    const read = (url: string) => audienceOf({ ...options, storage, url });
-    const source = await read(options.source);
-    const destination = source && !source.denials && (await read(options.destination));
+    const read = (url: string, own: boolean) => audienceOf({ ...options, storage, url }, own);
+    const source = await read(options.source, true);
+    const destination = source && !source.denials && (await read(options.destination, false));
     if (!destination) return { within: false, reason: "undecided" };
     const certain = source.grants.filter((grant) => !grant.except.length);
     for (const grant of destination.grants)
@@ -548,12 +571,15 @@ export async function checkAudienceWithin(options: {
   });
 }
 
-async function audienceOf(options: {
-  storage: Storage;
-  url: string;
-  ownerWebId: string;
-  acpDialect?: "css" | "ess" | "detect" | undefined;
-}): Promise<Audience | undefined> {
+async function audienceOf(
+  options: {
+    storage: Storage;
+    url: string;
+    ownerWebId: string;
+    acpDialect?: "css" | "ess" | "detect" | undefined;
+  },
+  own: boolean,
+): Promise<Audience | undefined> {
   const { storage, acpDialect } = options;
   let model: string;
   let dialect = acpDialect === "detect" ? undefined : acpDialect;
@@ -569,7 +595,7 @@ async function audienceOf(options: {
         : "none";
   if (storage.protocol !== "solid" || (model !== "wac" && model !== "acp")) return undefined;
   if (model === "acp" && !dialect) return undefined;
-  const audience: Audience = { grants: [], denials: false };
+  const audience: Audience = { grants: [], denials: false, own };
   try {
     const { result } = await inspect(options, model, dialect, acpDialect === "detect", audience);
     if (!result.private && result.reasons.some((entry) => entry.reason !== "non-owner"))

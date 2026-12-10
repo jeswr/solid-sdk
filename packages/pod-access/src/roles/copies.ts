@@ -14,14 +14,20 @@ const LDP_CONTAINS = "http://www.w3.org/ns/ldp#contains";
 const MAX_LISTING_BYTES = 4 * 1024 * 1024;
 
 export interface RemoveCopiedGrantsOptions extends GrantMutationOptions {
-  /** Most resources looked at below the folder in one call. Default 1000. */
+  /** Most resources looked at below the folder in one call: a positive integer, default 1000. */
   maxResources?: number;
-  /** Most folder levels listed in one call, below the first folder it lists. Default 16. */
+  /**
+   * Most folder levels listed in one call, below the first folder it lists: an integer of at
+   * least 0, default 16. Other values of either limit throw a `RangeError` before any request.
+   */
   maxDepth?: number;
   signal?: AbortSignal;
   /**
    * Go on from where an earlier call for the same folder and agent stopped: pass its `next`.
-   * The cursor is checked against `folder`, the agent and `root` before any request.
+   * The cursor is checked against `folder`, the agent and `root` before any request, and its
+   * `sources` against the folder's own access document once that is read. Its `reaches` are a
+   * snapshot from the earlier call and are not re-read: after changing a folder's sharing,
+   * start a new walk instead of resuming.
    */
   resumeFrom?: RemoveCopiedGrantsCursor;
 }
@@ -43,6 +49,8 @@ export interface RemoveCopiedGrantsCursor {
     readonly after?: string;
   }[];
   readonly sources: readonly string[];
+  /** Set once an earlier call had failures or unchecked folders, so the final status stays `partial`. */
+  readonly partial?: true;
 }
 
 export interface RemoveCopiedGrantsResult {
@@ -56,20 +64,23 @@ export interface RemoveCopiedGrantsResult {
    * whose source still grants them.
    */
   remaining: string[];
-  /** Places that could not be read, or whose change could not be saved. */
+  /** Places that could not be read, or whose change could not be saved (in this call). */
   failed: { url: string; error: unknown }[];
   /**
    * The walk did not reach everything: a limit was hit, or a folder listing could not be read in
    * full. Places beyond that point were not checked.
    */
   incomplete: boolean;
-  /** Folders whose listing could not be read, or not in full: what they hold was not all checked. */
+  /**
+   * Folders whose listing could not be read, or not in full: what they hold was not all checked
+   * (in this call).
+   */
   unchecked: string[];
   /** Present when a limit stopped the walk: call again with it as `resumeFrom` to go on. */
   next?: RemoveCopiedGrantsCursor;
   /**
-   * `done`: everything was reached and nothing failed (`remaining` may still list access the
-   * agent holds). `more`: a limit stopped the walk; resume with `next`. `partial`: the walk is
+   * `done`: everything was reached and nothing failed, in this call or in any earlier call of a
+   * resumed walk (`remaining` may still list access the agent holds). `more`: a limit stopped the walk; resume with `next`. `partial`: the walk is
    * over but some places failed or could not be checked; trying again may not help, so finish
    * those in Permissions (or remove the agent's access to them directly).
    */
@@ -108,7 +119,8 @@ function validCursor(
           (entry.after === undefined ||
             (typeof entry.after === "string" && entry.after.startsWith(entry.url))),
       ) ||
-      !urls(cursor.sources, (url) => scoped(url, root, true) === url)
+      !urls(cursor.sources, (url) => scoped(url, root, true) === url) ||
+      (cursor.partial !== undefined && cursor.partial !== true)
     )
       throw bad();
   } catch {
@@ -222,6 +234,11 @@ export async function removeCopiedGrants(
   if (key === me) throw roleError("owner-lockout", folder, "Cannot remove your own access");
   const maxResources = options.maxResources ?? 1000;
   const maxDepth = options.maxDepth ?? 16;
+  // 0 would never progress (the same cursor every call) and NaN would remove the limit.
+  if (!Number.isSafeInteger(maxResources) || maxResources < 1)
+    throw new RangeError(`maxResources must be a positive integer, got ${maxResources}`);
+  if (!Number.isSafeInteger(maxDepth) || maxDepth < 0)
+    throw new RangeError(`maxDepth must be an integer of at least 0, got ${maxDepth}`);
   const resume = options.resumeFrom && validCursor(options.resumeFrom, folder, key, root);
   const result: RemoveCopiedGrantsResult = {
     model: "wac",
@@ -232,10 +249,16 @@ export async function removeCopiedGrants(
     unchecked: [],
     status: "done",
   };
+  // Failures of earlier calls in a resumed walk, carried by the cursor so the end is never `done`.
+  const earlier = resume?.partial === true;
   const finish = (next?: RemoveCopiedGrantsCursor): RemoveCopiedGrantsResult => {
     if (next) result.next = next;
     if (next || result.unchecked.length) result.incomplete = true;
-    result.status = next ? "more" : result.failed.length || result.incomplete ? "partial" : "done";
+    result.status = next
+      ? "more"
+      : earlier || result.failed.length || result.incomplete
+        ? "partial"
+        : "done";
     return result;
   };
   const implementation = options.implementation ?? "css";
@@ -243,6 +266,11 @@ export async function removeCopiedGrants(
   if (top.model === "acp") return { ...finish(), model: "acp" };
   // The ACLs inside the walk whose answer is known (a folder with no ACL of its own stands in for
   // the ACL it would have). Copies naming any other document are kept.
+  // Copies count as made inside the folder only when their source document is in it or is the
+  // folder's own (each place's document is read within that place, so the walk adds no other);
+  // a cursor naming any other document belongs to another walk.
+  if (resume && !resume.sources.every((url) => url.startsWith(folder) || url === top.ownUrl))
+    throw roleError("unsupported", folder, "This cursor is for another walk");
   const sources = new Set<string>(resume?.sources);
   // Folder URL → the modes its members' effective access gives the agent; null when unknown.
   const reaches = new Map<string, Set<Mode> | null>();
@@ -278,6 +306,9 @@ export async function removeCopiedGrants(
       };
     }),
     sources: [...sources],
+    ...(earlier || result.failed.length || result.unchecked.length
+      ? { partial: true as const }
+      : {}),
   });
   // Each place is read on its own, without the model pin, so a place with no own document
   // reads as inheriting rather than as a model mismatch.

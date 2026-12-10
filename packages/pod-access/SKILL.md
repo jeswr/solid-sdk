@@ -21,58 +21,54 @@ Read this repository's `AGENTS.md` and the package README before edits.
 ## Sharing client
 
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
-Before storing sensitive data use root `checkOwnerOnly({ storage, url, ownerWebId, accessModel?,
-acpDialect? })` (conflict: `isOwnerOnlyConflictError`) or `checkOwnerOnlyAuto`. WAC `private: true`
-needs non-null `head.allow` (else `no-wac-evidence`; non-owner grants still reported; README).
-`checkOwnerOnly` returns the discriminated `OwnerOnlyResult`: `{ private: true }` or
-`{ private: false, reasons: OwnerOnlyReason[] }`, with subject kind, modes and refusal code,
-never raw policies, identifiers or error text. Never build a privacy assertion on `readGrants`,
-`grantsWithRoles`, or caller-only `effective()`: roles omit odd/partial grants.
-Read raw WAC/ACP through the existing offline readers, validate omitted/unknown modes and
-constructs, and fail closed on every parser/discovery/transport uncertainty. WAC inherits defaults
-only after explicit 404s; ACP adds ancestor member policies through storage.root. Revalidate
-access-document HEADs and bind RDF to matching usable ETags; absent/mismatched validators refuse.
-Only HEAD 404 permits WAC inheritance, never a GET 404 after HEAD 200. Containers include their own
-member defaults, without claiming to inspect existing children. Only the exact supplied owner WebID
-may have any modes; groups, public/authenticated agents, other agents and conditional non-owner
-grants must refuse. Unsupported models report that fact. ACP requires a trusted CSS/ESS dialect.
-Keep unsupported matcher forms, partial ACR management, parser complexity and missing/unreadable
-documents closed. Policies above `storage.root` are never examined: reaching the caller-supplied
-root requires its HEAD to advertise `rel="type"` pim:Storage, else `not-storage-root`. Read access
-documents through `storage.read` and the roles 1 MiB bounded reader; refuse targets equal to the
-resource only after URL normalisation. Preserve 100% coverage and document read-time races; this
-check neither locks policies nor proves caller write access.
+Before storing sensitive data use root `checkOwnerOnly({ storage, url, ownerWebId, accessModel?, acpDialect? })`
+(conflict: `isOwnerOnlyConflictError`) or `checkOwnerOnlyAuto`. WAC `private: true` needs non-null `head.allow`
+(else `no-wac-evidence`; non-owner grants still reported; README). `checkOwnerOnly` returns the discriminated
+`OwnerOnlyResult`: `{ private: true }` or `{ private: false, reasons: OwnerOnlyReason[] }`, with subject kind,
+modes and refusal code, never raw policies, identifiers or error text. Never build a privacy assertion on
+`readGrants`, `grantsWithRoles`, or caller-only `effective()`: roles omit odd/partial grants. Read raw WAC/ACP
+through the existing offline readers, validate omitted/unknown modes and constructs, and fail closed on every
+parser/discovery/transport uncertainty. WAC inherits defaults only after explicit 404s; ACP adds ancestor member
+policies through storage.root. Revalidate access-document HEADs and bind RDF to matching usable ETags;
+absent/mismatched validators refuse. Only HEAD 404 permits WAC inheritance, never a GET 404 after HEAD 200.
+Containers include their own member defaults, without claiming to inspect existing children. Only the exact
+supplied owner WebID may have any modes; groups, public/authenticated agents, other agents and conditional
+non-owner grants must refuse. Unsupported models report that fact. ACP requires a trusted CSS/ESS dialect. Keep
+unsupported matcher forms, partial ACR management, parser complexity and missing/unreadable documents closed.
+Policies above `storage.root` are never examined: reaching the caller-supplied root requires its HEAD to
+advertise `rel="type"` pim:Storage, else `not-storage-root`. Read access documents through `storage.read` and
+the roles 1 MiB bounded reader; refuse targets equal to the resource only after URL normalisation. Preserve 100%
+coverage and document read-time races; this check neither locks policies nor proves caller write access.
 
 For nominal Solid document destinations whose parents may be missing, use root
-`createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`
-(without `acpDialect` ACP pods always refuse; `'detect'` uses `checkOwnerOnlyAuto`; a refusal removes the empty
-containers it created). Opt-in `checkPresetAccess` and root `checkAudienceWithin` only add refusals (README).
-It returns an async boolean verifier, lazily opens the selected storage, and may create
-empty parents at exact URLs before checking each parent and an existing target's own policy.
-For a session guard, use the verifier's `beforeWrite(url, guard)` variant. It checks
-the guard immediately before each missing container is created and propagates any refusal.
-Treat false or rejection as a refusal. Keep policy reads on the signal-aware run transport.
-`createOwnerOnlyDestinationChecks` creates containers and confirms through a client opened without
-the run signal; confirmation and each container create have their own deadline (`confirmationTimeoutMs`, an
-integer from 1 to 2^31-1, default 30 s; other values throw a `RangeError` at creation); confirmation only
-reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an
-optional `signal` (so do `checkOwnerOnlyAuto`, `detectAccessControl`). Rejected `openStorage` promises are never cached.
+`createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })` (without
+`acpDialect` ACP pods always refuse; `'detect'` uses `checkOwnerOnlyAuto`; a refusal or a rejection other than a
+guard refusal removes the empty containers it created). Opt-in `checkPresetAccess` (judged under the pod's own
+model) and root `checkAudienceWithin` (a source container's members-only grants never count) only add refusals
+(README). It returns an async boolean verifier, lazily opens the selected storage, and may create empty parents
+at exact URLs before checking each parent and an existing target's own policy. For a session guard, use the
+verifier's `beforeWrite(url, guard)` variant. It checks the guard immediately before each missing container is
+created and propagates any refusal. Treat false or rejection as a refusal. Keep policy reads on the signal-aware
+run transport. `createOwnerOnlyDestinationChecks` creates containers and confirms through a client opened
+without the run signal; confirmation and each container create have their own deadline (`confirmationTimeoutMs`,
+an integer from 1 to 2^31-1, default 30 s; other values throw a `RangeError` at creation); confirmation only
+reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an optional
+`signal` (so do `checkOwnerOnlyAuto`, `detectAccessControl`). Rejected `openStorage` promises are never cached.
 For already existing resources and containers, use `checkOwnerOnly` directly.
 
-Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models
-and request/grant service features. Availability describes server support, not caller permission.
+Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models and request/grant
+service features. Availability describes server support, not caller permission.
 `ReadResult.allow === null` means no usable hint; it establishes neither denial nor access.
 Read [LWS app differences](../../skills/lws-vs-solid/SKILL.md) for grant versus token semantics;
 WAC documents do not apply to LWS grant services.
 
-Use the public StorageClient interface. Never fetch directly or reach into backends. `model()`
-comes from available `features.accessControl`; Solid methods use HEAD's advertised ACL/ACR
-link, readRdf, then writeRdf with the access document's non-wildcard ETag. No automatic retries,
-suffix guesses, ancestor resolution or creation of missing access documents. Preserve unrelated
-RDF. share/revoke refuse early (`forbidden`, no ACL read) only on a non-null `head.allow`
-without Control: storage-client reports the anonymous view of a publicly readable resource
-under reactive (anonymous-first) auth as `allow: null`, so non-null is the identified requester's
-own modes. Never refuse on `null` or on the `public` group; the server authorises the ACL read and
+Use the public StorageClient interface. Never fetch directly or reach into backends. `model()` comes from
+available `features.accessControl`; Solid methods use HEAD's advertised ACL/ACR link, readRdf, then writeRdf
+with the access document's non-wildcard ETag. No automatic retries, suffix guesses, ancestor resolution or
+creation of missing access documents. Preserve unrelated RDF. share/revoke refuse early (`forbidden`, no ACL
+read) only on a non-null `head.allow` without Control: storage-client reports the anonymous view of a publicly
+readable resource under reactive (anonymous-first) auth as `allow: null`, so non-null is the identified
+requester's own modes. Never refuse on `null` or on the `public` group; the server authorises the ACL read and
 the If-Match write, and its 401/403 propagates as `forbidden` (see the README known limitation).
 
 Read and author access graphs using `@solid/object` AclResource/Authorization and
@@ -316,18 +312,17 @@ grants only its own requested modes (`modesByType`); a type that grants no mode 
 Request/record documents must be owner-write-only; retries are explicit user-confirmed recovery.
 Internal RDF wrappers remain private; the request subpath exports only its typed error classes.
 
-Validate changes with this package's `lint`, dependency-first `build`, `typecheck`, and `test` scripts,
-plus the migrator's regression suite and the repository gate.
+Validate with `lint`, dependency-first `build`, `typecheck`, `test`, the migrator's regressions and the gate.
 
 <!-- AUTHORED-BY Codex -->
 
-The public `./roles` API is documented in README.md: role/mode mapping, neutral AgentRef and
-RoleGrant types, `grantsWithRoles`, `readGrants`, `setGrants`, `addGrant`, `removeGrant`,
-`removeCopiedGrants` (call it after removing a WAC folder role, or the agent keeps the rules
-copied into items inside it; resume with `resumeFrom: result.next` while `status === 'more'`;
-`partial` is final, never a retry loop), and branded `RoleError` classification via
-`isRoleError`. Export helpers through `src/roles/index.ts` only; no mutable reader/error
-classes may escape. New public API changes must update this skill and README together.
+The public `./roles` API is documented in README.md: role/mode mapping, neutral AgentRef and RoleGrant types,
+`grantsWithRoles`, `readGrants`, `setGrants`, `addGrant`, `removeGrant`, `removeCopiedGrants` (call it after
+removing a WAC folder role, or the agent keeps the rules copied into items inside it; resume with `resumeFrom:
+result.next` while `status === 'more'`; the cursor keeps earlier failures so the end is `partial`, never a retry
+loop; limits are validated), and branded `RoleError` classification via `isRoleError`. Export helpers through
+`src/roles/index.ts` only; no mutable reader/error classes may escape. New public API changes must update this
+skill and README together.
 
 Preserve the Drive sharing prior art credited in source: nearest WAC replacement versus
 additive ACP inheritance, separate ACR management, comments-container permissions, shared

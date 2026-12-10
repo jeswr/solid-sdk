@@ -716,7 +716,10 @@ describe("owner-only destination checks: review int3 A-3 to A-7", () => {
     });
     const puts = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
     expect(puts.map(([url]) => url)).toEqual([container]);
-    expect((await storage.head(container)).status).toBe(200);
+    // The create finished, so the rejection's clean-up (r4 M3) knew to remove the container.
+    const deletes = fetch.mock.calls.filter(([, init]) => init?.method === "DELETE");
+    expect(deletes.map(([url]) => url)).toEqual([container]);
+    await expect(storage.head(container)).rejects.toMatchObject({ status: 404 });
   });
 
   it("r3 a2: a container create that never settles fails at its own deadline", async () => {
@@ -1027,5 +1030,73 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
     expect(await checks.verifyPrivateDestination(`${container}other.ttl`)).toBe(true);
     // The containers existed already: a refusal removes nothing.
     expect(requests().some((request) => request.startsWith("DELETE "))).toBe(false);
+  });
+
+  // r4 review M3: a verification that rejects after creating containers removes them too.
+  describe("r4 M3: clean-up when verification rejects", () => {
+    it("removes created containers when the target's HEAD fails, then rejects", async () => {
+      const run = fixture((url, init) =>
+        url === target && init?.method === "HEAD" ? new Response(null, { status: 500 }) : undefined,
+      );
+      const verify = createOwnerOnlyDestinationVerifier({
+        podRoot: root,
+        ownerWebId,
+        openStorage: () => run.storage,
+      });
+      await expect(verify(target)).rejects.toThrow();
+      expect(run.deletes()).toEqual([`DELETE ${container}`, `DELETE ${parent}`]);
+      expect(run.pod.documents.has(parent)).toBe(false);
+    });
+
+    it("removes the parent it created when a later create fails other than with 412", async () => {
+      const run = fixture((url, init) =>
+        url === container && init?.method === "PUT"
+          ? new Response(null, { status: 500 })
+          : undefined,
+      );
+      const checks = createOwnerOnlyDestinationChecks({
+        podRoot: root,
+        ownerWebId,
+        openStorage: () => run.storage,
+      });
+      await expect(checks.verifyPrivateDestination(target)).rejects.toThrow();
+      expect(run.deletes()).toEqual([`DELETE ${parent}`]);
+      expect(run.pod.documents.has(parent)).toBe(false);
+    });
+
+    it("removes the created containers through the unsignalled client after an abort", async () => {
+      const controller = new AbortController();
+      const reason = new Error("cancelled");
+      const run = fixture(async (url, init) => {
+        if (url !== parent || init?.method !== "PUT") return;
+        const response = await run.pod.fetch(url, init);
+        controller.abort(reason);
+        return response;
+      });
+      const checks = createOwnerOnlyDestinationChecks({
+        podRoot: root,
+        ownerWebId,
+        signal: controller.signal,
+        openStorage: () => run.storage,
+      });
+      await expect(checks.verifyPrivateDestination(target)).rejects.toBe(reason);
+      expect(run.deletes()).toEqual([`DELETE ${parent}`]);
+      expect(run.pod.documents.has(parent)).toBe(false);
+    });
+
+    it("a guard refusal after a create still removes nothing", async () => {
+      const run = fixture();
+      let calls = 0;
+      const refusal = new Error("The session refused further mutations");
+      const guard = vi.fn(() => (++calls > 1 ? Promise.reject(refusal) : undefined));
+      const verify = createOwnerOnlyDestinationVerifier({
+        podRoot: root,
+        ownerWebId,
+        openStorage: () => run.storage,
+      });
+      await expect(verify.beforeWrite?.(target, guard)).rejects.toBe(refusal);
+      expect(run.deletes()).toEqual([]);
+      expect(run.pod.documents.has(parent)).toBe(true);
+    });
   });
 });

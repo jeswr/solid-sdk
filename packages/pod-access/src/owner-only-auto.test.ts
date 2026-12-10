@@ -909,6 +909,31 @@ describe("checkPresetAccess", () => {
     expect(await run(storage)).toBe(false);
   });
 
+  // r4 review L4: a candidate is judged only under the pod's own model.
+  test("refuses a candidate showing a model other than the pod's", async () => {
+    const owned = { [`${FILE}.acl`]: wac(FILE) };
+    // The caller states an ACP dialect, or the container advertises an ACP relation.
+    expect(await run(preset(owned).storage, "css")).toBe(false);
+    expect(await run(preset(owned).storage, "ess")).toBe(false);
+    expect(await run(preset(owned, `${FOLDER}.acl`, `${ACP}accessControl`).storage)).toBe(false);
+    // The storage's features name the model.
+    const withModel = (model: "wac" | "acp", docs: Record<string, Doc>, endpoint?: string) => {
+      const { storage } = preset(docs, endpoint);
+      Object.assign(storage, {
+        features: {
+          ...storage.features,
+          accessControl: { state: "available", evidence: "fixture", detail: { model } },
+        },
+      });
+      return storage;
+    };
+    expect(await run(withModel("acp", owned), "detect")).toBe(false);
+    expect(await run(withModel("wac", owned), "css")).toBe(true);
+    const acr = { [Acr]: acp(FILE, "css") };
+    expect(await run(withModel("wac", acr, `${FOLDER}.acr`), "detect")).toBe(false);
+    expect(await run(withModel("acp", acr, `${FOLDER}.acr`), "detect")).toBe(true);
+  });
+
   test("refuses a pre-set ACR with a public matcher or no dialect", async () => {
     const pub = preset({ [Acr]: acp(FILE, "css", "acp:agent acp:PublicAgent") }, `${FOLDER}.acr`);
     expect(await run(pub.storage, "detect")).toBe(false);
@@ -1251,6 +1276,66 @@ describe("checkAudienceWithin", () => {
       );
       expect(await acpRun(denied, acp(Rules, dialect, bob))).toEqual(undecided);
     });
+  });
+
+  // r4 review M2: a source container's own members-only grants admit nobody to the container.
+  test("a container source's members-only grants do not count as its audience (WAC)", async () => {
+    const containerCompare = async (sourceAcl: string) => {
+      const links: Spec["links"] = {};
+      for (const resource of [FOLDER, ROOT, Docs]) links[resource] = aclLink(resource);
+      const { storage } = pod({
+        links,
+        docs: { [`${FOLDER}.acl`]: sourceAcl, [`${Docs}.acl`]: docsOwner + forDocs(Public) },
+      });
+      return checkAudienceWithin({
+        storage,
+        source: FOLDER,
+        destination: Docs,
+        ownerWebId: OWNER,
+        acpDialect: "detect",
+      });
+    };
+    const folderOwner = wac(FOLDER);
+    expect(
+      await containerCompare(folderOwner + wac(FOLDER, Public, "acl:Read", "acl:default")),
+    ).toEqual(wider);
+    expect(
+      await containerCompare(
+        folderOwner +
+          wac(FOLDER, Public, "acl:Read") +
+          wac(FOLDER, Public, "acl:Read", "acl:default"),
+      ),
+    ).toEqual(within);
+  });
+
+  test.each([
+    "css",
+    "ess",
+  ] as const)("a container source's member policies do not count as its audience (ACP %s)", async (dialect) => {
+    const Rules = `${ROOT}rules/`;
+    const run = (source: string) => {
+      const { storage } = pod(
+        {
+          links: { [FOLDER]: acrLink(FOLDER), [ROOT]: acrLink(ROOT), [Rules]: acrLink(Rules) },
+          docs: {
+            [`${FOLDER}.acr`]: source,
+            [`${ROOT}.acr`]: acp(ROOT, dialect, undefined, "acp:memberAccessControl"),
+            [`${Rules}.acr`]: acp(Rules, dialect, "acp:agent acp:PublicAgent"),
+          },
+        },
+        { wacAllow: false },
+      );
+      return checkAudienceWithin({
+        storage,
+        source: FOLDER,
+        destination: Rules,
+        ownerWebId: OWNER,
+        acpDialect: "detect",
+      });
+    };
+    const members = acp(FOLDER, dialect, "acp:agent acp:PublicAgent", "acp:memberAccessControl");
+    expect(await run(members)).toEqual(wider);
+    expect(await run(acp(FOLDER, dialect, "acp:agent acp:PublicAgent"))).toEqual(within);
   });
 
   test("rejects with an aborted signal's reason", async () => {
