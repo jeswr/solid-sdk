@@ -175,4 +175,133 @@ describe("retained location objects (sst-j7vy)", () => {
     ).rejects.toMatchObject({ status: 412, etag: '"elsewhere"' });
     expect(puts).toEqual([]);
   });
+
+  it("propagates a transport failure of the re-read, before any PUT", async () => {
+    const { puts, etag } = await refusingReads(200);
+    const failure = new TypeError("offline");
+    const io = calendarIO(async (input, init) => {
+      if ((init?.method ?? "GET") === "PUT") puts.push(String(input));
+      throw failure;
+    }, root);
+    await expect(io.saveEvent(url, event, { etag })).rejects.toMatchObject({
+      name: "RdfFetchError",
+      status: undefined,
+    });
+    expect(puts).toEqual([]);
+  });
+
+  it("refuses an update whose re-read carries no ETag", async () => {
+    const pod = createDemoPod({ root, latency: 0 });
+    const etag = await calendarIO(pod.fetch, root).saveEvent(url, event, { create: true });
+    const io = calendarIO(async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if ((init?.method ?? "GET") !== "GET") return response;
+      const headers = new Headers(response.headers);
+      headers.delete("etag");
+      return new Response(response.body, { status: response.status, headers });
+    }, root);
+    await expect(io.saveEvent(url, event, { etag: etag as string })).rejects.toMatchObject({
+      status: 412,
+      etag: null,
+    });
+  });
+
+  it("copies a blank node shared inside the Place closure once", async () => {
+    const previous = await deserializeDataset(
+      `<${url}#it> <${SCHEMA}location> _:p, _:q.
+_:p <${SCHEMA}geo> _:g. _:q <${SCHEMA}geo> _:g. _:g <${SCHEMA}latitude> 51.5.`,
+      url,
+    );
+    const edited = buildEvent(url, event, previous);
+    const geos = new Set(
+      [...edited.match(null, namedNode(`${SCHEMA}geo`), null)].map((q) => q.object.value),
+    );
+    expect(geos.size).toBe(1);
+    expect([...edited.match(null, namedNode(`${SCHEMA}latitude`), null)]).toHaveLength(1);
+  });
+
+  describe("a document split off a series copies the series' retained objects", () => {
+    const series = `${root}calendar/work/series.ttl`;
+    const split = `${root}calendar/work/split.ttl`;
+    async function podWithSeries() {
+      const pod = createDemoPod({ root, latency: 0 });
+      const stored = new Store();
+      for (const q of await storedWithPlace())
+        stored.addQuad(
+          q.subject.equals(subject) ? namedNode(`${series}#it`) : q.subject,
+          q.predicate,
+          q.object,
+        );
+      await pod.fetch(series, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle", "if-none-match": "*" },
+        body: await serializeDataset(stored),
+      });
+      return pod;
+    }
+    function splitPlaces(dataset: DatasetCore) {
+      const objects = [...dataset.match(namedNode(`${split}#it`), location, null)].map(
+        (q) => q.object,
+      );
+      const place = objects.find((o) => o.termType === "BlankNode");
+      return {
+        iris: objects.filter((o) => o.termType === "NamedNode").map((o) => o.value),
+        placeName: place && [...dataset.match(place, namedNode(`${SCHEMA}name`), null)][0]?.object,
+      };
+    }
+
+    it("keeps the Place node and IRI of the series on the new document", async () => {
+      const pod = await podWithSeries();
+      const io = calendarIO(pod.fetch, root);
+      await io.saveEvent(
+        split,
+        { ...event, name: "Moved one", retainFrom: series },
+        { create: true },
+      );
+      const { dataset } = await fetchRdf(split, { fetch: pod.fetch });
+      expect(parseEvent(split, dataset)).toMatchObject({ name: "Moved one", location: undefined });
+      expect(parseEvent(split, dataset)).not.toHaveProperty("retainFrom");
+      expect(splitPlaces(dataset)).toEqual({
+        iris: ["https://maps.example/p/1"],
+        placeName: literal("Room 4"),
+      });
+      // Nothing is written about the series' own subject.
+      expect([...dataset.match(namedNode(`${series}#it`), null, null)]).toHaveLength(0);
+    });
+
+    it("creates without them when the series is already gone", async () => {
+      const pod = createDemoPod({ root, latency: 0 });
+      const io = calendarIO(pod.fetch, root);
+      await io.saveEvent(split, { ...event, retainFrom: series }, { create: true });
+      const { dataset } = await fetchRdf(split, { fetch: pod.fetch });
+      expect(splitPlaces(dataset).iris).toEqual([]);
+      expect(parseEvent(split, dataset)?.name).toBe("Planning");
+    });
+
+    it("refuses, before any PUT, when the series cannot be read", async () => {
+      const pod = await podWithSeries();
+      const puts: string[] = [];
+      const io = calendarIO(async (input, init) => {
+        if ((init?.method ?? "GET") === "PUT") puts.push(String(input));
+        else if (String(input) === series) return new Response(null, { status: 403 });
+        return pod.fetch(input, init);
+      }, root);
+      await expect(
+        io.saveEvent(split, { ...event, retainFrom: series }, { create: true }),
+      ).rejects.toMatchObject({ status: 403 });
+      expect(puts).toEqual([]);
+    });
+
+    it("never reads a series outside the pod", async () => {
+      const pod = createDemoPod({ root, latency: 0 });
+      const io = calendarIO(pod.fetch, root);
+      await expect(
+        io.saveEvent(
+          split,
+          { ...event, retainFrom: "https://elsewhere.example/a.ttl" },
+          { create: true },
+        ),
+      ).rejects.toThrow();
+    });
+  });
 });

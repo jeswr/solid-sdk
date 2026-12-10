@@ -101,33 +101,46 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
      * returned exactly the `etag` version the If-Match PUT names: writing without it would
      * silently drop those objects. A document that is gone or has moved on is a conflict
      * (412, as the PUT would report); any other refusal (403, 5xx) keeps the server's status.
+     * A create with `retainFrom` copies those objects from the series it was split off.
      */
     async saveEvent(
       url: string,
       data: CalendarEvent,
       precondition: { create: true } | { etag: string },
     ): Promise<string | null> {
-      let previous: DatasetCore | undefined;
-      if ("etag" in precondition) {
-        const expected = strongEtag(precondition.etag);
-        let stored: Awaited<ReturnType<typeof fetchRdf>>;
+      if ("create" in precondition) {
+        // A document split off a series copies the series' retained objects (a Place
+        // location); a series that is already gone has none left to copy.
+        if (data.retainFrom === undefined) return put(url, buildEvent(url, data), precondition);
+        const source = document(data.retainFrom);
+        let series: DatasetCore | undefined;
         try {
-          stored = await fetchRdf(document(url), {
-            fetch: scoped,
-            headers: { "Cache-Control": "no-cache" },
-          });
+          series = (
+            await fetchRdf(source, { fetch: scoped, headers: { "Cache-Control": "no-cache" } })
+          ).dataset;
         } catch (error) {
-          // Transport errors propagate as they are.
-          if (!(error instanceof RdfFetchError && error.status !== undefined)) throw error;
-          const gone = error.status === 404 || error.status === 410;
-          throw new CalendarHttpError(gone ? 412 : error.status, null);
+          if (!(error instanceof RdfFetchError && (error.status === 404 || error.status === 410)))
+            throw error;
         }
-        // Never merge another document's objects, or another version's, into this one.
-        if (stored.url !== document(url) || stored.etag !== expected)
-          throw new CalendarHttpError(412, stored.etag ?? null);
-        previous = stored.dataset;
+        return put(url, buildEvent(url, data, series, source), precondition);
       }
-      return put(url, buildEvent(url, data, previous), precondition);
+      const expected = strongEtag(precondition.etag);
+      let stored: Awaited<ReturnType<typeof fetchRdf>>;
+      try {
+        stored = await fetchRdf(document(url), {
+          fetch: scoped,
+          headers: { "Cache-Control": "no-cache" },
+        });
+      } catch (error) {
+        // Transport errors propagate as they are.
+        if (!(error instanceof RdfFetchError && error.status !== undefined)) throw error;
+        const gone = error.status === 404 || error.status === 410;
+        throw new CalendarHttpError(gone ? 412 : error.status, null);
+      }
+      // Never merge another document's objects, or another version's, into this one.
+      if (stored.url !== document(url) || stored.etag !== expected)
+        throw new CalendarHttpError(412, stored.etag ?? null);
+      return put(url, buildEvent(url, data, stored.dataset), precondition);
     },
     listResources,
     async eventsInRange(

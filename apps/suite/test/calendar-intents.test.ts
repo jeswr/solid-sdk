@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, expect, it, vi } from "vitest";
 import {
   buildEvent,
@@ -85,6 +86,13 @@ it("refuses corrupt, foreign and invalid recovery records without discarding the
     { ...intent(), rollback: 1 },
     { ...intent(), done: "yes" },
     { ...intent(), replacementEtag: 1 },
+    // A replacement copies retained objects only from the series it replaces.
+    { ...intent(), created: { ...created, data: { ...data, retainFrom: 5 } } },
+    { ...intent(), created: { ...created, data: { ...data, retainFrom: `${root}other.ttl` } } },
+    {
+      ...intent(),
+      original: { ...original, data: { ...original.data, retainFrom: original.url } },
+    },
   ]) {
     const storage = store();
     const key = `${intentsKey(web, root)}operation`;
@@ -554,6 +562,26 @@ it("recovers an unacknowledged create with no returned ETag using full RDF", asy
   };
   await createSeriesIntents(web, send, p.allowed, p.recovery).recover();
   expect(p.send.mock.calls.map(([write]) => write.kind)).toEqual(["create", "update"]);
+  expect(p.journal.list()).toEqual([]);
+});
+it("recovers an unacknowledged create that copied the series' Place location (sst-j7vy)", async () => {
+  const p = await pod();
+  const master = p.resources.get(original.url);
+  p.resources.set(original.url, {
+    etag: original.etag,
+    turtle: `${master?.turtle}
+<${original.url}#it> <https://schema.org/location> [ <https://schema.org/name> "Room 4" ].`,
+  });
+  const copy = { ...created, data: { ...data, retainFrom: original.url } };
+  p.journal.put(intent({ created: copy }));
+  const send = async (write: EventWrite) => {
+    const result = await p.send(write);
+    return write.kind === "create" ? null : result;
+  };
+  await createSeriesIntents(web, send, p.allowed, p.recovery).recover();
+  expect(p.send.mock.calls.map(([write]) => write.kind)).toEqual(["create", "update"]);
+  expect(p.warn).not.toHaveBeenCalled();
+  expect(p.resources.get(created.url)?.turtle).toContain("Room 4");
   expect(p.journal.list()).toEqual([]);
 });
 it("keeps missing, weak or changed replacements rather than updating an unchanged master", async () => {

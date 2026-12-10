@@ -128,7 +128,8 @@ describe("applySeriesPlan", () => {
     const created = `${work.container}id-1.ttl`;
     expect(calls).toEqual([
       ["resolve", url, '"e1"', true],
-      ["create", created, { ...plan.created, uid: "id-2" }, true],
+      // The replacement keeps the series' Place or IRI location (sst-j7vy).
+      ["create", created, { ...plan.created, uid: "id-2", retainFrom: url }, true],
       ["resolve", created, null, undefined],
       ["update", url, plan.original, '"e1"', true],
     ]);
@@ -406,7 +407,7 @@ it.each([
     {
       kind: "create",
       url: `${home.container}id-1.ttl`,
-      data: { ...(mode === "all" ? plan.original : plan.created), uid: "id-2" },
+      data: { ...(mode === "all" ? plan.original : plan.created), uid: "id-2", retainFrom: url },
     },
     mode === "this"
       ? { kind: "update", url, etag: '"e1"', data: plan.original }
