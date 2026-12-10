@@ -370,8 +370,8 @@ export class ChatOutbox {
     return entries;
   }
   /**
-   * Keep a copy of a row that is sent directly (no usable queue, a failed enqueue, or a room the
-   * queue cannot replay) in the legacy localStorage envelope, so it survives Chat unmounting or a
+   * Keep a copy of a row that is sent directly (no usable queue, or a failed enqueue) in the
+   * legacy localStorage envelope, so it survives Chat unmounting or a
    * reload (int12 delta D7): the next mount imports or holds it like any legacy row. The copy goes
    * once the row is sent or discarded; without storage the row still lives in memory.
    */
@@ -412,6 +412,12 @@ export class ChatOutbox {
       for (const room of local.pendingRooms()) {
         const kept: unknown[] = [];
         for (const { value, item } of this.legacyEntries(local, room)) {
+          // This tab already sends the row directly (it was sent before the queue connected):
+          // importing its copy would send it twice. The copy stays until that send settles.
+          if (this.local.has(item.id)) {
+            kept.push(value);
+            continue;
+          }
           try {
             if (!this.queueable(item)) throw new Error("Not replayable from the queue");
             await this.enqueue(connection, item);
@@ -658,7 +664,8 @@ export class ChatOutbox {
     await this.ready;
     const connection = this.connection;
     if (!connection || item.unsaved) {
-      this.keepLocally(item);
+      // A room outside the storage is never kept for offline sending (the row says so).
+      if (!item.unsaved) this.keepLocally(item);
       return this.deliverDirect(item);
     }
     let queued: OutboxItem;

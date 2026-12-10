@@ -1,8 +1,19 @@
 // AUTHORED-BY Claude Opus 5.5
-import type { Outbox } from "@jeswr/suite-sdk/offline";
+import { createMemoryStorage } from "@jeswr/storage-client/memory";
+import { createOutbox, type Outbox } from "@jeswr/suite-sdk/offline";
 import { expect, it, vi } from "vitest";
 import { ChatLocalState } from "../src/apps/chat/state/local-state";
-import { box, room, sender, stubLocalStorage, webId } from "./chat-outbox-helpers";
+import { ChatOutbox, chatOutboxNamespace } from "../src/apps/chat/state/outbox";
+import {
+  box,
+  boxes,
+  idb,
+  room,
+  sender,
+  storageUrl,
+  stubLocalStorage,
+  webId,
+} from "./chat-outbox-helpers";
 
 const noIndexedDb = {
   open: () => {
@@ -80,4 +91,58 @@ it("still sends from memory when localStorage refuses the copy", async () => {
   await queue.send(room, "memory only");
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
   expect(queue.snapshot().map((row) => row.status)).toEqual([undefined]);
+});
+
+it("keeps no localStorage copy of a row for a room outside the storage (review r3 finding 5)", async () => {
+  const data = stubLocalStorage();
+  const foreign = "https://bob.example/chat/rooms/b/";
+  for (const options of [{}, noIndexedDb]) {
+    const send = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const { queue } = box(send, () => true, webId, options);
+    await queue.ready;
+    await queue.send(foreign, "not saved");
+    expect(queue.snapshot()).toMatchObject([{ status: "failed", unsaved: true }]);
+    expect(data.size).toBe(0);
+  }
+});
+
+it("does not import a row this tab already sends directly when the queue connects (review r3 finding 6)", async () => {
+  const data = stubLocalStorage();
+  const deliver = sender();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const send = vi.fn(async (...args: Parameters<typeof deliver>) => {
+    await gate;
+    return deliver(...args);
+  });
+  const sdk = createOutbox({ webId, idb, namespace: chatOutboxNamespace(storageUrl) });
+  boxes.push(sdk);
+  const queue = new ChatOutbox(
+    { webId, send, storageUrl },
+    () => true,
+    () => ({
+      outbox: sdk,
+      storage: async () => createMemoryStorage({ root: storageUrl, protocol: "solid" }),
+    }),
+  );
+  // Sent before the queue connects: delivered directly, with a localStorage copy.
+  const sending = queue.send(room, "direct");
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  expect(data.size).toBe(1);
+  const close = queue.connect();
+  await queue.ready;
+  // The copy was not imported into IndexedDB, and stays until the direct send settles.
+  expect(sdk.pending()).toEqual([]);
+  expect(data.size).toBe(1);
+  release();
+  await sending;
+  await queue.flush();
+  expect(send).toHaveBeenCalledOnce();
+  expect(queue.snapshot().map((row) => row.status)).toEqual([undefined]);
+  expect(data.size).toBe(0);
+  close();
 });
