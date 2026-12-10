@@ -287,6 +287,11 @@ export interface RevokeOutcome {
    * left for the owner to change in Permissions.
    */
   stillHeld: readonly string[];
+  /**
+   * Places another active approval also gives the same recipient: their access there is left in
+   * place, and goes when the last such approval is revoked.
+   */
+  keptForOther: readonly string[];
 }
 
 /** A folder could not be checked all the way down, so copies of its access may be left. */
@@ -471,9 +476,18 @@ export async function revokeHistoryGrant(
   const gone: string[] = [];
   const copiesRemoved: string[] = [];
   const stillHeld: string[] = [];
+  const keptForOther: string[] = [];
   if (current.revokedAt === undefined) {
     const records = await readRecordsDataset(options.fetch, storage);
     const unfinished = approvingGrantIds(records);
+    // Another approval still active for the same recipient on the same place relies on that
+    // access, so it is left for that approval (sst-1ugk).
+    const otherwiseGranted = new Set(
+      historyFrom(records)
+        .filter(isActiveGrant)
+        .filter((other) => other.recipient === recipient && other.grant.url !== grant.url)
+        .flatMap((other) => other.grant.targets),
+    );
     if (
       subjectOf(fresh.dataset, grant.url)
         .texts(ACCM.grantId)
@@ -483,6 +497,10 @@ export async function revokeHistoryGrant(
     const failed: { url: string; error: unknown }[] = [];
     const holding: string[] = [];
     for (const url of current.targets) {
+      if (otherwiseGranted.has(url)) {
+        keptForOther.push(url);
+        continue;
+      }
       // A place that was deleted has nothing to remove; one that can't be read stays listed as
       // not removed, and never blocks the places that can be.
       const state = await probe(scoped, storage, url);
@@ -532,7 +550,13 @@ export async function revokeHistoryGrant(
     // its rule, so its copies stay consistent and are left until revoking is tried again.
     const unresolved = new Set(failed.map(({ url }) => url));
     for (const url of current.targets) {
-      if (!url.endsWith("/") || gone.includes(url) || unresolved.has(url)) continue;
+      if (
+        !url.endsWith("/") ||
+        gone.includes(url) ||
+        unresolved.has(url) ||
+        keptForOther.includes(url)
+      )
+        continue;
       try {
         const result = await removeCopiedGrants(
           url,
@@ -576,7 +600,7 @@ export async function revokeHistoryGrant(
     RequiredAs.object(node, ACCM.revokedAt, when, LiteralFrom.dateTime);
     return true;
   });
-  return { removed, alreadyGone: gone, copiesRemoved, stillHeld };
+  return { removed, alreadyGone: gone, copiesRemoved, stillHeld, keptForOther };
 }
 
 const STATUS_TEXT: Readonly<Record<HistoryStatus, string>> = {

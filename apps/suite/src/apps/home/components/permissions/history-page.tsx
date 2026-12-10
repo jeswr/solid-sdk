@@ -176,6 +176,10 @@ export function ActiveGrantRow({
           outcome.stillHeld.length
             ? ` ${name} still has their own access to ${placesText(outcome.stillHeld.length)} inside: ${placeList(outcome.stillHeld, storage)}. Change it in Permissions.`
             : ""
+        }${
+          outcome.keptForOther.length
+            ? ` Another approval still gives ${name} ${placesText(outcome.keptForOther.length)}: ${placeList(outcome.keptForOther, storage)}. That access stays until it is revoked too.`
+            : ""
         }`,
       );
       focusAfter?.current?.focus();

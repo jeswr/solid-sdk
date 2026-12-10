@@ -402,6 +402,7 @@ describe("revoking from the history", () => {
         alreadyGone: [FILE],
         copiesRemoved: [],
         stillHeld: [],
+        keptForOther: [],
       });
       expect(await agentsOn(memory, FOLDER)).toEqual([OWNER]);
       expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
@@ -411,6 +412,49 @@ describe("revoking from the history", () => {
         "https://w3id.org/dpv#ConsentWithdrawn",
       ]);
     }
+  });
+
+  it("leaves a place another active approval gives the same recipient (sst-1ugk)", async () => {
+    const memory = pod();
+    const Grant2 = `${RECORDS}grant-2.ttl`;
+    const Receipt2 = `${RECORDS}receipt-3.ttl`;
+    memory.put(
+      RECORDS,
+      `${PREFIXES} <> a ldp:Container; ldp:contains <grant-1.ttl>, <receipt-1.ttl>, <receipt-2.ttl>, <grant-2.ttl>, <receipt-3.ttl>.`,
+    );
+    memory.put(
+      Grant2,
+      `${PREFIXES} <${Grant2}> a odrl:Agreement; odrl:assigner <${OWNER}>; odrl:assignee <${BOB}>;
+        odrl:permission [ a odrl:Permission; odrl:action odrl:write; odrl:target <${FILE}>; odrl:assignee <${BOB}> ];
+        accm:grantId "2"; dct:created "2026-11-02T09:00:00Z"^^xsd:dateTime.`,
+    );
+    memory.put(
+      Receipt2,
+      `${PREFIXES} <${Receipt2}> a dpv:ConsentRecord; dpv:hasDataSubject <${OWNER}>;
+        dpv:hasRecipient <${BOB}>; dpv:hasConsentStatus dpv:ConsentGiven; dpv:hasPurpose dpv:ServiceProvision;
+        accm:grantRef <${Grant2}>; dct:created "2026-11-02T09:00:00Z"^^xsd:dateTime.`,
+    );
+    const entries = (await readAccessHistory(memory.fetch, ROOT)).filter(isActiveGrant);
+    const first = entries.find((entry) => entry.grant.url === GRANT);
+    const second = entries.find((entry) => entry.grant.url === Grant2);
+    if (!first || !second) throw new Error("Expected both approvals");
+    const outcome = await revokeHistoryGrant(first, options(memory));
+    expect(outcome).toEqual({
+      removed: [FOLDER],
+      alreadyGone: [],
+      copiesRemoved: [],
+      stillHeld: [],
+      keptForOther: [FILE],
+    });
+    expect(await agentsOn(memory, FILE)).toContain(BOB);
+    expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
+      NOW.toISOString(),
+    ]);
+    // Once the other approval is revoked as well, nothing relies on it and the access goes.
+    const last = await revokeHistoryGrant(second, options(memory));
+    expect(last.removed).toEqual([FILE]);
+    expect(last.keptForOther).toEqual([]);
+    expect(await agentsOn(memory, FILE)).not.toContain(BOB);
   });
 
   it("counts a 404 as gone only when the access document and folder listing agree (sst-67pi)", async () => {
@@ -745,6 +789,7 @@ describe("revoking a folder approval whose rules were copied into items inside i
       alreadyGone: [],
       copiesRemoved: [Run],
       stillHeld: [],
+      keptForOther: [],
     });
     expect((await agentsOn(memory, Run)).sort()).toEqual([CAROL, OWNER].sort());
     expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
