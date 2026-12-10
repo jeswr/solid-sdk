@@ -87,19 +87,21 @@ export function queueNoteChange(
   options: {
     webId: string;
     note: Pick<StoredNote, "url" | "etag" | "title">;
-    change: NoteChange;
+    /** Several changes are kept together, in one write: all of them or none. */
+    change: NoteChange | readonly NoteChange[];
     now: Date;
     id: string;
     makeRoom?: () => void;
   },
 ): QueuedNoteChange {
-  const { webId, note, change } = options;
+  const { webId, note } = options;
+  const changes = ([] as NoteChange[]).concat(options.change);
   if (note.etag === null) throw new Error("This note can't be changed until it is in your pod");
   const existing = listNoteChanges(storage, webId).find(
     (entry) => entry.url === note.url && entry.etag === note.etag && entry.error === undefined,
   );
   const entry: QueuedNoteChange = existing
-    ? { ...existing, changes: [...existing.changes, change] }
+    ? { ...existing, changes: [...existing.changes, ...changes] }
     : {
         version: 1,
         id: options.id,
@@ -107,7 +109,7 @@ export function queueNoteChange(
         url: note.url,
         etag: note.etag,
         title: note.title,
-        changes: [change],
+        changes,
         queuedAt: options.now.toISOString(),
       };
   write(storage, entry, options.makeRoom);

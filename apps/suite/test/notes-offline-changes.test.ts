@@ -41,7 +41,11 @@ const note = (rest: Partial<StoredNote> = {}): StoredNote => ({
 /** jsdom's Storage prototype, installed by the DOM harness. */
 const proto = (): Storage => Object.getPrototypeOf(localStorage);
 let ids = 0;
-const queue = (change: NoteChange, rest: Partial<StoredNote> = {}, at = "2026-12-10T01:00:00Z") =>
+const queue = (
+  change: NoteChange | readonly NoteChange[],
+  rest: Partial<StoredNote> = {},
+  at = "2026-12-10T01:00:00Z",
+) =>
   queueNoteChange(localStorage, {
     webId: WEBID,
     note: note(rest),
@@ -117,6 +121,30 @@ it("refuses notes that are not in the pod and frees room when storage is full", 
   });
   expect(makeRoom).toHaveBeenCalledOnce();
   expect(listNoteChanges(localStorage, WEBID)).toHaveLength(1);
+  setItem.mockRestore();
+});
+
+it("keeps several label changes as one write, so a refused write keeps none of them", () => {
+  const setItem = vi.spyOn(proto(), "setItem");
+  const added = [
+    { type: "addLabel", label: "Trip" },
+    { type: "removeLabel", label: "Work" },
+  ] as const;
+  const entry = queue(added);
+  expect(entry.changes).toEqual(added);
+  expect(setItem).toHaveBeenCalledOnce();
+  setItem.mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  expect(() =>
+    queue([
+      { type: "addLabel", label: "Home" },
+      { type: "addLabel", label: "Later" },
+    ]),
+  ).toThrow("full");
+  expect(listNoteChanges(localStorage, WEBID).map((item) => item.changes)).toEqual([added]);
+  queue([{ type: "archive" }]);
+  expect(listNoteChanges(localStorage, WEBID)[0]?.changes).toEqual([...added, { type: "archive" }]);
   setItem.mockRestore();
 });
 
