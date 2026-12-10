@@ -33,6 +33,33 @@ describe("iOS secure store guardrails", () => {
     expect(plugin).not.toMatch(/call\.(?:getString|options).*namespace/);
   });
 
+  test("keeps the unlock preference natively and enforces it on every write (sst-72th)", () => {
+    for (const method of ["unlockPreference", "setUnlockPreference"]) {
+      expect(plugin).toContain(
+        `CAPPluginMethod(name: "${method}", returnType: CAPPluginReturnPromise)`,
+      );
+    }
+    // A page asking for an ungated write cannot downgrade the preference.
+    expect(plugin).toContain(
+      "let gated = presence || (SecureStoreUnlockPreference.enabled && store.userPresence)",
+    );
+    expect(plugin).toContain(
+      'call.resolve(["version": try store.set(key: key, value: value, userPresence: gated, version: version)])',
+    );
+    // Only turning it off, while on, on a device that checks presence, asks the owner first.
+    expect(plugin).toContain(
+      "guard !enabled, SecureStoreUnlockPreference.enabled, userPresence else {",
+    );
+    expect(plugin).toMatch(
+      /case \.success:\s+SecureStoreUnlockPreference\.set\(false\)\s+call\.resolve\(\["enabled": false\]\)/,
+    );
+    expect(plugin).toContain("context.evaluatePolicy(.deviceOwnerAuthentication,");
+    expect(plugin).toContain("context.touchIDAuthenticationAllowableReuseDuration = 0");
+    expect(plugin).toContain("activationState == .foregroundActive else {");
+    expect(plugin).toContain("SecureStoreAuthenticationSession.failure(error)");
+    expect(plugin).toContain('static let key = "org.jeswr.suite.securestore.unlock"');
+  });
+
   test("pins device-bound Keychain storage and Secure Enclave user-presence flags", () => {
     expect(persistence).toContain('prefix = "org.jeswr.suite.securestore."');
     expect(keys).toContain("kSecClassGenericPassword");

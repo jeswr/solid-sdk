@@ -145,8 +145,17 @@ pod-auth only writes grants it has read or just created. A `stale` write drops t
 `delete` removes only that grant's key, without reading it, and a grant it deleted can never be
 written again, so a refresh in flight at sign-out cannot bring it back. The gating policy
 (`status().userPresence && unlock()`) is decided once per instance, at the first `get` or `set`,
-so a rotation makes no extra bridge call after the issuer has rotated the token. A changed
-preference applies from the next cold start, and a failed decision is retried on the next call.
+so a rotation makes no extra bridge call after the issuer has rotated the token. A failed
+decision is retried on the next call. `regate()` decides it again after the preference changed
+and rewrites every token held in memory under it, without reading (sst-72th).
+
+The unlock preference is native (sst-72th): `unlockPreference()` → `{ enabled }` and
+`setUnlockPreference({ enabled })` on the plugin (`SecureStore.unlockPreference()` and
+`setUnlockPreference(enabled)` on the wrapper). While it is on and the device supports user
+presence, native `set` gates every value whatever `userPresence` asks for, so a page script
+cannot downgrade the store. Turning it off asks the device owner to authenticate (refusals reject
+`cancelled`, `background` or `lockout`); iOS keeps it in `UserDefaults`, Android as a marker file
+in the no-backup directory.
 If the token write itself fails during a rotation, the session ends, as a failed IndexedDB write
 always did: the issuer has already consumed the old token. An empty stored value reads as no
 token. Calls on one key are serialised. `isUnlockRefused(error)` also looks through `cause`,
@@ -154,12 +163,12 @@ because pod-auth wraps storage errors.
 
 Known limits (tracked for follow-up):
 
-- **The unlock preference is page-writable (review L5).** The suite keeps `suite:native-unlock` in
-  the WebView's `localStorage`. Any script on the suite origin can turn it off, and the next cold
-  start then writes rotated tokens ungated, with no signal to the user. Before a settings toggle
-  ships, the preference should move native-side (read through `status()`), or restore should
-  report when a stored item's mode differs from the preference. The default is off, so today no
-  token is gated.
+- **The 32-key cap counts grants (review N1, sst-06gd).** Each grant has its own key, and
+  pod-auth keeps a superseded grant (and so its key) until logout. After about 30
+  reauthorizations without signing out (fewer with several accounts), a new grant's `set` fails
+  with `full` after its code was redeemed, so that login fails until the user signs out of the
+  account. Rotations of existing keys still succeed at the cap. The fix belongs in pod-auth:
+  revoke and delete a superseded grant once its replacement is committed.
 - **Signing out may prompt for an unlock (review L6).** To revoke a grant at the issuer, logout
   must read its token. On a cold, locked app, "Sign out" therefore shows Face ID or the
   fingerprint prompt. pod-auth purges a grant whose read is refused without revoking it, so the

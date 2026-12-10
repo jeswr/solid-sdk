@@ -72,6 +72,8 @@ function native() {
     }),
     clear: async () => ({}),
     cancel: async () => ({}),
+    unlockPreference: async () => ({ enabled: false }),
+    setUnlockPreference: async ({ enabled }: { enabled: boolean }) => ({ enabled }),
   } satisfies SecureStorePlugin;
   const raw = async (grant: RefreshTokenGrant) => items.get(await refreshTokenGrantKey(grant));
   return { plugin, state, items, raw };
@@ -317,6 +319,73 @@ describe("createRefreshTokenStore", () => {
     expect(await code(s.tokens.set(grantA, ""))).toBe("invalid");
     expect(await code(s.tokens.set(grantA, 1 as unknown as string))).toBe("invalid");
     expect(s.plugin.set).not.toHaveBeenCalled();
+  });
+});
+
+describe("regate (sst-72th)", () => {
+  test("rewrites held tokens under the new preference without reading or prompting", async () => {
+    let unlock = false;
+    const s = setup(() => unlock);
+    await s.tokens.set(grantA, "token-a");
+    await s.tokens.set(grantB, "token-b");
+    expect((await s.raw(grantA))?.gated).toBe(false);
+    const reads = s.plugin.get.mock.calls.length;
+    unlock = true;
+    await s.tokens.regate();
+    expect(await s.raw(grantA)).toMatchObject({ value: "token-a", gated: true });
+    expect(await s.raw(grantB)).toMatchObject({ value: "token-b", gated: true });
+    expect(s.plugin.get.mock.calls.length).toBe(reads);
+    expect(s.state.prompts).toBe(0);
+    // The new versions are threaded on: a rotation after it is not stale.
+    await s.tokens.set(grantA, "rotated");
+    expect(await s.raw(grantA)).toMatchObject({ value: "rotated", gated: true });
+    // Turned off again, the next regate writes them ungated.
+    unlock = false;
+    await s.tokens.regate();
+    expect((await s.raw(grantB))?.gated).toBe(false);
+  });
+
+  test("a device without user presence never gates", async () => {
+    const s = setup(() => true);
+    s.state.userPresence = false;
+    await s.tokens.set(grantA, "token-a");
+    await s.tokens.regate();
+    expect((await s.raw(grantA))?.gated).toBe(false);
+  });
+
+  test("skips deleted grants and grants read as absent", async () => {
+    const s = setup(() => true);
+    await s.tokens.set(grantA, "token-a");
+    await s.tokens.delete(grantA);
+    expect(await s.tokens.get(bob)).toBeNull();
+    const writes = s.plugin.set.mock.calls.length;
+    await s.tokens.regate();
+    expect(s.plugin.set.mock.calls.length).toBe(writes);
+    expect((await s.raw(grantA))?.value).toBeNull();
+  });
+
+  test("tries every held token, then rejects with the first failure", async () => {
+    let unlock = false;
+    const s = setup(() => unlock);
+    await s.tokens.set(grantA, "token-a");
+    await s.tokens.set(grantB, "token-b");
+    // Signed out elsewhere: grant A's key moved on without this instance.
+    await createSecureStore(s.plugin).delete(await refreshTokenGrantKey(grantA));
+    unlock = true;
+    expect(await code(s.tokens.regate())).toBe("stale");
+    expect((await s.raw(grantB))?.gated).toBe(true);
+    // The stale copy was dropped: grant A reads as signed out, not as its old token.
+    expect(await s.tokens.get(grantA)).toBeNull();
+  });
+
+  test("a failed policy decision rejects and is retried next time", async () => {
+    const s = setup(() => true);
+    await s.tokens.set(grantA, "token-a");
+    s.state.statusError = "failed";
+    expect(await code(s.tokens.regate())).toBe("failed");
+    s.state.statusError = undefined;
+    await s.tokens.regate();
+    expect((await s.raw(grantA))?.gated).toBe(true);
   });
 });
 

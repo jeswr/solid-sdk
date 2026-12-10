@@ -49,6 +49,7 @@ export {
 export {
   createRefreshTokenStore,
   isUnlockRefused,
+  type NativeRefreshTokenStore,
   type RefreshTokenGrant,
   type RefreshTokenStore,
   type RefreshTokenStoreOptions,

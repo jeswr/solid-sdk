@@ -20,6 +20,21 @@ export interface RefreshTokenStore {
   delete(grant: RefreshTokenGrant): Promise<void>;
 }
 
+/**
+ * The suite's refresh-token store: pod-auth's seam plus {@link NativeRefreshTokenStore.regate}
+ * for a changed unlock preference (sst-72th).
+ */
+export interface NativeRefreshTokenStore extends RefreshTokenStore {
+  /**
+   * Decide the gating policy again (after the unlock preference changed) and rewrite every token
+   * this instance holds in memory under it, so protection starts now rather than at the next
+   * cold start's rotation. It never reads, so it never prompts; tokens this run has not read
+   * (locked or never needed) keep their mode until they are next written. Every held token is
+   * attempted; the first failure rejects afterwards (a `stale` one also drops its memory copy).
+   */
+  regate(): Promise<void>;
+}
+
 export interface RefreshTokenStoreOptions {
   /** Whether the user turned on unlock. Gating also needs `status().userPresence`. */
   unlock(): boolean | Promise<boolean>;
@@ -105,12 +120,13 @@ interface Entry {
  * - The gating policy (`status().userPresence && unlock()`) is decided once per instance, on the
  *   first `get` or `set`, and reused; a failed decision is retried on the next call. A rotation
  *   therefore makes no extra bridge call after the issuer has already rotated the token.
+ *   `regate()` decides it again and rewrites the tokens held in memory under it.
  * - Operations on one key run one at a time. Errors are `SecureStoreError`s; none deletes data.
  */
 export function createRefreshTokenStore(
   store: SecureStore,
   options: RefreshTokenStoreOptions,
-): RefreshTokenStore {
+): NativeRefreshTokenStore {
   const entries = new Map<string, Entry>();
   const retired = new Set<string>();
   const queues = new Map<string, Promise<void>>();
@@ -135,6 +151,15 @@ export function createRefreshTokenStore(
       ),
     );
     return run;
+  };
+  const write = async (key: string, token: string, userPresence: boolean, version: number) => {
+    try {
+      const result = await store.set(key, token, { userPresence, version });
+      entries.set(key, { version: result.version, token });
+    } catch (error) {
+      if (error instanceof SecureStoreError && error.code === "stale") entries.delete(key);
+      throw error;
+    }
   };
   const load = async (key: string): Promise<Entry> => {
     const known = entries.get(key);
@@ -161,17 +186,25 @@ export function createRefreshTokenStore(
         if (retired.has(key)) throw new SecureStoreError("stale");
         const userPresence = await policy();
         const entry = await load(key);
-        try {
-          const { version } = await store.set(key, token, {
-            userPresence,
-            version: entry.version,
-          });
-          entries.set(key, { version, token });
-        } catch (error) {
-          if (error instanceof SecureStoreError && error.code === "stale") entries.delete(key);
-          throw error;
-        }
+        await write(key, token, userPresence, entry.version);
       });
+    },
+
+    async regate() {
+      gating = undefined;
+      const userPresence = await policy();
+      const results = await Promise.allSettled(
+        [...entries.keys()].map((key) =>
+          serial(key, async () => {
+            // Read under the key's queue: a write or delete before this turn wins.
+            const entry = entries.get(key);
+            if (entry?.token == null || retired.has(key)) return;
+            await write(key, entry.token, userPresence, entry.version);
+          }),
+        ),
+      );
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed) throw failed.reason;
     },
 
     async delete(grant) {

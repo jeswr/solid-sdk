@@ -13,6 +13,7 @@ import { NotALoginAddressError, type resolveLoginTarget } from "@jeswr/pod-auth/
 import {
   type AuthSessionPlugin,
   createNativeCodeDriver,
+  isUnlockRefused,
   MOBILE_REDIRECT_URI,
   refreshTokenGrantKey,
   type SecureStorePlugin,
@@ -22,8 +23,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_ID_URL } from "../src/lib/urls";
 import {
   lockedSignOut,
-  NATIVE_UNLOCK_KEY,
-  nativeUnlockEnabled,
   SolidBackend,
   type SolidBackendOptions,
   signInDiagnostic,
@@ -48,6 +47,7 @@ const nativeBindings = vi.hoisted(() => {
   });
   // The same proxy shape for SuiteSecureStore, over an in-memory store with S3 versions.
   const items = new Map<string, { value: string; version: number; userPresence: boolean }>();
+  const preference = { enabled: false };
   const store = {
     takeMigrationNotice: vi.fn(async () => ({ signInAgain: false })),
     status: vi.fn(async () => ({ available: true, userPresence: true, hardwareBacked: true })),
@@ -68,6 +68,12 @@ const nativeBindings = vi.hoisted(() => {
     }),
     clear: vi.fn(async () => ({})),
     cancel: vi.fn(async () => ({})),
+    // The native unlock preference (sst-72th), off until set.
+    unlockPreference: vi.fn(async () => ({ enabled: preference.enabled })),
+    setUnlockPreference: vi.fn(async ({ enabled }: { enabled: boolean }) => {
+      preference.enabled = enabled;
+      return { enabled };
+    }),
   };
   const secureStorePlugin = new Proxy(store, {
     get: (target, property) =>
@@ -78,7 +84,13 @@ const nativeBindings = vi.hoisted(() => {
               new Error(`"SuiteSecureStore.${String(property)}()" is not implemented on android`),
             ),
   });
-  return { authSessionPlugin, secureStorePlugin, secureItems: items, secureStore: store };
+  return {
+    authSessionPlugin,
+    secureStorePlugin,
+    secureItems: items,
+    secureStore: store,
+    preference,
+  };
 });
 vi.mock("@jeswr/suite-native/capacitor", () => nativeBindings);
 
@@ -476,28 +488,109 @@ describe("native Solid shell over pod-auth", () => {
     });
 
     it.each([
-      ["on", true],
-      ["off", false],
-      [null, false],
-    ])("gates the token when the unlock preference is %s", async (preference, gated) => {
+      [true, true],
+      [false, false],
+    ])("gates the token when the native unlock preference is %s (sst-72th)", async (preference, gated) => {
       vi.stubGlobal("window", {});
-      vi.stubGlobal("localStorage", {
-        getItem: (key: string) => (key === NATIVE_UNLOCK_KEY ? preference : null),
-      });
+      // The page-writable localStorage flag no longer counts.
+      vi.stubGlobal("localStorage", { getItem: () => "on" });
       nativeBindings.secureItems.clear();
-      await storeOf(nativeHarness()).set(grant, "refresh-token");
+      nativeBindings.preference.enabled = preference;
+      try {
+        await storeOf(nativeHarness()).set(grant, "refresh-token");
+      } finally {
+        nativeBindings.preference.enabled = false;
+      }
       expect(nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence).toBe(
         gated,
       );
     });
 
-    it("treats unreadable preference storage as unlock off", () => {
-      vi.stubGlobal("localStorage", {
-        getItem: () => {
-          throw new Error("blocked");
-        },
+    it("treats a native build without the preference as unlock off", async () => {
+      vi.stubGlobal("window", {});
+      nativeBindings.secureItems.clear();
+      nativeBindings.secureStore.unlockPreference.mockRejectedValueOnce(
+        new Error('"SuiteSecureStore.unlockPreference()" is not implemented on android'),
+      );
+      await storeOf(nativeHarness()).set(grant, "refresh-token");
+      expect(nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence).toBe(
+        false,
+      );
+    });
+
+    describe("the unlock setting (sst-72th)", () => {
+      it("is native-only", async () => {
+        const h = nativeHarness({ isNativeApp: () => false });
+        await expect(h.backend.nativeUnlock()).resolves.toBeUndefined();
+        await expect(h.backend.setNativeUnlock(true)).rejects.toMatchObject({
+          code: "unavailable",
+        });
+        expect(nativeBindings.secureStore.setUnlockPreference).not.toHaveBeenCalled();
       });
-      expect(nativeUnlockEnabled()).toBe(false);
+
+      it("turning unlock on re-gates the tokens this run holds, without a prompt", async () => {
+        vi.stubGlobal("window", {});
+        nativeBindings.secureItems.clear();
+        const h = nativeHarness();
+        const tokens = storeOf(h);
+        await tokens.set(grant, "refresh-token");
+        const key = await refreshTokenGrantKey(grant);
+        expect(nativeBindings.secureItems.get(key)?.userPresence).toBe(false);
+        expect(await h.backend.nativeUnlock()).toBe(false);
+        const reads = nativeBindings.secureStore.get.mock.calls.length;
+        try {
+          await h.backend.setNativeUnlock(true);
+          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(nativeBindings.secureItems.get(key)).toMatchObject({
+            value: "refresh-token",
+            userPresence: true,
+          });
+          expect(nativeBindings.secureStore.get.mock.calls.length).toBe(reads);
+          // Later rotations stay gated: the cached decision was reset.
+          await tokens.set(grant, "rotated");
+          expect(nativeBindings.secureItems.get(key)?.userPresence).toBe(true);
+        } finally {
+          nativeBindings.preference.enabled = false;
+        }
+      });
+
+      it("a refused confirmation to turn it off changes nothing", async () => {
+        vi.stubGlobal("window", {});
+        nativeBindings.secureItems.clear();
+        nativeBindings.preference.enabled = true;
+        try {
+          const h = nativeHarness();
+          const tokens = storeOf(h);
+          await tokens.set(grant, "refresh-token");
+          nativeBindings.secureStore.setUnlockPreference.mockRejectedValueOnce(
+            Object.assign(new Error("cancelled"), { code: "cancelled" }),
+          );
+          const error = await h.backend.setNativeUnlock(false).catch((caught: unknown) => caught);
+          expect(isUnlockRefused(error)).toBe(true);
+          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(
+            nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence,
+          ).toBe(true);
+        } finally {
+          nativeBindings.preference.enabled = false;
+        }
+      });
+
+      it("a token that cannot be re-gated now does not undo the change", async () => {
+        vi.stubGlobal("window", {});
+        nativeBindings.secureItems.clear();
+        const h = nativeHarness();
+        await storeOf(h).set(grant, "refresh-token");
+        nativeBindings.secureStore.set.mockRejectedValueOnce(
+          Object.assign(new Error("failed"), { code: "failed" }),
+        );
+        try {
+          await expect(h.backend.setNativeUnlock(true)).resolves.toBeUndefined();
+          expect(await h.backend.nativeUnlock()).toBe(true);
+        } finally {
+          nativeBindings.preference.enabled = false;
+        }
+      });
     });
 
     it("loads the binding once, on first use, and retries a failed load", async () => {

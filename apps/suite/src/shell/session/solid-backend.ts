@@ -29,6 +29,7 @@ import {
   isNativeApp,
   isUnlockRefused,
   MOBILE_REDIRECT_URI,
+  type NativeRefreshTokenStore,
   type SecureStore,
   type SecureStorePlugin,
   type UnlockRefusal,
@@ -66,20 +67,12 @@ export interface SolidBackendOptions {
   loadAuthSessionPlugin?: () => Promise<AuthSessionPlugin>;
   createNativeCodeDriver?: typeof createNativeCodeDriver;
   loadSecureStorePlugin?: () => Promise<SecureStorePlugin>;
-  /** Whether the user turned on unlock (MOB-P4 S12); default {@link nativeUnlockEnabled}. */
-  unlockEnabled?: () => boolean;
-}
-
-/** The device preference that gates the refresh token behind Face ID, a fingerprint or the passcode. */
-export const NATIVE_UNLOCK_KEY = "suite:native-unlock";
-
-/** Unlock is off unless the user turned it on; unreadable storage counts as off. */
-export function nativeUnlockEnabled(): boolean {
-  try {
-    return localStorage.getItem(NATIVE_UNLOCK_KEY) === "on";
-  } catch {
-    return false;
-  }
+  /**
+   * Whether the user turned on unlock (MOB-P4 S12). Default: the native preference
+   * (`SuiteSecureStore.unlockPreference`, sst-72th), off when it cannot be read. Native code
+   * enforces that preference on every write, so a page script cannot downgrade it.
+   */
+  unlockEnabled?: () => boolean | Promise<boolean>;
 }
 
 async function loadAuthSessionPlugin(): Promise<AuthSessionPlugin> {
@@ -104,6 +97,8 @@ async function loadSecureStorePlugin(): Promise<SecureStorePlugin> {
     remove: (options) => secureStorePlugin.remove(options),
     clear: () => secureStorePlugin.clear(),
     cancel: () => secureStorePlugin.cancel(),
+    unlockPreference: () => secureStorePlugin.unlockPreference(),
+    setUnlockPreference: (options) => secureStorePlugin.setUnlockPreference(options),
   };
 }
 
@@ -126,6 +121,8 @@ function lazySecureStorePlugin(load: () => Promise<SecureStorePlugin>): SecureSt
     remove: async (options) => (await plugin()).remove(options),
     clear: async () => (await plugin()).clear(),
     cancel: async () => (await plugin()).cancel(),
+    unlockPreference: async () => (await plugin()).unlockPreference(),
+    setUnlockPreference: async (options) => (await plugin()).setUnlockPreference(options),
   };
 }
 
@@ -256,6 +253,8 @@ export class SolidBackend implements SessionBackend {
   #lastRefusal: UnlockRefusal = "cancelled";
   /** The native secure store under the refresh-token adapter, to dismiss a pending unlock. */
   #secureStore: SecureStore | undefined;
+  /** The adapter itself, to re-gate held tokens when the unlock preference changes. */
+  #nativeTokens: NativeRefreshTokenStore | undefined;
   /** Per WebID, the last grant whose read the user refused to unlock and nothing has read since. */
   readonly #locked = new Map<string, RefreshTokenGrant>();
   /** The native refresh-token store as pod-auth sees it, once the manager exists. */
@@ -354,6 +353,44 @@ export class SolidBackend implements SessionBackend {
     }
   }
 
+  #createNativeTokens(): NativeRefreshTokenStore {
+    const store = createSecureStore(
+      lazySecureStorePlugin(this.#options.loadSecureStorePlugin ?? loadSecureStorePlugin),
+    );
+    this.#secureStore = store;
+    this.#nativeTokens = createRefreshTokenStore(store, {
+      unlock:
+        this.#options.unlockEnabled ??
+        // A build whose native code predates the preference cannot gate by it: off.
+        (() => store.unlockPreference().catch(() => false)),
+    });
+    return this.#nativeTokens;
+  }
+
+  /**
+   * Whether refresh tokens are gated behind Face ID, a fingerprint or the passcode, as the
+   * native preference holds it (sst-72th); undefined outside the native app.
+   */
+  async nativeUnlock(): Promise<boolean | undefined> {
+    if (!this.#native) return undefined;
+    this.#accounts();
+    return await (this.#secureStore as SecureStore).unlockPreference();
+  }
+
+  /**
+   * Turn unlock on or off for a Settings toggle (sst-72th). The native app stores the preference
+   * and asks the user to confirm turning it off; a refused prompt rejects with its code
+   * (`isUnlockRefused`) and changes nothing. Once it changed, every token held in memory is
+   * rewritten under it at once. A token that cannot be rewritten now (signed out elsewhere, a
+   * failed write) is left to its next write, which native code gates by the new preference.
+   */
+  async setNativeUnlock(enabled: boolean): Promise<void> {
+    if (!this.#native) throw new SignInError("unavailable");
+    this.#accounts();
+    await (this.#secureStore as SecureStore).setUnlockPreference(enabled);
+    await this.#nativeTokens?.regate().catch(() => undefined);
+  }
+
   #accounts(): AccountManager {
     if (this.#manager) return this.#manager;
     if (typeof location === "undefined") throw new SignInError("unavailable");
@@ -381,16 +418,7 @@ export class SolidBackend implements SessionBackend {
       // an earlier build left in IndexedDB there on first read. The web keeps IndexedDB.
       ...(this.#native
         ? {
-            refreshTokens: this.#watchUnlock(
-              createRefreshTokenStore(
-                (this.#secureStore = createSecureStore(
-                  lazySecureStorePlugin(
-                    this.#options.loadSecureStorePlugin ?? loadSecureStorePlugin,
-                  ),
-                )),
-                { unlock: this.#options.unlockEnabled ?? nativeUnlockEnabled },
-              ),
-            ),
+            refreshTokens: this.#watchUnlock(this.#createNativeTokens()),
           }
         : {}),
       ui: {

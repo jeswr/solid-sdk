@@ -9,4 +9,6 @@
     <string name="share_rejected">Could not share with Solid Suite: unsupported or too large.</string>
     <!-- AUTHORED-BY GPT-5.6 Codex -->
     <string name="secure_store_unlock">Unlock Solid Suite</string>
+    <!-- AUTHORED-BY Claude Opus 5.5 -->
+    <string name="secure_store_unlock_off">Turn off unlock for Solid Suite</string>
 </resources>
