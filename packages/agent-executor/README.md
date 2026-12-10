@@ -47,10 +47,16 @@ the decoded text/plain body and footer (only CRLF becomes LF). Matrix uses conte
 Teams uses its card TextBlock; Mastodon uses request.status; Discord joins content and
 embed footer with LF. When the wire also delivers the signed envelope (email, Teams,
 native Matrix), the channel preview starts with the complete signed message as one line of
-canonical JSON, then the human text. Direct previews the signed message alone. The
+canonical JSON, then the human text. Direct previews the signed message alone. A channel
+whose wire names the provider-side destination (Matrix room and transaction ID, Teams
+account and chat, Discord channel, Mastodon instance and account, A2A/MCP endpoint) puts
+it first under `Where it is sent:`, one line per identifier, then a blank line; the
+envelope check applies to what follows, and a malformed destination section refuses. The
 gate summary is also present for footer-only channels such as Mastodon.
-Older entries with a wire-only preview or an outdated gate summary refuse with
-`preview-mismatch` before provider lookup. Any `attempting` or `uncertain` transmission
+Older entries with a wire-only preview, an outdated gate summary or a channel preview
+from before the destination section (sst-1ihp) refuse with `preview-mismatch` (a Discord
+entry, whose wire gained the channel, with `wire-mismatch`) before mandate, approval,
+token or provider work, so nothing is sent under a digest the owner did not see. Any `attempting` or `uncertain` transmission
 record remains unresolved. Establish whether the old attempt delivered before
 re-proposing the same action. Use a new proposal ID, generate the composed preview,
 and ask the owner to approve the new digest. Existing transmission records retain
