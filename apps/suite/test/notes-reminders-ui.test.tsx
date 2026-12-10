@@ -94,6 +94,7 @@ beforeEach(() => {
   localStorage.clear();
   mocks.context = {
     offline: { queued: [], retry: vi.fn(), discard: vi.fn() },
+    offlineChanges: { changes: [], retry: vi.fn(), discard: vi.fn(), queue: vi.fn() },
     prefs: { pinned: [], colours: {}, view: "grid" },
     session: {
       webId: `https://pod.example/#${++serial}`,

@@ -1,0 +1,275 @@
+// AUTHORED-BY Claude Opus 5.5
+import { beforeEach, expect, it, vi } from "vitest";
+import { createNotesStore } from "../src/apps/notes/lib/model/store";
+import { listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
+import { hasQueuedChange, listNoteChanges } from "../src/apps/notes/lib/offline/change-queue";
+import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
+import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import type { PodSession } from "../src/lib/session/pod-session";
+import { act, h, mount } from "./drive-ui-dom";
+
+const toasts = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast: toasts,
+}));
+vi.mock("../src/apps/notes/components/share-note", () => ({ ShareNote: () => null }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/notes",
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
+const POD = "https://notes.example/";
+const WEBID = `${POD}profile/card#me`;
+let online = true;
+beforeEach(() => {
+  localStorage.clear();
+  online = true;
+  Object.defineProperty(navigator, "onLine", { configurable: true, get: () => online });
+  toasts.error.mockClear();
+  toasts.success.mockClear();
+});
+
+function fixture() {
+  const pod = createDemoPod({ root: POD });
+  let unreachable = false;
+  let held: Promise<void> | undefined;
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (unreachable) throw new TypeError("Failed to fetch");
+    if (held && init?.method === "PUT") await held;
+    return pod.fetch(input, init);
+  });
+  const session: PodSession = {
+    mode: "demo",
+    webId: WEBID,
+    storageUrl: POD,
+    displayName: "Notes",
+    fetch: fetchImpl,
+    subscribe: () => () => {},
+    reset: async () => {},
+  };
+  let value!: ReturnType<typeof useNotesContext>;
+  function Harness() {
+    value = useNotesContext();
+    return null;
+  }
+  return {
+    session,
+    get value() {
+      return value;
+    },
+    setUnreachable(next: boolean) {
+      unreachable = next;
+    },
+    /** Hold every write until the returned function is called. */
+    hold() {
+      let release!: () => void;
+      held = new Promise((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        held = undefined;
+        release();
+      };
+    },
+    async mount() {
+      const ui = await mount(h(NotesProvider, { session, children: h(Harness) }));
+      await vi.waitFor(() => expect(value.active.loading).toBe(false));
+      return ui;
+    },
+  };
+}
+const goOffline = async () => {
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+};
+const goOnline = async () => {
+  online = true;
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+};
+const titled = (s: ReturnType<typeof fixture>, title: string) =>
+  s.value.notes.find((note) => note.title === title);
+
+it("archives and labels notes offline, shows them so at once and saves them on reconnect", async () => {
+  const s = fixture();
+  await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Trip", body: "<p>Bags</p>" }, false, "default");
+  });
+  await vi.waitFor(() => expect(titled(s, "Trip")?.etag).toBeTruthy());
+  await goOffline();
+  s.setUnreachable(true);
+  const trip = titled(s, "Trip");
+  await act(async () => {
+    s.value.offlineChanges.queue([trip as never], { type: "addLabel", label: "Travel" });
+    s.value.offlineChanges.queue([trip as never], { type: "archive" });
+  });
+  const shown = titled(s, "Trip");
+  expect(shown).toMatchObject({ location: "archived", labels: ["Travel"] });
+  expect(hasQueuedChange(shown as never)).toBe(true);
+  expect(s.value.offlineChanges.changes).toHaveLength(1);
+  s.setUnreachable(false);
+  await goOnline();
+  await vi.waitFor(() => expect(listNoteChanges(localStorage, WEBID)).toEqual([]));
+  await vi.waitFor(() =>
+    expect(s.value.archived.data?.map((note) => note.title)).toEqual(["Trip"]),
+  );
+  expect(s.value.archived.data?.[0]?.labels).toEqual(["Travel"]);
+  expect(s.value.active.data).toEqual([]);
+  expect(toasts.success).toHaveBeenCalledWith("Changes you made offline were saved to your notes");
+});
+
+it("leaves a note changed in the pod since alone and tells the person", async () => {
+  const s = fixture();
+  await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Plan", body: "<p>A</p>" }, false, "default");
+  });
+  await vi.waitFor(() => expect(titled(s, "Plan")?.etag).toBeTruthy());
+  const plan = titled(s, "Plan");
+  await goOffline();
+  await act(async () => {
+    s.value.offlineChanges.queue([plan as never], { type: "trash" });
+  });
+  expect(titled(s, "Plan")?.location).toBe("trashed");
+  // Changed elsewhere (another device) while this one was offline.
+  await createNotesStore({ fetch: s.session.fetch, podRoot: POD, webId: WEBID }).save(
+    plan as never,
+    { title: "Plan v2" },
+    plan?.etag ?? null,
+  );
+  await goOnline();
+  await vi.waitFor(() =>
+    expect(toasts.error).toHaveBeenCalledWith(
+      expect.stringContaining("changed in your pod since: Plan."),
+      expect.objectContaining({ closeButton: true }),
+    ),
+  );
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
+  await act(async () => {
+    await s.value.refresh();
+  });
+  expect(s.value.active.data?.map((note) => note.title)).toEqual(["Plan v2"]);
+});
+
+it("keeps a failed change until it is discarded, with Undo", async () => {
+  const s = fixture();
+  await s.mount();
+  await goOffline();
+  await act(async () => {
+    s.value.offlineChanges.queue(
+      [
+        {
+          url: `${POD}notes/elsewhere/odd.ttl`,
+          etag: '"v1"',
+          title: "Odd",
+          body: "",
+          labels: [],
+          format: "text/html",
+          location: "active",
+          revisions: [],
+        },
+      ],
+      { type: "archive" },
+    );
+  });
+  await goOnline();
+  // The note is outside Notes' folders: the change can never be made.
+  await vi.waitFor(() => expect(s.value.offlineChanges.changes[0]?.error).toBeDefined());
+  expect(toasts.error).toHaveBeenCalledWith("Some changes you made offline couldn't be saved");
+  const entry = s.value.offlineChanges.changes[0];
+  await act(async () => {
+    s.value.offlineChanges.discard(entry as never);
+  });
+  expect(s.value.offlineChanges.changes).toEqual([]);
+  const undo = toasts.success.mock.calls.at(-1)?.[1]?.action?.onClick as () => void;
+  await act(async () => undo());
+  expect(s.value.offlineChanges.changes).toHaveLength(1);
+  await act(async () => {
+    await s.value.offlineChanges.retry();
+  });
+  expect(s.value.offlineChanges.changes[0]?.error).toBeDefined();
+});
+
+it("shows one card, not two, while a note saved on this device is being added", async () => {
+  const s = fixture();
+  await s.mount();
+  await goOffline();
+  await act(async () => {
+    await s.value.create({ title: "Offline idea", body: "" }, false, "default");
+  });
+  expect(listQueuedCaptures(localStorage, WEBID)).toHaveLength(1);
+  const release = s.hold();
+  await goOnline();
+  await vi.waitFor(() => expect(s.value.offline.sending).toBe(true));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(s.value.notes.filter((note) => note.title === "Offline idea")).toHaveLength(1);
+  release();
+  await vi.waitFor(() => expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]));
+  await vi.waitFor(() =>
+    expect(s.value.notes.filter((note) => note.title === "Offline idea")).toHaveLength(1),
+  );
+  expect(titled(s, "Offline idea")?.etag).toBeTruthy();
+});
+
+it("applies a change made offline after the person's own offline edit of the same note", async () => {
+  const s = fixture();
+  await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Draft", body: "<p>A</p>" }, false, "default");
+  });
+  await vi.waitFor(() => expect(titled(s, "Draft")?.etag).toBeTruthy());
+  const draft = titled(s, "Draft");
+  await goOffline();
+  await act(async () => {
+    s.value.offlineChanges.queue([draft as never], { type: "archive" });
+  });
+  // This device saves its own edit first (a draft sent on reconnect).
+  await act(async () => {
+    await s.value.store.save(draft as never, { body: "<p>B</p>" }, draft?.etag ?? null);
+  });
+  expect(s.value.offlineChanges.changes[0]?.etag).not.toBe(draft?.etag);
+  await goOnline();
+  await vi.waitFor(() =>
+    expect(s.value.archived.data?.map((note) => note.title)).toEqual(["Draft"]),
+  );
+  expect(s.value.archived.data?.[0]?.body).toBe("<p>B</p>");
+  expect(toasts.error).not.toHaveBeenCalled();
+});
+
+it("shows an editor's offline move on its unsaved draft, then saves the draft and moves it", async () => {
+  const s = fixture();
+  await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Essay", body: "<p>A</p>" }, false, "default");
+  });
+  await vi.waitFor(() => expect(titled(s, "Essay")?.etag).toBeTruthy());
+  const essay = titled(s, "Essay") as never;
+  await goOffline();
+  s.setUnreachable(true);
+  await act(async () => {
+    // The editor keeps the unsaved edit on this device, then the person archives the note.
+    getPendingDrafts(WEBID).change(
+      essay,
+      { title: "Essay", body: "<p>B</p>", labels: [] },
+      (...args) => s.value.store.save(...args),
+    );
+    s.value.offlineChanges.queue([essay], { type: "trash" });
+  });
+  expect(titled(s, "Essay")).toMatchObject({ location: "trashed", body: "<p>B</p>" });
+  s.setUnreachable(false);
+  await goOnline();
+  await vi.waitFor(() =>
+    expect(s.value.trashed.data?.map((note) => note.body)).toEqual(["<p>B</p>"]),
+  );
+  await vi.waitFor(() => expect(listNoteChanges(localStorage, WEBID)).toEqual([]));
+  expect(toasts.error).not.toHaveBeenCalled();
+});

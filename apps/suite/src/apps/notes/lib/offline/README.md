@@ -70,3 +70,33 @@ offline are still on this device, in a notice that stays until closed and offers
 Discard, which deletes them. This matches the shell's rule that signing out never
 discards unsent changes on its own, while leaving the choice to the person on a shared
 device.
+
+## Changes made offline (`change-queue.ts`)
+
+Offline, the selection toolbar keeps archive, unarchive, Move to trash, Restore and label
+changes on this device instead of disabling them (`state/offline-changes.ts`); pin and colour
+were already device preferences, and Delete forever still needs a connection. A card's Archive,
+Unarchive, Move to trash, Restore and label picker do the same, and so do the note editor's
+Archive, Unarchive, Move to trash and Restore: the open draft is already kept on the device,
+the move is queued on the version the draft was written over and the editor closes. On
+reconnect the draft is saved first and the move follows it (below). Each note gets
+one entry (`suite.notes.change-queue.v1\0<webId>\0<id>`) holding the version (ETag) the person
+saw and the changes in the order they were made. Notes shows such notes at once as they will
+be (moved, relabelled) with a "Change waiting" chip; a note whose version differs from the
+entry's is shown as the pod has it.
+
+A save this device makes of a note (an edit sent on reconnect, say) moves its waiting
+changes onto the version it wrote (`NotesStore` `saved` callback, `rebaseNoteChanges`), so the
+person's own edit never counts as a change made elsewhere; the drain re-reads an entry whose
+version differs before giving up on it. A save over a version this device did not see (after
+"keep mine" in conflict review) is not followed.
+
+When the device is online and the latest load reached the pod, the entries are made oldest
+first (one tab at a time). Each note is read first: if it was changed, moved or deleted since,
+or a move is refused because the note is shared, its changes are dropped and a notice that
+stays until closed names the notes. Changes go through the normal write paths (moves flush
+an open draft and carry pins and colours along; label changes merge with the labels in the
+pod). An unreachable pod stops the drain; within a note, the entry is rewritten after each
+change, so a later try continues from there. Other failures mark the entry, which the status
+line lists with Discard (Undo) and Try again. At sign-out the shell's count of notes made
+offline includes notes with waiting changes, and its Discard removes both.

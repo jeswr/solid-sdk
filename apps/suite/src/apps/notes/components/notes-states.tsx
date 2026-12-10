@@ -94,27 +94,41 @@ export interface DeviceCapture {
   error?: string | undefined;
 }
 
+/** Changes made offline to a note already in the pod (moves and labels). */
+export interface DeviceChange {
+  id: string;
+  title: string;
+  error?: string | undefined;
+}
+
 /**
  * What Notes is showing or keeping on this device while the pod can't be reached. Waiting and
- * failed captures can be sent again; nothing can be retried or discarded while sending.
+ * failed captures and changes can be sent again; nothing can be retried or discarded while
+ * sending.
  */
 export function NotesDeviceStatus({
   savedAt,
   queued,
+  changes = [],
   sending = false,
   onRetry,
   onDiscard,
+  onDiscardChange,
 }: {
   savedAt?: string | undefined;
   queued: readonly DeviceCapture[];
+  changes?: readonly DeviceChange[];
   sending?: boolean;
   onRetry: () => void;
   onDiscard: (capture: DeviceCapture) => void;
+  onDiscardChange?: (change: DeviceChange) => void;
 }) {
   const connection = useConnectionState();
   const waiting = queued.filter((capture) => capture.error === undefined).length;
   const failed = queued.filter((capture) => capture.error !== undefined);
-  if (!savedAt && !queued.length) return null;
+  const changing = changes.filter((change) => change.error === undefined).length;
+  const unchanged = changes.filter((change) => change.error !== undefined);
+  if (!savedAt && !queued.length && !changes.length) return null;
   return (
     <div className="notes-availability notes-device-status" role="status">
       {savedAt && (
@@ -153,7 +167,37 @@ export function NotesDeviceStatus({
           </ul>
         </>
       )}
-      {queued.length > 0 && (
+      {changing > 0 && (
+        <p>
+          Changes to {changing === 1 ? "1 note are" : `${changing} notes are`} saved on this device
+          and will be made in your notes when you're back online.
+        </p>
+      )}
+      {unchanged.length > 0 && (
+        <>
+          <p>
+            Changes to {unchanged.length === 1 ? "a note" : `${unchanged.length} notes`} couldn't be
+            made in your notes.
+          </p>
+          <ul>
+            {unchanged.map((change) => (
+              <li key={change.id}>
+                <span>{change.title || "Untitled note"}</span>{" "}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={sending}
+                  onClick={() => onDiscardChange?.(change)}
+                  aria-label={`Discard changes to ${change.title || "Untitled note"}`}
+                >
+                  Discard
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {queued.length + changes.length > 0 && (
         <Button
           size="sm"
           variant="outline"

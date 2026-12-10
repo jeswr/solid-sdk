@@ -42,6 +42,7 @@ beforeEach(() => {
   mocks.path = `/notes/n/${encodeRef(url)}`;
   mocks.context = {
     offline: { queued: [], retry: vi.fn(), discard: vi.fn() },
+    offlineChanges: { changes: [], retry: vi.fn(), discard: vi.fn(), queue: vi.fn() },
     notes: [],
     refresh: vi.fn(async () => {}),
     active: resource,
