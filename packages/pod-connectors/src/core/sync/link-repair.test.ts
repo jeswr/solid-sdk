@@ -8,7 +8,7 @@ import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { ResourceWriteError } from "../../pod/resource.js";
 import type { NormalisedDoc, WriteConditions } from "../types.js";
-import { createFakeTwoWayAdapter, createMemorySyncPod } from "./fake-platform.js";
+import { createFakeTwoWayAdapter, createMemorySyncPod, fakeSyncName } from "./fake-platform.js";
 import { sha256, syncItemSlug } from "./hash.js";
 import {
   createLinkStore,
@@ -19,7 +19,7 @@ import {
   MAX_SYNC_LINKS,
 } from "./link-store.js";
 import { runTwoWaySync } from "./runner.js";
-import type { SyncLink, SyncPodWriter, SyncPorts } from "./types.js";
+import type { SyncConnection, SyncLink, SyncPodWriter, SyncPorts } from "./types.js";
 import { LinkRecord, LinkShardHeader, SYNC } from "./vocab.js";
 
 type Pod = ReturnType<typeof createMemorySyncPod>;
@@ -107,7 +107,9 @@ async function chain(count = 4) {
   const [twiceName, ...others] = names as [string, ...string[]];
   const twice = itemUrl(pod, twiceName);
   const slugs = [shardSlug(shard), shardSlug(shard, 1), shardSlug(shard, 2)] as const;
-  const copy = (extra: Partial<SyncLink> = {}) => link(pod, twiceName, extra);
+  /** One copy of the link stored twice; every copy shares the baseline `h1` unless told. */
+  const copy = (extra: Partial<SyncLink> = {}) =>
+    link(pod, twiceName, { lastSyncedHash: "h1", ...extra });
   async function copies(...stored: readonly SyncLink[]) {
     for (const [i, record] of stored.entries())
       await storeDocument(
@@ -131,7 +133,8 @@ describe("repairing a link stored twice by overlapping hosts", () => {
     const names: string[] = [];
     for (let i = 0; names.length < MAX_LINKS_PER_SHARD + 2; i++)
       if ((await links.shardOf(itemUrl(pod, `n${i}`))) === shard) names.push(`n${i}`);
-    for (const name of names) await links.put(link(pod, name));
+    for (const name of names)
+      await links.put(link(pod, name, { lastSyncedHash: "h1", podEtag: '"p1"' }));
     const first = names[0] as string;
     const extra = names[MAX_LINKS_PER_SHARD] as string;
     const twice = itemUrl(pod, extra);
@@ -140,7 +143,9 @@ describe("repairing a link stored twice by overlapping hosts", () => {
     // An ordinary delete frees a place in the base document; the other host, which still
     // sees an empty store, puts a newer version of the same link there.
     await links.delete(itemUrl(pod, first));
-    await other.put(link(pod, extra, { remoteVersion: "v2" }));
+    await other.put(
+      link(pod, extra, { remoteVersion: "v2", lastSyncedHash: "h2", podEtag: '"p2"' }),
+    );
     expect(storedRecords(pod, shardSlug(shard)).get(twice)?.remoteVersion).toBe("v2");
     expect(storedRecords(pod, overflowDoc).get(twice)?.remoteVersion).toBe("v1");
     await expect(loaded(pod)).rejects.toThrow(MALFORMED);
@@ -150,13 +155,21 @@ describe("repairing a link stored twice by overlapping hosts", () => {
     const diagnosis = await unloaded(pod).repair({ dryRun: true });
     const expected = {
       podUrl: twice,
-      rule: "unverified-baseline",
+      rule: "cleared-baseline",
       kept: {
         document: shardSlug(shard),
         link: link(pod, extra, { remoteVersion: "v2", needsInbound: true }),
       },
-      dropped: [{ document: overflowDoc, link: link(pod, extra) }],
+      dropped: [
+        {
+          document: overflowDoc,
+          link: link(pod, extra, { lastSyncedHash: "h1", podEtag: '"p1"' }),
+        },
+      ],
     };
+    // Neither host's baseline survives: the kept record names the identity only.
+    expect(diagnosis.repaired[0]?.kept.link.lastSyncedHash).toBeUndefined();
+    expect(diagnosis.repaired[0]?.kept.link.podEtag).toBeUndefined();
     expect(diagnosis).toMatchObject({ dryRun: true, repaired: [expected], refused: [] });
     expect(etags(pod)).toEqual(before);
     await expect(loaded(pod)).rejects.toThrow(MALFORMED);
@@ -168,6 +181,8 @@ describe("repairing a link stored twice by overlapping hosts", () => {
     expect(recording.slugs).toEqual([shardSlug(shard), overflowDoc]);
     const repaired = await loaded(pod);
     expect(repaired.byPodUrl(twice)).toMatchObject({ remoteVersion: "v2", needsInbound: true });
+    expect(repaired.byPodUrl(twice)?.lastSyncedHash).toBeUndefined();
+    expect(repaired.byPodUrl(twice)?.podEtag).toBeUndefined();
     expect(repaired.byRemoteId(`remote-${extra}`)?.podUrl).toBe(twice);
     expect(repaired.documentOf(twice)).toBe(shardSlug(shard));
     // Every other link survives: 130 stored, one deleted by its host.
@@ -283,15 +298,55 @@ describe("repairing a link stored twice by overlapping hosts", () => {
     });
   });
 
-  it("keeps the earliest document's baseline whichever host wrote the newer one", async () => {
-    // Records carry no order: the kept baseline may be the older one, so it is only ever
-    // kept together with the mark that makes the next run verify it inbound.
+  it("keeps the one baseline every copy agrees on, marked for inbound verification", async () => {
+    // The copies differ in the provider version and pod validator only. Whichever is newer,
+    // the last baseline written is the one they share, so the earliest copy is kept whole.
     const f = await chain();
-    await f.copies(f.copy(), f.copy({ remoteVersion: "v2", podEtag: '"p2"' }));
-    await unloaded(f.pod).repair();
-    const kept = (await loaded(f.pod)).byPodUrl(f.twice);
-    expect(kept).toMatchObject({ remoteVersion: "v1", needsInbound: true });
-    expect(kept?.podEtag).toBeUndefined();
+    await f.copies(f.copy({ podEtag: '"p1"' }), f.copy({ remoteVersion: "v2", podEtag: '"p2"' }));
+    const report = await unloaded(f.pod).repair();
+    expect(report.repaired).toMatchObject([{ rule: "unverified-baseline" }]);
+    expect((await loaded(f.pod)).byPodUrl(f.twice)).toEqual({
+      ...JSON.parse(JSON.stringify(f.copy({ podEtag: '"p1"' }))),
+      needsInbound: true,
+    });
+  });
+
+  it.each<[string, Partial<SyncLink>, Partial<SyncLink>]>([
+    ["two baselines", { lastSyncedHash: "h1" }, { lastSyncedHash: "h2" }],
+    ["a baseline in the later copy only", { lastSyncedHash: undefined }, { lastSyncedHash: "h2" }],
+    [
+      "a baseline in the earlier copy only",
+      { lastSyncedHash: "h1" },
+      { lastSyncedHash: undefined },
+    ],
+    ["no baseline in either copy", { lastSyncedHash: undefined }, { lastSyncedHash: undefined }],
+  ])("keeps no baseline when the copies hold %s", async (_, first, second) => {
+    // Records carry no order, so neither baseline can be trusted: the kept record names the
+    // provider identity only, and the next run treats pod and provider as both unknown.
+    const f = await chain();
+    await f.copies(
+      f.copy({ podEtag: '"p1"', pendingDelete: false, ...first }),
+      f.copy({ podEtag: '"p2"', remoteVersion: "v2", ...second }),
+    );
+    const report = await unloaded(f.pod).repair();
+    expect(report.refused).toEqual([]);
+    expect(report.repaired).toMatchObject([
+      { rule: "cleared-baseline", kept: { document: f.slugs[0] }, dropped: [{}] },
+    ]);
+    expect((await loaded(f.pod)).byPodUrl(f.twice)).toEqual({
+      podUrl: f.twice,
+      remoteId: f.copy().remoteId,
+      remoteVersion: "v1",
+      pendingDelete: false,
+      needsInbound: true,
+    });
+    // A second repair after a crash between the two writes finds the cleared record and
+    // the other copy: it keeps the cleared record as stored.
+    await storeDocument(f.pod, f.slugs[1], [f.copy({ remoteVersion: "v2", ...second })]);
+    const resumed = watched(f.pod, () => undefined);
+    await unloaded(f.pod, resumed.writer).repair();
+    expect(resumed.slugs).toEqual([f.slugs[1]]);
+    expect((await loaded(f.pod)).byPodUrl(f.twice)?.lastSyncedHash).toBeUndefined();
   });
 });
 
@@ -537,19 +592,21 @@ describe("a concurrent writer during a repair", () => {
 });
 
 describe("tampered documents and caps during a repair", () => {
-  it("gives a planted copy nothing: another identity is refused, a later baseline loses", async () => {
+  it("gives a planted copy nothing: another identity is refused, a planted baseline is not kept", async () => {
     const f = await chain();
     const genuine = f.copy({ podEtag: '"p1"', lastSyncedHash: "h1" });
     // A co-writer plants a copy pointing the pod resource at a provider item of its choosing.
     await f.copies(genuine, f.copy({ remoteId: "remote-attacker", lastSyncedHash: "h9" }));
     expect((await unloaded(f.pod).repair()).refused).toMatchObject([{ reason: "identity" }]);
     expect(storedRecords(f.pod, f.slugs[0]).get(f.twice)?.remoteId).toBe(genuine.remoteId);
-    // The same identity with a baseline of its choosing: the earlier document's record is
-    // kept whole (no field of the planted copy is merged in) and is verified inbound.
+    // The same identity with a baseline of its choosing: no field of the planted copy is
+    // merged in, and no baseline is kept at all, so the next run compares pod and provider.
     await f.copies(genuine, f.copy({ podEtag: '"p9"', lastSyncedHash: "h9", remoteVersion: "v9" }));
     await unloaded(f.pod).repair();
     expect((await loaded(f.pod)).byPodUrl(f.twice)).toEqual({
-      ...JSON.parse(JSON.stringify(genuine)),
+      podUrl: f.twice,
+      remoteId: genuine.remoteId,
+      remoteVersion: "v1",
       needsInbound: true,
     });
   });
@@ -643,7 +700,7 @@ describe("tampered documents and caps during a repair", () => {
 });
 
 describe("ports.repairLinks", () => {
-  async function synced() {
+  async function synced(connection: Partial<SyncConnection> = {}, content = "one") {
     const pod = createMemorySyncPod();
     const { adapter, platform } = createFakeTwoWayAdapter("account");
     const ports: SyncPorts = {
@@ -652,8 +709,12 @@ describe("ports.repairLinks", () => {
       scopes: ["fake:write"],
     };
     const run = (extra: Partial<SyncPorts> = {}) =>
-      runTwoWaySync(adapter, { account: "account", writeBack: true }, { ...ports, ...extra });
-    platform.set("one", "remote-1");
+      runTwoWaySync(
+        adapter,
+        { account: "account", writeBack: true, ...connection },
+        { ...ports, ...extra },
+      );
+    platform.set(content, "remote-1");
     await run();
     const itemSlug = await syncItemSlug("account/items", "remote-1");
     const url = pod.writer.resolve(itemSlug);
@@ -687,12 +748,13 @@ describe("ports.repairLinks", () => {
     expect(repair.repaired).toMatchObject([
       {
         podUrl: f.url,
-        rule: "unverified-baseline",
+        rule: "cleared-baseline",
         kept: { document: f.slug, link: { remoteVersion: f.stored.remoteVersion } },
         dropped: [{ link: { remoteVersion: "stale" } }],
       },
     ]);
-    // The same run fetched the item inbound, verified the kept baseline and cleared the mark.
+    // The same run fetched the item inbound, found pod and provider equal, and stored that
+    // content as the baseline.
     const links = await loaded(f.pod);
     expect(links.size).toBe(1);
     expect(links.byPodUrl(f.url)).toMatchObject({
@@ -739,5 +801,139 @@ describe("ports.repairLinks", () => {
     // Owner-only link data stays on the report, out of the message a host may log.
     expect(message).not.toContain(f.url);
     await expect(f.run()).rejects.toThrow(MALFORMED);
+  });
+  /**
+   * History: pod and provider held "A" (baseline A); the pod was edited to "B" and pushed, so
+   * the true baseline is B. Two hosts left one copy of each baseline. Then the owner made one
+   * more edit. Whichever copy sits in the earlier document, no side may be overwritten
+   * without a conflict record and a snapshot of what it held.
+   */
+  const policies = ["lww", "manual", "remote-wins", "pod-wins"] as const;
+  type Policy = (typeof policies)[number];
+  type Outcome = { pod: string; provider: string; snapshot: string; pushes: number };
+  const outcomes: Record<"provider" | "pod", Record<Policy, Outcome>> = {
+    // The provider went back to "A" (newest); the pod still holds "B".
+    provider: {
+      lww: { pod: "A", provider: "A", snapshot: "B", pushes: 0 },
+      manual: { pod: "B", provider: "A", snapshot: "A", pushes: 0 },
+      "remote-wins": { pod: "A", provider: "A", snapshot: "B", pushes: 0 },
+      "pod-wins": { pod: "B", provider: "B", snapshot: "A", pushes: 1 },
+    },
+    // The pod went back to "A" (newest); the provider still holds "B".
+    pod: {
+      lww: { pod: "A", provider: "A", snapshot: "B", pushes: 1 },
+      manual: { pod: "A", provider: "B", snapshot: "B", pushes: 0 },
+      "remote-wins": { pod: "B", provider: "B", snapshot: "A", pushes: 0 },
+      "pod-wins": { pod: "A", provider: "A", snapshot: "B", pushes: 1 },
+    },
+  };
+  const cases = policies.flatMap((policy) =>
+    (["provider", "pod", "equal"] as const).flatMap((newest) =>
+      (["stale", "true"] as const).map((kept) => ({ policy, newest, kept })),
+    ),
+  );
+  it.each(
+    cases,
+  )("never overwrites a side silently: $policy, newest edit $newest, $kept baseline first", async ({
+    policy,
+    newest,
+    kept,
+  }) => {
+    const f = await synced({ conflictPolicy: policy }, "A");
+    await f.pod.put(f.itemSlug, "B");
+    await f.run();
+    await f.run();
+    const current = (await loaded(f.pod)).byPodUrl(f.url) as SyncLink;
+    expect(current.lastSyncedHash).not.toBe(f.stored.lastSyncedHash);
+    const later = "2099-01-01T00:00:00Z";
+    if (newest === "provider") f.platform.set("A", "remote-1", later);
+    else if (newest === "pod") await f.pod.put(f.itemSlug, "A", later);
+    else {
+      // Both sides were edited to the same new content.
+      f.platform.set("C", "remote-1", later);
+      await f.pod.put(f.itemSlug, "C", later);
+    }
+    const [first, second] = kept === "stale" ? [f.stored, current] : [current, f.stored];
+    await f.storeCopy(second, first);
+    const pushesBefore = f.platform.calls.apply;
+    const metadata = () =>
+      [...f.pod.documents.keys()].filter((url) => /\/account\/(conflicts|trash)\//.test(url));
+    const metadataBefore = metadata();
+
+    const report = await f.run({ repairLinks: true });
+    expect(report.linkRepair).toMatchObject({
+      refused: [],
+      repaired: [{ podUrl: f.url, rule: "cleared-baseline", kept: { document: f.slug } }],
+    });
+    const link = (await loaded(f.pod)).byPodUrl(f.url) as SyncLink;
+    const state = () => ({
+      pod: f.pod.name(f.itemSlug),
+      provider: f.platform.items.get("remote-1")?.name,
+      pushes: f.platform.calls.apply - pushesBefore,
+    });
+    if (newest === "equal") {
+      // Nothing to choose: the shared content becomes the baseline, nothing is written.
+      expect(state()).toEqual({ pod: "C", provider: "C", pushes: 0 });
+      expect(report.conflicts).toBe(0);
+      expect(link.conflict).toBeUndefined();
+      expect(link.needsInbound).toBeUndefined();
+      expect(link.lastSyncedHash).toBeDefined();
+      expect(metadata()).toEqual(metadataBefore);
+      return;
+    }
+    const expected = outcomes[newest][policy];
+    expect(state()).toEqual({
+      pod: expected.pod,
+      provider: expected.provider,
+      pushes: expected.pushes,
+    });
+    // A conflict record on the link, counted by the report, naming a stored snapshot that
+    // holds the content of the side that did not win (under `manual`, the provider's).
+    expect(report.conflicts).toBe(1);
+    // A push leaves the usual mark for its inbound echo; nothing else is left to verify.
+    expect(link.needsInbound).toBe(expected.pushes ? true : undefined);
+    const snapshot = f.pod.documents.get(link.conflict?.snapshotUrl as string);
+    expect(snapshot).toBeDefined();
+    expect(fakeSyncName({ url: f.url, dataset: snapshot?.dataset as Store })).toBe(
+      expected.snapshot,
+    );
+    // The next run changes neither side again and keeps the conflict record.
+    expect((await f.run()).conflicts).toBe(1);
+    expect((await loaded(f.pod)).byPodUrl(f.url)?.needsInbound).toBeUndefined();
+    expect(state()).toEqual({
+      pod: expected.pod,
+      provider: expected.provider,
+      pushes: expected.pushes,
+    });
+  });
+  it("deletes nothing at the provider for a cleared baseline whose pod resource is gone", async () => {
+    const f = await synced({ propagateDeletes: true });
+    await f.pod.writer.remove?.(f.itemSlug);
+    await f.storeCopy({ remoteVersion: "other", lastSyncedHash: "other" });
+    const report = await f.run({ repairLinks: true });
+    expect(report.linkRepair?.repaired).toMatchObject([{ rule: "cleared-baseline" }]);
+    // With no baseline the provider's item counts as changed: the owner decides.
+    expect(f.platform.calls.delete).toBe(0);
+    expect(f.platform.items.get("remote-1")).toMatchObject({ name: "one" });
+    expect(f.platform.items.get("remote-1")?.deleted).toBeUndefined();
+    expect(report.conflicts).toBe(1);
+    const link = (await loaded(f.pod)).byPodUrl(f.url) as SyncLink;
+    expect(link).toMatchObject({ pendingDelete: true, conflict: { resolution: "manual" } });
+    expect(f.pod.documents.has(link.conflict?.snapshotUrl as string)).toBe(true);
+  });
+
+  it("keeps a trash copy when the provider deleted the item of a cleared baseline", async () => {
+    const f = await synced();
+    await f.pod.put(f.itemSlug, "edited");
+    f.platform.remove("remote-1");
+    await f.storeCopy({ remoteVersion: "other", lastSyncedHash: "other" });
+    const report = await f.run({ repairLinks: true });
+    expect(report.linkRepair?.repaired).toMatchObject([{ rule: "cleared-baseline" }]);
+    // As for any link: a provider deletion moves the pod resource to the owner's trash.
+    const link = (await loaded(f.pod)).byPodUrl(f.url) as SyncLink;
+    expect(link.status).toBe("trashed");
+    const trash = f.pod.documents.get(link.trashUrl as string);
+    expect(fakeSyncName({ url: f.url, dataset: trash?.dataset as Store })).toBe("edited");
+    expect(f.platform.calls.apply).toBe(0);
   });
 });

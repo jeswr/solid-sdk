@@ -86,11 +86,23 @@ export type LinkRepairRule =
   /** One copy is a deletion tombstone and the others are plain live records: it is kept. */
   | "tombstone"
   /**
-   * Plain live records of one provider identity whose baselines differ. Records carry no
-   * order, so the earliest document's copy is kept and marked `needsInbound`: the next run
-   * sends nothing outbound for it until an inbound fetch has verified its content.
+   * Plain live records of one provider identity that all carry the same `lastSyncedHash` and
+   * differ only in other fields (provider version, pod validator). Whichever copy is newer,
+   * the baseline they share is the last one written, so the earliest document's copy is
+   * kept whole and marked `needsInbound`: the next run fetches the item before it sends
+   * anything outbound for it.
    */
-  | "unverified-baseline";
+  | "unverified-baseline"
+  /**
+   * Plain live records of one provider identity whose `lastSyncedHash` differ (or are
+   * absent). Records carry no order, so no copy's baseline can be trusted: comparing the
+   * provider against a stale one would let the next run overwrite the newer side without a
+   * conflict. The earliest document's copy is kept WITHOUT `lastSyncedHash` and `podEtag`,
+   * marked `needsInbound`. With no baseline the runner treats both sides as unknown: equal
+   * content becomes the baseline, and anything else is a conflict under the connection's
+   * policy, with a snapshot, before either side is written.
+   */
+  | "cleared-baseline";
 /** Why `repair()` left a pod URL stored in two documents. */
 export type LinkRepairRefusal =
   /** The copies name different provider identities, or differ without naming one. */
@@ -157,8 +169,9 @@ function carriesState(link: SyncLink): boolean {
 }
 /**
  * Choose the surviving copy of one pod URL, or refuse. A pure function of the stored copies
- * in chain order: it never combines fields of two copies and never moves a record to another
- * document, so a document can only ever contribute a record it already stores for this URL.
+ * in chain order: it never combines fields of two copies (it may clear the kept copy's
+ * baseline fields) and never moves a record to another document, so a document can only ever
+ * contribute a record it already stores for this URL.
  */
 function reconcile(
   copies: readonly LinkRepairCopy[],
@@ -181,9 +194,22 @@ function reconcile(
       return { reason: "tombstones" };
     return { rule: "tombstone", kept: tombstone };
   }
+  const baseline = first.link.lastSyncedHash;
+  if (baseline !== undefined && copies.every((copy) => copy.link.lastSyncedHash === baseline))
+    return {
+      rule: "unverified-baseline",
+      kept: { document: first.document, link: { ...first.link, needsInbound: true } },
+    };
+  // `needsInbound` alone would not protect a stale baseline: the inbound pass clears the mark
+  // when the provider's content hashes to the kept baseline, without reading the pod. So no
+  // baseline is kept. `podEtag` goes with it, so the outbound pass cannot skip the resource
+  // as unchanged after a conflict the pod side won.
   return {
-    rule: "unverified-baseline",
-    kept: { document: first.document, link: { ...first.link, needsInbound: true } },
+    rule: "cleared-baseline",
+    kept: {
+      document: first.document,
+      link: { ...first.link, lastSyncedHash: undefined, podEtag: undefined, needsInbound: true },
+    },
   };
 }
 
@@ -734,8 +760,9 @@ export function createLinkStore(
    * and reported with every copy. Each changed document is rewritten once, through the same
    * typed serialisation as any link write, conditional on the strong validator it was read
    * with: a concurrent writer fails the repair with a 412 instead of being overwritten, and
-   * running it again converges. Documents are written in chain order, so a record marked
-   * `needsInbound` is stored before its other copies are dropped. A consistent store is
+   * running it again converges. Documents are written in chain order, so the kept record
+   * (marked `needsInbound`, its baseline cleared where the copies disagreed) is stored before
+   * its other copies are dropped. A consistent store is
    * read and left alone. No document is created and no record changes document.
    */
   async function repair(options: LinkRepairOptions = {}): Promise<LinkRepairReport> {

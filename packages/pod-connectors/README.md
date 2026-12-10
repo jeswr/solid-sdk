@@ -546,7 +546,11 @@ and are not changed. It is owner-only link data: show it to the owner, do not lo
 
 Link records carry no version counter and `remoteVersion` is an opaque provider string, so
 copies cannot be ordered by age. The rule therefore keeps a copy only where the choice is
-safe whichever copy is newer, and refuses otherwise:
+safe whichever copy is newer, drops a baseline it cannot trust, and refuses otherwise. A
+`needsInbound` mark does not protect a stale baseline (the inbound pass clears the mark when
+the provider's content matches the stored baseline, without reading the pod, and the outbound
+pass of the same run then pushes the pod's content), which is why copies with different
+baselines keep none:
 
 | Copies of one pod URL | Result |
 |---|---|
@@ -555,16 +559,18 @@ safe whichever copy is newer, and refuses otherwise:
 | A live copy carries a create intent, a conflict (resolved or not), a move marker, a pending delete (`pendingDelete: true`), a held-delete count, or a trash or deletion time | Refused, `state`: dropping it would lose an intent or an owner decision. `pendingDelete: false`, which every outbound push stores, is not state. |
 | Same `remoteId`, one tombstone (`status` set) beside plain live copies | `tombstone`: the tombstone is kept. The runner never revives a tombstone, so the live copy is the stale one; a deleted item cannot come back from it. |
 | Same `remoteId`, tombstones that differ | Refused, `tombstones`. |
-| Same `remoteId`, plain live copies with different baselines | `unverified-baseline`: the earliest document's copy is kept whole and stored with `needsInbound`. The next run sends nothing outbound for it, fetches the item (`pendingRemoteIds()`), and re-derives the baseline from content hashes; if pod and provider differ it records a conflict under the connection's policy, with a snapshot. |
+| Same `remoteId`, plain live copies that all carry the same `lastSyncedHash` (they differ in `remoteVersion` or `podEtag` only) | `unverified-baseline`: the earliest document's copy is kept whole and stored with `needsInbound`. The baseline every copy agrees on is the last one written, whichever copy is newer. The next run fetches the item (`pendingRemoteIds()`) before it sends anything outbound for it. |
+| Same `remoteId`, plain live copies whose `lastSyncedHash` differ or are absent | `cleared-baseline`: the earliest document's copy is kept without `lastSyncedHash` and `podEtag`, and stored with `needsInbound`. No copy's baseline is trusted. The next run fetches the item and compares pod and provider directly: equal content becomes the baseline and nothing is written; different content is a conflict under the connection's policy, recorded on the link with a snapshot of the side that does not win, before either side is written. An edit made on one side only since the last sync is therefore reported as a conflict instead of being synced silently. |
 
-Fields of two copies are never merged, no record changes document and no document is created,
+Fields of two copies are never merged (the kept copy's baseline fields may be cleared), no
+record changes document and no document is created,
 so a party able to write link documents gains nothing it could not do by editing one record.
 The whole store is read and validated as by `load()` (placement, record identity, URL
 confinement, strong ETags, document, record and link caps) before the first write; any other
 malformation throws and nothing is written. Each changed document is rewritten once with
 `If-Match` on the validator it was read with: a concurrent writer fails the repair with a 412
-and its write stands. Documents are written in chain order, so a `needsInbound` mark is stored
-before the other copy is dropped; an interrupted repair is resumed by running it again, and a
+and its write stands. Documents are written in chain order, so the kept record (marked, its
+baseline cleared where the copies disagreed) is stored before the other copy is dropped; an interrupted repair is resumed by running it again, and a
 repair of a consistent store reads and writes nothing. A run with `repairLinks` that leaves a
 refused URL fails with `LinkRepairRefusedError` (its `report.refused` holds the copies);
 reconcile those by hand, deleting one copy's record, or as a last resort delete the links
