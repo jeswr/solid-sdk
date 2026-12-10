@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { CodeProvider } from "../CodeProvider.js";
+import { ensureDisposeSymbols } from "../disposeSymbols.js";
 import type { IssuerProvider } from "../IssuerProvider.js";
 import {
   ReactiveAuthenticationClient,
@@ -127,6 +128,7 @@ export class BridgedCodeProvider implements CodeProvider {
   ): Promise<Disposable & { readonly value: string }> {
     const value = await this.bridge.request("code", authorizationUri.href, signal);
     // The page closes its popup when it answers; nothing to dispose here.
+    ensureDisposeSymbols();
     return { value, [Symbol.dispose]() {} };
   }
 }
