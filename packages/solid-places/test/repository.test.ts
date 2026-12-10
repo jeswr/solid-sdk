@@ -1148,6 +1148,18 @@ describe("documents name the server-assigned location (C18)", () => {
     expect(listing.items.filter((item) => item.url.includes("/assigned-"))).toEqual([]);
     expect((await f.repo.load()).skipped).toBe(0);
   });
+  it("reports the rewrite failure when removing the server-named document also fails", async () => {
+    const f = await renamed();
+    const failure = new StorageError("network", { url: "", method: "PUT", status: null });
+    vi.mocked(f.storage.write).mockImplementationOnce(async () => {
+      throw failure;
+    });
+    const remove = vi.spyOn(f.storage, "delete").mockImplementationOnce(async () => {
+      throw new StorageError("network", { url: "", method: "DELETE", status: null });
+    });
+    await expect(f.repo.importTimeline(input)).rejects.toBe(failure);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
   it.each([
     ["another folder", () => `${root}places/visits/stray.ttl`],
     ["a query", (parent: string) => `${parent}x.ttl?q=1`],
