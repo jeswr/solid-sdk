@@ -21,6 +21,30 @@ import { MAX_RDF_BYTES } from "../lib/model/transport";
 export const CONTACTS_CACHE_PREFIX = "suite.contacts.cache.v1.";
 export const contactsCacheKey = (webId: string, storageUrl: string) =>
   `${CONTACTS_CACHE_PREFIX}${webId}\u0000${storageUrl}`;
+/** The offline outbox's keys (`outbox.ts`), here so the shell can count them without loading it. */
+export const CONTACTS_OUTBOX_PREFIX = "suite.contacts.outbox.v1.";
+export const contactsOutboxKey = (webId: string, storageUrl: string) =>
+  `${CONTACTS_OUTBOX_PREFIX}${webId}\u0000${storageUrl}`;
+/** How many Contacts changes this account made offline that still wait on this device. Never throws. */
+export function countQueuedContactChanges(
+  webId: string,
+  storage?: Pick<Storage, "key" | "length" | "getItem">,
+): number {
+  try {
+    const target = storage ?? globalThis.localStorage;
+    const prefix = `${CONTACTS_OUTBOX_PREFIX}${webId}\u0000`;
+    let count = 0;
+    for (let index = 0; index < target.length; index++) {
+      const key = target.key(index);
+      if (!key?.startsWith(prefix)) continue;
+      const value: unknown = JSON.parse(String(target.getItem(key)));
+      if (Array.isArray(value)) count += value.length;
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}
 /** The largest saved copy, in UTF-16 code units (localStorage's own unit). */
 export const MAX_CACHE_CHARS = 2 * 1024 * 1024;
 

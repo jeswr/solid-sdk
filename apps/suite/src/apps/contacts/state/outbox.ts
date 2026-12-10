@@ -19,9 +19,7 @@ import { applyContactPatch, type ContactPatch } from "./data";
  * a field that the pod now holds with a third value (neither `base` nor the edit's) was changed
  * elsewhere: the edit is not applied and the user is told (`OfflineChangeConflict`).
  */
-export const CONTACTS_OUTBOX_PREFIX = "suite.contacts.outbox.v1.";
-export const contactsOutboxKey = (webId: string, storageUrl: string) =>
-  `${CONTACTS_OUTBOX_PREFIX}${webId}\u0000${storageUrl}`;
+export { CONTACTS_OUTBOX_PREFIX, contactsOutboxKey } from "./offline-cache";
 
 export const FIELDS = [
   "name",

@@ -1,10 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it, vi } from "vitest";
-import { CONTACTS_CACHE_PREFIX } from "../src/apps/contacts/state/offline-cache";
+import {
+  CONTACTS_CACHE_PREFIX,
+  CONTACTS_OUTBOX_PREFIX,
+} from "../src/apps/contacts/state/offline-cache";
 import { CAPTURE_QUEUE_PREFIX, NOTES_SNAPSHOT_PREFIX } from "../src/apps/notes/lib/offline/keys";
 import { CACHE_PREFIX as TASKS_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
 import { diagnostics } from "../src/shell/lib/settings-diagnostics";
-import { clearSavedCopies, countKeptNotes } from "../src/shell/lib/settings-offline";
+import {
+  clearSavedCopies,
+  countKeptChanges,
+  keptChangesMessage,
+} from "../src/shell/lib/settings-offline";
 import { defaultPreferences } from "../src/shell/lib/settings-preferences";
 
 describe("clearing saved copies", () => {
@@ -33,6 +40,7 @@ describe("clearing saved copies", () => {
       `${NOTES_SNAPSHOT_PREFIX}${bob}\u0000https://bob.example/`,
       `${CAPTURE_QUEUE_PREFIX}${alice}\u0000one`,
       `${CAPTURE_QUEUE_PREFIX}${alice}\u0000two`,
+      `${CONTACTS_OUTBOX_PREFIX}${alice}\u0000https://alice.example/`,
       "tasks.firedReminders.v2",
       "suite.outbox.v1.alice",
     ];
@@ -42,23 +50,36 @@ describe("clearing saved copies", () => {
         `${TASKS_PREFIX}${alice}\u0000https://alice.example/`,
         `${CONTACTS_CACHE_PREFIX}${alice}\u0000https://alice.example/`,
         `${NOTES_SNAPSHOT_PREFIX}${alice}\u0000https://alice.example/`,
-      ].map((key) => [key, "{}"]),
+      ].map((key) => [key, key.startsWith(CONTACTS_OUTBOX_PREFIX) ? "[1,2,3]" : "{}"]),
     );
     const storage = {
       get length() {
         return entries.size;
       },
       key: (index: number) => [...entries.keys()][index] ?? null,
+      getItem: (key: string) => entries.get(key) ?? null,
       removeItem: (key: string) => entries.delete(key),
     };
-    expect(countKeptNotes([alice, alice, bob], storage)).toBe(2);
-    expect(countKeptNotes([], storage)).toBe(0);
+    expect(countKeptChanges([alice, alice, bob], storage)).toEqual({ notes: 2, contacts: 3 });
+    expect(countKeptChanges([], storage)).toEqual({ notes: 0, contacts: 0 });
     // The same WebID twice (two accounts of one person) is cleared once.
     await clearSavedCopies({ storage, webIds: [alice, alice] });
     expect([...entries.keys()]).toEqual(kept);
     // Without storage, no account copy is touched.
     await clearSavedCopies({ webIds: [bob] });
     expect([...entries.keys()]).toEqual(kept);
+  });
+  it("says which offline changes stay", () => {
+    expect(keptChangesMessage({ notes: 0, contacts: 0 })).toBe("");
+    expect(keptChangesMessage({ notes: 1, contacts: 0 })).toBe(
+      "1 note you made offline is still waiting to be saved and will stay on this device.",
+    );
+    expect(keptChangesMessage({ notes: 0, contacts: 1 })).toBe(
+      "1 change to your contacts is still waiting to be saved and will stay on this device.",
+    );
+    expect(keptChangesMessage({ notes: 2, contacts: 3 })).toBe(
+      "2 notes you made offline and 3 changes to your contacts are still waiting to be saved and will stay on this device.",
+    );
   });
   it("deletes suite copies and preserves unrelated caches, demo originals and sessions", async () => {
     const cacheStorage = {

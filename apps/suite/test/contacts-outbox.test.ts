@@ -10,7 +10,11 @@ import {
   writeMessage,
 } from "../src/apps/contacts/state/controller";
 import { IntentConflictError } from "../src/apps/contacts/state/intents";
-import { ContactsReadCache, contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
+import {
+  ContactsReadCache,
+  contactsCacheKey,
+  countQueuedContactChanges,
+} from "../src/apps/contacts/state/offline-cache";
 import {
   CONTACTS_OUTBOX_PREFIX,
   ContactsOutbox,
@@ -547,6 +551,20 @@ describe("Contacts outbox storage", () => {
     expect(retryLater(new IntentConflictError(write(412)))).toBe(false);
     expect(retryLater(new OfflineChangeConflict("A", "deleted"))).toBe(false);
     expect(retryLater(offlineError())).toBe(true);
+  });
+
+  it("counts an account's queued changes across its storages without loading the outbox", () => {
+    const storage = new MemoryIntentStorage();
+    storage.setItem(contactsOutboxKey(WEBID, ROOT), "[1,2]");
+    storage.setItem(contactsOutboxKey(WEBID, "https://other.example/"), "[3]");
+    storage.setItem(contactsOutboxKey(`${WEBID}x`, ROOT), "[4]");
+    storage.setItem(`${CONTACTS_OUTBOX_PREFIX}${WEBID}\u0000bad`, "{}");
+    storage.setItem("unrelated", "[5]");
+    expect(countQueuedContactChanges(WEBID, storage)).toBe(3);
+    storage.setItem(`${CONTACTS_OUTBOX_PREFIX}${WEBID}\u0000broken`, "not json");
+    expect(countQueuedContactChanges(WEBID, storage)).toBe(0);
+    // Without a storage argument it uses the browser's, which this environment lacks.
+    expect(countQueuedContactChanges(WEBID)).toBe(0);
   });
 
   it("names its conflicts for the user", () => {

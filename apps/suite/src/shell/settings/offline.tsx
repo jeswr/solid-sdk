@@ -14,7 +14,7 @@ import {
   formatBytes,
 } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useState } from "react";
-import { clearSavedCopies, countKeptNotes } from "../lib/settings-offline";
+import { clearSavedCopies, countKeptChanges, keptChangesMessage } from "../lib/settings-offline";
 import { useOptionalAccounts } from "../session/accounts-context";
 import { usePreferences } from "./preferences";
 
@@ -25,7 +25,7 @@ export function OfflineSettings() {
   const [error, setError] = useState("");
   const [clearing, setClearing] = useState(false);
   const [open, setOpen] = useState(false);
-  const [keptNotes, setKeptNotes] = useState(0);
+  const [kept, setKept] = useState("");
   const accounts = useOptionalAccounts()?.accounts;
   const webIds = accounts?.map((account) => account.webId) ?? [];
   const estimate = useCallback(async () => {
@@ -64,7 +64,7 @@ export function OfflineSettings() {
         <AlertDialog
           open={open}
           onOpenChange={(next) => {
-            if (next) setKeptNotes(countKeptNotes(webIds, localStorage));
+            if (next) setKept(keptChangesMessage(countKeptChanges(webIds, localStorage)));
             setOpen(next);
           }}
         >
@@ -78,10 +78,7 @@ export function OfflineSettings() {
             <AlertDialogDescription>
               Saved copies on this device will be removed. Your original files stay in your storage.
               Close other Solid Suite tabs before continuing.
-              {keptNotes > 0 &&
-                ` ${keptNotes === 1 ? "1 note" : `${keptNotes} notes`} you made offline ${
-                  keptNotes === 1 ? "is" : "are"
-                } still waiting to be saved and will stay on this device.`}
+              {kept && ` ${kept}`}
             </AlertDialogDescription>
             <AlertDialogFooter>
               <AlertDialogCancel disabled={clearing}>Cancel</AlertDialogCancel>

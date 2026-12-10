@@ -2,7 +2,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CONTACTS_CACHE_PREFIX } from "../src/apps/contacts/state/offline-cache";
+import {
+  CONTACTS_CACHE_PREFIX,
+  CONTACTS_OUTBOX_PREFIX,
+} from "../src/apps/contacts/state/offline-cache";
 import { CAPTURE_QUEUE_PREFIX, NOTES_SNAPSHOT_PREFIX } from "../src/apps/notes/lib/offline/keys";
 import { CACHE_PREFIX as TASKS_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
 
@@ -48,8 +51,11 @@ it("clears the signed-in account's app copies and says which offline notes stay"
 it("counts several offline notes and says nothing when there are none or no accounts", async () => {
   localStorage.setItem(`${CAPTURE_QUEUE_PREFIX}${ALICE}\u0000one`, "{}");
   localStorage.setItem(`${CAPTURE_QUEUE_PREFIX}${ALICE}\u0000two`, "{}");
+  localStorage.setItem(`${CONTACTS_OUTBOX_PREFIX}${ALICE}\u0000s`, "[1]");
   render(<OfflineSettings />);
-  expect((await clear()).textContent).toContain("2 notes you made offline are still waiting");
+  expect((await clear()).textContent).toContain(
+    "2 notes you made offline and 1 change to your contacts are still waiting",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   cleanup();

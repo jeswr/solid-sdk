@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { clearContactsCachesFor } from "@/apps/contacts/state/offline-cache";
+import {
+  clearContactsCachesFor,
+  countQueuedContactChanges,
+} from "@/apps/contacts/state/offline-cache";
 import { clearNotesCachesFor, countQueuedCapturesFor } from "@/apps/notes/lib/offline/keys";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { clearRecentItems } from "./recent-items";
@@ -12,17 +15,33 @@ import { clearRecentItems } from "./recent-items";
 const KEPT_DATABASES = ["suite-notifications-"];
 
 /**
- * How many notes the given accounts made offline that still wait on this device. Clearing saved
- * copies keeps them, so the confirmation can say so.
+ * What the given accounts changed offline that still waits on this device: notes made offline
+ * and Contacts changes. Clearing saved copies keeps them, so the confirmation can say so.
  */
-export function countKeptNotes(
+export function countKeptChanges(
   webIds: readonly string[],
-  storage?: Pick<Storage, "length" | "key" | "removeItem">,
-): number {
-  return [...new Set(webIds)].reduce(
-    (total, webId) => total + countQueuedCapturesFor(webId, storage),
-    0,
-  );
+  storage?: Pick<Storage, "length" | "key" | "getItem" | "removeItem">,
+): { notes: number; contacts: number } {
+  let notes = 0;
+  let contacts = 0;
+  for (const webId of new Set(webIds)) {
+    notes += countQueuedCapturesFor(webId, storage);
+    contacts += countQueuedContactChanges(webId, storage);
+  }
+  return { notes, contacts };
+}
+
+/** The confirmation's sentence about kept offline changes, or "" when there are none. */
+export function keptChangesMessage({ notes, contacts }: { notes: number; contacts: number }) {
+  const parts = [
+    ...(notes ? [notes === 1 ? "1 note you made offline" : `${notes} notes you made offline`] : []),
+    ...(contacts
+      ? [contacts === 1 ? "1 change to your contacts" : `${contacts} changes to your contacts`]
+      : []),
+  ];
+  if (!parts.length) return "";
+  const one = notes + contacts === 1;
+  return `${parts.join(" and ")} ${one ? "is" : "are"} still waiting to be saved and will stay on this device.`;
 }
 
 /**
