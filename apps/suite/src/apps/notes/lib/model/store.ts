@@ -36,6 +36,7 @@ import { type NoteAction, reduceNoteState } from "../state";
 import {
   NoteConflictError,
   NoteMoveBlockedError,
+  NoteMoveCleanupError,
   NoteMoveUncertainError,
   NotePermissionError,
 } from "./errors";
@@ -464,11 +465,7 @@ export class NotesStore {
       try {
         await this.remove(moved.url, moved.etag);
       } catch (cleanup) {
-        throw new AggregateError(
-          [error, cleanup],
-          "Move failed and its new copy could not be removed",
-          { cause: error },
-        );
+        throw new NoteMoveCleanupError([error, cleanup], { cause: error });
       }
       throw error;
     }

@@ -20,6 +20,7 @@ import {
   buildNote,
   createNotesStore,
   NoteConflictError,
+  NoteMoveCleanupError,
   NoteMoveUncertainError,
   NotesStore,
   parseNote,
@@ -398,7 +399,7 @@ describe("notes store", () => {
     s.intercept(async (_url, init) =>
       init?.method === "DELETE" ? new Response(null, { status: 500 }) : undefined,
     );
-    await expect(s.store.archive(note)).rejects.toBeInstanceOf(AggregateError);
+    await expect(s.store.archive(note)).rejects.toBeInstanceOf(NoteMoveCleanupError);
   });
 
   it.each([
