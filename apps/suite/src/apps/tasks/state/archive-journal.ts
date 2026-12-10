@@ -9,8 +9,10 @@
  * The journal is shared by every tab of one account, so each entry names the tab that owns it,
  * when it was recorded, and is guarded by a Web Lock named for its project while it runs. A tab
  * resumes only entries whose lock is free (the owner left), removes only entries it owns, and
- * drops entries older than `JOURNAL_MAX_AGE`, which a later visit must not replay over changes
- * made since on another device.
+ * drops a left entry older than `JOURNAL_MAX_AGE`, which a later visit must not replay over
+ * changes made since on another device. An entry whose owner still runs it never expires.
+ * Without Web Locks a tab cannot tell a live owner from one that left, so nothing is recorded
+ * or resumed.
  */
 import { z } from "zod";
 import { cacheKey } from "./offline-cache-key";
@@ -22,19 +24,19 @@ export type ArchiveIntent =
 export type PendingArchive = ArchiveIntent & { owner: string; at: number };
 
 export interface ArchiveJournal {
-  /** Every unexpired entry, whichever tab owns it. */
+  /** Every recorded entry, whichever tab owns it. */
   entries(): PendingArchive[];
   /** Record the intent while `run` is in flight; the entry is removed when it settles. */
   track<T>(intent: ArchiveIntent, run: () => Promise<T>): Promise<T>;
   /**
    * Hand each entry whose owner has left to `run`, holding its lock meanwhile. The entry is
    * re-owned by this tab and removed when `run` settles; `run` returns undefined when there is
-   * nothing left to do.
+   * nothing left to do. A left entry older than `JOURNAL_MAX_AGE` is removed instead.
    */
   resume(run: (entry: PendingArchive) => Promise<unknown> | undefined): void;
 }
 
-/** An unconfirmed archive older than this is dropped instead of replayed. */
+/** An unconfirmed archive whose owner left, older than this, is dropped instead of replayed. */
 export const JOURNAL_MAX_AGE = 60 * 60 * 1000;
 
 const schema = z.array(
@@ -62,7 +64,7 @@ type Locks = Pick<LockManager, "request">;
 export interface ArchiveJournalOptions {
   /** This tab's identity; entries it records carry it. */
   owner?: string;
-  /** Web Locks; without them every entry is treated as left by its owner. */
+  /** Web Locks; without them the journal records and resumes nothing. */
   locks?: Locks | undefined;
   now?: () => number;
 }
@@ -92,20 +94,15 @@ export function archiveJournal(
       /* Unavailable storage: the archive still runs, only without the reload guard. */
     }
   };
-  const fresh = (entry: PendingArchive) => now() - entry.at < JOURNAL_MAX_AGE;
-  const entries = () => {
-    const all = read();
-    const live = all.filter(fresh);
-    if (live.length !== all.length) save(live);
-    return live;
-  };
+  const entries = read;
   const put = (entry: PendingArchive) =>
-    save([...entries().filter((item) => item.url !== entry.url), entry]);
-  const removeOwn = (url: string) => {
-    const all = entries();
-    const next = all.filter((item) => item.url !== url || item.owner !== owner);
+    save([...read().filter((item) => item.url !== entry.url), entry]);
+  const remove = (url: string, by: string) => {
+    const all = read();
+    const next = all.filter((item) => item.url !== url || item.owner !== by);
     if (next.length !== all.length) save(next);
   };
+  const removeOwn = (url: string) => remove(url, owner);
   return {
     entries,
     track(intent, run) {
@@ -121,17 +118,20 @@ export function archiveJournal(
       };
       if (locks)
         void locks.request(lockName(intent.url), { mode: "exclusive" }, hold).catch(ignore);
-      else void hold();
       return settled;
     },
     resume(run) {
-      for (const entry of entries()) {
+      // Without Web Locks a live owner's entry looks left: resuming it could run it twice.
+      if (!locks) return;
+      for (const entry of read()) {
         const take = async () => {
           // The owner may have finished between the listing and the lock.
-          const current = entries().find(
+          const current = read().find(
             (item) => item.url === entry.url && item.owner === entry.owner,
           );
           if (!current) return;
+          // Expired only here, with its lock free: a live owner's entry is never dropped.
+          if (now() - current.at >= JOURNAL_MAX_AGE) return remove(current.url, current.owner);
           put({ ...current, owner });
           try {
             await run(current);
@@ -139,13 +139,11 @@ export function archiveJournal(
             removeOwn(current.url);
           }
         };
-        if (locks)
-          void locks
-            .request(lockName(entry.url), { ifAvailable: true }, (lock) =>
-              lock ? take() : undefined,
-            )
-            .catch(ignore);
-        else void take().catch(ignore);
+        void locks
+          .request(lockName(entry.url), { ifAvailable: true }, (lock) =>
+            lock ? take() : undefined,
+          )
+          .catch(ignore);
       }
     },
   };

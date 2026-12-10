@@ -6,6 +6,13 @@ import { duplicateTaskData } from "../../src/apps/tasks/lib/detail/task-data";
 import { ModelError } from "../../src/apps/tasks/lib/model/errors";
 import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { archiveJournal } from "../../src/apps/tasks/state/archive-journal";
+
+/** Web Locks where every lock is free: each tab here stands for a page that has since unloaded. */
+const freeLocks = {
+  request: ((_name: string, _options: object, callback: (lock: object) => unknown) =>
+    Promise.resolve().then(() => callback({}))) as unknown as LockManager["request"],
+};
+
 import {
   changeProject,
   changeTask,
@@ -226,7 +233,8 @@ describe("Tasks cache and pure optimistic helpers", () => {
       setItem: (key: string, value: string) => void values.set(key, value),
       removeItem: (key: string) => void values.delete(key),
     };
-    const tab = (owner: string) => archiveJournal("archives", storage, { owner, locks: undefined });
+    // Every lock is free, as when the owning page has unloaded.
+    const tab = (owner: string) => archiveJournal("archives", storage, { owner, locks: freeLocks });
     const journal = tab("left");
     const left = new TasksCache(store, vi.fn(), webId, undefined, journal);
     await left.start();
@@ -235,14 +243,16 @@ describe("Tasks cache and pure optimistic helpers", () => {
     pod.intercept = (request) => (request.method === "PUT" ? stalled.promise : undefined);
     void left.archiveProject(home);
     expect(left.getSnapshot().archived?.map((project) => project.url)).toEqual([home.url]);
-    expect(journal.entries()).toEqual([
-      expect.objectContaining({
-        url: home.url,
-        kind: "archive",
-        children: "promote",
-        owner: "left",
-      }),
-    ]);
+    await vi.waitFor(() =>
+      expect(journal.entries()).toEqual([
+        expect.objectContaining({
+          url: home.url,
+          kind: "archive",
+          children: "promote",
+          owner: "left",
+        }),
+      ]),
+    );
     pod.intercept = undefined;
     const reloaded = new TasksCache(store, vi.fn(), webId, undefined, tab("reloaded"));
     await reloaded.start();
@@ -276,7 +286,8 @@ describe("Tasks cache and pure optimistic helpers", () => {
       setItem: (key: string, value: string) => void values.set(key, value),
       removeItem: (key: string) => void values.delete(key),
     };
-    const tab = (owner: string) => archiveJournal("archives", storage, { owner, locks: undefined });
+    // Every lock is free, as when the owning page has unloaded.
+    const tab = (owner: string) => archiveJournal("archives", storage, { owner, locks: freeLocks });
     const journal = tab("one");
     const failures = vi.fn();
     const cache = new TasksCache(store, failures, webId, undefined, journal);
@@ -306,9 +317,11 @@ describe("Tasks cache and pure optimistic helpers", () => {
     const restoring = deferred<Response | undefined>();
     pod.intercept = (request) => (request.method === "PUT" ? restoring.promise : undefined);
     void cache.restoreProject(home);
-    expect(journal.entries()).toEqual([
-      expect.objectContaining({ url: home.url, kind: "unarchive", owner: "one" }),
-    ]);
+    await vi.waitFor(() =>
+      expect(journal.entries()).toEqual([
+        expect.objectContaining({ url: home.url, kind: "unarchive", owner: "one" }),
+      ]),
+    );
     pod.intercept = undefined;
     const reloaded = new TasksCache(store, vi.fn(), webId, undefined, tab("two"));
     await reloaded.start();

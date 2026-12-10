@@ -139,6 +139,17 @@ describe("archive journal (sst-3bcb)", () => {
     await flush();
     expect(tab.entries()).toEqual([]);
   });
+  it("removes a resumed entry whose run fails", async () => {
+    const storage = memory();
+    storage.setItem("k", JSON.stringify([{ ...archive, owner: "gone", at: Date.now() }]));
+    const tab = archiveJournal("k", storage, { owner: "a", locks: lockManager() });
+    const resumed = vi.fn(() => Promise.reject(new Error("offline")));
+    tab.resume(resumed);
+    await flush();
+    await flush();
+    expect(resumed).toHaveBeenCalledOnce();
+    expect(tab.entries()).toEqual([]);
+  });
   it("skips an entry its owner finished between the listing and the lock", async () => {
     const storage = memory();
     storage.setItem("k", JSON.stringify([{ ...archive, owner: "gone", at: Date.now() }]));
@@ -157,40 +168,53 @@ describe("archive journal (sst-3bcb)", () => {
     await flush();
     expect(run).not.toHaveBeenCalled();
   });
-  it("drops expired and malformed entries", () => {
+  it("expires only entries whose owner has left, and ignores malformed ones", async () => {
     const storage = memory();
+    const locks = lockManager();
     let now = 1_000;
-    storage.setItem("k", JSON.stringify([{ ...archive, owner: "gone", at: now }]));
-    const tab = archiveJournal("k", storage, { owner: "a", locks: undefined, now: () => now });
-    expect(tab.entries()).toHaveLength(1);
+    const a = archiveJournal("k", storage, { owner: "a", locks, now: () => now });
+    // An archive still waiting for confirmation in a live tab, now past the age limit.
+    const running = deferred();
+    void a.track(archive, () => running.promise);
+    await flush();
+    const left = { url: "https://pod/q.ttl", kind: "unarchive", owner: "gone", at: now } as const;
+    storage.setItem("k", JSON.stringify([...a.entries(), left]));
     now += JOURNAL_MAX_AGE;
-    expect(tab.entries()).toEqual([]);
+    const b = archiveJournal("k", storage, { owner: "b", locks, now: () => now });
+    const resumed = vi.fn(() => undefined);
+    b.resume(resumed);
+    await flush();
+    // The left entry is dropped without being replayed; the live owner's entry stays.
+    expect(resumed).not.toHaveBeenCalled();
+    expect(b.entries()).toEqual([expect.objectContaining({ url: archive.url, owner: "a" })]);
+    running.resolve();
+    await flush();
     expect(storage.values.has("k")).toBe(false);
     storage.setItem("k", "{not json");
-    expect(tab.entries()).toEqual([]);
+    expect(b.entries()).toEqual([]);
   });
-  it("works without Web Locks or storage, and survives a failing lock manager", async () => {
+  it("without Web Locks records and resumes nothing; works without storage", async () => {
     const storage = memory();
     const plain = archiveJournal("k", storage, { owner: "a", locks: undefined });
     const run = deferred();
-    void plain.track(archive, () => run.promise);
-    expect(plain.entries()).toEqual([expect.objectContaining({ owner: "a" })]);
-    run.resolve();
-    await flush();
+    const tracked = plain.track(archive, () => run.promise);
     expect(plain.entries()).toEqual([]);
-    storage.setItem("k", JSON.stringify([{ ...archive, owner: "gone", at: Date.now() }]));
-    const resumed = vi.fn(() => Promise.reject(new Error("offline")));
+    run.resolve();
+    await tracked;
+    // An entry another tab is running cannot be told from a left one: it is not run twice.
+    storage.setItem("k", JSON.stringify([{ ...archive, owner: "b", at: Date.now() }]));
+    const resumed = vi.fn(() => Promise.resolve());
     plain.resume(resumed);
     await flush();
-    expect(resumed).toHaveBeenCalledOnce();
-    expect(plain.entries()).toEqual([]);
+    expect(resumed).not.toHaveBeenCalled();
+    expect(plain.entries()).toEqual([expect.objectContaining({ owner: "b" })]);
 
     const broken = archiveJournal("k", storage, {
       locks: { request: (() => Promise.reject(new Error("denied"))) as never },
     });
     await expect(broken.track(archive, async () => 1)).resolves.toBe(1);
     broken.resume(vi.fn());
-    const none = archiveJournal("k", undefined, { locks: undefined });
+    const none = archiveJournal("k", undefined, { locks: lockManager() });
     await none.track(archive, async () => {});
     expect(none.entries()).toEqual([]);
     const throwing = archiveJournal(
@@ -202,9 +226,12 @@ describe("archive journal (sst-3bcb)", () => {
         },
         removeItem: () => {},
       },
-      { locks: undefined },
+      { locks: lockManager() },
     );
-    await throwing.track(archive, async () => {});
+    const quota = deferred();
+    void throwing.track(archive, () => quota.promise);
+    await flush();
+    quota.resolve();
   });
   it("defaults to this browser's storage, locks, clock and a fresh owner", async () => {
     expect(archiveJournalKey("w", "s")).toContain("archives");
