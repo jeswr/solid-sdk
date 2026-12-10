@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 import { AccessDeniedError, InvalidModelError, ResourceNotFoundError } from "../src/lib/errors.js";
 import { emptyDataset, factory } from "../src/lib/rdf.js";
 import { MusicStore } from "../src/lib/store.js";
-import { LDP_CONTAINS, MO_TRACK, SCHEMA_NAME, SOLID_PUBLIC_TYPE_INDEX } from "../src/vocab/iris.js";
+import {
+  LDP_CONTAINS,
+  MO_TRACK,
+  SCHEMA_NAME,
+  SOLID_PRIVATE_TYPE_INDEX,
+  SOLID_PUBLIC_TYPE_INDEX,
+} from "../src/vocab/iris.js";
 
 const BASE = "https://alice.example/music/";
 const WEBID = "https://alice.example/profile/card#me";
@@ -281,6 +287,100 @@ describe("MusicStore type index", () => {
     const { fetch } = stubFetch({ [`GET ${WEBID}`]: () => turtleResponse(profile) });
     const store = new MusicStore({ base: BASE, fetch });
     expect(await store.findTrackContainers(WEBID)).toEqual([]);
+  });
+
+  const PRIVATE_INDEX = "https://alice.example/settings/privateTypeIndex.ttl";
+  const PUBLIC_INDEX = "https://alice.example/settings/publicTypeIndex.ttl";
+  const bothLinks = `<${WEBID}> <${SOLID_PRIVATE_TYPE_INDEX}> <${PRIVATE_INDEX}> ;
+    <${SOLID_PUBLIC_TYPE_INDEX}> <${PUBLIC_INDEX}> .`;
+  const registering = (indexIri: string, container: string) => `
+    @prefix solid: <http://www.w3.org/ns/solid/terms#> .
+    @prefix mo: <http://purl.org/ontology/mo/> .
+    <${indexIri}#r> a solid:TypeRegistration ;
+      solid:forClass mo:Track ;
+      solid:instanceContainer <${container}> .
+  `;
+
+  it("reads the private type index too, listing its registrations first", async () => {
+    const { fetch, calls } = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(bothLinks),
+      [`GET ${PRIVATE_INDEX}`]: () => turtleResponse(registering(PRIVATE_INDEX, `${BASE}tracks/`)),
+      [`GET ${PUBLIC_INDEX}`]: () =>
+        turtleResponse(registering(PUBLIC_INDEX, "https://alice.example/old/tracks/")),
+    });
+    const store = new MusicStore({ base: BASE, fetch });
+    expect(await store.findTrackContainers(WEBID)).toEqual([
+      `${BASE}tracks/`,
+      "https://alice.example/old/tracks/",
+    ]);
+    expect(calls.map((c) => c.url)).toEqual([WEBID, PRIVATE_INDEX, PUBLIC_INDEX]);
+  });
+
+  it("finds a registration in a private index when the profile links no public one", async () => {
+    const profile = `<${WEBID}> <${SOLID_PRIVATE_TYPE_INDEX}> <${PRIVATE_INDEX}> .`;
+    const { fetch } = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(profile),
+      [`GET ${PRIVATE_INDEX}`]: () => turtleResponse(registering(PRIVATE_INDEX, `${BASE}tracks/`)),
+    });
+    const store = new MusicStore({ base: BASE, fetch });
+    expect(await store.findTrackContainers(WEBID)).toEqual([`${BASE}tracks/`]);
+  });
+
+  it("reads an index linked as both private and public once", async () => {
+    const profile = `<${WEBID}> <${SOLID_PRIVATE_TYPE_INDEX}> <${PUBLIC_INDEX}> ;
+      <${SOLID_PUBLIC_TYPE_INDEX}> <${PUBLIC_INDEX}> .`;
+    const { fetch, calls } = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(profile),
+      [`GET ${PUBLIC_INDEX}`]: () => turtleResponse(registering(PUBLIC_INDEX, `${BASE}tracks/`)),
+    });
+    const store = new MusicStore({ base: BASE, fetch });
+    expect(await store.findTrackContainers(WEBID)).toEqual([`${BASE}tracks/`]);
+    expect(calls.filter((c) => c.url === PUBLIC_INDEX)).toHaveLength(1);
+  });
+
+  it.each([
+    404, 410,
+  ])("treats a linked index answering %i as registering nothing", async (status) => {
+    const { fetch } = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(bothLinks),
+      [`GET ${PRIVATE_INDEX}`]: () => new Response("gone", { status }),
+      [`GET ${PUBLIC_INDEX}`]: () => new Response("gone", { status }),
+    });
+    const store = new MusicStore({ base: BASE, fetch });
+    expect(await store.findTrackContainers(WEBID)).toEqual([]);
+  });
+
+  it("consults the public index when the private one is unreadable", async () => {
+    const { fetch } = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(bothLinks),
+      [`GET ${PRIVATE_INDEX}`]: () => new Response("no", { status: 403 }),
+      [`GET ${PUBLIC_INDEX}`]: () => turtleResponse(registering(PUBLIC_INDEX, `${BASE}tracks/`)),
+    });
+    const store = new MusicStore({ base: BASE, fetch });
+    expect(await store.findTrackContainers(WEBID)).toEqual([`${BASE}tracks/`]);
+  });
+
+  it("throws the first read error when no readable index registers the class", async () => {
+    const { fetch } = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(bothLinks),
+      [`GET ${PRIVATE_INDEX}`]: () => new Response("no", { status: 401 }),
+      [`GET ${PUBLIC_INDEX}`]: () => new Response("down", { status: 503 }),
+    });
+    const store = new MusicStore({ base: BASE, fetch });
+    await expect(store.findTrackContainers(WEBID)).rejects.toBeInstanceOf(AccessDeniedError);
+  });
+
+  it("throws a server error from an index that a 404 sibling cannot excuse", async () => {
+    const { fetch } = stubFetch({
+      [`GET ${WEBID}`]: () => turtleResponse(bothLinks),
+      [`GET ${PRIVATE_INDEX}`]: () => new Response("missing", { status: 404 }),
+      [`GET ${PUBLIC_INDEX}`]: () => new Response("down", { status: 503 }),
+    });
+    const store = new MusicStore({ base: BASE, fetch });
+    await expect(store.findTrackContainers(WEBID)).rejects.toThrow();
+    await expect(store.findTrackContainers(WEBID)).rejects.not.toBeInstanceOf(
+      ResourceNotFoundError,
+    );
   });
 
   it("builds and serialises a track registration document", async () => {

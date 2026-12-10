@@ -73,9 +73,11 @@ the Music container:
   show only public music: the credential boundary grants no access to it.
 - **music base** = via the data layer's Type-Index helper
   `MusicStore.findTrackContainers(webId)` — the parent of a container registered
-  for `mo:Track`. When there is no registration (no profile link / no entry / a
-  read failure) it falls back to the conventional `${podRoot}music/` and shows a
-  banner so the user knows discovery found nothing registered.
+  for `mo:Track` in the private Type Index, then the public one. When there is no
+  usable registration (no profile link, no entry, an index answering 404/410, an
+  entry outside the pod root) or an index could not be read (401/403, a server or
+  parse error), it falls back to the conventional `${podRoot}music/` and the banner
+  says which.
 
 ### The per-origin static auth artifacts
 

@@ -183,7 +183,7 @@ it("uses the configured shared sign-in card and retains Music's discovery fallba
   );
   expect(music.library).toMatchObject({ base: `${POD_ROOT}music/`, fetch: auth.fetch });
   expect(screen.getByRole("note")).toHaveTextContent(
-    "No mo:Track registration was found in your public Type Index;",
+    "No mo:Track registration was found in your Type Index;",
   );
 });
 
@@ -238,7 +238,7 @@ it("never opens a registered library outside the session's pod root", async () =
   await screen.findByText("Your private tracks");
   expect(music.library).toMatchObject({ base: `${POD_ROOT}music/` });
   expect(screen.getByRole("note")).toHaveTextContent(
-    `Your public Type Index registers mo:Track outside your pod, which Music does not open; using the conventional ${POD_ROOT}music/ container.`,
+    `Your Type Index registers mo:Track outside your pod, which Music does not open; using the conventional ${POD_ROOT}music/ container.`,
   );
 });
 
@@ -248,7 +248,7 @@ it("says the Type Index could not be read instead of reporting no registration",
   await screen.findByText("Your private tracks");
   expect(music.library).toMatchObject({ base: `${POD_ROOT}music/` });
   expect(screen.getByRole("note")).toHaveTextContent(
-    "Music could not read your public Type Index, so a registered library may be missing;",
+    "Music could not read your Type Index, so a registered library may be missing;",
   );
   expect(screen.getByRole("note")).not.toHaveTextContent("No mo:Track registration");
 });

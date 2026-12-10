@@ -43,8 +43,10 @@ declare module "@jeswr/pod-music" {
   export class MusicStore {
     constructor(options: { base: string; fetch?: typeof fetch });
     /**
-     * Read the public type index off a WebID profile and return the container
-     * IRIs registered for mo:Track. Empty when no profile link or no registration.
+     * Read the private and public type indexes off a WebID profile and return the
+     * container IRIs registered for mo:Track. Empty when no profile link, no
+     * registration, or a linked index answers 404/410; throws when no readable index
+     * registers the class and one could not be read.
      */
     findTrackContainers(webId: string): Promise<string[]>;
   }
