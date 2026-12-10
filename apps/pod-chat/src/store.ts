@@ -18,10 +18,16 @@
  * bespoke parser.
  */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
+import {
+  type AccessModesSnapshot,
+  type RolesOptions,
+  readAccessModes,
+  setGrants,
+} from "@jeswr/pod-access/roles";
 import type { DatasetCore } from "@rdfjs/types";
 import { ContainerDataset } from "@solid/object";
 import { DataFactory } from "n3";
-import { OutOfScopeError } from "./errors.js";
+import { NotOwnerOnlyError, OutOfScopeError } from "./errors.js";
 import { type BuildMessageInput, buildMessage, type ChatMessage, parseMessage } from "./message.js";
 import { deleteRdf, ensureContainer, nameFromUrl, readRdf, writeRdf } from "./rdf-io.js";
 import { type BuildRoomInput, buildRoom, type ChatRoom, parseRoom } from "./room.js";
@@ -119,6 +125,23 @@ function rethrowNon404(e: unknown): undefined {
   throw e;
 }
 
+/** The modes the owner must hold, in every scope, for a container to count as theirs. */
+const OWNER_MODES = ["control", "read", "write"] as const;
+
+/**
+ * True when every principal holding any mode on `snapshot`'s resource (and, for a
+ * container, on what its members inherit) is `webId`, and `webId` holds Read, Write
+ * and Control in each scope. Raw modes (not roles), so Append-only or other odd
+ * grants that map to no role still count against privacy.
+ */
+function ownerOnly(snapshot: AccessModesSnapshot, webId: string): boolean {
+  return [snapshot.resource, snapshot.members].every(
+    (rows) =>
+      rows.every((row) => row.agent.type === "webid" && row.agent.id === webId) &&
+      rows.some((row) => OWNER_MODES.every((mode) => row.modes.includes(mode))),
+  );
+}
+
 /** Mint a fresh, collision-resistant `.ttl` resource URL inside `container`. */
 function mintUrl(container: string, slugHint?: string): string {
   const slug = toSlug(slugHint);
@@ -136,6 +159,7 @@ export class ChatStore {
   private readonly chatRoot: string;
   private readonly roomsUrl: string;
   private readonly messagesUrl: string;
+  private containersReady: Promise<void> | undefined;
 
   constructor(
     private readonly podRoot: string,
@@ -314,16 +338,63 @@ export class ChatStore {
 
   /**
    * Idempotently create the `pod-chat/`, `pod-chat/rooms/` and
-   * `pod-chat/messages/` containers, shallowest-first. Servers that mint
-   * intermediate containers on a deep resource PUT answer these redundant PUTs
-   * with an "already exists" status that {@link ensureContainer} swallows;
+   * `pod-chat/messages/` containers, shallowest-first, and make sure each is
+   * the owner's alone before any chat data is written into it. Servers that
+   * mint intermediate containers on a deep resource PUT answer these redundant
+   * PUTs with an "already exists" status that {@link ensureContainer} reports;
    * servers that do NOT need them created up-front so the first room/message
    * write does not 404/409 on a missing parent.
+   *
+   * Access goes through `@jeswr/pod-access/roles`: a `pod-chat/` this call just
+   * created gets an owner-only policy of its own (so it never inherits a public
+   * pod root's access); every container is then verified owner-only from its raw
+   * effective modes. A container that already existed is verified, never
+   * rewritten, so a folder someone shared on purpose is refused with
+   * {@link NotOwnerOnlyError} rather than silently made private. The first
+   * successful check is remembered for this store; a failed one is retried on
+   * the next call.
    */
-  async ensureContainers(): Promise<void> {
-    await ensureContainer(this.chatRoot, this.fetchImpl);
-    await ensureContainer(this.roomsUrl, this.fetchImpl);
-    await ensureContainer(this.messagesUrl, this.fetchImpl);
+  ensureContainers(): Promise<void> {
+    this.containersReady ??= this.prepareContainers().catch((error: unknown) => {
+      this.containersReady = undefined;
+      throw error;
+    });
+    return this.containersReady;
+  }
+
+  private async prepareContainers(): Promise<void> {
+    const options: RolesOptions = {
+      fetch: this.fetchImpl ?? ((input, init) => fetch(input, init)),
+      root: this.podRoot,
+      kind: "folder",
+    };
+    const created = await ensureContainer(this.chatRoot, this.fetchImpl);
+    if (created) {
+      const owner = { type: "webid" as const, id: this.webId };
+      const result = await setGrants(
+        [this.chatRoot],
+        [{ agent: owner, role: "manager", inherited: false, source: this.chatRoot }],
+        { ...options, webId: this.webId, ownOnly: true },
+      );
+      const failure = result.failed[0];
+      if (failure) throw new NotOwnerOnlyError(this.chatRoot, { cause: failure.error });
+    }
+    await this.assertOwnerOnly(this.chatRoot, options);
+    for (const url of [this.roomsUrl, this.messagesUrl]) {
+      await ensureContainer(url, this.fetchImpl);
+      await this.assertOwnerOnly(url, options);
+    }
+  }
+
+  /** Refuse unless `url`'s effective access (own or inherited) is the owner's alone. */
+  private async assertOwnerOnly(url: string, options: RolesOptions): Promise<void> {
+    let snapshot: AccessModesSnapshot;
+    try {
+      snapshot = await readAccessModes(url, options);
+    } catch (error) {
+      throw new NotOwnerOnlyError(url, { cause: error });
+    }
+    if (!ownerOnly(snapshot, this.webId)) throw new NotOwnerOnlyError(url);
   }
 
   /**

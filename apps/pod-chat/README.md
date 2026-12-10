@@ -34,6 +34,12 @@ metadata. The full chat UI is a deliberate follow-up (see below).
   (`solid:instanceContainer` for `pc:ChatRoom`) for cross-app discovery (e.g. a Pod Manager's "My
   data"). Every caller-supplied URL is scope-guarded (a confused-deputy defence) and writes are
   conditional (`If-Match` / `If-None-Match`) so a concurrent edit fails loudly instead of clobbering.
+  Before the first write, `ensureContainers` makes sure `pod-chat/`, `rooms/` and `messages/` are
+  the owner's alone, through `@jeswr/pod-access/roles`: a `pod-chat/` it has just created gets its own
+  owner-only ACL (so it never inherits a public pod root's access), and every container's raw
+  effective modes are then verified. A container that already existed is verified, never rewritten:
+  if anyone else holds any mode on it the store throws `NotOwnerOnlyError` and writes nothing.
+  Rooms are registered in the private Type Index only.
 - **Federation metadata** (`clientid.jsonld`). The Client Identifier Document publishes the
   `fedapp:` block — `fedapp:App` over the `social` sector, `fedapp:produces` `pc:ChatRoom` +
   `as:Note`, `fedapp:consumes` those plus `wf:Task` (actionable messages) — so a federation registry

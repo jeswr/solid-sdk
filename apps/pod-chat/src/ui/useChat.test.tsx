@@ -17,6 +17,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RoomsAccessError } from "./rooms.js";
 import { chronological, describeError, type MessageView, useChat } from "./useChat.js";
 
+// Container privacy is the data layer's concern (store.test.ts); here every
+// pod-chat container is already owner-only, so sends reach the message write.
+vi.mock("@jeswr/pod-access/roles", async () =>
+  (await import("../test-helpers.js")).ownerOnlyRoles("https://pod.example/profile/card#me"),
+);
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

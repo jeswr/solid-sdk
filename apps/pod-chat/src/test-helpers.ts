@@ -89,3 +89,29 @@ export function mockFetch(script: Record<string, MockResponse>): {
   }) as typeof fetch;
   return { fetch: impl, calls };
 }
+
+/**
+ * A stand-in for `@jeswr/pod-access/roles` in which every container is already
+ * the owner's alone, for suites that exercise writes rather than access checks:
+ * `vi.mock("@jeswr/pod-access/roles", async () => (await import("../test-helpers.js")).ownerOnlyRoles(WEBID))`.
+ */
+export function ownerOnlyRoles(webId: string) {
+  const owner = {
+    agent: { type: "webid", id: webId },
+    modes: ["append", "control", "read", "write"],
+  };
+  return {
+    readAccessModes: async (url: string) => ({
+      url,
+      resource: [owner],
+      members: url.endsWith("/") ? [owner] : [],
+      governedBy: url,
+      version: "owner-only",
+    }),
+    setGrants: async (urls: string[]) => ({
+      applied: urls,
+      failed: [],
+      notification: { requested: false, delivered: false },
+    }),
+  };
+}
