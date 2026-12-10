@@ -1,0 +1,69 @@
+// AUTHORED-BY Claude Opus 5.5
+import { expect, type Page, test } from "@playwright/test";
+import { createRoom, resetChatDemo } from "./helpers";
+
+// Removing people and deleting attachments from the room's details pane.
+const BOB = "https://bob.example.org/profile/card#me";
+test.use({ locale: "en" });
+test.beforeEach(async ({ page }) => {
+  await resetChatDemo(page);
+});
+
+async function openDetails(page: Page) {
+  await page.getByRole("button", { name: "Toggle details pane", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Conversation details", exact: true }),
+  ).toBeVisible();
+  return page.locator(".chat-details");
+}
+
+test("the room's creator removes a person, who is then no longer a member", async ({ page }) => {
+  await createRoom(page, "People room");
+  await page.getByRole("button", { name: "Add people", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add people", exact: true });
+  await add.getByRole("combobox", { name: "Add people", exact: true }).fill(BOB);
+  await add.getByRole("button", { name: "Add person", exact: true }).click();
+  await add.getByRole("button", { name: "Add people", exact: true }).click();
+  await expect(add).toBeHidden();
+  // Demo pods cannot notify anyone: the link is the invitation.
+  await expect(
+    page.getByText("Share the invite link with the people you added.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("list", { name: "2 members", exact: true })).toBeVisible();
+  const details = await openDetails(page);
+  // The creator has no Remove for themselves.
+  await expect(details.getByRole("button", { name: "Remove", exact: true })).toHaveCount(1);
+  await details
+    .getByRole("listitem")
+    .filter({ hasText: BOB })
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("Messages they already sent stay in the conversation.");
+  await confirm.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(confirm).toBeHidden();
+  await expect(page.getByText("Removed from this room", { exact: true })).toBeVisible();
+  await expect(details.getByText(BOB)).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "1 members", exact: true })).toBeVisible();
+});
+
+test("a person deletes a file they attached from the Files list", async ({ page }) => {
+  await createRoom(page, "Files room");
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  await page.locator(".chat-composer input[type=file]").setInputFiles({
+    name: "minutes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Fictional meeting minutes"),
+  });
+  await expect(composer).toHaveValue(/minutes\.txt$/);
+  await composer.press("Enter");
+  const details = await openDetails(page);
+  const item = details.getByRole("listitem").filter({ hasText: "minutes.txt" });
+  await expect(item).toBeVisible();
+  await item.getByRole("button", { name: "Delete", exact: true }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("Delete minutes.txt?");
+  await confirm.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("File deleted", { exact: true })).toBeVisible();
+  await expect(details.getByText("No files in this room.", { exact: true })).toBeVisible();
+});
