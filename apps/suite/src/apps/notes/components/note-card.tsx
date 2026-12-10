@@ -2,9 +2,10 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
-import { Button, IconButton } from "@jeswr/suite-ui";
+import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Archive, ArchiveRestore, Pin, PinOff, RotateCcw, Trash2, Users } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { cardTextExcerpt } from "../lib/excerpt";
 import { firstNoteImage } from "../lib/images";
 import { NoteCover } from "./note-cover";
@@ -53,7 +54,9 @@ export function NoteCard({
     sharedNotes,
     refreshSharing,
     store,
+    offlineChanges,
   } = useNotesContext();
+  const connection = useConnectionState();
   const id = useId();
   const [cover, setCover] = useState<ReturnType<typeof firstNoteImage>>();
   useEffect(() => {
@@ -76,6 +79,15 @@ export function NoteCard({
       }
     });
   };
+  /** Offline, a move waits on this device like the selection toolbar's moves. */
+  const relocate = (action: "archive" | "unarchive" | "trash" | "restore") =>
+    run(async () => {
+      if (connection === "online") return move(note, action);
+      offlineChanges.queue([note], { type: action });
+      toast.success(
+        "Saved on this device. The change will be made in your notes when you're back online.",
+      );
+    });
   return (
     <article
       className="notes-card"
@@ -156,7 +168,7 @@ export function NoteCard({
                 label="Restore note"
                 variant="ghost"
                 disabled={busy || pending}
-                onClick={() => run(() => move(note, "restore"))}
+                onClick={() => relocate("restore")}
               >
                 <RotateCcw size={17} aria-hidden="true" />
               </IconButton>
@@ -193,9 +205,7 @@ export function NoteCard({
                 label={note.location === "archived" ? "Unarchive note" : "Archive note"}
                 variant="ghost"
                 disabled={busy || pending}
-                onClick={() =>
-                  run(() => move(note, note.location === "archived" ? "unarchive" : "archive"))
-                }
+                onClick={() => relocate(note.location === "archived" ? "unarchive" : "archive")}
               >
                 {note.location === "archived" ? (
                   <ArchiveRestore size={17} aria-hidden="true" />
@@ -261,7 +271,7 @@ export function NoteCard({
                 <Button
                   variant="ghost"
                   disabled={busy || pending}
-                  onClick={() => run(() => move(note, "trash"))}
+                  onClick={() => relocate("trash")}
                 >
                   Move to trash
                 </Button>

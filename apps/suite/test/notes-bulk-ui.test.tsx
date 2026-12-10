@@ -424,6 +424,18 @@ it("keeps moves and labels made offline on the device, allows local pins and blo
   expect(mocks.context.pin).toHaveBeenCalledWith(saved("Beta").url);
 });
 
+it("keeps a card's move made offline on the device instead of writing it", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await mount(render());
+  const card = document.querySelector(`[data-note-url="${saved("Beta").url}"]`) as HTMLElement;
+  await click(button("Archive note", card));
+  expect(mocks.context.move).not.toHaveBeenCalled();
+  expect(mocks.context.offlineChanges.queue).toHaveBeenCalledWith([saved("Beta")], {
+    type: "archive",
+  });
+  expect(mocks.toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Saved on this device/));
+});
+
 it("reports notes whose offline change this device couldn't keep, and never deletes forever offline", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   mocks.context.offlineChanges.queue.mockImplementation(() => {
