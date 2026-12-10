@@ -70,3 +70,40 @@ test("a person deletes a file they attached from the Files list", async ({ page 
   await expect(page.getByText("File deleted", { exact: true })).toBeVisible();
   await expect(details.getByText("No files in this room.", { exact: true })).toBeVisible();
 });
+
+test("a chat made in SolidOS elsewhere in the pod is listed from the type index and opens read-only", async ({
+  page,
+}) => {
+  await page.evaluate(async () => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Demo pod fixture is unavailable");
+    const turtle = { "content-type": "text/turtle" };
+    const chat = `${pod.root}public/old-chat/`;
+    await pod.fetch(`${chat}index.ttl`, {
+      method: "PUT",
+      headers: turtle,
+      body: '<#this> a <http://www.w3.org/ns/pim/meeting#LongChat>; <http://purl.org/dc/elements/1.1/title> "Old chat".',
+    });
+    // Register it the way SolidOS does, in the private type index the profile points to.
+    const index = `${pod.root}settings/privateTypeIndex.ttl`;
+    const current = await pod.fetch(index);
+    const etag = current.headers.get("etag") ?? "";
+    const saved = await pod.fetch(index, {
+      method: "PUT",
+      headers: { ...turtle, "if-match": etag },
+      body: `${await current.text()}
+<${index}#old-chat> a <http://www.w3.org/ns/solid/terms#TypeRegistration>;
+  <http://www.w3.org/ns/solid/terms#forClass> <http://www.w3.org/ns/pim/meeting#LongChat>;
+  <http://www.w3.org/ns/solid/terms#instance> <${chat}index.ttl#this>.`,
+    });
+    if (!saved.ok) throw new Error(`Type index write failed (${saved.status})`);
+  });
+  await page.reload();
+  const sidebar = page.getByRole("navigation", { name: "Conversations", exact: true });
+  await expect(
+    sidebar.getByRole("heading", { name: "Made in SolidOS", exact: true }),
+  ).toBeVisible();
+  await sidebar.getByRole("link", { name: /Old chat/ }).click();
+  await expect(page.getByText("This chat was made in SolidOS.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
+});

@@ -154,7 +154,10 @@ changed version, so an add started from the list before a removal (another tab) 
 removed person access again (review L3). Their folder stays described: `readRoomLayout` returns it in
 `formerContainers`, which only read paths use (`readableContainers`: messages, reactions,
 files, creator moderation). `deleteAttachment` deletes only a Chat-named file directly in the
-actor's own v2 member folder. A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in
+actor's own v2 member folder; with `{ moderate: true }` the creator may delete one directly in a
+former member's folder (review L2). A removed person's live notification channel (WebSocket or
+Solid Notifications) may keep delivering change events on servers that check access only when
+it is opened (review L5): that is the pod server's to enforce, not the app's. A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in
 `yyyy/mm/dd/chat.ttl`, untyped `wf:message` links, `dct:isReplacedBy` edits) reads as a
 `solidOs` room; every write path refuses it with `read-only`. `readMessages(dataset, { solidOs })`
 hides a replaced message only in a SolidOS chat, and only when the replacement is in the same
