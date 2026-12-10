@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 /** DOM-only classification. Calling this module never writes values or installs listeners. */
+import { call, flatStep, prop } from './dom';
+import { visibilityRefusal } from './visibility';
+
 export const FIELD_CATEGORIES = {
   name: 'contact',
   'given-name': 'contact',
@@ -46,11 +49,11 @@ export const OWN_HOST_ATTRIBUTE = 'data-solid-formfill';
 export const SHADOW_LIMITS = { depth: 8, nodes: 20_000 } as const;
 
 function isHtml(element: Element, selector: string): boolean {
-  return element.namespaceURI === HTML_NAMESPACE && element.matches(selector);
+  return prop(element, 'namespaceURI') === HTML_NAMESPACE && call(element, 'matches', selector);
 }
 
 function autocompleteOff(element: Element | null | undefined): boolean {
-  return element?.getAttribute('autocomplete')?.toLowerCase().trim() === 'off';
+  return !!element && call(element, 'getAttribute', 'autocomplete')?.toLowerCase().trim() === 'off';
 }
 
 /**
@@ -59,10 +62,12 @@ function autocompleteOff(element: Element | null | undefined): boolean {
  * be inspected from here; `checkVisibility` covers them where the browser has it.
  */
 function unrendered(element: Element): boolean {
-  const parent = element.parentElement;
-  if (!parent) return false;
-  if (parent.shadowRoot && !element.assignedSlot) return true;
-  return isHtml(parent, 'slot') && (parent as HTMLSlotElement).assignedNodes().length > 0;
+  const parent = prop(element, 'parentNode');
+  if (!parent || prop(parent, 'nodeType') !== 1) return false;
+  if (prop(parent as Element, 'shadowRoot') && !prop(element, 'assignedSlot')) return true;
+  return (
+    isHtml(parent as Element, 'slot') && call(parent as HTMLSlotElement, 'assignedNodes').length > 0
+  );
 }
 
 /**
@@ -72,6 +77,15 @@ function unrendered(element: Element): boolean {
  * hosts and light-DOM ancestors around it, and a slotted control those of its slot.
  */
 export function fieldRefusalReason(element: FormFillElement): string | null {
+  // A page can break a read (see ./dom); a field that cannot be judged is not filled.
+  try {
+    return judge(element);
+  } catch {
+    return 'unreadable-field';
+  }
+}
+
+function judge(element: FormFillElement): string | null {
   const tokens = autocompleteTokens(element);
   if (
     (element.tagName === 'INPUT' && (element as HTMLInputElement).type === 'password') ||
@@ -83,7 +97,7 @@ export function fieldRefusalReason(element: FormFillElement): string | null {
   if (tokens.some((token) => token.startsWith('cc-'))) return 'payment-field';
   if (tokens.includes('one-time-code')) return 'one-time-code-field';
 
-  const view = element.ownerDocument.defaultView;
+  const view = prop(prop(element, 'ownerDocument'), 'defaultView');
   let hidden = false;
   // Form ownership and fieldset disabling stop at a shadow boundary, so the browser does
   // not apply them to a control in a shadow root. Once the walk has left the control's
@@ -91,20 +105,22 @@ export function fieldRefusalReason(element: FormFillElement): string | null {
   let outerOff = false;
   let outerUneditable = false;
   let outside = false;
+  // Every ancestor may be a form, whose named controls shadow its built-in properties:
+  // each read below goes through ./dom, so no control name can redirect or stop the walk.
   for (let node: Element | null = element; node; ) {
     if (outside) {
       if (isHtml(node, 'form') && autocompleteOff(node)) outerOff = true;
       if (
-        node.matches(':disabled') ||
-        node.hasAttribute('disabled') ||
-        node.hasAttribute('readonly')
+        call(node, 'matches', ':disabled') ||
+        call(node, 'hasAttribute', 'disabled') ||
+        call(node, 'hasAttribute', 'readonly')
       )
         outerUneditable = true;
     }
     const style = view?.getComputedStyle(node);
     if (
-      node.hasAttribute('hidden') ||
-      node.hasAttribute('inert') ||
+      call(node, 'hasAttribute', 'hidden') ||
+      call(node, 'hasAttribute', 'inert') ||
       unrendered(node) ||
       style?.display === 'none' ||
       style?.visibility === 'hidden' ||
@@ -112,9 +128,9 @@ export function fieldRefusalReason(element: FormFillElement): string | null {
     ) {
       hidden = true;
     }
-    const inTree: Element | null = node.assignedSlot ?? node.parentElement;
-    if (node.assignedSlot || !inTree) outside = true;
-    node = inTree ?? (node.parentNode as Partial<ShadowRoot> | null)?.host ?? null;
+    const step = flatStep(node);
+    if (step.crossed) outside = true;
+    node = step.next;
   }
 
   if (tokens.includes('off') || autocompleteOff(element.form) || outerOff)
@@ -128,15 +144,9 @@ export function fieldRefusalReason(element: FormFillElement): string | null {
   if (element.matches(':disabled') || element.hasAttribute('readonly') || outerUneditable)
     return 'uneditable-field';
   if (hidden) return 'hidden-field';
-  // Where the browser can answer for the rendered flat tree, ask it too: this also
-  // covers content the checks above cannot see (closed roots, content-visibility).
-  if (
-    typeof element.checkVisibility === 'function' &&
-    !element.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true })
-  ) {
-    return 'hidden-field';
-  }
-  return null;
+  // What the person cannot see is not filled: the browser's answer for the rendered flat
+  // tree (closed roots, content-visibility, opacity), then the geometry rule.
+  return visibilityRefusal(element);
 }
 
 /** A well-formed autocomplete naming a field we do not fill is 'unsupported', not a guess. */
@@ -291,10 +301,11 @@ export function scanOpenShadowRoots(
   limits: { readonly depth: number; readonly nodes: number } = SHADOW_LIMITS,
 ): ShadowScan {
   const scan: ShadowScan = { controls: [], forms: [], roots: [] };
-  const owner = scope.nodeType === 9 ? (scope as Document) : (scope as Element).ownerDocument;
+  const owner =
+    prop(scope, 'nodeType') === 9 ? (scope as Document) : prop(scope as Element, 'ownerDocument');
   let budget = limits.nodes;
   function walk(tree: Node, depth: number): void {
-    const walker = owner.createTreeWalker(tree, 1 /* NodeFilter.SHOW_ELEMENT */);
+    const walker = call(owner, 'createTreeWalker', tree, 1 /* NodeFilter.SHOW_ELEMENT */);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (budget-- <= 0) return;
       const element = node as Element;
@@ -302,8 +313,8 @@ export function scanOpenShadowRoots(
         if (isHtml(element, CONTROLS)) scan.controls.push(element as FormFillElement);
         else if (isHtml(element, 'form')) scan.forms.push(element as HTMLFormElement);
       }
-      const shadow = element.shadowRoot;
-      if (shadow && depth < limits.depth && !element.hasAttribute(OWN_HOST_ATTRIBUTE)) {
+      const shadow = prop(element, 'shadowRoot');
+      if (shadow && depth < limits.depth && !call(element, 'hasAttribute', OWN_HOST_ATTRIBUTE)) {
         scan.roots.push(shadow);
         walk(shadow, depth + 1);
       }
@@ -323,15 +334,15 @@ export function detectFields(root: Document | HTMLFormElement): DetectedField[] 
   const fields: DetectedField[] = [];
   const shadow = scanOpenShadowRoots(root).controls;
   const elements =
-    root.nodeType === 9
+    prop(root, 'nodeType') === 9
       ? [
-          ...Array.from(root.querySelectorAll<FormFillElement>(CONTROLS)).filter((element) =>
-            isHtml(element, CONTROLS),
-          ),
+          ...Array.from(
+            call(root as ParentNode, 'querySelectorAll', CONTROLS) as NodeListOf<FormFillElement>,
+          ).filter((element) => isHtml(element, CONTROLS)),
           ...shadow,
         ]
       : [
-          ...Array.from((root as HTMLFormElement).elements).filter(
+          ...Array.from(prop(root as HTMLFormElement, 'elements')).filter(
             (element): element is FormFillElement => element.matches(CONTROLS),
           ),
           ...shadow.filter((element) => element.form === null),

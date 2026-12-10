@@ -6,6 +6,7 @@ import {
   MAX_FORM_FILL_VALUE_LENGTH,
 } from '../../shared/formfill-values';
 import { detectField, type FormFillElement, fieldRefusalReason } from './detect';
+import { prop } from './dom';
 
 export interface WriteOptions {
   readonly overwrite?: boolean;
@@ -55,7 +56,7 @@ export function writeValue(
         )
       : element.value !== '';
   if (!overwrite && hasValue) return false;
-  const view = element.ownerDocument.defaultView;
+  const view = prop(prop(element, 'ownerDocument'), 'defaultView');
   if (!view) return false;
 
   let prototype: object;

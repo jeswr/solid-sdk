@@ -8,8 +8,10 @@ import {
   SHADOW_LIMITS,
   scanOpenShadowRoots,
 } from '../src/content/formfill/detect';
+import { browserLayout, layout } from '../src/content/formfill/visibility';
 import { writeValue } from '../src/content/formfill/write';
 import { attachShadowTemplates, shadowForms } from './fixtures/forms/corpus';
+import { fakeLayout } from './fixtures/layout';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -125,7 +127,7 @@ describe('open shadow roots: reach', () => {
 
   it('finds light controls as before on a page larger than the budget', () => {
     mount(`${'<i></i>'.repeat(200)}<input id="light" autocomplete="email">`);
-    const walker = vi.spyOn(document, 'createTreeWalker');
+    const walker = vi.spyOn(Document.prototype, 'createTreeWalker');
     expect(ids(document)).toEqual(['light']);
     expect(walker).toHaveBeenCalledTimes(1);
   });
@@ -378,13 +380,22 @@ describe('browser visibility answer', () => {
       `<x-h><template shadowrootmode="open"><input id="t" autocomplete="email"></template></x-h>`,
     );
     const control = deep('#t')!;
+    // The answer is read from the prototype, where a page cannot shadow it (see dom.ts).
     const checkVisibility = vi.fn(() => visible);
-    Object.assign(control, { checkVisibility });
-    expect(ids(document)).toEqual(expected);
-    expect(checkVisibility).toHaveBeenCalledWith({
-      checkVisibilityCSS: true,
-      visibilityProperty: true,
-    });
-    expect(writeValue(control, 'alex@example.test')).toBe(visible);
+    Object.assign(Element.prototype, { checkVisibility });
+    layout.current = { ...fakeLayout, rendered: browserLayout.rendered };
+    try {
+      expect(ids(document)).toEqual(expected);
+      expect(checkVisibility.mock.contexts).toContain(control);
+      expect(checkVisibility).toHaveBeenCalledWith({
+        checkVisibilityCSS: true,
+        opacityProperty: true,
+        visibilityProperty: true,
+        contentVisibilityAuto: true,
+      });
+      expect(writeValue(control, 'alex@example.test')).toBe(visible);
+    } finally {
+      delete (Element.prototype as Partial<Element>).checkVisibility;
+    }
   });
 });

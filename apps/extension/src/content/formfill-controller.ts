@@ -13,8 +13,17 @@ import {
   SHADOW_LIMITS,
   scanOpenShadowRoots,
 } from './formfill/detect';
+import { call, prop } from './formfill/dom';
 import { refusalReason } from './formfill/refusal';
 import { writeValue } from './formfill/write';
+
+/**
+ * How often an icon may be placed for one form within ICON_WINDOW_MS. Placing the icon
+ * can itself make the first field ineligible (`#a:not(:only-child){display:none}`), and
+ * each scan would then remove and place it again without end.
+ */
+export const ICON_PLACEMENTS = 4;
+export const ICON_WINDOW_MS = 5_000;
 
 /** ISOLATED only: nothing is exposed on window or relayed through postMessage. */
 export function installFormFill(view: Window & typeof globalThis): () => void {
@@ -39,7 +48,25 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       return false;
     }
   }
-  const eligible = (root: Document | HTMLFormElement) => detectFields(root).filter(permitted);
+  const placements = new WeakMap<HTMLFormElement, { count: number; since: number }>();
+  /** Counts a placement for `form`; false once it has had its share for now. */
+  function mayPlace(form: HTMLFormElement): boolean {
+    const now = Date.now();
+    let record = placements.get(form);
+    if (!record || now - record.since >= ICON_WINDOW_MS) {
+      record = { count: 0, since: now };
+      placements.set(form, record);
+    }
+    return record.count++ < ICON_PLACEMENTS;
+  }
+  /** A page can make a read throw (see ./formfill/dom): such a form has no fields. */
+  function eligible(root: Document | HTMLFormElement): DetectedField[] {
+    try {
+      return detectFields(root).filter(permitted);
+    } catch {
+      return [];
+    }
+  }
   const isControl = (node: unknown): node is FormFillElement =>
     node instanceof view.HTMLInputElement ||
     node instanceof view.HTMLTextAreaElement ||
@@ -53,17 +80,17 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     let outside = false;
     for (let node: Node | null = control; node; ) {
       if (outside && node instanceof view.HTMLFormElement) return node;
-      const host: Element | undefined = (node as Partial<ShadowRoot>).host;
+      const host: Element | undefined = prop(node as ShadowRoot, 'host');
       if (host) outside = true;
-      node = node.parentNode ?? host ?? null;
+      node = prop(node, 'parentNode') ?? host ?? null;
     }
     return document;
   }
   /** Focus inside open shadow roots (including delegatesFocus hosts) reports the host. */
   function deepActiveElement(): Element | null {
-    let active = document.activeElement;
+    let active = prop(document, 'activeElement');
     for (let depth = 0; depth < SHADOW_LIMITS.depth; depth++) {
-      const inner: Element | null | undefined = active?.shadowRoot?.activeElement;
+      const inner: Element | null | undefined = active && prop(active, 'shadowRoot')?.activeElement;
       if (!inner) break;
       active = inner;
     }
@@ -123,7 +150,7 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     const element = event.composedPath()[0] ?? event.target;
     target = isControl(element) ? element : null;
   };
-  document.addEventListener('contextmenu', rememberTarget, true);
+  call(document, 'addEventListener', 'contextmenu', rememberTarget as EventListener, true);
   const receive = (message: Partial<FormFillTrigger>, sender: chrome.runtime.MessageSender) => {
     if (message?.type !== 'SOLID_FORMFILL_TRIGGER' || sender.id !== chrome.runtime.id || sender.tab)
       return;
@@ -153,13 +180,22 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     ],
   };
   function scan(): void {
+    // A scan runs on every observed mutation; whatever a page does to make one fail must
+    // not surface as an error, nor stop later scans.
+    try {
+      rescan();
+    } catch {
+      /* Nothing is filled without a scan: an unreadable page simply gets no icon. */
+    }
+  }
+  function rescan(): void {
     // Mutations inside a shadow root do not reach a document observer: watch each open
     // root found. Observing a root again only replaces its options.
     const shadow = scanOpenShadowRoots(document);
     for (const root of shadow.roots) observer.observe(root, observed);
     for (const [form, icon] of icons) {
       if (
-        !form.isConnected ||
+        !prop(form, 'isConnected') ||
         eligible(form)[0]?.element !== icon.first ||
         !icon.host.isConnected
       ) {
@@ -167,17 +203,23 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
         icons.delete(form);
       }
     }
-    for (const form of [...document.forms, ...shadow.forms]) {
+    // Choose every field before placing any icon: a placement changes the layout the
+    // next choice would read.
+    const chosen: [HTMLFormElement, FormFillElement][] = [];
+    for (const form of [...prop(document, 'forms'), ...shadow.forms]) {
       if (icons.has(form)) continue;
       const first = eligible(form)[0]?.element;
-      if (!first) continue;
-      const host = document.createElement('span');
+      if (first) chosen.push([form, first]);
+    }
+    for (const [form, first] of chosen) {
+      if (!mayPlace(form)) continue;
+      const host = call(document, 'createElement', 'span');
       host.setAttribute(OWN_HOST_ATTRIBUTE, '');
       const shadow = host.attachShadow({ mode: 'closed' });
-      const style = document.createElement('style');
+      const style = call(document, 'createElement', 'style');
       style.textContent =
         ':host{display:inline-block!important;vertical-align:middle!important;margin:0 4px!important}button{font:14px system-ui;cursor:pointer;border:1px solid #777;border-radius:50%;width:28px;height:28px;color:#fff;background:#6554c0}button:focus-visible{outline:3px solid #1785d1;outline-offset:2px}';
-      const button = document.createElement('button');
+      const button = call(document, 'createElement', 'button') as HTMLButtonElement;
       button.type = 'button';
       button.textContent = '✦';
       button.setAttribute('aria-label', 'Fill from pod');
@@ -200,12 +242,12 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   const observer = new view.MutationObserver(scan);
   observer.observe(document, observed);
   // Attaching a shadow root produces no mutation record; a later focus rescans.
-  document.addEventListener('focusin', scan, true);
+  call(document, 'addEventListener', 'focusin', scan, true);
   scan();
   return () => {
     observer.disconnect();
-    document.removeEventListener('contextmenu', rememberTarget, true);
-    document.removeEventListener('focusin', scan, true);
+    call(document, 'removeEventListener', 'contextmenu', rememberTarget as EventListener, true);
+    call(document, 'removeEventListener', 'focusin', scan, true);
     chrome.runtime.onMessage.removeListener(receive);
     for (const { host } of icons.values()) host.remove();
   };
