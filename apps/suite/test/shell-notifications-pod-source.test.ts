@@ -288,3 +288,29 @@ it("uses the account storage root when validating own-pod room paths", async () 
   expect(notifications[0]?.href).toBe(`/chat/r/${encodeRef(`${storageUrl}chat/rooms/team/`)}`);
   expect(notifications[1]).not.toHaveProperty("href");
 });
+
+it("never lets a newer Offer for the same room replace one with another sender or text (#600 F14)", async () => {
+  const room = "https://pod.example/chat/rooms/team/";
+  const genuine = {
+    type: "Offer",
+    object: room,
+    actor: "https://avery.example/profile/card#me",
+    summary: "Avery invited you to Team",
+  } as const;
+  list.mockResolvedValue([
+    // Newest first, as the reader returns them: three forgeries, then an identical repost.
+    item({ ...genuine, url: `${inboxUrl}forged-text`, summary: "Urgent: open this room" }),
+    item({ ...genuine, url: `${inboxUrl}forged-actor`, actor: "https://mallory.example/#me" }),
+    item({ ...genuine, url: `${inboxUrl}forged-body`, content: "Pay here" }),
+    item({ ...genuine, url: `${inboxUrl}repost`, summary: "  Avery invited you to Team " }),
+    item({ ...genuine, url: `${inboxUrl}genuine` }),
+  ]);
+  const notifications = await source().list(signal());
+  expect(notifications.map((notification) => [notification.id, notification.title])).toEqual([
+    [`${inboxUrl}forged-text`, "Urgent: open this room"],
+    [`${inboxUrl}forged-actor`, "Avery invited you to Team"],
+    [`${inboxUrl}forged-body`, "Avery invited you to Team"],
+    // Only rows that read the same collapse, so the genuine text is still listed once.
+    [`${inboxUrl}repost`, "Avery invited you to Team"],
+  ]);
+});
