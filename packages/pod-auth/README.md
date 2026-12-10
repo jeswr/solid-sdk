@@ -39,7 +39,9 @@ sign-in window per account rather than only per attempt: `issuer` is the issuer 
 endpoint the URL is, as its metadata names it (null when two issuers advertise the same endpoint);
 `webId` is the WebID the account was selected with (the hint or `ui.getWebId` answer during
 `login()`, otherwise the signed-in or restored account's selection; null for an issuer-only
-selection or before any account is selected); `sessionScope` is the core's `sessionScope` (each
+selection or before any account is selected; a reactive or LWS authorization names the selection of
+its own upgrade, matched by issuer, and null when upgrades for different WebIDs run at once for the
+same issuer, since the URL alone cannot tell them apart); `sessionScope` is the core's `sessionScope` (each
 account manager account has its own) or null. It is context, not proof: the engine still validates
 the callback's `state` and `iss`. Hooks that ignore it keep working. To let the user cancel a
 sign-in, pass `auth.login(hint, { signal })`: on abort the popup's signal and the attempt's requests
