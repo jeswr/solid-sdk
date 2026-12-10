@@ -12,6 +12,12 @@ import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
  * from a bug while the device is online, is passed on unchanged, so an expired session never
  * looks like an offline app. HTTP errors are never replaced: a 404 or 410 removes the saved
  * document. Writes never read the copy.
+ *
+ * The copy is capped at `MAX_CACHE_CHARS`. By default a copy over the cap (or one storage
+ * refuses) is not kept at all, because a partial copy would look complete offline (Contacts).
+ * With `evict`, the least recently read documents are dropped first instead, never those of the
+ * newest saved load of each group (`begin(group)`: Calendar keeps its calendar list and its
+ * current window); only when those alone are too large is the whole copy dropped.
  */
 
 /** The largest document body kept by default, in bytes (the apps' own RDF read limit). */
@@ -47,12 +53,18 @@ export interface ReadCacheOptions {
   enabled?: boolean | null;
   /** The largest document body kept, in bytes. Default: `MAX_DOCUMENT_BYTES`. */
   maxBodyBytes?: number;
+  /**
+   * Over the cap, drop the least recently read documents (never the newest saved load's of each
+   * group) instead of the whole copy. Default: off.
+   */
+  evict?: boolean;
 }
 /** One load's record of the documents it read (or found missing: null). */
 export interface CacheLoad {
   readonly id: number;
 }
 interface ActiveLoad extends CacheLoad {
+  group: string;
   changes: Map<string, CachedDocument | null>;
 }
 
@@ -96,6 +108,8 @@ export class OfflineReadCache {
   private nextLoad = 0;
   /** The newest load saved so far; an older load finishing later is superseded. */
   private newestSaved = -1;
+  /** Each group's newest saved documents, which eviction never drops. */
+  private readonly pinned = new Map<string, Set<string>>();
   constructor(
     private readonly storage: CacheStorage | null,
     private readonly key: string,
@@ -114,6 +128,7 @@ export class OfflineReadCache {
   clear() {
     this.saved = new Map();
     this.unsaved = false;
+    this.pinned.clear();
     // A load running now missed documents while the copy was off: it saves nothing.
     this.active.clear();
     try {
@@ -185,9 +200,12 @@ export class OfflineReadCache {
     return error instanceof TypeError && (this.options.offline ?? browserOffline)();
   }
 
-  /** Start recording the documents one load reads. End it with `persist` or `end`. */
-  begin(): CacheLoad {
-    const load: ActiveLoad = { id: this.nextLoad++, changes: new Map() };
+  /**
+   * Start recording the documents one load reads. End it with `persist` or `end`. With `evict`,
+   * the newest saved load of each `group` is kept whole.
+   */
+  begin(group = ""): CacheLoad {
+    const load: ActiveLoad = { id: this.nextLoad++, group, changes: new Map() };
     this.active.add(load);
     return load;
   }
@@ -209,9 +227,14 @@ export class OfflineReadCache {
     this.newestSaved = current.id;
     const next = replace ? new Map<string, CachedDocument>() : new Map(this.load());
     for (const [url, doc] of current.changes) {
+      // Re-inserted, so the copy stays in order of last read (oldest first).
+      next.delete(url);
       if (doc) next.set(url, doc);
-      else next.delete(url);
     }
+    this.pinned.set(
+      current.group,
+      new Set([...current.changes].flatMap(([url, doc]) => (doc ? [url] : []))),
+    );
     this.saved = next;
     if (this.enabled === null) this.unsaved = true;
     else this.write(next);
@@ -221,8 +244,15 @@ export class OfflineReadCache {
     this.unsaved = false;
     try {
       const text = JSON.stringify([...next]);
-      if (text.length > MAX_CACHE_CHARS) throw new RangeError("Saved copy is too large.");
-      this.storage?.setItem(this.key, text);
+      if (text.length <= MAX_CACHE_CHARS) {
+        try {
+          this.storage?.setItem(this.key, text);
+          return;
+        } catch (error) {
+          if (!this.options.evict) throw error;
+        }
+      } else if (!this.options.evict) throw new RangeError("Saved copy is too large.");
+      this.writeEvicted(next, text.length);
     } catch {
       // A partial copy would show a partial address book offline: keep none on this device.
       try {
@@ -231,5 +261,37 @@ export class OfflineReadCache {
         /* Storage may be blocked. */
       }
     }
+  }
+
+  /**
+   * Save the copy without its least recently read documents: first only as many as the cap
+   * needs, then (storage still refusing) every one that is not pinned. Throws when even the
+   * pinned documents cannot be saved.
+   */
+  private writeEvicted(all: Map<string, CachedDocument>, length: number) {
+    const keep = new Set<string>();
+    for (const urls of this.pinned.values()) for (const url of urls) keep.add(url);
+    const trimmed = new Map(all);
+    let size = length;
+    for (const entry of all) {
+      if (size <= MAX_CACHE_CHARS) break;
+      if (keep.has(entry[0])) continue;
+      trimmed.delete(entry[0]);
+      // The entry and the comma before or after it.
+      size -= JSON.stringify(entry).length + 1;
+    }
+    const pinnedOnly = new Map([...all].filter(([url]) => keep.has(url)));
+    for (const attempt of trimmed.size > pinnedOnly.size ? [trimmed, pinnedOnly] : [pinnedOnly]) {
+      const text = JSON.stringify([...attempt]);
+      if (text.length > MAX_CACHE_CHARS) continue;
+      try {
+        this.storage?.setItem(this.key, text);
+        this.saved = attempt;
+        return;
+      } catch {
+        /* Storage refused it: try the smaller copy. */
+      }
+    }
+    throw new RangeError("The documents to keep are too large to save.");
   }
 }
