@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { isomorphic } from "rdf-isomorphic";
 import { ModelError } from "../model/errors";
 import { RdfIO, type Resource } from "../model/io";
@@ -16,6 +17,8 @@ export class IssuesTaskStore extends TaskStore {
   readonly issuesIO: RdfIO;
   private permissions = new Map<string, string | null>();
   private trackers = new Map<string, StoredProject>();
+  /** Every Issues tracker document read, even two naming one container (int10 591-F14). */
+  private readonly trackerUrls = new Set<string>();
   private opened = new Set<string>();
   constructor(private readonly config: StoreOptions) {
     const permissions = new Map<string, string | null>();
@@ -35,8 +38,9 @@ export class IssuesTaskStore extends TaskStore {
   /** An Issues tracker this store has read, or anything inside its issue container. */
   isIssueResource(url: string): boolean {
     const document = documentUrl(url);
-    return [...this.trackers].some(
-      ([container, project]) => project.url === document || isIssueMember(document, container),
+    return (
+      this.trackerUrls.has(document) ||
+      [...this.trackers.keys()].some((container) => isIssueMember(document, container))
     );
   }
   canEdit(project: StoredProject, task?: StoredTask): boolean {
@@ -78,6 +82,7 @@ export class IssuesTaskStore extends TaskStore {
     const container = project.tracker.stateStore as string;
     this.requireIssuesContainer(project.url, container);
     this.trackers.set(container, project);
+    this.trackerUrls.add(project.url);
     return project;
   }
   override async listProjects(
@@ -197,6 +202,7 @@ export class IssuesTaskStore extends TaskStore {
     if (!isIssuesProject(project)) return updated;
     updated.tracker = new IssuesTracker(updated.tracker.id, updated.dataset, DataFactory);
     this.trackers.set(updated.tracker.stateStore as string, updated);
+    this.trackerUrls.add(updated.url);
     return updated;
   }
   override async readTask(url: string): Promise<StoredTask> {

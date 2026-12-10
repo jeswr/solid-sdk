@@ -332,6 +332,34 @@ export class TasksOffline {
     }
     this.save();
   }
+  /**
+   * A write that goes straight to the pod (Issues, other pods, non-task documents). On success
+   * the cached copy is dropped and the parent listing follows, so going offline next never
+   * serves the old document or a deleted one (int10 591-F6).
+   */
+  private async passThrough(
+    input: Parameters<typeof fetch>[0],
+    init: Parameters<typeof fetch>[1],
+    url: string,
+    method: string,
+  ): Promise<Response> {
+    const response = await this.options.fetch(input, init);
+    if (!response.ok || !["PUT", "DELETE"].includes(method) || this.cleared) return response;
+    const parent = new URL(url.endsWith("/") ? ".." : ".", url).href;
+    for (const key of [url, parent]) this.changes.set(key, (this.changes.get(key) ?? 0) + 1);
+    this.documents.delete(url);
+    // Auxiliary resources (ACLs, metadata) are never listed.
+    const listing = /\.(acl|meta)$/.test(url) ? undefined : this.documents.get(parent);
+    if (listing) {
+      const dataset = await parse(parent, listing.body);
+      const members = node(parent, dataset).iris(`${NS.LDP}contains`);
+      if (method === "DELETE") members.delete(url);
+      else members.add(url);
+      this.documents.set(parent, { ...listing, body: await serialize(dataset) });
+    }
+    this.save();
+    return response;
+  }
   private async overlay(url: string, body: string): Promise<string> {
     if (!url.endsWith("/")) return body;
     const dataset = await parse(url, body);
@@ -412,13 +440,14 @@ export class TasksOffline {
       }
     }
     if (!outbox || !["PUT", "DELETE"].includes(method) || this.direct(url))
-      return this.options.fetch(input, init);
+      return this.passThrough(input, init, url, method);
     // The outbox confines every delivery to this account's storage, so a shared project in another
     // pod can never replay: write it directly online, and refuse offline instead of queueing an
     // entry that would fail permanently (sst-l9od, int10 591-F8).
     if (!this.ownStorage(url)) {
       // A move whose earlier step queued must not run this step ahead of it.
-      if (this.options.online() && !this.scope?.length) return this.options.fetch(input, init);
+      if (this.options.online() && !this.scope?.length)
+        return this.passThrough(input, init, url, method);
       throw new OfflineRefusal("Reconnect to edit a project shared from another pod");
     }
     const after = method === "PUT" ? String(init?.body ?? "") : null;
@@ -426,7 +455,7 @@ export class TasksOffline {
       after === null ? (cached ? await parse(url, cached.body) : null) : await parse(url, after);
     const task = dataset ? new TaskItem(`${url}#it`, dataset, DataFactory) : null;
     const tracker = dataset ? new TaskTracker(`${url}#this`, dataset, DataFactory) : null;
-    if (!task?.isTask && !tracker?.isTracker) return this.options.fetch(input, init);
+    if (!task?.isTask && !tracker?.isTracker) return this.passThrough(input, init, url, method);
     const headers = new Headers(init?.headers);
     const creating = headers.get("If-None-Match") === "*";
     // Once a write in this scope is queued, later writes in it queue behind it.

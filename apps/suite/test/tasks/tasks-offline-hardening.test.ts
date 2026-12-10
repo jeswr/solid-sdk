@@ -268,3 +268,47 @@ it("a cleared session keeps the replay state its queued changes need (sst-3j3j)"
   empty.offline.clear();
   expect(empty.offlineOptions.storage.getItem(cacheKey)).toBeNull();
 });
+
+it("a direct write updates the read cache, so offline never serves the old copy (int10 591-F6)", async () => {
+  const f = await setup();
+  const folder = `${storage}notes/`;
+  const doc = `${folder}note.ttl`;
+  const acl = `${folder}note.ttl.acl`;
+  f.pod.seed(folder, `<${folder}> a <http://www.w3.org/ns/ldp#BasicContainer>.`);
+  f.pod.seed(doc, `<${doc}> <http://purl.org/dc/terms/title> "Old".`);
+  const turtle = { "Content-Type": "text/turtle", "If-None-Match": "*" };
+  const update = (etag: string) => ({ "Content-Type": "text/turtle", "If-Match": etag });
+  await f.offline.fetch(folder);
+  await f.offline.fetch(doc);
+  // Not a task: the write goes straight to the pod and the old copy is dropped.
+  const body = `<${doc}> <http://purl.org/dc/terms/title> "New".`;
+  expect((await f.offline.fetch(doc, { method: "PUT", headers: update('"1"'), body })).ok).toBe(
+    true,
+  );
+  expect((await f.offline.fetch(acl, { method: "PUT", headers: turtle, body: "" })).ok).toBe(true);
+  const fresh = `${folder}fresh.ttl`;
+  await f.offline.fetch(fresh, { method: "PUT", headers: turtle, body });
+  f.connect(false);
+  await expect(f.offline.fetch(doc)).rejects.toThrow("Not available offline");
+  const listed = await (await f.offline.fetch(folder)).text();
+  expect(listed).toContain("fresh.ttl");
+  expect(listed).not.toContain("note.ttl.acl");
+  f.connect(true);
+  expect(
+    (await f.offline.fetch(doc, { method: "DELETE", headers: { "If-Match": '"2"' } })).ok,
+  ).toBe(true);
+  f.connect(false);
+  expect((await f.offline.fetch(doc)).status).toBe(404);
+  // A failed write, and a container write, leave the cache coherent too.
+  f.connect(true);
+  f.pod.intercept = (request) =>
+    request.method === "PUT" && request.url === fresh
+      ? new Response(null, { status: 500 })
+      : undefined;
+  expect((await f.offline.fetch(fresh, { method: "PUT", headers: turtle, body })).status).toBe(500);
+  f.pod.intercept = undefined;
+  const child = `${folder}child/`;
+  await f.offline.fetch(child, { method: "PUT", headers: turtle, body: "" });
+  f.offline.clear();
+  await expect(f.offline.fetch(doc, { method: "DELETE" })).rejects.toThrow("no longer active");
+});

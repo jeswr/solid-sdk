@@ -37,6 +37,17 @@ describe("Issues store membership and listing", () => {
     expect(store.isIssueResource(`${storage}tasks/home.ttl`)).toBe(false);
   });
 
+  it("keeps every tracker document recognised when two name one container (int10 591-F14)", async () => {
+    const { store, pod } = await issuesFixture();
+    const second = `${storage}issue-tracker/second.ttl`;
+    const body = pod.files.get(trackerUrl)?.body ?? "";
+    pod.seed(second, body.replaceAll(trackerUrl, second));
+    const read = await store.readProject(second);
+    expect(read.tracker.stateStore).toBe(containerUrl);
+    expect(store.isIssueResource(trackerUrl)).toBe(true);
+    expect(store.isIssueResource(second)).toBe(true);
+  });
+
   it("reads Issues trackers in a collection listing through the Issues model", async () => {
     const { store } = await issuesFixture();
     const listed = await store.listProjects(undefined, {
