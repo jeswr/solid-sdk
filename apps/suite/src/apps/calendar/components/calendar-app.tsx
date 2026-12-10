@@ -41,6 +41,7 @@ import {
   reminderSummary,
   stepDate,
   VIEWS,
+  viewForKey,
 } from "../state/view";
 import { CalendarReminders, DesktopRemindersButton } from "./calendar-reminders";
 import { CalendarDropArea, CalendarMenu, CalendarTransferProvider } from "./calendar-transfer";
@@ -366,9 +367,15 @@ function CalendarChrome({ children }: { children: ReactNode }) {
             onValueChange={(value) => {
               if (isView(value)) navigate(date, value);
             }}
+            // A radio group selects as focus moves; the toggle group itself only moves focus.
+            onKeyDown={(event) => {
+              const from = (event.target as HTMLElement).dataset.view;
+              const next = from && isView(from) ? viewForKey(from, event) : undefined;
+              if (next && next !== view) navigate(date, next);
+            }}
           >
             {VIEWS.map((v) => (
-              <ToggleGroupItem key={v} value={v}>
+              <ToggleGroupItem key={v} value={v} data-view={v}>
                 {v.charAt(0).toUpperCase() + v.slice(1)}
               </ToggleGroupItem>
             ))}

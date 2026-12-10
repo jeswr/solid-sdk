@@ -254,7 +254,7 @@ describe("OfflineReadCache eviction", () => {
   // Four of these fit under the cap with a small document beside them; five do not.
   const big = "x".repeat(MAX_CACHE_CHARS / 4 - 1000);
   const url = (name: string) => `https://pod.example/app/${name}.ttl`;
-  const files = Object.fromEntries(
+  const files: Record<string, string | number> = Object.fromEntries(
     ["a", "b", "c", "d", "e"].map((name) => [url(name), big] as const),
   );
   files[url("list")] = "list";

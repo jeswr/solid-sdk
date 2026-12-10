@@ -13,6 +13,28 @@ import { durationMilliseconds } from "../lib/model/validation";
 
 export const VIEWS = ["month", "week", "day", "agenda"] as const;
 export type CalendarView = (typeof VIEWS)[number];
+/**
+ * The view an arrow, Home or End key selects in the Month | Week | Day | Agenda radio group,
+ * starting from the focused option (the ARIA radio pattern: moving selects, wrapping at the
+ * ends); undefined for any other key or a key with a modifier.
+ */
+export function viewForKey(
+  from: CalendarView,
+  key: { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean },
+): CalendarView | undefined {
+  if (key.altKey || key.ctrlKey || key.metaKey || key.shiftKey) return undefined;
+  const index = VIEWS.indexOf(from);
+  const step: Record<string, number> = {
+    ArrowRight: index + 1,
+    ArrowDown: index + 1,
+    ArrowLeft: index - 1,
+    ArrowUp: index - 1,
+    Home: 0,
+    End: VIEWS.length - 1,
+  };
+  const next = step[key.key];
+  return next === undefined ? undefined : VIEWS[(next + VIEWS.length) % VIEWS.length];
+}
 export interface CalendarInfo {
   url: string;
   title: string;
