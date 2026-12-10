@@ -257,24 +257,37 @@ export async function readInvitations({
   };
   const claims = new Map<string, (string | undefined)[]>();
   const overBudget = new Set<string>();
+  // One clock reading per scan, so a room counted as cached is not read past the budget.
+  const now = Date.now();
+  const fresh = (room: string) => {
+    const cached = cache.get(room);
+    return cached && now - cached.at < ROOM_CHECK_TTL_MS ? cached : undefined;
+  };
   if (!ownUnchecked) {
-    for (const item of items) {
-      if (!item.own || !existing.has(item.room)) continue;
-      if (!claims.has(item.room) && claims.size >= MAX_ROOM_CHECKS) {
+    // The budget bounds index reads, so a room whose check is still cached costs nothing. The
+    // rest are taken in room-URL order, never in the poster-chosen date order, and a later scan
+    // reaches the ones this scan could not (E4).
+    let budget = MAX_ROOM_CHECKS;
+    const owned = items.filter((item) => item.own && existing.has(item.room));
+    const rooms = [...new Set(owned.map((item) => item.room))].sort();
+    for (const room of rooms) {
+      if (fresh(room)) continue;
+      if (budget > 0) budget--;
+      else {
         truncated = true;
-        overBudget.add(item.room);
-        continue;
+        overBudget.add(room);
       }
-      claims.set(item.room, [...(claims.get(item.room) ?? []), item.actor]);
     }
+    for (const item of owned)
+      if (!overBudget.has(item.room))
+        claims.set(item.room, [...(claims.get(item.room) ?? []), item.actor]);
   }
   for (const room of cache.keys()) {
     if (!claims.has(room)) cache.delete(room);
   }
   const check = (room: string) => {
-    const now = Date.now();
-    const cached = cache.get(room);
-    if (cached && now - cached.at < ROOM_CHECK_TTL_MS) return cached.pending;
+    const cached = fresh(room);
+    if (cached) return cached.pending;
     const entry = {
       at: now,
       pending: loadRoom(room, signal).catch((error: unknown) => {

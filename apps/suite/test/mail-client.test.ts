@@ -153,6 +153,21 @@ describe("MailClient demo pod integration", () => {
     await expect(client.search(account, "unknown:bad")).rejects.toBeInstanceOf(SearchQueryError);
     await expect(client.search(account, "", 0)).rejects.toThrow("Invalid search limit");
   });
+  it("searches past a folder member whose document is gone, and still reports access failures", async () => {
+    const { client, inbox, pod } = await imported(3);
+    const members = (await client.store.load(documentOf(inbox))).mailbox.folder(inbox).messageIris;
+    const [gone, locked] = [...members] as [string, string];
+    await pod.fetch(documentOf(gone), { method: "DELETE" });
+    expect((await client.search(account, "")).length).toBeGreaterThan(0);
+    const denied = new MailClient(
+      async (input, init) =>
+        String(input) === documentOf(locked)
+          ? new Response(null, { status: 403 })
+          : pod.fetch(input, init),
+      root,
+    );
+    await expect(denied.search(account, "")).rejects.toMatchObject({ code: "forbidden" });
+  });
   it("provides an empty inbox for missing mail, folders and accounts without hiding access failures", async () => {
     const { client, inbox } = setup();
     expect(await client.accounts()).toEqual([]);

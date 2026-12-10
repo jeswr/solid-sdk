@@ -3,6 +3,8 @@ import type { NotificationSource, SuiteNotification } from "../lib/notifications
 
 export interface LocalNotificationStore extends NotificationSource {
   add(notification: SuiteNotification): Promise<void>;
+  /** Delete every saved notification that `match` selects. Never rejects. */
+  remove(match: (notification: SuiteNotification) => boolean): Promise<void>;
 }
 const stores = new Map<string, LocalNotificationStore>();
 /** One store per account also shares invalidation listeners between local producers and the shell. */
@@ -20,6 +22,13 @@ export function addLocalNotification(
 ): Promise<void> {
   return localNotificationSource(accountId).add(notification);
 }
+/** Delete an account's saved notifications that `match` selects (sign-out). Never rejects. */
+export function removeLocalNotifications(
+  accountId: string,
+  match: (notification: SuiteNotification) => boolean,
+): Promise<void> {
+  return localNotificationSource(accountId).remove(match);
+}
 export function createLocalNotificationStore(
   accountId: string,
   factory: IDBFactory | undefined = globalThis.indexedDB,
@@ -28,10 +37,11 @@ export function createLocalNotificationStore(
   const listeners = new Set<() => void>();
   let unavailable = !factory;
   let database: Promise<IDBDatabase> | undefined;
+  const name = `suite-notifications-${accountId}`;
   const open = () => {
     database ??= new Promise<IDBDatabase>((resolve, reject) => {
       if (!factory) throw new Error("Notification storage is unavailable");
-      const request = factory.open(`suite-notifications-${accountId}`, 1);
+      const request = factory.open(name, 1);
       request.onupgradeneeded = () => request.result.createObjectStore("events", { keyPath: "id" });
       request.onsuccess = () => {
         const db = request.result;
@@ -46,6 +56,19 @@ export function createLocalNotificationStore(
       request.onblocked = () => reject(new Error("Notification storage is busy"));
     });
     return database;
+  };
+  /**
+   * Forget the connection so the next use opens a fresh one, closing it first: a connection
+   * left open until garbage collection would block a later deleteDatabase ("Clear saved
+   * copies") that its versionchange handler does not reach.
+   */
+  const drop = async () => {
+    const previous = database;
+    database = undefined;
+    await previous?.then(
+      (db) => db.close(),
+      () => {},
+    );
   };
   const read = async () => {
     if (unavailable) return;
@@ -71,7 +94,7 @@ export function createLocalNotificationStore(
       if (strict && factory && unavailable) {
         // A retry gets a fresh attempt instead of inheriting an earlier failure.
         unavailable = false;
-        database = undefined;
+        await drop();
       }
       await read();
       if (strict && factory && unavailable) throw new Error("Notification storage is unavailable");
@@ -89,7 +112,7 @@ export function createLocalNotificationStore(
         } catch (error) {
           if (strict) {
             strict.revert();
-            database = undefined;
+            await drop();
             throw error;
           }
           unavailable = true;
@@ -149,6 +172,46 @@ export function createLocalNotificationStore(
         memory.set(copy.id, copy);
         return [copy];
       }),
+    remove(match) {
+      const operation = queue.then(async () => {
+        // A privacy deletion (sign-out) gets a fresh attempt instead of inheriting an earlier
+        // failure, which would leave the rows on disk.
+        if (factory && unavailable) {
+          unavailable = false;
+          await drop();
+        }
+        // Never create an account's database just to find it empty: where the browser lists its
+        // databases, one that is not there holds nothing to delete. Without the list, open it.
+        const stored =
+          !factory ||
+          database !== undefined ||
+          (await factory.databases?.().then(
+            (all) => all.some((entry) => entry.name === name),
+            () => true,
+          )) !== false;
+        if (stored) await read();
+        const ids = [...memory.values()].filter(match).map((item) => item.id);
+        if (!ids.length) return;
+        for (const id of ids) memory.delete(id);
+        if (stored && !unavailable) {
+          try {
+            const db = await open();
+            await new Promise<void>((resolve, reject) => {
+              const transaction = db.transaction("events", "readwrite");
+              for (const id of ids) transaction.objectStore("events").delete(id);
+              transaction.oncomplete = () => resolve();
+              transaction.onerror = () => reject(transaction.error);
+              transaction.onabort = () => reject(transaction.error);
+            });
+          } catch {
+            unavailable = true;
+          }
+        }
+        for (const listener of listeners) listener();
+      });
+      queue = operation.catch(() => {});
+      return queue;
+    },
     markRead: (ids) => setRead(ids, true),
     markUnread: (ids) => setRead(ids, false, true),
     subscribe(listener) {

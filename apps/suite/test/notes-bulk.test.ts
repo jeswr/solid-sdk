@@ -5,6 +5,7 @@ import {
   bulkActionLabels,
   bulkFailureMessage,
   bulkNeedsConnection,
+  bulkQueueable,
   type NotesBulkAction,
   type NotesBulkPaths,
   notesBulkActions,
@@ -161,9 +162,26 @@ it("delegates permanent deletion, colour and idempotent pin/unpin through existi
 
 it("requires a connection only for pod writes and describes every action's failures", () => {
   for (const type of Object.keys(bulkActionLabels) as NotesBulkAction["type"][]) {
-    expect(bulkNeedsConnection(type)).toBe(!["pin", "unpin", "colour"].includes(type));
+    expect(bulkNeedsConnection(type)).toBe(type === "deleteForever");
+    expect(bulkQueueable(type)).toBe(!["pin", "unpin", "colour", "deleteForever"].includes(type));
     expect(bulkFailureMessage(2, 5, { type } as NotesBulkAction)).toMatch(
       /^2 of 5 notes couldn't be /,
     );
   }
+});
+
+it("keeps moves and label changes on the device when asked, and still writes pins and colours", async () => {
+  const api = { ...paths(), queue: vi.fn() };
+  const archived = note({ url: "https://pod.example/notes/archive/two.ttl", location: "archived" });
+  const archive = await applyNotesBulk([note(), archived], { type: "archive" }, api);
+  expect(archive.succeeded).toHaveLength(2);
+  // Already archived: nothing to keep.
+  expect(api.queue).toHaveBeenCalledTimes(1);
+  expect(api.queue).toHaveBeenCalledWith(note(), { type: "archive" });
+  await applyNotesBulk([note()], { type: "addLabel", label: "Trip" }, api);
+  expect(api.queue).toHaveBeenLastCalledWith(note(), { type: "addLabel", label: "Trip" });
+  await applyNotesBulk([note()], { type: "colour", value: "blue" }, api);
+  expect(api.colour).toHaveBeenCalledWith(note().url, "blue");
+  expect(api.move).not.toHaveBeenCalled();
+  expect(api.save).not.toHaveBeenCalled();
 });

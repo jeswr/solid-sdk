@@ -108,3 +108,28 @@ for (const width of [375, 1280]) {
     });
   }
 }
+
+// AUTHORED-BY Claude Opus 5.5
+it("adds a contact with a birthday and a photo address, labelled and validated (sst-4b1z)", async () => {
+  const view = await editor(1280);
+  expect(view.field("birthday").type).toBe("date");
+  expect(view.form.querySelector('label[for="con-birthday"]')?.textContent).toBe("Birthday");
+  expect(view.form.querySelector('label[for="con-photo"]')?.textContent).toBe("Photo address");
+  await fill(view.field("name"), "Dated");
+  await fill(view.field("photo"), "http://img.example/p.jpg");
+  await submit(view.form);
+  expect(document.activeElement).toBe(view.field("photo"));
+  expect(mutations.create).not.toHaveBeenCalled();
+  await fill(view.field("birthday"), "1990-04-21");
+  await fill(view.field("photo"), "https://img.example/p.jpg");
+  mutations.create.mockResolvedValue(undefined);
+  await submit(view.form);
+  expect(mutations.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: "Dated",
+      birthday: "1990-04-21",
+      photo: "https://img.example/p.jpg",
+    }),
+    expect.any(String),
+  );
+});

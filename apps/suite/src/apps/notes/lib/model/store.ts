@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { normalizePodBase, refuseRedirects } from "@jeswr/guarded-fetch";
 import { documentSubject, type Revision } from "@jeswr/solid-docs/document";
@@ -27,6 +28,7 @@ import { verifyPrivateIndexAccess } from "../../../docs/lib/model/type-index-acc
 import { readSharing } from "../../../drive/lib/sharing";
 import { NoteImageCleanup } from "../image-cleanup";
 import { notesMediaContainer } from "../images";
+import { markUnreachable } from "../offline/snapshot";
 import { deleteLabel, mergeLabels } from "../organise/labels";
 import { createBrowserFiredStore, type FiredReminderStore } from "../reminders/fired-store";
 import { reminderKey } from "../reminders/scheduler";
@@ -34,6 +36,7 @@ import { type NoteAction, reduceNoteState } from "../state";
 import {
   NoteConflictError,
   NoteMoveBlockedError,
+  NoteMoveCleanupError,
   NoteMoveUncertainError,
   NotePermissionError,
 } from "./errors";
@@ -45,6 +48,9 @@ import {
   type NoteLocation,
   parseNote,
 } from "./note";
+
+/** The most names `createOnce` tries for one capture before it gives up. */
+export const MAX_CAPTURE_NAMES = 20;
 
 export interface StoredNote extends Note {
   etag: string | null;
@@ -70,6 +76,18 @@ export interface NotesStoreOptions {
   webId: string;
   now?: () => Date;
   fired?: FiredReminderStore;
+  /** Told after this store saved version `from` of a note as version `to` (null: unknown). */
+  saved?: (url: string, from: string, to: string | null) => void;
+}
+
+/** Where a move leaves a note; throws for a move that doesn't fit where it is. */
+function stateAfter(note: StoredNote, action: NoteAction) {
+  return reduceNoteState(
+    note.location === "trashed"
+      ? { status: "trashed", previous: note.previous ?? "active" }
+      : { status: note.location },
+    action,
+  );
 }
 
 /** Account-scoped I/O; every caller and listing URL is checked before it is used. */
@@ -83,12 +101,14 @@ export class NotesStore {
   private initialization?: Promise<void>;
   private generation = 0;
   private readonly fired: FiredReminderStore | undefined;
+  private readonly onSaved: NotesStoreOptions["saved"];
 
   constructor(options: NotesStoreOptions) {
     this.podRoot = normalizePodBase(options.podRoot);
     this.webId = options.webId;
     this.fired = options.fired;
-    this.fetchImpl = refuseRedirects(options.fetch);
+    this.onSaved = options.saved;
+    this.fetchImpl = refuseRedirects(markUnreachable(options.fetch));
     this.now = options.now ?? (() => new Date());
     const active = new URL("notes/", this.podRoot).href;
     this.containers = Object.freeze({
@@ -252,6 +272,47 @@ export class NotesStore {
     );
   }
 
+  /**
+   * Create a note at a name derived from `key`, so retrying the same capture never makes a
+   * second copy. The note records `key` as its identity (`dct:identifier`, kept across edits and
+   * moves). A name already taken by the note with that identity (an earlier attempt whose answer
+   * was lost) is adopted, even if it was edited since; any other resource there moves the note
+   * on to the next suffixed name, and those names are checked the same way.
+   */
+  async createOnce(input: NoteChanges, key: string): Promise<StoredNote> {
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) throw new RangeError("Invalid capture key");
+    await this.ensureContainers();
+    const stem = `${toSlug(input.title) || "note"}-${key.replaceAll("-", "").slice(0, 12).toLowerCase()}`;
+    for (let suffix = 1; suffix <= MAX_CAPTURE_NAMES; suffix++) {
+      const url = `${this.containers.active}${stem}${suffix === 1 ? "" : `-${suffix}`}.ttl`;
+      const dataset = buildNote(url, {
+        ...input,
+        title: input.title ?? "",
+        instanceId: key,
+        creator: this.webId,
+        now: this.now(),
+      });
+      try {
+        const { etag } = await writeRdf(url, dataset, {
+          createOnly: true,
+          fetchImpl: this.fetchImpl,
+          prefixes: PREFIXES,
+        });
+        return {
+          ...(parseNote(url, dataset, "active") as Note),
+          etag,
+          localGeneration: ++this.generation,
+        };
+      } catch (error) {
+        if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
+      }
+      const existing = await this.read(url);
+      if (existing?.instanceId === key) return existing;
+    }
+    // Not a network failure: the capture is marked failed instead of retried for ever.
+    throw new Error("No free name for this note");
+  }
+
   private input(note: Note): BuildNoteInput {
     return {
       ...note,
@@ -279,6 +340,8 @@ export class NotesStore {
   async save(note: Note, input: NoteChanges, etag: string | null): Promise<StoredNote> {
     const saved = await this.write(note, input, etag);
     this.recordOverdueIdentity(note, saved);
+    // A save always sends the version it replaces (writeRdf refuses one without).
+    this.onSaved?.(note.url, etag as string, saved.etag);
     return saved;
   }
 
@@ -342,12 +405,7 @@ export class NotesStore {
 
   private async move(note: StoredNote, action: NoteAction): Promise<StoredNote> {
     this.scope(note.url, note.location);
-    const state = reduceNoteState(
-      note.location === "trashed"
-        ? { status: "trashed", previous: note.previous ?? "active" }
-        : { status: note.location },
-      action,
-    );
+    const state = stateAfter(note, action);
     if (state.status === note.location) return note;
     const sourceEtag = note.etag;
     await this.assertMovable(note);
@@ -407,15 +465,28 @@ export class NotesStore {
       try {
         await this.remove(moved.url, moved.etag);
       } catch (cleanup) {
-        throw new AggregateError(
-          [error, cleanup],
-          "Move failed and its new copy could not be removed",
-          { cause: error },
-        );
+        throw new NoteMoveCleanupError(moved.url, [error, cleanup], {
+          cause: error,
+        });
       }
       throw error;
     }
     return moved;
+  }
+
+  /**
+   * Where a move puts the note when its name is free there (a taken name gets a suffix);
+   * undefined when the move leaves it in place or no longer fits where it is.
+   */
+  destinationOf(note: StoredNote, action: NoteAction["type"]): string | undefined {
+    let state: ReturnType<typeof reduceNoteState>;
+    try {
+      state = stateAfter(note, { type: action });
+    } catch {
+      return undefined;
+    }
+    if (state.status === note.location) return undefined;
+    return `${this.containers[state.status]}${new URL(note.url).pathname.split("/").at(-1)}`;
   }
 
   archive(note: StoredNote): Promise<StoredNote> {

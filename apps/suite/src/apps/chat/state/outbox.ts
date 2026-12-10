@@ -5,10 +5,14 @@ import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import type { Outbox, OutboxItem } from "@jeswr/suite-sdk/offline";
 import type { ChatClient, Message } from "../lib/client";
+import { classifyChatError } from "../lib/client/errors";
 import { ChatModelError, messageSubject, roomContainer } from "../lib/model";
+import { DAY_DOCUMENT, landedAs } from "../lib/timeline";
 import { ChatLocalState } from "./local-state";
 
 const TAG = "chat.message.v1";
+/** The guard tag on every queued Chat message. */
+export const CHAT_MESSAGE_TAG = TAG;
 /**
  * Chat's own solid-offline queue for one account: the shell's queue and sync sheet never see its
  * records, and each (WebID, storage) pair gets its own database, channel and replay lock (the
@@ -17,6 +21,34 @@ const TAG = "chat.message.v1";
  * share a database, and every intent also carries its exact storage URL, which `decode` checks.
  */
 export function chatOutboxNamespace(storageUrl: string): string {
+  return hashNamespace(canonicalStorage(storageUrl));
+}
+/**
+ * One spelling per storage root (host case, a default port, an empty path), so a profile that
+ * presents the same root differently between sessions still finds its queue (D8).
+ */
+export function canonicalStorage(storageUrl: string): string {
+  try {
+    return new URL(storageUrl).href;
+  } catch {
+    return storageUrl;
+  }
+}
+/**
+ * The namespace this storage's queue had before roots were canonicalised (the hash of the exact
+ * string), when it differs from today's: rows queued there are moved over once.
+ */
+export function formerChatOutboxNamespace(storageUrl: string): string | undefined {
+  const former = hashNamespace(storageUrl);
+  return former === chatOutboxNamespace(storageUrl) ? undefined : former;
+}
+/**
+ * The per-WebID lock the one-time moves into the queue (legacy localStorage copies, the former
+ * namespace) run under. Discarding unsent Chat takes it too, so a move in another tab cannot
+ * write a row back after the discard read past it (review r8 L3).
+ */
+export const chatMigrateLock = (webId: string) => `solid-suite:chat-migrate:${webId}`;
+function hashNamespace(storageUrl: string): string {
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
   for (let i = 0; i < storageUrl.length; i++) {
@@ -29,7 +61,6 @@ export function chatOutboxNamespace(storageUrl: string): string {
   const hash = (4294967296 * (2097151 & b) + (a >>> 0)).toString(16).padStart(14, "0");
   return `chat-${hash}`;
 }
-const DAY_DOCUMENT = /\/\d{4}\/\d{2}\/\d{2}\.ttl$/;
 export interface Outgoing extends Message {
   status?: "sending" | "failed" | undefined;
   localId: string;
@@ -43,6 +74,8 @@ export interface Outgoing extends Message {
 export interface ChatOutboxConnection {
   outbox: Outbox;
   storage(): Promise<StorageClient>;
+  /** The queue under this storage's former namespace, if it has one (D8). */
+  former?(): Outbox | undefined;
 }
 const isDuplicate = (error: unknown): error is ChatModelError =>
   error instanceof ChatModelError && error.code === "duplicate";
@@ -60,23 +93,26 @@ const invalidDestination = (error: unknown) =>
   (error instanceof StorageError && (error.code === "scope" || error.code === "bad-request"));
 /** How often rows waiting on an unusable session check whether it is usable again. */
 const SESSION_POLL_MS = 2000;
-const documentOf = (item: Outgoing) => item.id.split("#")[0]!;
 /**
- * Whether a stored message is this queued intent, written under another document: a
- * member-container (v2) room stores a send in the sender's own container, so its stored ID is not
- * the room-level intent ID. Same room, same day document name and same local ID.
+ * A failure that may pass on its own (a fetch error, 429 or 5xx) still shows Retry at once, and
+ * is also retried automatically after 2, 4, 8 and 16 seconds (#601 F9). Other failures (a 4xx,
+ * a refused write) wait for the person.
  */
-function landedAs(entry: Outgoing, stored: Pick<Message, "id">): boolean {
-  const [document = "", fragment] = stored.id.split("#");
-  const day = DAY_DOCUMENT.exec(documentOf(entry))?.[0];
-  return (
-    stored.id !== entry.id &&
-    fragment === entry.localId &&
-    day !== undefined &&
-    document.startsWith(entry.room) &&
-    document.endsWith(day)
-  );
-}
+export const AUTO_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000] as const;
+/** The longest wait a server's Retry-After may ask of an automatic retry. */
+export const MAX_RETRY_AFTER_MS = 60_000;
+/**
+ * A failure that may pass on its own: a lost connection, 429 or 5xx, including a storage
+ * discovery that could not reach the pod (a retryable storage error, review L5).
+ */
+const transient = (error: unknown) =>
+  (error instanceof StorageError && error.retryable) || classifyChatError(error) === "unreachable";
+/** How long a 429 or 503 asked the client to wait (Retry-After), capped; 0 when it did not. */
+const retryAfter = (error: unknown) =>
+  error instanceof StorageError && error.retryAfterMs !== null
+    ? Math.min(Math.max(error.retryAfterMs, 0), MAX_RETRY_AFTER_MS)
+    : 0;
+const documentOf = (item: Outgoing) => item.id.split("#")[0]!;
 /** The client options that deliver an entry under its own ID and time, in its thread. */
 const sendOptions = (item: Outgoing) => ({
   id: item.localId,
@@ -125,6 +161,10 @@ export class ChatOutbox {
   private waker: ReturnType<typeof setTimeout> | undefined;
   /** True once the queue was disconnected (or before it first connects): no timer may be armed. */
   private closed = true;
+  /** Rows that failed transiently, for the automatic retry; and that retry's timer and count. */
+  private transientFailures = new Set<string>();
+  private retrier: ReturnType<typeof setTimeout> | undefined;
+  private autoRetries = 0;
   ready: Promise<void> = Promise.resolve();
   constructor(
     private client: Pick<ChatClient, "send" | "webId" | "storageUrl">,
@@ -192,7 +232,8 @@ export class ChatOutbox {
     const value = JSON.parse(new TextDecoder().decode(body ?? new Uint8Array()));
     if (
       value?.webId !== this.client.webId ||
-      value.storageUrl !== this.client.storageUrl ||
+      typeof value.storageUrl !== "string" ||
+      canonicalStorage(value.storageUrl) !== canonicalStorage(this.client.storageUrl) ||
       typeof value.room !== "string" ||
       typeof value.draft !== "string" ||
       typeof value.localId !== "string" ||
@@ -382,10 +423,54 @@ export class ChatOutbox {
         if (kept.length) local.write("outbox", room, kept);
         else local.removeOutbox(room);
       }
+      await this.adopt(connection);
     };
     if (typeof navigator !== "undefined" && navigator.locks)
-      await navigator.locks.request(`solid-suite:chat-migrate:${this.client.webId}`, run);
+      await navigator.locks.request(chatMigrateLock(this.client.webId), run);
     else await run();
+  }
+  /**
+   * Move rows queued under this storage's former namespace into the queue (D8). A row that
+   * cannot be queued here stays there for the next mount; an undecodable one is dropped.
+   */
+  private async adopt(connection: ChatOutboxConnection) {
+    let former: Outbox | undefined;
+    try {
+      former = connection.former?.();
+      if (!former) return;
+      await former.ready;
+      for (const item of former.pending()) {
+        if (item.guard?.tag !== TAG) continue;
+        // A read that fails may pass: the row stays for the next mount (review L4). A read
+        // that succeeds and finds no body, or a body that is not a chat intent, never changes
+        // (nothing writes to the former queue any more): that row is dropped (#872 F4).
+        let body: Uint8Array | null;
+        try {
+          body = await former.localBody(item.id);
+        } catch {
+          continue;
+        }
+        let intent: Outgoing;
+        try {
+          if (body === null) throw new TypeError("No chat intent body");
+          intent = this.decode(body, item.url);
+        } catch {
+          await former.discard(item.id);
+          continue;
+        }
+        if (item.status !== "waiting" && item.status !== "replaying") intent.status = "failed";
+        try {
+          await this.enqueue(connection, intent);
+        } catch {
+          continue;
+        }
+        await former.discard(item.id);
+      }
+    } catch {
+      /* A former queue that cannot open or be read is tried again on the next mount. */
+    } finally {
+      former?.close();
+    }
   }
   /** One pod client per connection; a failed discovery is retried by the next delivery. */
   private async storage(connection: ChatOutboxConnection): Promise<StorageClient> {
@@ -400,7 +485,10 @@ export class ChatOutbox {
       return storage;
     } catch (error) {
       this.storages.delete(connection);
-      if (this.online() && this.active()) this.setUnreachable(connection, true);
+      if (this.online() && this.active()) {
+        this.setUnreachable(connection, true);
+        if (transient(error)) this.retryLater(error);
+      }
       throw error;
     }
   }
@@ -422,6 +510,8 @@ export class ChatOutbox {
   }
   private delivered(item: Outgoing, message: Message) {
     this.forget(item);
+    this.transientFailures.delete(item.id);
+    this.autoRetries = 0;
     // A record the SDK could not drop is replayed again and reports the same duplicate: the
     // message was already announced once.
     const announced = this.settled.has(item.id);
@@ -484,13 +574,15 @@ export class ChatOutbox {
         message = duplicateOf(item, error);
       }
       this.delivered(item, message);
-    } catch {
+    } catch (error) {
       // Offline rows wait for reconnection, unless nothing would keep them over a reload; any
       // failure while online offers Retry and Discard.
+      const online = this.online() && this.active();
       this.patch(item.id, (entry) => ({
         ...entry,
-        status: (this.online() && this.active()) || entry.unsaved ? "failed" : "sending",
+        status: online || entry.unsaved ? "failed" : "sending",
       }));
+      if (online && transient(error)) this.failedTransiently(item.id, error);
     }
   }
   /** Open storage and register the delegate only after React commits. */
@@ -546,12 +638,13 @@ export class ChatOutbox {
           if (!isDuplicate(error)) {
             // Offline, or the account left (or this queue was retired) mid-replay: the SDK keeps
             // the entry waiting. Otherwise every failure (5xx, 429 and fetch errors included)
-            // fails the row so Retry and Discard show.
+            // fails the row so Retry and Discard show; transient ones are also retried later.
             if (signal.aborted || fenced()) throw network();
             if (this.session() !== started) {
               this.interrupted = true;
               throw network();
             }
+            if (transient(error)) this.failedTransiently(item.id, error);
             throw new Error(error instanceof Error ? error.message : "Couldn't send the message");
           }
           message = duplicateOf(item, error);
@@ -671,6 +764,35 @@ export class ChatOutbox {
   private stopWaiting() {
     clearTimeout(this.waker);
     this.waker = undefined;
+    clearTimeout(this.retrier);
+    this.retrier = undefined;
+  }
+  private failedTransiently(id: string, error: unknown) {
+    this.transientFailures.add(id);
+    this.retryLater(error);
+  }
+  /**
+   * Arm the next automatic retry, unless one is armed or every delay was spent (#601 F9). It
+   * waits at least as long as the server's Retry-After asked, up to a minute (review L5).
+   */
+  private retryLater(error: unknown) {
+    if (this.closed || this.retrier || this.autoRetries >= AUTO_RETRY_DELAYS_MS.length) return;
+    this.retrier = setTimeout(
+      () => {
+        this.retrier = undefined;
+        if (!this.closed) void this.autoRetry();
+      },
+      Math.max(AUTO_RETRY_DELAYS_MS[this.autoRetries++] as number, retryAfter(error)),
+    );
+  }
+  /** Resume a failed discovery and waiting rows, then retry each row that failed transiently. */
+  private async autoRetry() {
+    await this.flush();
+    for (const id of [...this.transientFailures]) {
+      this.transientFailures.delete(id);
+      if (this.entries.some((entry) => entry.id === id && entry.status === "failed"))
+        await this.retryRow(id);
+    }
   }
   /** True only after a replay pass that changed the queue, so failures and holds never spin. */
   private async flushOnce(): Promise<boolean> {
@@ -705,7 +827,12 @@ export class ChatOutbox {
     }
     return replayed;
   }
-  retry = async (id: string): Promise<void> => {
+  /** The person's Retry: automatic retries start over for later transient failures. */
+  retry = (id: string): Promise<void> => {
+    this.autoRetries = 0;
+    return this.retryRow(id);
+  };
+  private retryRow = async (id: string): Promise<void> => {
     await this.ready;
     const item = this.entries.find((entry) => entry.id === id);
     if (!item) return;

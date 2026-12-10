@@ -14,6 +14,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { reportAppQueue } from "@/shell/lib/app-queues";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { sectionContacts } from "../lib/list";
 import { ContactsController } from "./controller";
 import {
@@ -26,6 +29,16 @@ import {
 } from "./data";
 import { browserIntentStorage } from "./journal";
 import { dismissedKey, dismissGroup, findDuplicates, readDismissed } from "./merge";
+import { ContactsReadCache, contactsCacheKey } from "./offline-cache";
+import { ContactsOutbox, contactsOutboxKey } from "./outbox";
+
+function browserStorage() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return null; /* Private browsing may block it. */
+  }
+}
 
 const Context = createContext<ContactsController | null>(null);
 const StarsContext = createContext<{ stars: ReadonlySet<string>; toggle(id: string): void }>({
@@ -38,6 +51,36 @@ const DismissedContext = createContext<{
 }>({ dismissed: new Set(), dismiss: () => {} });
 export function ContactsProvider({ children }: { children: ReactNode }) {
   const session = usePodSessionState();
+  // Settings > Offline ("Keep my recent items available offline") also governs this copy. While
+  // the account's settings are still loading it is unknown (null), and nothing is written yet.
+  const preferences = useOptionalPreferences();
+  const keepOffline = !preferences
+    ? true
+    : preferences.ready
+      ? preferences.preferences.offline
+      : null;
+  const connection = useConnectionState();
+  // Read at fetch time: the saved copy stands in only while the device is known to be offline.
+  const latestConnection = useRef(connection);
+  latestConnection.current = connection;
+  const cache = useMemo(
+    () =>
+      session.status === "ready"
+        ? new ContactsReadCache(
+            browserStorage(),
+            contactsCacheKey(session.session.webId, session.session.storageUrl),
+            {
+              enabled: null,
+              offline: () =>
+                latestConnection.current !== "online" || globalThis.navigator?.onLine === false,
+            },
+          )
+        : null,
+    [session],
+  );
+  useEffect(() => {
+    if (keepOffline !== null) cache?.setEnabled(keepOffline);
+  }, [cache, keepOffline]);
   const controller = useMemo(() => {
     if (session.status !== "ready") return null;
     const controller = new ContactsController(
@@ -47,18 +90,48 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
       (message) => toast.error(message, { duration: Infinity }),
       browserIntentStorage,
       (token) =>
-        toast("Contact moved to Trash", {
-          duration: 8000,
-          action: {
-            label: "Undo",
-            onClick: () => {
-              void controller.undo(token).catch(() => {});
+        toast(
+          "queued" in token
+            ? "Contact will move to Trash once your changes are saved"
+            : "Contact moved to Trash",
+          {
+            duration: 8000,
+            action: {
+              label: "Undo",
+              onClick: () => {
+                void controller.undo(token).catch(() => {});
+              },
             },
           },
-        }),
+        ),
+      cache,
+      new ContactsOutbox(
+        browserStorage(),
+        contactsOutboxKey(session.session.webId, session.session.storageUrl),
+      ),
     );
     return controller;
-  }, [session]);
+  }, [session, cache]);
+  // Back online: replace the saved copy with the pod's contacts (and resume pending changes).
+  // Gone offline after a load failed (before the shell noticed): try again from the saved copy.
+  useEffect(() => {
+    controller?.setOnline(connection !== "offline");
+    const snapshot = controller?.getSnapshot();
+    if (connection === "online" && snapshot?.offline) void controller?.refresh();
+    if (connection === "offline" && snapshot?.status === "error") void controller?.refresh();
+  }, [connection, controller]);
+  // The shell's sync status counts the changes waiting in Contacts' own queue.
+  useEffect(() => {
+    if (!controller) return;
+    let release = reportAppQueue("contacts", controller.queuedItems());
+    const unsubscribe = controller.subscribe(() => {
+      release = reportAppQueue("contacts", controller.queuedItems());
+    });
+    return () => {
+      unsubscribe();
+      release();
+    };
+  }, [controller]);
   const [stars, setStars] = useState<ReadonlySet<string>>(new Set());
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   // Consecutive dismissals before a re-render must build on each other.
@@ -94,6 +167,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     const sync = (event: StorageEvent) => {
       if (event.key === starsKey(pod.webId)) syncStars();
       if (event.key === dismissedKey(pod.webId)) syncDismissed();
+      if (event.key === contactsOutboxKey(pod.webId, pod.storageUrl)) controller.outboxChanged();
       if (event.key?.startsWith(`solid-suite:contacts:intent:${encodeURIComponent(pod.webId)}:`)) {
         clearTimeout(timer);
         timer = setTimeout(() => {
@@ -167,6 +241,7 @@ export function useAddressBook() {
     book: state.data.book,
     retry: () => controller.refresh(),
     createAddressBook: () => controller.createBook(),
+    discardQueued: () => controller.discardQueued(),
   };
 }
 export function useGroups() {

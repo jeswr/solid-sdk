@@ -143,3 +143,30 @@ Every subject with `acl:mode` counts, typed `acl:Authorization` or not.
 
 The SIOC member-container accessors remain in `layout.ts` until they move to the
 generated model under sst-m3nr.
+
+## Removing people, deleting attachments, SolidOS chats (lane 9 round 3)
+
+`removeRoomMembers` (v2, creator only, never the creator, never a DM) unlists people first under
+If-Match (rerun on 412), then runs the same access recheck as `addRoomMembers`, so the removed
+lose Read everywhere and Write on their folder; an unconfirmed recheck rejects with
+`access-unverified`. An add reads the descriptor again before each ACL sync and reruns on a
+changed version, so an add started from the list before a removal (another tab) cannot grant the
+removed person access again (review L3). Their folder stays described: `readRoomLayout` returns it in
+`formerContainers`, which only read paths use (`readableContainers`: messages, reactions,
+files, creator moderation). `deleteAttachment` deletes only a Chat-named file directly in the
+actor's own v2 member folder; with `{ moderate: true }` the creator may delete one directly in a
+former member's folder (review L2). A removed person's live notification channel (WebSocket or
+Solid Notifications) may keep delivering change events on servers that check access only when
+it is opened (review L5): that is the pod server's to enforce, not the app's. A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in
+`yyyy/mm/dd/chat.ttl`, untyped `wf:message` links, `dct:isReplacedBy` edits) reads as a
+`solidOs` room; every write path refuses it with `read-only`. solid-ui writes an edit as a new
+message R in the original's document, not linked by `wf:message`, with
+`mostRecentVersion(old) dct:isReplacedBy R`; a delete is the same with `R schema:dateDeleted`
+(no `dct:replaces` is written). `readMessages(dataset, { solidOs })` follows that chain (at most
+`MAX_SOLIDOS_VERSIONS` steps, stopping at a loop) and shows the newest version's text and deletion
+in place of the original. A step is followed only to a version in the same document with the same
+`foaf:maker` that the chat does not link with `wf:message` (solid-ui never links an edit), so
+pointing someone's message at your own, or merging two of their real messages, fails, and a
+message that claims to be replaced by someone's message cannot hide it. SolidOS authorship cannot be verified, though:
+anyone who can append to a SolidOS chat can write a `foaf:maker` naming someone else. Other rooms
+ignore `dct:isReplacedBy`.

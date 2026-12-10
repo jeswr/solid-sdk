@@ -110,7 +110,13 @@ describe("task annotations", () => {
     );
     const root = await comments.create("Mine");
     const reply = await comments.reply(root, "My reply");
+    const before = pod.requests.length;
     await store.deleteTask(task);
+    // The cleanup can run as Tasks unmounts (a flushed pending delete): every request of it
+    // is keepalive, so the app's session lets it outlive the app.
+    const cleanup = pod.requests.slice(before);
+    expect(cleanup.some((request) => request.url.startsWith(comments.container))).toBe(true);
+    expect(cleanup.every((request) => request.keepalive)).toBe(true);
     for (const url of [root.url, reply.url]) expect(pod.files.has(url)).toBe(false);
     for (const url of [theirRoot.url, theirReply.url, legacy])
       expect(pod.files.has(url)).toBe(true);

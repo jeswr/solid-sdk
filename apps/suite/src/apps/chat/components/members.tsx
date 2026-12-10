@@ -1,0 +1,151 @@
+// AUTHORED-BY Claude Opus 5.5
+"use client";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  Button,
+  toast,
+} from "@jeswr/suite-ui";
+import { type ReactNode, useState } from "react";
+import { RequiresOnline } from "@/shell/sync/requires-online";
+import type { Room } from "../lib/client";
+import { ChatModelError } from "../lib/model";
+import { attachmentLabel } from "../lib/text";
+import { useChatActions } from "../state/chat-context";
+
+/** Whether `actor` may take `member` off the room's list: its creator, in a named v2 room. */
+export function canRemoveMember(room: Room, actor: string, member: string): boolean {
+  return (
+    room.memberContainers !== undefined &&
+    !room.isDirect &&
+    room.creator === actor &&
+    member !== actor
+  );
+}
+
+/** A details-pane action that needs a connection and a confirmation before it runs. */
+function ConfirmAction({
+  label,
+  accessibleLabel,
+  title,
+  description,
+  busyLabel,
+  run,
+  done,
+  failed,
+}: {
+  label: string;
+  /** The trigger's name, starting with `label`, so each row's button is told apart. */
+  accessibleLabel: string;
+  title: ReactNode;
+  description: string;
+  busyLabel: string;
+  run: () => Promise<unknown>;
+  done: string;
+  failed: (error: unknown) => string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <RequiresOnline>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-label={accessibleLabel}
+          onClick={() => setOpen(true)}
+        >
+          {label}
+        </Button>
+      </RequiresOnline>
+      <AlertDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{title}</AlertDialogTitle>
+            <AlertDialogDescription>{description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy}
+              onClick={(event) => {
+                event.preventDefault();
+                setBusy(true);
+                void run()
+                  .then(
+                    () => toast.success(done),
+                    (error: unknown) => toast.error(failed(error)),
+                  )
+                  .finally(() => {
+                    setBusy(false);
+                    setOpen(false);
+                  });
+              }}
+            >
+              {busy ? busyLabel : label}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
+/**
+ * The creator's Remove control for one member, named for them (`name` is plain text). The person
+ * loses access to the room; what they already posted stays in its history.
+ */
+export function RemoveMember({ room, webId, name }: { room: Room; webId: string; name: string }) {
+  const actions = useChatActions();
+  return (
+    <ConfirmAction
+      label="Remove"
+      accessibleLabel={`Remove ${name}`}
+      busyLabel="Removing…"
+      title={<>Remove {name} from this room?</>}
+      description="They will no longer be able to read or post here. Messages and files they already shared stay in the room; you can delete their files from the Files list."
+      run={() => actions.removeMembers(room.url, [webId])}
+      done="Removed from this room"
+      failed={(failure) =>
+        failure instanceof ChatModelError && failure.code === "access-unverified"
+          ? "Removed from the member list, but couldn't confirm their access was removed. Check access from Add people."
+          : "Couldn't remove this person. Try again."
+      }
+    />
+  );
+}
+
+/**
+ * Delete a file the reader attached, or (`moderate`) one a former member attached in a room the
+ * reader created. Messages that linked to it keep a link that no longer opens.
+ */
+export function DeleteFile({
+  room,
+  file,
+  moderate = false,
+}: {
+  room: Room;
+  file: string;
+  moderate?: boolean;
+}) {
+  const actions = useChatActions();
+  return (
+    <ConfirmAction
+      label="Delete"
+      accessibleLabel={`Delete ${attachmentLabel(file)}`}
+      busyLabel="Deleting…"
+      title={`Delete ${attachmentLabel(file)}?`}
+      description={`${moderate ? "Someone who has left this room shared this file. " : ""}Everyone in this room loses the file. Messages that link to it will show a link that no longer opens. This can't be undone.`}
+      run={() => actions.deleteAttachment(room.url, file, moderate)}
+      done="File deleted"
+      failed={() => "Couldn't delete the file. Try again."}
+    />
+  );
+}

@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { RedirectRefusedError } from "@jeswr/guarded-fetch";
 import { DataFactory, Store } from "n3";
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import {
   ConcurrencyValidatorError,
   OutOfScopeError,
@@ -20,6 +20,7 @@ import {
   buildNote,
   createNotesStore,
   NoteConflictError,
+  NoteMoveCleanupError,
   NoteMoveUncertainError,
   NotesStore,
   parseNote,
@@ -112,6 +113,15 @@ async function fixture(
 }
 
 describe("notes store", () => {
+  it("tells its owner which version each save replaced", async () => {
+    const s = await fixture();
+    const saved = vi.fn();
+    const store = createNotesStore({ ...s.options, saved });
+    const note = await store.create({ body: "first" });
+    const next = await store.save(note, { body: "second" }, note.etag);
+    expect(saved).toHaveBeenCalledExactlyOnceWith(note.url, note.etag, next.etag);
+  });
+
   it("creates containers and create-only slugs, defaults to note, and scopes stored reads", async () => {
     const s = await fixture();
     expect(s.store.containers).toEqual({
@@ -389,7 +399,7 @@ describe("notes store", () => {
     s.intercept(async (_url, init) =>
       init?.method === "DELETE" ? new Response(null, { status: 500 }) : undefined,
     );
-    await expect(s.store.archive(note)).rejects.toBeInstanceOf(AggregateError);
+    await expect(s.store.archive(note)).rejects.toBeInstanceOf(NoteMoveCleanupError);
   });
 
   it.each([
@@ -861,4 +871,23 @@ it("orders read starts and acknowledged writes locally even when the resource cl
   const fresh = await s.store.read(original.url);
   expect(fresh?.etag).toBe(saved.etag);
   expect(fresh?.localGeneration).toBeGreaterThan(saved.localGeneration as number);
+});
+
+it("names where a move puts a note first, and nothing for a move that leaves it in place", async () => {
+  const s = await fixture();
+  const note = await s.store.create({ body: "first" });
+  const archive = s.store.destinationOf(note, "archive");
+  expect(archive).toBe(`${s.store.containers.archived}${note.url.split("/").at(-1)}`);
+  const archived = await s.store.archive(note);
+  expect(archived.url).toBe(archive);
+  const trash = s.store.destinationOf(archived, "trash");
+  const trashed = await s.store.trash(archived);
+  expect(trashed.url).toBe(trash);
+  expect(s.store.destinationOf(trashed, "restore")).toBe(archive);
+  expect(s.store.destinationOf({ ...trashed, previous: undefined }, "restore")).toBe(
+    `${s.store.containers.active}${note.url.split("/").at(-1)}`,
+  );
+  expect(s.store.destinationOf(note, "unarchive")).toBeUndefined();
+  // A move that no longer fits the note's place (restoring a note not in the trash) is none.
+  expect(s.store.destinationOf(note, "restore")).toBeUndefined();
 });

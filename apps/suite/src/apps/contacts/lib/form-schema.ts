@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
+import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
 import { z } from "zod";
 import type { ContactAddress, ContactData } from "./model";
 import { MAX_ADDRESSES } from "./model/data";
@@ -91,6 +93,20 @@ function addressList(initial: readonly AddressFormValues[] | undefined) {
     });
   });
 }
+/**
+ * A photo address must be https (or http on localhost). The contact's existing photo is
+ * accepted unchanged, even an http one another app wrote, so it never blocks an unrelated
+ * edit (review L7).
+ */
+function photoField(initial?: string) {
+  return z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === "" || value === initial || secureContactUrl(value),
+      "Enter an image address that starts with https://.",
+    );
+}
 const contactFormBase = z.object({
   name: z.string().trim().min(1, "Enter a full name."),
   organization: z.string().trim(),
@@ -114,12 +130,23 @@ const contactFormBase = z.object({
       "Enter an absolute HTTPS WebID (HTTP is allowed only on localhost).",
     ),
   note: z.string().trim(),
+  birthday: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === "" || birthdayOrUndefined(value) === value,
+      "Enter a real date, such as 1990-04-21.",
+    ),
+  photo: photoField(),
   labels: z.array(z.string()),
   addresses: z.array(addressRow),
 });
-/** The form's schema; pass the contact's loaded addresses so unchanged ones skip the limits. */
-export function contactFormSchemaFor(initial?: readonly AddressFormValues[]) {
-  return contactFormBase.extend({ addresses: addressList(initial) });
+/**
+ * The form's schema; pass the contact's loaded addresses so unchanged ones skip the limits,
+ * and its loaded photo so an unchanged one is accepted.
+ */
+export function contactFormSchemaFor(initial?: readonly AddressFormValues[], photo?: string) {
+  return contactFormBase.extend({ addresses: addressList(initial), photo: photoField(photo) });
 }
 export const contactFormSchema = contactFormSchemaFor();
 export type ContactFormValues = z.infer<typeof contactFormSchema>;
@@ -146,6 +173,8 @@ export function contactFormDefaults(
     })),
     webId: data.webId ?? "",
     note: data.note ?? "",
+    birthday: data.birthday ?? "",
+    photo: data.photo ?? "",
     labels,
   };
 }
@@ -168,5 +197,7 @@ export function contactFormData(values: ContactFormValues, schema = contactFormS
       .filter((address): address is ContactAddress => address !== undefined),
     webId: clean.webId ? new URL(clean.webId).href : undefined,
     note: clean.note || undefined,
+    birthday: clean.birthday || undefined,
+    photo: clean.photo ? new URL(clean.photo).href : undefined,
   };
 }

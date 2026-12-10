@@ -100,7 +100,8 @@ export type LinkRepairRule =
    * conflict. The earliest document's copy is kept WITHOUT `lastSyncedHash` and `podEtag`,
    * marked `needsInbound`. With no baseline the runner treats both sides as unknown: equal
    * content becomes the baseline, and anything else is a conflict under the connection's
-   * policy, with a snapshot, before either side is written.
+   * policy, with a snapshot, before either side is written. Until a run has fetched the
+   * item, the runner sends nothing to the provider for the link (no update, move or delete).
    */
   | "cleared-baseline";
 /** Why `repair()` left a pod URL stored in two documents. */
@@ -807,6 +808,9 @@ export function createLinkStore(
    * fails, its error is rethrown and `interruptedLinkRepair(error)` tells what was written.
    */
   async function repair(options: LinkRepairOptions = {}): Promise<LinkRepairReport> {
+    // As `ports.repairLinks`: a truthy non-boolean must not be read as "not a dry run".
+    if (options.dryRun !== undefined && typeof options.dryRun !== "boolean")
+      throw new Error("Invalid link repair option.");
     if (loaded) throw new Error("Repair sync links before loading them.");
     const dryRun = options.dryRun === true;
     const repaired: LinkRepairEntry[] = [];
