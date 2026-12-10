@@ -41,6 +41,7 @@ import {
   mergeContactData,
   mergedDocument,
 } from "./merge";
+import type { ContactsReadCache } from "./offline-cache";
 import { optionalDocument } from "./recovery";
 
 export interface ContactsData {
@@ -60,6 +61,8 @@ export interface ContactsState {
   data: ContactsData;
   error?: unknown;
   saving: boolean;
+  /** The pod could not be reached: this is the copy saved on this device, and changes are refused. */
+  offline?: boolean;
 }
 const empty = (): ContactsData => ({
   book: null,
@@ -116,6 +119,17 @@ export class MergeFailure extends Error {
 const selectionKey = (selection: MergeSelection) =>
   JSON.stringify(MERGE_FIELDS.map((field) => selection[field] ?? null));
 
+// AUTHORED-BY Claude Opus 5.5
+export const OFFLINE_MESSAGE =
+  "You're offline. Contacts shows the copy saved on this device; reconnect to make changes.";
+/** A change was refused because the visible contacts are the saved copy, not the pod. */
+export class ContactsOfflineError extends Error {
+  constructor() {
+    super(OFFLINE_MESSAGE);
+    this.name = "ContactsOfflineError";
+  }
+}
+
 export function writeMessage(error: unknown): string {
   if (error instanceof IntentConflictError || error instanceof PendingMergeError)
     return error.message;
@@ -125,6 +139,10 @@ export function writeMessage(error: unknown): string {
     : "Could not save your contacts. Reloaded the latest version; please try again.";
 }
 
+/** One load's recovery that could not reach the pod; rethrown unless the load is the saved copy. */
+interface Load {
+  deferred?: { error: unknown };
+}
 interface Mutation {
   apply(data: ContactsData): ContactsData;
   write(data: ContactsData): Promise<void>;
@@ -144,6 +162,7 @@ export class ContactsController {
   private runner: IntentRunner;
   private journals = new Map<string, IntentJournal>();
   private current: ContactsState = { status: "loading", data: this.baseline, saving: false };
+  private offline = false;
   constructor(
     fetch: typeof globalThis.fetch,
     readonly storage: string,
@@ -151,8 +170,9 @@ export class ContactsController {
     private onError: (message: string) => void,
     private intentStorage: () => IntentStorage = browserIntentStorage,
     onDeleted: (token: DeleteToken) => void = () => {},
+    private cache: ContactsReadCache | null = null,
   ) {
-    this.model = new ContactsModel(fetch, storage);
+    this.model = new ContactsModel(cache ? cache.wrap(fetch) : fetch, storage);
     this.indexUrl = new URL("settings/privateTypeIndex.ttl", storage).href;
     this.bookUrl = this.model.bookUrl;
     this.runner = new IntentRunner(this.model, webId, onDeleted);
@@ -170,6 +190,7 @@ export class ContactsController {
       data: this.pending.reduce((data, mutation) => mutation.apply(data), this.baseline),
       saving: this.pending.length > 0,
       ...(error === undefined ? {} : { error }),
+      ...(this.offline && status === "ready" ? { offline: true } : {}),
     };
     for (const listener of this.listeners) listener();
   }
@@ -250,15 +271,40 @@ export class ContactsController {
       return intent;
     });
   }
-  private async read(discovery: boolean): Promise<ContactsData> {
+  /**
+   * Offline, journaled operations stay pending (they resume on the next load that reaches the
+   * pod) so the saved copy can still be shown. Online, a recovery failure fails the load.
+   */
+  private async recover(load: Load) {
+    const failures = this.cache?.failures ?? 0;
+    try {
+      return await this.resume();
+    } catch (error) {
+      if (!this.cache || this.cache.failures === failures) throw error;
+      load.deferred ??= { error };
+      return false;
+    }
+  }
+  /** A load, from the pod or (when it cannot be reached) from the copy saved on this device. */
+  private async load(discovery: boolean): Promise<ContactsData> {
+    const hits = this.cache?.hits ?? 0;
+    const load: Load = {};
+    const data = await this.read(discovery, load);
+    const offline = this.cache !== null && this.cache.hits > hits;
+    if (load.deferred && !offline) throw load.deferred.error;
+    if (!offline) this.cache?.persist(discovery);
+    this.offline = offline;
+    return data;
+  }
+  private async read(discovery: boolean, load: Load): Promise<ContactsData> {
     // Recover the conventional/previous book before discovery can observe half a migration.
-    const recovered = await this.resume();
+    const recovered = await this.recover(load);
     let found =
       discovery || recovered
         ? await this.discover()
         : { flat: this.baseline.flat, incomplete: this.baseline.incomplete };
     // No ready list can hide a partially written document, even in a fresh tab/controller.
-    if (await this.resume()) found = await this.discover();
+    if (await this.recover(load)) found = await this.discover();
     let book: Snapshot<AddressBookData>;
     try {
       book = await this.model.loadAddressBook(this.bookUrl);
@@ -356,7 +402,7 @@ export class ContactsController {
     }
     const generation = ++this.generation;
     try {
-      const data = await this.read(discovery);
+      const data = await this.load(discovery);
       if (generation !== this.generation) return;
       this.baseline = data;
       this.publish();
@@ -366,7 +412,16 @@ export class ContactsController {
       this.publish("error", error);
     }
   }
+  /** While the saved copy is shown nothing is written; a refresh checks the connection again. */
+  private refuseOffline() {
+    if (!this.current.offline) return undefined;
+    this.onError(OFFLINE_MESSAGE);
+    void this.refresh();
+    return new ContactsOfflineError();
+  }
   private mutate(mutation: Mutation): Promise<void> {
+    const offline = this.refuseOffline();
+    if (offline) return Promise.reject(offline);
     ++this.generation;
     this.pending.push(mutation);
     this.publish();
@@ -380,7 +435,7 @@ export class ContactsController {
       }
       // Partial multi-document writes must reconcile even after failure.
       try {
-        this.baseline = await this.read(false);
+        this.baseline = await this.load(false);
       } catch (error) {
         this.baseline = empty();
         this.pending = this.pending.filter((item) => item !== mutation);
@@ -789,6 +844,8 @@ export class ContactsController {
     });
   }
   async migrate(): Promise<{ moved: number; failed: number }> {
+    const offline = this.refuseOffline();
+    if (offline) throw offline;
     let moved = 0;
     let failed = 0;
     // One source at a time: successful entries disappear, failures remain available for retry.

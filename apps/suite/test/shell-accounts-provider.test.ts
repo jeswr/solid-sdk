@@ -334,10 +334,16 @@ it("shows a repeated skipped-retirement notice once when sign-out-all removes se
   const notice = "Signed out here. A session in another tab may still be active.";
   vi.spyOn(first, "signOut").mockResolvedValue({ notice });
   vi.spyOn(second, "signOut").mockResolvedValue({ notice });
+  // Contacts' saved copies leave with every account.
+  localStorage.setItem(`suite.contacts.cache.v1.${one.webId}\u0000${one.storageUrl}`, "cached");
+  localStorage.setItem(`suite.contacts.cache.v1.${two.webId}\u0000${two.storageUrl}`, "cached");
   await mount(h(AccountsProvider, { backends: [first, second], children: h(Probe) }));
   await act(async () => {
     await accounts.signOutAll();
   });
+  expect(
+    Object.keys(localStorage).filter((key) => key.startsWith("suite.contacts.cache.v1.")),
+  ).toEqual([]);
   expect(first.signOut).toHaveBeenCalledWith(one);
   expect(second.signOut).toHaveBeenCalledWith(two);
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(notice);
@@ -410,6 +416,8 @@ function removable(account: SuiteAccount, restored: SuiteAccount | null = accoun
 }
 const tasksCacheKey = (account: SuiteAccount) =>
   `suite.tasks.cache.v1.${account.webId}\u0000${account.storageUrl}`;
+const contactsCacheKey = (account: SuiteAccount) =>
+  `suite.contacts.cache.v1.${account.webId}\u0000${account.storageUrl}`;
 
 it("removes an account whose backend cannot renew a lost session, instead of asking to sign in again", async () => {
   const first = backend(one);
@@ -536,6 +544,7 @@ it.each([
     JSON.stringify({ activeId: one.id, accounts: [one, twin] }),
   );
   localStorage.setItem(tasksCacheKey(one), "cached");
+  localStorage.setItem(contactsCacheKey(one), "cached");
   localStorage.setItem(`suite.recent.v1.${twin.id}`, "[]");
   const solid = backend(one);
   const extension = removable(twin);
@@ -546,10 +555,12 @@ it.each([
   expect(accounts.accounts).toEqual([one]);
   expect(localStorage.getItem(`suite.recent.v1.${twin.id}`)).toBeNull();
   expect(localStorage.getItem(tasksCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(contactsCacheKey(one))).toBe("cached");
   expect(nativeCache.purge).not.toHaveBeenCalled();
   // The last account of that person takes the caches with it.
   await act(() => accounts.signOut(one.id));
   expect(localStorage.getItem(tasksCacheKey(one))).toBeNull();
+  expect(localStorage.getItem(contactsCacheKey(one))).toBeNull();
   expect(nativeCache.purge).toHaveBeenCalledWith(one.webId);
 });
 
@@ -561,12 +572,16 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   );
   localStorage.setItem(tasksCacheKey(one), "cached");
   localStorage.setItem(tasksCacheKey(two), "cached");
+  localStorage.setItem(contactsCacheKey(one), "cached");
+  localStorage.setItem(contactsCacheKey(two), "cached");
   const gone: SessionBackend = { ...removable(twin, null).session };
   await mount(h(AccountsProvider, { backends: [backend(one), gone], children: h(Probe) }));
   // Both extension accounts are forgotten; only the one nobody else uses loses its caches.
   expect(accounts.accounts).toEqual([one]);
   expect(localStorage.getItem(tasksCacheKey(one))).toBe("cached");
   expect(localStorage.getItem(tasksCacheKey(two))).toBeNull();
+  expect(localStorage.getItem(contactsCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(contactsCacheKey(two))).toBeNull();
   expect(nativeCache.purge).toHaveBeenCalledExactlyOnceWith(two.webId);
 });
 

@@ -14,6 +14,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { sectionContacts } from "../lib/list";
 import { ContactsController } from "./controller";
 import {
@@ -26,6 +28,15 @@ import {
 } from "./data";
 import { browserIntentStorage } from "./journal";
 import { dismissedKey, dismissGroup, findDuplicates, readDismissed } from "./merge";
+import { ContactsReadCache, contactsCacheKey } from "./offline-cache";
+
+function browserStorage() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return null; /* Private browsing may block it. */
+  }
+}
 
 const Context = createContext<ContactsController | null>(null);
 const StarsContext = createContext<{ stars: ReadonlySet<string>; toggle(id: string): void }>({
@@ -38,6 +49,20 @@ const DismissedContext = createContext<{
 }>({ dismissed: new Set(), dismiss: () => {} });
 export function ContactsProvider({ children }: { children: ReactNode }) {
   const session = usePodSessionState();
+  // Settings > Offline ("Keep my recent items available offline") also governs this copy.
+  const keepOffline = useOptionalPreferences()?.preferences.offline ?? true;
+  const connection = useConnectionState();
+  const cache = useMemo(
+    () =>
+      session.status === "ready"
+        ? new ContactsReadCache(
+            browserStorage(),
+            contactsCacheKey(session.session.webId, session.session.storageUrl),
+          )
+        : null,
+    [session],
+  );
+  useEffect(() => cache?.setEnabled(keepOffline), [cache, keepOffline]);
   const controller = useMemo(() => {
     if (session.status !== "ready") return null;
     const controller = new ContactsController(
@@ -56,9 +81,14 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
             },
           },
         }),
+      cache,
     );
     return controller;
-  }, [session]);
+  }, [session, cache]);
+  // Back online: replace the saved copy with the pod's contacts (and resume pending changes).
+  useEffect(() => {
+    if (connection === "online" && controller?.getSnapshot().offline) void controller.refresh();
+  }, [connection, controller]);
   const [stars, setStars] = useState<ReadonlySet<string>>(new Set());
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   // Consecutive dismissals before a re-render must build on each other.
