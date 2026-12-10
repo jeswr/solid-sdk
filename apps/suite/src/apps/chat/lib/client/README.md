@@ -96,7 +96,7 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   inbox order, which is newest first by that poster-supplied date; that order is cosmetic. No
   limit is keyed on a claimed sender or any other poster-chosen value. `truncated` means only
   that the scan itself was cut off: the inbox held more children than were read, or more than 100
-  existing own rooms were claimed, so the check budget ran out. The UI shows a static notice then.
+  existing own rooms still needed a check, so the check budget ran out. The UI shows a static notice then.
   `ownUnchecked` is true when the own rooms listing failed.
   Dismissals are keyed by the inbox items behind a row (`notifications`, server-assigned inbox child URLs), so a later Offer for a dismissed room shows the row again; a scan that names no items falls back to the room URL. They keep at most twice the scan limit (600) keys and never evict a key the current scan still returns; only keys the scan no longer returns are trimmed, oldest first. Each dismissal offers Undo in a toast. The invitations list applies local dismissals first, then shows every verified row and the
   first 20 unverified rows; when more remain it shows a static notice with a “Show all” button
@@ -108,8 +108,11 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   before it read the old joined rooms.
   Own-pod claims are verified only for rooms that exist: the scan lists the user's own
   `chat/rooms/` container once and checks, through `room()` (pod scope retained, at most four at
-  once, at most 100 rooms), only claimed rooms that appear in it, so forged claims for missing or
-  repeated rooms cost nothing. The listing is read through the pod-scoped fetch, capped at 1 MiB,
+  once, at most 100 index reads), only claimed rooms that appear in it, so forged claims for missing or
+  repeated rooms cost nothing. A room whose check is still cached costs no read, and the rooms that
+  need one are taken in room-URL order, never in the poster-chosen `as:published` order, so newer
+  claims for other existing rooms cannot keep a genuine room from being checked: a room past the
+  budget is listed unverified and the next scan checks it. The listing is read through the pod-scoped fetch, capped at 1 MiB,
   and its URL is built from the normalised storage root (trailing slash guaranteed). A listing
   failure of any kind (403, 5xx, non-RDF, oversized) does not reject the scan: foreign rows stay,
   own-pod claims come back unverified without any room check, `ownUnchecked` is true, and the UI
