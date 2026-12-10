@@ -8,6 +8,10 @@ import { z } from "zod";
 import { validateCommentSnapshot } from "../comments/anchors";
 import { WorkbookConflictError } from "../contract";
 import { deserializeSnapshot, type Snapshot, serializeSnapshot } from "../model/snapshot";
+import { assertVersionsNotWider } from "./access";
+import { readCappedText } from "./capped";
+
+export { VersionAccessError } from "./access";
 
 const metadataSchema = z.object({
   created: z.iso.datetime(),
@@ -43,50 +47,6 @@ const ORPHAN_AGE = 7 * 24 * 60 * 60 * 1000;
 /** Orphans examined per prune, so one save never starts an unbounded run of requests. */
 const MAX_ORPHANS = 20;
 
-class BodyTooLargeError extends Error {
-  constructor(max: number) {
-    super(`Version body exceeds ${max} bytes`);
-  }
-}
-
-async function discard(stream: { cancel(): Promise<void> } | null) {
-  try {
-    await stream?.cancel();
-  } catch {
-    // Releasing an already-failed stream is best effort.
-  }
-}
-
-/** Read a body under a byte cap: Content-Length first, then while streaming, never after. */
-async function readCappedText(response: Response, max: number): Promise<string> {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > max) {
-    await discard(response.body);
-    throw new BodyTooLargeError(max);
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await discard(reader);
-      throw new BodyTooLargeError(max);
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
-}
-
 /** Workbook-specific JSON history; transport and LDP parsing come from the SDK. */
 export function createVersionHistory(options: {
   fetch: typeof globalThis.fetch;
@@ -94,6 +54,11 @@ export function createVersionHistory(options: {
   author?: string;
   now?: () => Date;
   readOnly?: boolean;
+  /**
+   * Before each capture, prove that `versions/` is no more widely shared than `workbook.json`
+   * (pr564 F4) and refuse with `VersionAccessError` otherwise.
+   */
+  verifyAccess?: boolean;
 }) {
   const container = new URL(options.container).href;
   if (!container.endsWith("/")) throw new TypeError("Expected a workbook container");
@@ -178,6 +143,8 @@ export function createVersionHistory(options: {
     if (expected !== undefined && etag !== expected) throw new WorkbookConflictError(container);
     const body = await readCappedText(response, MAX_SNAPSHOT_BYTES);
     await decode(body);
+    // A copy of the workbook must never reach anyone the workbook itself does not (pr564 F4).
+    if (options.verifyAccess) await assertVersionsNotWider(http, container, options.author);
     const time = now().getTime();
     const stem = `${time}-${crypto.randomUUID()}`;
     const url = `${root}${stem}.meta.json`;

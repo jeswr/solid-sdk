@@ -306,3 +306,17 @@ it("closes the delete confirmation when restore or naming is chosen, and on perm
   expect(document.querySelector('[aria-label="Confirm delete"]')).toBeNull();
   await ui.unmount();
 });
+
+it("shows why version history refused a capture that would be shared more widely (pr564 F4)", async () => {
+  const f = fixture();
+  const { VersionAccessError } = await import("../src/apps/sheets/lib/versions");
+  f.props.restore.mockRejectedValueOnce(new VersionAccessError("wider"));
+  await mount(h(SheetVersionHistory, f.props));
+  await click(versionButton());
+  await click(button("Restore this version"));
+  await click(button("Restore"));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+    "shared more widely than this spreadsheet",
+  );
+  expect(f.props.close).not.toHaveBeenCalled();
+});
