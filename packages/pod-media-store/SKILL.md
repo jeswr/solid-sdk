@@ -74,3 +74,23 @@ server such as CSS whose create responses carry no ETag). Run the put and remove
 re-run it after changing any storage call or status handling. `src/review.test.ts` holds the regressions for the independent review; mutate the adoption checks, the
 conditional-write validators, the containment and delete-scope checks and the exposure gate after edits and
 confirm tests fail.
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+## Project document store
+
+Use `openProjectDocumentStore` from `@jeswr/pod-media-store/documents` for mutable JSON
+projects. Pass the resolved media library URL, its storage client, type index and exposure
+probe, and `serializeProjectDocument` / `parseProjectDocumentTtl` from
+`@jeswr/solid-creative-assets`. See the README for a complete example.
+
+- `put` takes a local ID, project metadata and JSON object text. It hashes the ID once for
+  the stable pair of names and enforces the 2 MiB UTF-8 limit in both directions. Check
+  each member against the storage root before pod I/O. Resolve a content link only when
+  it matches this project's own scoped, listed JSON file.
+- A new project requires create-if-absent. An update takes both ETags from the caller.
+  Treat a conflict as a competing version. Preserve the exact input and original ETags
+  for retrying an interrupted write. `get` and `delete` also accept a listed `{ key }`.
+- Keep the temporary conditional intent until both operations complete. A delete records
+  intent, removes JSON first, then RDF. Every retry rechecks scope and validators before
+  removal. LWS binds logical names by conditional updates to the parent's linkset and
+  only resolves listed children. Keep the exposure checks on both containers.

@@ -354,3 +354,80 @@ library itself. `store.isInsideLibrary(url)` uses it on Solid. LWS identifiers a
   package needs a binary and `yyyy/mm` shards, so porting it needs a data migration and a model for
   description-only items. Not done here.
 - Each `list` page re-lists the library and year containers; large libraries cost listing requests.
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+## Project documents
+
+Use `@jeswr/pod-media-store/documents` for an editable JSON board, scene or timeline.
+Each board has a stable description URL **and** a stable JSON URL across edits. Pass the
+library URL from the media store and the two project-document functions from
+`@jeswr/solid-creative-assets`. Both stores use the same storage client and exposure policy.
+
+```ts
+import { openProjectDocumentStore } from "@jeswr/pod-media-store/documents";
+import { parseProjectDocumentTtl, serializeProjectDocument } from "@jeswr/solid-creative-assets";
+
+const library = await mediaStore.ensureLibrary();
+if (!library.ok || !library.value.url) throw new Error("Library unavailable");
+const opened = openProjectDocumentStore({
+  storage, typeIndex, exposure, libraryUrl: library.value.url,
+  parseProjectDocumentTtl, serializeProjectDocument,
+});
+if (!opened.ok) throw new Error(opened.error.reason);
+const documents = opened.value;
+const board = {
+  localId: "board-42", name: "Colour studies", hasPart: [savedPhotoDescriptionUrl + "#it"],
+  dateCreated: createdAt, dateModified: editedAt, schemaVersion: "1",
+  json: JSON.stringify({ sections: [], items: {} }),
+};
+const saved = await documents.put(board);
+if (!saved.ok) throw new Error(saved.error.reason);
+const edited = await documents.put({
+  ...board, name: "Evening colours", dateModified: new Date(), ifMatch: saved.value.version,
+});
+if (!edited.ok && edited.error.kind === "conflict") showConflict();
+```
+
+- `put(input)` writes a `schema:CreativeWork` at the description’s `#it`, with name,
+  dates, `hasPart` IRIs, optional `schemaVersion`, `encodingFormat "application/json"`
+  and the JSON file’s `contentUrl`. The caller supplies well-formed JSON object text,
+  up to **2 MiB measured in UTF-8**. The store treats its fields as application data.
+  The caller owns the JSON schema and the choice of which board fields to copy.
+- Omit `ifMatch` for a create. For an edit, pass the **pair** of strong ETags
+  (`descriptionEtag` and `contentEtag`) returned by a successful put or read.
+  An occupied name, stale version or conflicting operation returns `error.kind === "conflict"`.
+- `get(localId)` returns the parsed JSON object as `content`, the parsed `description`,
+  both URLs, the hashed `key` and the version. `list()` returns those summaries without
+  the JSON payload and follows all listing pages. A listed summary (or `{ key }`) can
+  be passed to `get` and `delete` on another device. Reads validate the pair, its media
+  types and the JSON size. A damaged pair fails the read or listing.
+- `delete(localId, { ifMatch?, signal? })` deletes the content first, then its description.
+  Omitting `ifMatch` uses the version read by the delete. Deleting an absent board
+  succeeds. All operations return the media store’s `Result`; pass a signal as the
+  second argument of `get`, the argument of `list`, or a field of the put/delete options.
+
+On Solid the pair is `<library>/projects/<sha256>.ttl` and `<sha256>.json`, where SHA-256
+is over the UTF-8 local ID. IDs must be nonempty, well-formed Unicode strings. Both URLs
+stay fixed when the name, board contents or dates change. The projects container is
+registered privately for `https://schema.org/CreativeWork`. The write gate checks the
+library and projects container and accepts the same per-container `allowUnknownExposureFor`
+override as the media store. A member IRI may include a fragment such as `#it`; its resource
+must be inside the **storage root**, and members are never fetched. The store reads JSON
+only from the board’s own sibling file.
+
+Solid named creates use `If-None-Match: *`. On LWS the server assigns identifiers on
+POST. The store binds the hashed logical names to the returned URLs with `If-Match` on
+the parent linkset, and checks both the listing and parent before using a binding.
+An LWS server must support conditional linkset updates. A failed publication with an
+uncertain outcome reports the known unconfirmed resource in `error.orphans`.
+
+A temporary `<sha256>.txn` JSON record reserves the pair while a write or delete is in
+progress. It records the operation fingerprint and its preconditions. Readers report a
+conflict for an in-progress pair. **After interruption, repeat the original put (including
+the same dates, JSON and original version) or delete.** A fresh store can finish either
+operation. If a fresh update loses a precondition race, the store can roll back its JSON
+write using that write’s own response ETag. If the server only supplied a later HEAD
+validator, the journal stays in place for a retry. A direct edit that changes a reserved
+resource to a third version will continue to report a conflict until reconciled on the pod.
+The journal is removed after success. Storage clients that read the individual files
+directly can observe the interval between the two writes.
