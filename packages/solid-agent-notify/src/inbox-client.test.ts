@@ -301,8 +301,10 @@ test.each([
 test("rejects oversized containers and skips oversized members", async () => {
   const oversized = () => turtle("x".repeat(256 * 1024 + 1));
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => oversized());
-  const reader = createInboxReader({ fetch });
+  const onTruncated = vi.fn();
+  const reader = createInboxReader({ fetch, onTruncated });
   expect((await reader.listPage(inbox)).truncated).toBe(true);
+  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(0, 0);
   fetch.mockResolvedValueOnce(listing([`${inbox}n`]));
   expect(await reader.list(inbox)).toEqual([]);
 });
@@ -379,6 +381,38 @@ test("retains completed listing statements at the byte cap and caps individual b
   expect(page.members.length).toBeLessThan(1000);
   expect(page.notifications).toHaveLength(500);
   expect(fetch).toHaveBeenCalledTimes(501);
+});
+
+test("reports an oversized non-RDF listing through onTruncated", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(
+      async () =>
+        new Response("x".repeat(300 * 1024), { headers: { "content-type": "text/html" } }),
+    );
+  const onTruncated = vi.fn();
+  expect(await createInboxReader({ fetch, onTruncated }).listPage(inbox)).toEqual({
+    notifications: [],
+    members: [],
+    truncated: true,
+  });
+  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(0, 0);
+});
+
+test("reports a byte-budget truncation through onTruncated even under maxItems", async () => {
+  const body = Array.from(
+    { length: 100 },
+    (_, i) => `<${inbox}> <http://www.w3.org/ns/ldp#contains> <${inbox}${i}-${"a".repeat(4000)}>.`,
+  ).join("\n");
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(async (url) => (url === inbox ? turtle(body) : note()));
+  const onTruncated = vi.fn();
+  const page = await createInboxReader({ fetch, maxItems: 100, onTruncated }).listPage(inbox);
+  expect(page.truncated).toBe(true);
+  expect(page.members.length).toBeGreaterThan(0);
+  expect(page.members.length).toBeLessThan(100);
+  expect(onTruncated).toHaveBeenCalledExactlyOnceWith(page.members.length, page.members.length);
 });
 
 test("a truncated JSON-LD listing returns explicit truncation without enabling remote contexts", async () => {
