@@ -333,9 +333,27 @@ export function contextTypeIndex(
     async register(url: string) {
       matches = 0;
       discovered = undefined;
-      await client.register(SHARED_CONTEXT_CLASS, { instance: url }, { index: "private" });
+      try {
+        await client.register(SHARED_CONTEXT_CLASS, { instance: url }, { index: "private" });
+      } finally {
+        noteRegistrationWrite();
+      }
     },
   };
+}
+
+let registrationWrites = 0;
+/**
+ * Count a write this process made that could change what the owner's private Type Index
+ * registers (a registration, or any generic write or delete). Cached withholding lists
+ * discovered before the latest such write are discarded.
+ */
+export function noteRegistrationWrite(): void {
+  registrationWrites += 1;
+}
+/** @internal The number of registration-affecting writes so far, for cache validation. */
+export function registrationWriteCount(): number {
+  return registrationWrites;
 }
 
 /** The owner's profile could not be read, so no private Type Index can be consulted. */
