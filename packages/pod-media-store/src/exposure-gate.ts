@@ -1,4 +1,3 @@
-// AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT 6.2 Astra (Codex)
 import { abortable, fail } from "./errors.js";
 import type { ExposureState } from "./exposure.js";

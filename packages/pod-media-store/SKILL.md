@@ -95,9 +95,15 @@ probe. The store owns Turtle serialization and parsing through the
   put journal. Limit escaped backups to 256 KiB and journal I/O to 264 KiB. Respect
   the recorded start and last-progress times when deciding whether a writer has stopped.
   Validate backups through the model and condition every repair on observed revisions.
+  On `rollbackSkipped`, immediately re-put local board state with fresh validators.
+  Defer all `hasPart`-based sweeps until the put succeeds.
 - List the directory once, reporting healthy, pending and damaged keys. Read summaries
   with a JSON HEAD. A full get checks the pair and revalidates the negotiated RDF.
 - Apply the write exposure policy on both containers for put and backup restoration. Delete stays
   available on exposed or unknown containers. Use a metadata-only journal for every delete.
   Finish deletes whose surviving siblings match the base. Release a journal when the
   gate refuses rollback. Delete JSON first, then RDF. LWS requires listed, bound children and conditional linkset updates.
+- BoardMirror and UI callers deleting a healthy board should pass `{ ifMatch: version }`
+  from the displayed revision. Bare `delete(id)` is a force-delete of the observed
+  revision. Reserve it for damaged boards after explicit user confirmation. Recovery
+  preserves a lone sibling when there is no journal.

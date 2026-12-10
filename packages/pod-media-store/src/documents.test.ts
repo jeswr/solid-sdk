@@ -83,9 +83,13 @@ describe.each(["solid", "lws"] as const)("%s project documents", (protocol) => {
     });
     const listed = must(await store.list());
     expect(listed).toHaveLength(1);
+    expect(await store.delete(board.localId, { ifMatch: read.version })).toMatchObject(
+      rejected("conflict"),
+    );
     expect(must(await store.get(listed[0] as typeof created))).toMatchObject({
       content: { edited: true },
       description: { name: "New" },
+      version: updated.version,
     });
     must(await store.delete(board.localId));
     must(await store.delete(board.localId));
@@ -721,17 +725,20 @@ describe.each(["solid", "lws"] as const)("%s journal recovery", (protocol) => {
     must(await docs.put({ ...board, ifMatch: result.version }));
   });
 
-  it.each([
-    "recover",
-    "delete",
-  ] as const)("removes an unjournalled JSON sibling with %s", async (operation) => {
+  it("preserves an unjournalled JSON sibling until explicitly deleted", async () => {
     const { docs, storage } = await setup(protocol);
     const a = must(await docs.put(board));
     await storage.delete(a.descriptionUrl, { ifMatch: a.version.descriptionEtag });
     expect(must(await docs.list())).toEqual([{ state: "damaged", key: a.key }]);
     expect(await docs.delete(a, { ifMatch: a.version })).toMatchObject(rejected("conflict"));
-    must(await docs[operation](a));
+    expect(await docs.recover(a)).toMatchObject(rejected("failed", "description-invalid"));
+    const survivor = await storage.read(a.contentUrl);
+    expect(survivor.etag).toBe(a.version.contentEtag);
+    expect(await survivor.text()).toBe(board.json);
+    expect(must(await docs.list())).toEqual([{ state: "damaged", key: a.key }]);
+    must(await docs.delete(a));
     expect(must(await docs.list())).toEqual([]);
+    expect(must(await docs.recover(a))).toBeUndefined();
     must(await docs.put(board));
   });
 });
@@ -1154,6 +1161,33 @@ it("propagates an offline listing failure from a summary", async () => {
   expect(await docs.list()).toMatchObject(rejected("offline"));
 });
 
+it.each([
+  "description GET",
+  "JSON HEAD",
+])("lists surviving boards after a concurrent delete at %s", async (stage) => {
+  const { docs, storage } = await setup();
+  const gone = must(await docs.put(board));
+  const survivor = must(await docs.put({ ...board, localId: "survivor" }));
+  const removePair = async () => {
+    await storage.delete(gone.contentUrl, { ifMatch: gone.version.contentEtag });
+    await storage.delete(gone.descriptionUrl, { ifMatch: gone.version.descriptionEtag });
+  };
+  if (stage === "description GET") {
+    const read = storage.read.bind(storage);
+    vi.spyOn(storage, "read").mockImplementation(async (url, opts) => {
+      if (url === gone.descriptionUrl) await removePair();
+      return read(url, opts);
+    });
+  } else {
+    const head = storage.head.bind(storage);
+    vi.spyOn(storage, "head").mockImplementation(async (url, opts) => {
+      if (url === gone.contentUrl) await removePair();
+      return head(url, opts);
+    });
+  }
+  expect(must(await docs.list())).toEqual([{ state: "ok", ...survivor }]);
+});
+
 it("isolates ambiguous LWS bindings and moved children from healthy summaries", async () => {
   const { docs, storage, libraryUrl } = await setup("lws");
   const a = must(await docs.put(board)),
@@ -1461,6 +1495,35 @@ it("exposes the journal start and most recent claim on get, list and recovery", 
   }
 });
 
+it("lets a slow upload finish while another client waits on the pending timestamp", async () => {
+  const { docs, open, storage } = await setup();
+  const base = must(await docs.put(board));
+  const mirror = open();
+  const write = storage.write.bind(storage);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    vi.spyOn(storage, "write").mockImplementation(async (url, body, opts) => {
+      if (url === base.contentUrl) {
+        clock.mockReturnValue(46_000);
+        const [pending] = must(await mirror.list());
+        expect.assert(pending?.state === "pending" && pending.lastProgressAt !== undefined);
+        if (Date.now() - pending.lastProgressAt >= 5 * 60_000) must(await mirror.recover(pending));
+      }
+      return write(url, body, opts);
+    });
+    const saved = must(
+      await docs.put({ ...board, name: "Slow edit", json: '{"slow":true}', ifMatch: base.version }),
+    );
+    expect(must(await mirror.get(base))).toMatchObject({
+      version: saved.version,
+      description: { name: "Slow edit" },
+      content: { slow: true },
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it.each([
   "unauthenticated",
   "forbidden",
@@ -1511,6 +1574,29 @@ it("omits oversized backups while preserving inherited fields across an interrup
   expect(JSON.parse(record)).not.toHaveProperty("snapshot");
   expect(record.length).toBeLessThan(1024);
   expect(must(await docs.put(change)).description.creator).toBe(creator);
+});
+
+it("repairs stale hasPart from local state immediately after rollbackSkipped", async () => {
+  const { docs, storage, open } = await setup();
+  const base = must(
+    await docs.put({ ...board, json: JSON.stringify({ pad: "x".repeat(256 * 1024) }) }),
+  );
+  const hasPart = [`${ROOT}assets/new#it`];
+  const local = { ...board, hasPart, json: JSON.stringify({ members: hasPart }) };
+  const lost = interruptPut(storage, base.descriptionUrl);
+  expect(await docs.put({ ...local, ifMatch: base.version })).toMatchObject(rejected("offline"));
+  lost.mockRestore();
+
+  const mirror = open();
+  expect(must(await mirror.recover(base))).toMatchObject({ rollbackSkipped: true });
+  const torn = must(await mirror.get(base));
+  expect(torn.content).toEqual({ members: hasPart });
+  expect(torn.description.hasPart).toEqual(board.hasPart);
+  must(await mirror.put({ ...local, ifMatch: torn.version }));
+  expect(must(await mirror.list())).toMatchObject([
+    { state: "ok", key: base.key, description: { hasPart } },
+  ]);
+  expect(must(await mirror.get(base)).content).toEqual({ members: hasPart });
 });
 
 it("uses the merged creator and type in the target when an acknowledged RDF write loses its reply", async () => {
