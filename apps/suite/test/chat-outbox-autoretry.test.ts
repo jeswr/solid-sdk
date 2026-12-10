@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.5
+import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createOutbox } from "@jeswr/suite-sdk/offline";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AUTO_RETRY_DELAYS_MS } from "../src/apps/chat/state/outbox";
+import { AUTO_RETRY_DELAYS_MS, MAX_RETRY_AFTER_MS } from "../src/apps/chat/state/outbox";
 import { box, reopen, room, sender, storageUrl, webId } from "./chat-outbox-helpers";
 
 afterEach(() => vi.useRealTimers());
@@ -104,6 +105,53 @@ describe("automatic retry of transient failures (PR 601 F9)", () => {
     await vi.waitFor(() => expect(statuses(queue)).toEqual([undefined]));
     expect(storage).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("retries a discovery that could not reach the pod (a network storage error, L5)", async () => {
+    fakeTimers();
+    let fail = true;
+    const storage = vi.fn(async () => {
+      if (fail) throw new StorageError("network", { url: storageUrl, method: "GET" });
+      return createMemoryStorage({ root: storageUrl, protocol: "solid" });
+    });
+    let online = false;
+    const send = sender();
+    const { queue } = box(send, () => online, webId, { storage });
+    await queue.ready;
+    await queue.send(room, "queued offline");
+    online = true;
+    await queue.flush();
+    await vi.waitFor(() => expect(statuses(queue)).toEqual(["failed"]));
+    fail = false;
+    await vi.advanceTimersByTimeAsync(AUTO_RETRY_DELAYS_MS[0]);
+    await vi.waitFor(() => expect(statuses(queue)).toEqual([undefined]));
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["a Retry-After longer than the backoff", 10_000, 10_000],
+    ["a Retry-After past the cap", 3_600_000, MAX_RETRY_AFTER_MS],
+    ["a Retry-After shorter than the backoff", 500, AUTO_RETRY_DELAYS_MS[0]],
+  ])("waits for %s on a 429 (L5)", async (_, retryAfterMs, wait) => {
+    fakeTimers();
+    const send = sender();
+    send.mockRejectedValueOnce(
+      new StorageError("rate-limited", {
+        url: storageUrl,
+        method: "PUT",
+        status: 429,
+        retryAfterMs,
+      }),
+    );
+    // Sent directly (no IndexedDB), so a retry's send is observable as soon as its timer fires.
+    const { queue } = box(send, () => true, webId, direct());
+    await queue.ready;
+    await queue.send(room, "slow down");
+    expect(statuses(queue)).toEqual(["failed"]);
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    expect(send).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(statuses(queue)).toEqual([undefined]));
   });
 
   it("skips a row discarded before its retry, and arms nothing once closed", async () => {

@@ -91,7 +91,19 @@ const SESSION_POLL_MS = 2000;
  * a refused write) wait for the person.
  */
 export const AUTO_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000] as const;
-const transient = (error: unknown) => classifyChatError(error) === "unreachable";
+/** The longest wait a server's Retry-After may ask of an automatic retry. */
+export const MAX_RETRY_AFTER_MS = 60_000;
+/**
+ * A failure that may pass on its own: a lost connection, 429 or 5xx, including a storage
+ * discovery that could not reach the pod (a retryable storage error, review L5).
+ */
+const transient = (error: unknown) =>
+  (error instanceof StorageError && error.retryable) || classifyChatError(error) === "unreachable";
+/** How long a 429 or 503 asked the client to wait (Retry-After), capped; 0 when it did not. */
+const retryAfter = (error: unknown) =>
+  error instanceof StorageError && error.retryAfterMs !== null
+    ? Math.min(Math.max(error.retryAfterMs, 0), MAX_RETRY_AFTER_MS)
+    : 0;
 const documentOf = (item: Outgoing) => item.id.split("#")[0]!;
 /** The client options that deliver an entry under its own ID and time, in its thread. */
 const sendOptions = (item: Outgoing) => ({
@@ -466,7 +478,7 @@ export class ChatOutbox {
       this.storages.delete(connection);
       if (this.online() && this.active()) {
         this.setUnreachable(connection, true);
-        if (transient(error)) this.retryLater();
+        if (transient(error)) this.retryLater(error);
       }
       throw error;
     }
@@ -561,7 +573,7 @@ export class ChatOutbox {
         ...entry,
         status: online || entry.unsaved ? "failed" : "sending",
       }));
-      if (online && transient(error)) this.failedTransiently(item.id);
+      if (online && transient(error)) this.failedTransiently(item.id, error);
     }
   }
   /** Open storage and register the delegate only after React commits. */
@@ -623,7 +635,7 @@ export class ChatOutbox {
               this.interrupted = true;
               throw network();
             }
-            if (transient(error)) this.failedTransiently(item.id);
+            if (transient(error)) this.failedTransiently(item.id, error);
             throw new Error(error instanceof Error ? error.message : "Couldn't send the message");
           }
           message = duplicateOf(item, error);
@@ -746,19 +758,22 @@ export class ChatOutbox {
     clearTimeout(this.retrier);
     this.retrier = undefined;
   }
-  private failedTransiently(id: string) {
+  private failedTransiently(id: string, error: unknown) {
     this.transientFailures.add(id);
-    this.retryLater();
+    this.retryLater(error);
   }
-  /** Arm the next automatic retry, unless one is armed or every delay was spent (#601 F9). */
-  private retryLater() {
+  /**
+   * Arm the next automatic retry, unless one is armed or every delay was spent (#601 F9). It
+   * waits at least as long as the server's Retry-After asked, up to a minute (review L5).
+   */
+  private retryLater(error: unknown) {
     if (this.closed || this.retrier || this.autoRetries >= AUTO_RETRY_DELAYS_MS.length) return;
     this.retrier = setTimeout(
       () => {
         this.retrier = undefined;
         if (!this.closed) void this.autoRetry();
       },
-      AUTO_RETRY_DELAYS_MS[this.autoRetries++],
+      Math.max(AUTO_RETRY_DELAYS_MS[this.autoRetries++] as number, retryAfter(error)),
     );
   }
   /** Resume a failed discovery and waiting rows, then retry each row that failed transiently. */
