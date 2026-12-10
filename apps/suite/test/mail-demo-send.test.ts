@@ -102,8 +102,10 @@ describe("demo Send", () => {
     await client.sendDemo(previous.iri, previous.etag);
     const saved = await client.saveDraft(account, { ...fields, to: [], cc: ["cara@example.org"] });
     const label = await client.createLabel(account, "Garden");
-    await client.label(saved.iri, label, true);
+    // Labelled by another client: Mail itself leaves an unsent draft's labels alone.
+    await client.store.mutate(documentOf(label), (box) => box.folder(label).addMessage(saved.iri));
     const loaded = await client.store.load(documentOf(saved.iri));
+    loaded.mailbox.message(saved.iri).folderIris.add(label);
     loaded.mailbox.message(saved.iri).sender = "mailto:alice@example.org";
     await client.store.save(loaded);
     const draft = await client.draft(saved.iri);
