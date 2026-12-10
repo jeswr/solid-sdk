@@ -21,7 +21,7 @@ const OFFLINE_SAVED =
 import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
 import { isQueuedNote } from "../lib/offline/capture-queue";
-import { hasQueuedChange } from "../lib/offline/change-queue";
+import { hasQueuedChange, type NoteChange } from "../lib/offline/change-queue";
 import { checklistItems, toggleChecklistItem } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
@@ -230,11 +230,17 @@ export function NoteCard({
                   connection === "online"
                     ? run(() => mutations.save(note, { labels }))
                     : run(async () => {
-                        // Offline, each added or removed label waits on this device.
-                        for (const label of labels.filter((name) => !note.labels.includes(name)))
-                          offlineChanges.queue([note], { type: "addLabel", label });
-                        for (const label of note.labels.filter((name) => !labels.includes(name)))
-                          offlineChanges.queue([note], { type: "removeLabel", label });
+                        // Offline, the added and removed labels wait on this device as one change,
+                        // so storage keeps all of them or none.
+                        const changes: NoteChange[] = [
+                          ...labels
+                            .filter((name) => !note.labels.includes(name))
+                            .map((label) => ({ type: "addLabel" as const, label })),
+                          ...note.labels
+                            .filter((name) => !labels.includes(name))
+                            .map((label) => ({ type: "removeLabel" as const, label })),
+                        ];
+                        if (changes.length) offlineChanges.queue([note], changes);
                         toast.success(OFFLINE_SAVED);
                       })
                 }

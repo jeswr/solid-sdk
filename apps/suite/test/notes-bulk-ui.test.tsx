@@ -439,20 +439,43 @@ it("keeps a card's move made offline on the device instead of writing it", async
   await click(
     button("Add label", document.querySelector('[aria-label="Note labels"]') as HTMLElement),
   );
-  expect(mocks.context.offlineChanges.queue).toHaveBeenLastCalledWith([saved("Beta")], {
-    type: "addLabel",
-    label: "Trip",
-  });
+  expect(mocks.context.offlineChanges.queue).toHaveBeenLastCalledWith(
+    [saved("Beta")],
+    [{ type: "addLabel", label: "Trip" }],
+  );
   const tag = [
     ...document.querySelectorAll<HTMLButtonElement>('[aria-label="Note labels"] button'),
   ].find((element) => /Remove Work/i.test(element.getAttribute("aria-label") ?? ""));
   expect(tag, "remove Work").toBeDefined();
   await click(tag as HTMLButtonElement);
-  expect(mocks.context.offlineChanges.queue).toHaveBeenLastCalledWith([saved("Beta")], {
-    type: "removeLabel",
-    label: "Work",
-  });
+  expect(mocks.context.offlineChanges.queue).toHaveBeenLastCalledWith(
+    [saved("Beta")],
+    [{ type: "removeLabel", label: "Work" }],
+  );
   expect(mocks.context.mutations.save).not.toHaveBeenCalled();
+});
+
+it("queues a card's offline label change as one change, and reports it when storage refuses", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  mocks.context.offlineChanges.queue.mockImplementation(() => {
+    throw new Error("full");
+  });
+  const refused = vi.fn();
+  mocks.context.attempt = (work: () => Promise<unknown>) => void work().catch(refused);
+  await mount(render());
+  const card = document.querySelector(`[data-note-url="${saved("Beta").url}"]`) as HTMLElement;
+  await click(button("Edit note labels", card));
+  await fill("New label", "Trip");
+  await click(
+    button("Add label", document.querySelector('[aria-label="Note labels"]') as HTMLElement),
+  );
+  expect(mocks.context.offlineChanges.queue).toHaveBeenCalledOnce();
+  expect(mocks.context.offlineChanges.queue).toHaveBeenCalledWith(
+    [saved("Beta")],
+    [{ type: "addLabel", label: "Trip" }],
+  );
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  expect(refused).toHaveBeenCalledWith(new Error("full"));
 });
 
 it("reports notes whose offline change this device couldn't keep, and never deletes forever offline", async () => {

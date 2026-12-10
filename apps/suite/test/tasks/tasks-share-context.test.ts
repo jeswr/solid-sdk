@@ -133,7 +133,7 @@ it("routes sharing feedback through the dialog, with silent cache repair on repe
 });
 
 it("updates the task checkbox after another writer completes it, without reloading the page", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   try {
@@ -174,17 +174,25 @@ it("updates the task checkbox after another writer completes it, without reloadi
     expect(reads).not.toHaveBeenCalled();
     online.mockReturnValue(true);
     await act(() => window.dispatchEvent(new Event("online")));
-    vi.spyOn(cache.store, "listProjects").mockRejectedValueOnce(new TypeError("Connection lost"));
+    // A failed tracker read runs discovery; a failed discovery is silent and backs off.
+    vi.spyOn(cache.store, "readProject").mockRejectedValueOnce(new TypeError("Connection lost"));
+    const discovery = vi.spyOn(cache.store, "listProjects");
+    discovery.mockRejectedValueOnce(new TypeError("Connection lost"));
     vi.mocked(toast.error).mockClear();
     await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(discovery).toHaveBeenCalledTimes(1);
     expect(current()?.state).toBe("open");
     expect(toast.error).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(discovery).toHaveBeenCalledTimes(1);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
       await vi.waitFor(() => expect(current()?.state).toBe("closed"));
     });
     expect(checkbox?.checked).toBe(true);
     expect(reads.mock.calls.map(([folder]) => folder)).toEqual([home.tracker.stateStore]);
+    // An unchanged tracker reloads only its tasks.
+    expect(discovery).toHaveBeenCalledTimes(1);
 
     const renamed = await other.updateTask(completed, (item) => {
       item.title = "Renamed by Bob";
@@ -212,6 +220,8 @@ it("updates the task checkbox after another writer completes it, without reloadi
     expect(current()).toBeUndefined();
     expect(host.contains(checkbox)).toBe(false);
     pod.intercept = undefined;
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(current()).toBeUndefined();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
       await vi.waitFor(() => expect(current()?.title).toBe("Renamed by Bob"));
@@ -367,4 +377,43 @@ it("forgets a shared project in the live Tasks cache when /shared removes it", a
   expect(context.cache.hasSharedProject(url)).toBe(false);
   expect(prefs.preferences.sharedProjects).toEqual([]);
   await view.unmount();
+});
+
+it("doubles the shared-project poll wait after each failure, up to 5 minutes, and resets on success", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  try {
+    const { context, unmount } = await provider();
+    const results = [false, false, false, false, false, false, true];
+    const poll = vi
+      .spyOn(context.cache, "pollShared")
+      .mockImplementation(async () => results.shift() ?? true);
+    const waits: number[] = [];
+    for (let step = 0; step < 8; ++step) {
+      const before = poll.mock.calls.length;
+      let waited = 0;
+      while (poll.mock.calls.length === before) {
+        await act(() => vi.advanceTimersByTimeAsync(10_000));
+        waited += 10_000;
+      }
+      waits.push(waited);
+    }
+    expect(waits).toEqual([30_000, 60_000, 120_000, 240_000, 300_000, 300_000, 300_000, 30_000]);
+    // A rejected poll counts as a failure too.
+    poll.mockRejectedValueOnce(new Error("Unexpected"));
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    const calls = poll.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(poll.mock.calls.length).toBe(calls);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(poll.mock.calls.length).toBe(calls + 1);
+    await unmount();
+    await act(() => vi.advanceTimersByTimeAsync(300_000));
+    expect(poll.mock.calls.length).toBe(calls + 1);
+  } finally {
+    online.mockRestore();
+    hidden.mockRestore();
+    vi.useRealTimers();
+  }
 });

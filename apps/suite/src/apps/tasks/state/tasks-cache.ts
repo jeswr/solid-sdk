@@ -91,6 +91,8 @@ export interface TaskMoveMapping {
   from: string;
   to: string;
 }
+/** Shared projects read per background poll; the rest wait for later polls. */
+const SHARED_POLL_LIMIT = 4;
 const replaceProject = (state: TasksSnapshot, project: StoredProject): TasksSnapshot => ({
   ...state,
   projects: [...state.projects.filter((item) => item.url !== project.url), project],
@@ -161,6 +163,8 @@ export class TasksCache {
   private completionCopies = new WeakMap<CompletionPlan, StoredTask>();
   private undoRepairs = new Map<string, UndoRepair>();
   private sharedProjects = new Map<string, string>();
+  /** Where the next shared-project poll starts, so every project is reached in turn. */
+  private pollCursor = 0;
   private ownProjects = new Set<string>();
   private removedSharedProjects = new Set<string>();
   /** Bumped when a shared project is forgotten, so a read already in flight is dropped. */
@@ -506,10 +510,7 @@ export class TasksCache {
     return [...urls];
   }
   /** Refresh tracker discovery once for a batch of changes, then reload affected task lists. */
-  async invalidate(
-    change: string | readonly string[],
-    { silent = false }: { silent?: boolean } = {},
-  ): Promise<void> {
+  async invalidate(change: string | readonly string[]): Promise<void> {
     if (this.pending.length) {
       await this.tail;
     }
@@ -525,13 +526,20 @@ export class TasksCache {
       const affected = new Set(
         this.baseline.projects.filter(matches).map((project) => project.url),
       );
+      // A change inside a known project's task folder changes only its task list.
+      const taskOnly = (url: string) =>
+        this.baseline.projects.some((project) => {
+          const folder = project.tracker.stateStore as string;
+          return url !== folder && url.startsWith(folder) && !this.projectFailures.has(project.url);
+        });
       if (
         urls.some(
           (url) =>
-            url.startsWith(this.store.projects) ||
-            this.store.projects.startsWith(url) ||
-            affected.has(url) ||
-            this.sharedProjects.has(url),
+            !taskOnly(url) &&
+            (url.startsWith(this.store.projects) ||
+              this.store.projects.startsWith(url) ||
+              affected.has(url) ||
+              this.sharedProjects.has(url)),
         )
       )
         await this.refreshProjects();
@@ -545,10 +553,51 @@ export class TasksCache {
           .map((project) => this.loadTasks(project, true)),
       );
     } catch (error) {
-      if (silent) return;
       this.onFailure(error, () => {
         void this.invalidate(change);
       });
+    }
+  }
+  /**
+   * One background poll of shared projects, taking at most `limit` of them in turn. Own projects
+   * with other members reload only their tasks. A foreign tracker is re-read, and project
+   * discovery runs only when its validator changed or the read failed. Resolves false when any
+   * read failed, so the caller can back off.
+   */
+  async pollShared(limit = SHARED_POLL_LIMIT): Promise<boolean> {
+    if (this.pending.length) await this.tail;
+    const urls = this.sharedProjectUrls();
+    if (!urls.length) return true;
+    const start = this.pollCursor % urls.length;
+    const batch = [...urls.slice(start), ...urls.slice(0, start)].slice(0, limit);
+    this.pollCursor = start + batch.length;
+    const known = (url: string) => this.baseline.projects.find((project) => project.url === url);
+    try {
+      const changed = await Promise.all(
+        batch
+          .filter((url) => this.sharedProjects.has(url))
+          .map(async (url) => {
+            const previous = known(url);
+            if (!previous || this.projectFailures.has(url)) return true;
+            const { etag } = await this.store.readProject(url).catch(() => ({ etag: null }));
+            return etag === null || etag !== previous.etag;
+          }),
+      );
+      if (changed.includes(true)) await this.refreshProjects();
+      await Promise.all(
+        batch
+          .map(known)
+          .filter(
+            (project): project is StoredProject =>
+              project !== undefined && !this.projectFailures.has(project.url),
+          )
+          .map((project) => this.loadTasks(project, true)),
+      );
+      return batch.every(
+        (url) => !this.projectFailures.has(url) && this.baseline.tasks[url]?.status !== "error",
+      );
+    } catch {
+      return false;
     }
   }
   private project(url: string): StoredProject {

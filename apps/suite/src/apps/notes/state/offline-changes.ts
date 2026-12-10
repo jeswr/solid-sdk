@@ -117,7 +117,7 @@ export function useNotesOfflineChanges(options: {
   }, [ready, drain]);
 
   /** Keep a change to each note on this device. Throws when the device can't keep them. */
-  const queue = (notes: readonly StoredNote[], change: NoteChange) => {
+  const queue = (notes: readonly StoredNote[], change: NoteChange | readonly NoteChange[]) => {
     if (!storage) throw new Error("This device can't keep changes while you're offline");
     try {
       for (const note of notes)
