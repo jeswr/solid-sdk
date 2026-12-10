@@ -138,6 +138,8 @@ export interface OutboxBinding {
   retry(id: string): Promise<void>;
   retryAll(): Promise<void>;
   resolve(conflictId: string, choice: ConflictChoice): Promise<void>;
+  /** Delete one unreadable record from this device, sending nothing. */
+  discard(id: string): Promise<void>;
 }
 /** The active account's outbox; empty and inert outside the shell or while signed out. */
 export function useOutbox(): OutboxBinding {
@@ -156,6 +158,7 @@ export function useOutbox(): OutboxBinding {
     retry: async (id) => outbox?.retry(id),
     retryAll: async () => outbox?.retryAll(),
     resolve: async (id, choice) => outbox?.resolve(id, choice),
+    discard: async (id) => outbox?.discardUnreadable?.(id),
   };
 }
 

@@ -24,4 +24,5 @@ export type {
   SyncConflict,
   SyncSnapshot,
   SyncStatusKind,
+  UnreadableRecord,
 } from "./types.js";

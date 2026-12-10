@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { createRequire } from "node:module";
 import type { StorageClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -273,4 +274,57 @@ test("queued creates keep contents, survive closing/sign-out and isolate WebIDs"
   adapter.dispose();
   reopened.close();
   bob.close();
+});
+
+/** Replace the `item` of every stored record, as a corrupted browser store would. */
+async function corrupt(idb: IDBFactory, webId: string) {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = idb.open(`solid-offline-outbox:${encodeURIComponent(webId)}`, 1);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("items", "readwrite");
+    const store = tx.objectStore("items");
+    const request = store.getAll();
+    request.onsuccess = () => {
+      for (const record of request.result as { item: Record<string, unknown> }[])
+        store.put({ ...record, item: { ...record.item, url: 42 } });
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+  db.close();
+}
+
+test("lists unreadable records by surrogate ID only and discards them locally (sst-07e9)", async () => {
+  const idb = new IDBFactory();
+  const webId = `${root}profile#me`;
+  const first = createOutbox({ webId, idb });
+  await first.enqueue({
+    op: "write",
+    url: `${root}a.txt`,
+    body: "secret",
+    contentType: "text/plain",
+  });
+  first.close();
+  await corrupt(idb, webId);
+  const outbox = createOutbox({ webId, idb });
+  await outbox.ready;
+  const controller = new AbortController();
+  const adapter = createRealOutbox({ outbox, storage: () => null, signal: controller.signal });
+  const [record] = adapter.getSnapshot().unreadable ?? [];
+  expect(adapter.getSnapshot().pending).toEqual([]);
+  expect(record).toEqual({ id: expect.stringMatching(/^invalid:/), conflict: false });
+  const listener = vi.fn();
+  adapter.subscribe(listener);
+  // No storage is open: discarding sends nothing, so it does not need one.
+  await adapter.discardUnreadable?.(record?.id ?? "");
+  expect(adapter.getSnapshot().unreadable).toEqual([]);
+  expect(listener).toHaveBeenCalled();
+  await expect(adapter.discardUnreadable?.("invalid:999")).rejects.toThrow("not found");
+  controller.abort();
+  await expect(adapter.discardUnreadable?.("invalid:1")).rejects.toThrow();
+  adapter.dispose();
+  outbox.close();
 });
