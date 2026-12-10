@@ -13,7 +13,9 @@ import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/s
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
 import { act, h, mount } from "./drive-ui-dom";
 
-const notices = vi.hoisted(() => ({ toast: vi.fn() }));
+const notices = vi.hoisted(() => ({
+  toast: Object.assign(vi.fn(), { dismiss: vi.fn() }),
+}));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: notices.toast,
@@ -74,6 +76,7 @@ function backend(account: SuiteAccount): SessionBackend {
 }
 beforeEach(() => {
   notices.toast.mockClear();
+  notices.toast.dismiss.mockClear();
   nativeCache.purge.mockClear();
   localStorage.clear();
   localStorage.setItem(
@@ -428,6 +431,8 @@ const notesCopyKey = (account: SuiteAccount) =>
   `suite.notes.offline.v1\u0000${account.webId}\u0000${account.storageUrl}`;
 const notesQueueKey = (account: SuiteAccount, id: string) =>
   `suite.notes.capture-queue.v1\u0000${account.webId}\u0000${id}`;
+const notesChangeKey = (account: SuiteAccount, id: string) =>
+  `suite.notes.change-queue.v1\u0000${account.webId}\u0000${id}`;
 
 it("removes an account whose backend cannot renew a lost session, instead of asking to sign in again", async () => {
   const first = backend(one);
@@ -611,7 +616,7 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   // The forgotten account's note made offline is kept for it, and the person is told.
   expect(localStorage.getItem(notesQueueKey(two, "a"))).toBe("{}");
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "1 note made offline is still saved on this device. It will be added to your notes when you sign in again.",
+    "1 note you made or changed offline is still waiting on this device. It will be saved to your notes when you sign in again.",
     expect.objectContaining({ action: expect.objectContaining({ label: "Discard" }) }),
   );
 });
@@ -621,19 +626,22 @@ it("removes Notes device copies at sign-out and lets the person discard notes ma
   localStorage.setItem(notesCopyKey(two), "cached");
   for (const id of ["a", "b"]) localStorage.setItem(notesQueueKey(one, id), "{}");
   localStorage.setItem(notesQueueKey(two, "c"), "{}");
+  localStorage.setItem(contactsCacheKey(one), "cached");
   await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
   await act(() => accounts.signOut(one.id));
+  expect(localStorage.getItem(contactsCacheKey(one))).toBeNull();
   expect(localStorage.getItem(notesCopyKey(one))).toBeNull();
   expect(localStorage.getItem(notesCopyKey(two))).toBe("cached");
   // Kept for this account only until the person decides; never silently.
   expect(localStorage.getItem(notesQueueKey(one, "a"))).toBe("{}");
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "2 notes made offline are still saved on this device. They will be added to your notes when you sign in again.",
+    "2 notes you made or changed offline are still waiting on this device. They will be saved to your notes when you sign in again.",
     {
       duration: Number.POSITIVE_INFINITY,
       closeButton: true,
       dismissible: true,
       action: { label: "Discard", onClick: expect.any(Function) },
+      onDismiss: expect.any(Function),
     },
   );
   const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
@@ -643,11 +651,13 @@ it("removes Notes device copies at sign-out and lets the person discard notes ma
   expect(localStorage.getItem(notesQueueKey(two, "c"))).toBe("{}");
 
   // Signing out of everything clears every copy and covers every account's waiting notes.
+  localStorage.setItem(contactsCacheKey(two), "cached");
   notices.toast.mockClear();
   await act(() => accounts.signOutAll());
   expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
+  expect(localStorage.getItem(contactsCacheKey(two))).toBeNull();
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "1 note made offline is still saved on this device. It will be added to your notes when you sign in again.",
+    "1 note you made or changed offline is still waiting on this device. It will be saved to your notes when you sign in again.",
     expect.anything(),
   );
   const discardAll = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
@@ -655,13 +665,72 @@ it("removes Notes device copies at sign-out and lets the person discard notes ma
   expect(localStorage.getItem(notesQueueKey(two, "c"))).toBeNull();
 });
 
+it("counts waiting changes to notes in the sign-out notice", async () => {
+  localStorage.setItem(notesQueueKey(one, "a"), "{}");
+  localStorage.setItem(notesChangeKey(one, "b"), "{}");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOut(one.id));
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "2 notes you made or changed offline are still waiting on this device. They will be saved to your notes when you sign in again.",
+    expect.anything(),
+  );
+  const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discard();
+  expect(localStorage.getItem(notesQueueKey(one, "a"))).toBeNull();
+  expect(localStorage.getItem(notesChangeKey(one, "b"))).toBeNull();
+});
+
+it("takes back the sign-out notice when that account signs in again (review D6)", async () => {
+  let next = 0;
+  notices.toast.mockImplementation(() => `notice-${++next}`);
+  for (const id of ["a", "b"]) localStorage.setItem(notesQueueKey(one, id), "{}");
+  localStorage.setItem(notesQueueKey(two, "c"), "{}");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOutAll());
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "3 notes you made or changed offline are still waiting on this device. They will be saved to your notes when you sign in again.",
+    expect.anything(),
+  );
+  notices.toast.mockClear();
+  // Avery signs in again: their notes will be sent, so Discard must no longer be offered for
+  // them. Robin's waiting note still gets a notice of its own.
+  await act(async () => {
+    await accounts.signIn({ webId: one.webId });
+  });
+  expect(notices.toast.dismiss).toHaveBeenCalledExactlyOnceWith("notice-1");
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 note you made or changed offline is still waiting on this device. It will be saved to your notes when you sign in again.",
+    expect.anything(),
+  );
+  const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discard();
+  expect(localStorage.getItem(notesQueueKey(one, "a"))).toBe("{}");
+  expect(localStorage.getItem(notesQueueKey(two, "c"))).toBeNull();
+  // A notice the person closed is gone for good: a later sign-in shows nothing again.
+  const closed = notices.toast.mock.calls[0]?.[1]?.onDismiss as () => void;
+  closed();
+  notices.toast.mockClear();
+  notices.toast.dismiss.mockClear();
+  await act(async () => {
+    await accounts.signInWith("extension", { webId: two.webId });
+  });
+  expect(notices.toast.dismiss).not.toHaveBeenCalled();
+  expect(notices.toast).not.toHaveBeenCalled();
+  notices.toast.mockReset();
+});
+
 it("says nothing about Notes when no note made offline is waiting", async () => {
   localStorage.setItem(notesCopyKey(one), "cached");
   localStorage.setItem(notesCopyKey(two), "cached");
+  localStorage.setItem(contactsCacheKey(one), "cached");
+  localStorage.setItem(contactsCacheKey(two), "cached");
   await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
   await act(() => accounts.signOutAll());
   expect(localStorage.getItem(notesCopyKey(one))).toBeNull();
   expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
+  // Sign-out-all clears every account's Contacts copy too (review D5).
+  expect(localStorage.getItem(contactsCacheKey(one))).toBeNull();
+  expect(localStorage.getItem(contactsCacheKey(two))).toBeNull();
   expect(notices.toast).not.toHaveBeenCalled();
 });
 

@@ -48,6 +48,9 @@ import {
   parseNote,
 } from "./note";
 
+/** The most names `createOnce` tries for one capture before it gives up. */
+export const MAX_CAPTURE_NAMES = 20;
+
 export interface StoredNote extends Note {
   etag: string | null;
   readOnly?: boolean | undefined;
@@ -269,7 +272,7 @@ export class NotesStore {
     if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) throw new RangeError("Invalid capture key");
     await this.ensureContainers();
     const stem = `${toSlug(input.title) || "note"}-${key.replaceAll("-", "").slice(0, 12).toLowerCase()}`;
-    for (let suffix = 1; ; suffix++) {
+    for (let suffix = 1; suffix <= MAX_CAPTURE_NAMES; suffix++) {
       const url = `${this.containers.active}${stem}${suffix === 1 ? "" : `-${suffix}`}.ttl`;
       const dataset = buildNote(url, {
         ...input,
@@ -295,6 +298,8 @@ export class NotesStore {
       const existing = await this.read(url);
       if (existing?.instanceId === key) return existing;
     }
+    // Not a network failure: the capture is marked failed instead of retried for ever.
+    throw new Error("No free name for this note");
   }
 
   private input(note: Note): BuildNoteInput {

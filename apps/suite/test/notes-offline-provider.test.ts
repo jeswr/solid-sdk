@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { enqueueCapture, listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
 import { notesSnapshotKey } from "../src/apps/notes/lib/offline/snapshot";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
-import { CAPTURE_RETRY_MS } from "../src/apps/notes/state/offline";
+import { CAPTURE_RETRY_MAX_MS, CAPTURE_RETRY_MS } from "../src/apps/notes/state/offline";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { AccountsContext } from "../src/shell/session/accounts-context";
@@ -332,6 +332,33 @@ it("sends a capture whose answer was lost while online, without waiting for a re
   expect(s.value.prefs.pinned).toEqual([saved?.url]);
 });
 
+it("keeps a capture waiting through a long outage while online, with no error, and sends it after", async () => {
+  const s = fixture();
+  await s.mount();
+  s.setMode("network");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      await s.value.create({ title: "Long outage" }, false, "default");
+    });
+    // Ten minutes of retries with no answer: the note keeps waiting, and nothing says it failed.
+    for (let step = 0; step < 10; step++)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CAPTURE_RETRY_MAX_MS);
+      });
+    expect(s.value.offline.queued.map((entry) => entry.error)).toEqual([undefined]);
+    expect(toasts.error).not.toHaveBeenCalled();
+    s.setMode("ok");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CAPTURE_RETRY_MAX_MS);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  await vi.waitFor(() => expect(s.value.offline.queued).toEqual([]));
+  expect(toasts.error).not.toHaveBeenCalled();
+});
+
 it("sends waiting captures after any load in which the pod answered", async () => {
   const s = fixture();
   await s.mount();
@@ -478,6 +505,43 @@ it("shows a capture once when its note is already in the pod, and never discards
       await sending;
     });
     expect(s.value.offline.sending).toBe(false);
+  } finally {
+    Reflect.deleteProperty(navigator, "locks");
+  }
+});
+
+it("never discards a capture while another tab is sending the queue (review D4)", async () => {
+  const s = fixture();
+  await s.mount();
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  await act(async () => {
+    await s.value.create({ title: "Elsewhere" }, false, "default");
+  });
+  const [entry] = s.value.offline.queued;
+  // Another tab holds the drain lock: this tab's Discard can't take it, so nothing is removed.
+  let held = true;
+  const request = vi.fn(
+    async (name: string, options: LockOptions, callback: (lock: Lock | null) => unknown) => {
+      expect(name).toContain(WEBID);
+      expect(options).toEqual({ ifAvailable: true });
+      return callback(held ? null : ({ name, mode: "exclusive" } as Lock));
+    },
+  );
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  try {
+    toasts.error.mockClear();
+    await act(async () => s.value.offline.discard(entry as NonNullable<typeof entry>));
+    expect(listQueuedCaptures(localStorage, WEBID)).toHaveLength(1);
+    expect(toasts.error).toHaveBeenCalledWith(
+      "This note is being added to your notes right now, so it can't be discarded.",
+    );
+    // Once the other tab is done, Discard holds the lock while it removes the note.
+    held = false;
+    await act(async () => s.value.offline.discard(entry as NonNullable<typeof entry>));
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
   } finally {
     Reflect.deleteProperty(navigator, "locks");
   }

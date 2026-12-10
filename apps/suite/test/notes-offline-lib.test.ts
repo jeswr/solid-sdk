@@ -7,7 +7,6 @@ import {
   enqueueCapture,
   isQueuedNote,
   listQueuedCaptures,
-  MAX_CAPTURE_STOPS,
   type QueuedCapture,
   queuedCaptureNote,
   removeQueuedCapture,
@@ -301,11 +300,12 @@ describe("capture queue", () => {
     expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
   });
 
-  it("marks a capture failed when the pod never answers for it, so it can't block the queue", async () => {
+  it("keeps a capture waiting however long the pod gives no answer, and sends it on recovery", async () => {
     enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Stuck"));
     enqueueCapture(localStorage, capture("bbbbbbbb-2", "2026-12-10T08:00:01Z", "Next"));
-    const create = vi.fn(async (entry: QueuedCapture) => {
-      if (entry.input.title === "Stuck") throw "offline";
+    let reachable = false;
+    const create = vi.fn(async () => {
+      if (!reachable) throw "offline";
     });
     const drain = (retryFailed = false) =>
       drainCaptureQueue({
@@ -315,17 +315,38 @@ describe("capture queue", () => {
         unreachable: (error) => error === "offline",
         retryFailed,
       });
-    for (let attempt = 1; attempt < MAX_CAPTURE_STOPS; attempt++) {
+    // An outage stops every capture alike: none is ever marked failed for it.
+    for (let attempt = 0; attempt < 20; attempt++)
       expect(await drain()).toEqual({ created: 0, failed: 0, stopped: true });
-      expect(listQueuedCaptures(localStorage, WEBID)[0]?.stops).toBe(attempt);
-    }
-    expect(await drain()).toEqual({ created: 1, failed: 1, stopped: false });
-    const [stuck] = listQueuedCaptures(localStorage, WEBID);
-    expect(stuck).toMatchObject({ error: "This note couldn't be added to your pod." });
-    expect(stuck?.stops).toBeUndefined();
-    // Trying again counts afresh: one more lost answer waits instead of failing at once.
-    expect(await drain(true)).toEqual({ created: 0, failed: 0, stopped: true });
-    expect(listQueuedCaptures(localStorage, WEBID)[0]).toMatchObject({ stops: 1 });
+    expect(listQueuedCaptures(localStorage, WEBID).map((entry) => entry.error)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    // An automatic drain (no retry asked for) sends both once the pod answers.
+    reachable = true;
+    expect(await drain()).toEqual({ created: 2, failed: 0, stopped: false });
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
+  });
+
+  it("puts a failed capture back to waiting when a retry finds the pod unreachable", async () => {
+    enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Once"));
+    const create = vi.fn(async () => {
+      throw new Error("refused");
+    });
+    const unreachable = (error: unknown) => error === "offline";
+    expect(
+      await drainCaptureQueue({ storage: localStorage, webId: WEBID, create, unreachable }),
+    ).toEqual({ created: 0, failed: 1, stopped: false });
+    create.mockRejectedValue("offline");
+    expect(
+      await drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        create,
+        unreachable,
+        retryFailed: true,
+      }),
+    ).toEqual({ created: 0, failed: 0, stopped: true });
     expect(listQueuedCaptures(localStorage, WEBID)[0]?.error).toBeUndefined();
   });
 
