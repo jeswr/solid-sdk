@@ -43,7 +43,14 @@ Lifecycle:
   it active. A sign-out or a newer sign-in during the attempt still discards it, and the
   backend's `discard` then removes that account's scope from pod-auth, so a reload does not
   restore an account the shell never listed. A sign-in of the same WebID while that removal is
-  still queued authorizes again instead of reviving the discarded grant.
+  still queued authorizes again instead of reviving the discarded grant. The removal is queued
+  behind pod-auth's lock and can fail, or the page can close first, so `discard` first records
+  the grant's ID (pod-auth's public name for the grant; no WebID, token or key) under
+  `suite.auth.pending-discards.v1` in `localStorage`, and takes it back once the manager no
+  longer holds the grant. `restoreAll()` does not list, and never revives, a grant recorded
+  there, and tries its removal again. Where `localStorage` is blocked the removal is best
+  effort, as before. A pointer pod-auth cannot restore (offline, say) keeps its record until a
+  start that restores it; the list is capped at 32.
 - `signOut(account)` removes that account's scope (revocation, credentials, key) only.
 - Expiry is per account: `onExpired(accountId)` reports the account whose grant pod-auth
   dropped, or whose own storage answered its credentials with 401. The reauthentication dialog
