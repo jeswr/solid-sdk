@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 
 import type { DatasetCore } from "@rdfjs/types";
+import { TooManyNanopublicationsError } from "./errors.js";
 import { MAX_CLASSIFIED_NANOPUBLICATIONS, MAX_REPLACED_BY } from "./limits.js";
 import type { Nanopublication, Nanopublications } from "./model.js";
 import { NS, RdfNode } from "./rdf.js";
@@ -24,8 +25,7 @@ const past = new Set(["Superseded", "Historical", "Retracted"]);
 export function classifyNanopublications(value: Nanopublications): ClassifiedNanopublication[] {
   const affected = new Set(value.affected);
   const nanopubs = [...new Map(value.nanopubs.map((np) => [np.id, np])).values()];
-  if (nanopubs.length > MAX_CLASSIFIED_NANOPUBLICATIONS)
-    throw new Error("Too many nanopublications");
+  if (nanopubs.length > MAX_CLASSIFIED_NANOPUBLICATIONS) throw new TooManyNanopublicationsError();
   const byId = new Map(nanopubs.map((np) => [np.id, np]));
   const byAssertion = new Map<string, Nanopublication[]>();
   for (const np of nanopubs) {
@@ -63,7 +63,9 @@ export function classifyNanopublications(value: Nanopublications): ClassifiedNan
       group = {
         members: [],
         replacers: [],
-        supersedes: np.supersedes,
+        // Read per (provenance, assertion): every parsed member carries the same lists. A
+        // hand-built value listing a target twice must not count its group twice.
+        supersedes: [...new Set(np.supersedes)],
         contradicts: np.contradicts,
         invalidated:
           new RdfNode(np.assertionId, provenance).terms(`${NS.prov}invalidatedAtTime`).size > 0,
@@ -101,20 +103,29 @@ export function classifyNanopublications(value: Nanopublications): ClassifiedNan
   }
   const smallest = new Map<string, string[]>();
   for (const [assertionId, list] of replacingGroups) {
-    const replacers = list.flatMap((group) => group.replacers.map((np) => np.id));
-    const sole = replacers.length === 1 ? replacers[0] : undefined;
+    // Count replacers without listing them: linear in the groups, not their members.
+    let replacers = 0;
+    for (const group of list) replacers += group.replacers.length;
+    const sole =
+      replacers === 1
+        ? (
+            (list.find((group) => group.replacers.length === 1) as Group)
+              .replacers[0] as Nanopublication
+          ).id
+        : undefined;
     // An envelope is replaced when some other envelope revises its assertion.
     for (const np of byAssertion.get(assertionId) as Nanopublication[])
-      if (replacers.length > 1 || sole !== np.id) inactive.add(np.id);
+      if (replacers > 1 || sole !== np.id) inactive.add(np.id);
     // One more than the list length, so dropping the envelope itself still leaves enough.
-    const ids = list.flatMap((group) => {
+    // Each group's list is sorted once; per target, merge them and stop at the limit.
+    const lists = list.map((group) => {
       group.smallest ??= group.replacers
         .map((np) => np.id)
         .sort()
         .slice(0, MAX_REPLACED_BY + 1);
       return group.smallest;
     });
-    smallest.set(assertionId, ids.sort().slice(0, MAX_REPLACED_BY + 1));
+    smallest.set(assertionId, smallestOf(lists, MAX_REPLACED_BY + 1));
   }
   for (const np of nanopubs) {
     const group = groupOf.get(np.id) as Group;
@@ -160,4 +171,46 @@ export function classifyNanopublications(value: Nanopublications): ClassifiedNan
       replacedBy: [...replacedBy].sort().slice(0, MAX_REPLACED_BY),
     };
   });
+}
+
+// AUTHORED-BY Claude Opus 5.5
+/**
+ * The `limit` smallest strings (code-unit order) of several sorted lists, by a k-way merge
+ * over a binary min-heap of list heads: O(k + limit x log k), never a sort of every entry.
+ */
+export function smallestOf(lists: readonly (readonly string[])[], limit: number): string[] {
+  interface Head {
+    list: readonly string[];
+    at: number;
+  }
+  const heap: Head[] = lists.filter((list) => list.length > 0).map((list) => ({ list, at: 0 }));
+  const value = (index: number) => {
+    const head = heap[index] as Head;
+    return head.list[head.at] as string;
+  };
+  const down = (from: number) => {
+    let index = from;
+    for (;;) {
+      const left = 2 * index + 1;
+      let next = index;
+      if (left < heap.length && value(left) < value(next)) next = left;
+      if (left + 1 < heap.length && value(left + 1) < value(next)) next = left + 1;
+      if (next === index) return;
+      [heap[index], heap[next]] = [heap[next] as Head, heap[index] as Head];
+      index = next;
+    }
+  };
+  for (let index = Math.floor(heap.length / 2) - 1; index >= 0; index--) down(index);
+  const result: string[] = [];
+  while (result.length < limit && heap.length > 0) {
+    const top = heap[0] as Head;
+    result.push(value(0));
+    top.at++;
+    if (top.at === top.list.length) {
+      const last = heap.pop() as Head;
+      if (heap.length > 0) heap[0] = last;
+    }
+    down(0);
+  }
+  return result;
 }

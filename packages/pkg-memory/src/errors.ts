@@ -41,3 +41,16 @@ export class UnsupportedLiteralLexicalFormError extends TypeError {
     this.name = "UnsupportedLiteralLexicalFormError";
   }
 }
+
+/**
+ * More than MAX_CLASSIFIED_NANOPUBLICATIONS heads in one parse, build or classification,
+ * refused before any graph is read. Match on the class or `code`, not the message
+ * (sst-b0ch M4).
+ */
+export class TooManyNanopublicationsError extends Error {
+  readonly code = "too-many-nanopublications";
+  constructor() {
+    super("Too many nanopublications");
+    this.name = "TooManyNanopublicationsError";
+  }
+}
