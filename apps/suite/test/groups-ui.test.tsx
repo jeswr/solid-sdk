@@ -13,13 +13,14 @@ import {
   within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { groupDirectory } from "../src/shell/groups/client";
+import { familySpaces } from "../src/shell/groups/family-spaces";
 import { GroupSharing } from "../src/shell/groups/group-sharing";
 import { GroupsSettings } from "../src/shell/groups/groups-settings";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 
 vi.mock("../src/shell/groups/client", () => ({ groupDirectory: vi.fn() }));
-vi.mock("../src/shell/groups/family-spaces", () => ({ familySpaces: () => [] }));
+vi.mock("../src/shell/groups/family-spaces", () => ({ familySpaces: vi.fn(() => []) }));
 vi.mock("../src/apps/contacts/lib/model/discovery", () => ({
   discoverContacts: async () => {
     throw new Error("Unavailable");
@@ -502,6 +503,12 @@ it("edits membership, renames groups and resumes Family setup", async () => {
   fireEvent.click(setupButton);
   await waitFor(() =>
     expect(directory.setupFamily).toHaveBeenCalledWith(`${root}groups/family.ttl#this`, []),
+  );
+  // The account's kind reaches the spaces as the session mode (sst-74s0).
+  expect(familySpaces).toHaveBeenLastCalledWith(
+    expect.objectContaining({ mode: "demo", webId: session.webId }),
+    expect.any(Array),
+    expect.any(String),
   );
 });
 

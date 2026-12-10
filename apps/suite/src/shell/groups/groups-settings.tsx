@@ -14,7 +14,7 @@ import { ContactsModel } from "@/apps/contacts/lib/model/book";
 import { discoverContacts } from "@/apps/contacts/lib/model/discovery";
 import { useAccounts } from "../session/accounts-provider";
 import { useNeedsConnection } from "../sync/requires-online";
-import { groupDirectory } from "./client";
+import { type GroupsSession, groupDirectory } from "./client";
 import { familySpaces } from "./family-spaces";
 import { RESOLVED, UnverifiedNotice } from "./unverified-notice";
 
@@ -32,16 +32,13 @@ export function GroupsSettings() {
         }) as typeof fetch,
         webId: active.webId,
         storageUrl: active.storageUrl,
+        mode: active.kind,
       },
     [active, fetch, isActiveAccount],
   );
   return session ? <GroupsPanel key={`${active?.id}:${session.webId}`} session={session} /> : null;
 }
-function GroupsPanel({
-  session,
-}: {
-  session: { fetch: typeof fetch; webId: string; storageUrl: string };
-}) {
+function GroupsPanel({ session }: { session: GroupsSession }) {
   const connection = useNeedsConnection();
   const [directory, setDirectory] = useState<GroupDirectory>();
   const [ready, setReady] = useState(false);
