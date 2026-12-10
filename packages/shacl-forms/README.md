@@ -32,6 +32,17 @@ const editableShapes = formToShapes(form);
   admits it, and returns deeply frozen descriptors. A root and every `sh:node`
   reference must be named, explicitly declared `sh:NodeShape`s. Anonymous property
   shapes and RDF lists are supported; name an anonymous root before compiling it.
+- `compileShape(shapes: DatasetCore, shapeIri: string): FormModel` compiles one shape of
+  a larger shapes graph. `compileForm` admits a graph whole, so one unsupported construct
+  in any shape rejects every form in the file (only 9 of 149 federation sector shapes
+  compile that way; 101 compile through `compileShape`). It slices the shape's own
+  description (the shape, its property shapes, nested `sh:node` shapes, groups,
+  `sh:declare` entries, blank nodes they reach, labels of IRI `sh:in` members, and the
+  `rdf:type`/`rdfs:subClassOf*` chain of each sliced subject) and compiles the slice with
+  `compileForm`. It rejects (`competing class target`) when a shape outside the slice
+  could select what the form writes: a `sh:targetClass` naming a written class, a
+  `sh:targetSubjectsOf`/`sh:targetObjectsOf` naming a field path, any `sh:targetNode`,
+  or a written class that is itself a shape. A sliced quad in a named graph rejects.
 - `validate(form, values: FormValues): ValidationResult` reports `{ valid, issues }`.
   Each issue has `key`, predicate `path`, `message`, and `severity`. Only violations
   make `valid` false. Nested keys use `parent.child` for a bare object and
