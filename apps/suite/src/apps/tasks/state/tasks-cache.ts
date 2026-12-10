@@ -1106,7 +1106,19 @@ export class TasksCache {
             this.project(target.url),
             id,
           );
-          const moved = await operation.run();
+          let moved: StoredTask;
+          const running = operation;
+          try {
+            moved = await running.run();
+          } catch (error) {
+            // The task moved; only its comments are still moving. The move stays committed
+            // and a Retry finishes the comments (int10 590-F9).
+            if (!running.moved) throw error;
+            moved = running.moved;
+            this.onFailure(error, () => {
+              void running.run().catch(() => {});
+            });
+          }
           settled = moved;
           return { result: moved, commit: (state) => relocate(state, moved, true) };
         },

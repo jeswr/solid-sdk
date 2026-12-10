@@ -190,6 +190,40 @@ describe("task comment hardening", () => {
     expect(failures).toHaveBeenCalledTimes(2);
     warn.mockRestore();
   });
+  it("keeps a committed move when only its comments are still moving (int10 590-F9)", async () => {
+    const { cache, failures, inbox, store, pod } = await setup();
+    const target = await cache.createProject("Target");
+    if (!target) throw new Error("missing");
+    await cache.loadTasks(target);
+    const created = await cache.createTask(inbox, { title: "Moving" });
+    if (!created) throw new Error("missing");
+    const root = await store.comments(inbox, created).create("Comes along");
+    pod.intercept = (request) =>
+      request.method === "DELETE" && request.url === root.url
+        ? new Response(null, { status: 503 })
+        : undefined;
+    const moved = await cache.moveTaskToProject(created, target);
+    expect(moved?.url.startsWith(target.tracker.stateStore as string)).toBe(true);
+    expect(cache.getSnapshot().tasks[target.url]?.items.map((item) => item.url)).toEqual([
+      moved?.url,
+    ]);
+    expect(cache.getSnapshot().tasks[inbox.url]?.items).toEqual([]);
+    expect(failures).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "Some comments are still moving. Retry" }),
+      expect.any(Function),
+    );
+    const retry = failures.mock.calls[0]?.[1] as () => void;
+    // A Retry that fails again is quiet; the next one finishes the comments.
+    retry();
+    await vi.waitFor(() =>
+      expect(pod.requests.filter((r) => r.method === "DELETE" && r.url === root.url).length).toBe(
+        2,
+      ),
+    );
+    pod.intercept = undefined;
+    retry();
+    await vi.waitFor(() => expect(pod.files.has(root.url)).toBe(false));
+  });
   it("deletes a deleted task's comments and replies but not other tasks'", async () => {
     const { store, inbox, comments, task, pod } = await setup();
     const other = await store.createTask(inbox, { state: "open", title: "Other" });
