@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { Button, IconButton } from "@jeswr/suite-ui";
@@ -16,6 +17,7 @@ const EXCERPT_GRAPHEMES = 400;
 
 import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
+import { isQueuedNote } from "../lib/offline/capture-queue";
 import { checklistItems, toggleChecklistItem } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
@@ -135,6 +137,7 @@ export function NoteCard({
           {items.length > 5 && <li className="notes-more-items">+{items.length - 5} more</li>}
         </ul>
       )}
+      {isQueuedNote(note) && <span className="notes-device-chip">Saved on this device</span>}
       {sharedNotes?.[note.url] === true && (
         <span className="notes-shared-indicator">
           <Users size={14} aria-hidden="true" />

@@ -1,0 +1,145 @@
+// AUTHORED-BY Claude Opus 5.5
+import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { z } from "zod";
+import type { StoredNote } from "../model/store";
+import { storedNoteSchema } from "./stored-note";
+
+/** The spec's bound: the most recent notes kept for reading without a connection. */
+export const NOTES_SNAPSHOT_LIMIT = 500;
+/** Device storage is shared with every app, so the copy is also bounded in size. */
+export const NOTES_SNAPSHOT_BYTES = 2_000_000;
+export const NOTES_SNAPSHOT_PREFIX = "suite.notes.offline.v1\u0000";
+
+type SnapshotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export interface NotesSnapshot {
+  savedAt: string;
+  notes: StoredNote[];
+}
+
+/** Namespaced by the full WebID and pod, so accounts never read each other's copy. */
+export const notesSnapshotKey = (webId: string, podRoot: string) =>
+  `${NOTES_SNAPSHOT_PREFIX}${webId}\u0000${podRoot}`;
+
+const envelope = z.object({
+  version: z.literal(1),
+  webId: z.string(),
+  podRoot: z.string(),
+  savedAt: z.string(),
+  notes: z.array(storedNoteSchema),
+});
+
+const recency = (note: StoredNote) => Date.parse(note.modified ?? note.created ?? "") || 0;
+
+/**
+ * The most recent notes first, at most {@link NOTES_SNAPSHOT_LIMIT}, without their revision
+ * history (version history needs a connection). Older notes are dropped until the copy fits
+ * {@link NOTES_SNAPSHOT_BYTES}.
+ */
+export function selectSnapshotNotes(
+  notes: readonly StoredNote[],
+  bytes = NOTES_SNAPSHOT_BYTES,
+): StoredNote[] {
+  const kept: StoredNote[] = [];
+  let used = 0;
+  for (const note of [...notes].sort((a, b) => recency(b) - recency(a))) {
+    if (kept.length === NOTES_SNAPSHOT_LIMIT) break;
+    const { localGeneration: _generation, ...rest } = note;
+    const copy: StoredNote = { ...rest, revisions: [] };
+    const size = JSON.stringify(copy).length;
+    if (used + size > bytes) break;
+    used += size;
+    kept.push(copy);
+  }
+  return kept;
+}
+
+/** Replace the device copy; a full or unavailable storage removes the stale copy instead. */
+export function writeNotesSnapshot(
+  storage: SnapshotStorage | undefined,
+  account: { webId: string; podRoot: string },
+  notes: readonly StoredNote[],
+  now: Date,
+): boolean {
+  if (!storage) return false;
+  const key = notesSnapshotKey(account.webId, account.podRoot);
+  try {
+    storage.setItem(
+      key,
+      JSON.stringify({
+        version: 1,
+        webId: account.webId,
+        podRoot: account.podRoot,
+        savedAt: now.toISOString(),
+        notes: selectSnapshotNotes(notes),
+      }),
+    );
+    return true;
+  } catch {
+    try {
+      storage.removeItem(key);
+    } catch {
+      /* Unavailable storage holds no copy to go stale. */
+    }
+    return false;
+  }
+}
+
+/** The account's device copy, or undefined when absent, unreadable or not this account's. */
+export function readNotesSnapshot(
+  storage: Pick<Storage, "getItem"> | undefined,
+  account: { webId: string; podRoot: string },
+): NotesSnapshot | undefined {
+  try {
+    const text = storage?.getItem(notesSnapshotKey(account.webId, account.podRoot));
+    if (!text) return undefined;
+    const parsed = envelope.safeParse(JSON.parse(text));
+    if (
+      !parsed.success ||
+      parsed.data.webId !== account.webId ||
+      parsed.data.podRoot !== account.podRoot
+    )
+      return undefined;
+    return {
+      savedAt: parsed.data.savedAt,
+      // Only notes inside this pod; anything else in device storage is ignored.
+      notes: parsed.data.notes.filter((note) => note.url.startsWith(account.podRoot)),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Remove the device copies of every account that is no longer signed in. */
+export function purgeStaleNotesSnapshots(
+  storage: Pick<Storage, "key" | "length" | "removeItem"> | undefined,
+  knownWebIds: Iterable<string>,
+): void {
+  if (!storage) return;
+  const known = new Set(knownWebIds);
+  try {
+    const stale: string[] = [];
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (!key?.startsWith(NOTES_SNAPSHOT_PREFIX)) continue;
+      const webId = key.slice(NOTES_SNAPSHOT_PREFIX.length).split("\u0000")[0] as string;
+      if (!known.has(webId)) stale.push(key);
+    }
+    for (const key of stale) storage.removeItem(key);
+  } catch {
+    /* Unavailable storage. */
+  }
+}
+
+/**
+ * Only an unreachable pod may fall back to the device copy: the browser is offline, or the
+ * request never got an answer. HTTP, permission, session and parse failures never do.
+ */
+export function isNetworkFailure(error: unknown, online: boolean): boolean {
+  if (!online) return true;
+  // fetch() rejects with a TypeError when no answer arrives; reads wrap it in RdfFetchError.
+  if (error instanceof RdfFetchError)
+    return (
+      error.status === undefined && error.code === undefined && error.cause instanceof TypeError
+    );
+  return error instanceof TypeError;
+}

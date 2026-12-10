@@ -1,0 +1,311 @@
+// AUTHORED-BY Claude Opus 5.5
+import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { StoredNote } from "../src/apps/notes/lib/model/store";
+import {
+  drainCaptureQueue,
+  enqueueCapture,
+  isQueuedNote,
+  listQueuedCaptures,
+  type QueuedCapture,
+  queuedCaptureNote,
+  removeQueuedCapture,
+} from "../src/apps/notes/lib/offline/capture-queue";
+import {
+  isNetworkFailure,
+  NOTES_SNAPSHOT_LIMIT,
+  notesSnapshotKey,
+  purgeStaleNotesSnapshots,
+  readNotesSnapshot,
+  selectSnapshotNotes,
+  writeNotesSnapshot,
+} from "../src/apps/notes/lib/offline/snapshot";
+
+const POD = "https://notes.example/";
+const WEBID = `${POD}profile/card#me`;
+const account = { webId: WEBID, podRoot: POD };
+const note = (index: number, extra: Partial<StoredNote> = {}): StoredNote => ({
+  url: `${POD}notes/n${index}.ttl`,
+  title: `Note ${index}`,
+  body: `<p>Body ${index}</p>`,
+  labels: [],
+  format: "text/html",
+  location: "active",
+  modified: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+  revisions: [
+    { id: "r", body: "<p>old</p>", format: "text/html", generatedAt: "2026-01-01T00:00:00Z" },
+  ],
+  etag: `"e${index}"`,
+  localGeneration: index,
+  ...extra,
+});
+
+class MemoryStorage {
+  private items = new Map<string, string>();
+  get length() {
+    return this.items.size;
+  }
+  key(index: number) {
+    return [...this.items.keys()][index] ?? null;
+  }
+  getItem(key: string) {
+    return this.items.get(key) ?? null;
+  }
+  setItem(key: string, value: string) {
+    this.items.set(key, String(value));
+  }
+  removeItem(key: string) {
+    this.items.delete(key);
+  }
+  clear() {
+    this.items.clear();
+  }
+}
+const localStorage = new MemoryStorage();
+beforeEach(() => localStorage.clear());
+
+describe("notes snapshot", () => {
+  it("keeps the 500 most recent notes without history, newest first", () => {
+    const notes = Array.from({ length: NOTES_SNAPSHOT_LIMIT + 5 }, (_, index) => note(index));
+    const kept = selectSnapshotNotes(notes);
+    expect(kept).toHaveLength(NOTES_SNAPSHOT_LIMIT);
+    expect(kept[0]?.url).toBe(`${POD}notes/n504.ttl`);
+    expect(kept.at(-1)?.url).toBe(`${POD}notes/n5.ttl`);
+    expect(kept[0]?.revisions).toEqual([]);
+    expect(kept[0]).not.toHaveProperty("localGeneration");
+  });
+
+  it("orders by modified, then created, and drops older notes past the byte budget", () => {
+    const created = note(1, { modified: undefined, created: "2026-03-01T00:00:00Z" });
+    const undated = note(2, { modified: undefined });
+    const newest = note(3, { modified: "2026-04-01T00:00:00Z" });
+    const kept = selectSnapshotNotes([undated, created, newest]);
+    expect(kept.map((item) => item.url)).toEqual([newest.url, created.url, undated.url]);
+    const size = JSON.stringify({ ...newest, localGeneration: undefined, revisions: [] }).length;
+    expect(selectSnapshotNotes([undated, created, newest], size + 10)).toHaveLength(1);
+  });
+
+  it("writes and reads a copy for one account and pod only", () => {
+    const now = new Date("2026-12-10T08:00:00Z");
+    expect(writeNotesSnapshot(localStorage, account, [note(1)], now)).toBe(true);
+    const read = readNotesSnapshot(localStorage, account);
+    expect(read?.savedAt).toBe(now.toISOString());
+    expect(read?.notes.map((item) => item.url)).toEqual([note(1).url]);
+    expect(
+      readNotesSnapshot(localStorage, { webId: WEBID, podRoot: "https://other.example/" }),
+    ).toBeUndefined();
+    expect(
+      readNotesSnapshot(localStorage, { webId: "https://x.example/#me", podRoot: POD }),
+    ).toBeUndefined();
+    expect(readNotesSnapshot(undefined, account)).toBeUndefined();
+  });
+
+  it("ignores missing, corrupt, mismatched and foreign stored copies", () => {
+    const key = notesSnapshotKey(WEBID, POD);
+    expect(readNotesSnapshot(localStorage, account)).toBeUndefined();
+    localStorage.setItem(key, "{not json");
+    expect(readNotesSnapshot(localStorage, account)).toBeUndefined();
+    localStorage.setItem(key, JSON.stringify({ version: 2 }));
+    expect(readNotesSnapshot(localStorage, account)).toBeUndefined();
+    const envelope = { version: 1, webId: WEBID, podRoot: POD, savedAt: "x", notes: [] };
+    localStorage.setItem(key, JSON.stringify({ ...envelope, webId: "https://x.example/#me" }));
+    expect(readNotesSnapshot(localStorage, account)).toBeUndefined();
+    localStorage.setItem(key, JSON.stringify({ ...envelope, podRoot: "https://x.example/" }));
+    expect(readNotesSnapshot(localStorage, account)).toBeUndefined();
+    const { localGeneration: _g, ...foreign } = note(1, { url: "https://evil.example/n.ttl" });
+    const { localGeneration: _h, ...own } = note(2);
+    localStorage.setItem(key, JSON.stringify({ ...envelope, notes: [foreign, own] }));
+    expect(readNotesSnapshot(localStorage, account)?.notes.map((item) => item.url)).toEqual([
+      own.url,
+    ]);
+  });
+
+  it("removes a stale copy when storage is full and reports unavailable storage", () => {
+    const key = notesSnapshotKey(WEBID, POD);
+    localStorage.setItem(key, "old");
+    const full = {
+      setItem: vi.fn(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      }),
+      removeItem: vi.fn((name: string) => localStorage.removeItem(name)),
+      getItem: vi.fn(),
+    };
+    expect(writeNotesSnapshot(full, account, [note(1)], new Date())).toBe(false);
+    expect(localStorage.getItem(key)).toBeNull();
+    const broken = {
+      ...full,
+      removeItem: vi.fn(() => {
+        throw new Error("blocked");
+      }),
+    };
+    expect(writeNotesSnapshot(broken, account, [note(1)], new Date())).toBe(false);
+    expect(writeNotesSnapshot(undefined, account, [note(1)], new Date())).toBe(false);
+  });
+
+  it("purges copies of accounts that are no longer signed in", () => {
+    const other = "https://other.example/profile/card#me";
+    writeNotesSnapshot(localStorage, account, [note(1)], new Date());
+    writeNotesSnapshot(localStorage, { webId: other, podRoot: POD }, [note(1)], new Date());
+    localStorage.setItem("unrelated", "1");
+    purgeStaleNotesSnapshots(localStorage, [WEBID]);
+    expect(localStorage.getItem(notesSnapshotKey(WEBID, POD))).not.toBeNull();
+    expect(localStorage.getItem(notesSnapshotKey(other, POD))).toBeNull();
+    expect(localStorage.getItem("unrelated")).toBe("1");
+    purgeStaleNotesSnapshots(undefined, []);
+    const throwing = {
+      length: 1,
+      key: () => {
+        throw new Error("blocked");
+      },
+      removeItem: vi.fn(),
+    };
+    expect(() => purgeStaleNotesSnapshots(throwing, [])).not.toThrow();
+  });
+
+  it("falls back only when the pod could not be reached", () => {
+    const network = new RdfFetchError("Network error", { cause: new TypeError("Failed to fetch") });
+    expect(isNetworkFailure(network, true)).toBe(true);
+    expect(isNetworkFailure(new Error("anything"), false)).toBe(true);
+    expect(isNetworkFailure(new RdfFetchError("HTTP 403", { status: 403 }), true)).toBe(false);
+    expect(
+      isNetworkFailure(
+        new RdfFetchError("limit", { code: "PARSE_LIMIT", cause: new TypeError("x") }),
+        true,
+      ),
+    ).toBe(false);
+    expect(isNetworkFailure(new RdfFetchError("session", { cause: new Error("x") }), true)).toBe(
+      false,
+    );
+    expect(isNetworkFailure(new TypeError("Failed to fetch"), true)).toBe(true);
+    expect(isNetworkFailure(new Error("Failed"), true)).toBe(false);
+  });
+});
+
+describe("capture queue", () => {
+  const capture = (id: string, queuedAt: string, title = "Idea") => ({
+    id,
+    webId: WEBID,
+    input: { title, body: "<p>Text</p>", labels: ["Ideas"] },
+    pinned: false,
+    colour: "default" as const,
+    queuedAt,
+  });
+
+  it("keeps captures per account in the order they were made", () => {
+    enqueueCapture(localStorage, capture("bbbbbbbb-2", "2026-12-10T08:00:01Z"));
+    enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:01Z"));
+    enqueueCapture(localStorage, capture("cccccccc-0", "2026-12-10T08:00:00Z"));
+    enqueueCapture(localStorage, { ...capture("dddddddd-0", "2026-12-10T07:00:00Z"), webId: "x" });
+    expect(listQueuedCaptures(localStorage, WEBID).map((entry) => entry.id)).toEqual([
+      "cccccccc-0",
+      "aaaaaaaa-1",
+      "bbbbbbbb-2",
+    ]);
+    expect(() => enqueueCapture(localStorage, capture("bad id!", "2026"))).toThrow();
+  });
+
+  it("never sends corrupt, mismatched or misfiled entries", () => {
+    const prefix = `suite.notes.capture-queue.v1\u0000${WEBID}\u0000`;
+    localStorage.setItem(`${prefix}corrupt`, "{");
+    localStorage.setItem(`${prefix}invalid`, JSON.stringify({ version: 1 }));
+    const entry = { ...capture("eeeeeeee-1", "2026"), version: 1 };
+    localStorage.setItem(`${prefix}misfiled`, JSON.stringify(entry));
+    localStorage.setItem(
+      `${prefix}ffffffff-1`,
+      JSON.stringify({ ...entry, id: "ffffffff-1", webId: "x" }),
+    );
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
+    const blocked = {
+      length: 1,
+      key: () => {
+        throw new Error("blocked");
+      },
+      getItem: vi.fn(),
+      setItem: vi.fn(),
+      removeItem: vi.fn(),
+    };
+    expect(listQueuedCaptures(blocked, WEBID)).toEqual([]);
+  });
+
+  it("drains in order, stops when unreachable and marks other failures", async () => {
+    const first = enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "A"));
+    enqueueCapture(localStorage, capture("bbbbbbbb-2", "2026-12-10T08:00:01Z", "B"));
+    enqueueCapture(localStorage, capture("cccccccc-3", "2026-12-10T08:00:02Z", "C"));
+    const unreachable = (error: unknown) => error === "offline";
+    const created: string[] = [];
+    const create = vi.fn(async (entry: QueuedCapture) => {
+      if (entry.input.title === "B") throw new Error("refused");
+      if (entry.input.title === "C" && created.length < 2) {
+        created.push("C?");
+        throw "offline";
+      }
+      created.push(entry.input.title);
+    });
+    expect(
+      await drainCaptureQueue({ storage: localStorage, webId: WEBID, create, unreachable }),
+    ).toEqual({ created: 1, failed: 1, stopped: true });
+    const left = listQueuedCaptures(localStorage, WEBID);
+    expect(left.map((entry) => [entry.input.title, entry.error])).toEqual([
+      ["B", "This note couldn't be added to your pod."],
+      ["C", undefined],
+    ]);
+    expect(left).not.toContainEqual(first);
+    // A failed capture waits for the person, unless they ask to retry it.
+    expect(
+      await drainCaptureQueue({ storage: localStorage, webId: WEBID, create, unreachable }),
+    ).toEqual({ created: 1, failed: 0, stopped: false });
+    create.mockImplementation(async () => {});
+    expect(
+      await drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        create,
+        unreachable,
+        retryFailed: true,
+      }),
+    ).toEqual({ created: 1, failed: 0, stopped: false });
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
+  });
+
+  it("survives storage that refuses to mark or remove an entry", async () => {
+    const entry = enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026"));
+    const stubborn = {
+      length: localStorage.length,
+      key: (index: number) => localStorage.key(index),
+      getItem: (key: string) => localStorage.getItem(key),
+      setItem: () => {
+        throw new Error("full");
+      },
+      removeItem: () => {
+        throw new Error("blocked");
+      },
+    };
+    expect(() => removeQueuedCapture(stubborn, entry)).not.toThrow();
+    const result = await drainCaptureQueue({
+      storage: stubborn,
+      webId: WEBID,
+      create: async () => {
+        throw new Error("refused");
+      },
+      unreachable: () => false,
+    });
+    expect(result).toEqual({ created: 0, failed: 1, stopped: false });
+    expect(listQueuedCaptures(localStorage, WEBID)[0]?.error).toBeUndefined();
+  });
+
+  it("shows a queued capture as a disabled card in the notes container", () => {
+    const entry = enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z"));
+    const card = queuedCaptureNote(entry, `${POD}notes/`);
+    expect(card).toMatchObject({
+      url: `${POD}notes/pending-offline-aaaaaaaa-1.ttl`,
+      title: "Idea",
+      labels: ["Ideas"],
+      location: "active",
+      etag: null,
+      modified: "2026-12-10T08:00:00Z",
+    });
+    expect(isQueuedNote(card)).toBe(true);
+    expect(isQueuedNote({ ...card, etag: '"1"' })).toBe(false);
+    expect(isQueuedNote(note(1))).toBe(false);
+  });
+});
