@@ -5,21 +5,28 @@ import { deleteTask } from "../../src/apps/tasks/state/actions";
 import {
   type TasksContextValue,
   TasksProvider,
+  UNFINISHED_DELETE_NOTICE,
   useTasks,
 } from "../../src/apps/tasks/state/tasks-context";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import { act, h, mount } from "../drive-ui-dom";
 import { Pod, storage, webId } from "./pod";
 
+const notices = vi.hoisted(() => ({ warning: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () => ({
-  toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn(), warning: notices.warning },
 }));
 const switching = vi.hoisted(() => ({
   handlers: new Set<(from: { webId: string; storageUrl: string }) => unknown>(),
+  unfinished: [] as (() => void)[],
 }));
 vi.mock("../../src/shell/session/accounts-provider", () => ({
-  onBeforeSwitch: (handler: (from: { webId: string; storageUrl: string }) => unknown) => {
+  onBeforeSwitch: (
+    handler: (from: { webId: string; storageUrl: string }) => unknown,
+    unfinished: () => void,
+  ) => {
     switching.handlers.add(handler);
+    switching.unfinished.push(unfinished);
     return () => switching.handlers.delete(handler);
   },
 }));
@@ -114,10 +121,18 @@ it("commits a delete still inside its Undo window before an account switch, and 
   expect(handler?.({ webId: "https://other.example/#me", storageUrl: storage })).toBeUndefined();
   expect(pod.files.has(view.url)).toBe(true);
   // Leaving this account: the switch waits until the DELETE has landed.
+  let settled: unknown;
   await act(async () => {
-    await handler?.({ webId, storageUrl: storage });
+    settled = await handler?.({ webId, storageUrl: storage });
   });
+  expect(settled).toBe(true);
   expect(pod.files.has(view.url)).toBe(false);
+  // A delete the switch could not wait for is reported under the next account, until closed.
+  switching.unfinished.at(-1)?.();
+  expect(notices.warning).toHaveBeenCalledExactlyOnceWith(UNFINISHED_DELETE_NOTICE, {
+    duration: Number.POSITIVE_INFINITY,
+    closeButton: true,
+  });
   await unmount();
   expect(switching.handlers.size).toBe(0);
 });

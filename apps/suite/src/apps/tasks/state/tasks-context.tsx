@@ -35,6 +35,9 @@ export type { NewTask, TaskLoad, TasksSnapshot } from "./tasks-cache";
 export type TasksContextValue = Omit<ReturnType<typeof useTasksValue>["value"], "groupSession"> & {
   groupSession?: PodSession;
 };
+/** Shown under the next account when a delete could not be confirmed before the switch. */
+export const UNFINISHED_DELETE_NOTICE =
+  "A task you deleted before switching accounts may not have been deleted. Switch back to check it.";
 const TasksContext = createContext<TasksContextValue | null>(null);
 function useTasksValue(session: PodSession) {
   const offline = useTasksOffline(session);
@@ -109,14 +112,23 @@ function useTasksValue(session: PodSession) {
     };
   }, [cache]);
   // A delete confirmed inside its Undo window commits under this account before a switch:
-  // afterwards this account's session rejects the write and the delete would be lost.
+  // afterwards this account's session rejects the write. One that cannot be confirmed in time
+  // is reported under the next account rather than lost silently.
   useEffect(
     () =>
-      onBeforeSwitch((from) => {
-        if (from.webId !== session.webId || from.storageUrl !== session.storageUrl) return;
-        completionVisuals(cache).flush();
-        return pendingDeletes(cache).settle();
-      }),
+      onBeforeSwitch(
+        (from) => {
+          if (from.webId !== session.webId || from.storageUrl !== session.storageUrl) return;
+          completionVisuals(cache).flush();
+          return pendingDeletes(cache).settle();
+        },
+        // An instruction is never timed out (WCAG 2.2.1): it stays until the person closes it.
+        () =>
+          toast.warning(UNFINISHED_DELETE_NOTICE, {
+            duration: Number.POSITIVE_INFINITY,
+            closeButton: true,
+          }),
+      ),
     [cache, session.webId, session.storageUrl],
   );
   useEffect(() => {

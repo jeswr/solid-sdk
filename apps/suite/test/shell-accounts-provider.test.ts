@@ -1024,3 +1024,56 @@ it("waits, bounded, for before-switch work of the account being left", async () 
   expect(handler).not.toHaveBeenCalled();
   expect(accounts.active).toEqual(two);
 });
+
+it("tells the person, after switching, about before-switch work that did not finish", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.switchTo(one.id));
+  const order: string[] = [];
+  notices.dismiss.mockImplementation(() => order.push("dismiss"));
+  const stuck = vi.fn();
+  const declined = vi.fn();
+  const finished = vi.fn();
+  const failed = vi.fn();
+  const stops = [
+    onBeforeSwitch(
+      () => new Promise<void>(() => {}),
+      () => {
+        order.push("stuck");
+        stuck();
+      },
+    ),
+    onBeforeSwitch(async () => false, declined),
+    onBeforeSwitch(async () => true, finished),
+    onBeforeSwitch(() => {
+      throw new Error("cannot commit");
+    }, failed),
+    // A handler with no notice is never reported.
+    onBeforeSwitch(async () => false),
+  ];
+  vi.useFakeTimers();
+  try {
+    accounts.switchTo(two.id);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BEFORE_SWITCH_BOUND_MS);
+    });
+    expect(accounts.active).toEqual(two);
+    // Raised after the switch dismissed the old account's toasts, so it stays visible.
+    expect(order).toEqual(["dismiss", "stuck"]);
+    expect(declined).toHaveBeenCalledOnce();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(finished).not.toHaveBeenCalled();
+    // A superseded switch reports nothing; the switch that replaces it reports once.
+    stuck.mockClear();
+    accounts.switchTo(one.id);
+    accounts.switchTo(one.id);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BEFORE_SWITCH_BOUND_MS);
+    });
+    expect(accounts.active).toEqual(one);
+    expect(stuck).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    for (const stop of stops) stop();
+    notices.dismiss.mockReset();
+  }
+});
