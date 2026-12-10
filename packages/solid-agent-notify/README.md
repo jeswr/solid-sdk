@@ -109,9 +109,11 @@ preserve RDF/JS identity; missing/unknown types and repeated malformed publicati
 not hide otherwise readable notifications.
 
 `onTruncated(listed, read)` is an optional reader-level callback, called once per `list` or
-`listPage` whose container holds more eligible direct children (read sidecars excluded) than
-`maxItems` (it is not called when the count equals
-`maxItems`), so the unread remainder can be reported. It belongs to the reader, not to a call:
+`listPage` whose listing was truncated: either the container holds more eligible direct children
+(read sidecars excluded) than `maxItems` (it is not called when the count equals `maxItems`), or
+the listing exceeded its byte budget, in which case `listed` counts only the children parsed
+before the cut (`0, 0` when nothing could be parsed). Either way the unread remainder can be
+reported. It belongs to the reader, not to a call:
 overlapping `list` calls on one reader cannot be told apart, so run them one at a time when the
 flag matters. A callback that throws fails that `list` or `listPage`.
 
