@@ -153,3 +153,24 @@ it("loads a thumbnail's drawing only once it scrolls into view (review M1)", asy
     scope.IntersectionObserver = original;
   }
 });
+// AUTHORED-BY Claude Opus 5.5 (test below)
+it("loads a slide image outside the pod only after a click (sst-lxmv)", async () => {
+  reads.image.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+  const image = "https://images.example.org/beacon.png";
+  const view = await show({ layout: "image", image, imageAlt: "Chart" });
+  await act(async () => {});
+  expect(reads.image).not.toHaveBeenCalled();
+  expect(view.host.querySelector("img")).toBeNull();
+  expect(view.host.textContent).toContain("This image is stored outside your pod.");
+  const button = [...view.host.querySelectorAll("button")].find(
+    (element) => element.textContent === "Load external image",
+  );
+  await act(async () => {
+    button?.click();
+  });
+  await act(async () => {});
+  expect(reads.image).toHaveBeenCalledTimes(1);
+  expect(reads.image.mock.calls[0]?.[1]).toBe(image);
+  expect(view.host.querySelector("img")?.getAttribute("alt")).toBe("Chart");
+  await view.unmount();
+});
