@@ -146,7 +146,7 @@ export async function setRead(
 /**
  * Labels and stars share the collection membership model. Every changed document uses its own ETag.
  * An unsent draft is left alone, as in {@link archive}: it stays only under Drafts, and a write to
- * it would make the open compose tab's next save a conflict.
+ * it would make the open compose tab's next save a conflict. Taking it out of Drafts still works.
  */
 export async function setLabel(
   store: MailStore,
@@ -156,7 +156,11 @@ export async function setLabel(
   present: boolean,
 ): Promise<void> {
   const docs = await loadDistinct(store, [documentOf(messageIri), documentOf(folderIri)]);
-  if (isUnsentDraft(docs[0] as LoadedMail, root, messageIri)) return;
+  if (
+    folderIri !== `${systemFolderDocument(root, "drafts")}#it` &&
+    isUnsentDraft(docs[0] as LoadedMail, root, messageIri)
+  )
+    return;
   const combined = combine(docs.map((d) => d.mailbox));
   setMembership(combined, messageIri, folderIri, present);
   await saveSubjects(store, docs, combined);
