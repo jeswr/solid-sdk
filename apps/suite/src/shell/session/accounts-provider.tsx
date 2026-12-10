@@ -9,12 +9,11 @@ import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { clearCalendarCachesFor } from "@/apps/calendar/state/offline-cache";
-import { clearContactsCachesFor } from "@/apps/contacts/state/offline-cache";
 import {
-  clearNotesCachesFor,
-  countQueuedCapturesFor,
-  discardQueuedCapturesFor,
-} from "@/apps/notes/lib/offline/keys";
+  clearContactsCachesFor,
+  discardQueuedContactChangesFor,
+} from "@/apps/contacts/state/offline-cache";
+import { clearNotesCachesFor, discardQueuedCapturesFor } from "@/apps/notes/lib/offline/keys";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
 import { clearAccountPreferences } from "../lib/account-storage";
@@ -30,6 +29,7 @@ import {
 import { suiteEnv } from "../lib/env";
 import { clearRecentItems } from "../lib/recent-items";
 import { clearRecentSearches } from "../lib/search-results";
+import { countKeptChanges, keptChangesPhrase, keptIsSingular } from "../lib/settings-offline";
 import { AccountsContext } from "./accounts-context";
 import { DemoBackend, demoAccount } from "./demo-backend";
 import { ExtensionBackend } from "./extension-backend";
@@ -61,21 +61,24 @@ function showNotice({ notice, message, persistent }: SignOutNotice): void {
 }
 
 /**
- * Notes made or changed offline that never reached the pod stay on this device for their account
- * only (no other account lists them) and are saved when that account signs in again. Signing out
- * says so and offers to discard them, so they are never kept without the person knowing. Returns
- * the notice's id, or undefined when nothing waits.
+ * Notes made or changed offline, and Contacts changes made offline, that never reached the pod
+ * stay on this device for their account only (no other account lists them) and are saved when
+ * that account signs in again. They hold personal details (contact names, emails, phones), so
+ * signing out says so and offers to discard them: they are never kept without the person
+ * knowing. Returns the notice's id, or undefined when nothing waits.
  */
 function noticeQueuedNotes(
   webIds: readonly string[],
   onDismiss: (id: string | number) => void,
 ): string | number | undefined {
-  const count = webIds.reduce((sum, webId) => sum + countQueuedCapturesFor(webId), 0);
-  if (!count) return undefined;
+  const kept = countKeptChanges(webIds);
+  const phrase = keptChangesPhrase(kept);
+  if (!phrase) return undefined;
+  const one = keptIsSingular(kept);
   const id = toast(
-    count === 1
-      ? "1 note you made or changed offline is still waiting on this device. It will be saved to your notes when you sign in again."
-      : `${count} notes you made or changed offline are still waiting on this device. They will be saved to your notes when you sign in again.`,
+    `${phrase} ${one ? "is" : "are"} still waiting on this device. ${
+      one ? "It" : "They"
+    } will be saved when you sign in again.`,
     {
       duration: Number.POSITIVE_INFINITY,
       closeButton: true,
@@ -83,7 +86,10 @@ function noticeQueuedNotes(
       action: {
         label: "Discard",
         onClick: () => {
-          for (const webId of webIds) discardQueuedCapturesFor(webId);
+          for (const webId of webIds) {
+            discardQueuedCapturesFor(webId);
+            discardQueuedContactChangesFor(webId);
+          }
         },
       },
       onDismiss: () => onDismiss(id),

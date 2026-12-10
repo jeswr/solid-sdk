@@ -45,6 +45,20 @@ export function countQueuedContactChanges(
     return 0;
   }
 }
+/** Delete every Contacts change this account made offline that still waits here. Never throws. */
+export function discardQueuedContactChangesFor(
+  webId: string,
+  storage?: Pick<Storage, "key" | "length" | "removeItem">,
+): void {
+  try {
+    const target = storage ?? globalThis.localStorage;
+    const prefix = `${CONTACTS_OUTBOX_PREFIX}${webId}\u0000`;
+    const keys = Array.from({ length: target.length }, (_, index) => target.key(index));
+    for (const key of keys) if (key?.startsWith(prefix)) target.removeItem(key);
+  } catch {
+    /* Storage may be blocked or unavailable. */
+  }
+}
 /** The largest saved copy, in UTF-16 code units (localStorage's own unit). */
 export const MAX_CACHE_CHARS = 2 * 1024 * 1024;
 

@@ -105,5 +105,5 @@ an open draft and carry pins and colours along; label changes merge with the lab
 pod). An unreachable pod stops the drain; within a note, the entry is rewritten after each
 change, so a later try continues from there. Other failures mark the entry, which the status
 line lists with Discard (Undo) and Try again. At sign-out the shell's notice counts notes
-made offline and notes with waiting changes ("notes you made or changed offline"), and its
-Discard removes both.
+made offline and notes with waiting changes apart ("1 note you made offline and changes to 2
+notes"), alongside queued Contacts changes, and its Discard removes them all.

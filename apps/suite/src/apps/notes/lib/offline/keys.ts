@@ -46,20 +46,30 @@ export function clearNotesCachesFor(webId: string, storage?: KeyStorage): void {
 }
 
 /**
+ * What this account did offline that still waits on this device, apart: `notes` it made, and
+ * `changes`, the notes already in the pod with waiting moves or label changes. Never throws.
+ */
+export function countQueuedNotesFor(
+  webId: string,
+  storage?: KeyStorage,
+): { notes: number; changes: number } {
+  try {
+    const target = deviceStorage(storage);
+    if (!target) return { notes: 0, changes: 0 };
+    const count = (prefix: string) => keysUnder(target, `${prefix}${webId}\u0000`).length;
+    return { notes: count(CAPTURE_QUEUE_PREFIX), changes: count(CHANGE_QUEUE_PREFIX) };
+  } catch {
+    return { notes: 0, changes: 0 };
+  }
+}
+
+/**
  * How many notes this account made or changed offline that still wait on this device: new
  * notes, and notes with waiting moves or label changes. Never throws.
  */
 export function countQueuedCapturesFor(webId: string, storage?: KeyStorage): number {
-  try {
-    const target = deviceStorage(storage);
-    if (!target) return 0;
-    return [CAPTURE_QUEUE_PREFIX, CHANGE_QUEUE_PREFIX].reduce(
-      (sum, prefix) => sum + keysUnder(target, `${prefix}${webId}\u0000`).length,
-      0,
-    );
-  } catch {
-    return 0;
-  }
+  const { notes, changes } = countQueuedNotesFor(webId, storage);
+  return notes + changes;
 }
 
 /** Delete every note and change this account made offline that still waits here. Never throws. */

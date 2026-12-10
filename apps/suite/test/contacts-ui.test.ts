@@ -292,6 +292,58 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await view.unmount();
   });
 
+  it("says a queued change couldn't be saved yet while online, and discards it on request", async () => {
+    // AUTHORED-BY Claude Opus 5.5
+    env.width = 1280;
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    await act(async () => env.push("/contacts"));
+    const workingFetch = view.fetch.getMockImplementation();
+    if (!workingFetch) throw new Error("Missing pod transport");
+    view.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => env.refresh());
+    await act(async () => env.push("/contacts/new"));
+    const form = () => document.querySelector(".con-form") as HTMLFormElement;
+    await fill(form().querySelector('[name="name"]') as HTMLInputElement, "Busy Person");
+    await act(async () => {
+      form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    const bar = () =>
+      view.host.querySelector('[aria-label="Changes on this device"]') as HTMLElement;
+    await settle(() => expect(bar()).not.toBeNull());
+    expect(bar().textContent).not.toContain("Try again");
+    // Back online, but the pod refuses writes for now.
+    view.fetch.mockImplementation((input, init) =>
+      (init?.method ?? "GET") === "GET"
+        ? workingFetch(input, init)
+        : Promise.resolve(new Response(null, { status: 503 })),
+    );
+    onLine.mockRestore();
+    await click(
+      button(view.host.querySelector('[aria-label="Offline copy"]') as HTMLElement, "Try again"),
+    );
+    await settle(() =>
+      expect(view.host.querySelector(".con-queued")?.textContent).toBe(
+        "1 change waits on this device: your contacts couldn't be saved yet.",
+      ),
+    );
+    await settle(() => expect(view.host.querySelector(".con-save")?.textContent).toBe(""));
+    await click(button(bar(), "Try again"));
+    await settle(() => expect(view.host.querySelector(".con-save")?.textContent).toBe(""));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+    await click(button(bar(), "Discard"));
+    expect(confirm).toHaveBeenCalledWith(
+      "Discard the change waiting on this device? It won't be saved.",
+    );
+    expect(bar()).not.toBeNull();
+    confirm.mockReturnValueOnce(true);
+    await click(button(bar(), "Discard"));
+    await settle(() => expect(bar()).toBeNull());
+    confirm.mockRestore();
+    await view.unmount();
+  });
+
   it("shows an error, not the saved copy, for a failure while online, then the copy once offline", async () => {
     // AUTHORED-BY Claude Opus 5.5
     const view = await setup();

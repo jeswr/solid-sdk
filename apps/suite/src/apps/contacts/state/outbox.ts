@@ -33,11 +33,13 @@ export const FIELDS = [
 type Field = (typeof FIELDS)[number];
 /** Field values as stored: `null` is a cleared field (JSON has no `undefined`). */
 export type StoredFields = Partial<Record<Field, unknown>>;
-export type OutboxEntry =
+/** `attempts`: how many times the pod refused it with an error that may pass (a 5xx, 429…). */
+export type OutboxEntry = (
   | { id: string; kind: "create"; url: string; data: StoredFields }
   | { id: string; kind: "update"; url: string; patch: StoredFields; base: StoredFields }
   /** Add the contact at `url` to the label `label` (a group ID), or remove it. */
-  | { id: string; kind: "label"; url: string; label: string; add: boolean };
+  | { id: string; kind: "label"; url: string; label: string; add: boolean }
+) & { attempts?: number };
 export type OutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const ADDRESS_KEYS = ["street", "locality", "region", "postalCode", "country"] as const;
@@ -68,6 +70,7 @@ function validEntry(value: unknown): value is OutboxEntry {
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
   if (typeof entry.id !== "string" || typeof entry.url !== "string") return false;
+  if (entry.attempts !== undefined && !Number.isSafeInteger(entry.attempts)) return false;
   if (entry.kind === "create")
     return validFields(entry.data) && typeof (entry.data as StoredFields).name === "string";
   if (entry.kind === "label")
@@ -163,15 +166,21 @@ export class ContactsOutbox {
   }
   /**
    * Queue an edit of `url`, whose data as the user saw it was `shown`. It folds into the contact's
-   * queued entry unless that entry is `busy` (being written now): then it queues behind it.
+   * queued entry unless that entry is `busy` (being written, or already saved): then it queues
+   * behind it.
    */
-  queueUpdate(url: string, patch: ContactPatch, shown: ContactData, busy?: string): boolean {
+  queueUpdate(
+    url: string,
+    patch: ContactPatch,
+    shown: ContactData,
+    busy: readonly string[] = [],
+  ): boolean {
     const fields = FIELDS.filter((field) => field in patch);
     const changes = stored(patch, fields);
     const queue = this.list();
     const target = queue.find(
       (entry): entry is Exclude<OutboxEntry, { kind: "label" }> =>
-        entry.url === url && entry.kind !== "label" && entry.id !== busy,
+        entry.url === url && entry.kind !== "label" && !busy.includes(entry.id),
     );
     const fold = (entry: Exclude<OutboxEntry, { kind: "label" }>): OutboxEntry => {
       if (entry.kind === "create")
@@ -196,16 +205,35 @@ export class ContactsOutbox {
     return this.save(entries);
   }
   /** Queue a label change; it replaces an earlier queued change of the same label and contact. */
-  queueLabel(url: string, label: string, add: boolean, busy?: string): boolean {
+  queueLabel(url: string, label: string, add: boolean, busy: readonly string[] = []): boolean {
     const same = (entry: OutboxEntry) =>
-      entry.kind === "label" && entry.url === url && entry.label === label && entry.id !== busy;
+      entry.kind === "label" &&
+      entry.url === url &&
+      entry.label === label &&
+      !busy.includes(entry.id);
     return this.save([
       ...this.list().filter((entry) => !same(entry)),
       { id: crypto.randomUUID(), kind: "label", url, label, add },
     ]);
   }
-  remove(id: string): boolean {
-    return this.save(this.list().filter((entry) => entry.id !== id));
+  remove(...ids: string[]): boolean {
+    return this.save(this.list().filter((entry) => !ids.includes(entry.id)));
+  }
+  /** Count one more refused attempt to save `id`; returns the new count. */
+  attempt(id: string): number {
+    let count = 0;
+    this.save(
+      this.list().map((entry) => {
+        if (entry.id !== id) return entry;
+        count = (entry.attempts ?? 0) + 1;
+        return { ...entry, attempts: count };
+      }),
+    );
+    return count;
+  }
+  /** Discard every queued change. */
+  clear(): boolean {
+    return this.save([]);
   }
   /** What the user sees: the queued contacts and edits over `data`. */
   apply<T extends { people: Snapshot<ContactData>[]; groups: Snapshot<ContactGroupData>[] }>(
@@ -213,11 +241,18 @@ export class ContactsOutbox {
   ): T {
     const entries = this.list();
     if (!entries.length) return data;
+    // Every queued edit of a contact, in order (a later one may wait behind one being saved).
     let people = data.people.map((person) => {
-      const entry = entries.find((item) => item.kind === "update" && item.url === person.url);
-      return entry?.kind === "update"
-        ? { ...person, data: applyContactPatch(person.data, patchOf(entry.patch)) }
-        : person;
+      const edits = entries.filter(
+        (entry): entry is Extract<OutboxEntry, { kind: "update" }> =>
+          entry.kind === "update" && entry.url === person.url,
+      );
+      if (!edits.length) return person;
+      const shown = edits.reduce(
+        (shown, entry) => applyContactPatch(shown, patchOf(entry.patch)),
+        person.data,
+      );
+      return { ...person, data: shown };
     });
     for (const entry of entries) {
       if (entry.kind !== "create" || people.some((person) => person.url === entry.url)) continue;

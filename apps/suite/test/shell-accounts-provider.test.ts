@@ -433,6 +433,8 @@ const notesQueueKey = (account: SuiteAccount, id: string) =>
   `suite.notes.capture-queue.v1\u0000${account.webId}\u0000${id}`;
 const notesChangeKey = (account: SuiteAccount, id: string) =>
   `suite.notes.change-queue.v1\u0000${account.webId}\u0000${id}`;
+const contactsOutboxKey = (account: SuiteAccount, storage = account.storageUrl) =>
+  `suite.contacts.outbox.v1.${account.webId}\u0000${storage}`;
 
 it("removes an account whose backend cannot renew a lost session, instead of asking to sign in again", async () => {
   const first = backend(one);
@@ -616,7 +618,7 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   // The forgotten account's note made offline is kept for it, and the person is told.
   expect(localStorage.getItem(notesQueueKey(two, "a"))).toBe("{}");
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "1 note you made or changed offline is still waiting on this device. It will be saved to your notes when you sign in again.",
+    "1 note you made offline is still waiting on this device. It will be saved when you sign in again.",
     expect.objectContaining({ action: expect.objectContaining({ label: "Discard" }) }),
   );
 });
@@ -635,7 +637,7 @@ it("removes Notes device copies at sign-out and lets the person discard notes ma
   // Kept for this account only until the person decides; never silently.
   expect(localStorage.getItem(notesQueueKey(one, "a"))).toBe("{}");
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "2 notes you made or changed offline are still waiting on this device. They will be saved to your notes when you sign in again.",
+    "2 notes you made offline are still waiting on this device. They will be saved when you sign in again.",
     {
       duration: Number.POSITIVE_INFINITY,
       closeButton: true,
@@ -657,7 +659,7 @@ it("removes Notes device copies at sign-out and lets the person discard notes ma
   expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
   expect(localStorage.getItem(contactsCacheKey(two))).toBeNull();
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "1 note you made or changed offline is still waiting on this device. It will be saved to your notes when you sign in again.",
+    "1 note you made offline is still waiting on this device. It will be saved when you sign in again.",
     expect.anything(),
   );
   const discardAll = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
@@ -671,13 +673,54 @@ it("counts waiting changes to notes in the sign-out notice", async () => {
   await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
   await act(() => accounts.signOut(one.id));
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "2 notes you made or changed offline are still waiting on this device. They will be saved to your notes when you sign in again.",
+    "1 note you made offline and changes to 1 note are still waiting on this device. They will be saved when you sign in again.",
     expect.anything(),
   );
   const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
   discard();
   expect(localStorage.getItem(notesQueueKey(one, "a"))).toBeNull();
   expect(localStorage.getItem(notesChangeKey(one, "b"))).toBeNull();
+});
+
+it("tells the person about queued Contacts changes at sign-out, and discards them on request (review L2)", async () => {
+  localStorage.setItem(contactsOutboxKey(one), "[1,2]");
+  localStorage.setItem(contactsOutboxKey(one, "https://other.example/"), "[3]");
+  localStorage.setItem(contactsOutboxKey(two), "[4]");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOut(one.id));
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "3 changes to your contacts are still waiting on this device. They will be saved when you sign in again.",
+    expect.objectContaining({ action: expect.objectContaining({ label: "Discard" }) }),
+  );
+  const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discard();
+  expect(localStorage.getItem(contactsOutboxKey(one))).toBeNull();
+  expect(localStorage.getItem(contactsOutboxKey(one, "https://other.example/"))).toBeNull();
+  // Another account's queue is not this notice's to discard.
+  expect(localStorage.getItem(contactsOutboxKey(two))).toBe("[4]");
+
+  // Alongside notes, one notice covers both, and its Discard removes both.
+  localStorage.setItem(notesQueueKey(two, "a"), "{}");
+  notices.toast.mockClear();
+  await act(() => accounts.signOutAll());
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 note you made offline and 1 change to your contacts are still waiting on this device. They will be saved when you sign in again.",
+    expect.anything(),
+  );
+  const discardAll = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discardAll();
+  expect(localStorage.getItem(contactsOutboxKey(two))).toBeNull();
+  expect(localStorage.getItem(notesQueueKey(two, "a"))).toBeNull();
+});
+
+it("tells the person about a single queued Contacts change", async () => {
+  localStorage.setItem(contactsOutboxKey(one), "[1]");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOut(one.id));
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 change to your contacts is still waiting on this device. It will be saved when you sign in again.",
+    expect.anything(),
+  );
 });
 
 it("takes back the sign-out notice when that account signs in again (review D6)", async () => {
@@ -688,7 +731,7 @@ it("takes back the sign-out notice when that account signs in again (review D6)"
   await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
   await act(() => accounts.signOutAll());
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "3 notes you made or changed offline are still waiting on this device. They will be saved to your notes when you sign in again.",
+    "3 notes you made offline are still waiting on this device. They will be saved when you sign in again.",
     expect.anything(),
   );
   notices.toast.mockClear();
@@ -699,7 +742,7 @@ it("takes back the sign-out notice when that account signs in again (review D6)"
   });
   expect(notices.toast.dismiss).toHaveBeenCalledExactlyOnceWith("notice-1");
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "1 note you made or changed offline is still waiting on this device. It will be saved to your notes when you sign in again.",
+    "1 note you made offline is still waiting on this device. It will be saved when you sign in again.",
     expect.anything(),
   );
   const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;

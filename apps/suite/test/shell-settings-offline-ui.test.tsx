@@ -2,6 +2,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CALENDAR_CACHE_PREFIX } from "../src/apps/calendar/state/offline-cache";
 import {
   CONTACTS_CACHE_PREFIX,
   CONTACTS_OUTBOX_PREFIX,
@@ -35,6 +36,7 @@ it("clears the signed-in account's app copies and says which offline notes stay"
   localStorage.setItem(`${TASKS_PREFIX}${ALICE}\u0000s`, "{}");
   localStorage.setItem(`${CONTACTS_CACHE_PREFIX}${ALICE}\u0000s`, "{}");
   localStorage.setItem(`${NOTES_SNAPSHOT_PREFIX}${ALICE}\u0000s`, "{}");
+  localStorage.setItem(`${CALENDAR_CACHE_PREFIX}${ALICE}\u0000s`, "{}");
   localStorage.setItem(`${CAPTURE_QUEUE_PREFIX}${ALICE}\u0000one`, "{}");
   render(<OfflineSettings />);
   const dialog = await clear();

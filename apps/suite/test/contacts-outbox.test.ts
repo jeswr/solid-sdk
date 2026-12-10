@@ -1,12 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
 import {
   ContactsController,
+  ContactsOfflineError,
+  MAX_REPLAY_ATTEMPTS,
   OfflineChangeConflict,
   OUTBOX_MEMORY_MESSAGE,
-  retryLater,
+  replayFailure,
   writeMessage,
 } from "../src/apps/contacts/state/controller";
 import { IntentConflictError } from "../src/apps/contacts/state/intents";
@@ -14,6 +17,7 @@ import {
   ContactsReadCache,
   contactsCacheKey,
   countQueuedContactChanges,
+  discardQueuedContactChangesFor,
 } from "../src/apps/contacts/state/offline-cache";
 import {
   CONTACTS_OUTBOX_PREFIX,
@@ -249,12 +253,23 @@ describe("Contacts offline outbox", () => {
       );
     expect(outbox.list()).toEqual([]);
     expect(errors).toHaveBeenCalledWith("Invalid contact reference");
+    // Offline adds go only to a new person document, as `create` names it.
+    await expect(
+      controller.create({ name: "Out" }, `${ROOT}contacts/groups/${crypto.randomUUID()}.ttl`),
+    ).rejects.toThrow("Invalid contact reference");
     // An altered queue is dropped without a write.
+    const uuid = crypto.randomUUID();
     storage.setItem(
       outbox.key,
-      JSON.stringify([
-        { id: "1", kind: "create", url: "https://evil.example/x.ttl", data: { name: "Out" } },
-      ]),
+      JSON.stringify(
+        [
+          "https://evil.example/x.ttl",
+          `${ROOT}contacts/people/x.ttl`,
+          `${ROOT}contacts/groups/${uuid}.ttl`,
+          `${ROOT}contacts/people/nested/${uuid}.ttl`,
+          `${ROOT}contacts/people/${uuid}.ttl.acl`,
+        ].map((url, id) => ({ id: String(id), kind: "create", url, data: { name: "Out" } })),
+      ),
     );
     const writes = pod.writes.length;
     await reconnect();
@@ -436,6 +451,218 @@ describe("Contacts offline outbox", () => {
   });
 });
 
+describe("Contacts outbox replay failures", () => {
+  const AlicePhone = "tel:+441234567";
+  it("drops an edit whose replay throws a plain error, says so, and later edits go straight to the pod", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Lost" });
+    const update = vi
+      .spyOn(controller.model, "updateContact")
+      .mockRejectedValueOnce(new Error("boom"));
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: your storage refused it.",
+    );
+    update.mockRestore();
+    await controller.update(ALICE_ID, { note: "Online" });
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, ALICE)).toContain("Online");
+  });
+
+  it("drops a change the pod forbids (403) and names the contact", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Forbidden" });
+    await controller.setLabel(ALICE_ID, `${FRIENDS}#this`, false);
+    pod.fail = (url, method) =>
+      method !== "GET" && (url === ALICE || url === FRIENDS)
+        ? new Response(null, { status: 403 })
+        : undefined;
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: you can't change this address book any more.",
+    );
+    expect(errors).toHaveBeenCalledTimes(2);
+    expect(podText(pod, ALICE)).not.toContain("Forbidden");
+  });
+
+  it("drops an offline edit that no longer makes a valid contact with the pod's details", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { name: "Alice B" });
+    // Another app gave Alice a phone number this app does not accept.
+    pod.seed(ALICE, podText(pod, ALICE).replace(AlicePhone, "tel:+1555-0100;ext=5"), '"other"');
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: with the contact's current details it isn't a valid contact.",
+    );
+    expect(podText(pod, ALICE)).not.toContain("Alice B");
+    // The next edit, online, is written straight away.
+    await controller.update(ALICE_ID, { phones: ["+441234567"] });
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, ALICE)).toContain(AlicePhone);
+  });
+
+  it("names an add whose replay fails for good", async () => {
+    const { controller, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.create({ name: "Never Nel" });
+    vi.spyOn(controller.model, "planContact").mockRejectedValueOnce(new RangeError("too big"));
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Never Nel” wasn't saved: your storage refused it.",
+    );
+  });
+
+  it("retries a refusal that may pass a few times, quietly, then drops it and says so", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Busy server" });
+    pod.fail = (url, method) =>
+      method !== "GET" && url === ALICE ? new Response(null, { status: 503 }) : undefined;
+    await reconnect();
+    for (let attempt = 1; attempt < MAX_REPLAY_ATTEMPTS; attempt++) {
+      await vi.waitFor(() => expect(outbox.list()[0]?.attempts).toBe(attempt));
+      // Online, the queue is waiting on the pod, not on a connection.
+      expect(controller.getSnapshot()).toMatchObject({ queued: 1 });
+      expect(controller.getSnapshot().queuedOffline).toBeUndefined();
+      await controller.refresh();
+    }
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: your storage kept refusing it.",
+    );
+  });
+
+  it("keeps a change, uncounted, when the pod cannot be reached while the device is online", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    expect(await controller.create({ name: "Patient Pat" })).toContain("#this");
+    expect(controller.getSnapshot().queuedOffline).toBe(true);
+    const fetch = pod.fetch;
+    pod.fetch = async (input, init) => {
+      if ((init?.method ?? "GET") !== "GET") throw offlineError();
+      return fetch(input, init);
+    };
+    await reconnect();
+    expect(outbox.list()).toHaveLength(1);
+    expect(outbox.list()[0]?.attempts).toBeUndefined();
+    expect(errors).not.toHaveBeenCalled();
+    pod.fetch = fetch;
+    await controller.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(podText(pod, PEOPLE)).toContain("Patient Pat");
+  });
+
+  it("discards queued changes on request", async () => {
+    const { controller, pod, outbox, goOffline, reconnect } = await outboxSetup();
+    await goOffline();
+    await controller.create({ name: "Gone Gil" });
+    await controller.update(ALICE_ID, { note: "Gone too" });
+    controller.discardQueued();
+    expect(outbox.list()).toEqual([]);
+    expect(controller.getSnapshot().queued).toBeUndefined();
+    const writes = pod.writes.length;
+    await reconnect();
+    expect(pod.writes).toHaveLength(writes);
+    // Without an outbox there is nothing to discard.
+    const plain = new ContactsController(pod.fetch, ROOT, WEBID, vi.fn());
+    plain.discardQueued();
+    expect(plain.getSnapshot().queued).toBeUndefined();
+  });
+
+  it("reads the address book once after replaying changes to different contacts", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.create({ name: "One" });
+    await controller.create({ name: "Two" });
+    await controller.update(ALICE_ID, { note: "Three" });
+    const reads = pod.requests.length;
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    // Every full load of the address book lists its trash; the create intents read only the book.
+    const loads = pod.requests
+      .slice(reads)
+      .filter((request) => request.url === `${ROOT}contacts/.trash/`);
+    // The reconnecting load, then one reload after all three writes.
+    expect(loads).toHaveLength(2);
+    expect(podText(pod, PEOPLE)).toContain("Two");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("keeps saved changes queued when the reload a later change needs fails, and finishes later", async () => {
+    const { controller, pod, outbox, goOffline, reconnect } = await outboxSetup();
+    await goOffline();
+    const id = await controller.create({ name: "Reload Rae" });
+    await controller.setLabel(id, `${FRIENDS}#this`, true);
+    const fetch = pod.fetch;
+    pod.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (init?.method === "PUT" && String(input) === PEOPLE)
+        pod.fail = (url, method) =>
+          method === "GET" && url === BOOK ? new Response(null, { status: 500 }) : undefined;
+      return response;
+    };
+    await reconnect();
+    expect(controller.getSnapshot().status).toBe("error");
+    expect(outbox.list()).toHaveLength(2);
+    pod.fetch = fetch;
+    pod.fail = undefined;
+    await controller.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(podText(pod, FRIENDS)).toContain(id.replace("#this", ""));
+  });
+
+  it("keeps a saved add queued when the final reload fails, and drops it once seen saved", async () => {
+    const { controller, pod, outbox, goOffline, reconnect } = await outboxSetup();
+    await goOffline();
+    await controller.create({ name: "Final Fay" });
+    const fetch = pod.fetch;
+    pod.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (init?.method === "PUT" && String(input) === PEOPLE)
+        pod.fail = (url, method) =>
+          method === "GET" && url === BOOK ? new Response(null, { status: 500 }) : undefined;
+      return response;
+    };
+    await reconnect();
+    expect(outbox.list()).toHaveLength(1);
+    pod.fetch = fetch;
+    pod.fail = undefined;
+    const writes = pod.writes.length;
+    await controller.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(pod.writes).toHaveLength(writes);
+  });
+
+  it("stops after a dropped change when the address book cannot be reloaded", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Dropped" });
+    await controller.create({ name: "After Ann" });
+    vi.spyOn(controller.model, "updateContact").mockImplementationOnce(async () => {
+      pod.fail = (url, method) =>
+        method === "GET" && url === BOOK ? new Response(null, { status: 500 }) : undefined;
+      throw new Error("boom");
+    });
+    await reconnect();
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: your storage refused it.",
+    );
+    expect(outbox.list().map((entry) => entry.kind)).toEqual(["create"]);
+    pod.fail = undefined;
+    await controller.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(podText(pod, PEOPLE)).toContain("After Ann");
+  });
+});
+
 describe("Contacts outbox storage", () => {
   const update = (patch: StoredFields, base: StoredFields) => ({
     id: "u",
@@ -457,7 +684,7 @@ describe("Contacts outbox storage", () => {
         data: { name: "A", addresses: [{ kind: "home" }, { kind: "work", street: "S" }] },
       },
       { id: "2", kind: "update", url: "b", patch: { note: null, emails: ["x"] }, base: {} },
-      { id: "4", kind: "label", url: "b", label: "g", add: false },
+      { id: "4", kind: "label", url: "b", label: "g", add: false, attempts: 2 },
     ];
     const bad = [
       null,
@@ -481,9 +708,15 @@ describe("Contacts outbox storage", () => {
       { id: "3", kind: "delete", url: "a" },
       { id: "3", kind: "label", url: "a", label: 1, add: true },
       { id: "3", kind: "label", url: "a", label: "g", add: "yes" },
+      { id: "3", kind: "label", url: "a", label: "g", add: true, attempts: "1" },
+      { id: "3", kind: "label", url: "a", label: "g", add: true, attempts: 1.5 },
     ];
     storage.setItem(OUTBOX, JSON.stringify([...good, ...bad]));
     expect(outbox.list()).toEqual(good);
+    // Refused attempts are counted per entry.
+    expect(outbox.attempt("4")).toBe(3);
+    expect(outbox.attempt("2")).toBe(1);
+    expect(outbox.list().map((entry) => entry.attempts)).toEqual([undefined, 1, 3]);
     storage.setItem(OUTBOX, "{}");
     expect(outbox.list()).toEqual([]);
     storage.setItem(OUTBOX, "not json");
@@ -543,14 +776,24 @@ describe("Contacts outbox storage", () => {
 
   it("keeps a change for later only when it may still be saved", () => {
     const write = (status: number) => new ContactsWriteError(status, ALICE, null);
-    for (const status of [401, 403, 408, 429, 500, 503])
-      expect(retryLater(write(status))).toBe(true);
-    for (const status of [400, 404, 409, 412]) expect(retryLater(write(status))).toBe(false);
-    expect(retryLater(new PartialWriteError([ALICE], write(503)))).toBe(true);
-    expect(retryLater(new PartialWriteError([ALICE], write(412)))).toBe(false);
-    expect(retryLater(new IntentConflictError(write(412)))).toBe(false);
-    expect(retryLater(new OfflineChangeConflict("A", "deleted"))).toBe(false);
-    expect(retryLater(offlineError())).toBe(true);
+    for (const status of [401, 408, 429, 500, 503])
+      expect(replayFailure(write(status))).toBe("retry");
+    expect(replayFailure(new RdfFetchError("x", { status: 502 }))).toBe("retry");
+    expect(replayFailure(write(403))).toBe("access");
+    expect(replayFailure(write(412))).toBe("changed");
+    for (const status of [400, 404, 409]) expect(replayFailure(write(status))).toBe("refused");
+    expect(replayFailure(new RdfFetchError("x", { status: 404 }))).toBe("refused");
+    expect(replayFailure(new RdfFetchError("parse"))).toBe("refused");
+    expect(replayFailure(new PartialWriteError([ALICE], write(503)))).toBe("retry");
+    expect(replayFailure(new PartialWriteError([ALICE], write(400)))).toBe("refused");
+    expect(replayFailure(new IntentConflictError(write(412)))).toBe("conflict");
+    expect(replayFailure(new OfflineChangeConflict("A", "deleted"))).toBe("conflict");
+    // Only a request that could not reach the pod waits; any other error drops the change.
+    expect(replayFailure(offlineError(), true)).toBe("wait");
+    expect(replayFailure(new Error("boom"), true)).toBe("wait");
+    expect(replayFailure(new ContactsOfflineError())).toBe("wait");
+    expect(replayFailure(new TypeError("Invalid phone."))).toBe("invalid");
+    expect(replayFailure(new Error("Create an address book first."))).toBe("refused");
   });
 
   it("counts an account's queued changes across its storages without loading the outbox", () => {
@@ -565,6 +808,17 @@ describe("Contacts outbox storage", () => {
     expect(countQueuedContactChanges(WEBID, storage)).toBe(0);
     // Without a storage argument it uses the browser's, which this environment lacks.
     expect(countQueuedContactChanges(WEBID)).toBe(0);
+  });
+
+  it("discards an account's queued changes across its storages, and never throws", () => {
+    const storage = new MemoryIntentStorage();
+    storage.setItem(contactsOutboxKey(WEBID, ROOT), "[1]");
+    storage.setItem(contactsOutboxKey(WEBID, "https://other.example/"), "[2]");
+    storage.setItem(contactsOutboxKey(`${WEBID}x`, ROOT), "[3]");
+    discardQueuedContactChangesFor(WEBID, storage);
+    expect([...storage.values.keys()]).toEqual([contactsOutboxKey(`${WEBID}x`, ROOT)]);
+    // Without a storage argument it uses the browser's, which this environment lacks.
+    expect(() => discardQueuedContactChangesFor(WEBID)).not.toThrow();
   });
 
   it("names its conflicts for the user", () => {
