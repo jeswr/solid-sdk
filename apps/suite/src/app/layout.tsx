@@ -1,12 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { localeBootScript } from "@jeswr/suite-i18n";
 import { onest, sourceCode, sourceSerif } from "@jeswr/suite-ui/fonts";
 import { oklchToHex, tokens } from "@jeswr/suite-ui/tokens";
 import type { Metadata, Viewport } from "next";
 import { NativeStartupGate } from "@/components/native-startup-gate";
 import { SkipLink } from "@/shell/i18n";
 import { suiteEnv } from "@/shell/lib/env";
+import { LOCALE_BOOT_SCRIPT } from "@/shell/lib/locale-boot";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -41,7 +41,7 @@ export const metadata: Metadata = {
 };
 /** Sets lang/dir before hydration; the native build hashes this inline script into its CSP. */
 // biome-ignore lint/style/useNamingConvention: React's raw-HTML prop shape.
-const LOCALE_BOOT = { __html: localeBootScript() };
+const LOCALE_BOOT = { __html: LOCALE_BOOT_SCRIPT };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const app = (
     <Providers environment={suiteEnv()}>
