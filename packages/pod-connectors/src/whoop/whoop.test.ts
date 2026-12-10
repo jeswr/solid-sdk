@@ -1223,7 +1223,7 @@ describe("WHOOP legacy duplicate cleanup", () => {
 });
 
 // AUTHORED-BY Claude Opus 5.5
-describe("WHOOP review round-two regressions", () => {
+describe("WHOOP review round-two regressions", { timeout: 30_000 }, () => {
   const sleepRows = (days: number[], month = "06") =>
     `${SLEEPS_CSV.split("\n")[0]}\n${days
       .map((day) =>

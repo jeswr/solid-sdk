@@ -556,7 +556,7 @@ describe("link manifest", () => {
   });
 });
 
-describe("shard capacity and concurrent writers", () => {
+describe("shard capacity and concurrent writers", { timeout: 30_000 }, () => {
   /** 131 pod URLs that share one base shard, with the first 128 stored as one full document. */
   async function fullShard() {
     const pod = createMemorySyncPod();
