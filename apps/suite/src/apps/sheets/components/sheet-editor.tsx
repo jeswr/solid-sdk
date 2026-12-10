@@ -410,15 +410,20 @@ export function SheetEditor({ container }: { container: string }) {
   statusRef.current = state.status;
   const reloadRef = useRef(state.reload);
   reloadRef.current = state.reload;
+  // The grid stays locked while it reloads: a cell typed meanwhile would be scheduled on
+  // the retired log and then dropped by the reload's reset (sst-yb8x D2).
+  const [refreshing, setRefreshing] = useState(false);
   const onStale = useCallback(() => {
     if (statusRef.current !== "saved") return;
+    setRefreshing(true);
     void reloadRef
       .current()
       .then(() => {
         setChartRevision((revision) => revision + 1);
         setGrid((current) => ({ container, revision: (current?.revision ?? 0) + 1 }));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setRefreshing(false));
   }, [container]);
   const onMounted = useCallback((id: string | undefined, logged: boolean) => {
     mountedId.current = id;
@@ -771,7 +776,7 @@ export function SheetEditor({ container }: { container: string }) {
                 onReady={setChartEngine}
                 readOnly={state.readOnly}
                 collaborative={state.workbook.account !== true}
-                locked={viewingHistory}
+                locked={viewingHistory || refreshing}
                 offlineCopy={state.offlineCopy !== undefined}
                 onMounted={onMounted}
                 onStale={onStale}
