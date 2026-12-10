@@ -27,6 +27,7 @@ import {
   useState,
 } from "react";
 import type { Message } from "../lib/client";
+import { personLabel } from "../lib/text";
 import {
   buildTimeline,
   mainTimeline,
@@ -139,7 +140,8 @@ function MessageArticle({
   }, [message.reactions]);
   const { shown, hidden } = visibleReactions(message.reactions);
   const profile = useProfile(message.author ?? "");
-  const name = profile.displayName || message.author || "Unknown author";
+  const name =
+    profile.displayName || (message.author ? personLabel(message.author) : "Unknown author");
   const time = message.published ? formatTime(message.published) : "Unknown time";
   return (
     <article

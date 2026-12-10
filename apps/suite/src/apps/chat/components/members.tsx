@@ -110,7 +110,7 @@ export function RemoveMember({ room, webId, name }: { room: Room; webId: string;
       accessibleLabel={`Remove ${name}`}
       busyLabel="Removing…"
       title={<>Remove {name} from this room?</>}
-      description="They will no longer be able to read or post here. Messages and files they already shared stay in the room."
+      description="They will no longer be able to read or post here. Messages and files they already shared stay in the room; you can delete their files from the Files list."
       run={() => actions.removeMembers(room.url, [webId])}
       done="Removed from this room"
       failed={(failure) =>
@@ -122,8 +122,19 @@ export function RemoveMember({ room, webId, name }: { room: Room; webId: string;
   );
 }
 
-/** Delete a file the reader attached. Messages that linked to it keep a link that no longer opens. */
-export function DeleteFile({ room, file }: { room: Room; file: string }) {
+/**
+ * Delete a file the reader attached, or (`moderate`) one a former member attached in a room the
+ * reader created. Messages that linked to it keep a link that no longer opens.
+ */
+export function DeleteFile({
+  room,
+  file,
+  moderate = false,
+}: {
+  room: Room;
+  file: string;
+  moderate?: boolean;
+}) {
   const actions = useChatActions();
   return (
     <ConfirmAction
@@ -131,8 +142,8 @@ export function DeleteFile({ room, file }: { room: Room; file: string }) {
       accessibleLabel={`Delete ${attachmentLabel(file)}`}
       busyLabel="Deleting…"
       title={`Delete ${attachmentLabel(file)}?`}
-      description="Everyone in this room loses the file. Messages that link to it will show a link that no longer opens. This can't be undone."
-      run={() => actions.deleteAttachment(room.url, file)}
+      description={`${moderate ? "Someone who has left this room shared this file. " : ""}Everyone in this room loses the file. Messages that link to it will show a link that no longer opens. This can't be undone.`}
+      run={() => actions.deleteAttachment(room.url, file, moderate)}
       done="File deleted"
       failed={() => "Couldn't delete the file. Try again."}
     />

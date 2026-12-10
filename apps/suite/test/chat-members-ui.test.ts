@@ -28,6 +28,9 @@ import { RoomView } from "../src/apps/chat/components/room";
 const ROOT = "https://alice.example/";
 const ME = `${ROOT}profile#me`;
 const BOB = "https://bob.example/#me";
+/** How the details pane labels Bob and Carol, whose profiles give no name. */
+const BOB_LABEL = "bob.example";
+const CAROL_LABEL = "carol.example";
 const CAROL = "https://carol.example/#me";
 afterEach(() => {
   vi.restoreAllMocks();
@@ -45,11 +48,14 @@ function setup() {
   };
   return new ChatClient(pod.fetch, ROOT, ME);
 }
-async function details(url: string) {
+async function details(url: string, member = BOB_LABEL) {
   const view = await mount(h(ChatApp, { children: h(RoomView, { url }) }));
   await key(view.host.querySelector("main") as HTMLElement, "]");
   const pane = () => view.host.querySelector(".chat-details") as HTMLElement;
-  await vi.waitFor(() => expect(pane().textContent).toContain(BOB));
+  await vi.waitFor(() => expect(pane().textContent).toContain(member));
+  // Plain language: names (or a plain label), never a WebID.
+  expect(pane().textContent).not.toContain("#me");
+  expect(pane().textContent).not.toContain("https://");
   return { view, pane };
 }
 const buttons = (root: ParentNode, name: string) =>
@@ -80,7 +86,15 @@ it("removes a member after confirmation, and keeps them listed when cancelled", 
   const { pane } = await details(room.url);
   // One Remove per other member; none for the creator.
   expect(buttons(pane(), "Remove")).toHaveLength(2);
-  const bobItem = [...pane().querySelectorAll("li")].find((li) => li.textContent?.includes(BOB));
+  const bobItem = [...pane().querySelectorAll("li")].find((li) =>
+    li.textContent?.includes(BOB_LABEL),
+  );
+  // A named member shows their name, with their host underneath to tell same names apart.
+  const aliceItem = [...pane().querySelectorAll("li")].find(
+    (li) => li.querySelector("strong")?.textContent === "Alice",
+  );
+  expect(aliceItem?.querySelector(".chat-member-host")?.textContent).toBe("alice.example");
+  expect(bobItem?.querySelector(".chat-member-host")).toBeNull();
   // Each Remove button is named for its person, by name rather than address once known.
   const bobName = bobItem?.querySelector("strong")?.textContent;
   expect(buttons(bobItem as HTMLElement, "Remove")[0]?.getAttribute("aria-label")).toBe(
@@ -90,12 +104,12 @@ it("removes a member after confirmation, and keeps them listed when cancelled", 
   expect(dialog()?.textContent).toContain("Messages and files they already shared stay");
   await click(buttons(dialog() as HTMLElement, "Cancel")[0] as Element);
   await vi.waitFor(() => expect(dialog()).toBeNull());
-  expect(pane().textContent).toContain(BOB);
+  expect(pane().textContent).toContain(BOB_LABEL);
   await click(buttons(bobItem as HTMLElement, "Remove")[0] as Element);
   await click(buttons(dialog() as HTMLElement, "Remove")[0] as Element);
-  await vi.waitFor(() => expect(pane().textContent).not.toContain(BOB));
+  await vi.waitFor(() => expect(pane().textContent).not.toContain(BOB_LABEL));
   expect(dialog()).toBeNull();
-  expect(pane().textContent).toContain(CAROL);
+  expect(pane().textContent).toContain(CAROL_LABEL);
   expect((await client.room(room.url)).members).toEqual([ME, CAROL].sort());
 });
 
@@ -148,6 +162,28 @@ it("deletes the reader's own attachment from the Files list after confirmation",
   expect(await client.files(room.url)).not.toContain(mine);
 });
 
+it("lets the creator delete a file a removed member shared, and nobody else's", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Team", members: [BOB, CAROL] });
+  const pod = mocks.session as ChatSession;
+  const file = (name: string) => Object.assign(new Blob(["x"], { type: "text/plain" }), { name });
+  const bobs = await new ChatClient(pod.fetch, ROOT, BOB).attach(room.url, file("notes.txt"));
+  await new ChatClient(pod.fetch, ROOT, CAROL).attach(room.url, file("plan.pdf"));
+  await client.removeMembers(room.url, [BOB]);
+  const { pane } = await details(room.url, CAROL_LABEL);
+  await vi.waitFor(() => expect(pane().textContent).toContain("notes.txt"));
+  // Carol is still a member: her file stays hers. Bob's can be moderated.
+  expect(buttons(pane(), "Delete").map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Delete notes.txt",
+  ]);
+  await click(buttons(pane(), "Delete")[0] as Element);
+  expect(dialog()?.textContent).toContain("Someone who has left this room shared this file.");
+  await click(buttons(dialog() as HTMLElement, "Delete")[0] as Element);
+  await vi.waitFor(() => expect(pane().textContent).not.toContain("notes.txt"));
+  expect(await client.files(room.url)).not.toContain(bobs);
+  expect(pane().textContent).toContain("plan.pdf");
+});
+
 it("shows a SolidOS chat read-only, with no composer, reactions or replies", async () => {
   setup();
   const pod = mocks.session as ChatSession;
@@ -173,4 +209,43 @@ it("shows a SolidOS chat read-only, with no composer, reactions or replies", asy
   expect(view.host.querySelector('button[aria-label="Add reaction"]')).toBeNull();
   await click(buttons(view.host, "Add to my chats")[0] as Element);
   await vi.waitFor(() => expect(buttons(view.host, "Add to my chats")).toHaveLength(0));
+});
+
+it("lists SolidOS chats from the type index in the sidebar, once, until added to my chats", async () => {
+  setup();
+  const pod = mocks.session as ChatSession;
+  const turtle = { "content-type": "text/turtle" };
+  const put = (url: string, body: string) =>
+    pod.fetch(url, { method: "PUT", headers: turtle, body });
+  const chat = (name: string) => `${ROOT}${name}/`;
+  for (const name of ["old", "kept"])
+    await put(
+      `${chat(name)}index.ttl`,
+      `<#this> a <http://www.w3.org/ns/pim/meeting#LongChat>; <http://purl.org/dc/elements/1.1/title> "${name} chat".`,
+    );
+  await put(
+    `${ROOT}profile`,
+    `<#me> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${ROOT}settings/index.ttl>.`,
+  );
+  await put(
+    `${ROOT}settings/index.ttl`,
+    `<> a <http://www.w3.org/ns/solid/terms#TypeIndex>.
+${["old", "kept"]
+  .map(
+    (name) =>
+      `<#${name}> a <http://www.w3.org/ns/solid/terms#TypeRegistration>; <http://www.w3.org/ns/solid/terms#forClass> <http://www.w3.org/ns/pim/meeting#LongChat>; <http://www.w3.org/ns/solid/terms#instance> <${chat(name)}index.ttl#this>.`,
+  )
+  .join("\n")}`,
+  );
+  // One of them is already in the room list: it shows there, not twice.
+  await new ChatClient(pod.fetch, ROOT, ME).join(chat("kept"));
+  const view = await mount(h(ChatApp, { children: h("div") }));
+  const section = () =>
+    [...view.host.querySelectorAll(".chat-sidebar section")].find(
+      (node) => node.querySelector("h2")?.textContent === "Made in SolidOS",
+    );
+  await vi.waitFor(() => expect(section()?.textContent).toContain("old chat"));
+  expect(section()?.textContent).not.toContain("kept chat");
+  expect(view.host.querySelector(".chat-sidebar")?.textContent).toContain("kept chat");
+  expect(section()?.querySelector("a")?.getAttribute("href")).toMatch(/^\/chat\/r\//);
 });

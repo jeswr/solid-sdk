@@ -34,6 +34,7 @@ import { AppHeading, useAppShell } from "@/shell/app-frame";
 import { RequiresOnline } from "@/shell/sync/requires-online";
 import type { Message } from "../lib/client";
 import { messageResource, roomContainer } from "../lib/model";
+import { personLabel } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
 import {
   useAccessUnchecked,
@@ -136,7 +137,7 @@ function TaskDialog({
 }
 function MemberAvatar({ webId }: { webId: string }) {
   const { displayName } = useProfile(webId);
-  const name = displayName || webId;
+  const name = displayName || personLabel(webId);
   return (
     <li className="chat-member" title={name}>
       <span aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>

@@ -1,6 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
 import { afterEach, expect, it, vi } from "vitest";
-import { ChatClient, ownAttachment, type Room } from "../src/apps/chat/lib/client";
+import {
+  ChatClient,
+  formerAttachment,
+  ownAttachment,
+  type Room,
+} from "../src/apps/chat/lib/client";
 import {
   ChatIoError,
   createRoom,
@@ -116,4 +121,77 @@ it("deletes through the client, and knows which files are the reader's own", asy
   await expect(
     client.deleteAttachment("https://evil.example/chat/rooms/x/", mine),
   ).rejects.toThrow();
+});
+
+// Review L2: the creator may delete files a former member attached; nothing else changes.
+it("lets only the creator delete a former member's files, and only those", async () => {
+  const Carol = "https://carol.example/#me";
+  const pod = createDemoPod({ root: ROOT });
+  await createRoom(pod.fetch, ROOT, "team", {
+    name: "Team",
+    creator: ALICE,
+    created: AT,
+    members: [BOB, Carol],
+  });
+  const bobs = await uploadAttachment(pod.fetch, ROOM, BOB, file("notes.txt"));
+  const carols = await uploadAttachment(pod.fetch, ROOM, Carol, file("plan.pdf"));
+  const bob = await memberContainer(ROOM, BOB);
+  // While Bob is a member his files are his own, also for the creator's moderation.
+  await expect(
+    deleteAttachment(pod.fetch, ROOM, ALICE, bobs, { moderate: true }),
+  ).rejects.toMatchObject({ code: "invalid-input" });
+  await new ChatClient(pod.fetch, ROOT, ALICE).removeMembers(ROOM, [BOB]);
+  const room = await new ChatClient(pod.fetch, ROOT, ALICE).room(ROOM);
+  expect(room.formerContainers).toEqual([{ url: bob, owner: BOB }]);
+  // A current member's file, a non-creator moderating, and the plain path all refuse.
+  await expect(
+    deleteAttachment(pod.fetch, ROOM, ALICE, carols, { moderate: true }),
+  ).rejects.toMatchObject({ code: "invalid-input" });
+  await expect(
+    deleteAttachment(pod.fetch, ROOM, Carol, bobs, { moderate: true }),
+  ).rejects.toMatchObject({ code: "not-author" });
+  await expect(deleteAttachment(pod.fetch, ROOM, ALICE, bobs)).rejects.toMatchObject({
+    code: "invalid-input",
+  });
+  // Only a Chat-named file directly in the former member's folder: never chat data, an ACL,
+  // the folder itself, a nested path, a query or fragment, or a look-alike folder name.
+  const fetch = vi.fn(pod.fetch);
+  for (const url of [
+    bob,
+    `${bob}2026/11/11.ttl`,
+    `${bob}.acl`,
+    `${bob}.meta`,
+    `${bob}sub/notes.txt`,
+    `${bob}notes.txt?x=1`,
+    `${bob}notes.txt#x`,
+    `${bob}%2E%2E/notes.txt`,
+    `${bob.slice(0, -1)}x/notes.txt`,
+    `${ROOM}index.ttl`,
+  ])
+    await expect(
+      deleteAttachment(fetch, ROOM, ALICE, url, { moderate: true }),
+    ).rejects.toMatchObject({ code: "invalid-input" });
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+  await deleteAttachment(pod.fetch, ROOM, ALICE, bobs, { moderate: true });
+  expect((await loadRoomFiles(pod.fetch, ROOM, { reader: ALICE })).files).toEqual([carols]);
+});
+
+it("offers moderation only to the creator, for files directly in a former member's folder", () => {
+  const former = { url: `${ROOM}members/${"b".repeat(32)}/`, owner: BOB };
+  const room: Room = {
+    url: ROOM,
+    name: "Team",
+    members: [ALICE],
+    creator: ALICE,
+    created: undefined,
+    memberContainers: [],
+    formerContainers: [former],
+    isDirect: false,
+  };
+  expect(formerAttachment(room, ALICE, `${former.url}notes.txt`)).toBe(true);
+  expect(formerAttachment(room, BOB, `${former.url}notes.txt`)).toBe(false);
+  expect(formerAttachment(room, ALICE, `${former.url}x/notes.txt`)).toBe(false);
+  expect(formerAttachment(room, ALICE, `${ROOM}notes.txt`)).toBe(false);
+  const { formerContainers: _, ...current } = room;
+  expect(formerAttachment(current, ALICE, `${former.url}notes.txt`)).toBe(false);
 });
