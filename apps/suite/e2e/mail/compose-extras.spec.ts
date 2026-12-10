@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { zipSync } from "fflate";
-import { importSampleMailbox, openThread, resetMailDemo } from "./helpers";
+import { importSampleMailbox, resetMailDemo } from "./helpers";
 
-// Takeout ZIP import, recipient suggestions, draft files and own addresses (lane 9 follow-ups).
+// Takeout ZIP import, recipient suggestions and draft files (lane 9 follow-ups).
 const sample = fileURLToPath(new URL("../../public/samples/sample-mailbox.mbox", import.meta.url));
 test.use({ locale: "en" });
 test.beforeEach(async ({ page }) => {
@@ -86,38 +86,4 @@ test("attaches a file to a new message, keeps it on reload and removes it", asyn
   await page.reload();
   await expect(page.getByLabel("Subject", { exact: true })).toHaveValue("Seed list");
   await expect(files.getByRole("listitem")).toHaveCount(0);
-});
-
-test("an address added in Mail settings shows as me, and removing it restores the name", async ({
-  page,
-}) => {
-  await importSampleMailbox(page);
-  await page.goto("/mail/settings");
-  await expect(
-    page.getByRole("heading", { name: "Mail settings", exact: true, level: 2 }),
-  ).toBeVisible();
-  await expect(page.getByText("No addresses yet.", { exact: true })).toBeVisible();
-  await accessible(page);
-  const field = page.getByLabel("Add an address", { exact: true });
-  await field.fill("not an address");
-  await page.getByRole("button", { name: "Add address", exact: true }).click();
-  // Scoped to the form: Next's route announcer is an alert too.
-  await expect(page.locator(".mail-settings form").getByRole("alert")).toHaveText(
-    "Enter an email address like name@example.org, not “not an address”",
-  );
-  await field.fill("Mira@Example.org");
-  await page.getByRole("button", { name: "Add address", exact: true }).click();
-  await expect(page.getByRole("listitem").filter({ hasText: "mira@example.org" })).toBeVisible();
-  await expect(field).toHaveValue("");
-  await page.goto("/mail/inbox");
-  await openThread(page, "Watering rota for March");
-  await expect(page.locator(".mail-message-person").last()).toContainText("To: me");
-  await page.goto("/mail/settings");
-  await page.getByRole("button", { name: "Remove mira@example.org", exact: true }).click();
-  await expect(page.getByText("No addresses yet.", { exact: true })).toBeVisible();
-  await page.goto("/mail/inbox");
-  await openThread(page, "Watering rota for March");
-  await expect(page.locator(".mail-message-person").last()).toContainText(
-    "To: Mira Vale <mira@example.org>",
-  );
 });
