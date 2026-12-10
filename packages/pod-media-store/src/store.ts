@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Codex GPT-6
 import { displayNameOf, type Entry } from "@jeswr/storage-client";
 import { isExactChildUrl, retryOnConflict } from "@jeswr/storage-client/helpers";
 import { decodeCursor, encodeCursor, type ListPosition } from "./cursor.js";
@@ -44,6 +45,7 @@ import type {
   MediaItem,
   MediaStore,
   MediaStoreOptions,
+  MonthShard,
   PendingDelete,
   PutInput,
   PutOutcome,
@@ -56,9 +58,12 @@ import type {
   SweepOptions,
   SweepSummary,
   WithdrawResult,
+  YearShard,
 } from "./types.js";
 
 const MiB = 1024 * 1024;
+// ADR-003 bounds each container listing to this many pages.
+const MAX_LISTING_PAGES = 10_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAME_TAKEN = ["conflict", "precondition-failed"];
 /** Media names this store creates on Solid: `<hash>.<ext>` and `<hash>-thumb.<ext>`. */
@@ -107,16 +112,6 @@ const usable = (value: Sniffed | undefined): value is Sniffed =>
   value !== undefined &&
   /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(value.contentType) &&
   /^\.[a-z0-9]{1,8}$/.test(value.extension);
-
-const sameContainer = (a: string, b: string): boolean => {
-  try {
-    const left = new URL(a);
-    const right = new URL(b);
-    return left.origin === right.origin && left.pathname === right.pathname;
-  } catch {
-    return false;
-  }
-};
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -1021,73 +1016,134 @@ export async function openMediaStore<T, I>(
       ? (entry.size ?? 0) <= maxDescriptionBytes
       : DESCRIPTION_TYPES.has(baseType(entry.contentType)));
 
-  interface Shard {
-    key: string;
-    url: string;
-  }
+  type Folder = Pick<YearShard, "key" | "url">;
+  const shardOrder = (a: Folder, b: Folder) =>
+    b.key.localeCompare(a.key) || a.url.localeCompare(b.url);
 
-  /** Shard containers, newest month first (equal labels by URL), from `from` onwards. */
-  async function collectShards(
-    lib: string,
-    from: { shard: string; shardUrl: string } | undefined,
+  async function namedContainers(
+    parent: string,
+    pattern: RegExp,
     signal: AbortSignal | undefined,
     skipped: SkipCounts,
-  ): Promise<Shard[]> {
-    const named = async (parent: string, pattern: RegExp) => {
-      const out: { label: string; url: string }[] = [];
-      for await (const entry of storage.listAll(parent, { signal })) {
-        const label = lws ? displayNameOf(entry) : segmentOf(entry.url);
-        if (entry.kind === "container" && pattern.test(label) && isMember(parent, entry.url)) {
-          out.push({ label, url: entry.url });
-        } else {
-          skipped.foreign++;
+  ): Promise<Folder[]> {
+    // Offset-based LWS pages may overlap. A repeated container is still the same folder.
+    const folders = new Map<string, Folder>();
+    throwIfAborted(signal);
+    for await (const entry of storage.listAll(parent, { signal })) {
+      if (
+        entry.kind === "container" &&
+        entry.url !== parent &&
+        entry.url !== library &&
+        entry.url !== storage.root &&
+        isMember(parent, entry.url) &&
+        (lws || entry.url.endsWith("/"))
+      ) {
+        const key = lws ? displayNameOf(entry) : segmentOf(entry.url);
+        if (pattern.test(key)) {
+          folders.set(entry.url, { key, url: entry.url });
+          continue;
         }
       }
-      return out;
-    };
-    const all: Shard[] = [];
-    for (const year of await named(lib, YEAR)) {
-      if (from !== undefined && year.label > from.shard.slice(0, 4)) continue;
-      for (const month of await named(year.url, MONTH)) {
-        all.push({ key: `${year.label}/${month.label}`, url: month.url });
-      }
+      skipped.foreign++;
     }
-    // Two containers may carry one label on LWS (a POST never conflicts): the URL breaks ties,
-    // so a cursor naming one of them resumes in the right place.
-    all.sort((a, b) => b.key.localeCompare(a.key) || a.url.localeCompare(b.url));
-    const shards = all.filter(
-      (shard) =>
-        from === undefined ||
-        !(shard.key > from.shard || (shard.key === from.shard && shard.url < from.shardUrl)),
-    );
-    for (const shard of shards) verifiedShards.add(shard.url);
-    return shards;
+    throwIfAborted(signal);
+    return [...folders.values()].sort(shardOrder);
+  }
+
+  async function collectShards(
+    lib: string,
+    from: ListPosition | undefined,
+    signal: AbortSignal | undefined,
+    skipped: SkipCounts,
+  ): Promise<YearShard[]> {
+    const years: YearShard[] = [];
+    for (const year of await namedContainers(lib, YEAR, signal, skipped)) {
+      if (from !== undefined && year.key > from.shard.slice(0, 4)) continue;
+      const months: MonthShard[] = [];
+      for (const month of await namedContainers(year.url, MONTH, signal, skipped)) {
+        const key = `${year.key}/${month.key}`;
+        if (
+          from !== undefined &&
+          (key > from.shard || (key === from.shard && month.url.localeCompare(from.shardUrl) < 0))
+        )
+          continue;
+        months.push({ key, url: month.url });
+        verifiedShards.add(month.url);
+      }
+      years.push({ ...year, months });
+    }
+    return years;
+  }
+
+  // Duplicate year labels on LWS can interleave. Sort globally before paging all months.
+  const monthsOf = (years: readonly YearShard[]) =>
+    years.flatMap((year) => year.months).sort(shardOrder);
+
+  async function listShards(signal: AbortSignal | undefined): Promise<YearShard[]> {
+    const lib = library ?? (await discover(signal));
+    return lib === null ? [] : collectShards(lib, undefined, signal, emptySkips());
+  }
+
+  // Keep one bounded continuation so sequential pages on this store resume directly.
+  let continuation: { shard: string; page: string; visited: Set<string> } | undefined;
+
+  /** Follow only links supplied by this container. For a cold cursor, rebuild the visited set from
+   * the first page so a cycle spanning multiple public list calls cannot repeat items forever. */
+  async function* monthPages(shard: string, start: string | null, signal: AbortSignal | undefined) {
+    const cached =
+      continuation?.shard === shard && continuation.page === start ? continuation : undefined;
+    // One walker owns a visited set. Concurrent callers can independently replay the cursor.
+    continuation = undefined;
+    const visited = cached?.visited ?? new Set<string>();
+    let page: string | null = cached?.page ?? null;
+    let reached = false;
+    do {
+      throwIfAborted(signal);
+      visited.add(page ?? shard);
+      const listing = await storage.list(shard, {
+        ...(page === null ? {} : { cursor: { url: page } }),
+        signal,
+      });
+      throwIfAborted(signal);
+      const next: string | null = listing.next?.url ?? null;
+      if (next !== null && (visited.has(next) || visited.size >= MAX_LISTING_PAGES))
+        throw fail("failed", "storage");
+      if (page === start) reached = true;
+      if (reached) yield { listing, page, visited };
+      page = next;
+    } while (page !== null);
+    if (!reached) throw fail("failed", "invalid-cursor");
   }
 
   async function list(opts: ListOptions): Promise<ListPage<T>> {
-    const { signal } = opts;
+    const { signal, shard: selected } = opts;
     const limit = opts.limit ?? 50;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
       throw fail("failed", "invalid-input");
     const position = opts.cursor === undefined ? undefined : decodeCursor(opts.cursor);
+    if (selected !== undefined) {
+      requireUrl(selected);
+      if (position !== undefined && position.shardUrl !== selected)
+        throw fail("failed", "invalid-cursor");
+    }
     const skipped = emptySkips();
     const items: MediaItem<T>[] = [];
     const found = library ?? (await discover(signal));
     const walk = async (lib: string): Promise<ListPage<T>> => {
-      const shards = await collectShards(lib, position, signal, skipped);
+      const all = monthsOf(await collectShards(lib, position, signal, skipped));
+      const shards = selected === undefined ? all : all.filter((month) => month.url === selected);
+      if (selected !== undefined && shards.length === 0) throw fail("not-found", "out-of-scope");
       for (const [at, shard] of shards.entries()) {
         const resume: ListPosition | undefined =
           position?.shard === shard.key && position.shardUrl === shard.url ? position : undefined;
-        let page: string | null = resume?.page ?? null;
-        let offset = resume?.offset ?? 0;
-        if (page !== null && !sameContainer(page, shard.url)) {
+        if (selected !== undefined && position !== undefined && resume === undefined)
           throw fail("failed", "invalid-cursor");
-        }
-        for (;;) {
-          const listing = await storage.list(shard.url, {
-            ...(page === null ? {} : { cursor: { url: page } }),
-            signal,
-          });
+        let offset = resume?.offset ?? 0;
+        for await (const { listing, page, visited } of monthPages(
+          shard.url,
+          resume?.page ?? null,
+          signal,
+        )) {
           const candidates: Entry[] = [];
           for (const entry of listing.items) {
             if (!isMember(shard.url, entry.url)) skipped.outOfScope++;
@@ -1113,9 +1169,10 @@ export async function openMediaStore<T, I>(
           }
           const nextPage = listing.next?.url ?? null;
           if (items.length >= limit) {
-            const resumeAt = (target: Shard, at: string | null, from: number) =>
+            const resumeAt = (target: MonthShard, at: string | null, from: number) =>
               encodeCursor({ shard: target.key, shardUrl: target.url, page: at, offset: from });
             if (index < candidates.length || nextPage !== null) {
+              if (page !== null) continuation = { shard: shard.url, page, visited };
               return { items, next: resumeAt(shard, page, index), skipped };
             }
             const following = shards[at + 1];
@@ -1125,8 +1182,6 @@ export async function openMediaStore<T, I>(
               skipped,
             };
           }
-          if (nextPage === null) break;
-          page = nextPage;
           offset = 0;
         }
       }
@@ -1704,7 +1759,7 @@ export async function openMediaStore<T, I>(
     if (lib === null) return summary;
     const old = (entry: Entry): boolean =>
       entry.modified !== null && now() - entry.modified.getTime() >= minAgeMs;
-    for (const shard of await collectShards(lib, undefined, signal, emptySkips())) {
+    for (const shard of monthsOf(await collectShards(lib, undefined, signal, emptySkips()))) {
       const referenced = new Set<string>();
       const shells: string[] = [];
       const media: Entry[] = [];
@@ -1764,6 +1819,7 @@ export async function openMediaStore<T, I>(
       ),
     ensureLibrary: (options) => run(options?.signal, () => ensure(options?.signal)),
     put: (input) => run(input?.signal, () => put(input)),
+    listShards: (opts) => run(opts?.signal, () => listShards(opts?.signal)),
     list: (opts = {}) => run(opts.signal, () => list(opts)),
     get: (url, signal) => run(signal, () => get(url, signal)),
     update: (url, mutate, opts = {}) => run(opts.signal, () => update(url, mutate, opts.signal)),

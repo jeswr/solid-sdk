@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Codex GPT-6
+export type { AnimationState } from "./animation.js";
 export { type Dimensions, imageDimensions } from "./dimensions.js";
 export type { MediaError, MediaErrorCode, Result } from "./errors.js";
 export {

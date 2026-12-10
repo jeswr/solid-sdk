@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # @jeswr/pod-media-loader
 
@@ -116,7 +117,7 @@ A grid of N tiles must not try to hold N full-size images. In short:
 | Export | Meaning |
 | --- | --- |
 | `createMediaLoader(options)` | `{ storage, scope, maxBytes, maxTotalBytes, maxEntries, assumedBytes?, budgetWaitMs?, maxPixels?, maxConcurrent?, readTimeoutMs?, getSessionKey?, sniff?, allow?, objectUrls? }`. Invalid limits throw `RangeError`; invalid `allow` entries or container URLs throw a fixed-message `TypeError`, at creation only. |
-| `loader.acquire(url, { signal?, inert? })` | `Promise<Result<{ url, contentType, bytes, release() }>>`. Never throws. |
+| `loader.acquire(url, { signal?, inert? })` | `Promise<Result<{ url, contentType, bytes, animated?, release() }>>`. Never throws. |
 | `loader.revalidate(url, { signal? })` | Conditional re-read (`If-None-Match` with the remembered ETag, cache bypassed). `{ changed }`. |
 | `loader.invalidate(url)` | Notification hook: drop the entry, stop sharing any read in flight, and make the next read bypass the HTTP cache. |
 | `loader.purge()` / `loader.resume()` | Revoke everything and abort reads; refuse (`purged`) until resumed. |
@@ -137,6 +138,24 @@ backslash, a length over 2048, and any percent-encoded control character, `.`, `
 (`%2e`, `%2f`, `%5c`, `%3f`, `%23`, `%00`..`%1f`, `%7f`; a file name containing `%2e` is therefore
 refused). Double-encoded forms such as `%252f` pass: they are literal text, not delimiters, to a
 server that decodes once.
+
+### Image animation
+
+On a successful image acquire, `result.value.animated` is `"animated"`, `"still"` or
+`"unknown"` (exported type `AnimationState`). Other media and opaque download handles
+have `undefined`. The loader derives this once per downloaded version from at most the first
+64 KiB. Cached handles share the result.
+
+| Image | Evidence used |
+| --- | --- |
+| GIF | A second image descriptor or a NETSCAPE2.0 / ANIMEXTS1.0 loop extension identifies animation. A single frame ending at a trailer within the prefix is still. |
+| WebP | The VP8X animation bit or an ANIM or ANMF chunk identifies animation. Chunk sizes and RIFF padding determine where the next header starts. |
+| PNG | An acTL before the first IDAT identifies animation. Reaching IDAT first identifies a still image. |
+| AVIF | An `avis` major or compatible brand in the ftyp box identifies a sequence. The minor version is skipped. |
+| JPEG | Still. |
+
+Incomplete evidence, malformed animation headers, and other admitted image types give
+`"unknown"`. The existing type and pixel checks apply before a handle is granted.
 
 ## Type rules
 

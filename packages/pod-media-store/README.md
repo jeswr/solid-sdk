@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 # @jeswr/pod-media-store
 
 **Experimental, AI-agent-generated. Security critical.** A generic, framework-free store for
@@ -162,9 +163,43 @@ refusal is reported as `too-large` with reason `payload-too-large` (HTTP 413, wi
 `insufficient-storage` (HTTP 507, quota; may succeed after space is freed). A `Uint8Array` the caller mutates
 during a `put` is the caller's bug.
 
+## Browse library folders
+
+`store.listShards({ signal? })` returns a `Result<readonly YearShard[]>`. Each year has
+`{ key, url, months }`, including years with an empty `months` array. Each month is a
+`MonthShard` with `{ key, url }`, for example `{ key: "2026/05", url: monthUrl }`.
+Years and months are newest first, with URL ordering for duplicate labels. Solid uses
+direct child container URL segments. LWS uses the listed display name, falling back to
+the URL segment when the server omitted the title. Folder discovery reads container
+listings only and returns an empty array for a missing library.
+
+Pass the exact month URL as `shard` on every page. The store verifies it against the
+library listings. Duplicate LWS labels can be selected separately. Both modes count foreign entries encountered during folder discovery.
+Item skip counts cover the months visited on that page. An unlisted URL in an existing library fails
+with `not-found` / `out-of-scope`. A cursor for another month URL fails with `invalid-cursor`.
+
+```ts
+const folders = await store.listShards({ signal });
+const month = folders.ok && folders.value[0]?.months[0];
+if (month) {
+  let cursor: string | undefined;
+  do {
+    const page = await store.list({ shard: month.url, cursor, limit: 50, signal });
+    if (!page.ok) throw new Error(page.error.reason);
+    for (const item of page.value.items) show(item);
+    cursor = page.value.next ?? undefined;
+  } while (cursor);
+}
+```
+
+Both listing modes stop on a repeated storage page or a chain exceeding 10,000 pages per
+container (`failed` / `storage`). Cancellation between pages yields `failed` / `aborted`.
+A fresh store can resume an opaque cursor by retracing the container's links up to the
+saved page. Sequential requests on the same store can reuse the last visited-page set.
+
 ## list, get, update, remove, attachThumbnail, sweepOrphans
 
-- `list({ cursor?, limit?, signal? })`: newest shard first, newest first within a shard, `concurrency` description
+- `list({ shard?, cursor?, limit?, signal? })`: newest shard first, newest first within a shard, `concurrency` description
   reads at a time. The cursor is opaque and carries the shard container's URL, so two containers with one label
   (LWS) are both listed and resume correctly. Each member is checked and fails closed: unparseable descriptions
   are skipped and counted, an empty document counts as `pending`, sub-containers and non-shard children count as

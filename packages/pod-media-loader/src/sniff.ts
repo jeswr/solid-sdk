@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Codex GPT-6
 //
 // CONVERGENCE NOTE: this is a deliberate PORT of the magic-byte sniffer in
 // `packages/pod-media-store/src/sniff.ts` (branch `feat/pod-media-store`, not yet on main), with
@@ -9,6 +10,8 @@
 // polyglot guard is gone (safety rests on the passive output type, not on the bytes); an MP3 needs
 // a plausible frame after its ID3 tag; GLB validates its header; the sniffer may be told the full
 // resource size because it is handed only a prefix.
+
+import { avifAnimation } from "./animation.js";
 
 /** What a sniffer decides about a byte string: the stored type and the file extension. */
 export interface Sniffed {
@@ -128,10 +131,14 @@ function brandsOf(bytes: Uint8Array): string[] {
   return brands;
 }
 
-function isobmff(bytes: Uint8Array): Sniffed | undefined {
+function isobmff(bytes: Uint8Array, size: number): Sniffed | undefined {
   const brands = brandsOf(bytes);
   const major = brands[0] as string;
-  if (brands.includes("avif") || brands.includes("avis")) {
+  if (
+    brands.includes("avif") ||
+    brands.includes("avis") ||
+    avifAnimation(bytes, size) !== undefined
+  ) {
     return { contentType: "image/avif", extension: ".avif" };
   }
   if (["heic", "heix"].includes(major) || (HEIF_BRANDS.has(major) && brands.includes("heic"))) {
@@ -185,7 +192,7 @@ function magic(bytes: Uint8Array, size: number): Sniffed | undefined {
   if (startsWith(bytes, 0, "RIFF") && startsWith(bytes, 8, "WAVE")) {
     return { contentType: "audio/wav", extension: ".wav" };
   }
-  if (startsWith(bytes, 4, "ftyp") && bytes.length >= 12) return isobmff(bytes);
+  if (startsWith(bytes, 4, "ftyp") && bytes.length >= 12) return isobmff(bytes, size);
   if (startsWithBytes(bytes, [0x1a, 0x45, 0xdf, 0xa3])) {
     // EBML: only the WebM DocType element (0x4282, length 4, "webm"), never generic Matroska.
     const doctype = [0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d];

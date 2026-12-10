@@ -3,11 +3,21 @@ name: pod-media-store
 description: Use when storing, listing, editing or deleting a binary plus its RDF description document in a Solid or LWS pod with @jeswr/pod-media-store, wiring its parse/build/locate callbacks, exposure check or delete journal, or maintaining this package.
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # @jeswr/pod-media-store
 
 Read README.md before changing this package. It is security critical: keep 100% statement, branch,
 function and line coverage (`vitest.config.ts` enforces it) and never auto-merge.
+
+### Read-only folder browser
+
+Use `store.listShards({ signal })` to get years with their month containers. Both have
+a `key` and a `url`; each year's `months` array includes the listed `yyyy/mm` keys.
+Call `store.list({ shard: month.url, limit, cursor, signal })` with the same month URL on
+each page. Use the URLs returned by discovery so equal LWS titles remain distinct. Empty
+libraries and years are valid. Propagate a failed listing, including a cycle, a page cap
+or an abort. The ordinary and scoped walks use the same candidate and skip rules.
 
 Rules that must survive any change:
 
