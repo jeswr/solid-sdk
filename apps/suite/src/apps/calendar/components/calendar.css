@@ -66,7 +66,6 @@
 .cal-view-switch {
   margin-left: auto;
 }
-.cal-view-switch select,
 .cal-week-preference select {
   color: var(--foreground);
   background: var(--surface);
@@ -574,8 +573,20 @@
     min-height: 44px;
     min-width: 44px;
   }
+  /* The segmented view control takes its own row on a phone. */
+  .cal-toolbar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .cal-view-switch {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  .cal-view-switch button {
+    flex: 1;
+  }
   .cal-time-scroll {
-    height: calc(100dvh - 165px);
+    height: calc(100dvh - 209px);
   }
 }
 .cal-month,
