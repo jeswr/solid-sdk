@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import type { StorageClient } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { describe, expect, it, vi } from "vitest";
@@ -328,13 +329,20 @@ describe("owner-only destination verifier", () => {
     });
 
     expect(await checks.verifyPrivateDestination(target)).toBe(true);
-    expect(openStorage).toHaveBeenCalledExactlyOnceWith(controller.signal);
+    expect(openStorage.mock.calls[0]).toEqual([controller.signal]);
     expect(runHead).toHaveBeenCalledWith(target, {
       revalidate: true,
       signal: controller.signal,
     });
-    for (const [, init] of fetch.mock.calls.filter(([, init]) => init?.method === "PUT"))
-      expect(init?.signal).toBe(controller.signal);
+    // Review int3 A-7: a dispatched container create is not abortable by the run.
+    const puts = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(puts).toHaveLength(2);
+    // Review r3 a2: each create carries its own deadline instead, which the run cannot abort.
+    for (const [, init] of puts) {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(init?.signal).not.toBe(controller.signal);
+    }
+    expect(openStorage.mock.calls).toEqual([[controller.signal], []]);
 
     await pod.fetch(target, { method: "PUT", body: "" });
     const beforeAbort = runHead.mock.calls.length;
@@ -355,7 +363,9 @@ describe("owner-only destination verifier", () => {
     ["missing ETag", null],
     ["weak ETag", 'W/"observed"'],
     ["different ETag", '"replacement"'],
-  ] as const)("refuses the first HEAD with %s", async (_case, etag) => {
+    ["weak write ETag", '"observed"', 'W/"observed"'],
+    ["weak write ETag of another version", '"replacement"', 'W/"observed"'],
+  ] as const)("refuses the first HEAD with %s", async (_case, etag, written = '"observed"') => {
     const { pod, storage, requests } = fixture();
     await pod.fetch(target, { method: "PUT" });
     const head = storage.head;
@@ -369,9 +379,11 @@ describe("owner-only destination verifier", () => {
       openStorage: () => storage,
     });
     const observe = vi.fn();
-    expect(await checks.confirmPrivateWrite(target, { etag: '"observed"' }, observe)).toBe(false);
+    expect(await checks.confirmPrivateWrite(target, { etag: written }, observe)).toBe(false);
     expect(requests()).toEqual([`HEAD ${target}`]);
-    expect(observe.mock.calls).toEqual(etag === '"replacement"' ? [[etag]] : []);
+    // Review int3 A-3: a bound confirmation never reports another version's validator. A weak
+    // write ETag cannot bind, but its opaque tag still identifies the strong validator for cleanup.
+    expect(observe.mock.calls).toEqual(written === `W/${etag}` ? [[etag]] : []);
   });
 
   it.each([404, 410])("rejects confirmation when the target HEAD returns %s", async (status) => {
@@ -457,5 +469,315 @@ describe("owner-only destination verifier", () => {
     expect(await checks.confirmPrivateWrite(target, { etag: '"observed"' })).toBe(false);
     expect(resourceHeads).toBe(3);
     expect(requests().at(-1)).toBe(`HEAD ${target}`);
+  });
+});
+
+describe("owner-only destination checks: review int3 A-3 to A-7", () => {
+  const root = TEST_POD_ROOT;
+  const container = `${root}integrations/`;
+  const target = `${container}statement.ttl`;
+  const ownerWebId = TEST_WEBID;
+
+  function storageFor(
+    override?: (url: string, init?: RequestInit) => Promise<Response | undefined>,
+    model: "wac" | "acp" = "wac",
+    base = createMemoryPod().fetch,
+  ) {
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async (input, init) => (await override?.(String(input), init)) ?? base(input, init),
+    );
+    const backend = createSolidBackend({ root, fetch });
+    const storage: StorageClient = {
+      ...backend,
+      features: {
+        ...backend.features,
+        accessControl: { state: "available", evidence: "fixture", detail: { model } },
+      },
+    };
+    return { storage, fetch, base };
+  }
+
+  const stall = (signal?: AbortSignal | null) =>
+    new Promise<Response>((_, reject) =>
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true }),
+    );
+
+  it("A-3: an unbound confirmation reports the only validator it observed", async () => {
+    const { storage, base } = storageFor();
+    await base(target, { method: "PUT", body: "" });
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+    });
+    const observe = vi.fn();
+    expect(await checks.confirmPrivateWrite(target, {}, observe)).toBe(true);
+    expect(observe).toHaveBeenCalledExactlyOnceWith('"observed"');
+  });
+
+  it("A-4: confirmation refuses at its deadline when a policy read stalls", async () => {
+    let stalled = false;
+    const { storage, base, fetch } = storageFor(async (url, init) => {
+      if (url !== `${root}.acl` || init?.method === "HEAD" || !stalled) return;
+      return stall(init?.signal);
+    });
+    await base(target, { method: "PUT", body: "" });
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      confirmationTimeoutMs: 20,
+    });
+    stalled = true;
+    expect(await checks.confirmPrivateWrite(target, { etag: '"observed"' })).toBe(false);
+    // The stalled read carried the deadline, so the transport cancelled it.
+    const stalledCall = fetch.mock.calls.find(
+      ([url, init]) => url === `${root}.acl` && init?.method !== "HEAD",
+    );
+    expect(stalledCall?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it("A-4: confirmation refuses at its deadline even if a request ignores it", async () => {
+    let release: () => void = () => {};
+    const late = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { storage, base } = storageFor();
+    await base(target, { method: "PUT", body: "" });
+    const head = storage.head;
+    let first = true;
+    vi.spyOn(storage, "head").mockImplementation(async (url, options) => {
+      const result = await head(url, options);
+      if (first) {
+        first = false;
+        await late;
+      }
+      return result;
+    });
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      confirmationTimeoutMs: 10,
+    });
+    const observe = vi.fn();
+    expect(await checks.confirmPrivateWrite(target, {}, observe)).toBe(false);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The abandoned confirmation never reports a validator after its refusal.
+    expect(observe).not.toHaveBeenCalled();
+  });
+
+  it("A-4: the default deadline leaves a prompt confirmation alone", async () => {
+    const { storage, base } = storageFor();
+    await base(target, { method: "PUT", body: "" });
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+    });
+    expect(await checks.confirmPrivateWrite(target, { etag: '"observed"' })).toBe(true);
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    timeout.mockRestore();
+  });
+
+  it("A-4: a pre-write policy read observes the run signal", async () => {
+    const controller = new AbortController();
+    const { storage, base } = storageFor(async (url, init) => {
+      if (url !== `${root}.acl` || init?.method === "HEAD") return;
+      controller.abort();
+      return stall(init?.signal);
+    });
+    await base(container, { method: "PUT", body: "" });
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      signal: controller.signal,
+    });
+    await expect(checks.verifyPrivateDestination(target)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
+  it("A-5: verifies ACP pods only with a trusted dialect", async () => {
+    const acr = (resource: string, member: boolean) => `
+      @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+      @prefix acp: <http://www.w3.org/ns/solid/acp#>.
+      <> a acp:AccessControlResource; acp:resource <${resource}>; acp:accessControl <#c>
+        ${member ? "; acp:memberAccessControl <#c>" : ""}.
+      <#c> acp:apply <#p>.
+      <#p> acp:allow acl:Read, acl:Write, acl:Control; acp:allOf <#m>.
+      <#m> acp:agent <${ownerWebId}>.`;
+    const documents = new Map([
+      [root, ""],
+      [`${root}.acr`, acr(root, true)],
+      [container, ""],
+      [`${container}.acr`, acr(container, true)],
+      [target, "data"],
+      [`${target}.acr`, acr(target, false)],
+    ]);
+    const acpPod: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      const body = documents.get(url);
+      if (body === undefined) return new Response(null, { status: 404 });
+      const links = [`<${url}.acr>; rel="acl"`];
+      if (url === root) links.push('<http://www.w3.org/ns/pim/space#Storage>; rel="type"');
+      return new Response(init?.method === "HEAD" ? null : body, {
+        headers: { link: links.join(", "), etag: '"v1"', "content-type": "text/turtle" },
+      });
+    };
+    const { storage } = storageFor(undefined, "acp", acpPod);
+    for (const acpDialect of [undefined, "css"] as const) {
+      const options = { podRoot: root, ownerWebId, openStorage: () => storage };
+      const dialect = acpDialect && { acpDialect };
+      const checks = createOwnerOnlyDestinationChecks({ ...options, ...dialect });
+      const verify = createOwnerOnlyDestinationVerifier({ ...options, ...dialect });
+      const expected = acpDialect !== undefined;
+      expect(await verify(target)).toBe(expected);
+      expect(await checks.verifyPrivateDestination(target)).toBe(expected);
+      expect(await checks.confirmPrivateWrite(target, { etag: '"v1"' })).toBe(expected);
+    }
+  });
+
+  it("A-6: a rejected open is not cached for verification or confirmation", async () => {
+    const controller = new AbortController();
+    const { storage, base } = storageFor();
+    await base(target, { method: "PUT", body: "" });
+    let failures = 2;
+    const openStorage = vi.fn(async () => {
+      if (failures-- > 0) throw new Error("transient");
+      return storage;
+    });
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage,
+      signal: controller.signal,
+    });
+    await expect(checks.verifyPrivateDestination(target)).rejects.toThrow("transient");
+    await expect(checks.confirmPrivateWrite(target, {})).rejects.toThrow("transient");
+    expect(await checks.verifyPrivateDestination(target)).toBe(true);
+    expect(await checks.confirmPrivateWrite(target, {})).toBe(true);
+    expect(openStorage).toHaveBeenCalledTimes(4);
+  });
+
+  it("A-6: a synchronous open failure is not cached either", async () => {
+    const { storage } = storageFor();
+    let fail = true;
+    const verify = createOwnerOnlyDestinationVerifier({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => {
+        if (fail) {
+          fail = false;
+          throw new Error("transient");
+        }
+        return storage;
+      },
+    });
+    await expect(verify(target)).rejects.toThrow("transient");
+    expect(await verify(target)).toBe(true);
+  });
+
+  it("A-7: a cancelled run lets a dispatched container create finish", async () => {
+    const controller = new AbortController();
+    const { storage, fetch } = storageFor(async (_url, init) => {
+      if (init?.method === "PUT") controller.abort();
+      return undefined;
+    });
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      signal: controller.signal,
+    });
+    await expect(checks.verifyPrivateDestination(target)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    const puts = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(puts.map(([url]) => url)).toEqual([container]);
+    expect((await storage.head(container)).status).toBe(200);
+  });
+
+  it("r3 a2: a container create that never settles fails at its own deadline", async () => {
+    const controller = new AbortController();
+    const { storage, fetch } = storageFor(async (_url, init) => {
+      if (init?.method !== "PUT") return undefined;
+      controller.abort();
+      return stall(init.signal);
+    });
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      signal: controller.signal,
+      confirmationTimeoutMs: 20,
+    });
+    await expect(checks.verifyPrivateDestination(target)).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    const [put] = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(put?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it("r3 a2: the create deadline holds even if the client ignores the signal", async () => {
+    const { storage } = storageFor();
+    vi.spyOn(storage, "create").mockImplementation(() => new Promise(() => {}));
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      confirmationTimeoutMs: 10,
+    });
+    await expect(checks.verifyPrivateDestination(target)).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+  });
+
+  it.each([
+    -1,
+    0,
+    0.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    2 ** 31,
+  ])("r3 a3: refuses confirmationTimeoutMs %s at construction", (confirmationTimeoutMs) => {
+    const { storage } = storageFor();
+    expect(() =>
+      createOwnerOnlyDestinationChecks({
+        podRoot: root,
+        ownerWebId,
+        openStorage: () => storage,
+        confirmationTimeoutMs,
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it("r3 a3: accepts the bounds of confirmationTimeoutMs", () => {
+    const { storage } = storageFor();
+    for (const confirmationTimeoutMs of [1, 2 ** 31 - 1])
+      expect(
+        createOwnerOnlyDestinationChecks({
+          podRoot: root,
+          ownerWebId,
+          openStorage: () => storage,
+          confirmationTimeoutMs,
+        }).confirmPrivateWrite,
+      ).toBeTypeOf("function");
+  });
+
+  it("A-7: refuses to create through a mismatched unsignalled client", async () => {
+    const controller = new AbortController();
+    const { storage, fetch } = storageFor();
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: (signal) => (signal ? storage : { ...storage, protocol: "lws" as const }),
+      signal: controller.signal,
+    });
+    expect(await checks.verifyPrivateDestination(target)).toBe(false);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
   });
 });

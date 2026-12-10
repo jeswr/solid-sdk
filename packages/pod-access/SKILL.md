@@ -44,12 +44,18 @@ resource only after URL normalisation. Preserve 100% coverage and document read-
 check neither locks policies nor proves caller write access.
 
 For nominal Solid document destinations whose parents may be missing, use root
-`createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal? })`.
+`createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`
+(without `acpDialect` ACP pods always refuse).
 It returns an async boolean verifier, lazily opens the selected storage, and may create
 empty parents at exact URLs before checking each parent and an existing target's own policy.
 For a session guard, use the verifier's `beforeWrite(url, guard)` variant. It checks
 the guard immediately before each missing container is created and propagates any refusal.
 Treat false or rejection as a refusal. Keep policy reads on the signal-aware run transport.
+`createOwnerOnlyDestinationChecks` creates containers and confirms through a client opened without
+the run signal; confirmation and each container create have their own deadline (`confirmationTimeoutMs`, an
+integer from 1 to 2^31-1, default 30 s; other values throw a `RangeError` at creation); confirmation only
+reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an
+optional `signal`. Rejected `openStorage` promises are never cached.
 For already existing resources and containers, use `checkOwnerOnly` directly.
 
 Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models
@@ -79,7 +85,8 @@ co-agents, co-selectors and other targets. Before filtering WAC rules, reject ma
 `acl:defaultForNew` with `unsupported` for listing/revocation, even without modern targets:
 the NSS translation reader recognizes these legacy inherited grants, but sharing has no trusted
 WAC dialect. Preserve unrelated legacy defaults. ACP revoke unlinks local controls, preserving shared
-definitions; multi-policy control revocation is unsupported. RevocationKey accepts grant ids,
+definitions; role edits sweep detached blank policies, matchers and controls whole, with every blank
+node only they reach, as WAC rule removal does; multi-policy control revocation is unsupported. RevocationKey accepts grant ids,
 agent/group IRIs, `{ public: true }` and `{ authenticated: true }`. Explicit selectors also
 revoke blank-node rules, which have no stable grant id. Validate and snapshot selector keys
 before storage operations; shared WAC targets still fail closed.

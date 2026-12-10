@@ -36,6 +36,12 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
    * to have the model and dialect determined from the pod itself.
    */
   accessModel?: "wac" | "acp" | undefined;
+  /**
+   * Cancels the walk: every HEAD and access-document read carries it, and once it aborts the
+   * check rejects with its reason, even when a request ignores it. Without a signal the walk is
+   * bounded in count (64 resources, 1 MiB per access document) but not in time.
+   */
+  signal?: AbortSignal | undefined;
 }
 
 /** Deliberately excludes policy text, identifiers and transport error messages. */
@@ -288,6 +294,36 @@ async function inspect(
   }
 }
 
+/** Settle with `promise`, or reject with `signal.reason` as soon as it aborts. */
+export async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  let abort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+  });
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+type Storage = OwnerOnlyOptions["storage"];
+
+/** A view of `storage` whose HEADs and reads carry `signal`. */
+function signalled(storage: Storage, signal: AbortSignal): Storage {
+  return {
+    ...storage,
+    protocol: storage.protocol,
+    root: storage.root,
+    features: storage.features,
+    isWithinStorage: storage.isWithinStorage.bind(storage),
+    head: (url, options) => storage.head(url, { ...options, signal }),
+    read: (url, options) => storage.read(url, { ...options, signal }),
+  } as Storage;
+}
+
 /**
  * Inspect raw effective access, never the lossy role projection. Containers include member
  * defaults. Any discovery, transport or representation uncertainty refuses the assertion.
@@ -322,7 +358,20 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
     return refused("unsupported-model");
   if (model === "acp" && acpDialect !== "css" && acpDialect !== "ess")
     return refused("unrepresentable");
-  return (await inspect(options, model, acpDialect, options.accessModel !== undefined)).result;
+  const { signal } = options;
+  if (!signal)
+    return (await inspect(options, model, acpDialect, options.accessModel !== undefined)).result;
+  signal.throwIfAborted();
+  const inspection = inspect(
+    { ...options, storage: signalled(storage, signal) },
+    model,
+    acpDialect,
+    options.accessModel !== undefined,
+  );
+  const { result } = await untilAborted(inspection, signal);
+  // A request the signal cancelled reads as a refusal inside the walk; report the abort instead.
+  signal.throwIfAborted();
+  return result;
 }
 
 /**

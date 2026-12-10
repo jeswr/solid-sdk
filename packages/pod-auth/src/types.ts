@@ -132,8 +132,9 @@ export interface AuthorizationRequestContext {
   /**
    * The WebID the account was selected with: the login hint or the `ui.getWebId` answer during
    * `login()` or a reactive sign-in, otherwise the signed-in or restored account's selection.
-   * Null when only an issuer was selected or no account is selected yet. A selection, not an
-   * authenticated identity.
+   * Null when only an issuer was selected or no account is selected yet. A reactive or LWS
+   * authorization names its own upgrade's selection, matched by issuer; null when upgrades for
+   * different WebIDs run at once for the same issuer. A selection, not an authenticated identity.
    */
   webId: string | null;
   /** This core's `sessionScope` (an account manager gives each account its own), or null. */
@@ -256,12 +257,18 @@ export interface LoginOptions {
 export interface FetchAccount {
   webId: string | null;
   issuer: string;
+  /**
+   * The session's subject (`Identity.subject`). Optional, but give it for a selector whose
+   * `webId` is null: without it, any WebID-less session at `issuer` matches.
+   */
+  subject?: string;
 }
 
 export interface FetchForOptions {
   /**
    * Explicit canonical HTTPS origins (no wildcards), trusted by the application rather than pod data.
-   * OIDC token/registration endpoints are excluded even on admitted origins.
+   * The issuer's own server and the servers of all its advertised endpoints are refused even
+   * when admitted.
    */
   extraResourceOrigins?: readonly string[];
 }
