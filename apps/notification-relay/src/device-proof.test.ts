@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, expect, test, vi } from "vitest";
 import { epoch } from "../test/fixtures.js";
 import { pushFixture } from "../test/push-fixtures.js";
@@ -63,8 +64,9 @@ test("binds ES256 proof to the exact method, public URL and raw bytes with stric
       ).status,
     ).toBe(201);
   vi.spyOn(f.store, "insertIfAbsent").mockRejectedValueOnce(new Error("unavailable"));
-  // This consumes the outage in P2, then exercise the device store failure directly as well.
-  expect((await f.call("POST", "/push/installations", f.owner.body)).status).toBe(401);
+  // This consumes the outage in P2: a replay-store outage is retryable 503, not 401 (sst-qjfg).
+  // Then exercise the device store failure directly as well.
+  expect((await f.call("POST", "/push/installations", f.owner.body)).status).toBe(503);
   vi.mocked(f.store.insertIfAbsent).mockRejectedValueOnce(new Error("unavailable"));
   await expect(
     verifyDeviceProof({
