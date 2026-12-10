@@ -108,6 +108,21 @@ describe("Tasks shared-project polling", () => {
     expect(cache.getSnapshot().tasks[project.url]?.status).toBe("ready");
   });
 
+  it("keeps backing off while one project fails, even in batches without it (review F6)", async () => {
+    const { pod, cache } = await setup(6);
+    const order = cache.sharedProjectUrls();
+    const failing = order[0] as string;
+    const folder = failing.replace(/\.ttl$/, "/");
+    pod.intercept = (request) =>
+      request.url === folder ? new Response(null, { status: 500 }) : undefined;
+    expect(await cache.pollShared()).toBe(false); // 0-3
+    expect(await cache.pollShared()).toBe(false); // 4, 5, 0, 1
+    expect(await cache.pollShared()).toBe(false); // 2-5: the failing project is not in this batch
+    pod.intercept = undefined;
+    expect(await cache.pollShared()).toBe(true); // 0-3: it recovered
+    expect(cache.getSnapshot().tasks[failing]?.status).toBe("ready");
+  });
+
   it("polls a tracker that never loaded through discovery, after pending writes settle", async () => {
     const { pod, cache, inbox } = await setup(0);
     const url = `${bobRoot}tasks/missing.ttl`;
