@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { FormFillData } from '../background/core/formfill-data';
 import { FIELD_CATEGORIES, type FieldCategory, type FieldKind } from '../content/formfill/detect';
+import { countryCode, countryDisplayName } from './formfill-values';
 
 export interface FormFillField {
   readonly field: FieldKind;
@@ -23,7 +24,7 @@ export const FIELD_LABELS: Record<FieldKind, string> = {
   'address-level1': 'State or region',
   'address-level2': 'City',
   'postal-code': 'Postal code',
-  country: 'Country',
+  country: 'Country code',
   'country-name': 'Country',
 };
 
@@ -62,8 +63,10 @@ export function formFillValues(
     'address-level1': a.region,
     'address-level2': a.locality,
     'postal-code': a.postalCode,
-    country: a.countryName,
-    'country-name': a.countryName,
+    // `country` is the ISO 3166-1 alpha-2 code. A stored country the table cannot code
+    // is passed as stored: a select may still list it, and a text control refuses it.
+    country: a.countryName && (countryCode(a.countryName) ?? a.countryName),
+    'country-name': a.countryName && countryDisplayName(a.countryName),
   };
   return fields.flatMap((f) => (values[f.field] ? [{ ...f, value: values[f.field]! }] : []));
 }

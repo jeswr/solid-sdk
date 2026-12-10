@@ -1,30 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { communicationValue, MAX_FORM_FILL_VALUE_LENGTH } from '../../shared/formfill-values';
+import {
+  communicationValue,
+  countryCode,
+  countryName,
+  MAX_FORM_FILL_VALUE_LENGTH,
+} from '../../shared/formfill-values';
 import { detectField, type FormFillElement, fieldRefusalReason } from './detect';
 
 export interface WriteOptions {
   readonly overwrite?: boolean;
 }
 
-const COUNTRY_ALIASES: Readonly<Record<string, string>> = {
-  uk: 'gb',
-  gbr: 'gb',
-  usa: 'us',
-  'united states of america': 'united states',
-  'great britain': 'united kingdom',
-};
-
 function normalize(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
-function countryName(value: string): string {
-  const normalized = normalize(value);
-  const alias = COUNTRY_ALIASES[normalized] ?? normalized;
-  if (/^[a-z]{2}$/.test(alias)) {
-    return normalize(new Intl.DisplayNames(['en'], { type: 'region' }).of(alias.toUpperCase())!);
-  }
-  return alias;
 }
 
 /**
@@ -39,11 +27,6 @@ export function writeValue(
 ): boolean {
   if (fieldRefusalReason(element)) return false;
   if (value.length > MAX_FORM_FILL_VALUE_LENGTH) return false;
-  // Programmatic setters do not enforce maxlength. Skip rather than corrupt a value.
-  if (element.tagName !== 'SELECT') {
-    const { maxLength } = element as HTMLInputElement | HTMLTextAreaElement;
-    if (maxLength >= 0 && value.length > maxLength) return false;
-  }
   const kind =
     element.tagName === 'INPUT' && ['email', 'tel'].includes((element as HTMLInputElement).type)
       ? (element as HTMLInputElement).type
@@ -52,6 +35,18 @@ export function writeValue(
     const validated = communicationValue(value, kind);
     if (validated === null) return false;
     value = validated;
+  }
+  // autocomplete="country" means the ISO 3166-1 alpha-2 code. A select is matched by
+  // option below; a text control takes the code or nothing, never a country name.
+  if (kind === 'country' && element.tagName !== 'SELECT') {
+    const code = countryCode(value);
+    if (code === null) return false;
+    value = code;
+  }
+  // Programmatic setters do not enforce maxlength. Skip rather than corrupt a value.
+  if (element.tagName !== 'SELECT') {
+    const { maxLength } = element as HTMLInputElement | HTMLTextAreaElement;
+    if (maxLength >= 0 && value.length > maxLength) return false;
   }
   const hasValue =
     element.tagName === 'SELECT'

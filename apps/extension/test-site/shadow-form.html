@@ -11,6 +11,7 @@
     <pod-address><template shadowrootmode="open">
       <pod-field><template shadowrootmode="open"><p id="street-row"><label for="street">Street address</label> <input id="street" autocomplete="street-address"></p></template></pod-field>
       <p><label for="city">City</label> <input id="city" autocomplete="address-level2"></p>
+      <p><label for="country-code">Country code</label> <input id="country-code" autocomplete="country" maxlength="2" size="2"></p>
     </template></pod-address>
     <pod-row><template shadowrootmode="open"><p>Postal code <slot name="control"></slot></p></template><input slot="control" id="postal" aria-label="Postal code" autocomplete="postal-code"></pod-row>
 

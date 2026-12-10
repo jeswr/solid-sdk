@@ -107,6 +107,8 @@ test('fills fields in open shadow roots and refuses hidden, unslotted and closed
   await expect(page.locator('#street')).toHaveValue('42 Sample Street');
   await expect(page.locator('#city')).toHaveValue('Oxford');
   await expect(page.locator('#postal')).toHaveValue('OX1 1AA');
+  // autocomplete="country" on a text input takes the ISO 3166-1 alpha-2 code, not the name.
+  await expect(page.locator('#country-code')).toHaveValue('GB');
   for (const id of shadowRefused) await expect(page.locator(`#${id}`)).toHaveValue('');
   await expect(page.locator('pod-closed')).toHaveAttribute('data-value', '');
   expect(page.url()).toBe(shadowSite);
