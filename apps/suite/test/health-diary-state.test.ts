@@ -12,6 +12,7 @@ import { HealthProvider, useHealth } from "../src/apps/health/state/health-conte
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, deferred, h, mount } from "./drive-ui-dom";
+import { withoutHealthSample } from "./health-no-sample";
 
 const notifications = vi.hoisted(() => ({
   error: vi.fn(),
@@ -61,6 +62,7 @@ async function setup(
   notifications.success.mockClear();
   notifications.error.mockClear();
   const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
   await createHealthDataStore(pod.fetch, ROOT, OWNER).initialize();
   const fetch: typeof globalThis.fetch = intercept
     ? (input, init) => intercept(input, init, pod.fetch)
@@ -184,6 +186,7 @@ it("surfaces read failures, retries and rolls back stale deletions", async () =>
 });
 it("loads only for diary consumers, reuses the account cache on navigation and ignores unrelated Health writes", async () => {
   const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
   const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
   await store.initialize();
   await createDiaryStore(pod.fetch, ROOT, OWNER).save(draft, "cached");

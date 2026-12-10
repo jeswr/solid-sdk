@@ -7,6 +7,7 @@ import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, h, mount } from "./drive-ui-dom";
+import { withoutHealthSample } from "./health-no-sample";
 
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
@@ -21,6 +22,7 @@ it("announces Apple Health and GPX preview counts in regions mounted before sele
   const root = "https://preview.health.test/";
   const owner = `${root}profile#me`;
   const pod = createDemoPod({ root });
+  await withoutHealthSample(pod.fetch, root, owner);
   await createHealthDataStore(pod.fetch, root, owner).initialize();
   const session: PodSession = {
     mode: "demo",
@@ -85,6 +87,7 @@ it.each([
     const root = "https://date.health.test/";
     const owner = `${root}profile#me`;
     const pod = createDemoPod({ root });
+    await withoutHealthSample(pod.fetch, root, owner);
     const store = createHealthDataStore(pod.fetch, root, owner);
     await store.initialize();
     const session: PodSession = {
