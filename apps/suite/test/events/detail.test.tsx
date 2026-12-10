@@ -46,14 +46,22 @@ const event: Invitation = {
   modified: new Date(),
   image: "https://images.example/cover.jpg",
 };
-it("renders validated cover images with private referrers and lazy loading", async () => {
+it("renders validated cover images with private referrers, lazily and on click for guests", async () => {
   const view = await mount(h(InvitationDetail, { event, fetch: vi.fn(), organiser: true }));
   const image = view.host.querySelector("img");
   expect(image?.src).toBe(event.image);
   expect(image?.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(image?.getAttribute("loading")).toBe("lazy");
+  // A guest's view waits for a click before contacting the image host (C-9, sst-lxmv).
   await view.render(h(InvitationDetail, { event, fetch: vi.fn() }));
-  expect(view.host.querySelector("img")?.src).toBe(event.image);
+  const guest = await mount(h(InvitationDetail, { event, fetch: vi.fn() }));
+  expect(guest.host.querySelector("img")).toBeNull();
+  const load = [...guest.host.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Load cover image from images.example"),
+  );
+  if (!load) throw new Error("Missing load button");
+  await click(load);
+  expect(guest.host.querySelector("img")?.src).toBe(event.image);
   await view.render(
     h(InvitationDetail, { event: { ...event, image: "javascript:alert(1)" }, fetch: vi.fn() }),
   );
@@ -283,6 +291,8 @@ it("offers the organiser a Share again action for a published invitation only (s
   reshare.mockResolvedValueOnce(false);
   await click(shareAgain);
   expect(reshare).toHaveBeenCalledTimes(2);
-  await view.render(h(OrganiserDetail, { event: { ...event, publication: "draft" } }));
+  await view.render(
+    h(OrganiserDetail, { event: { ...event, publication: "draft" }, onBack: vi.fn() }),
+  );
   expect(button()).toBeUndefined();
 });

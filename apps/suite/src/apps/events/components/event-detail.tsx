@@ -136,6 +136,7 @@ export function InvitationDetail({
     );
   };
   const summary = summariseRsvps(replies, { ...event, url: entities.Event.subject(event.url) });
+  const [showImage, setShowImage] = useState(false);
   let image: string | undefined;
   try {
     image = event.image ? validateHttpUrl(event.image).href : undefined;
@@ -151,7 +152,7 @@ export function InvitationDetail({
         </Button>
       )}
       <header className="ev-invitation-cover">
-        {image && (
+        {image && (organiser || showImage) && (
           // biome-ignore lint/performance/noImgElement: foreign pod images must load in the browser without a server image proxy
           <img
             className="ev-cover-image"
@@ -160,6 +161,18 @@ export function InvitationDetail({
             referrerPolicy="no-referrer"
             loading="lazy"
           />
+        )}
+        {image && !organiser && !showImage && (
+          // An invitation from someone else names an image anywhere on the web: loading it would
+          // tell that host who opened the invitation, so it waits for a click (C-9).
+          <Button
+            variant="outline"
+            size="sm"
+            className="ev-cover-load"
+            onClick={() => setShowImage(true)}
+          >
+            Load cover image from {new URL(image).host}
+          </Button>
         )}
         <div className="ev-cover-mark" aria-hidden="true">
           <CalendarDays size={56} strokeWidth={1} />

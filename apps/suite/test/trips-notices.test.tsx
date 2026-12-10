@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 // sst-tyyj: the Suite shows Trips' shared folders and a failed Type Index registration.
+// sst-lxmv: trip covers from other hosts load on click.
 import type { TripsRegistration } from "@jeswr/solid-trips";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -68,4 +69,18 @@ it("shows a failed registration and retries it, then reports a failed retry", as
   expect(retryRegistration).toHaveBeenCalledTimes(3);
   expect(host.textContent).not.toContain("Still not registered.");
   expect(host.querySelector("button")).toBeNull();
+});
+
+it("loads a trip cover from another host only after a click (sst-lxmv)", async () => {
+  const { TripCover } = await import("../src/apps/trips/components/trip-cover");
+  root = createRoot(host);
+  await act(() => root?.render(<TripCover url="https://images.example/cover.jpg" />));
+  expect(host.querySelector("img")).toBeNull();
+  const button = host.querySelector("button") as HTMLButtonElement;
+  expect(button.textContent).toBe("Load cover image from images.example");
+  await act(async () => button.click());
+  const image = host.querySelector("img");
+  expect(image?.getAttribute("src")).toContain("images.example");
+  expect(image?.getAttribute("referrerpolicy")).toBe("no-referrer");
+  await act(() => root?.render(<TripCover url="https://[bad" />));
 });

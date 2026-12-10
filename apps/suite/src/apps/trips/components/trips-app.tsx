@@ -37,7 +37,6 @@ import {
   TrainFront,
   Utensils,
 } from "lucide-react";
-import Image from "next/image";
 import { useState } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
@@ -47,6 +46,7 @@ import { TripsProvider, useTrips } from "../state/trips-context";
 import { BookingEditor, kindLabels, TripEditor } from "./editors";
 import { ReadNotice } from "./read-notice";
 import { StorageNotice } from "./storage-notice";
+import { TripCover } from "./trip-cover";
 import "./trips.css";
 
 const icons = {
@@ -383,16 +383,7 @@ function Workspace() {
             {visible.map((item) => (
               <article key={item.id} className="tr-trip">
                 <div className="tr-trip-art">
-                  {item.cover && /^https?:\/\//.test(item.cover) && (
-                    <Image
-                      src={item.cover}
-                      alt=""
-                      fill
-                      unoptimized
-                      sizes="(max-width: 600px) 100vw, 500px"
-                      referrerPolicy="no-referrer"
-                    />
-                  )}
+                  {item.cover && /^https?:\/\//.test(item.cover) && <TripCover url={item.cover} />}
                   <MapPin size={36} strokeWidth={1.25} aria-hidden="true" />
                   <span>{item.destination ?? "Your next adventure"}</span>
                 </div>

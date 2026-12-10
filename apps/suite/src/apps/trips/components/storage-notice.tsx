@@ -32,10 +32,10 @@ export function StorageNotice({ store }: { store: Store }) {
     <div className="tr-notice" role="status">
       {shared.length > 0 && (
         <p>
-          {shared.length === 1 ? "A Trips folder is" : "Some Trips folders are"} shared with
-          others, so Trips won't save private trips or bookings there and treats the bookings in
-          it as unverified. Trips hasn't changed its sharing. Bookings read while a folder was
-          shared stay unverified until you reopen Trips.
+          {shared.length === 1 ? "A Trips folder is" : "Some Trips folders are"} shared with others,
+          so Trips won't save private trips or bookings there and treats the bookings in it as
+          unverified. Trips hasn't changed its sharing. Bookings read while a folder was shared stay
+          unverified until you reopen Trips.
         </p>
       )}
       {unregistered && (
