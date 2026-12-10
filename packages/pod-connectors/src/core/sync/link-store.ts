@@ -79,6 +79,106 @@ export class LinkCapError extends Error {
   }
 }
 
+/** Why `repair()` could choose the surviving copy of a pod URL stored in two documents. */
+export type LinkRepairRule =
+  /** Every copy is the same record: the earliest document of the chain keeps it. */
+  | "identical"
+  /** One copy is a deletion tombstone and the others are plain live records: it is kept. */
+  | "tombstone"
+  /**
+   * Plain live records of one provider identity whose baselines differ. Records carry no
+   * order, so the earliest document's copy is kept and marked `needsInbound`: the next run
+   * sends nothing outbound for it until an inbound fetch has verified its content.
+   */
+  | "unverified-baseline";
+/** Why `repair()` left a pod URL stored in two documents. */
+export type LinkRepairRefusal =
+  /** The copies name different provider identities, or differ without naming one. */
+  | "identity"
+  /** A live copy carries a create intent, conflict, move marker or held delete. */
+  | "state"
+  /** Two deletion tombstones differ. */
+  | "tombstones";
+/** One stored copy of a link: the link document's slug and the record as stored there. */
+export interface LinkRepairCopy {
+  readonly document: string;
+  readonly link: SyncLink;
+}
+export interface LinkRepairEntry {
+  readonly podUrl: string;
+  readonly rule: LinkRepairRule;
+  /** The surviving record as stored after the repair, and the document that holds it. */
+  readonly kept: LinkRepairCopy;
+  readonly dropped: readonly LinkRepairCopy[];
+}
+export interface LinkRepairRefused {
+  readonly podUrl: string;
+  readonly reason: LinkRepairRefusal;
+  /** Every stored copy, in chain order. Nothing was changed for this URL. */
+  readonly copies: readonly LinkRepairCopy[];
+}
+/** Owner-only link data: show it to the owner, never log it or send it to a provider. */
+export interface LinkRepairReport {
+  /** true when nothing was written and `repaired` lists what a repair would do. */
+  readonly dryRun: boolean;
+  readonly repaired: readonly LinkRepairEntry[];
+  readonly refused: readonly LinkRepairRefused[];
+}
+export interface LinkRepairOptions {
+  /** Diagnose only: read every link document and report, writing none. */
+  readonly dryRun?: boolean;
+}
+/** `ports.repairLinks` left pod URLs stored twice; `report.refused` lists every copy. */
+export class LinkRepairRefusedError extends Error {
+  constructor(readonly report: LinkRepairReport) {
+    super("Sync links need a manual repair.");
+    this.name = "LinkRepairRefusedError";
+  }
+}
+/** State a live record carries beyond its baseline; dropping it would lose a decision. */
+function carriesState(link: SyncLink): boolean {
+  return [
+    link.pendingCreate,
+    link.conflict,
+    link.movedFrom,
+    link.pendingDelete,
+    link.deleteHeldRuns,
+    link.trashUrl,
+    link.deletedAt,
+  ].some((value) => value !== undefined);
+}
+/**
+ * Choose the surviving copy of one pod URL, or refuse. A pure function of the stored copies
+ * in chain order: it never combines fields of two copies and never moves a record to another
+ * document, so a document can only ever contribute a record it already stores for this URL.
+ */
+function reconcile(
+  copies: readonly LinkRepairCopy[],
+): { rule: LinkRepairRule; kept: LinkRepairCopy } | { reason: LinkRepairRefusal } {
+  // Callers pass two or more copies.
+  const first = copies[0] as LinkRepairCopy;
+  if (copies.every((copy) => fingerprint(copy.link) === fingerprint(first.link)))
+    return { rule: "identical", kept: first };
+  // Choosing between provider identities would re-point the pod resource: never automatic.
+  if (!first.link.remoteId || copies.some((copy) => copy.link.remoteId !== first.link.remoteId))
+    return { reason: "identity" };
+  if (copies.some((copy) => !copy.link.status && carriesState(copy.link)))
+    return { reason: "state" };
+  const tombstones = copies.filter((copy) => copy.link.status);
+  const tombstone = tombstones[0];
+  if (tombstone) {
+    // Tombstones are durable (the runner never revives one), so a live copy is the stale one,
+    // and keeping the tombstone can only withhold a sync, never resurrect a deleted item.
+    if (tombstones.some((copy) => fingerprint(copy.link) !== fingerprint(tombstone.link)))
+      return { reason: "tombstones" };
+    return { rule: "tombstone", kept: tombstone };
+  }
+  return {
+    rule: "unverified-baseline",
+    kept: { document: first.document, link: { ...first.link, needsInbound: true } },
+  };
+}
+
 function fingerprint(link: SyncLink | undefined): string | undefined {
   if (!link) return undefined;
   const sort = (value: unknown): unknown =>
@@ -604,6 +704,100 @@ export function createLinkStore(
       }
     }
   }
+  /** Placement is keyed by the manifest's salt; a memoised shard belongs to one salt. */
+  async function useSalt(value: string): Promise<void> {
+    shardCache.clear();
+    key = await crypto.subtle.importKey(
+      "raw",
+      hexBytes(value),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+  }
+  /**
+   * Explicit repair of a pod URL stored in two documents of one shard chain (two hosts whose
+   * runs overlapped can store that with an ordinary delete and put). `load()` and every write
+   * keep refusing that state; only this call resolves it, and only on a store that has not
+   * loaded. It first reads the whole store exactly as `load()` does, with the same validation
+   * and caps, so any other malformation still throws, before anything is written.
+   *
+   * Per URL, `reconcile` keeps one stored copy or refuses; a refused URL is left untouched
+   * and reported with every copy. Each changed document is rewritten once, through the same
+   * typed serialisation as any link write, conditional on the strong validator it was read
+   * with: a concurrent writer fails the repair with a 412 instead of being overwritten, and
+   * running it again converges. Documents are written in chain order, so a record marked
+   * `needsInbound` is stored before its other copies are dropped. A consistent store is
+   * read and left alone. No document is created and no record changes document.
+   */
+  async function repair(options: LinkRepairOptions = {}): Promise<LinkRepairReport> {
+    if (loaded) throw new Error("Repair sync links before loading them.");
+    const dryRun = options.dryRun === true;
+    const repaired: LinkRepairEntry[] = [];
+    const refused: LinkRepairRefused[] = [];
+    // Without a manifest there is no salt to verify placement with: load() decides that case.
+    const manifest = await readManifest();
+    if (!manifest) return { dryRun, repaired, refused };
+    await useSalt(manifest.salt);
+    const writes: { shard: number; index: number; doc: StoredDoc; overflowCount: number }[] = [];
+    let documents = 0;
+    let total = 0;
+    for (let shard = 0; shard < LINK_SHARDS; shard++) {
+      const first = await readDoc(shard, 0);
+      documents += first.overflowCount + 1;
+      if (documents > MAX_LINK_DOCUMENTS) throw new Error("Malformed or oversized sync links.");
+      const chain = [first];
+      for (let i = 1; i <= first.overflowCount; i++) chain.push(await readDoc(shard, i));
+      const stored = new Map<string, LinkRepairCopy[]>();
+      const twice = new Set<string>();
+      for (const [i, doc] of chain.entries())
+        for (const link of doc.records.values()) {
+          const copies = stored.get(link.podUrl);
+          if (copies) {
+            copies.push({ document: docSlug(shard, i), link });
+            twice.add(link.podUrl);
+            continue;
+          }
+          if (++total > MAX_SYNC_LINKS) throw new Error("Malformed or oversized sync links.");
+          stored.set(link.podUrl, [{ document: docSlug(shard, i), link }]);
+        }
+      const changed = new Set<number>();
+      // Sorted, so the report and the writes do not depend on a document's quad order.
+      for (const podUrl of [...twice].sort()) {
+        const copies = stored.get(podUrl) as LinkRepairCopy[];
+        const decision = reconcile(copies);
+        if ("reason" in decision) {
+          refused.push({ podUrl, reason: decision.reason, copies });
+          continue;
+        }
+        const { kept, rule } = decision;
+        validate(kept.link);
+        const dropped = copies.filter((copy) => copy.document !== kept.document);
+        for (const copy of dropped) {
+          (chain[docIndex(copy.document)] as StoredDoc).records.delete(podUrl);
+          changed.add(docIndex(copy.document));
+        }
+        const holder = chain[docIndex(kept.document)] as StoredDoc;
+        if (fingerprint(holder.records.get(podUrl)) !== fingerprint(kept.link)) {
+          holder.records.set(podUrl, kept.link);
+          changed.add(docIndex(kept.document));
+        }
+        repaired.push({ podUrl, rule, kept, dropped });
+      }
+      for (const index of [...changed].sort((a, b) => a - b))
+        writes.push({
+          shard,
+          index,
+          doc: chain[index] as StoredDoc,
+          overflowCount: index === 0 ? first.overflowCount : 0,
+        });
+    }
+    // Every chain has been read and validated: a malformed store threw before any write.
+    if (!dryRun)
+      for (const write of writes)
+        await writeDoc(write.shard, write.index, write.doc, write.overflowCount);
+    return { dryRun, repaired, refused };
+  }
   async function put(link: SyncLink, opts: { replacing?: string } = {}): Promise<void> {
     ensureLoaded();
     validate(link);
@@ -658,13 +852,7 @@ export function createLinkStore(
       salt = manifest.salt;
       adoptedAt = manifest.adoptedAt;
       pending = [...manifest.pending];
-      key = await crypto.subtle.importKey(
-        "raw",
-        hexBytes(salt),
-        { name: "HMAC", hash: "SHA-256" },
-        false,
-        ["sign"],
-      );
+      await useSalt(salt);
       const all: { link: SyncLink; slug: string }[] = [];
       let documents = 0;
       for (let shard = 0; shard < LINK_SHARDS; shard++) {
@@ -762,6 +950,7 @@ export function createLinkStore(
     },
     put,
     delete: remove,
+    repair,
     /**
      * Re-point a link to a moved pod resource: write the mover first (an interrupted move is
      * recovered on load), then drop the old record, then clear the move marker.

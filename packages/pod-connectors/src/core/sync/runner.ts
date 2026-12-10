@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2
+// AUTHORED-BY Claude Fable 5.2
 import { NS } from "@jeswr/suite-vocab";
 import type {
   BlankNode,
@@ -42,6 +43,8 @@ import {
   DuplicateSyncIdentityError,
   LinkCapError,
   LinkManifestLostError,
+  LinkRepairRefusedError,
+  type LinkRepairReport,
   MAX_PENDING_ITEMS,
   MAX_SYNC_LINKS,
   strongEtag,
@@ -88,6 +91,8 @@ export interface TwoWaySyncReport extends ImportReport {
   readonly issues: readonly SyncLink[];
   /** Skipped/deferred items with their fixed reason class (bounded). */
   readonly skippedItems: readonly SyncSkip[];
+  /** Present when `ports.repairLinks` was set: what the link repair kept and dropped. */
+  readonly linkRepair?: LinkRepairReport;
 }
 type Stored = NonNullable<Awaited<ReturnType<PodWriter["read"]>>>;
 type Stage = { value: SyncSkipReason };
@@ -148,7 +153,7 @@ export async function runTwoWaySync<Op>(
 ): Promise<TwoWaySyncReport> {
   const settings = { ...connection };
   const id = adapter.metadata.id;
-  for (const option of [settings.writeBack, settings.propagateDeletes])
+  for (const option of [settings.writeBack, settings.propagateDeletes, ports.repairLinks])
     if (option !== undefined && typeof option !== "boolean")
       throw new Error("Invalid sync opt-in.");
   const account = accountKey(settings.account);
@@ -1323,6 +1328,9 @@ export async function runTwoWaySync<Op>(
   try {
     check();
     await hash(copyDataset(), root); // Validate the field declaration even on an empty run.
+    // Explicit, per run: load() itself still refuses a pod URL stored in two documents.
+    const linkRepair = ports.repairLinks ? await links.repair() : undefined;
+    if (linkRepair?.refused.length) throw new LinkRepairRefusedError(linkRepair);
     await links.load();
     linksLoaded = true;
     await housekeeping();
@@ -1579,6 +1587,7 @@ export async function runTwoWaySync<Op>(
       outbound,
       issues: finalHealth.issues,
       skippedItems: finalHealth.pending.slice(0, MAX_REPORTED_SKIPS),
+      ...(linkRepair ? { linkRepair } : {}),
     };
   } catch (error) {
     // As runImport: settle dispatched private writes first; an after-write refusal (data may
