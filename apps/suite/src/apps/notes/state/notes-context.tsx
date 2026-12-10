@@ -99,7 +99,12 @@ function useNotesValue(session: PodSession) {
       loadedActive.error === undefined &&
       loadedArchived.error === undefined &&
       loadedTrashed.error === undefined,
-    read: (url) => store.read(url),
+    read: async (url) => {
+      // Save this device's own unsaved edit of the note first, so the change follows it.
+      const draft = pending.get(url);
+      if (draft) await pending.flush(draft.note, (...args) => store.save(...args)).catch(() => {});
+      return store.read(url);
+    },
     apply: (note, change) => applyChange(note, change),
     makeRoom: () => {
       // The device copy can be read again from the pod; a change can't.
@@ -127,31 +132,32 @@ function useNotesValue(session: PodSession) {
   }, [pending, store, refresh]);
   // A capture already in the pod shows once, even before its queue entry is gone.
   const sent = new Set(active.data?.map((note) => note.instanceId));
-  const projected = projectNoteChanges(
-    mutations.project([
-      ...offline.queuedNotes.filter((_note, index) => !sent.has(offline.queued[index]?.id)),
-      ...(active.data ?? []),
-      ...(archived.data ?? []),
-      ...(trashed.data ?? []),
-    ]),
-    changes.changes,
-  );
+  const projected = mutations.project([
+    ...offline.queuedNotes.filter((_note, index) => !sent.has(offline.queued[index]?.id)),
+    ...(active.data ?? []),
+    ...(archived.data ?? []),
+    ...(trashed.data ?? []),
+  ]);
   const recovered = pending
     .all()
     .filter((entry) =>
       Object.values(store.containers).some((container) => isDirectChild(entry.note.url, container)),
     );
-  const notes = [
-    ...projected.filter((note) => !recovered.some((entry) => entry.note.url === note.url)),
-    ...recovered.map(({ note, draft }) => {
-      const current = projected.find((item) => item.url === note.url);
-      const freshPermission =
-        current?.readOnly !== undefined &&
-        current.localGeneration !== undefined &&
-        current.localGeneration > (note.localGeneration ?? -1);
-      return { ...note, ...draft, ...(freshPermission ? { readOnly: current.readOnly } : {}) };
-    }),
-  ];
+  // Changes made offline show on recovered drafts too (an editor's move made offline).
+  const notes = projectNoteChanges(
+    [
+      ...projected.filter((note) => !recovered.some((entry) => entry.note.url === note.url)),
+      ...recovered.map(({ note, draft }) => {
+        const current = projected.find((item) => item.url === note.url);
+        const freshPermission =
+          current?.readOnly !== undefined &&
+          current.localGeneration !== undefined &&
+          current.localGeneration > (note.localGeneration ?? -1);
+        return { ...note, ...draft, ...(freshPermission ? { readOnly: current.readOnly } : {}) };
+      }),
+    ],
+    changes.changes,
+  );
   const shareUrls = JSON.stringify(
     notes.filter((note) => note.etag !== null).map((note) => note.url),
   );

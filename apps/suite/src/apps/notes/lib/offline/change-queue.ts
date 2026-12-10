@@ -231,56 +231,65 @@ export async function drainNoteChanges(options: {
     removeNoteChange(storage, entry);
     result.skipped.push({ title: entry.title, reason });
   };
+  const stored = (id: string) =>
+    listNoteChanges(storage, options.webId).find((item) => item.id === id);
+  /** Make one entry's changes; `current.entry` follows its progress. */
+  const makeChanges = async (current: { entry: QueuedNoteChange }) => {
+    let note = await options.read(current.entry.url).catch((error: unknown) => {
+      if (error instanceof RdfFetchError && (error.status === 404 || error.status === 410))
+        return undefined;
+      throw error;
+    });
+    if (!note) return "gone" as const;
+    if (note.etag !== current.entry.etag) {
+      // An edit saved from this device meanwhile may have moved the entry onto this version.
+      const rebased = stored(current.entry.id);
+      if (rebased?.etag !== note.etag) return "changed" as const;
+      current.entry = { ...rebased, error: undefined };
+    }
+    while (current.entry.changes.length) {
+      // Discarded (here or in another tab) part-way: make no more of its changes.
+      if (!isQueued(storage, current.entry)) return "discarded" as const;
+      note = await options.apply(note, current.entry.changes[0] as NoteChange);
+      const rest = current.entry.changes.slice(1);
+      current.entry =
+        rest.length && note.etag !== null
+          ? { ...current.entry, url: note.url, etag: note.etag, changes: rest }
+          : { ...current.entry, changes: rest };
+      if (rest.length && note.etag !== null) rewrite(storage, current.entry);
+    }
+    return "applied" as const;
+  };
   for (const listed of listNoteChanges(storage, options.webId)) {
     if (listed.error !== undefined && !options.retryFailed) continue;
-    let entry: QueuedNoteChange = { ...listed, error: undefined };
-    if (!isQueued(storage, entry)) continue;
+    const current = { entry: { ...listed, error: undefined } as QueuedNoteChange };
+    if (!isQueued(storage, current.entry)) continue;
     try {
-      let note = await options.read(entry.url).catch((error: unknown) => {
-        if (error instanceof RdfFetchError && (error.status === 404 || error.status === 410))
-          return undefined;
-        throw error;
-      });
-      if (!note) {
-        skip(entry, "gone");
-        continue;
+      let outcome: Awaited<ReturnType<typeof makeChanges>>;
+      try {
+        outcome = await makeChanges(current);
+      } catch (error) {
+        // This device's own save of the note can land between the read and the write; the
+        // entry then follows it (rebaseNoteChanges). Try once more on that version.
+        const rebased = error instanceof NoteConflictError ? stored(current.entry.id) : undefined;
+        if (!rebased || rebased.etag === current.entry.etag) throw error;
+        current.entry = { ...rebased, error: undefined };
+        outcome = await makeChanges(current);
       }
-      if (note.etag !== entry.etag) {
-        // An edit saved from this device meanwhile may have moved the entry onto this version.
-        const id = entry.id;
-        const rebased = listNoteChanges(storage, options.webId).find((item) => item.id === id);
-        if (rebased?.etag !== note.etag) {
-          skip(entry, "changed");
-          continue;
-        }
-        entry = { ...rebased, error: undefined };
-      }
-      let discarded = false;
-      while (entry.changes.length) {
-        // Discarded (here or in another tab) part-way: make no more of its changes.
-        if (!isQueued(storage, entry)) {
-          discarded = true;
-          break;
-        }
-        note = await options.apply(note, entry.changes[0] as NoteChange);
-        const rest = entry.changes.slice(1);
-        if (rest.length && note.etag !== null) {
-          entry = { ...entry, url: note.url, etag: note.etag, changes: rest };
-          rewrite(storage, entry);
-        } else entry = { ...entry, changes: rest };
-      }
-      if (discarded) continue;
-      removeNoteChange(storage, entry);
-      result.applied++;
+      if (outcome === "discarded") continue;
+      if (outcome === "applied") {
+        removeNoteChange(storage, current.entry);
+        result.applied++;
+      } else skip(current.entry, outcome);
     } catch (error) {
       if (options.unreachable(error)) {
         result.stopped = true;
         break;
       }
-      if (error instanceof NoteConflictError) skip(entry, "changed");
-      else if (error instanceof NoteMoveBlockedError) skip(entry, "shared");
+      if (error instanceof NoteConflictError) skip(current.entry, "changed");
+      else if (error instanceof NoteMoveBlockedError) skip(current.entry, "shared");
       else {
-        rewrite(storage, { ...entry, error: FAILED });
+        rewrite(storage, { ...current.entry, error: FAILED });
         result.failed++;
       }
     }

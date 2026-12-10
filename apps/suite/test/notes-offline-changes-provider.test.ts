@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
 import { listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
 import { hasQueuedChange, listNoteChanges } from "../src/apps/notes/lib/offline/change-queue";
+import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -241,5 +242,34 @@ it("applies a change made offline after the person's own offline edit of the sam
     expect(s.value.archived.data?.map((note) => note.title)).toEqual(["Draft"]),
   );
   expect(s.value.archived.data?.[0]?.body).toBe("<p>B</p>");
+  expect(toasts.error).not.toHaveBeenCalled();
+});
+
+it("shows an editor's offline move on its unsaved draft, then saves the draft and moves it", async () => {
+  const s = fixture();
+  await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Essay", body: "<p>A</p>" }, false, "default");
+  });
+  await vi.waitFor(() => expect(titled(s, "Essay")?.etag).toBeTruthy());
+  const essay = titled(s, "Essay") as never;
+  await goOffline();
+  s.setUnreachable(true);
+  await act(async () => {
+    // The editor keeps the unsaved edit on this device, then the person archives the note.
+    getPendingDrafts(WEBID).change(
+      essay,
+      { title: "Essay", body: "<p>B</p>", labels: [] },
+      (...args) => s.value.store.save(...args),
+    );
+    s.value.offlineChanges.queue([essay], { type: "trash" });
+  });
+  expect(titled(s, "Essay")).toMatchObject({ location: "trashed", body: "<p>B</p>" });
+  s.setUnreachable(false);
+  await goOnline();
+  await vi.waitFor(() =>
+    expect(s.value.trashed.data?.map((note) => note.body)).toEqual(["<p>B</p>"]),
+  );
+  await vi.waitFor(() => expect(listNoteChanges(localStorage, WEBID)).toEqual([]));
   expect(toasts.error).not.toHaveBeenCalled();
 });

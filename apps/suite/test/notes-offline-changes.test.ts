@@ -388,3 +388,29 @@ it("follows this device's own saves of a note, and still skips changes made else
     { title: "One", reason: "changed" },
   ]);
 });
+
+it("tries once more when this device's own save lands between the read and the change", async () => {
+  queue({ type: "archive" });
+  const entry = listNoteChanges(localStorage, WEBID)[0] as QueuedNoteChange;
+  let raced = false;
+  const apply = vi.fn(async (current: StoredNote) => {
+    if (!raced) {
+      raced = true;
+      rebaseNoteChanges(localStorage, WEBID, URL1, '"v1"', '"v2"');
+      throw new NoteConflictError(URL1);
+    }
+    return current;
+  });
+  const read = vi.fn(async () => note({ etag: raced ? '"v2"' : '"v1"' }));
+  expect(await drain(read, apply)).toMatchObject({ applied: 1, skipped: [] });
+  expect(apply).toHaveBeenCalledTimes(2);
+  // A conflict on an entry discarded meanwhile is reported as a change made elsewhere.
+  restoreNoteChange(localStorage, entry);
+  const gone = vi.fn(async () => {
+    removeNoteChange(localStorage, entry);
+    throw new NoteConflictError(URL1);
+  });
+  expect((await drain(async () => note(), gone)).skipped).toEqual([
+    { title: "One", reason: "changed" },
+  ]);
+});
