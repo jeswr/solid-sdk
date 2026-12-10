@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, it } from "vitest";
 import {
@@ -312,6 +312,25 @@ describe.each([
       ).toBeGreaterThanOrEqual(1);
     });
   }
+});
+
+it("reports binaryCreated false when a lost response makes the transport retry a committed create", async () => {
+  const h = await harness("solid");
+  let committedUrl: string | undefined;
+  const store = await h.reopen({
+    storage: intercept(h.storage, async (call) => {
+      if (isBinaryCreate(call)) {
+        // The first request commits but its response is lost. Forwarding the same request
+        // to the pod again gives the store the retry's name-taken error.
+        const made = await h.storage.create(...(call.args as Parameters<typeof h.storage.create>));
+        committedUrl = made.url;
+      }
+    }),
+  });
+  const out = must(await store.put(putInput()));
+  expect(out.binaryUrl).toBe(committedUrl);
+  expect(out).toMatchObject({ existed: false, descriptionStatus: "created", binaryCreated: false });
+  expect(await sha256Of(await (await h.storage.read(out.binaryUrl)).bytes())).toBe(out.sha256);
 });
 
 describe("two writers of the same bytes (Solid)", () => {

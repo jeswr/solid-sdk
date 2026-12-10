@@ -3,7 +3,7 @@ name: pod-media-store
 description: Use when storing, listing, editing or deleting a binary plus its RDF description document in a Solid or LWS pod with @jeswr/pod-media-store, wiring its parse/build/locate callbacks, exposure check or delete journal, or maintaining this package.
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
-<!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
 
 # @jeswr/pod-media-store
 
@@ -28,7 +28,7 @@ Rules that must survive any change:
 - For a successful `put`, `!existed` is equivalent to `descriptionStatus === "created"`.
   Adopting a valid description gives `"adopted"`, including after losing the create race.
   Filling a pre-existing empty Solid description on its ETag gives `"filled-shell"`. Both
-  report `existed: true`. `binaryCreated` records this call's main binary create independently.
+  report `existed: true`. `binaryCreated` records an observed main binary create independently.
   A restored binary under either writer's description gives `"adopted"` and `binaryCreated: true`.
   A verified `findByHash` hit gives `"adopted"` and `binaryCreated: false`.
 - `locate` may supply `attributedToWriter` from the parsed model's existing writer provenance.
@@ -44,8 +44,10 @@ Rules that must survive any change:
   having listed or created the resource this session.
 - The journal, cursor, type index and descriptions are untrusted input. `resumePending` acts only inside the library.
 - Copies are shared: content-named media serve every record that saved the same bytes. A journalled delete must not
-  outlive that. `put` withdraws a copy's pending delete BEFORE any write on Solid (an adopted copy with a dead
-  journal fails closed with no orphans; a fresh one succeeds); everything on one copy (`put`, `remove`, `update`,
+  outlive that. On Solid, `put` attempts to withdraw a copy's pending delete before writing to the copy.
+  If withdrawal fails, adoption and shell fills fail closed. The shell stays empty for retry and the error
+  reports any binary created before finding the shell. A fresh description can still succeed.
+  Everything on one copy (`put`, `remove`, `update`,
   `attachThumbnail`, each `resumePending` entry, `withdrawPending`, each sweep candidate) runs under one per-store
   lock keyed by the canonical URL, which is released only when its queue drains (an aborted waiter never frees it).
   `resumePending` re-reads the journal entry before EACH destructive request, writes phase `deleted` right after

@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 // Review findings S-03 to S-11 on the shared-copy change: the journal is never a reason for a put
 // to leave a complete pair behind, a half-finished delete survives a veto and a restart, the
 // sweep respects pending deletes and the copy lock, and the new calls fail with typed errors.
@@ -18,6 +18,7 @@ import {
   ROOT,
   raced,
   shardOf,
+  text,
 } from "../test/support.js";
 import { createMemoryJournal, type DeleteJournal } from "./journal.js";
 
@@ -126,6 +127,49 @@ describe.each(["solid", "lws"] as const)("shared-copy hardening (%s)", (protocol
           binaryCreated: false,
         });
         expect(await journal.list()).toHaveLength(0);
+      },
+    );
+
+    it.runIf(protocol === "solid").each([true, false])(
+      "leaves the empty shell for a retry after journal recovery (binary present: %s)",
+      async (binaryPresent) => {
+        const { h, out, journal } = await seeded(false);
+        const shell = await h.storage.write(out.descriptionUrl, "", {
+          contentType: "text/turtle",
+          ifMatch: (await h.storage.head(out.descriptionUrl)).etag as string,
+        });
+        if (!binaryPresent) {
+          await h.storage.delete(out.binaryUrl, {
+            ifMatch: (await h.storage.head(out.binaryUrl)).etag as string,
+          });
+        }
+        const pending = {
+          descriptionUrl: out.descriptionUrl,
+          binaryUrl: out.binaryUrl,
+          shardUrl: shardOf(h.store),
+        };
+        await journal.put(pending);
+        const stuck = await h.reopen({ journal: brokenDelete(journal) });
+        expect(await stuck.put(putInput())).toEqual({
+          ok: false,
+          error: {
+            kind: "failed",
+            reason: "journal",
+            ...(binaryPresent ? {} : { orphans: [out.binaryUrl] }),
+          },
+        });
+        expect(await journal.list()).toEqual([pending]);
+        expect(await text(h.storage, out.descriptionUrl)).toBe("");
+        expect((await h.storage.head(out.descriptionUrl)).etag).toBe(shell.etag);
+
+        expect(must(await h.store.put(putInput()))).toMatchObject({
+          descriptionUrl: out.descriptionUrl,
+          existed: true,
+          descriptionStatus: "filled-shell",
+          binaryCreated: false,
+        });
+        expect(must(await h.store.get(out.descriptionUrl)).binaryUrl).toBe(out.binaryUrl);
+        expect(await journal.list()).toEqual([]);
       },
     );
   });

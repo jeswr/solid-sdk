@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, it, vi } from "vitest";
 import {

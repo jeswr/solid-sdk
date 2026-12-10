@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import type { TypeIndex } from "@jeswr/pod-type-index";
 import type { Features } from "@jeswr/storage-capabilities";
 import type { StorageClient } from "@jeswr/storage-client";
@@ -134,9 +134,16 @@ export interface PutOutcome {
   sha256: string;
   /** True when this call adopted a description or filled an existing empty shell. */
   existed: boolean;
-  /** What this call did at the description URL. Only "created" makes `existed` false. */
+  /**
+   * The store reports "created" only when this call created the description (`existed` is false).
+   * If an older producer omits this field, treat the description as not created by this call.
+   */
   descriptionStatus?: "created" | "adopted" | "filled-shell";
-  /** True when this call created the main binary, including a repair under an adopted description. */
+  /**
+   * Best effort. True when this call observed a successful create of the main binary, including
+   * a repair. If the response is lost after the server stores the bytes, a retry can report false.
+   * This field grants no ownership of the copy.
+   */
   binaryCreated?: boolean;
   /** The adopted description's attribution from `locate`, or undefined when unknown or inapplicable. */
   attributedToWriter?: boolean | undefined;

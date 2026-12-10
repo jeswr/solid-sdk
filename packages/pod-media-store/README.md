@@ -1,5 +1,5 @@
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
-<!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
 # @jeswr/pod-media-store
 
 **Experimental, AI-agent-generated. Security critical.** A generic, framework-free store for
@@ -121,11 +121,11 @@ the user that exact URL (and its `exposure`) before the first `put`. `put` still
 
 ### What a successful put created
 
-`existed` follows the **description**. A mirror can use `!existed` or
+`existed` follows the **description**. For a result from this store, a mirror can use `!existed` or
 `descriptionStatus === "created"` to record that this call created the description.
-`binaryCreated` reports whether this call created the main binary. The store supplies all three
-provenance fields on success. They are optional in `PutOutcome` so older fixtures and producers
-remain source-compatible.
+`binaryCreated` reports whether this call observed a successful create of the main binary.
+The store supplies all three provenance fields on success. They are optional in `PutOutcome`
+so older fixtures and producers remain source-compatible.
 
 | Outcome of this call | `existed` | `descriptionStatus` | `binaryCreated` | `attributedToWriter` |
 | --- | --- | --- | --- | --- |
@@ -134,13 +134,19 @@ remain source-compatible.
 | Adopted a complete pair | true | `adopted` | false | From the stored description |
 | Restored the binary under another writer's description | true | `adopted` | true | false if identified |
 | Restored the binary under this writer's description | true | `adopted` | true | true if identified |
-| Filled an existing empty Solid shell using its ETag | true | `filled-shell` | Whether this call created the binary | `undefined` |
+| Filled an existing empty Solid shell using its ETag | true | `filled-shell` | Whether this call observed a binary create | `undefined` |
 
-Previously, restoring a missing binary returned `existed: false` for either writer. A repair now
-preserves the description and counts as adoption. The same flags apply when different puts win
-the binary and description creates. The losing description writer reports the winning document's
-attribution. On LWS, a new server-named pair counts as created, and a verified `findByHash` hit
-counts as adopted.
+Earlier 0.1.0 builds returned `existed: false` for a binary repair or a Solid shell fill.
+Both now return `existed: true` on success. A repair preserves the existing description.
+If the journal cannot withdraw a pending delete, both puts now return `failed` / `journal`.
+A retry after journal recovery can fill the still-empty shell.
+
+Filling a shell grants no ownership of the copy. A mirror that deletes only descriptions it
+created may therefore leave this copy on the pod.
+
+The same flags apply when different puts win the binary and description creates. The losing
+description writer reports the winning document's attribution. On LWS, a new server-named pair
+counts as created, and a verified `findByHash` hit counts as adopted.
 
 The store delegates provenance to the model. If your model stores the writer IRI in
 `schema:creator`, the typed `@jeswr/solid-creative-assets` model can report it through `locate`.
@@ -262,9 +268,10 @@ under another record (the copy is adopted); the next start resumes the old delet
 use again. Defences, from innermost out:
 
 1. **The store withdraws the intent when `put` takes the copy.** On Solid the copy's URL is known after hashing,
-   so the journal entry is deleted BEFORE any write. A journal that cannot answer then fails an *adopted* copy
-   closed (`failed` / `journal`, nothing written, no `orphans`: a pending delete may exist), while a *freshly
-   created* copy succeeds (a put does not depend on the journal when nothing is pending; the residual window is a
+   so the store attempts to delete the journal entry before writing to the copy. If the journal fails, a
+   complete pair stays intact. A binary repair can restore the bytes before returning the journal error.
+   An empty shell keeps its ETag and stays empty. Any binary created before the store found that shell
+   is reported in `error.orphans`. A freshly created description succeeds (the residual window is a
    journalled intent whose description was already deleted, on a pod whose journal is down). On LWS a created
    pair has a server-chosen identifier, so the journal is not touched (this assumes a server never reuses the
    identifier of a deleted resource for another); a `findByHash` adoption withdraws before it reports success.

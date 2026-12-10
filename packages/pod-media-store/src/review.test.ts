@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 // Regression tests for the findings of the independent review of f59655f (F-01..F-21).
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { describe, expect, it } from "vitest";

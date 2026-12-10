@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import { displayNameOf, type Entry } from "@jeswr/storage-client";
 import { isExactChildUrl, retryOnConflict } from "@jeswr/storage-client/helpers";
 import { decodeCursor, encodeCursor, type ListPosition } from "./cursor.js";
@@ -756,6 +756,7 @@ export async function openMediaStore<T, I>(
     prepared: Prepared,
     binaryUrl: string,
     created: string[],
+    journalDown: boolean,
   ): Promise<Written> {
     const { signal } = input;
     const { sha256 } = prepared;
@@ -767,6 +768,8 @@ export async function openMediaStore<T, I>(
       if (found.state === "ok") {
         return adoptedDescription(found, prepared.thumbnail !== undefined);
       }
+      // Leave the shell on its current ETag until a put can withdraw its pending delete.
+      if (found.state === "empty" && journalDown) throw fail("failed", "journal");
       if (built === undefined) {
         thumbnailUrl =
           prepared.thumbnail === undefined
@@ -960,7 +963,7 @@ export async function openMediaStore<T, I>(
         const binaryCreated = created.includes(binaryUrl);
         const written = lws
           ? await writeLws(shardUrl, input, prepared, binaryUrl, created, shell)
-          : await writeSolid(lib, shardUrl, input, prepared, binaryUrl, created);
+          : await writeSolid(lib, shardUrl, input, prepared, binaryUrl, created, journalDown);
         remember(shardUrl, written.descriptionUrl, binaryUrl, written.thumbnailUrl);
         outcome = {
           ...written,
