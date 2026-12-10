@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { expect, test } from '../fixtures';
 import { addDemoProfiles, clickClosingControl, openOriginConsent } from './helpers';
 import {
@@ -11,7 +12,7 @@ test('popup sign-in and the populated profile switcher reflow and pass axe in bo
   context,
   extensionId,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   await context
     .serviceWorkers()[0]
     .evaluate(() => chrome.storage.local.set({ 'solid:show-pin-nudge': true }));
@@ -19,9 +20,10 @@ test('popup sign-in and the populated profile switcher reflow and pass axe in bo
   await popup.goto(`chrome-extension://${extensionId}/popup/popup.html`);
   const containers =
     '.container, .topbar, #pin-nudge, #content, #login-panel, [part="panel"], ' +
-    '.account-card, #profiles, #profile-list li, .profile-identity, .profile-text, .profile-actions, #profiles button';
+    '.account-card, #profiles, #profile-list li, .profile-identity, .profile-text, .profile-actions, #profiles button, ' +
+    '.surface-footer, #open-settings';
 
-  async function checkPopup(state: string) {
+  async function checkPopup(state: string, exclude?: string) {
     for (const { width, theme } of permissionViewports) {
       await test.step(`${state} at ${width}px in ${theme}`, async () => {
         await setPermissionViewport(popup, width, theme);
@@ -30,6 +32,7 @@ test('popup sign-in and the populated profile switcher reflow and pass axe in bo
           'body',
           containers,
           `popup-${state}-${width}-${theme}`,
+          exclude,
         );
       });
     }
@@ -51,7 +54,49 @@ test('popup sign-in and the populated profile switcher reflow and pass axe in bo
     'aria-pressed',
     'false',
   );
-  await checkPopup('two-accounts');
+  // Each loaded photo is opaque and covers its fallback initials, so axe cannot measure the
+  // initials' contrast there. Prove the cover, leave only those initials out of this scan, and
+  // measure them below in the state where they are what the person sees.
+  const avatars = popup.locator('.profile-avatar');
+  await expect(avatars).toHaveCount(2);
+  await expect
+    .poll(() =>
+      avatars.evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const image = node.querySelector('img');
+          if (!image?.complete || image.naturalWidth === 0) return false;
+          const outer = node.getBoundingClientRect();
+          const inner = image.getBoundingClientRect();
+          return (
+            getComputedStyle(image).objectFit === 'cover' &&
+            inner.left <= outer.left &&
+            inner.top <= outer.top &&
+            inner.right >= outer.right &&
+            inner.bottom >= outer.bottom
+          );
+        }),
+      ),
+    )
+    .toEqual([true, true]);
+  await checkPopup('two-accounts', '.profile-avatar');
+
+  // Without photos the initials are visible, and their contrast is measured like any other text.
+  await context.route('**/profile/photo.jpg', (route) => route.abort());
+  await popup.reload();
+  await expect(popup.locator('#signed-in')).toBeVisible();
+  await expect(avatars).toHaveText(['AW', 'MC']);
+  await expect(popup.locator('.profile-avatar img')).toHaveCount(0);
+  await checkPopup('two-accounts-initials');
+
+  // The Settings control is keyboard-operable and opens the extension's own options page.
+  const settings = popup.getByRole('button', { name: 'Settings', exact: true });
+  await settings.focus();
+  const [options] = await Promise.all([
+    context.waitForEvent('page'),
+    popup.keyboard.press('Enter'),
+  ]);
+  await options.waitForURL(`chrome-extension://${extensionId}/options/options.html`);
+  await expect(options.getByRole('heading', { name: 'Settings' })).toBeVisible();
 });
 
 test('populated consent reflows and passes axe with the account picker and target list visible', async ({
