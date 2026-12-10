@@ -605,8 +605,12 @@ it("adopts an untyped conventional Solid container only when it is verified owne
   const existing = await storage.create(root, null, { kind: "container", name: "templates" });
   const ensurePrivateAccess = vi.fn(async () => false);
   const refused = createTemplateStore({ storage, ensurePrivateAccess });
-  await expect(refused.list()).rejects.toBeInstanceOf(TemplateAccessError);
+  // Reading never fails on an unrelated shared folder: it is not used (sst-ygci).
+  expect(await refused.list()).toEqual([]);
+  expect(await refused.read(`${existing.url}a.template.ttl`)).toBeUndefined();
+  expect(await refused.container()).toBeUndefined();
   await expect(refused.save(input)).rejects.toBeInstanceOf(TemplateAccessError);
+  expect(await refused.list()).toEqual([]);
   expect(ensurePrivateAccess).not.toHaveBeenCalledWith(existing.url, { created: true });
   const store = createTemplateStore({ storage });
   expect(await store.list()).toEqual([]);
@@ -655,6 +659,36 @@ it("copies images into sibling resources before publishing metadata and normaliz
   await storage.delete(asset.url, { ifMatch: asset.etag ?? "" });
   expect([...(await (await storage.read(content.attrs.src)).bytes())]).toEqual([1, 2, 3]);
   expect(saved.data.previewText).toBe("A copied image");
+});
+// AUTHORED-BY Claude Opus 5.5 (test below)
+it("reads template images with a byte cap and keeps an oversized image's reference (sst-0vuj)", async () => {
+  const { MAX_TEMPLATE_IMAGE_BYTES } = await import("../src/index.js");
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  const asset = await storage.create(root, new Uint8Array([1, 2, 3]), {
+    name: "big.png",
+    contentType: "image/png",
+  });
+  const caps: (number | undefined)[] = [];
+  const bounded = override(storage, {
+    read: (url, options) => {
+      if (url === asset.url) {
+        caps.push(options?.maxBytes);
+        // Act as if the image exceeded the cap.
+        return storage.read(url, { ...options, maxBytes: 1 });
+      }
+      return storage.read(url, options);
+    },
+  });
+  const store = createTemplateStore({ storage: bounded });
+  const saved = await store.save({
+    ...input,
+    content: async (_url, { copyImages }) => ({
+      body: JSON.stringify(await copyImages({ type: "image", attrs: { src: asset.url } }, root)),
+      contentType: "application/json",
+    }),
+  });
+  expect(caps).toEqual([MAX_TEMPLATE_IMAGE_BYTES]);
+  expect(JSON.parse((await store.content(saved)).body).attrs.src).toBe(asset.url);
 });
 // AUTHORED-BY Claude Opus 5.5 (tests below)
 it.each([

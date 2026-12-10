@@ -2,7 +2,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
-import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
+// AUTHORED-BY Claude Opus 5.5
+import { createTypeIndex, findTolerant, type TypeIndex } from "@jeswr/pod-type-index";
 import { DRAW_SCENE_IRI } from "@jeswr/solid-drawing";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -49,23 +50,6 @@ export class WhiteboardRepository extends DrawingIO {
     return boards.sort((a, b) => a.title.localeCompare(b.title));
   }
 }
-/** Definite "no usable index" outcomes. Anything else (network, timeout, 5xx, unknown) is
- * transient: it must surface, never lead to creating or registering a second collection. */
-function indexUnusable(error: unknown): boolean {
-  return (
-    error instanceof StorageError &&
-    ["not-found", "scope", "forbidden", "unsupported", "invalid-response", "not-rdf"].includes(
-      error.code,
-    )
-  );
-}
-/** A lookup that may have missed an existing registration (an unreadable or malformed index). */
-function indexDegraded(error: unknown): boolean {
-  return (
-    error instanceof StorageError &&
-    ["forbidden", "invalid-response", "not-rdf"].includes(error.code)
-  );
-}
 export async function prepareWhiteboards(
   storage: StorageClient,
   index: TypeIndex | undefined,
@@ -74,21 +58,19 @@ export async function prepareWhiteboards(
   // A definitive failure (absent, out-of-scope, forbidden or malformed index) only means there
   // is no usable index: the conventional folder is used instead. A transient failure surfaces,
   // so a registered folder is never missed and a duplicate created and registered.
-  let locations: string[] = [];
   // After a degraded lookup nothing is registered in this session: a failing public index must
   // not make a duplicate collection get indexed. A later session with a clean lookup registers.
   // The lookup's error code is reported as a failed registration, so the user is told that
   // boards saved meanwhile are in a folder other apps cannot find yet.
-  let degraded: string | undefined;
-  try {
-    locations = (await index?.find(DRAW_SCENE_IRI)) ?? [];
-  } catch (error) {
-    if (!indexUnusable(error)) throw error;
-    if (indexDegraded(error)) degraded = (error as StorageError).code;
-  }
-  for (const url of locations.slice(0, 100)) {
+  // A degraded lookup still reads the private index alone (`findTolerant`), so a folder
+  // registered there is used instead of an unregistered conventional one (sst-6n0m).
+  const lookup = await findTolerant(index, DRAW_SCENE_IRI);
+  let degraded = lookup.degraded;
+  for (const url of lookup.locations.slice(0, 100)) {
     if (storage.isWithinStorage(url) && (await storage.head(url)).kind === "container") {
       container = url;
+      // Found through a readable index: registering it again is safe, as in a clean session.
+      degraded = undefined;
       break;
     }
   }
