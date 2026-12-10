@@ -34,6 +34,7 @@ import {
   type ThreadSummary,
   threadMessages,
   threadSummaries,
+  unlandedSends,
   visibleReactions,
 } from "../lib/timeline";
 import { type Outgoing, useChat, useChatActions } from "../state/chat-context";
@@ -390,7 +391,7 @@ export function Timeline({
   const { all, summaries } = useMemo(() => {
     const merged = [
       ...new Map<string, TimelineMessage>(
-        [...outgoing, ...messages].map((message) => [message.id, message]),
+        [...unlandedSends(outgoing, messages), ...messages].map((message) => [message.id, message]),
       ).values(),
     ].sort(
       (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
