@@ -48,6 +48,9 @@ For nominal Solid document destinations whose parents may be missing, use root
 (without `acpDialect` ACP pods always refuse; `acpDialect: 'detect'` checks through
 `checkOwnerOnlyAuto`, fail closed). A `false` verdict removes the empty containers that call
 created, deepest first (listing-bound If-Match, guard asked first, best effort; README).
+`checkPresetAccess: true` (or root `checkPresetAccess(...)`) also refuses a missing document whose
+access document, named by the container's own suffix, already exists and is not owner-only; it only
+adds refusals, and after-write confirmation stays the check of record.
 It returns an async boolean verifier, lazily opens the selected storage, and may create
 empty parents at exact URLs before checking each parent and an existing target's own policy.
 For a session guard, use the verifier's `beforeWrite(url, guard)` variant. It checks

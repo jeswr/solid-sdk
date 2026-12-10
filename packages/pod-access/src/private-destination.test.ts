@@ -1001,4 +1001,31 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
       }
     }
   });
+
+  it("checks a missing document's pre-set ACL before writing only when asked to", async () => {
+    const { pod, storage, requests } = fixture();
+    const publicAcl = `
+      @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+      @prefix foaf: <http://xmlns.com/foaf/0.1/>.
+      <#owner> a acl:Authorization; acl:agent <${ownerWebId}>; acl:accessTo <${target}>;
+        acl:mode acl:Read, acl:Write, acl:Control.
+      <#public> a acl:Authorization; acl:agentClass foaf:Agent; acl:accessTo <${target}>;
+        acl:mode acl:Read.`;
+    await pod.fetch(`${target}.acl`, { method: "PUT", body: publicAcl });
+    const options = { podRoot: root, ownerWebId, openStorage: () => storage };
+    expect(await createOwnerOnlyDestinationVerifier(options)(target)).toBe(true);
+    const checked = createOwnerOnlyDestinationVerifier({ ...options, checkPresetAccess: true });
+    expect(await checked(target)).toBe(false);
+    expect(requests()).toContain(`GET ${target}.acl`);
+    const { signal } = new AbortController();
+    const checks = createOwnerOnlyDestinationChecks({
+      ...options,
+      signal,
+      checkPresetAccess: true,
+    });
+    expect(await checks.verifyPrivateDestination(target)).toBe(false);
+    expect(await checks.verifyPrivateDestination(`${container}other.ttl`)).toBe(true);
+    // The containers existed already: a refusal removes nothing.
+    expect(requests().some((request) => request.startsWith("DELETE "))).toBe(false);
+  });
 });

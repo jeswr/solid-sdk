@@ -386,3 +386,74 @@ async function auto(
     return { ...refused("unknown"), detected, evaluated: [] };
   }
 }
+
+type Storage = OwnerOnlyOptions["storage"];
+
+/** Access-document suffixes a container's own link can show: `.acl`, `.acr`, ESS `?ext=acr`. */
+const DOCUMENT_SUFFIX = /^(?:\.[A-Za-z]{1,16}|\?ext=[a-z]{1,16})$/;
+
+/**
+ * Whether no access document already set up for the missing resource `url` gives anyone but the
+ * owner any access to it: a server may hold a resource's ACL (or ACR) before the resource itself,
+ * and it governs the resource the moment it is written. The resource's own 404 advertises no
+ * link, so the candidate is named the way the container names its own access document (the
+ * container's advertised document, minus the container URL, is the suffix: `.acl`, `.acr` or
+ * `?ext=acr`); a container whose document is named any other way refuses. A candidate that is
+ * absent (revalidated 404) passes. One that exists passes only when every rule naming the
+ * resource is held by the exact owner, read under the vocabulary the document shows: WAC, or ACP
+ * in `acpDialect` (`"detect"`: the dialect its modes show). Everything else refuses (`false`),
+ * including an empty or unreadable document and one in an unexpected dialect. It can only add a
+ * refusal to the container check; a server that names access documents another way is not
+ * covered. Rejects only with an aborted `signal`'s reason.
+ */
+export async function checkPresetAccess(options: {
+  storage: Storage;
+  url: string;
+  ownerWebId: string;
+  acpDialect?: "css" | "ess" | "detect" | undefined;
+  signal?: AbortSignal | undefined;
+}): Promise<boolean> {
+  return withSignal(options.storage, options.signal, (storage) => preset({ ...options, storage }));
+}
+
+async function preset(options: {
+  storage: Storage;
+  url: string;
+  ownerWebId: string;
+  acpDialect?: "css" | "ess" | "detect" | undefined;
+}): Promise<boolean> {
+  const { storage, url, ownerWebId, acpDialect } = options;
+  try {
+    const root = storage.root;
+    scoped(url, root);
+    if (url.endsWith("/")) return false;
+    const container = new URL(".", url).href;
+    const head = await storage.head(container, { revalidate: true });
+    if (head.url !== container || head.status !== 200) return false;
+    const found = locate(head, storage, root);
+    if ("problem" in found || !found.endpoint.startsWith(container)) return false;
+    const suffix = found.endpoint.slice(container.length);
+    if (!DOCUMENT_SUFFIX.test(suffix)) return false;
+    const endpoint = scoped(url + suffix, root, true);
+    if (!storage.isWithinStorage(endpoint)) return false;
+    const document = await loadAccessDocument(storage, endpoint);
+    if (!document) return true;
+    const { dataset } = document;
+    const model = shownModel(dataset, false);
+    if (model !== "wac" && model !== "acp") return false;
+    const shown = model === "acp" ? shownDialect(dataset) : "css";
+    if (!shown || (model === "acp" && acpDialect !== "detect" && acpDialect !== shown))
+      return false;
+    const parsed = policy(dataset, url, endpoint, model, shown);
+    if (!parsed.grants.length) return false;
+    return parsed.grants.every(
+      (grant) =>
+        !grant.modes.size ||
+        (grant.who.length ? grant.who : [[]]).every((clause) =>
+          clause.some((subject) => subject.kind === "agent" && subject.webId === ownerWebId),
+        ),
+    );
+  } catch {
+    return false;
+  }
+}

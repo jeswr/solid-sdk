@@ -13,6 +13,7 @@ export {
 export {
   checkOwnerOnly,
   checkOwnerOnlyAuto,
+  checkPresetAccess,
   type OwnerOnlyAutoResult,
   type OwnerOnlyOptions,
   type OwnerOnlyReason,

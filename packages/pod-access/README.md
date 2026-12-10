@@ -107,6 +107,21 @@ refusal ends the clean-up quietly (the verdict stays `false`). The first contain
 be removed ends it as well, since its parents are then not empty. Clean-up is best effort and
 never changes the verdict; a rejection (abort, guard refusal, failed create) removes nothing.
 
+**Pre-set access of a missing document.** A server may hold a document's ACL (or ACR) before
+the document exists, and it governs the document from the moment it is written. By default the
+verifiers check only the container for a missing document, so only the after-write confirmation
+sees such an access document. Pass `checkPresetAccess: true` to either factory to check it before
+writing as well, or call `checkPresetAccess({ storage, url, ownerWebId, acpDialect?, signal? })`
+directly (`Promise<boolean>`). A missing document's 404 advertises no link, so the candidate is
+named the way its container names its own access document: the container's advertised document
+minus the container URL must be a suffix such as `.acl`, `.acr` or `?ext=acr`, else it refuses. An
+absent candidate (revalidated 404) passes. An existing one passes only when every rule naming the
+document is held by the exact owner, read under the vocabulary it shows: WAC, or ACP in
+`acpDialect` (`'detect'`: the dialect its modes show; without a dialect ACP refuses). Empty,
+unreadable, unparseable or unexpected documents refuse. It only ever adds a refusal, and a server
+that names access documents in another way is not covered: the after-write confirmation remains
+the check of record. Only an aborted `signal` rejects.
+
 Use `createOwnerOnlyDestinationChecks({ podRoot, ownerWebId, openStorage, signal?, acpDialect?,
 confirmationTimeoutMs? })` to
 verify before writing and confirm the written version afterward. It returns

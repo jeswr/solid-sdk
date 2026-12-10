@@ -6,6 +6,7 @@ import { describe, expect, test, vi } from "vitest";
 import {
   checkOwnerOnly,
   checkOwnerOnlyAuto,
+  checkPresetAccess,
   detectAccessControl,
   isOwnerOnlyConflictError,
 } from "./index.js";
@@ -849,6 +850,134 @@ describe("detectAccessControl and checkOwnerOnlyAuto signal", () => {
     });
     await expect(
       detectAccessControl({ storage, url: FILE, signal: controller.signal }),
+    ).rejects.toBe(reason);
+  });
+});
+
+// A missing document's pre-set access document (pod-access follow-up: optional pre-write check).
+describe("checkPresetAccess", () => {
+  const Acr = `${FILE}.acr`;
+  const run = (storage: StorageClient, acpDialect?: "css" | "ess" | "detect") =>
+    checkPresetAccess({ storage, url: FILE, ownerWebId: OWNER, acpDialect });
+  /** The container advertises `endpoint`; the file itself is missing (404, no links). */
+  const preset = (docs: Record<string, Doc>, endpoint = `${FOLDER}.acl`, relation = "acl") =>
+    pod({ links: { [FOLDER]: { [relation]: [endpoint] } }, docs });
+
+  test("passes when no access document is set up for the missing file", async () => {
+    const { storage, head } = preset({});
+    expect(await run(storage)).toBe(true);
+    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER, `${FILE}.acl`]);
+  });
+
+  test("passes an owner-only ACL", async () => {
+    const { storage } = preset({
+      [`${FILE}.acl`]: wac(FILE),
+    });
+    expect(await run(storage)).toBe(true);
+  });
+
+  test.each([
+    ["the public", wac(FILE) + wac(FILE, "foaf:agentClass foaf:Agent", "acl:Read")],
+    ["another agent", wac(FILE, `acl:agent <${OWNER}>, <${BOB}>`)],
+    ["nobody named", "[] a acl:Authorization; acl:accessTo <secret.ttl>; acl:mode acl:Read.\n"],
+    ["no rules at all", "<> a <http://example.org/Thing>.\n"],
+    ["no rule for this file", wac(`${FOLDER}other.ttl`)],
+    ["an unknown mode", wac(FILE, undefined, "<http://example.org/Mode>")],
+  ])("refuses a pre-set ACL granting %s", async (_, text) => {
+    const { storage } = preset({ [`${FILE}.acl`]: text });
+    expect(await run(storage)).toBe(false);
+  });
+
+  test("an empty pre-set ACL refuses", async () => {
+    const { storage } = preset({ [`${FILE}.acl`]: { text: "" } });
+    expect(await run(storage)).toBe(false);
+  });
+
+  test.each([
+    "css",
+    "ess",
+  ] as const)("reads a pre-set %s ACR in the dialect it shows", async (dialect) => {
+    const { storage } = preset(
+      { [Acr]: acp(FILE, dialect) },
+      `${FOLDER}.acr`,
+      `${ACP}accessControl`,
+    );
+    expect(await run(storage, "detect")).toBe(true);
+    expect(await run(storage, dialect)).toBe(true);
+    expect(await run(storage, dialect === "css" ? "ess" : "css")).toBe(false);
+    expect(await run(storage)).toBe(false);
+  });
+
+  test("refuses a pre-set ACR with a public matcher or no dialect", async () => {
+    const pub = preset({ [Acr]: acp(FILE, "css", "acp:agent acp:PublicAgent") }, `${FOLDER}.acr`);
+    expect(await run(pub.storage, "detect")).toBe(false);
+    const none = preset(
+      { [Acr]: acp(FILE, "css", undefined, undefined, "<http://example.org/M>") },
+      `${FOLDER}.acr`,
+    );
+    expect(await run(none.storage, "detect")).toBe(false);
+  });
+
+  test("names an ESS-style candidate after the container's own query form", async () => {
+    const { storage, head } = preset({}, `${FOLDER}?ext=acr`);
+    expect(await run(storage, "detect")).toBe(true);
+    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER, `${FILE}?ext=acr`]);
+  });
+
+  test.each([
+    ["names its document elsewhere", `${ROOT}acls/private`],
+    ["uses an unusual suffix", `${FOLDER}acl/doc`],
+    ["has no access link", undefined],
+  ])("refuses when the container %s", async (_, endpoint) => {
+    const { storage } =
+      endpoint === undefined ? pod({ links: { [FOLDER]: {} }, docs: {} }) : preset({}, endpoint);
+    expect(await run(storage)).toBe(false);
+  });
+
+  test("refuses a container URL, a missing container and an out-of-scope URL", async () => {
+    const { storage } = preset({});
+    expect(await checkPresetAccess({ storage, url: FOLDER, ownerWebId: OWNER })).toBe(false);
+    expect(await checkPresetAccess({ storage, url: `${ROOT}gone/x.ttl`, ownerWebId: OWNER })).toBe(
+      false,
+    );
+    expect(
+      await checkPresetAccess({ storage, url: "https://elsewhere.example/x", ownerWebId: OWNER }),
+    ).toBe(false);
+  });
+
+  test("refuses an unreadable pre-set document and a container whose HEAD is off", async () => {
+    const { storage } = preset({
+      [`${FILE}.acl`]: new StorageError("forbidden", {
+        url: `${FILE}.acl`,
+        method: "HEAD",
+        status: 403,
+      }),
+    });
+    expect(await run(storage)).toBe(false);
+    const moved = preset({});
+    moved.head.mockImplementationOnce(async () => ({
+      ...(await storage.head(FOLDER)),
+      url: `${FOLDER}x/`,
+    }));
+    expect(await run(moved.storage)).toBe(false);
+  });
+
+  test("refuses a candidate outside the storage view", async () => {
+    const { storage } = preset({});
+    const narrow = { ...storage, isWithinStorage: (url: string) => url !== `${FILE}.acl` };
+    expect(await run(narrow as StorageClient)).toBe(false);
+  });
+
+  test("rejects with an aborted signal's reason", async () => {
+    const { storage } = preset({});
+    const reason = new Error("stopped");
+    await expect(
+      checkPresetAccess({
+        storage,
+        url: FILE,
+        ownerWebId: OWNER,
+        signal: AbortSignal.abort(reason),
+      }),
     ).rejects.toBe(reason);
   });
 });

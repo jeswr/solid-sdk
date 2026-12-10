@@ -4,7 +4,7 @@
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { untilAborted } from "./access-detect.js";
-import { checkOwnerOnly, checkOwnerOnlyAuto } from "./owner-only.js";
+import { checkOwnerOnly, checkOwnerOnlyAuto, checkPresetAccess } from "./owner-only.js";
 
 /** Returns a rejection when the session has refused further mutations. */
 export type MutationGuard = () => Promise<never> | undefined;
@@ -37,6 +37,13 @@ interface DestinationOptions {
    */
   readonly acpDialect?: "css" | "ess" | "detect";
   /**
+   * Before writing a document that does not exist yet, also check an access document already set
+   * up for it (a pre-provisioned ACL or ACR, which governs the document once written): it must be
+   * absent or owner-only, else verification refuses. Off by default, when only the after-write
+   * confirmation sees such a document. See `checkPresetAccess` in the README for its limits.
+   */
+  readonly checkPresetAccess?: boolean;
+  /**
    * How long one `confirmPrivateWrite` may take, in milliseconds (default 30 000). Each
    * confirmation's requests carry this deadline, and when it passes the confirmation refuses
    * (`false`) even if a request never settles, so a caller's clean-up can start. Each container
@@ -67,6 +74,7 @@ function destinationChecks(
   independent: boolean,
 ): PrivateDestinationChecks {
   const { ownerWebId, openStorage, signal, acpDialect } = options;
+  const preset = options.checkPresetAccess === true;
   const root = normalizePodBase(options.podRoot);
   const timeout = options.confirmationTimeoutMs ?? CONFIRMATION_TIMEOUT_MS;
   // Refuse a bad deadline now: AbortSignal.timeout would throw later, inside a confirmation that
@@ -206,7 +214,16 @@ function destinationChecks(
     // A stored document may have its own policy even in an owner-only container.
     const verified =
       (await ensureContainer(storage, new URL(".", url).href, created, guard)) &&
-      (!(await exists(storage, url, "resource")) || (await privateAccess(storage, url, signal)));
+      ((await exists(storage, url, "resource"))
+        ? await privateAccess(storage, url, signal)
+        : !preset ||
+          (await checkPresetAccess({
+            storage,
+            url,
+            ownerWebId,
+            acpDialect,
+            ...(signal && { signal }),
+          })));
     if (!verified) await removeCreated(created, guard);
     signal?.throwIfAborted();
     return verified;
@@ -288,6 +305,8 @@ export function createOwnerOnlyDestinationVerifier(options: {
   readonly signal?: AbortSignal;
   /** As for `createOwnerOnlyDestinationChecks`: without it ACP pods always refuse. */
   readonly acpDialect?: "css" | "ess" | "detect";
+  /** As for `createOwnerOnlyDestinationChecks`: also check a missing document's preset access. */
+  readonly checkPresetAccess?: boolean;
 }): PrivateDestinationVerifier {
   return destinationChecks(
     {
