@@ -98,6 +98,23 @@ Pinned in `test/compatibility.test.ts` under `Exact divergences`:
   `drops a nonliteral version label...` pins dropping an IRI label instead of returning
   its lexical IRI as the name.
 
+Pinned in `test/divergences.test.ts` (int6 pr532 F5/F6/F11):
+
+- Two legacy-alias policies coexist. For the generated alias fields (`updateLog`, `assets`,
+  `comments`, `currentRevision`, `wordCount`) the runtime falls back to the legacy predicate
+  when the canonical value is one malformed term, and not when it is ambiguous (two values).
+  The `body`/`format` bridge in `src/views.ts` never falls back while a canonical value is
+  present. A fallen-back `updateLog` must still pass the app's direct-child check. Choosing
+  one policy is a generator decision; the current behaviour is pinned meanwhile.
+- Comments: a plain-string `pd:resolved "true"` or two values `true, false` read as
+  unresolved (the hand-written model rejected the first and read the second as resolved);
+  two `oa:hasTarget` values or an `xsd:date` `dct:created` reject the comment (the old model
+  used the first target and accepted the date).
+- Versions: two `dct:creator` IRIs read as no creator (the old model used the first); an
+  `xsd:date` `dct:created` rejects the version.
+- Comment anchors: quotes up to 10,000 UTF-16 units and positions up to 1,024 are accepted,
+  longer ones reject the comment, and context is truncated to 32 code points.
+
 The copied `test/document.test.ts`, `test/model.test.ts` and `test/vocab.test.ts` are the
 app's original oracle tests with only import paths changed. Additional compatibility
 tests pin unchanged alias, content, comment and untyped-version behavior. The app's
