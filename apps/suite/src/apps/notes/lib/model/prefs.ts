@@ -43,6 +43,16 @@ export function prunePreferences(
   };
 }
 
+/** Set a colour under any URL, `__proto__` included, as a plain own property. */
+function setColour(colours: Record<string, NoteColour>, url: string, colour: NoteColour): void {
+  Object.defineProperty(colours, url, {
+    value: colour,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 export function rekeyPreferences(
   prefs: NotesPreferences,
   from: string,
@@ -52,16 +62,41 @@ export function rekeyPreferences(
   if (Object.hasOwn(colours, from)) {
     const colour = colours[from] as NoteColour;
     delete colours[from];
-    Object.defineProperty(colours, to, {
-      value: colour,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+    setColour(colours, to, colour);
   }
   return {
     ...prefs,
     pinned: [...new Set(prefs.pinned.map((url) => (url === from ? to : url)))],
     colours,
   };
+}
+
+/** True when the note at `url` has a pin or a colour of its own. */
+export function hasPreferences(prefs: NotesPreferences, url: string): boolean {
+  return prefs.pinned.includes(url) || Object.hasOwn(prefs.colours, url);
+}
+
+/**
+ * Give `to` the pin and colour of `from`, which keeps them: a move records them where it puts the
+ * note before it starts, so a page that goes away before the move finishes keeps them.
+ */
+export function carryPreferences(
+  prefs: NotesPreferences,
+  from: string,
+  to: string,
+): NotesPreferences {
+  const colours = { ...prefs.colours };
+  if (Object.hasOwn(colours, from)) setColour(colours, to, colours[from] as NoteColour);
+  const pinned =
+    prefs.pinned.includes(from) && !prefs.pinned.includes(to)
+      ? [...prefs.pinned, to]
+      : prefs.pinned;
+  return { ...prefs, pinned, colours };
+}
+
+/** Drop the pin and colour of the note at `url`. */
+export function forgetPreferences(prefs: NotesPreferences, url: string): NotesPreferences {
+  const colours = { ...prefs.colours };
+  delete colours[url];
+  return { ...prefs, pinned: prefs.pinned.filter((item) => item !== url), colours };
 }

@@ -353,3 +353,116 @@ it("offers Share for a single refusal instead of retrying the move", async () =>
   await act(() => options.action.onClick());
   expect(document.querySelector('[aria-label="Share"]')?.textContent).toBe(note.url);
 });
+
+const prefsKey = "suite.notes.prefs.https://notes.example/profile/card#me";
+const storedPrefs = () => JSON.parse(localStorage.getItem(prefsKey) ?? "{}");
+it("keeps a colour set just before archiving when the page goes away before the move finishes", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Colour me" }, true, "default");
+  });
+  await act(async () => s.value.colour(note.url, "red"));
+  const target = s.value.store.destinationOf(note, "archive") as string;
+  const transport = s.fetchImpl.getMockImplementation() as typeof fetch;
+  const held = deferred<void>();
+  s.fetchImpl.mockImplementation(async (input, init) => {
+    if (init?.method === "DELETE" && String(input) === note.url) await held.promise;
+    return transport(input, init);
+  });
+  let moving!: Promise<StoredNote>;
+  await act(async () => {
+    moving = s.value.move(note, "archive");
+  });
+  await vi.waitFor(() =>
+    expect(s.fetchImpl).toHaveBeenCalledWith(
+      note.url,
+      expect.objectContaining({ method: "DELETE" }),
+    ),
+  );
+  // What a reload now reads: the colour and pin already wait where the note is going.
+  expect(storedPrefs().colours[target]).toBe("red");
+  expect(storedPrefs().pinned).toContain(target);
+  held.resolve();
+  let moved!: StoredNote;
+  await act(async () => {
+    moved = await moving;
+  });
+  expect(moved.url).toBe(target);
+  expect(storedPrefs().colours).toEqual({ [target]: "red" });
+  expect(storedPrefs().pinned).toEqual([target]);
+});
+
+it("gives the destination back when a move fails, and keeps it when the move may have happened", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Stay" }, false, "teal");
+  });
+  const target = s.value.store.destinationOf(note, "archive") as string;
+  const transport = s.fetchImpl.getMockImplementation() as typeof fetch;
+  // The new copy can't be written: nothing moved.
+  s.fetchImpl.mockImplementation(async (input, init) =>
+    init?.method === "PUT" && String(input) === target
+      ? new Response(null, { status: 500 })
+      : transport(input, init),
+  );
+  await act(() => expect(s.value.move(note, "archive")).rejects.toThrow());
+  expect(storedPrefs().colours).toEqual({ [note.url]: "teal" });
+  // The old copy's removal can't be confirmed: both copies are kept, and so are both colours.
+  s.fetchImpl.mockImplementation(async (input, init) => {
+    if (String(input) === note.url && init?.method === "DELETE")
+      return new Response(null, { status: 500 });
+    if (String(input) === note.url && (init?.method ?? "GET") === "GET")
+      throw new TypeError("offline");
+    return transport(input, init);
+  });
+  await act(() => expect(s.value.move(note, "archive")).rejects.toThrow(/verify the move/));
+  expect(storedPrefs().colours).toEqual({ [note.url]: "teal", [target]: "teal" });
+});
+
+it("never lends a colour to a destination that has its own, and takes it back from a taken name", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Taken" }, false, "teal");
+  });
+  const target = s.value.store.destinationOf(note, "archive") as string;
+  // Something else already lives at the destination's first name: the move takes the next one.
+  await s.value.session.fetch(target, {
+    method: "PUT",
+    headers: { "content-type": "text/plain" },
+    body: "taken",
+  });
+  const transport = s.fetchImpl.getMockImplementation() as typeof fetch;
+  const seen: unknown[] = [];
+  s.fetchImpl.mockImplementation(async (input, init) => {
+    if (init?.method === "DELETE") seen.push(storedPrefs().colours[target]);
+    return transport(input, init);
+  });
+  let moved!: StoredNote;
+  await act(async () => {
+    moved = await s.value.move(note, "archive");
+  });
+  expect(moved.url).not.toBe(target);
+  expect(seen).toEqual(["teal"]);
+  expect(storedPrefs().colours).toEqual({ [moved.url]: "teal" });
+  // A destination with a colour of its own keeps it until the move lands there.
+  s.fetchImpl.mockImplementation(transport);
+  let other!: StoredNote;
+  await act(async () => {
+    other = await s.value.create({ title: "Other" }, false, "red");
+  });
+  const otherTarget = s.value.store.destinationOf(other, "archive") as string;
+  await act(async () => s.value.colour(otherTarget, "blue"));
+  const during: unknown[] = [];
+  s.fetchImpl.mockImplementation(async (input, init) => {
+    if (init?.method === "DELETE") during.push(storedPrefs().colours[otherTarget]);
+    return transport(input, init);
+  });
+  await act(async () => {
+    other = await s.value.move(other, "archive");
+  });
+  expect(during).toEqual(["blue"]);
+  expect(storedPrefs().colours[other.url]).toBe("red");
+});
