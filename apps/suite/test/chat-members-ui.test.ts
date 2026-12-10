@@ -48,11 +48,11 @@ function setup() {
   };
   return new ChatClient(pod.fetch, ROOT, ME);
 }
-async function details(url: string) {
+async function details(url: string, member = BOB_LABEL) {
   const view = await mount(h(ChatApp, { children: h(RoomView, { url }) }));
   await key(view.host.querySelector("main") as HTMLElement, "]");
   const pane = () => view.host.querySelector(".chat-details") as HTMLElement;
-  await vi.waitFor(() => expect(pane().textContent).toContain(BOB_LABEL));
+  await vi.waitFor(() => expect(pane().textContent).toContain(member));
   // Plain language: names (or a plain label), never a WebID.
   expect(pane().textContent).not.toContain("#me");
   expect(pane().textContent).not.toContain("https://");
@@ -160,6 +160,28 @@ it("deletes the reader's own attachment from the Files list after confirmation",
   await click(buttons(dialog() as HTMLElement, "Delete")[0] as Element);
   await vi.waitFor(() => expect(pane().textContent).toContain("No files in this room."));
   expect(await client.files(room.url)).not.toContain(mine);
+});
+
+it("lets the creator delete a file a removed member shared, and nobody else's", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Team", members: [BOB, CAROL] });
+  const pod = mocks.session as ChatSession;
+  const file = (name: string) => Object.assign(new Blob(["x"], { type: "text/plain" }), { name });
+  const bobs = await new ChatClient(pod.fetch, ROOT, BOB).attach(room.url, file("notes.txt"));
+  await new ChatClient(pod.fetch, ROOT, CAROL).attach(room.url, file("plan.pdf"));
+  await client.removeMembers(room.url, [BOB]);
+  const { pane } = await details(room.url, CAROL_LABEL);
+  await vi.waitFor(() => expect(pane().textContent).toContain("notes.txt"));
+  // Carol is still a member: her file stays hers. Bob's can be moderated.
+  expect(buttons(pane(), "Delete").map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Delete notes.txt",
+  ]);
+  await click(buttons(pane(), "Delete")[0] as Element);
+  expect(dialog()?.textContent).toContain("Someone who has left this room shared this file.");
+  await click(buttons(dialog() as HTMLElement, "Delete")[0] as Element);
+  await vi.waitFor(() => expect(pane().textContent).not.toContain("notes.txt"));
+  expect(await client.files(room.url)).not.toContain(bobs);
+  expect(pane().textContent).toContain("plan.pdf");
 });
 
 it("shows a SolidOS chat read-only, with no composer, reactions or replies", async () => {

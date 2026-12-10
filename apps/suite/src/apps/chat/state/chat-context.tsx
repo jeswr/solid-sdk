@@ -443,9 +443,9 @@ export function useChatActions() {
           invalidate();
         }
       },
-      async deleteAttachment(url: string, file: string) {
+      async deleteAttachment(url: string, file: string, moderate = false) {
         try {
-          await client.deleteAttachment(url, file);
+          await client.deleteAttachment(url, file, { moderate });
         } finally {
           invalidate();
         }

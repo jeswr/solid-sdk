@@ -21,7 +21,13 @@ import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
-import { classifyChatError, type JoinedRoom, ownAttachment, type Room } from "../lib/client";
+import {
+  classifyChatError,
+  formerAttachment,
+  type JoinedRoom,
+  ownAttachment,
+  type Room,
+} from "../lib/client";
 import { attachmentLabel, personLabel } from "../lib/text";
 import {
   ChatProvider,
@@ -256,8 +262,13 @@ function Details({ url }: { url: string }) {
           {files.data.map((file) => (
             <li key={file}>
               <Link href={`/drive/p/${encodeRef(file)}`}>{attachmentLabel(file)}</Link>
-              {room.data && ownAttachment(room.data, session.webId, file) && (
+              {room.data && ownAttachment(room.data, session.webId, file) ? (
                 <DeleteFile room={room.data} file={file} />
+              ) : (
+                room.data &&
+                formerAttachment(room.data, session.webId, file) && (
+                  <DeleteFile room={room.data} file={file} moderate />
+                )
               )}
             </li>
           ))}

@@ -86,6 +86,8 @@ export interface Room {
   creator: string | undefined;
   created: string | undefined;
   memberContainers?: MemberContainer[];
+  /** Folders of people taken off the list: their history, which only the creator may moderate. */
+  formerContainers?: MemberContainer[];
   /** A chat SolidOS made: Chat shows it but does not post, react or edit in it. */
   solidOs?: true;
   isDirect: boolean;
@@ -150,7 +152,20 @@ function displayMessage(message: ChatMessage): Message {
 /** Whether a file in the room's Files list is one `webId` attached (and so may delete). */
 export function ownAttachment(room: Room, webId: string, file: string): boolean {
   const own = room.memberContainers?.find((member) => member.owner === webId);
-  return !!own && file.startsWith(own.url) && !file.slice(own.url.length).includes("/");
+  return !!own && directlyIn(own.url, file);
+}
+/**
+ * Whether `webId` created the room and the file is one a former member attached, so they may
+ * delete it as moderation (see `deleteAttachment` with `moderate`).
+ */
+export function formerAttachment(room: Room, webId: string, file: string): boolean {
+  return (
+    room.creator === webId &&
+    !!room.formerContainers?.some((folder) => directlyIn(folder.url, file))
+  );
+}
+function directlyIn(folder: string, file: string): boolean {
+  return file.startsWith(folder) && !file.slice(folder.length).includes("/");
 }
 function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>): Room {
   return {
@@ -160,6 +175,7 @@ function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>)
     creator: room.creator,
     created: room.created,
     ...(room.memberContainers !== undefined ? { memberContainers: room.memberContainers } : {}),
+    ...(room.formerContainers !== undefined ? { formerContainers: room.formerContainers } : {}),
     ...(room.solidOs ? { solidOs: true as const } : {}),
     isDirect: room.members.length === 2 && (room.name === "" || room.name.startsWith("dm:")),
   };
@@ -1014,10 +1030,17 @@ export class ChatClient {
     assertWithinPodScope(this.storageUrl, roomContainer(room));
     return uploadAttachment(this.fetch, room, this.webId, file);
   }
-  /** Delete a file this account attached to the room (see `ownAttachment`). */
-  async deleteAttachment(room: string, url: string): Promise<void> {
+  /**
+   * Delete a file this account attached to the room (see `ownAttachment`), or, with `moderate`,
+   * one a former member attached in a room this account created (see `formerAttachment`).
+   */
+  async deleteAttachment(
+    room: string,
+    url: string,
+    { moderate = false }: { moderate?: boolean } = {},
+  ): Promise<void> {
     assertWithinPodScope(this.storageUrl, roomContainer(room));
-    await deleteModelAttachment(this.fetch, room, this.webId, url);
+    await deleteModelAttachment(this.fetch, room, this.webId, url, { moderate });
   }
   async files(room: string) {
     return (await loadRoomFiles(this.fetch, room, { reader: this.webId, map: this.readMap })).files;

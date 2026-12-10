@@ -282,18 +282,25 @@ export async function uploadAttachment(
  * Delete a file the actor attached in a member-container (v2) room: only a file directly in their
  * own member container, never chat data, an ACL or a folder. Messages that link to it keep the
  * link. A file that is already gone counts as deleted.
+ *
+ * With `moderate`, the room's creator deletes a file a former member attached (review L2): only
+ * a file directly in the folder of someone no longer listed, under the same name rules. Files of
+ * current members stay theirs to delete.
  */
 export async function deleteAttachment(
   fetch: typeof globalThis.fetch,
   room: string,
   actor: string,
   url: string,
+  { moderate = false }: { moderate?: boolean } = {},
 ): Promise<void> {
   const base = roomContainer(room);
   const layout = await roomLayout(fetch, room);
   // A v1 room's files share one container, with no record of who attached which.
   if (layout?.memberContainers === undefined) throw new ChatModelError("invalid-input");
-  const container = ownContainer(room, layout, actor);
+  const container = moderate
+    ? formerContainer(layout, actor, url)
+    : ownContainer(room, layout, actor);
   const target = new URL(url);
   const name = url.slice(container.length);
   if (
@@ -309,6 +316,13 @@ export async function deleteAttachment(
     method: "DELETE",
   });
   if (response.status !== 404) checked(response);
+}
+/** The former member's folder a moderated file deletion may act in (see `deleteAttachment`). */
+function formerContainer(layout: ChatRoom, actor: string, url: string): string {
+  if (layout.creator !== actor) throw new ChatModelError("not-author");
+  const former = layout.formerContainers?.find((folder) => url.startsWith(folder.url));
+  if (!former) throw new ChatModelError("invalid-input");
+  return former.url;
 }
 async function ensureDayParents(fetch: typeof globalThis.fetch, base: string, url: string) {
   const month = new URL("./", url).href;
