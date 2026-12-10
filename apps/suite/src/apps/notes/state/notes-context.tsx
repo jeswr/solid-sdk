@@ -20,8 +20,15 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteFailures } from "../components/note-failures";
 import { ShareNote } from "../components/share-note";
-import { NoteMoveBlockedError } from "../lib/model/errors";
-import { type NoteColour, rekeyPreferences, togglePinned } from "../lib/model/prefs";
+import { NoteMoveBlockedError, NoteMoveUncertainError } from "../lib/model/errors";
+import {
+  carryPreferences,
+  forgetPreferences,
+  hasPreferences,
+  type NoteColour,
+  rekeyPreferences,
+  togglePinned,
+} from "../lib/model/prefs";
 import {
   createNotesStore,
   type NoteChanges,
@@ -245,8 +252,29 @@ function useNotesValue(session: PodSession) {
     // Cards can act on a draft whose dialog has already unmounted. Finish that
     // writer before moving its URL, so it cannot recreate the old source later.
     const saved = await pending.flush(note, (...args) => store.save(...args));
-    const moved = await mutations[action](saved);
-    updatePrefs((value) => rekeyPreferences(value, note.url, moved.url));
+    // The pin and colour wait where the move puts the note before it starts, so a page that
+    // goes away before the move finishes keeps them. A destination with its own is left alone.
+    const target = store.destinationOf(saved, action);
+    let lent = false;
+    if (target)
+      updatePrefs((value) => {
+        lent = !hasPreferences(value, target);
+        return lent ? carryPreferences(value, note.url, target) : value;
+      });
+    let moved: StoredNote;
+    try {
+      moved = await mutations[action](saved);
+    } catch (error) {
+      // Nothing moved, unless the move can't be confirmed (both copies are kept then).
+      if (lent && !(error instanceof NoteMoveUncertainError))
+        updatePrefs((value) => forgetPreferences(value, target as string));
+      throw error;
+    }
+    updatePrefs((value) => {
+      const next = rekeyPreferences(value, note.url, moved.url);
+      // A taken name sent the note elsewhere: the name's owner gets back what it had (nothing).
+      return lent && moved.url !== target ? forgetPreferences(next, target as string) : next;
+    });
     return moved;
   };
   /** Make one change kept on this device; label changes merge with the labels in the pod. */

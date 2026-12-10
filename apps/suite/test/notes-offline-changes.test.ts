@@ -691,7 +691,10 @@ it("keeps a change queued while a note is read after a sent label change's answe
     queue(label("Home"));
     return landed;
   });
-  const apply = vi.fn(async (current: StoredNote) => ({ ...current, etag: '"v3"' }));
+  const apply = vi.fn(async (current: StoredNote, _change: NoteChange) => ({
+    ...current,
+    etag: '"v3"',
+  }));
   expect(await drain(read, apply)).toMatchObject({ applied: 1, skipped: [] });
   expect(apply.mock.calls.map(([, change]) => change)).toEqual([
     { type: "archive" },

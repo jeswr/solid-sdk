@@ -6,6 +6,9 @@ import { DOCUMENT_CLASS, NS } from "../src/apps/docs/lib/model/vocab";
 import { cardTextExcerpt } from "../src/apps/notes/lib";
 import {
   buildNote,
+  carryPreferences,
+  forgetPreferences,
+  hasPreferences,
   type Note,
   NoteColour,
   NoteDoc,
@@ -168,6 +171,27 @@ describe("preferences", () => {
     expect(rekeyPreferences(prefs, "a", "a")).toEqual(prefs);
     expect(rekeyPreferences(prefs, "missing", "z")).toEqual(prefs);
     expect(prefs.colours).toEqual({ a: "red", b: "teal" });
+    // A move's destination takes a note's pin and colour before the move, and gives them back.
+    expect(hasPreferences(prefs, "a")).toBe(true);
+    expect(hasPreferences({ ...prefs, colours: {} }, "a")).toBe(true);
+    expect(hasPreferences({ ...prefs, pinned: [] }, "a")).toBe(true);
+    expect(hasPreferences(prefs, "z")).toBe(false);
+    expect(carryPreferences(prefs, "a", "z")).toEqual({
+      pinned: ["a", "b", "z"],
+      view: "list",
+      colours: { a: "red", b: "teal", z: "red" },
+    });
+    expect(carryPreferences({ ...defaults, colours: { a: "red" } }, "a", "z")).toEqual({
+      ...defaults,
+      colours: { a: "red", z: "red" },
+    });
+    expect(carryPreferences(prefs, "missing", "z")).toEqual(prefs);
+    expect(carryPreferences(prefs, "a", "b")).toEqual({
+      ...prefs,
+      colours: { a: "red", b: "red" },
+    });
+    expect(forgetPreferences(carryPreferences(prefs, "a", "z"), "z")).toEqual(prefs);
+    expect(forgetPreferences(prefs, "missing")).toEqual(prefs);
   });
 });
 
