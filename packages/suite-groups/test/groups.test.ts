@@ -219,6 +219,30 @@ describe("group storage and membership", () => {
       expect.objectContaining({ ownOnly: true, model: "wac" }),
     );
   });
+  // sst-ush3 (C-18): a group stored under another name is rewritten against its location.
+  it("rewrites a group against the URL the server assigned, and refuses a foreign location", async () => {
+    const { directory, storage } = make();
+    const create = storage.create.bind(storage);
+    const spy = vi
+      .spyOn(storage, "create")
+      .mockImplementation(async (parent, body, options) =>
+        create(
+          parent,
+          body,
+          options?.name?.endsWith(".ttl")
+            ? { ...options, name: `assigned-${options.name}` }
+            : options,
+        ),
+      );
+    const group = await directory.create("Friends", [bob]);
+    expect(group.id).toMatch(/\/groups\/assigned-[0-9a-f-]+\.ttl#this$/);
+    expect(await directory.list()).toEqual([group]);
+    spy.mockImplementation(async (parent, body, options) => ({
+      ...(await create(parent, body, options)),
+      url: `${root}settings/stray.ttl`,
+    }));
+    await expect(directory.create("Elsewhere")).rejects.toThrow("Choose a shareable group");
+  });
   it("marks exactly one Family group in private settings", async () => {
     const { directory, storage } = make();
     const first = await directory.create("One");

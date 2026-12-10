@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
 import {
@@ -54,6 +55,7 @@ export function InvitationDetail({
   onEdit,
   invitees = [],
   onNotify,
+  onReshare,
 }: {
   event: Invitation;
   fetch: typeof globalThis.fetch;
@@ -64,6 +66,8 @@ export function InvitationDetail({
   onEdit?(): void;
   invitees?: InviteeData[];
   onNotify?: (() => void) | undefined;
+  /** Re-applies a published invitation's sharing, e.g. after a failed publication. */
+  onReshare?: (() => void) | undefined;
 }) {
   const [replies, setReplies] = useState<Reply[]>([]);
   const [invalid, setInvalid] = useState(0);
@@ -132,6 +136,7 @@ export function InvitationDetail({
     );
   };
   const summary = summariseRsvps(replies, { ...event, url: entities.Event.subject(event.url) });
+  const [showImage, setShowImage] = useState(false);
   let image: string | undefined;
   try {
     image = event.image ? validateHttpUrl(event.image).href : undefined;
@@ -147,7 +152,7 @@ export function InvitationDetail({
         </Button>
       )}
       <header className="ev-invitation-cover">
-        {image && (
+        {image && (organiser || showImage) && (
           // biome-ignore lint/performance/noImgElement: foreign pod images must load in the browser without a server image proxy
           <img
             className="ev-cover-image"
@@ -156,6 +161,18 @@ export function InvitationDetail({
             referrerPolicy="no-referrer"
             loading="lazy"
           />
+        )}
+        {image && !organiser && !showImage && (
+          // An invitation from someone else names an image anywhere on the web: loading it would
+          // tell that host who opened the invitation, so it waits for a click (C-9).
+          <Button
+            variant="outline"
+            size="sm"
+            className="ev-cover-load"
+            onClick={() => setShowImage(true)}
+          >
+            Load cover image from {new URL(image).host}
+          </Button>
         )}
         <div className="ev-cover-mark" aria-hidden="true">
           <CalendarDays size={56} strokeWidth={1} />
@@ -258,6 +275,15 @@ export function InvitationDetail({
                 {onNotify && (
                   <Button variant="outline" onClick={onNotify}>
                     Notify invited WebIDs
+                  </Button>
+                )}
+                {onReshare && (
+                  <Button
+                    variant="outline"
+                    onClick={onReshare}
+                    title="Apply this invitation's sharing again, for example after a failed publication"
+                  >
+                    Share again
                   </Button>
                 )}
                 {event.eventStatus !== EVENT_STATUS.cancelled && (
@@ -460,6 +486,15 @@ export function OrganiserDetail({ event, onBack }: { event: Invitation; onBack()
                     },
                     () => toast.error("Couldn't notify your guests"),
                   );
+              }
+            : undefined
+        }
+        onReshare={
+          event.publication === "published"
+            ? () => {
+                void controller.reshare(event).then((shared) => {
+                  if (shared) toast.success("Invitation shared again");
+                });
               }
             : undefined
         }

@@ -651,8 +651,20 @@ export class GroupDirectory {
         await serializeGroup(doc, { name: label, members: ids }),
         { name: filename, contentType: "text/turtle" },
       );
-      await this.assertShareable(`${created.url}#this`);
-      return { id: `${created.url}#this`, name: label, members: ids, family: false };
+      // `document` refuses anything but a plain direct child of the groups folder.
+      const url = this.document(`${created.url}#this`);
+      if (url !== doc) {
+        // The server chose another name: the group's subject must name where it lives, or
+        // it could never be read back (C-18).
+        const version = created.etag ?? (await this.session.storage.head(url)).etag;
+        await this.session.storage.write(
+          url,
+          await serializeGroup(url, { name: label, members: ids }),
+          { contentType: "text/turtle", ifMatch: etag(version) },
+        );
+      }
+      await this.assertShareable(`${url}#this`);
+      return { id: `${url}#this`, name: label, members: ids, family: false };
     });
   }
   private edit(id: string, change: (group: ContactGroup) => void, after?: () => Promise<void>) {
