@@ -226,6 +226,30 @@ it("filters palette actions, navigates on Enter and returns focus", async () => 
   expect(document.activeElement).toBe(trigger);
 });
 
+// AUTHORED-BY Claude Opus 5.5
+it("a combobox trigger suppresses single-key shortcuts but not Cmd/Ctrl ones (#620 F11)", () => {
+  const single = vi.fn();
+  const primary = vi.fn();
+  function Harness() {
+    useShortcut({ id: "single", keys: "x", label: "Single", group: "Drive", run: single });
+    useShortcut({
+      id: "primary",
+      keys: "Cmd/Ctrl+J",
+      label: "Primary",
+      group: "Drive",
+      run: primary,
+    });
+    return h("button", { role: "combobox", "aria-expanded": false, "aria-label": "Mail account" });
+  }
+  render(h(ShortcutsProvider, { platform: "Linux x86_64", children: h(Harness) }));
+  const trigger = screen.getByRole("combobox", { name: "Mail account" });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "x" });
+  expect(single).not.toHaveBeenCalled();
+  fireEvent.keyDown(trigger, { key: "j", ctrlKey: true });
+  expect(primary).toHaveBeenCalledTimes(1);
+});
+
 it("resolves scopes, evaluates guards, unregisters, suppresses editable targets and filters help", async () => {
   const global = vi.fn();
   const app = vi.fn();
