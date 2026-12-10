@@ -560,7 +560,40 @@ baselines keep none:
 | Same `remoteId`, one tombstone (`status` set) beside plain live copies | `tombstone`: the tombstone is kept. The runner never revives a tombstone, so the live copy is the stale one; a deleted item cannot come back from it. Keeping it has an effect: a kept `remote-deleted` tombstone (a provider deletion that had not finished) makes the next run move the pod resource to `<account>/trash/` and remove it, as that record stored once would. A kept `trashed` or `pod-deleted` tombstone leaves the pod resource alone; later activity on it becomes a manual conflict. |
 | Same `remoteId`, tombstones that differ | Refused, `tombstones`. |
 | Same `remoteId`, plain live copies that all carry the same `lastSyncedHash` (they differ in `remoteVersion` or `podEtag` only) | `unverified-baseline`: the earliest document's copy is kept whole and stored with `needsInbound`. The baseline every copy agrees on is the last one written, whichever copy is newer. The next run fetches the item (`pendingRemoteIds()`) before it sends anything outbound for it. |
-| Same `remoteId`, plain live copies whose `lastSyncedHash` differ or are absent | `cleared-baseline`: the earliest document's copy is kept without `lastSyncedHash` and `podEtag`, and stored with `needsInbound`. No copy's baseline is trusted. The next run fetches the item and compares pod and provider directly: equal content becomes the baseline and nothing is written; different content is a conflict under the connection's policy, recorded on the link with a snapshot of the side that does not win, before either side is written. An edit made on one side only since the last sync is therefore reported as a conflict instead of being synced silently. |
+| Same `remoteId`, plain live copies whose `lastSyncedHash` differ or are absent | `cleared-baseline`: the earliest document's copy is kept without `lastSyncedHash` and `podEtag`, and stored with `needsInbound`. No copy's baseline is trusted. The next run fetches the item and compares pod and provider directly: equal content becomes the baseline and nothing is written; different content is a conflict under the connection's policy, recorded on the link with a snapshot of the side that does not win. An edit made on one side only since the last sync is therefore reported as a conflict instead of being synced silently, and under `lww` it can be the side that loses (see below). |
+
+A repaired link stays `needsInbound` until a run fetches its item. A run whose fetch of it
+fails (the adapter calls `sync.fail`, or the item's upsert throws) has verified nothing, so
+it writes nothing to the provider for that link: no outbound update, no move, and, when the
+pod resource is missing, no provider delete and no pending or held delete on the link, even
+with `propagateDeletes`. While such a link's pod resource is missing or unreadable, a pod
+resource with no link is not created at the provider either (it may be the renamed resource;
+it is reported as `deferred` and retried). The inbound failure is reported as usual, and the
+first run whose fetch works decides. This holds for every `needsInbound` link, including one
+awaiting the echo of an ordinary push.
+
+What the owner should expect from a `cleared-baseline` link once its item is fetched:
+
+- **`lww` may keep the older content.** With no baseline the runner cannot tell which side
+  was edited; `lww` compares the provider's `modifiedAt` with the pod's `Last-Modified`. A
+  later timestamp on the unedited side wins over a one-sided edit on the other. A conflict is
+  always recorded and the losing content is always kept as a snapshot under
+  `<account>/conflicts/` (snapshots do not expire), so the edit is recoverable. Timestamps
+  within the skew guard, or a missing one, give a manual conflict.
+- **A missing pod resource is a manual conflict**, with a snapshot of the provider's item and
+  `pendingDelete: true`. The provider's item is not deleted, whatever `propagateDeletes` says.
+- **A renamed pod resource is not followed.** Move detection needs a baseline, so the old URL
+  gets the manual conflict above and the resource at its new URL is created as a second
+  provider item. Nothing is lost; the owner removes the duplicate. (An `unverified-baseline`
+  link keeps its baseline and is moved as usual once verified.)
+- **A provider deletion is applied as for any link**: the pod resource is moved to
+  `<account>/trash/` (kept 30 days) and removed, with no conflict record, even when the pod
+  resource was edited. The trash copy holds that edit.
+
+A link that has ever recorded a conflict keeps the record after the conflict is resolved,
+automatically or by the owner, so it stays refused (`state`) if it is later stored twice;
+on an `lww`, `pod-wins` or `remote-wins` connection that is every link that has conflicted.
+Reconcile those by hand as described below.
 
 Fields of two copies are never merged (the kept copy's baseline fields may be cleared), no
 record changes document and no document is created,
