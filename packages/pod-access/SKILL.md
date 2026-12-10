@@ -45,7 +45,16 @@ check neither locks policies nor proves caller write access.
 
 For nominal Solid document destinations whose parents may be missing, use root
 `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`
-(without `acpDialect` ACP pods always refuse).
+(without `acpDialect` ACP pods always refuse; `acpDialect: 'detect'` checks through
+`checkOwnerOnlyAuto`, fail closed). A `false` verdict removes the empty containers that call
+created, deepest first (listing-bound If-Match, guard asked first, best effort; README).
+`checkPresetAccess: true` (or root `checkPresetAccess(...)`) also refuses a missing document whose
+access document, named by the container's own suffix, already exists and is not owner-only; it only
+adds refusals, and after-write confirmation stays the check of record.
+Root `checkAudienceWithin({ storage, source, destination, ownerWebId, acpDialect?, signal? })` is the
+audience comparison for shared documents: `within: true` only when every non-owner the destination
+admits already has those modes on the source (source: unconditional single principals only, any
+denial `undecided`; destination counted in full). Keep both directions conservative.
 It returns an async boolean verifier, lazily opens the selected storage, and may create
 empty parents at exact URLs before checking each parent and an existing target's own policy.
 For a session guard, use the verifier's `beforeWrite(url, guard)` variant. It checks
@@ -55,7 +64,8 @@ Treat false or rejection as a refusal. Keep policy reads on the signal-aware run
 the run signal; confirmation and each container create have their own deadline (`confirmationTimeoutMs`, an
 integer from 1 to 2^31-1, default 30 s; other values throw a `RangeError` at creation); confirmation only
 reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an
-optional `signal`. Rejected `openStorage` promises are never cached.
+optional `signal`, and so do `checkOwnerOnlyAuto` and `detectAccessControl` (abort rejects with its reason).
+Rejected `openStorage` promises are never cached.
 For already existing resources and containers, use `checkOwnerOnly` directly.
 
 Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models
@@ -323,7 +333,8 @@ plus the migrator's regression suite and the repository gate.
 The public `./roles` API is documented in README.md: role/mode mapping, neutral AgentRef and
 RoleGrant types, `grantsWithRoles`, `readGrants`, `setGrants`, `addGrant`, `removeGrant`,
 `removeCopiedGrants` (call it after removing a WAC folder role, or the agent keeps the rules
-copied into items inside it), and branded `RoleError` classification via
+copied into items inside it; resume with `resumeFrom: result.next` while `status === 'more'`, and
+treat `partial` (failed or `unchecked` places) as a final state to finish by hand, never a retry loop), and branded `RoleError` classification via
 `isRoleError`. Export helpers through `src/roles/index.ts` only; no mutable reader/error
 classes may escape. New public API changes must update this skill and README together.
 

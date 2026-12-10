@@ -4,8 +4,10 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, test, vi } from "vitest";
 import {
+  checkAudienceWithin,
   checkOwnerOnly,
   checkOwnerOnlyAuto,
+  checkPresetAccess,
   detectAccessControl,
   isOwnerOnlyConflictError,
 } from "./index.js";
@@ -790,5 +792,478 @@ describe("checkOwnerOnly explicit model and dialect", () => {
     );
     expect(isOwnerOnlyConflictError("x")).toBe(false);
     expect(isOwnerOnlyConflictError(null)).toBe(false);
+  });
+});
+
+// A-4 follow-on (sst-ou3q): detection and the automatic check take the caller's signal too.
+describe("detectAccessControl and checkOwnerOnlyAuto signal", () => {
+  test("pass the signal to every HEAD and read", async () => {
+    const { storage, head, read } = wacPod({ [FILE]: wac(FILE) });
+    const { signal } = new AbortController();
+    expect(await detectAccessControl({ storage, url: FILE, signal })).toMatchObject({
+      model: "wac",
+    });
+    expect(await checkOwnerOnlyAuto({ ...options(storage), signal })).toMatchObject({
+      private: true,
+    });
+    for (const call of [...head.mock.calls, ...read.mock.calls])
+      expect(call[1]).toMatchObject({ signal });
+  });
+
+  test("reject with the reason before any request when already aborted", async () => {
+    const { storage, head } = wacPod({ [FILE]: wac(FILE) });
+    const reason = new Error("stopped");
+    const signal = AbortSignal.abort(reason);
+    await expect(detectAccessControl({ storage, url: FILE, signal })).rejects.toBe(reason);
+    await expect(checkOwnerOnlyAuto({ ...options(storage), signal })).rejects.toBe(reason);
+    expect(head).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [
+      "detection",
+      (storage: StorageClient, signal: AbortSignal) =>
+        detectAccessControl({ storage, url: FILE, signal }),
+    ],
+    [
+      "the automatic check",
+      (storage: StorageClient, signal: AbortSignal) =>
+        checkOwnerOnlyAuto({ ...options(storage), signal }),
+    ],
+  ] as const)("%s rejects with the reason when a request stalls", async (_, run) => {
+    const { storage, read } = wacPod({ [FILE]: wac(FILE) });
+    read.mockImplementation(() => new Promise(() => {}));
+    const controller = new AbortController();
+    const pending = run(storage, controller.signal);
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    const reason = new Error("deadline");
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+  });
+
+  test("an abort a request turned into an undecided answer is still reported", async () => {
+    const { storage, read } = wacPod({ [FILE]: wac(FILE) });
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    read.mockImplementation(async () => {
+      controller.abort(reason);
+      throw reason;
+    });
+    await expect(
+      detectAccessControl({ storage, url: FILE, signal: controller.signal }),
+    ).rejects.toBe(reason);
+  });
+});
+
+// A missing document's pre-set access document (pod-access follow-up: optional pre-write check).
+describe("checkPresetAccess", () => {
+  const Acr = `${FILE}.acr`;
+  const run = (storage: StorageClient, acpDialect?: "css" | "ess" | "detect") =>
+    checkPresetAccess({ storage, url: FILE, ownerWebId: OWNER, acpDialect });
+  /** The container advertises `endpoint`; the file itself is missing (404, no links). */
+  const preset = (docs: Record<string, Doc>, endpoint = `${FOLDER}.acl`, relation = "acl") =>
+    pod({ links: { [FOLDER]: { [relation]: [endpoint] } }, docs });
+
+  test("passes when no access document is set up for the missing file", async () => {
+    const { storage, head } = preset({});
+    expect(await run(storage)).toBe(true);
+    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER, `${FILE}.acl`]);
+  });
+
+  test("passes an owner-only ACL", async () => {
+    const { storage } = preset({
+      [`${FILE}.acl`]: wac(FILE),
+    });
+    expect(await run(storage)).toBe(true);
+  });
+
+  test.each([
+    ["the public", wac(FILE) + wac(FILE, "foaf:agentClass foaf:Agent", "acl:Read")],
+    ["another agent", wac(FILE, `acl:agent <${OWNER}>, <${BOB}>`)],
+    ["nobody named", "[] a acl:Authorization; acl:accessTo <secret.ttl>; acl:mode acl:Read.\n"],
+    ["no rules at all", "<> a <http://example.org/Thing>.\n"],
+    ["no rule for this file", wac(`${FOLDER}other.ttl`)],
+    ["an unknown mode", wac(FILE, undefined, "<http://example.org/Mode>")],
+  ])("refuses a pre-set ACL granting %s", async (_, text) => {
+    const { storage } = preset({ [`${FILE}.acl`]: text });
+    expect(await run(storage)).toBe(false);
+  });
+
+  test("an empty pre-set ACL refuses", async () => {
+    const { storage } = preset({ [`${FILE}.acl`]: { text: "" } });
+    expect(await run(storage)).toBe(false);
+  });
+
+  test.each([
+    "css",
+    "ess",
+  ] as const)("reads a pre-set %s ACR in the dialect it shows", async (dialect) => {
+    const { storage } = preset(
+      { [Acr]: acp(FILE, dialect) },
+      `${FOLDER}.acr`,
+      `${ACP}accessControl`,
+    );
+    expect(await run(storage, "detect")).toBe(true);
+    expect(await run(storage, dialect)).toBe(true);
+    expect(await run(storage, dialect === "css" ? "ess" : "css")).toBe(false);
+    expect(await run(storage)).toBe(false);
+  });
+
+  test("refuses a pre-set ACR with a public matcher or no dialect", async () => {
+    const pub = preset({ [Acr]: acp(FILE, "css", "acp:agent acp:PublicAgent") }, `${FOLDER}.acr`);
+    expect(await run(pub.storage, "detect")).toBe(false);
+    const none = preset(
+      { [Acr]: acp(FILE, "css", undefined, undefined, "<http://example.org/M>") },
+      `${FOLDER}.acr`,
+    );
+    expect(await run(none.storage, "detect")).toBe(false);
+  });
+
+  test("names an ESS-style candidate after the container's own query form", async () => {
+    const { storage, head } = preset({}, `${FOLDER}?ext=acr`);
+    expect(await run(storage, "detect")).toBe(true);
+    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER, `${FILE}?ext=acr`]);
+  });
+
+  test.each([
+    ["names its document elsewhere", `${ROOT}acls/private`],
+    ["uses an unusual suffix", `${FOLDER}acl/doc`],
+    ["has no access link", undefined],
+  ])("refuses when the container %s", async (_, endpoint) => {
+    const { storage } =
+      endpoint === undefined ? pod({ links: { [FOLDER]: {} }, docs: {} }) : preset({}, endpoint);
+    expect(await run(storage)).toBe(false);
+  });
+
+  test("refuses a container URL, a missing container and an out-of-scope URL", async () => {
+    const { storage } = preset({});
+    expect(await checkPresetAccess({ storage, url: FOLDER, ownerWebId: OWNER })).toBe(false);
+    expect(await checkPresetAccess({ storage, url: `${ROOT}gone/x.ttl`, ownerWebId: OWNER })).toBe(
+      false,
+    );
+    expect(
+      await checkPresetAccess({ storage, url: "https://elsewhere.example/x", ownerWebId: OWNER }),
+    ).toBe(false);
+  });
+
+  test("refuses an unreadable pre-set document and a container whose HEAD is off", async () => {
+    const { storage } = preset({
+      [`${FILE}.acl`]: new StorageError("forbidden", {
+        url: `${FILE}.acl`,
+        method: "HEAD",
+        status: 403,
+      }),
+    });
+    expect(await run(storage)).toBe(false);
+    const moved = preset({});
+    moved.head.mockImplementationOnce(async () => ({
+      ...(await storage.head(FOLDER)),
+      url: `${FOLDER}x/`,
+    }));
+    expect(await run(moved.storage)).toBe(false);
+  });
+
+  test("refuses a candidate outside the storage view", async () => {
+    const { storage } = preset({});
+    const narrow = { ...storage, isWithinStorage: (url: string) => url !== `${FILE}.acl` };
+    expect(await run(narrow as StorageClient)).toBe(false);
+  });
+
+  test("rejects with an aborted signal's reason", async () => {
+    const { storage } = preset({});
+    const reason = new Error("stopped");
+    await expect(
+      checkPresetAccess({
+        storage,
+        url: FILE,
+        ownerWebId: OWNER,
+        signal: AbortSignal.abort(reason),
+      }),
+    ).rejects.toBe(reason);
+  });
+});
+
+// Audience comparison for shared-note destinations (leftover of sst-yavk).
+describe("checkAudienceWithin", () => {
+  const Docs = `${ROOT}docs/`;
+  const Carol = "https://carol.example/#me";
+  const Group = "https://pod.example/alice/groups#friends";
+  const Public = "acl:agentClass foaf:Agent";
+  const AnyoneSignedIn = "acl:agentClass acl:AuthenticatedAgent";
+  const owner = wac(FILE);
+  /** A WAC pod: the note `FILE` and the Docs folder `DOCS`, each with its own ACL. */
+  const compare = async (
+    source: string,
+    destination: string,
+    extra: { wacAllow?: boolean; acpDialect?: "css" | "ess" | "detect" } = { acpDialect: "detect" },
+  ) => {
+    const links: Spec["links"] = {};
+    for (const resource of [FILE, FOLDER, ROOT, Docs]) links[resource] = aclLink(resource);
+    const { storage } = pod(
+      { links, docs: { [`${FILE}.acl`]: source, [`${Docs}.acl`]: destination } },
+      extra.wacAllow === false ? { wacAllow: false } : {},
+    );
+    return checkAudienceWithin({
+      storage,
+      source: FILE,
+      destination: Docs,
+      ownerWebId: OWNER,
+      acpDialect: extra.acpDialect,
+    });
+  };
+  const forDocs = (selector: string, modes = "acl:Read") =>
+    wac(Docs, selector, modes) + wac(Docs, selector, modes, "acl:default");
+  const docsOwner = wac(Docs) + wac(Docs, undefined, undefined, "acl:default");
+  const within = { within: true };
+  const wider = { within: false, reason: "wider" };
+  const undecided = { within: false, reason: "undecided" };
+
+  test.each([
+    ["an owner-only destination", owner, docsOwner, within],
+    [
+      "the same person",
+      owner + wac(FILE, `acl:agent <${BOB}>`, "acl:Read"),
+      docsOwner + forDocs(`acl:agent <${BOB}>`),
+      within,
+    ],
+    [
+      "a public source, any reader",
+      owner + wac(FILE, Public, "acl:Read"),
+      docsOwner +
+        forDocs(`acl:agent <${BOB}>`) +
+        forDocs(AnyoneSignedIn) +
+        forDocs(`acl:agentGroup <${Group}>`) +
+        forDocs(Public),
+      within,
+    ],
+    [
+      "signed-in readers, a person or a group",
+      owner + wac(FILE, AnyoneSignedIn, "acl:Read"),
+      docsOwner + forDocs(`acl:agent <${BOB}>`) + forDocs(`acl:agentGroup <${Group}>`),
+      within,
+    ],
+    [
+      "the same group",
+      owner + wac(FILE, `acl:agentGroup <${Group}>`, "acl:Read"),
+      docsOwner + forDocs(`acl:agentGroup <${Group}>`),
+      within,
+    ],
+    [
+      "a person restricted to an app",
+      owner + wac(FILE, `acl:agent <${BOB}>`, "acl:Read"),
+      docsOwner + forDocs(`acl:agent <${BOB}>; acl:origin <https://app.example>`),
+      within,
+    ],
+    [
+      "the owner with an app",
+      owner,
+      docsOwner + forDocs(`acl:agent <${OWNER}>; acl:origin <https://app.example>`),
+      within,
+    ],
+  ])("%s is within", async (_, source, destination, expected) => {
+    expect(await compare(source, destination)).toEqual(expected);
+  });
+
+  test.each([
+    [
+      "another person",
+      owner + wac(FILE, `acl:agent <${BOB}>`, "acl:Read"),
+      docsOwner + forDocs(`acl:agent <${Carol}>`),
+    ],
+    [
+      "more modes",
+      owner + wac(FILE, `acl:agent <${BOB}>`, "acl:Read"),
+      docsOwner + forDocs(`acl:agent <${BOB}>`, "acl:Read, acl:Write"),
+    ],
+    [
+      "the public for signed-in readers",
+      owner + wac(FILE, AnyoneSignedIn, "acl:Read"),
+      docsOwner + forDocs(Public),
+    ],
+    [
+      "signed-in readers for a person",
+      owner + wac(FILE, `acl:agent <${BOB}>`, "acl:Read"),
+      docsOwner + forDocs(AnyoneSignedIn),
+    ],
+    [
+      "another group",
+      owner + wac(FILE, `acl:agentGroup <${Group}>`, "acl:Read"),
+      docsOwner + forDocs(`acl:agentGroup <${Group}2>`),
+    ],
+    [
+      "a group for its member",
+      owner + wac(FILE, `acl:agentGroup <${Group}>`, "acl:Read"),
+      docsOwner + forDocs(`acl:agent <${BOB}>`),
+    ],
+    [
+      "a person the source admits only through an app",
+      owner + wac(FILE, `acl:agent <${BOB}>; acl:origin <https://app.example>`, "acl:Read"),
+      docsOwner + forDocs(`acl:agent <${BOB}>`),
+    ],
+  ])("%s is wider", async (_, source, destination) => {
+    expect(await compare(source, destination)).toEqual(wider);
+  });
+
+  test("anything that cannot be read to a verdict is undecided", async () => {
+    // No WAC-Allow evidence: neither audience can be trusted.
+    expect(
+      await compare(owner, docsOwner + forDocs(Public), { wacAllow: false, acpDialect: "detect" }),
+    ).toEqual(undecided);
+    expect(await compare(owner, docsOwner + forDocs(Public), { wacAllow: false })).toEqual(
+      undecided,
+    );
+    // An unrepresentable source or destination.
+    expect(await compare("<> a <http://example.org/Thing>.\n", docsOwner)).toEqual(undecided);
+    expect(await compare(owner, wac(Docs, undefined, "<http://example.org/Mode>"))).toEqual(
+      undecided,
+    );
+  });
+
+  test("uses the discovered model without detection, and refuses what it cannot read", async () => {
+    const links: Spec["links"] = {};
+    for (const resource of [FILE, FOLDER, ROOT, Docs]) links[resource] = aclLink(resource);
+    const run = (
+      model: "wac" | "acp" | undefined,
+      protocol?: string,
+      acpDialect?: "css",
+      wacAllow = true,
+    ) => {
+      const { storage } = pod(
+        {
+          links,
+          docs: {
+            [`${FILE}.acl`]: owner + wac(FILE, Public, "acl:Read"),
+            [`${Docs}.acl`]: docsOwner + forDocs(Public),
+          },
+        },
+        protocol ? { protocol, wacAllow } : { wacAllow },
+      );
+      Object.assign(storage, {
+        features: {
+          ...storage.features,
+          accessControl:
+            model === undefined
+              ? { state: "unknown", evidence: "none", detail: { model: "none" } }
+              : { state: "available", evidence: "fixture", detail: { model } },
+        },
+      });
+      return checkAudienceWithin({
+        storage,
+        source: FILE,
+        destination: Docs,
+        ownerWebId: OWNER,
+        acpDialect,
+      });
+    };
+    expect(await run("wac")).toEqual(within);
+    // Without WAC-Allow even a public source's audience cannot be trusted.
+    expect(await run("wac", undefined, undefined, false)).toEqual(undecided);
+    expect(await run(undefined)).toEqual(undecided);
+    expect(await run("wac", "lws")).toEqual(undecided);
+    // ACP named by the features but no dialect: undecided; with one, the WAC documents refuse.
+    expect(await run("acp")).toEqual(undecided);
+    expect(await run("acp", undefined, "css")).toEqual(undecided);
+  });
+
+  test("a document that changes after detection is undecided", async () => {
+    const links: Spec["links"] = {
+      [FILE]: aclLink(FILE),
+      [ROOT]: aclLink(ROOT),
+      [FOLDER]: aclLink(FOLDER),
+    };
+    const { storage, read } = pod({ links, docs: { [`${FILE}.acl`]: owner } });
+    const original = read.getMockImplementation() as (url: string) => Promise<object>;
+    let calls = 0;
+    read.mockImplementation(async (url: string) =>
+      ++calls === 1
+        ? original(url)
+        : { ...(await original(url)), body: new Response(PREFIX + acp(FILE, "css")).body },
+    );
+    expect(
+      await checkAudienceWithin({
+        storage,
+        source: FILE,
+        destination: FILE,
+        ownerWebId: OWNER,
+        acpDialect: "detect",
+      }),
+    ).toEqual(undecided);
+  });
+
+  describe.each(["css", "ess"] as const)("ACP (%s)", (dialect) => {
+    const Rules = `${ROOT}rules/`;
+    const acpRun = async (
+      source: string,
+      destination: string,
+      member = acp(ROOT, dialect, undefined, "acp:memberAccessControl"),
+    ) => {
+      const { storage } = pod(
+        {
+          links: {
+            [FILE]: acrLink(FILE),
+            [FOLDER]: acrLink(FOLDER),
+            [ROOT]: acrLink(ROOT),
+            [Rules]: acrLink(Rules),
+          },
+          docs: {
+            [`${FILE}.acr`]: source,
+            [`${FOLDER}.acr`]: acp(FOLDER, dialect),
+            [`${ROOT}.acr`]: member,
+            [`${Rules}.acr`]: destination,
+          },
+        },
+        { wacAllow: false },
+      );
+      return checkAudienceWithin({
+        storage,
+        source: FILE,
+        destination: Rules,
+        ownerWebId: OWNER,
+        acpDialect: "detect",
+      });
+    };
+    const bob = `acp:agent <${BOB}>`;
+
+    test("compares every ancestor's member policies too", async () => {
+      expect(await acpRun(acp(FILE, dialect, bob), acp(Rules, dialect, bob))).toEqual(within);
+      expect(
+        await acpRun(acp(FILE, dialect, bob), acp(Rules, dialect, "acp:agent acp:PublicAgent")),
+      ).toEqual(wider);
+      // The root's member policy lets the public into both: still within.
+      const publicMembers = acp(
+        ROOT,
+        dialect,
+        "acp:agent acp:PublicAgent",
+        "acp:memberAccessControl",
+      );
+      expect(await acpRun(acp(FILE, dialect), acp(Rules, dialect), publicMembers)).toEqual(within);
+    });
+
+    test("a source exclusion is never counted, and a source denial is undecided", async () => {
+      const excluded = acp(FILE, dialect, "acp:agent acp:AuthenticatedAgent").replace(
+        "acp:allOf <#matcher>.",
+        `acp:allOf <#matcher>; acp:noneOf <#bob>.\n<#bob> acp:agent <${BOB}>.`,
+      );
+      expect(await acpRun(excluded, acp(Rules, dialect, bob))).toEqual(wider);
+      const denied = acp(FILE, dialect, bob).replace(
+        "<#policy> acp:allow",
+        `<#policy> acp:deny ${dialect === "css" ? "acl:Write, acl:Append" : "acp:Write, acp:Append"}; acp:allow`,
+      );
+      expect(await acpRun(denied, acp(Rules, dialect, bob))).toEqual(undecided);
+    });
+  });
+
+  test("rejects with an aborted signal's reason", async () => {
+    const { storage } = wacPod({});
+    const reason = new Error("stopped");
+    await expect(
+      checkAudienceWithin({
+        storage,
+        source: FILE,
+        destination: FILE,
+        ownerWebId: OWNER,
+        signal: AbortSignal.abort(reason),
+      }),
+    ).rejects.toBe(reason);
   });
 });

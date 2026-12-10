@@ -28,6 +28,18 @@ function createMemoryPod() {
   ]);
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = String(input);
+    const children = [...documents.keys()].filter(
+      (key) =>
+        key !== url &&
+        key.startsWith(url) &&
+        !key.slice(url.length).replace(/\/$/, "").includes("/") &&
+        !key.endsWith(".acl"),
+    );
+    if (init?.method === "DELETE") {
+      if (children.length) return new Response(null, { status: 409 });
+      documents.delete(url);
+      return new Response(null, { status: 205 });
+    }
     if (init?.method === "PUT") {
       documents.set(url, String(init.body ?? ""));
       let parent = new URL(".", url.replace(/\/$/, "")).href;
@@ -41,7 +53,11 @@ function createMemoryPod() {
     if (body === undefined) return new Response(null, { status: 404 });
     const links = [`<${url}.acl>; rel="acl"`];
     if (url === TEST_POD_ROOT) links.push('<http://www.w3.org/ns/pim/space#Storage>; rel="type"');
-    return new Response(init?.method === "HEAD" ? null : body, {
+    const listing =
+      url.endsWith("/") && children.length
+        ? `<> <http://www.w3.org/ns/ldp#contains> ${children.map((child) => `<${child}>`).join(", ")}.`
+        : "";
+    return new Response(init?.method === "HEAD" ? null : body + listing, {
       headers: {
         link: links.join(", "),
         etag: '"observed"',
@@ -51,7 +67,7 @@ function createMemoryPod() {
       },
     });
   };
-  return { fetch };
+  return { fetch, documents };
 }
 
 describe("owner-only destination verifier", () => {
@@ -210,9 +226,11 @@ describe("owner-only destination verifier", () => {
     expect(afterCreate.slice(0, 2)).toEqual([`HEAD ${container}`, `HEAD ${container}.acl`]);
     expect(afterCreate.slice(-2)).toEqual(
       access === "public"
-        ? [`HEAD ${container}.acl`, `GET ${container}.acl`]
+        ? // The refusal then lists the parent it created: holding the raced container, it stays.
+          [`GET ${container}.acl`, `GET ${parent}`]
         : [`GET ${root}.acl`, `HEAD ${target}`],
     );
+    expect(recorded.some((request) => request.startsWith("DELETE "))).toBe(false);
   });
 
   it("refuses errors other than a precondition conflict during creation", async () => {
@@ -779,5 +797,235 @@ describe("owner-only destination checks: review int3 A-3 to A-7", () => {
     });
     expect(await checks.verifyPrivateDestination(target)).toBe(false);
     expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+});
+
+// sst-uxnd E3 and E4: a refusal removes the empty containers the verification created, and
+// destination checks can detect the access-control model and ACP dialect themselves.
+describe("owner-only destination checks: clean-up on refusal and detected dialect", () => {
+  const root = TEST_POD_ROOT;
+  const parent = `${root}docs/`;
+  const container = `${parent}folder/`;
+  const target = `${container}note.ttl`;
+  const ownerWebId = TEST_WEBID;
+
+  /** The memory pod, with each new container's own ACL unreadable (as on a pod whose ACLs refuse). */
+  function fixture(
+    override?: (
+      url: string,
+      init?: RequestInit,
+    ) => Response | undefined | Promise<Response | undefined>,
+  ) {
+    const pod = createMemoryPod();
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async (input, init) => (await override?.(String(input), init)) ?? pod.fetch(input, init),
+    );
+    const backend = createSolidBackend({ root, fetch });
+    const storage: StorageClient = {
+      ...backend,
+      features: {
+        ...backend.features,
+        accessControl: { state: "available", evidence: "fixture", detail: { model: "wac" } },
+      },
+    };
+    const requests = () => fetch.mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${url}`);
+    const deletes = () => requests().filter((request) => request.startsWith("DELETE "));
+    return { pod, fetch, storage, requests, deletes };
+  }
+  const unreadable = (blocked: string) => (url: string) =>
+    url === `${blocked}.acl` ? new Response(null, { status: 403 }) : undefined;
+
+  it("E3: removes the containers it created, deepest first, when it then refuses", async () => {
+    const { pod, fetch, storage, deletes } = fixture(unreadable(container));
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+    });
+    expect(await checks.verifyPrivateDestination(target)).toBe(false);
+    expect(deletes()).toEqual([`DELETE ${container}`, `DELETE ${parent}`]);
+    for (const [, init] of fetch.mock.calls.filter(([, init]) => init?.method === "DELETE"))
+      expect(new Headers(init?.headers).get("if-match")).toBe('"observed"');
+    expect(pod.documents.has(container)).toBe(false);
+    expect(pod.documents.has(parent)).toBe(false);
+  });
+
+  it("E3: the plain verifier cleans up too, and never removes what it did not create", async () => {
+    const { pod, storage, deletes } = fixture(unreadable(container));
+    await pod.fetch(parent, { method: "PUT", body: "" });
+    const verify = createOwnerOnlyDestinationVerifier({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+    });
+    expect(await verify(target)).toBe(false);
+    expect(deletes()).toEqual([`DELETE ${container}`]);
+    expect(pod.documents.has(parent)).toBe(true);
+  });
+
+  it("E3: a container another writer created first (412) is left alone", async () => {
+    const raced = fixture(async (url, init) => {
+      if (url === `${container}.acl`) return new Response(null, { status: 403 });
+      if (url !== container || init?.method !== "PUT") return;
+      await raced.pod.fetch(url, init);
+      return new Response(null, { status: 412 });
+    });
+    const verify = createOwnerOnlyDestinationVerifier({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => raced.storage,
+    });
+    expect(await verify(target)).toBe(false);
+    // The parent it created goes only if empty, and the raced container is still in it.
+    expect(raced.deletes()).toEqual([]);
+    expect(raced.requests()).toContain(`GET ${parent}`);
+    expect(raced.pod.documents.has(container)).toBe(true);
+  });
+
+  it("E3: keeps a container that is no longer empty, or whose listing has no validator", async () => {
+    for (const listing of [
+      new Response(`<> <http://www.w3.org/ns/ldp#contains> <other.ttl>.`, {
+        headers: { "content-type": "text/turtle", etag: '"observed"' },
+      }),
+      new Response("", { headers: { "content-type": "text/turtle" } }),
+    ]) {
+      const run = fixture((url, init) =>
+        url === container && (init?.method ?? "GET") === "GET"
+          ? listing.clone()
+          : unreadable(container)(url),
+      );
+      const verify = createOwnerOnlyDestinationVerifier({
+        podRoot: root,
+        ownerWebId,
+        openStorage: () => run.storage,
+      });
+      expect(await verify(target)).toBe(false);
+      expect(run.deletes()).toEqual([]);
+      expect(run.pod.documents.has(container)).toBe(true);
+    }
+  });
+
+  it("E3: a failed delete ends the clean-up, leaving the parents", async () => {
+    const run = fixture((url, init) =>
+      init?.method === "DELETE" ? new Response(null, { status: 409 }) : unreadable(container)(url),
+    );
+    const verify = createOwnerOnlyDestinationVerifier({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => run.storage,
+    });
+    expect(await verify(target)).toBe(false);
+    expect(run.deletes()).toEqual([`DELETE ${container}`]);
+    expect(run.pod.documents.has(parent)).toBe(true);
+  });
+
+  it("E3: asks the session guard before each delete and stops, without rejecting, on a refusal", async () => {
+    const run = fixture(unreadable(container));
+    let calls = 0;
+    const guard = vi.fn(() =>
+      ++calls > 2 ? Promise.reject(new Error("The session refused further mutations")) : undefined,
+    );
+    const verify = createOwnerOnlyDestinationVerifier({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => run.storage,
+    });
+    expect(await verify.beforeWrite?.(target, guard)).toBe(false);
+    expect(guard).toHaveBeenCalledTimes(3);
+    expect(run.deletes()).toEqual([]);
+  });
+
+  it("E3: a refusal of the target itself, with nothing created, deletes nothing", async () => {
+    const run = fixture(unreadable(target));
+    await run.pod.fetch(target, { method: "PUT", body: "" });
+    const verify = createOwnerOnlyDestinationVerifier({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => run.storage,
+    });
+    expect(await verify(target)).toBe(false);
+    expect(run.deletes()).toEqual([]);
+  });
+
+  it("E4: detects WAC, and ACP with its dialect, when asked to", async () => {
+    const run = fixture();
+    const wac = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => run.storage,
+      acpDialect: "detect",
+    });
+    expect(await wac.verifyPrivateDestination(target)).toBe(true);
+    await run.pod.fetch(target, { method: "PUT", body: "data" });
+    expect(await wac.confirmPrivateWrite(target, {})).toBe(true);
+
+    for (const dialect of ["css", "ess"] as const) {
+      // ESS manages an ACR through acp:access, so its own policies grant no Control mode.
+      const modes = dialect === "css" ? "acl:Read, acl:Write, acl:Control" : "acp:Read, acp:Write";
+      const acr = (resource: string, member: boolean) => `
+        @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+        @prefix acp: <http://www.w3.org/ns/solid/acp#>.
+        <> a acp:AccessControlResource; acp:resource <${resource}>; acp:accessControl <#c>
+          ${member ? "; acp:memberAccessControl <#c>" : ""}.
+        <#c> acp:apply <#p>.
+        <#p> acp:allow ${modes}; acp:allOf <#m>.
+        <#m> acp:agent <${ownerWebId}>.`;
+      const acpTarget = `${root}note.ttl`;
+      const documents = new Map([
+        [root, ""],
+        [`${root}.acr`, acr(root, true)],
+        [acpTarget, "data"],
+        [`${acpTarget}.acr`, acr(acpTarget, false)],
+      ]);
+      const acpPod = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const url = String(input);
+        const body = documents.get(url);
+        if (body === undefined) return new Response(null, { status: 404 });
+        const links = [`<${url}.acr>; rel="acl"`];
+        if (url === root) links.push('<http://www.w3.org/ns/pim/space#Storage>; rel="type"');
+        return new Response(init?.method === "HEAD" ? null : body, {
+          headers: { link: links.join(", "), etag: '"v1"', "content-type": "text/turtle" },
+        });
+      });
+      const storage = createSolidBackend({ root, fetch: acpPod });
+      for (const acpDialect of ["detect", dialect === "css" ? "ess" : "css"] as const) {
+        const checks = createOwnerOnlyDestinationChecks({
+          podRoot: root,
+          ownerWebId,
+          openStorage: () => storage,
+          acpDialect,
+        });
+        const expected = acpDialect === "detect";
+        expect(await checks.verifyPrivateDestination(acpTarget)).toBe(expected);
+        expect(await checks.confirmPrivateWrite(acpTarget, { etag: '"v1"' })).toBe(expected);
+      }
+    }
+  });
+
+  it("checks a missing document's pre-set ACL before writing only when asked to", async () => {
+    const { pod, storage, requests } = fixture();
+    const publicAcl = `
+      @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+      @prefix foaf: <http://xmlns.com/foaf/0.1/>.
+      <#owner> a acl:Authorization; acl:agent <${ownerWebId}>; acl:accessTo <${target}>;
+        acl:mode acl:Read, acl:Write, acl:Control.
+      <#public> a acl:Authorization; acl:agentClass foaf:Agent; acl:accessTo <${target}>;
+        acl:mode acl:Read.`;
+    await pod.fetch(`${target}.acl`, { method: "PUT", body: publicAcl });
+    const options = { podRoot: root, ownerWebId, openStorage: () => storage };
+    expect(await createOwnerOnlyDestinationVerifier(options)(target)).toBe(true);
+    const checked = createOwnerOnlyDestinationVerifier({ ...options, checkPresetAccess: true });
+    expect(await checked(target)).toBe(false);
+    expect(requests()).toContain(`GET ${target}.acl`);
+    const { signal } = new AbortController();
+    const checks = createOwnerOnlyDestinationChecks({
+      ...options,
+      signal,
+      checkPresetAccess: true,
+    });
+    expect(await checks.verifyPrivateDestination(target)).toBe(false);
+    expect(await checks.verifyPrivateDestination(`${container}other.ttl`)).toBe(true);
+    // The containers existed already: a refusal removes nothing.
+    expect(requests().some((request) => request.startsWith("DELETE "))).toBe(false);
   });
 });

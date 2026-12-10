@@ -14,11 +14,35 @@ const LDP_CONTAINS = "http://www.w3.org/ns/ldp#contains";
 const MAX_LISTING_BYTES = 4 * 1024 * 1024;
 
 export interface RemoveCopiedGrantsOptions extends GrantMutationOptions {
-  /** Most resources looked at below the folder. Default 1000. */
+  /** Most resources looked at below the folder in one call. Default 1000. */
   maxResources?: number;
-  /** Deepest folder level below the folder that is listed. Default 16. */
+  /** Most folder levels listed in one call, below the first folder it lists. Default 16. */
   maxDepth?: number;
   signal?: AbortSignal;
+  /**
+   * Go on from where an earlier call for the same folder and agent stopped: pass its `next`.
+   * The cursor is checked against `folder`, the agent and `root` before any request.
+   */
+  resumeFrom?: RemoveCopiedGrantsCursor;
+}
+
+/**
+ * Where an unfinished walk stopped (JSON-safe; keep it as returned). It holds the folders still
+ * to list, what each one's members inherit for the agent, and the access documents whose copies
+ * count as made inside the folder.
+ */
+export interface RemoveCopiedGrantsCursor {
+  readonly folder: string;
+  readonly agent: string;
+  readonly pending: readonly {
+    readonly url: string;
+    readonly depth: number;
+    /** The modes the folder's members inherit for the agent; null when unknown. */
+    readonly reaches: readonly Mode[] | null;
+    /** Members up to and including this URL (in URL order) were already handled. */
+    readonly after?: string;
+  }[];
+  readonly sources: readonly string[];
 }
 
 export interface RemoveCopiedGrantsResult {
@@ -39,6 +63,58 @@ export interface RemoveCopiedGrantsResult {
    * full. Places beyond that point were not checked.
    */
   incomplete: boolean;
+  /** Folders whose listing could not be read, or not in full: what they hold was not all checked. */
+  unchecked: string[];
+  /** Present when a limit stopped the walk: call again with it as `resumeFrom` to go on. */
+  next?: RemoveCopiedGrantsCursor;
+  /**
+   * `done`: everything was reached and nothing failed (`remaining` may still list access the
+   * agent holds). `more`: a limit stopped the walk; resume with `next`. `partial`: the walk is
+   * over but some places failed or could not be checked; trying again may not help, so finish
+   * those in Permissions (or remove the agent's access to them directly).
+   */
+  status: "done" | "more" | "partial";
+}
+
+const MODES: readonly Mode[] = ["read", "append", "write", "control"];
+
+/** Check a cursor's shape and binding before any request; it is caller-held state. */
+function validCursor(
+  cursor: RemoveCopiedGrantsCursor,
+  folder: string,
+  key: string,
+  root: string,
+): RemoveCopiedGrantsCursor {
+  const bad = () => roleError("unsupported", folder, "This cursor is for another walk");
+  const urls = (values: unknown, check: (url: string) => boolean) =>
+    Array.isArray(values) && values.every((url) => typeof url === "string" && check(url));
+  try {
+    if (
+      cursor.folder !== folder ||
+      agentKey({ type: "webid", id: cursor.agent }) !== key ||
+      !Array.isArray(cursor.pending) ||
+      !cursor.pending.length ||
+      !urls(
+        cursor.pending.map((entry) => entry.url),
+        (url) => url.startsWith(folder) && url.endsWith("/") && scoped(url, root) === url,
+      ) ||
+      !cursor.pending.every(
+        (entry) =>
+          Number.isSafeInteger(entry.depth) &&
+          entry.depth >= 0 &&
+          (entry.reaches === null ||
+            (Array.isArray(entry.reaches) &&
+              entry.reaches.every((mode: unknown) => MODES.includes(mode as Mode)))) &&
+          (entry.after === undefined ||
+            (typeof entry.after === "string" && entry.after.startsWith(entry.url))),
+      ) ||
+      !urls(cursor.sources, (url) => scoped(url, root, true) === url)
+    )
+      throw bad();
+  } catch {
+    throw bad();
+  }
+  return cursor;
 }
 
 /**
@@ -146,49 +222,96 @@ export async function removeCopiedGrants(
   if (key === me) throw roleError("owner-lockout", folder, "Cannot remove your own access");
   const maxResources = options.maxResources ?? 1000;
   const maxDepth = options.maxDepth ?? 16;
+  const resume = options.resumeFrom && validCursor(options.resumeFrom, folder, key, root);
   const result: RemoveCopiedGrantsResult = {
     model: "wac",
     removed: [],
     remaining: [],
     failed: [],
     incomplete: false,
+    unchecked: [],
+    status: "done",
+  };
+  const finish = (next?: RemoveCopiedGrantsCursor): RemoveCopiedGrantsResult => {
+    if (next) result.next = next;
+    if (next || result.unchecked.length) result.incomplete = true;
+    result.status = next ? "more" : result.failed.length || result.incomplete ? "partial" : "done";
+    return result;
   };
   const implementation = options.implementation ?? "css";
   const top = await load(folder, { ...options, root, kind: "folder" });
-  if (top.model === "acp") return { ...result, model: "acp" };
+  if (top.model === "acp") return { ...finish(), model: "acp" };
   // The ACLs inside the walk whose answer is known (a folder with no ACL of its own stands in for
   // the ACL it would have). Copies naming any other document are kept.
-  const sources = new Set<string>();
+  const sources = new Set<string>(resume?.sources);
   // Folder URL → the modes its members' effective access gives the agent; null when unknown.
   const reaches = new Map<string, Set<Mode> | null>();
-  const topReaches = holds(top, top.own ? [top.own] : top.documents, key, true);
-  reaches.set(folder, topReaches);
   sources.add(top.ownUrl);
-  if (top.own && (holds(top, [top.own], key, false).size || topReaches.size))
-    result.remaining.push(folder);
+  type Entry = { url: string; depth: number; after?: string };
+  let queue: Entry[];
+  if (resume) {
+    queue = resume.pending.map(({ url, depth, after }) => ({
+      url,
+      depth,
+      ...(after === undefined ? {} : { after }),
+    }));
+    for (const entry of resume.pending)
+      reaches.set(entry.url, entry.reaches && new Set(entry.reaches));
+  } else {
+    const topReaches = holds(top, top.own ? [top.own] : top.documents, key, true);
+    reaches.set(folder, topReaches);
+    if (top.own && (holds(top, [top.own], key, false).size || topReaches.size))
+      result.remaining.push(folder);
+    queue = [{ url: folder, depth: 0 }];
+  }
+  // Depth counts from the first folder this call lists, so a resumed walk can go deeper.
+  const base = (queue[0] as Entry).depth;
+  const deferred: Entry[] = [];
+  const cursor = (pending: Entry[]): RemoveCopiedGrantsCursor => ({
+    folder,
+    agent: agent.id,
+    pending: pending.map((entry) => {
+      const known = reaches.get(entry.url);
+      return {
+        ...entry,
+        reaches: known ? MODES.filter((mode) => known.has(mode)) : null,
+      };
+    }),
+    sources: [...sources],
+  });
   // Each place is read on its own, without the model pin, so a place with no own document
   // reads as inheriting rather than as a model mismatch.
-  const { model: _pinned, ...unpinned } = options;
-  const queue = [{ url: folder, depth: 0 }];
+  const { model: _pinned, resumeFrom: _resume, ...unpinned } = options;
   let visited = 0;
-  for (const container of queue) {
+  for (let index = 0; index < queue.length; index++) {
+    const container = queue[index] as Entry;
     options.signal?.throwIfAborted();
     let listing: Awaited<ReturnType<typeof members>>;
     try {
       listing = await members(container.url, options, root);
     } catch (error) {
       result.failed.push({ url: container.url, error });
-      result.incomplete = true;
+      result.unchecked.push(container.url);
       continue;
     }
-    if (!listing.complete) result.incomplete = true;
-    for (const member of listing.found) {
+    if (!listing.complete) result.unchecked.push(container.url);
+    // URL order, so that a later call can go on after the last member handled.
+    const found = listing.found
+      .filter((member) => container.after === undefined || member.url > container.after)
+      .sort((a, b) => (a.url < b.url ? -1 : 1));
+    let handled = container.after;
+    for (const member of found) {
       options.signal?.throwIfAborted();
       if (/\.(?:acl|acr)$/i.test(new URL(member.url).pathname)) continue;
-      if (++visited > maxResources) {
-        result.incomplete = true;
-        return result;
-      }
+      if (++visited > maxResources)
+        return finish(
+          cursor([
+            { ...container, ...(handled === undefined ? {} : { after: handled }) },
+            ...queue.slice(index + 1),
+            ...deferred,
+          ]),
+        );
+      handled = member.url;
       const placeRoot = member.container ? member.url : container.url;
       const placeOptions = {
         ...unpinned,
@@ -233,15 +356,22 @@ export async function removeCopiedGrants(
             requireOk(response, own.url);
             result.removed.push(member.url);
           }
-          // What is left there. A conditional rule naming the agent leaves it unknown: that is a
-          // failure (after a successful save too), so nothing is reported as cleared.
+          // What is left there. A conditional rule naming the agent leaves it unknown: the place
+          // is reported in `remaining` (never as cleared, and never as failed after a save that
+          // succeeded), and copies below it are kept, as below a folder that could not be read.
           const after = readPolicy(dataset, member.url, own.url, "wac", implementation);
           const document = { ...own, dataset, policy: after, etag: null };
-          const onMembers = holds(snapshot, [document], key, true);
-          const left = holds(snapshot, [document], key, false).size > 0 || onMembers.size > 0;
+          let onMembers: Set<Mode> | null = null;
+          let left = true;
+          try {
+            onMembers = holds(snapshot, [document], key, true);
+            left = holds(snapshot, [document], key, false).size > 0 || onMembers.size > 0;
+          } catch {
+            // Conditional: unknown, so kept as remaining.
+          }
           if (member.container) {
             reaches.set(member.url, onMembers);
-            sources.add(own.url);
+            if (onMembers) sources.add(own.url);
           }
           if (left) result.remaining.push(member.url);
         }
@@ -252,10 +382,11 @@ export async function removeCopiedGrants(
         if (member.container && !reaches.has(member.url)) reaches.set(member.url, null);
       }
       if (member.container) {
-        if (container.depth + 1 > maxDepth) result.incomplete = true;
-        else queue.push({ url: member.url, depth: container.depth + 1 });
+        const entry = { url: member.url, depth: container.depth + 1 };
+        if (entry.depth - base > maxDepth) deferred.push(entry);
+        else queue.push(entry);
       }
     }
   }
-  return result;
+  return finish(deferred.length ? cursor(deferred) : undefined);
 }
