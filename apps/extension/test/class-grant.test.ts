@@ -316,3 +316,19 @@ describe('pruneExpiredGrants / liveGrantOrigins / grantsForSession — session b
     expect(mine.map((g) => g.grantId)).toEqual(['mine']);
   });
 });
+
+it.each([
+  { dataClass: null },
+  { createdAt: Number.NaN },
+  { modes: 'read' },
+  { targets: [null] },
+  { targets: [{ url: null, kind: 'instance' }] },
+])('drops a corrupt persisted grant with %j', (fields) => {
+  expect(sanitiseGrants([{ ...grant(), ...fields }])).toEqual([]);
+});
+
+it('treats a stored slashless container as a directory when checking descendants', () => {
+  const target = { kind: 'container' as const, url: 'https://pod.example/docs' };
+  expect(isWithinTarget(target, `${target.url}/one`)).toBe(true);
+  expect(isWithinTarget(target, `${target.url}-archive/one`)).toBe(false);
+});
