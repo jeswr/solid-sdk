@@ -372,9 +372,13 @@ function ContactsChrome({ children }: { children: ReactNode }) {
                 : `${state.queued} changes wait on this device`}
               {state.queuedOffline
                 ? " and will be saved when you're back online."
-                : ": your contacts couldn't be saved yet."}
+                : state.saving
+                  ? state.queued === 1
+                    ? " and is being saved."
+                    : " and are being saved."
+                  : ": your contacts couldn't be saved yet."}
             </p>
-            {!state.queuedOffline && (
+            {!state.queuedOffline && !state.saving && (
               <Button variant="outline" size="sm" onClick={() => void state.retry()}>
                 Try again
               </Button>

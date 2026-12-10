@@ -313,16 +313,28 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       view.host.querySelector('[aria-label="Changes on this device"]') as HTMLElement;
     await settle(() => expect(bar()).not.toBeNull());
     expect(bar().textContent).not.toContain("Try again");
-    // Back online, but the pod refuses writes for now.
+    // Back online, but the pod refuses writes for now. While the first write is in flight the
+    // banner says the change is being saved, without offering to try again.
+    let refuse: (response: Response) => void = () => {};
+    const pending = new Promise<Response>((resolve) => {
+      refuse = resolve;
+    });
     view.fetch.mockImplementation((input, init) =>
       (init?.method ?? "GET") === "GET"
         ? workingFetch(input, init)
-        : Promise.resolve(new Response(null, { status: 503 })),
+        : pending.then(() => new Response(null, { status: 503 })),
     );
     onLine.mockRestore();
     await click(
       button(view.host.querySelector('[aria-label="Offline copy"]') as HTMLElement, "Try again"),
     );
+    await settle(() =>
+      expect(view.host.querySelector(".con-queued")?.textContent).toBe(
+        "1 change waits on this device and is being saved.",
+      ),
+    );
+    expect(bar().textContent).not.toContain("Try again");
+    refuse(new Response(null, { status: 503 }));
     await settle(() =>
       expect(view.host.querySelector(".con-queued")?.textContent).toBe(
         "1 change waits on this device: your contacts couldn't be saved yet.",
