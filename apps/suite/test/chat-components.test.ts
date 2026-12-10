@@ -269,6 +269,21 @@ it("honours an encoded message reference by paging backwards and focusing the ro
   expect(document.activeElement).toBe(article);
   expect(article?.hasAttribute("data-highlighted")).toBe(true);
 });
+it("never offers a composer for a room in another pod, so no send can target it (#601 F15)", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const send = vi.spyOn(ChatClient.prototype, "send");
+  const view = await mount(
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomRoute, { reference: encodeRef("https://bob.example/chat/rooms/elsewhere/") }),
+    }),
+  );
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+    "This conversation is in another pod",
+  );
+  expect(view.host.querySelector("textarea")).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+});
 it("focuses a linked message whose identifier is not in normalized URL form", async () => {
   const pod = createDemoPod({ root: ROOT });
   const client = new ChatClient(pod.fetch, ROOT, ME);
