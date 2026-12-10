@@ -307,7 +307,7 @@ describe("version index", () => {
       createdAt: new Date(NOW),
       revisionOf: undefined,
     });
-    index.record(`${folder}untimed`).generatedAt = undefined;
+    index.record(`${folder}untimed`).assign("generatedAt", undefined);
     const store = new Store([...index]);
     const entity = (name: string, ...times: ReturnType<typeof DataFactory.literal>[]) => {
       const subject = DataFactory.namedNode(`${folder}${name}`);
@@ -343,15 +343,15 @@ describe("version index", () => {
     addVersionRecord(index, FILE, { url: `${folder}c`, createdAt: at, revisionOf: `${folder}b` });
     addVersionRecord(index, FILE, { url: `${folder}d`, createdAt: at, revisionOf: `${folder}c` });
     removeVersionRecords(index, [`${folder}b`, `${folder}c`]);
-    expect(index.record(`${folder}d`).revisionOf).toBe(`${folder}a`);
-    expect(index.record(`${folder}a`).revisionOf).toBeUndefined();
+    expect(index.record(`${folder}d`).field("revisionOf")).toBe(`${folder}a`);
+    expect(index.record(`${folder}a`).field("revisionOf")).toBeUndefined();
 
     const cyclic = emptyVersionIndex();
     addVersionRecord(cyclic, FILE, { url: `${folder}x`, createdAt: at, revisionOf: `${folder}y` });
     addVersionRecord(cyclic, FILE, { url: `${folder}y`, createdAt: at, revisionOf: `${folder}x` });
     addVersionRecord(cyclic, FILE, { url: `${folder}z`, createdAt: at, revisionOf: `${folder}x` });
     removeVersionRecords(cyclic, [`${folder}x`, `${folder}y`]);
-    expect(cyclic.record(`${folder}z`).revisionOf).toBeUndefined();
+    expect(cyclic.record(`${folder}z`).field("revisionOf")).toBeUndefined();
   });
 
   it("surfaces serialiser errors", async () => {

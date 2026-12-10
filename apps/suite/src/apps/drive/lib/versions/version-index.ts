@@ -41,45 +41,44 @@ export interface FileVersion {
   readonly revisionOf?: string;
 }
 
+/** The record's single-valued fields, their predicates and RDF term mappings. */
+const FIELDS = {
+  specializationOf: [`${PROV}specializationOf`, NamedNodeAs.string, NamedNodeFrom.string],
+  revisionOf: [`${PROV}wasRevisionOf`, NamedNodeAs.string, NamedNodeFrom.string],
+  generatedAt: [`${PROV}generatedAtTime`, LiteralAs.date, LiteralFrom.dateTime],
+  attributedTo: [`${PROV}wasAttributedTo`, NamedNodeAs.string, NamedNodeFrom.string],
+  format: [`${DCT}format`, LiteralAs.string, LiteralFrom.string],
+  size: [`${POSIX}size`, LiteralAs.number, LiteralFrom.integer],
+} as const;
+
+interface FieldValues {
+  specializationOf: string;
+  revisionOf: string;
+  generatedAt: Date;
+  attributedTo: string;
+  format: string;
+  size: number;
+}
+
+type Field = keyof FieldValues;
+type AsTerm = Parameters<typeof OptionalFrom.subjectPredicate>[2];
+type FromValue = Parameters<typeof OptionalAs.object>[3];
+
 export class VersionRecord extends TermWrapper {
   get types(): Set<string> {
     return SetFrom.subjectPredicate(this, RDF_TYPE, NamedNodeAs.string, NamedNodeFrom.string);
   }
-  get specializationOf(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${PROV}specializationOf`, NamedNodeAs.string);
+  /** Read one field; a wrong-typed or repeated value throws. */
+  field<K extends Field>(key: K): FieldValues[K] | undefined {
+    const [predicate, as] = FIELDS[key];
+    return OptionalFrom.subjectPredicate(this, predicate, as as AsTerm) as
+      | FieldValues[K]
+      | undefined;
   }
-  set specializationOf(value: string | undefined) {
-    OptionalAs.object(this, `${PROV}specializationOf`, value, NamedNodeFrom.string);
-  }
-  get revisionOf(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${PROV}wasRevisionOf`, NamedNodeAs.string);
-  }
-  set revisionOf(value: string | undefined) {
-    OptionalAs.object(this, `${PROV}wasRevisionOf`, value, NamedNodeFrom.string);
-  }
-  get generatedAt(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, `${PROV}generatedAtTime`, LiteralAs.date);
-  }
-  set generatedAt(value: Date | undefined) {
-    OptionalAs.object(this, `${PROV}generatedAtTime`, value, LiteralFrom.dateTime);
-  }
-  get attributedTo(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${PROV}wasAttributedTo`, NamedNodeAs.string);
-  }
-  set attributedTo(value: string | undefined) {
-    OptionalAs.object(this, `${PROV}wasAttributedTo`, value, NamedNodeFrom.string);
-  }
-  get format(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${DCT}format`, LiteralAs.string);
-  }
-  set format(value: string | undefined) {
-    OptionalAs.object(this, `${DCT}format`, value, LiteralFrom.string);
-  }
-  get size(): number | undefined {
-    return OptionalFrom.subjectPredicate(this, `${POSIX}size`, LiteralAs.number);
-  }
-  set size(value: number | undefined) {
-    OptionalAs.object(this, `${POSIX}size`, value, LiteralFrom.integer);
+  /** Replace one field; `undefined` removes it. */
+  assign<K extends Field>(key: K, value: FieldValues[K] | undefined): void {
+    const [predicate, , from] = FIELDS[key];
+    OptionalAs.object(this, predicate, value, from as FromValue);
   }
   /** Remove every statement about this record. */
   clear(): void {
@@ -113,16 +112,19 @@ export function versionEntries(index: VersionIndex, folder: string, file: string
   const out: FileVersion[] = [];
   for (const record of index.records) {
     try {
-      const at = record.generatedAt;
+      const at = record.field("generatedAt");
       if (
-        record.specializationOf !== file ||
+        record.field("specializationOf") !== file ||
         !record.value.startsWith(folder) ||
         record.value.slice(folder.length).includes("/") ||
         !at ||
         Number.isNaN(at.getTime())
       )
         continue;
-      const { size, format, attributedTo, revisionOf } = record;
+      const size = record.field("size");
+      const format = record.field("format");
+      const attributedTo = record.field("attributedTo");
+      const revisionOf = record.field("revisionOf");
       out.push({
         url: record.value,
         createdAt: at,
@@ -150,12 +152,12 @@ export function addVersionRecord(
   const record = index.record(version.url);
   record.clear();
   record.types.add(ENTITY);
-  record.specializationOf = file;
-  record.revisionOf = version.revisionOf;
-  record.generatedAt = version.createdAt;
-  record.attributedTo = version.author;
-  record.format = version.contentType;
-  record.size = version.size;
+  record.assign("specializationOf", file);
+  record.assign("revisionOf", version.revisionOf);
+  record.assign("generatedAt", version.createdAt);
+  record.assign("attributedTo", version.author);
+  record.assign("format", version.contentType);
+  record.assign("size", version.size);
 }
 
 /**
@@ -164,10 +166,10 @@ export function addVersionRecord(
  */
 export function removeVersionRecords(index: VersionIndex, urls: readonly string[]): void {
   const removed = new Map<string, string | undefined>();
-  for (const url of urls) removed.set(url, index.record(url).revisionOf);
+  for (const url of urls) removed.set(url, index.record(url).field("revisionOf"));
   for (const url of urls) index.record(url).clear();
   for (const record of index.records) {
-    let previous = record.revisionOf;
+    let previous = record.field("revisionOf");
     const seen = new Set<string>();
     while (previous !== undefined && removed.has(previous) && !seen.has(previous)) {
       seen.add(previous);
@@ -175,7 +177,7 @@ export function removeVersionRecords(index: VersionIndex, urls: readonly string[
     }
     // A cycle of removed copies leaves no survivor to revise.
     if (previous !== undefined && removed.has(previous)) previous = undefined;
-    if (previous !== record.revisionOf) record.revisionOf = previous;
+    if (previous !== record.field("revisionOf")) record.assign("revisionOf", previous);
   }
 }
 
