@@ -5,6 +5,7 @@
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { normaliseAddress } from "../address";
 import { sanitizeMessageHtml } from "../mime";
 import {
   archive,
@@ -16,6 +17,7 @@ import {
   detachFromDraft,
   discardDraft,
   documentOf,
+  editOwnerAddresses,
   importMbox,
   isAppDraft,
   loadFolders,
@@ -177,6 +179,25 @@ export class MailClient {
   /** The account owner's own addresses, as learned at import; empty when none are known. */
   ownerAddresses(account: string): Promise<string[]> {
     return readOwnerAddresses(this.store, this.root(account));
+  }
+  /**
+   * The owner's own edit of the addresses shown as "me". Each added address must be a bare
+   * address (`name@example.org`); anything else is rejected before the pod is written.
+   */
+  async editOwnerAddresses(
+    account: string,
+    change: { add?: readonly string[]; remove?: readonly string[] },
+  ): Promise<string[]> {
+    const add = (change.add ?? []).map((value) => {
+      try {
+        return normaliseAddress(value.trim());
+      } catch {
+        throw new TypeError(`"${value.trim()}" isn't an email address.`);
+      }
+    });
+    const root = this.root(account);
+    await editOwnerAddresses(this.store, root, { add, remove: change.remove ?? [] });
+    return readOwnerAddresses(this.store, root);
   }
   /**
    * The addresses shown as "me" in an account: the WebID and the account's own addresses, learnt
