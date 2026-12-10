@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import { StorageError } from "@jeswr/storage-client";
 
 /** The closed set of failure kinds. Callers branch on `kind` only. */
@@ -25,6 +26,7 @@ export type MediaStoreReason =
   | "description-too-large"
   | "hash-mismatch"
   | "description-mismatch"
+  | "verification-failed"
   | "description-pending"
   | "description-unparseable"
   | "description-invalid"

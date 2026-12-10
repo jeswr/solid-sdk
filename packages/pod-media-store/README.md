@@ -441,3 +441,96 @@ library itself. `store.isInsideLibrary(url)` uses it on Solid. LWS identifiers a
   package needs a binary and `yyyy/mm` shards, so porting it needs a data migration and a model for
   description-only items. Not done here.
 - Each `list` page re-lists the library and year containers; large libraries cost listing requests.
+
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
+## Project documents
+
+Use `@jeswr/pod-media-store/documents` for an editable JSON board, scene or timeline. The
+store uses the project-document model from `@jeswr/solid-creative-assets` and writes Turtle.
+The description and its JSON sibling keep their URLs across edits.
+
+```ts
+import { openProjectDocumentStore } from "@jeswr/pod-media-store/documents";
+
+const library = await mediaStore.ensureLibrary();
+if (!library.ok || !library.value.url) throw new Error("Library unavailable");
+const opened = openProjectDocumentStore({
+  storage, typeIndex, exposure, libraryUrl: library.value.url,
+});
+if (!opened.ok) throw new Error(opened.error.reason);
+const documents = opened.value;
+const board = {
+  localId: copyRecord.id, // persisted when this board was first copied
+  name: "Colour studies", hasPart: [savedPhotoDescriptionUrl + "#it"],
+  dateCreated: createdAt, dateModified: editedAt, schemaVersion: "1",
+  json: JSON.stringify({ sections: [], items: {} }),
+};
+const saved = await documents.put(board);
+if (!saved.ok) throw new Error(saved.error.reason);
+const edited = await documents.put({
+  ...board, name: "Evening colours", dateModified: new Date(), ifMatch: saved.value.version,
+});
+if (!edited.ok && edited.error.kind === "conflict") showConflict();
+```
+
+Mint a random ID with `crypto.randomUUID()` on first copy. Persist it in the caller’s copy
+record before writing and reuse it across devices copying the same board. Machine-local
+board numbers can collide. For a nonempty, well-formed Unicode ID the key is the lowercase
+SHA-256 of the UTF-8 encoding of `JSON.stringify([storage.root, localId])`. The storage root
+namespaces the key independently of the signed-in WebID. On Solid the files are
+`<library>/projects/<key>.ttl` and `<key>.json`. A key listed from the older ID-only
+layout still works with `get`, `recover` and `delete`.
+
+- `put(input)` writes a `schema:CreativeWork` at the description’s `#it`, with name,
+  dates, a sorted set of `hasPart` IRIs, optional `schemaVersion`, `encodingFormat`
+  and the JSON sibling’s `contentUrl`. The caller supplies JSON object text up to
+  **2 MiB measured in UTF-8**. Member IRIs must belong to the storage root and may
+  have a fragment such as `#it`. The store never fetches members.
+- Omit `ifMatch` for a create. For an update, pass both strong ETags from the last
+  successful put or read. The store reads the approved model under those validators,
+  merges the edited fields and preserves other model fields, including `creator` and
+  `additionalType`. Its verification compares parsed values and the exact JSON text.
+  A read-back mismatch returns `conflict / verification-failed`.
+- `get(localId)` returns the parsed JSON object as `content`, the parsed `description`,
+  both URLs, the hashed `key` and both validators. An active journal returns
+  `conflict / description-pending`.
+- `list()` follows the listing pages once. An `ok` item has the key, both URLs, the
+  description and the version. It gets the JSON validator by HEAD. A `pending` or
+  `damaged` item carries its key. Summaries reflect the listing observed during the
+  walk. Use `get` to validate and read the payload. Any listed `{ key }` works with
+  `get`, `recover` and `delete`.
+- `delete(id, { ifMatch?, signal? })` deletes JSON first, then RDF. Omitting `ifMatch`
+  uses the observed version and also permits removing a lone JSON sibling. Deleting an
+  absent board succeeds. As with media removal, **delete remains available when either
+  container is exposed or its exposure is unknown**. Access control on the pod still applies.
+- `recover(id, signal?)` (also `abandon`) reclaims an interrupted operation without its
+  original input. Use it when the previous writer has stopped. Read the resulting version
+  before submitting another edit. All operations return the media store’s `Result`.
+
+**Exposure and discovery.** Before a put or recovery that republishes a backup, the store
+checks the library and the projects container, including the media store’s per-container override for unknown
+exposure. The probe covers containers only. An individual JSON file, description or journal
+can have its own ACL granting broader access. On Solid the store registers the projects
+container for `https://schema.org/CreativeWork` if the private type index lacks it.
+
+**Interruption and recovery.** A temporary `<key>.txn` reserves the pair. A writer prepares
+the reservation only after checking the preconditions and saves the previous approved model
+and JSON for rollback. The escaped backup can make the journal larger than either file, so
+the server’s per-request size limit also applies to journal writes. A delete in a container that fails the write gate records only its
+intent and validators. An identical put or delete can resume using its original inputs.
+Recovery uses conditional writes and deletes, including an ETag check on the journal.
+
+Recovery releases an unprepared reservation without changing either file. For a prepared
+operation it keeps the current pair if the JSON is an object and the model describes its own
+listed JSON sibling. Otherwise it restores the saved base, or removes the remnants of an
+incomplete create. A completed delete stays deleted. A partial delete with a metadata-only
+journal can finish under its recorded validators. Reclaiming an invalid or older journal
+with no usable backup leaves existing files in place. Recovery can also remove a lone JSON
+sibling after its journal has gone. Clients reading individual files directly can observe
+the interval between writes.
+
+Solid named creates use `If-None-Match: *`. On LWS the server assigns identifiers on POST.
+The store binds logical names to those URLs with `If-Match` on the parent linkset and checks
+both listing and parent before using a binding. Recreating a missing sibling during rollback
+can give it a new LWS URL. The restored description links to that URL. An uncertain publication
+reports known unconfirmed resources in `error.orphans`.

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT 6.2 Astra (Codex)
 import { displayNameOf, type Entry } from "@jeswr/storage-client";
@@ -15,6 +16,7 @@ import {
   toError,
 } from "./errors.js";
 import type { ExposureState } from "./exposure.js";
+import { createExposureGate } from "./exposure-gate.js";
 import {
   baseType,
   DESCRIPTION_ACCEPT,
@@ -202,7 +204,6 @@ export async function openMediaStore<T, I>(
 
   let library: string | null = null;
   const children = new Map<string, string>();
-  const privateUntil = new Map<string, number>();
 
   // ---- containment ---------------------------------------------------------------------
   // On Solid a URL's path says where it lives. On LWS identifiers are opaque and containment is
@@ -403,49 +404,7 @@ export async function openMediaStore<T, I>(
 
   // ---- exposure --------------------------------------------------------------------------
 
-  /**
-   * Ask the probe about one container. Only a clear answer is reported as one: a missing probe,
-   * a probe that throws and any value but the three states are `failed`, which no override can
-   * lift (the override is for a probe that says `unknown` itself, such as the LWS adapter).
-   */
-  async function exposureOf(
-    target: string,
-    signal: AbortSignal | undefined,
-  ): Promise<ExposureState | "failed"> {
-    const probe = options.exposure;
-    if (probe === undefined) return "failed";
-    let state: ExposureState | "failed";
-    try {
-      const answer = await abortable(signal, probe(target, signal));
-      state =
-        answer === "private" || answer === "exposed" || answer === "unknown" ? answer : "failed";
-    } catch (cause) {
-      if (signal?.aborted) throw cause;
-      state = "failed";
-    }
-    if (state === "private") privateUntil.set(target, now() + exposureTtlMs);
-    return state;
-  }
-
-  /**
-   * The per-container override, asked fresh on every refusal for `target` (never cached, never
-   * shared between containers). A throw, a rejection or any value but `true` is a no.
-   */
-  async function unknownAllowed(target: string, signal: AbortSignal | undefined): Promise<boolean> {
-    const allow = options.allowUnknownExposureFor;
-    if (typeof allow !== "function") return false;
-    return (await safely(signal, () => abortable(signal, Promise.resolve(allow(target))))) === true;
-  }
-
-  /** Refuse a write into `target` unless it is known private (or `unknown` and allowed for it). */
-  async function requireNotExposed(target: string, signal: AbortSignal | undefined): Promise<void> {
-    if ((privateUntil.get(target) ?? 0) > now()) return;
-    const state = await exposureOf(target, signal);
-    if (state === "exposed") throw fail("exposed", "library-exposed");
-    if (state === "failed" || (state === "unknown" && !(await unknownAllowed(target, signal)))) {
-      throw fail("exposed", "exposure-unknown");
-    }
-  }
+  const { exposureOf, requireNotExposed, unknownAllowed } = createExposureGate(options);
 
   /**
    * Locate or create the library without writing media, and report the probe's answer for it.

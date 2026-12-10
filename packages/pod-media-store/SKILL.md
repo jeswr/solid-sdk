@@ -26,7 +26,7 @@ independently of a URL's presence in the listing.
 Rules that must survive any change:
 
 - Storage I/O only through the public `StorageClient` (`createPodClient`); discovery only through
-  `@jeswr/pod-type-index`. No raw `fetch`, no quads, no regex over Turtle, no ACL writes. The caller injects
+  `@jeswr/pod-type-index`. No raw `fetch`, no quads, no regex over Turtle, no ACL writes. The generic media store caller injects
   `parse`, `build` and `locate`; if something needs RDF in `src`, stop and extend the caller's model instead.
 - Use the URL a create returned, except where the name is exact (Solid) and the URL is known before the create:
   the description at `<shard>/<hash>`, created atomically with its whole body. Never leave an empty description on
@@ -100,3 +100,25 @@ server such as CSS whose create responses carry no ETag). Run the put and remove
 re-run it after changing any storage call or status handling. `src/review.test.ts` holds the regressions for the independent review; mutate the adoption checks, the
 conditional-write validators, the containment and delete-scope checks and the exposure gate after edits and
 confirm tests fail.
+
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
+## Project document store
+
+Use `openProjectDocumentStore` from `@jeswr/pod-media-store/documents` for mutable JSON
+projects. Pass the resolved media library URL, its storage client, type index and exposure
+probe. The store owns Turtle serialization and parsing through the
+`@jeswr/solid-creative-assets` project-document model. See the README for an example.
+
+- Mint a random ID on first copy, persist it and reuse it. The stable logical names hash
+  the storage root and ID. Validate members against that root and enforce the 2 MiB
+  UTF-8 JSON limit. Resolve content only through the project’s own listed sibling.
+- Updates require both strong ETags. Merge caller-owned fields into the approved model,
+  retain other model fields and treat `hasPart` as a set. Verify parsed fields after writes.
+- Keep the conditional journal until both halves are committed. A caller can retry with
+  identical inputs, or recover by ID or listed key. Reclaiming a journal checks its own
+  ETag. Validate backups through the model and condition every repair on observed revisions.
+- List the directory once, reporting healthy, pending and damaged keys. Read summaries
+  with a JSON HEAD. A full get checks the pair and revalidates the negotiated RDF.
+- Apply the write exposure policy on both containers for put and backup restoration. Delete stays
+  available on exposed or unknown containers, using a metadata-only journal there.
+  Delete JSON first, then RDF. LWS requires listed, bound children and conditional linkset updates.
