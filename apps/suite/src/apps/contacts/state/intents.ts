@@ -206,6 +206,15 @@ export class IntentRunner {
               await step(`delete:${url}`, () => ensureDeleted(this.model, duplicate.person));
             }
           } else {
+            // A discarded add whose person write may not have landed: finish it only if it did.
+            if (
+              intent.abandoned &&
+              !intent.completed.length &&
+              !(await absentOr(() => this.model.loadContact(saved.url)))
+            ) {
+              journal.remove(intent);
+              return;
+            }
             await step("person", () => ensurePerson(this.model, saved));
             const current = await this.model.loadContact(saved.url);
             await step("index", () => personLink(this.model, intent.bookUrl, current, true));

@@ -5,7 +5,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { buildEvent, serializeDataset } from "../../src/apps/calendar/lib/model/rdf";
 import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
-import { accessible, editDemo, prepareCalendar } from "./fixtures";
+import { accessible, chooseView, editDemo, prepareCalendar } from "./fixtures";
 
 const ROOT = "https://alice.demo.pod/";
 const DATE = "2026-11-01";
@@ -93,10 +93,28 @@ test("navigates months, keeps the date in the URL and restores view history", as
   await expect(page).toHaveURL(/d=2026-12-01/);
   await page.getByRole("button", { name: "Previous month", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("November 2026");
-  await page.getByRole("combobox", { name: "Calendar view", exact: true }).selectOption("week");
+  await chooseView(page, "week");
   await expect(page.getByRole("grid", { name: "Week time grid" })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("November 2026");
+});
+
+test("arrow keys in the view switcher select the view and keep focus on it", async ({ page }) => {
+  await open(page, "month");
+  const views = page.getByRole("radiogroup", { name: "Calendar view", exact: true });
+  await views.getByRole("radio", { name: "Month", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  const week = views.getByRole("radio", { name: "Week", exact: true });
+  await expect(week).toHaveAttribute("aria-checked", "true");
+  await expect(week).toBeFocused();
+  await expect(page).toHaveURL(/\/calendar\/week/);
+  await expect(page.getByRole("grid", { name: "Week time grid" })).toBeVisible();
+  await page.keyboard.press("End");
+  await expect(views.getByRole("radio", { name: "Agenda", exact: true })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await expect(page).toHaveURL(/\/calendar\/agenda/);
 });
 
 test("hides Work in week and month and retains the WebID preference after reload", async ({
@@ -109,7 +127,7 @@ test("hides Work in week and month and retains the WebID preference after reload
   if ((page.viewportSize()?.width ?? 1280) < 1024) await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: /^Team stand-up,/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Dinner with friends,/ })).toHaveCount(1);
-  await page.getByRole("combobox", { name: "Calendar view", exact: true }).selectOption("month");
+  await chooseView(page, "month");
   await expect(page.getByRole("grid", { name: "Month calendar" })).toBeVisible();
   await expect(page.getByRole("button", { name: /, Work$/ })).toHaveCount(0);
   await page.reload();
@@ -192,7 +210,7 @@ test("shows recurring stand-ups on Mon/Wed/Fri, lays overlaps side by side and o
   expect(first).not.toBeNull();
   expect(second).not.toBeNull();
   expect(second?.x).toBeGreaterThan(first?.x ?? 0);
-  await page.getByRole("combobox", { name: "Calendar view", exact: true }).selectOption("month");
+  await chooseView(page, "month");
   await moreEvents(page).click();
   const overflow = dayList(page);
   await expect(overflow).toBeVisible();
@@ -393,7 +411,7 @@ test("adjacent 15-minute events have disjoint 24px click targets", async ({ page
 test("the Sunday seed shows the trip in the default week and month", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("button", { name: /^Three-day trip,/ })).toBeVisible();
-  await page.getByRole("combobox", { name: "Calendar view", exact: true }).selectOption("month");
+  await chooseView(page, "month");
   const today = page
     .getByRole("grid", { name: "Month calendar" })
     .locator('[data-day="2026-11-01"]');

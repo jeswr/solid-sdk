@@ -5,7 +5,7 @@
 
 `ContactsProvider` belongs below `PodSessionProvider`; the Contacts layout already supplies both.
 
-- `useAddressBook()` exposes `status`, `book`, `data`, `saving`, `retry()` and `createAddressBook()`.
+- `useAddressBook()` exposes `status`, `book`, `data`, `saving`, `retry()`, `createAddressBook()` and `discardQueued()`.
   A ready state with `book === null` is first use; unreadable documents are errors.
 - `useContacts()` adds projected `contacts`, alphabetical `sections` and `labels(contactId)`.
 - `useContact(ref)` adds the person's `contact` snapshot. Invalid or missing references yield no contact.
@@ -70,6 +70,129 @@ creation date and unchosen name/organisation/note/WebID by design, and also cont
 other properties (addresses, birthdays, other apps' RDF) and other subjects. `mergeLosses` finds the
 latter, like migration's lossless check, and the review lists them before the merge. There is no
 Undo; the review asks for confirmation instead.
+
+## People index names
+
+An edit writes the contact document, then the people index (`people.ttl`) with its name; the two
+writes are not atomic, so a failure between them leaves the index naming the contact by its old
+name (an online edit or a replayed offline one alike). Every load that reaches the pod (not the
+copy, and not while the shell reports offline) compares each index name with its contact
+document's and, when any differ, rewrites those names after the writes already queued
+(`ContactsModel.renameIndexEntries`, conditional on the index as read). A document without a name
+(written by another app) never blanks its index name. The repair is quiet: a failure is retried by
+the next load that still finds the names differ, except a 403 (a read-only book), after which the
+controller stops asking (a 401 may be an expired session, so it is retried). While any tab has a
+journaled change of the book in progress the repair waits for a later load (the check and the write
+hold the journal's lock, so no tab journals a change between them), so it never lands
+between that change's contact write and its index write. An edit whose index write meets a newer
+index (412) that already names the contact as the edit does has fully landed, and is not reported.
+
+## Offline
+
+`ContactsProvider` gives the controller a `ContactsReadCache` (`offline-cache.ts`) under the
+pod-scope guard. Each load calls `begin()` and records every GET that reaches the pod while it runs
+(body, content type, ETag; bodies over the RDF byte limit are skipped, a 404 forgets the
+document); a completed load that reached the pod saves its own record with `persist(load, …)` in
+localStorage (`suite.contacts.cache.v1.<WebID>\0<storage>`): a load with discovery replaces the
+copy, a reload after a change merges into it. A load that ends offline or fails saves nothing
+(`end`), and a load that started before one already saved is superseded and saves nothing, so an
+older or offline load cannot leak documents into a later save. A copy over 2M characters, or one
+storage refuses (a full quota), is removed rather than kept partial, which also frees its space
+for other data; the tab keeps it in memory. While the account's settings are still loading the
+setting is unknown: loads are kept in memory and written only once Settings > Offline is known
+to be on. When a GET fails with fetch's network
+error (a `TypeError`) while the device is known to be offline (the shell's connection state is not
+"online", or `navigator.onLine` is false), the saved document stands in; a load that used any
+saved document publishes `offline: true`. HTTP errors, session errors (pod-auth's "Account session
+is unavailable") and any error while the device reports itself online are never replaced, so an
+expired session ends in the error state. If a load failed before the shell noticed the device went
+offline, Contacts loads again from the copy when it does. Settings > Offline ("Keep my recent items available offline") turns the copy
+off and deletes it; the shell removes an account's copies at sign-out like the Tasks cache.
+
+While `offline` is set, or the shell reports the device offline (`setOnline(false)`; "reconnecting"
+still tries), the controller writes nothing to the pod. Adding, editing, labelling and deleting
+a contact go to the offline outbox (below); every other mutation and `migrate()` reject with `ContactsOfflineError`
+and report `OFFLINE_MESSAGE`, and a refresh checks the connection again. Contacts shows a notice
+with Try again, and refreshes when the shell's connection returns. Journaled operations that
+cannot reach the pod stay pending while the copy is shown and resume on the next load that
+reaches it; a recovery failure on a load that reached the pod still fails that load, as before.
+
+### Offline outbox
+
+`outbox.ts` keeps contacts added, edited or labelled offline in localStorage
+(`suite.contacts.outbox.v1.<WebID>\0<storage>`), as plain field values, never RDF. `create`,
+`update` and `setLabel` validate the change and queue it instead of writing while offline, and also while
+earlier changes still wait, so the pod receives them in order. The visible state shows queued
+changes over the pod's (or the copy's) data, and `queued` counts them for the "waits on this
+device" line. Edits of one contact fold into one entry; an edit of a contact added offline folds
+into its add; a label change replaces an earlier queued change of the same label and contact.
+Sign-out and Settings > Offline "Clear saved copies" keep the queue: it is unsent
+work, and replays when the same account signs in again. Because it holds contact details, the
+sign-out notice counts it (alongside Notes' waiting changes) and offers Discard, which removes
+every `suite.contacts.outbox.v1.<WebID>\0*` key (`discardQueuedContactChangesFor`); the Clear
+confirmation counts it too.
+
+After a load that reached the pod (and when the shell's connection returns with changes queued),
+the controller replays the queue one entry at a time through the normal write queue: an add is
+the journaled `create` intent with the document URL chosen offline (an add already on the pod,
+saved by another tab or before a reload, is dropped without writing); an edit is a conditional
+update of the freshly loaded person (`If-Match`); a label change is the label document's
+conditional membership write (a set add or remove, so it needs no base). Each edit remembers the value its fields had
+before it (`base`); a field the pod now holds with a third value was changed elsewhere, and the
+edit is dropped with `OfflineChangeConflict` ("wasn't saved: it was changed elsewhere"), as is an
+edit of a contact deleted meanwhile, and a label change whose contact or label was deleted.
+
+The shell's sync status (offline pill, Sync sheet) lists the queue too: `ContactsProvider`
+reports `controller.queuedItems()` ("Add “Ann”", "Delete “Eve”", with the time each was
+queued) to the shell's app-queue store (`@/shell/lib/app-queues`) on every change, as `pending`
+items with no Retry, and clears them when Contacts closes.
+
+A delete (moving to the trash) is queued with `snapshot`, the contact's fields as shown when it
+was deleted; the contact leaves every list and label at once. `delete` returns a
+`QueuedDeleteToken` (entry id and contact URL) whose undo takes the entry out of the queue while it
+is not being saved; while it is being saved, undo waits for it, and once this controller has saved
+it, undo restores the contact from the trash (the replay keeps the trash token by entry id, for
+`REPLAYED_DELETE_TTL`). Tabs coordinate through one Web Lock per queued entry (`withEntryLock`):
+a tab saves an entry, or takes it out of the queue, only while holding it, and marks a saved entry
+`saved` before letting go, so no other tab writes or unqueues it again. The saving tab reads the
+entry again once it holds the lock, and marks it saved only if it is still what was written: an edit
+another tab folded into it meanwhile keeps it queued, as an edit of the newer fields based on the
+values just written, saved after a reload. No tab waits longer than `ENTRY_LOCK_WAIT` (30 s) for
+another tab's lock: a replay pass stops and keeps the change, and an undo says the contact is still
+being moved to Trash and can be restored from there. An undo that finds another
+tab saving the delete waits for it; once saved anywhere, undo restores the contact from the trash
+found by its original URL. A delete that was not saved (it conflicted, or the contact is still
+there) leaves nothing to undo, and undo says nothing more; a contact gone from both the book and
+the trash is reported as not undoable. On
+replay it is the normal journaled delete intent: a contact already gone is skipped quietly, and
+one whose freshly loaded fields differ from the snapshot was changed elsewhere and is not trashed
+(`OfflineChangeConflict`, "changed elsewhere"). Queued edits of the contact replay first, so the
+trash keeps them; a later queued change of a label the contact was in reloads that label first.
+
+Retrying is the exception (`replayFailure`). Only two cases keep an entry and stop the pass: the
+pod could not be reached (a fetch `TypeError` during the attempt, or the device is offline; not
+counted, since waiting for a connection is the point of the queue), and a refusal that may pass
+(401, 408, 429, 5xx; counted in the entry's `attempts`, and after `MAX_REPLAY_ATTEMPTS` the entry
+is dropped as "your storage kept refusing it"). 401 is retried because the shell may still
+refresh the session; a lasting 401 ends in the sign-out flow, or the cap. Everything else drops
+the entry with an `OfflineChangeConflict` the person sees: 403 ("you can't change this address
+book any more"), 412 ("changed elsewhere"), an edit that with the pod's current details fails
+`validateContact` ("isn't a valid contact"), and any other error, including plain `Error`s
+("your storage refused it"). So no entry can block the queue, and later changes made online
+reach the pod. Kept entries show no toast; the banner says the changes "couldn't be saved yet"
+while online (or "will be saved when you're back online" while offline), with Try again and a
+Discard action (`discardQueued()`, after a confirmation), which removes every queued change.
+
+A queued add is only ever written to `people/<uuid>.ttl` directly in the address book, as
+`create` names it, both at queue time and at replay: an altered queue cannot create any other
+document. A pass reloads the address book once at its end, not once per change; a change to a
+document the pass already wrote (an edit after an add of the same contact, or a second change to
+one label) reloads first, so every write stays conditional on the version it replaces. Saved
+entries stay shown from the queue until that reload. An edit made while its contact's entry is
+being written, or after it was saved in the current pass, queues behind it. If storage refuses the queue it is kept in this tab only, with a warning
+(`OUTBOX_MEMORY_MESSAGE`). Other tabs see the queue through the `storage` event.
+
+Not queued offline (they still need a connection): creating, renaming and deleting labels, delete, Undo, trash, merge, import, migration and book creation.
 
 ## Trash
 

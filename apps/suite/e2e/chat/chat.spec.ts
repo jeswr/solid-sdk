@@ -229,7 +229,7 @@ test("creates and reopens a DM and copies an invitation", async ({ page }) => {
   await expect(page).toHaveURL(link as string);
   const dmUrl = page.url();
   await expect(page.locator(".chat-room-heading").getByRole("heading", { level: 2 })).toHaveText(
-    "bob.example.org/profile/card#me",
+    "bob.example.org",
   );
   await newConversation(page);
   await page.getByRole("tab", { name: "Direct message", exact: true }).click();

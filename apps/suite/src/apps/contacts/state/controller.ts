@@ -9,6 +9,7 @@ import type { AddressBookData, ContactData, ContactGroupData } from "../lib/mode
 // The model barrel also exports the server-side DAV importer. Keep the browser graph
 // on its client-safe modules so bundlers never pull in Node's HTTP implementation.
 import { ContactsModel } from "../lib/model/book";
+import { validateContact } from "../lib/model/data";
 import { discoverContacts } from "../lib/model/discovery";
 import { absentOr, ensureDeleted, openDocument, saveDocument } from "../lib/model/intent";
 import {
@@ -41,7 +42,32 @@ import {
   mergeContactData,
   mergedDocument,
 } from "./merge";
+import type { ContactsReadCache } from "./offline-cache";
+import {
+  type ContactsOutbox,
+  changedSince,
+  conflictingFields,
+  contactOf,
+  type OutboxEntry,
+  patchOf,
+  type StoredFields,
+  withMember,
+} from "./outbox";
 import { optionalDocument } from "./recovery";
+
+/**
+ * A delete queued on this device (offline, or behind other queued changes): `undo` takes it out
+ * of the queue before it is saved. Once saved, the trash's own token offers the undo.
+ */
+export interface QueuedDeleteToken {
+  queued: string;
+  /** The contact's document: once the delete is saved (by any tab), Undo finds it in Trash. */
+  url: string;
+  person?: undefined;
+  labels?: undefined;
+  trash?: undefined;
+}
+export type ContactDeleteToken = DeleteToken | QueuedDeleteToken;
 
 export interface ContactsData {
   book: Snapshot<AddressBookData> | null;
@@ -60,6 +86,12 @@ export interface ContactsState {
   data: ContactsData;
   error?: unknown;
   saving: boolean;
+  /** The pod could not be reached: this is the copy saved on this device. */
+  offline?: boolean;
+  /** Contacts added or edited offline that wait on this device to be saved to the pod. */
+  queued?: number;
+  /** The queue waits for a connection (else the pod is reachable but refused it so far). */
+  queuedOffline?: boolean;
 }
 const empty = (): ContactsData => ({
   book: null,
@@ -116,8 +148,146 @@ export class MergeFailure extends Error {
 const selectionKey = (selection: MergeSelection) =>
   JSON.stringify(MERGE_FIELDS.map((field) => selection[field] ?? null));
 
+// AUTHORED-BY Claude Opus 5.5
+export const OFFLINE_MESSAGE =
+  "You're offline. You can add, edit, label and delete contacts; reconnect to make other changes.";
+export const OUTBOX_MEMORY_MESSAGE =
+  "This browser can't keep changes made offline. Keep this tab open until you're back online.";
+/** A change was refused because the visible contacts are the saved copy, not the pod. */
+export class ContactsOfflineError extends Error {
+  constructor() {
+    super(OFFLINE_MESSAGE);
+    this.name = "ContactsOfflineError";
+  }
+}
+
+const CONFLICT_REASONS = {
+  deleted: "the contact was deleted.",
+  label: "the label was deleted.",
+  changed: "it was changed elsewhere meanwhile.",
+  invalid: "with the contact's current details it isn't a valid contact.",
+  access: "you can't change this address book any more.",
+  refused: "your storage refused it.",
+  failed: "your storage kept refusing it.",
+} as const;
+export type ConflictReason = keyof typeof CONFLICT_REASONS;
+/** A change made offline was not saved (and was discarded): the reason says why. */
+export class OfflineChangeConflict extends Error {
+  /** `partly`: part of a queued add reached the pod, so the next load finishes it. */
+  constructor(name: string, reason: ConflictReason, partly = false) {
+    super(
+      partly
+        ? `Your offline change to “${name}” may still be saved: part of it was saved before it stopped, because ${CONFLICT_REASONS[reason]}`
+        : `Your offline change to “${name}” wasn't saved: ${CONFLICT_REASONS[reason]}`,
+    );
+    this.name = "OfflineChangeConflict";
+  }
+}
+/**
+ * How many times the pod may refuse a queued change with an error that can pass (a 401 while the
+ * session may still be refreshed, 408, 429, 5xx) before the change is discarded and the person
+ * told. Failures to reach the pod at all are not counted: waiting for a connection is the point
+ * of the queue.
+ */
+export const MAX_REPLAY_ATTEMPTS = 5;
+/** How long a saved queued delete's trash token is kept for Undo (its toast shows for 8 s). */
+export const REPLAYED_DELETE_TTL = 60_000;
+/** Undo of a delete that another tab is still saving, past `ENTRY_LOCK_WAIT`. */
+export const UNDO_STILL_SAVING =
+  "This contact is still being moved to Trash in another tab. If it doesn't come back, restore it from Trash.";
+/**
+ * How long a tab waits for another tab to finish with a queued change before giving up on it
+ * (review r11 L3): that tab's write may hang, and it holds the lock until it settles.
+ */
+export const ENTRY_LOCK_WAIT = 30_000;
+/** Another tab held a queued change's lock for longer than `ENTRY_LOCK_WAIT`. */
+export class EntryLockTimeout extends Error {
+  constructor() {
+    super("Another tab is still saving this change.");
+    this.name = "EntryLockTimeout";
+  }
+}
+/**
+ * Run `work` holding the lock on one queued change (`name`), shared by every tab, so no two tabs
+ * save the same change at once, or one saves it while another takes it out of the queue. With
+ * `ifAvailable`, resolves `null` without running `work` when another tab holds it. Otherwise it
+ * waits at most `wait` ms for the lock, then rejects with `EntryLockTimeout` and never runs
+ * `work`. Where the browser has no Web Locks, `work` runs straight away.
+ */
+export function withEntryLock<T>(
+  name: string,
+  ifAvailable: boolean,
+  work: () => T | Promise<T>,
+  wait = ENTRY_LOCK_WAIT,
+): Promise<T | null> {
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return Promise.resolve().then(work);
+  if (ifAvailable) return locks.request(name, { ifAvailable }, (lock) => (lock ? work() : null));
+  const abort = new AbortController();
+  let expired = false;
+  return new Promise<T | null>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      expired = true;
+      abort.abort();
+      reject(new EntryLockTimeout());
+    }, wait);
+    locks
+      .request(name, { signal: abort.signal }, () => {
+        clearTimeout(timer);
+        // Granted after giving up (a lock that ignores the signal): leave the change alone.
+        return expired ? null : work();
+      })
+      .then(resolve, (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+  });
+}
+/** A replayed change kept for a later attempt; the queue banner, not a toast, says so. */
+class KeptForLater extends Error {
+  constructor(cause: unknown) {
+    super("This change waits on this device.", { cause });
+    this.name = "KeptForLater";
+  }
+}
+
+/**
+ * What a failed replay of a queued change means. `wait`: the pod could not be reached (`network`:
+ * fetch failed during the attempt, or the device is offline); kept and not counted. `retry`: a
+ * refusal that may pass; kept and counted. `conflict`: already a reported conflict. Anything else
+ * is the reason the change is dropped: retrying is the exception, so a change that can never be
+ * saved (a validation error, a 403, a missing label) never blocks the queue.
+ */
+function isAbortOrTimeout(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
+export function replayFailure(
+  error: unknown,
+  network = false,
+): "wait" | "retry" | "conflict" | ConflictReason {
+  const cause = error instanceof PartialWriteError ? error.cause : error;
+  if (cause instanceof OfflineChangeConflict || cause instanceof IntentConflictError)
+    return "conflict";
+  if (network || cause instanceof ContactsOfflineError) return "wait";
+  const status =
+    cause instanceof ContactsWriteError || cause instanceof RdfFetchError
+      ? cause.status
+      : undefined;
+  // A timed-out or aborted request may have reached the pod: retry, and if it keeps failing
+  // treat it as possibly saved, never as certainly refused (review L9).
+  if (isAbortOrTimeout(cause)) return "retry";
+  if (status === undefined) return cause instanceof TypeError ? "invalid" : "refused";
+  if ([401, 408, 429].includes(status) || status >= 500) return "retry";
+  return status === 403 ? "access" : status === 412 ? "changed" : "refused";
+}
+
 export function writeMessage(error: unknown): string {
-  if (error instanceof IntentConflictError || error instanceof PendingMergeError)
+  if (
+    error instanceof IntentConflictError ||
+    error instanceof PendingMergeError ||
+    error instanceof OfflineChangeConflict
+  )
     return error.message;
   if (error instanceof PartialWriteError) return writeMessage(error.cause);
   return error instanceof ContactsWriteError && error.status === 412
@@ -125,6 +295,12 @@ export function writeMessage(error: unknown): string {
     : "Could not save your contacts. Reloaded the latest version; please try again.";
 }
 
+/** One load's recovery that could not reach the pod; rethrown unless the load is the saved copy. */
+interface Load {
+  deferred?: { error: unknown };
+  /** People index names that differ from their contact documents, and the index as read. */
+  stale?: { people: Snapshot<readonly { id: string }[]>; names: Map<string, string> };
+}
 interface Mutation {
   apply(data: ContactsData): ContactsData;
   write(data: ContactsData): Promise<void>;
@@ -138,24 +314,43 @@ export class ContactsController {
   private generation = 0;
   private refreshQueued = false;
   private tail: Promise<unknown> = Promise.resolve();
+  /** The people index refused a name repair (403: read-only book): later loads don't retry it. */
+  private indexRefused = false;
   private indexUrl: string;
   private bookUrl: string;
   private registrationPending = false;
   private runner: IntentRunner;
   private journals = new Map<string, IntentJournal>();
   private current: ContactsState = { status: "loading", data: this.baseline, saving: false };
+  private offline = false;
+  /** False while the shell knows the device is offline: changes are refused before any write. */
+  private online = true;
   constructor(
     fetch: typeof globalThis.fetch,
     readonly storage: string,
     readonly webId: string,
     private onError: (message: string) => void,
     private intentStorage: () => IntentStorage = browserIntentStorage,
-    onDeleted: (token: DeleteToken) => void = () => {},
+    private onDeleted: (token: ContactDeleteToken) => void = () => {},
+    private cache: ContactsReadCache | null = null,
+    private outbox: ContactsOutbox | null = null,
   ) {
-    this.model = new ContactsModel(fetch, storage);
+    this.model = new ContactsModel(this.watch(cache ? cache.wrap(fetch) : fetch), storage);
     this.indexUrl = new URL("settings/privateTypeIndex.ttl", storage).href;
     this.bookUrl = this.model.bookUrl;
     this.runner = new IntentRunner(this.model, webId, onDeleted);
+  }
+  /** Requests that could not reach the pod at all (fetch's own `TypeError`). */
+  private networkFailures = 0;
+  private watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+    return async (input, init) => {
+      try {
+        return await fetch(input, init);
+      } catch (error) {
+        if (error instanceof TypeError) this.networkFailures++;
+        throw error;
+      }
+    };
   }
   getSnapshot = () => this.current;
   subscribe = (listener: () => void) => {
@@ -165,11 +360,18 @@ export class ContactsController {
     };
   };
   private publish(status: ContactsState["status"] = "ready", error?: unknown) {
+    const data = this.pending.reduce((data, mutation) => mutation.apply(data), this.baseline);
+    const queued = this.outbox?.list().length ?? 0;
     this.current = {
       status,
-      data: this.pending.reduce((data, mutation) => mutation.apply(data), this.baseline),
+      // Queued offline changes show over everything, so a replay in flight never shows twice.
+      data: this.outbox ? this.outbox.apply(data) : data,
       saving: this.pending.length > 0,
       ...(error === undefined ? {} : { error }),
+      ...(this.offline && status === "ready" ? { offline: true } : {}),
+      ...(queued
+        ? { queued, ...(this.online && !this.offline ? {} : { queuedOffline: true }) }
+        : {}),
     };
     for (const listener of this.listeners) listener();
   }
@@ -250,15 +452,47 @@ export class ContactsController {
       return intent;
     });
   }
-  private async read(discovery: boolean): Promise<ContactsData> {
+  /**
+   * Offline, journaled operations stay pending (they resume on the next load that reaches the
+   * pod) so the saved copy can still be shown. Online, a recovery failure fails the load.
+   */
+  private async recover(load: Load) {
+    const failures = this.cache?.failures ?? 0;
+    try {
+      return await this.resume();
+    } catch (error) {
+      if (!this.cache || this.cache.failures === failures) throw error;
+      load.deferred ??= { error };
+      return false;
+    }
+  }
+  /** A load, from the pod or (when it cannot be reached) from the copy saved on this device. */
+  private async load(discovery: boolean): Promise<ContactsData> {
+    const hits = this.cache?.hits ?? 0;
+    const load: Load = {};
+    // This load's own record of what it read: an overlapping or older load cannot add to it.
+    const recorded = this.cache?.begin();
+    try {
+      const data = await this.read(discovery, load);
+      const offline = this.cache !== null && this.cache.hits > hits;
+      if (load.deferred && !offline) throw load.deferred.error;
+      if (!offline && recorded) this.cache?.persist(recorded, discovery);
+      this.offline = offline;
+      if (load.stale && !offline && this.online && !this.indexRefused) this.repairIndex(load.stale);
+      return data;
+    } finally {
+      if (recorded) this.cache?.end(recorded);
+    }
+  }
+  private async read(discovery: boolean, load: Load): Promise<ContactsData> {
     // Recover the conventional/previous book before discovery can observe half a migration.
-    const recovered = await this.resume();
+    const recovered = await this.recover(load);
     let found =
       discovery || recovered
         ? await this.discover()
         : { flat: this.baseline.flat, incomplete: this.baseline.incomplete };
     // No ready list can hide a partially written document, even in a fresh tab/controller.
-    if (await this.resume()) found = await this.discover();
+    if (await this.recover(load)) found = await this.discover();
     let book: Snapshot<AddressBookData>;
     try {
       book = await this.model.loadAddressBook(this.bookUrl);
@@ -272,14 +506,46 @@ export class ContactsController {
     ]);
     // Validate book-relative references before fetching documents from an index.
     const safe = (id: string) => decodeContactRef(book.url, encodeContactRef(book.url, id));
+    const contacts = await mapContacts(people.data, (entry) =>
+      this.model.loadContact(safe(entry.id)),
+    );
+    const names = new Map<string, string>();
+    people.data.forEach((entry, index) => {
+      const name = (contacts[index] as Snapshot<ContactData>).data.name;
+      // A document without a name (written by another app) never blanks the index's name.
+      if (name && entry.name !== name) names.set(entry.id, name);
+    });
+    if (names.size) load.stale = { people, names };
     return {
       book,
       ...found,
       registrationPending: this.registrationPending,
-      people: await mapContacts(people.data, (entry) => this.model.loadContact(safe(entry.id))),
+      people: contacts,
       groups: await mapContacts(groups.data, (entry) => this.model.loadGroup(safe(entry.id))),
       ...(await this.loadTrash(book.url)),
     };
+  }
+  /**
+   * Whether `url` is where an add made offline may be saved: `people/<uuid>.ttl` directly in this
+   * address book, as `create` names it. A damaged or altered queue can write nowhere else.
+   */
+  private queuedDocument(url: string) {
+    const people = new URL("people/", this.bookUrl).href;
+    return (
+      this.ownDocument(url) &&
+      url.startsWith(people) &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.ttl$/.test(
+        url.slice(people.length),
+      )
+    );
+  }
+  /** Whether `url` is a contact document of this address book (not its trash). */
+  private ownDocument(url: string) {
+    try {
+      return this.trashOriginal(this.bookUrl, url) === url;
+    } catch {
+      return false;
+    }
   }
   /** A trashed contact may only return to a person document inside its own book container. */
   private trashOriginal(bookUrl: string, original: string) {
@@ -339,6 +605,31 @@ export class ContactsController {
     );
     return { trash, trashIncomplete };
   }
+  /**
+   * Bring the people index's names in line with the contact documents, after the writes already
+   * queued. Best effort and quiet: a failure (offline, a 412) is tried again by the next load that
+   * finds the names still differ. A book that refuses the write (403: read-only) is not asked
+   * again by this controller; a 401 (perhaps a session that expired) is.
+   *
+   * While any tab has a journaled change of this book in progress (its contact written, its index
+   * not yet), the repair waits for a later load: writing the index now would make that change's
+   * own index write fail as "changed elsewhere". The check and the write hold the journal's lock.
+   */
+  private repairIndex({ people, names }: NonNullable<Load["stale"]>) {
+    const journal = this.journal(this.bookUrl);
+    this.tail = this.tail
+      // Checked and written under the journal's lock, so no tab journals a change in between
+      // (review r11 L2).
+      .then(() =>
+        journal.lock(async () => {
+          if (journal.list().length) return;
+          await this.model.renameIndexEntries(people, names);
+        }),
+      )
+      .catch((error: unknown) => {
+        if (error instanceof ContactsWriteError && error.status === 403) this.indexRefused = true;
+      });
+  }
   /** The initial restore requires an unoccupied document. Replays check the saved UID. */
   private async unoccupied(url: string) {
     await this.model.transport
@@ -356,17 +647,308 @@ export class ContactsController {
     }
     const generation = ++this.generation;
     try {
-      const data = await this.read(discovery);
+      const data = await this.load(discovery);
       if (generation !== this.generation) return;
       this.baseline = data;
       this.publish();
+      if (!this.offline) this.flushOutbox();
     } catch (error) {
       if (generation !== this.generation) return;
       this.baseline = empty();
       this.publish("error", error);
     }
   }
-  private mutate(mutation: Mutation): Promise<void> {
+  setOnline(online: boolean) {
+    const back = online && !this.online;
+    this.online = online;
+    // Changes queued while the shell reported offline (over a copy from the pod) replay now.
+    if (back && this.outbox?.list().length) void this.refresh();
+  }
+  /** The changes waiting on this device, as the shell's sync status lists them. */
+  queuedItems() {
+    return (
+      this.outbox?.describe(
+        (url) => this.current.data.people.find((person) => person.url === url)?.data.name,
+      ) ?? []
+    );
+  }
+  /** Another tab changed the queue: show it. */
+  outboxChanged() {
+    this.publish(this.current.status, this.current.error);
+  }
+  /** Discard every change waiting on this device (one being saved now may still be saved). */
+  discardQueued() {
+    for (const entry of this.outbox?.list() ?? [])
+      if (entry.kind === "create" && entry.id !== this.replaying && this.forgetCreate(entry.url))
+        this.onError(
+          `“${String(entry.data.name)}” may still be added: part of it was saved before you discarded it.`,
+        );
+    this.outbox?.clear();
+    this.publish(this.current.status, this.current.error);
+  }
+  /** Adding and editing go to the outbox offline, and behind any changes already queued. */
+  private queues() {
+    if (!this.outbox) return false;
+    return !this.online || this.current.offline === true || this.outbox.list().length > 0;
+  }
+  /** Validate and queue a change (`queue` returns whether storage kept it), then show it. */
+  private enqueue(queue: (outbox: ContactsOutbox) => boolean): Promise<void> {
+    try {
+      if (!queue(this.outbox as ContactsOutbox)) this.onError(OUTBOX_MEMORY_MESSAGE);
+    } catch (error) {
+      this.onError((error as Error).message);
+      return Promise.reject(error);
+    }
+    this.publish(this.current.status, this.current.error);
+    if (this.online && !this.offline) this.flushOutbox();
+    return Promise.resolve();
+  }
+  private flushing: Promise<void> | undefined;
+  /** The queued entry being written now: later edits queue behind it instead of folding in. */
+  private replaying: string | undefined;
+  /**
+   * Trash tokens of queued deletes this controller saved, by entry id: Undo restores them. Kept
+   * while an Undo can still ask for one (`REPLAYED_DELETE_TTL`), so the map does not grow.
+   */
+  /** How long to wait for another tab's hold on a queued change (`ENTRY_LOCK_WAIT`). */
+  private entryLockWait = ENTRY_LOCK_WAIT;
+  private replayedDeletes = new Map<string, { token: DeleteToken; at: number }>();
+  private replayedDelete(id: string, token: DeleteToken) {
+    const now = Date.now();
+    for (const [key, { at }] of this.replayedDeletes)
+      if (now - at > REPLAYED_DELETE_TTL) this.replayedDeletes.delete(key);
+    this.replayedDeletes.set(id, { token, at: now });
+  }
+  /** Entries this pass saved, shown from the queue until its reload removes them. */
+  private replayed: string[] = [];
+  /** Entries a new change must not fold into, because they are saved or being saved. */
+  private busy() {
+    return this.replaying ? [...this.replayed, this.replaying] : this.replayed;
+  }
+  private flushOutbox() {
+    if (!this.outbox || this.flushing) return;
+    this.flushing = this.replay().finally(() => {
+      this.flushing = undefined;
+    });
+  }
+  /**
+   * Replay queued changes in order through the normal write paths, one at a time. A change that
+   * can never be saved (a conflict, a deleted contact, a refused or invalid request) is dropped
+   * and the person told. Only a failure to reach the pod, or a refusal that may pass (counted, up
+   * to `MAX_REPLAY_ATTEMPTS`), stops the pass and keeps the queue.
+   *
+   * Saved changes stay shown from the queue until one reload of the address book after the pass,
+   * not one per change. A change to a document this pass already wrote reloads first, so every
+   * write is conditional on the version it replaces.
+   */
+  private async replay() {
+    const outbox = this.outbox as ContactsOutbox;
+    const done = this.replayed;
+    const touched = new Set<string>();
+    const reloaded = () => {
+      outbox.remove(...done);
+      done.length = 0;
+      touched.clear();
+      this.publish(this.current.status, this.current.error);
+    };
+    // On failure (offline again) the saved changes stay queued; the next pass finds them saved.
+    const reload = () =>
+      this.mutate({ apply: (data) => data, write: async () => {} }).then(
+        () => {
+          reloaded();
+          return true;
+        },
+        () => {
+          done.length = 0;
+          return false;
+        },
+      );
+    try {
+      for (;;) {
+        const entry = outbox.list().find((item) => !done.includes(item.id));
+        if (!entry || !this.online || this.offline) return;
+        // Saved by another tab that has not reloaded yet: this pass's reload removes it.
+        if (entry.saved) {
+          done.push(entry.id);
+          continue;
+        }
+        // A delete also writes the labels the contact is in.
+        const documents =
+          entry.kind === "label"
+            ? [entry.url, entry.label.replace(/#this$/, "")]
+            : entry.kind === "delete"
+              ? [
+                  entry.url,
+                  ...this.baseline.groups
+                    .filter((group) => group.data.members?.includes(`${entry.url}#this`))
+                    .map((group) => group.url),
+                ]
+              : [entry.url];
+        if (documents.some((url) => touched.has(url))) {
+          if (await reload()) continue;
+          return;
+        }
+        // Already saved (by another tab, or before this tab closed): nothing left to do. An add
+        // anywhere but a new person document of this address book (an altered queue) is never
+        // written.
+        if (
+          entry.kind === "create" &&
+          (this.baseline.people.some((p) => p.url === entry.url) || !this.queuedDocument(entry.url))
+        ) {
+          outbox.remove(entry.id);
+          this.publish(this.current.status, this.current.error);
+          continue;
+        }
+        let dropped = false;
+        this.replaying = entry.id;
+        try {
+          // Another tab may be saving this change: wait for it. Taken out of the queue, or saved,
+          // meanwhile (by another tab): nothing left to do. Read again under the lock: another
+          // tab's edit may have folded into it meanwhile (review r11 L1).
+          const saved = await withEntryLock(
+            this.entryLock(entry.id),
+            false,
+            async () => {
+              const stored = outbox.list().find((item) => item.id === entry.id && !item.saved);
+              if (!stored) return "skipped";
+              const replayed = this.replayWrite(stored);
+              await this.mutate(
+                {
+                  apply: replayed.apply,
+                  write: async (data) => {
+                    const failures = this.networkFailures;
+                    try {
+                      await replayed.write(data);
+                    } catch (error) {
+                      const reported = this.replayError(
+                        stored,
+                        error,
+                        this.networkFailures > failures,
+                      );
+                      dropped = !(reported instanceof KeptForLater);
+                      throw reported;
+                    }
+                  },
+                },
+                false,
+              );
+              // An edit folded into it during the write stays queued, to be saved after a reload.
+              return outbox.markSaved(stored) ? "saved" : "folded";
+            },
+            this.entryLockWait,
+          );
+          if (saved === "skipped") continue;
+          if (saved === "saved") done.push(entry.id);
+          for (const url of documents) touched.add(url);
+        } catch (error) {
+          // Another tab is still saving it: keep it, and stop this pass (review r11 L3).
+          if (error instanceof EntryLockTimeout) return;
+          // A failed write reloaded the address book (`mutate`), so the changes saved so far
+          // show from it. A change kept for later, or refused before writing, stops the pass.
+          if (dropped) outbox.remove(entry.id);
+          reloaded();
+          if (!dropped || this.current.status === "error") return;
+        } finally {
+          this.replaying = undefined;
+        }
+      }
+    } finally {
+      if (done.length) await reload();
+    }
+  }
+  /** The write that saves a queued change through the normal paths. */
+  private replayWrite(entry: OutboxEntry): Mutation {
+    if (entry.kind === "create") return this.creation(contactOf(entry.data), entry.url);
+    if (entry.kind === "label")
+      return this.labelling(`${entry.url}#this`, entry.label, entry.add, true);
+    if (entry.kind === "delete")
+      return this.deletion(
+        `${entry.url}#this`,
+        (token) => this.replayedDelete(entry.id, token),
+        entry.snapshot,
+      );
+    return this.replayedUpdate(entry);
+  }
+  /** What a failed replay reports: a conflict (the change is dropped), or `KeptForLater`. */
+  private replayError(entry: OutboxEntry, error: unknown, network: boolean): Error {
+    const verdict = replayFailure(error, network || !this.online);
+    if (verdict === "conflict") return error as Error;
+    if (verdict === "wait") return new KeptForLater(error);
+    if (
+      verdict === "retry" &&
+      (this.outbox as ContactsOutbox).attempt(entry.id) < MAX_REPLAY_ATTEMPTS
+    )
+      return new KeptForLater(error);
+    const reason = verdict === "retry" ? "failed" : verdict;
+    if (entry.kind === "create")
+      return new OfflineChangeConflict(
+        String(entry.data.name),
+        reason,
+        // A pod's own 4xx answer means the write did not land; a lost response (a fetch failure,
+        // or a 5xx/408/429/401 after repeated tries) leaves it unsure.
+        this.forgetCreate(entry.url, verdict === "retry" || verdict === "invalid"),
+      );
+    // A concurrent refresh may no longer list the contact.
+    const name =
+      entry.kind === "delete"
+        ? String(entry.snapshot.name)
+        : (this.baseline.people.find((p) => p.url === entry.url)?.data.name ?? "a contact");
+    return new OfflineChangeConflict(name, reason);
+  }
+  /**
+   * A queued add is dropped or discarded: forget its journaled create, so a later load cannot
+   * create it, unless part of it may already have reached the pod (then that load finishes it).
+   * A write that was being attempted counts: its response may have been lost after the pod
+   * applied it (PR 866 review F2a). Such an add is kept only to be finished if that write landed.
+   * `uncertain` is false when the pod refused the write outright, so it did not land.
+   * Returns whether it may still be saved.
+   */
+  private forgetCreate(url: string, uncertain = true): boolean {
+    let partly = false;
+    for (const journal of this.journals.values())
+      for (const intent of journal.list())
+        if (intent.kind === "create" && intent.destination === url) {
+          if (intent.completed.length) partly = true;
+          else if (uncertain && intent.attempting) {
+            partly = true;
+            intent.abandoned = true;
+            journal.put(intent);
+          } else journal.remove(intent);
+        }
+    return partly;
+  }
+  private replayedUpdate(entry: Extract<OutboxEntry, { kind: "update" }>): Mutation {
+    const patch = patchOf(entry.patch);
+    const id = `${entry.url}#this`;
+    return {
+      apply: (data) => data,
+      write: async (data) => {
+        const person = data.people.find((p) => `${p.url}#this` === id);
+        if (!person) throw new OfflineChangeConflict(contactOf(entry.base).name, "deleted");
+        if (conflictingFields(entry, person.data).length)
+          throw new OfflineChangeConflict(person.data.name, "changed");
+        const next = applyContactPatch(person.data, patch);
+        try {
+          validateContact(next);
+        } catch {
+          // The pod's current details (perhaps set by another app) plus this edit.
+          throw new OfflineChangeConflict(person.data.name, "invalid");
+        }
+        await this.model.updateContact(this.book(data), person, next);
+      },
+    };
+  }
+  /** While offline nothing is written; a refresh checks the connection again. */
+  private refuseOffline() {
+    if (this.online && !this.current.offline) return undefined;
+    this.onError(OFFLINE_MESSAGE);
+    void this.refresh();
+    return new ContactsOfflineError();
+  }
+  /** `reload: false` skips the reload after a successful write (a replay pass reloads once). */
+  private mutate(mutation: Mutation, reload = true): Promise<void> {
+    const offline = this.refuseOffline();
+    if (offline) return Promise.reject(offline);
     ++this.generation;
     this.pending.push(mutation);
     this.publish();
@@ -376,11 +958,16 @@ export class ContactsController {
         await mutation.write(this.baseline);
       } catch (error) {
         failure = error;
-        this.onError(writeMessage(error));
+        if (!(error instanceof KeptForLater)) this.onError(writeMessage(error));
+      }
+      if (!failure && !reload) {
+        this.pending = this.pending.filter((item) => item !== mutation);
+        this.publish();
+        return;
       }
       // Partial multi-document writes must reconcile even after failure.
       try {
-        this.baseline = await this.read(false);
+        this.baseline = await this.load(false);
       } catch (error) {
         this.baseline = empty();
         this.pending = this.pending.filter((item) => item !== mutation);
@@ -438,8 +1025,18 @@ export class ContactsController {
     data: ContactData,
     url = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
   ): Promise<string> {
+    if (this.queues())
+      return this.enqueue((outbox) => {
+        this.book(this.current.data);
+        if (!this.queuedDocument(url)) throw new TypeError("Invalid contact reference");
+        validateContact(data);
+        return outbox.queueCreate(url, data);
+      }).then(() => `${url}#this`);
+    return this.mutate(this.creation(data, url)).then(() => `${url}#this`);
+  }
+  private creation(data: ContactData, url: string): Mutation {
     const person = { url, etag: null, dataset: new Store(), data };
-    return this.mutate({
+    return {
       apply: (current) => ({ ...current, people: [...current.people, person] }),
       write: async (current) => {
         const book = this.book(current);
@@ -455,9 +1052,17 @@ export class ContactsController {
           },
         );
       },
-    }).then(() => `${url}#this`);
+    };
   }
   update(id: string, patch: ContactPatch) {
+    if (this.queues())
+      return this.enqueue((outbox) => {
+        const url = id.replace(/#this$/, "");
+        const visible = this.current.data.people.find((p) => p.url === url);
+        if (!visible || `${url}#this` !== id) throw new Error("Contact no longer exists.");
+        validateContact(applyContactPatch(visible.data, patch));
+        return outbox.queueUpdate(url, patch, visible.data, this.busy());
+      });
     return this.mutate({
       apply: (data) => ({
         ...data,
@@ -477,13 +1082,44 @@ export class ContactsController {
   }
   /**
    * Move a contact to the app-managed trash: one journaled intent copies its full RDF and former
-   * labels into `.trash/`, then removes its memberships, index entry and document.
+   * labels into `.trash/`, then removes its memberships, index entry and document. Offline (or
+   * behind other queued changes) the delete is queued with the contact as shown, and the token
+   * takes it out of the queue.
    */
-  delete(id: string): Promise<DeleteToken> {
+  delete(id: string): Promise<ContactDeleteToken> {
+    if (this.queues()) {
+      let token: QueuedDeleteToken = { queued: "", url: "" };
+      return this.enqueue((outbox) => {
+        const url = id.replace(/#this$/, "");
+        const visible = this.current.data.people.find((p) => p.url === url);
+        if (!visible || `${url}#this` !== id) throw new Error("Contact no longer exists.");
+        const queued = outbox.queueDelete(url, visible.data);
+        token = { queued: queued.id, url };
+        return queued.kept;
+      }).then(() => {
+        this.onDeleted(token);
+        return token;
+      });
+    }
     let token: DeleteToken;
+    return this.mutate(
+      this.deletion(id, (done) => {
+        token = done;
+      }),
+    ).then(() => token);
+  }
+  /**
+   * The delete of `id`. A replayed one (`snapshot`: the contact as the user saw it) is skipped
+   * when the contact is already gone, and refused when it changed since.
+   */
+  private deletion(
+    id: string,
+    deleted: (token: DeleteToken) => void,
+    snapshot?: StoredFields,
+  ): Mutation {
     const name = `${crypto.randomUUID()}.ttl`;
     const deletedAt = new Date();
-    return this.mutate({
+    return {
       apply: (data) => {
         const person = data.people.find((p) => `${p.url}#this` === id);
         const labels = data.groups
@@ -511,6 +1147,8 @@ export class ContactsController {
       },
       write: async (data) => {
         const book = this.book(data);
+        // Deleted elsewhere meanwhile: what the person asked for is done.
+        if (snapshot && !data.people.some((p) => `${p.url}#this` === id)) return;
         this.person(data, id);
         const intent = await this.perform(
           book.url,
@@ -518,6 +1156,8 @@ export class ContactsController {
           async () => {
             // This runs after all previously queued updates and reads the actual RDF to delete.
             const person = await this.model.loadContact(id);
+            if (snapshot && changedSince(snapshot, person.data).length)
+              throw new OfflineChangeConflict(person.data.name, "changed");
             const changes = await this.model.planDeleteContact(book, person);
             const labels = changes.slice(0, -2).map((change) => change.url);
             const url = new URL(name, trashContainer(book.url)).href;
@@ -534,16 +1174,73 @@ export class ContactsController {
             });
           },
         );
-        token = {
+        deleted({
           person: intent.person as DeleteToken["person"],
           labels: intent.labels,
           ...(intent.trash ? { trash: intent.trash.url } : {}),
-        };
+        });
       },
-    }).then(() => token);
+    };
+  }
+  /** The lock on one queued change, shared by this account's tabs. */
+  private entryLock(id: string) {
+    return `${(this.outbox as ContactsOutbox).key}\u0000${id}`;
+  }
+  /**
+   * Take a queued delete out of the queue unless it is being saved (here, or in another tab:
+   * `null`) or was saved. Returns whether it was taken out.
+   */
+  private unqueueDelete(id: string): Promise<boolean | null> {
+    const outbox = this.outbox as ContactsOutbox;
+    return withEntryLock(this.entryLock(id), true, () => {
+      const queued = outbox.list().some((entry) => entry.id === id && !entry.saved);
+      if (this.busy().includes(id) || !queued) return false;
+      outbox.remove(id);
+      this.publish(this.current.status, this.current.error);
+      return true;
+    });
+  }
+  /**
+   * Undo a delete queued on this device. Before it is saved it just leaves the queue. Once saved
+   * (by this tab or another), the contact is restored from Trash. A delete that was not saved
+   * (it conflicted, or the contact was already gone) left nothing to undo.
+   */
+  private async undoQueued({ queued: id, url }: QueuedDeleteToken): Promise<void> {
+    // Being saved now in this tab (queued behind other changes while online): wait for it.
+    if (this.replaying === id) await this.flushing;
+    const saved = this.replayedDeletes.get(id);
+    if (saved) {
+      this.replayedDeletes.delete(id);
+      return this.undo(saved.token);
+    }
+    let unqueued = await this.unqueueDelete(id);
+    // Another tab is saving it: wait for that, then look again (it may have kept it for later).
+    // A tab whose write hangs is not waited on for ever (review r11 L3).
+    if (unqueued === null) {
+      try {
+        await withEntryLock(this.entryLock(id), false, () => {}, this.entryLockWait);
+      } catch (cause) {
+        const error = new Error(UNDO_STILL_SAVING, { cause });
+        this.onError(error.message);
+        throw error;
+      }
+      unqueued = await this.unqueueDelete(id);
+    }
+    if (unqueued) return;
+    // Saved or dropped, perhaps by another tab: the pod says which.
+    await this.mutate({ apply: (data) => data, write: async () => {} });
+    const item = this.baseline.trash.find((entry) => entry.data.original === url);
+    if (item) return this.restoreTrash(item.url);
+    if (this.baseline.people.some((person) => person.url === url)) return;
+    const error = new Error(
+      "This delete can't be undone: the contact is no longer in your contacts or in Trash.",
+    );
+    this.onError(error.message);
+    throw error;
   }
   /** Undo a delete: restore from the trash, or re-create a contact deleted before trash. */
-  async undo(token: DeleteToken) {
+  async undo(token: ContactDeleteToken): Promise<void> {
+    if ("queued" in token) return this.undoQueued(token);
     if (token.trash) return this.restoreTrash(token.trash);
     return this.restore(
       await openDocument(token.person),
@@ -730,29 +1427,40 @@ export class ContactsController {
     });
   }
   setLabel(id: string, label: string, add: boolean) {
+    if (this.queues())
+      return this.enqueue((outbox) => {
+        const { data } = this.current;
+        const url = id.replace(/#this$/, "");
+        if (`${url}#this` !== id || !data.people.some((p) => p.url === url))
+          throw new Error("Contact no longer exists.");
+        this.group(data, label);
+        return outbox.queueLabel(url, label, add, this.busy());
+      });
+    return this.mutate(this.labelling(id, label, add, false));
+  }
+  /** A replayed label change whose contact or label is gone is dropped and the user told. */
+  private labelling(id: string, label: string, add: boolean, replayed: boolean): Mutation {
     const change = (group: Snapshot<ContactGroupData>) => ({
       ...group,
-      data: {
-        ...group.data,
-        members: [
-          ...new Set([
-            ...(group.data.members ?? []).filter((member) => member !== id),
-            ...(add ? [id] : []),
-          ]),
-        ],
-      },
+      data: { ...group.data, members: withMember(group.data.members, id, add) },
     });
-    return this.mutate({
+    return {
       apply: (data) => ({
         ...data,
         groups: data.groups.map((g) => (`${g.url}#this` === label ? change(g) : g)),
       }),
       write: (data) => {
+        if (replayed) {
+          const person = data.people.find((p) => `${p.url}#this` === id);
+          const group = data.groups.find((g) => `${g.url}#this` === label);
+          if (!person) throw new OfflineChangeConflict(group?.data.name ?? "a label", "deleted");
+          if (!group) throw new OfflineChangeConflict(person.data.name, "label");
+        }
         this.person(data, id);
         const group = this.group(data, label);
         return this.model.setGroupMembers(group, change(group).data.members);
       },
-    });
+    };
   }
   createLabel(name: string) {
     const group = {
@@ -789,6 +1497,8 @@ export class ContactsController {
     });
   }
   async migrate(): Promise<{ moved: number; failed: number }> {
+    const offline = this.refuseOffline();
+    if (offline) throw offline;
     let moved = 0;
     let failed = 0;
     // One source at a time: successful entries disappear, failures remain available for retry.

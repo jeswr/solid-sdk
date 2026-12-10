@@ -41,13 +41,13 @@ export function ViewSearchField() {
   );
 }
 
-/** §3 "Empty (filtered/sorted search)": No tasks match '{q}' + Clear. */
-export function NoTaskMatches() {
+/** §3 "Empty (filtered/sorted search)": No tasks match '{q}' + Clear (the Team table says issues). */
+export function NoTaskMatches({ noun = "tasks" }: { noun?: string }) {
   const search = useViewSearch();
   return (
     <EmptyState
       icon={<SearchX size={24} strokeWidth={1.5} aria-hidden="true" />}
-      title={`No tasks match '${search.query}'`}
+      title={`No ${noun} match '${search.query}'`}
       primaryAction={
         <Button variant="outline" onClick={search.clear}>
           Clear

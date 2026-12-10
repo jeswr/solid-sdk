@@ -35,6 +35,7 @@ import {
   DEFAULT_VIEW_KEY,
   parseDefaultView,
 } from "../src/apps/calendar/state/default-view";
+import { secondZoneKey } from "../src/apps/calendar/state/second-zone";
 import { showTasksKey } from "../src/apps/calendar/state/task-due";
 import { preferencesKey } from "../src/apps/calendar/state/view";
 
@@ -92,6 +93,10 @@ it("saves default view, week start, default reminder and the tasks lane", async 
   expect(JSON.parse(localStorage.getItem(preferencesKey(DEMO_WEBID)) ?? "{}").weekStart).toBe(0);
   await change(select("Default reminder"), "-P1D");
   expect(localStorage.getItem(defaultReminderKey(DEMO_WEBID))).toBe("-P1D");
+  expect(select("Second time zone").value).toBe("");
+  await change(select("Second time zone"), "America/New_York");
+  expect(localStorage.getItem(secondZoneKey(DEMO_WEBID))).toBe("America/New_York");
+  expect(select("Second time zone").value).toBe("America/New_York");
   const tasks = host.querySelector(
     '.cal-settings [aria-label="Show tasks with due dates"]',
   ) as HTMLElement;

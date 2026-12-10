@@ -31,8 +31,10 @@ import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import { useRouteParams } from "@/lib/route-params";
 import { AppHeading, useAppShell } from "@/shell/app-frame";
+import { RequiresOnline } from "@/shell/sync/requires-online";
 import type { Message } from "../lib/client";
 import { messageResource, roomContainer } from "../lib/model";
+import { personLabel } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
 import {
   useAccessUnchecked,
@@ -135,7 +137,7 @@ function TaskDialog({
 }
 function MemberAvatar({ webId }: { webId: string }) {
   const { displayName } = useProfile(webId);
-  const name = displayName || webId;
+  const name = displayName || personLabel(webId);
   return (
     <li className="chat-member" title={name}>
       <span aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
@@ -399,8 +401,9 @@ export function RoomView({
   const data = room.data;
   const canModerate = data.memberContainers !== undefined && data.creator === session.webId;
   const canRewrite =
-    data.creator === session.webId ||
-    !!data.memberContainers?.some((member) => member.owner === session.webId);
+    !data.solidOs &&
+    (data.creator === session.webId ||
+      !!data.memberContainers?.some((member) => member.owner === session.webId));
   const list = messages.data?.messages ?? [];
   // A delivered send stays in the outbox until the timeline rereads it; the shortcut must reach
   // it meanwhile. Reread messages win, so a later edit or delete is never shadowed.
@@ -451,7 +454,10 @@ export function RoomView({
           <AppHeading>
             <RoomName room={data} />
           </AppHeading>
-          <ul className="chat-members" aria-label={`${data.members.length} members`}>
+          <ul
+            className="chat-members"
+            aria-label={`${data.members.length} ${data.members.length === 1 ? "member" : "members"}`}
+          >
             {data.members.slice(0, 4).map((member) => (
               <MemberAvatar key={member} webId={member} />
             ))}
@@ -462,9 +468,11 @@ export function RoomView({
         {data.creator === session.webId &&
           data.memberContainers !== undefined &&
           !data.isDirect && (
-            <IconButton label="Add people" variant="ghost" onClick={() => setAdding(true)}>
-              <UserPlus size={18} aria-hidden="true" />
-            </IconButton>
+            <RequiresOnline>
+              <IconButton label="Add people" variant="ghost" onClick={() => setAdding(true)}>
+                <UserPlus size={18} aria-hidden="true" />
+              </IconButton>
+            </RequiresOnline>
           )}
         <IconButton label="Copy invite link" variant="ghost" onClick={copy}>
           <Copy size={18} aria-hidden="true" />
@@ -552,6 +560,7 @@ export function RoomView({
           hasOlder={!!messages.data.next}
           canRewrite={canRewrite}
           canModerate={canModerate}
+          readOnly={!!data.solidOs}
           onRendered={setRenderedAt}
           loadOlder={messages.loadOlder}
           onEdit={setEditing}
@@ -559,7 +568,7 @@ export function RoomView({
           onTask={setTask}
           retry={send.retry}
           discard={send.discard}
-          onThread={(root) => router.push(roomHref(url, root))}
+          onThread={data.solidOs ? undefined : (root) => router.push(roomHref(url, root))}
           lastRead={isJoined ? openedRead : undefined}
         />
       )}
@@ -568,6 +577,26 @@ export function RoomView({
       )}
       {joined.status === "error" && !joined.data ? (
         <ChatFailure error={joined.error} retry={joined.retry} />
+      ) : data.solidOs ? (
+        <div className="chat-join">
+          <p>
+            This chat was made in SolidOS. You can read it here; to post in it, open it in SolidOS.
+          </p>
+          {!isJoined && (
+            <Button
+              disabled={busy || joined.status !== "ready"}
+              onClick={() => {
+                setBusy(true);
+                void actions
+                  .join(url)
+                  .catch(() => toast.error("Couldn't add this chat to your list"))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {busy ? "Adding…" : "Add to my chats"}
+            </Button>
+          )}
+        </div>
       ) : !isJoined || !member ? (
         <div className="chat-join">
           <p>
@@ -679,11 +708,13 @@ export function RoomView({
         canRewrite={canRewrite}
         canModerate={canModerate}
         disabledReason={
-          !isJoined || !member
-            ? "Join this room to reply."
-            : messages.status === "error"
-              ? "Messages couldn't be loaded. Retry to send a message."
-              : undefined
+          data.solidOs
+            ? "Chat shows this SolidOS chat read-only."
+            : !isJoined || !member
+              ? "Join this room to reply."
+              : messages.status === "error"
+                ? "Messages couldn't be loaded. Retry to send a message."
+                : undefined
         }
         send={send.send}
         attach={attach}

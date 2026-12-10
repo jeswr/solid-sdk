@@ -111,6 +111,8 @@ beforeEach(() => {
     for (const listener of mocks.listeners) listener();
   });
   mocks.context = {
+    offline: { queued: [], retry: vi.fn(), discard: vi.fn() },
+    offlineChanges: { changes: [], retry: vi.fn(), discard: vi.fn(), queue: vi.fn() },
     notes: [garden, archived, red, image, trash],
     labels: [label],
     sharedNotes: { [garden.url]: true, [archived.url]: true, [red.url]: true, [trash.url]: true },

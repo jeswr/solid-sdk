@@ -1,0 +1,377 @@
+// AUTHORED-BY Claude Opus 5.5
+import { createOutbox } from "@jeswr/suite-sdk/offline";
+import { describe, expect, it, vi } from "vitest";
+import {
+  countLocalUnsentChat,
+  countUnsentChat,
+  discardUnsentChat,
+  liveQueueFactory,
+} from "../src/apps/chat/state/discard-unsent";
+import { ChatLocalState } from "../src/apps/chat/state/local-state";
+import { chatOutboxNamespace, formerChatOutboxNamespace } from "../src/apps/chat/state/outbox";
+import { box, idb, room, storageUrl, stubLocalStorage, webId } from "./chat-outbox-helpers";
+
+const other = "https://bob.example/profile#me";
+const otherStorage = "https://alice.example/second/";
+
+async function pending(identity: string, root: string) {
+  const sdk = createOutbox({ webId: identity, idb, namespace: chatOutboxNamespace(root) });
+  await sdk.ready;
+  const items = sdk.pending();
+  sdk.close();
+  return items;
+}
+
+describe("discardUnsentChat (PR 601 F6, F14)", () => {
+  it("deletes this account's queued messages, legacy copies and drafts, and nothing else", async () => {
+    const data = stubLocalStorage();
+    const mine = new ChatLocalState(webId);
+    mine.write("outbox", room, [{ localId: "old", at: "2026-06-01T12:00:00Z", draft: "secret" }]);
+    mine.setDraft(room, "half-typed secret");
+    mine.setAccessUnchecked(room, true);
+    const theirs = new ChatLocalState(other);
+    theirs.setDraft(room, "Bob's draft");
+    data.set("solid-suite:chat:v1:draft:not json", "kept");
+    data.set("unrelated", "kept");
+    // Queue one message offline for this account, one for the same WebID on another storage.
+    const { queue, close } = box(undefined, () => false);
+    await queue.ready;
+    await queue.send(room, "queued secret");
+    close();
+    const second = box(undefined, () => false, webId, { storageUrl: otherStorage });
+    await second.queue.ready;
+    await second.queue.send(`${otherStorage}chat/rooms/b/`, "other storage");
+    second.close();
+    expect(await pending(webId, storageUrl)).toHaveLength(1);
+
+    await discardUnsentChat({ webId, storageUrl }, idb);
+
+    expect(await pending(webId, storageUrl)).toEqual([]);
+    expect(await pending(webId, otherStorage)).toHaveLength(1);
+    expect(new ChatLocalState(webId).read("outbox", room)).toBeUndefined();
+    expect(new ChatLocalState(webId).draft(room)).toBe("");
+    expect(new ChatLocalState(webId).accessUnchecked(room)).toBe(true);
+    expect(new ChatLocalState(other).draft(room)).toBe("Bob's draft");
+    expect(data.get("solid-suite:chat:v1:draft:not json")).toBe("kept");
+    expect(data.get("unrelated")).toBe("kept");
+  });
+
+  it("counts this account's queued messages, legacy copies and non-empty drafts (review M2)", async () => {
+    const data = stubLocalStorage();
+    const { queue, close } = box(undefined, () => false);
+    await queue.ready;
+    await queue.send(room, "queued");
+    close();
+    // Legacy copies written after the queue's one-time import (a tab of an older version).
+    const mine = new ChatLocalState(webId);
+    mine.write("outbox", room, [
+      { localId: "a", at: "2026-06-01T12:00:00Z", draft: "one" },
+      { localId: "b", at: "2026-06-01T12:01:00Z", draft: "two" },
+    ]);
+    mine.write("outbox", `${room}x/`, "not a list");
+    mine.setDraft(room, "half-typed");
+    mine.setDraft(`${room}empty/`, "   ");
+    new ChatLocalState(other).setDraft(room, "Bob's draft");
+    data.set(`solid-suite:chat:v1:draft:${JSON.stringify([webId, 7])}`, "odd key");
+    data.set(`solid-suite:chat:v1:draft:${JSON.stringify([webId, `${room}y/`])}`, "{corrupt");
+    // A record under another tag is not a Chat message.
+    const sdk = createOutbox({ webId, idb, namespace: chatOutboxNamespace(storageUrl) });
+    await sdk.ready;
+    await sdk.enqueue({
+      op: "write",
+      url: `${storageUrl}notes/a.ttl`,
+      body: "{}",
+      contentType: "application/json",
+      guard: { tag: "other.tag" },
+    });
+    sdk.close();
+    expect(await countUnsentChat({ webId, storageUrl }, idb)).toBe(4);
+    // Drafts and legacy copies are the WebID's, whichever storage: they can be left out (F1).
+    expect(countLocalUnsentChat(webId)).toBe(3);
+    expect(await countUnsentChat({ webId, storageUrl }, idb, false)).toBe(1);
+    await discardUnsentChat({ webId, storageUrl }, idb, false);
+    expect(await countUnsentChat({ webId, storageUrl }, idb)).toBe(3);
+    await discardUnsentChat({ webId, storageUrl }, idb);
+    expect(await countUnsentChat({ webId, storageUrl }, idb)).toBe(0);
+  });
+
+  it("counts nothing without IndexedDB or localStorage", async () => {
+    vi.stubGlobal("localStorage", undefined);
+    vi.stubGlobal("indexedDB", undefined);
+    await expect(countUnsentChat({ webId, storageUrl })).resolves.toBe(0);
+  });
+
+  it("also empties the queue under the root's former namespace (D8)", async () => {
+    stubLocalStorage();
+    const spelled = "https://ALICE.example:443";
+    const namespace = formerChatOutboxNamespace(spelled) as string;
+    const former = createOutbox({ webId, idb, namespace });
+    await former.ready;
+    await former.enqueue({
+      op: "write",
+      url: `${storageUrl}chat/rooms/a/2026/06/01/chat.ttl`,
+      body: "{}",
+      contentType: "application/json",
+    });
+    former.close();
+    await discardUnsentChat({ webId, storageUrl: spelled }, idb);
+    const after = createOutbox({ webId, idb, namespace });
+    await after.ready;
+    expect(after.pending()).toEqual([]);
+    after.close();
+  });
+
+  it("never rejects without IndexedDB or localStorage", async () => {
+    vi.stubGlobal("localStorage", undefined);
+    vi.stubGlobal("indexedDB", undefined);
+    await expect(discardUnsentChat({ webId, storageUrl })).resolves.toBeUndefined();
+  });
+
+  it("never creates a queue's database to count or discard it (sign-out purge)", async () => {
+    stubLocalStorage();
+    const fresh = idb;
+    const account = { webId: other, storageUrl: "https://ALICE.example:443" };
+    expect(await countUnsentChat(account, fresh)).toBe(0);
+    await discardUnsentChat(account, fresh);
+    expect(await fresh.databases()).toEqual([]);
+  });
+
+  it("opens the queues when the browser cannot list its databases", async () => {
+    stubLocalStorage();
+    const fresh = idb;
+    const unlisted = Object.assign(Object.create(fresh), {
+      open: fresh.open.bind(fresh),
+      databases: () => Promise.reject(new DOMException("unsupported", "NotSupportedError")),
+    }) as IDBFactory;
+    // Opening a queue it cannot see may create its database: an empty one is deleted again.
+    expect(await countUnsentChat({ webId: other, storageUrl }, unlisted)).toBe(0);
+    expect(await fresh.databases()).toEqual([]);
+    await discardUnsentChat({ webId: other, storageUrl }, unlisted);
+    expect(await fresh.databases()).toEqual([]);
+  });
+
+  it("never rejects when the queue cannot open, and closes it", async () => {
+    stubLocalStorage();
+    const broken = {
+      open: () => {
+        const request = {} as IDBOpenDBRequest;
+        queueMicrotask(() => {
+          Object.assign(request, { error: new DOMException("blocked", "UnknownError") });
+          request.onerror?.(new Event("error"));
+        });
+        return request;
+      },
+    } as unknown as IDBFactory;
+    await expect(discardUnsentChat({ webId, storageUrl }, broken)).resolves.toBeUndefined();
+  });
+
+  describe("leaves no database named after the WebID, and reaches older spellings (r8 L2)", () => {
+    const database = (namespace: string, identity = webId) =>
+      `solid-offline-outbox:${namespace}:${encodeURIComponent(identity)}`;
+    const names = async () => (await idb.databases()).map(({ name }) => name).sort();
+    /** Queue a record under a namespace, as some version of Chat (or another app) did. */
+    async function queue(
+      namespace: string | undefined,
+      body: string | undefined,
+      tag = "chat.message.v1",
+    ) {
+      const outbox = createOutbox({ webId, idb, ...(namespace ? { namespace } : {}) });
+      await outbox.ready;
+      await outbox.enqueue({
+        url: `${storageUrl}chat/rooms/a/2026/06/01/chat.ttl`,
+        guard: { tag },
+        ...(body === undefined
+          ? { op: "delete" as const }
+          : { op: "write" as const, body, contentType: "application/json" }),
+      });
+      outbox.close();
+    }
+    const intent = (value: Record<string, unknown>) => JSON.stringify({ webId, ...value });
+
+    it("deletes the emptied queues and only this root's rows under older spellings", async () => {
+      stubLocalStorage();
+      const current = chatOutboxNamespace(storageUrl);
+      const older = formerChatOutboxNamespace("https://Alice.example") as string;
+      const oldest = formerChatOutboxNamespace("https://alice.example:443/") as string;
+      const second = chatOutboxNamespace(otherStorage);
+      const unused = chatOutboxNamespace("https://carol.example/");
+      await queue(current, intent({ storageUrl }));
+      // An older spelling's queue also holds rows it cannot tell are this root's: they stay.
+      await queue(older, intent({ storageUrl: "https://Alice.example" }));
+      await queue(older, intent({ storageUrl: otherStorage }));
+      await queue(older, JSON.stringify({ webId: other, storageUrl }));
+      await queue(older, intent({ storageUrl: 7 }));
+      await queue(older, "null");
+      await queue(older, "{corrupt");
+      await queue(older, undefined);
+      await queue(older, intent({ storageUrl }), "other.tag");
+      await queue(oldest, intent({ storageUrl: "https://alice.example:443/" }));
+      // Another storage of the same WebID, an unused queue, the shell's and another app's.
+      await queue(second, intent({ storageUrl: otherStorage }));
+      createOutbox({ webId, idb, namespace: unused }).close();
+      await queue(undefined, intent({ storageUrl }));
+      await queue("notes", intent({ storageUrl }));
+      const bob = createOutbox({ webId: other, idb, namespace: current });
+      await bob.ready;
+      bob.close();
+      await new Promise((resolve) => {
+        const opening = idb.open("unrelated");
+        opening.onsuccess = () => {
+          opening.result.close();
+          resolve(undefined);
+        };
+      });
+      const before = await names();
+
+      expect(await countUnsentChat({ webId, storageUrl }, idb, false)).toBe(3);
+      expect(await names()).toEqual(before);
+      await discardUnsentChat({ webId, storageUrl }, idb);
+
+      expect(await countUnsentChat({ webId, storageUrl }, idb, false)).toBe(0);
+      expect(await names()).toEqual(
+        [
+          database(older),
+          database(second),
+          database(unused),
+          `solid-offline-outbox:${encodeURIComponent(webId)}`,
+          database("notes"),
+          database(current, other),
+          "unrelated",
+        ].sort(),
+      );
+      const kept = createOutbox({ webId, idb, namespace: older });
+      await kept.ready;
+      expect(kept.pending()).toHaveLength(7);
+      kept.close();
+      expect(await pending(webId, otherStorage)).toHaveLength(1);
+    });
+
+    it("keeps an emptied queue's database without Web Locks, as a write may be on its way", async () => {
+      stubLocalStorage();
+      vi.stubGlobal("navigator", undefined);
+      await queue(chatOutboxNamespace(storageUrl), intent({ storageUrl }));
+      await discardUnsentChat({ webId, storageUrl }, idb);
+      expect(await pending(webId, storageUrl)).toEqual([]);
+      expect(await names()).toEqual([database(chatOutboxNamespace(storageUrl))]);
+    });
+
+    it("never recreates a queue another tab deleted meanwhile", async () => {
+      stubLocalStorage();
+      await queue(chatOutboxNamespace(storageUrl), intent({ storageUrl }));
+      const racing = Object.assign(Object.create(idb), {
+        databases: idb.databases.bind(idb),
+        deleteDatabase: idb.deleteDatabase.bind(idb),
+        open(name: string, version?: number) {
+          if (version !== undefined) return idb.open(name, version);
+          // The emptiness check runs after another discard deleted the database.
+          const request = idb.deleteDatabase(name);
+          const opening = {} as IDBOpenDBRequest;
+          request.onsuccess = () => {
+            const real = idb.open(name);
+            real.onupgradeneeded = (event) => {
+              Object.defineProperty(opening, "transaction", { value: real.transaction });
+              opening.onupgradeneeded?.call(real, event as IDBVersionChangeEvent);
+            };
+            real.onsuccess = (event) => {
+              Object.defineProperty(opening, "result", { value: real.result });
+              opening.onsuccess?.call(real, event);
+            };
+            real.onerror = (event) => {
+              Object.defineProperty(opening, "error", { value: real.error });
+              opening.onerror?.call(real, event);
+            };
+          };
+          return opening;
+        },
+      }) as IDBFactory;
+      await discardUnsentChat({ webId, storageUrl }, racing);
+      expect(await names()).toEqual([]);
+    });
+
+    it("never rejects when the lock manager refuses", async () => {
+      stubLocalStorage();
+      vi.stubGlobal("navigator", {
+        locks: { request: () => Promise.reject(new DOMException("no", "SecurityError")) },
+      });
+      await expect(discardUnsentChat({ webId, storageUrl }, idb)).resolves.toBeUndefined();
+    });
+  });
+  describe("a live queue in another tab never recreates a discarded database (r9 L7)", () => {
+    const namespace = () => chatOutboxNamespace(storageUrl);
+    const database = () => `solid-offline-outbox:${namespace()}:${encodeURIComponent(webId)}`;
+    const names = async () => (await idb.databases()).map(({ name }) => name);
+    /** Wait until no queue cleanup is left to run. */
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+    const live = () =>
+      createOutbox({ webId, namespace: namespace(), idb: liveQueueFactory(idb) as IDBFactory });
+
+    it("deletes the empty database a refresh after another tab's change creates", async () => {
+      stubLocalStorage();
+      const outbox = live();
+      await outbox.ready;
+      await settle();
+      // Opening Chat leaves no empty queue behind either.
+      expect(await names()).toEqual([]);
+      const changed = new Promise<void>((resolve) => {
+        const stop = outbox.on("change", () => {
+          stop();
+          resolve();
+        });
+      });
+      // Another tab's purge announces its change after the discard deleted the database.
+      const channel = new BroadcastChannel(database());
+      channel.postMessage({ event: "change" });
+      channel.close();
+      await changed;
+      await settle();
+      expect(await names()).toEqual([]);
+      outbox.close();
+    });
+
+    it("keeps nothing after a Discard in another tab, and keeps a queue it writes to", async () => {
+      stubLocalStorage();
+      const outbox = live();
+      await outbox.ready;
+      await outbox.enqueue({
+        op: "write",
+        url: `${storageUrl}chat/rooms/a/2026/06/01/chat.ttl`,
+        body: JSON.stringify({ webId, storageUrl }),
+        contentType: "application/json",
+        guard: { tag: "chat.message.v1" },
+      });
+      await settle();
+      expect(await names()).toEqual([database()]);
+      await discardUnsentChat({ webId, storageUrl }, idb);
+      await vi.waitFor(() => expect(outbox.pending()).toEqual([]));
+      await settle();
+      expect(await names()).toEqual([]);
+      outbox.close();
+    });
+
+    it("gives one proxy per factory, so live queues share solid-offline's in-tab order (r11 L5)", () => {
+      const factory = liveQueueFactory(idb);
+      expect(factory).toBeDefined();
+      expect(liveQueueFactory(idb)).toBe(factory);
+      vi.stubGlobal("indexedDB", idb);
+      expect(liveQueueFactory()).toBe(factory);
+    });
+
+    it("passes the factory's other members through, and needs a factory", async () => {
+      const factory = liveQueueFactory(idb) as IDBFactory;
+      expect(factory.cmp(1, 2)).toBe(-1);
+      expect(liveQueueFactory(undefined)).toBeUndefined();
+      vi.stubGlobal("indexedDB", idb);
+      expect(liveQueueFactory()).toBeDefined();
+      // An open of an existing database with a version is passed on as it is.
+      const opening = factory.open("unrelated", 2);
+      const db = await new Promise<IDBDatabase>((resolve) => {
+        opening.onsuccess = () => resolve(opening.result);
+      });
+      expect(db.version).toBe(2);
+      db.close();
+      await settle();
+      // Not a queue's: it is created by the caller and never deleted here.
+      expect(await names()).toEqual(["unrelated"]);
+    });
+  });
+});

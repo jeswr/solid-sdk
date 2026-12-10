@@ -5,6 +5,7 @@ import { isomorphic } from "rdf-isomorphic";
 import { describe, expect, it, vi } from "vitest";
 import { openDocument, saveDocument } from "../src/apps/contacts/lib/model/intent";
 import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
+import type { QueuedDeleteToken } from "../src/apps/contacts/state/controller";
 import { ContactsController } from "../src/apps/contacts/state/controller";
 import { type DeleteToken, IntentRunner, newIntent } from "../src/apps/contacts/state/intents";
 import { type Intent, IntentJournal } from "../src/apps/contacts/state/journal";
@@ -41,7 +42,7 @@ async function harness(webId = WEBID) {
   );
   const storage = new MemoryIntentStorage();
   const errors = vi.fn();
-  const deleted = vi.fn<(token: DeleteToken) => void>();
+  const deleted = vi.fn<(token: DeleteToken | QueuedDeleteToken) => void>();
   const fresh = () =>
     new ContactsController(pod.fetch, ROOT, webId, errors, () => storage, deleted);
   const controller = fresh();
@@ -328,7 +329,7 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     });
     const deletion = controller.delete(`${ALICE}#this`);
     await update;
-    const token = await deletion;
+    const token = (await deletion) as DeleteToken;
     expect(token.person.turtle).toContain("Saved immediately before deletion");
     expect(stale?.data.note).not.toBe("Saved immediately before deletion");
     const reopened = fresh();
@@ -577,7 +578,7 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     otherDelete.completed = ["done", "rolled-back"];
     journal.put(otherDelete);
     journal.put(newIntent("delete", BOOK, ALICE, { person, labels: [FRIENDS] }));
-    const token = await controller.delete(`${ALICE}#this`);
+    const token = (await controller.delete(`${ALICE}#this`)) as DeleteToken;
     journal.put(irrelevant);
     const otherRestore = newIntent("restore", BOOK, "other");
     otherRestore.completed = ["done"];

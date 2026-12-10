@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2-Astra
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -6,6 +7,7 @@ import {
   clearFiredRemindersFor,
   createAccountFiredStore,
   createIndexedDbFiredStore,
+  createMemoryFiredStore,
   purgeUnscopedFiredReminders,
 } from "../../src/apps/tasks/lib/reminders/fired-store";
 
@@ -66,6 +68,21 @@ describe("purging unscoped fired reminders", () => {
     expect(blocked).not.toHaveBeenCalled();
   });
 
+  it("leaves a tasks database without a fired-reminder store untouched and closed", async () => {
+    const factory = new IDBFactory();
+    const open = factory.open("tasks", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("other");
+    (await request(open)).close();
+    await purgeUnscopedFiredReminders(factory);
+    const db = await request(factory.open("tasks"));
+    expect([...db.objectStoreNames]).toEqual(["other"]);
+    db.close();
+    const upgrade = factory.open("tasks", 2);
+    const blocked = vi.fn();
+    upgrade.onblocked = blocked;
+    (await request(upgrade)).close();
+    expect(blocked).not.toHaveBeenCalled();
+  });
   it("keeps account-scoped claims, so a purge never re-fires a claimed reminder", async () => {
     const factory = new IDBFactory();
     const account = "https://pod.test/alice/profile/card#me";
@@ -81,6 +98,145 @@ describe("purging unscoped fired reminders", () => {
     expect(await other.claim("reminder-key")).toBe(true);
   });
 
+  it("keeps the new URL suppressed when a delivered task is moved and then renamed", async () => {
+    const factory = new IDBFactory();
+    const store = () => createAccountFiredStore(createIndexedDbFiredStore(factory), () => "alice");
+    const send = vi.fn(async () => true);
+    expect(await store().deliver?.(["old-url", "original-identity"], send)).toBe(true);
+    expect(await store().deliver?.(["new-url", "original-identity"], send)).toBe(false);
+    expect(await store().deliver?.(["new-url", "renamed-identity"], send)).toBe(false);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("lets another IndexedDB connection recover a failed delivery and records success across reloads", async () => {
+    const factory = new IDBFactory();
+    const acquire = async <T>(_name: string, run: () => Promise<T>) => run();
+    const store = () =>
+      createAccountFiredStore(createIndexedDbFiredStore(factory), () => "alice", {
+        request: acquire,
+      });
+    const send = vi.fn(async () => true).mockRejectedValueOnce(new Error("interrupted"));
+    await expect(store().deliver?.(["url", "identity"], send)).rejects.toThrow("interrupted");
+    expect(await store().deliver?.(["url", "identity"], send)).toBe(true);
+    expect(await store().deliver?.(["url", "identity"], send)).toBe(false);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves eager claims for an injected store without a receipt lookup", async () => {
+    const memory = createMemoryFiredStore();
+    const store = createAccountFiredStore({ claim: memory.claim }, () => "alice");
+    expect(store.deliver).toBeUndefined();
+    expect(await store.claim("one")).toBe(true);
+    expect(await store.claim("one")).toBe(false);
+  });
+
+  it("gives overlapping IndexedDB connections one delivery without Web Locks", async () => {
+    const factory = new IDBFactory();
+    const store = () => createAccountFiredStore(createIndexedDbFiredStore(factory), () => "alice");
+    const send = vi.fn(async () => true);
+    const results = await Promise.all(
+      [store(), store()].map((fired) => fired.deliver?.(["url", "identity"], send)),
+    );
+    expect(results.sort()).toEqual([false, true]);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("does not start delivery if the adjacent minute already belongs to another tab", async () => {
+    const memory = createMemoryFiredStore();
+    vi.spyOn(memory, "claim").mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const store = createAccountFiredStore(memory, () => "alice");
+    const send = vi.fn(async () => true);
+    expect(await store.deliver?.(["url"], send)).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(["contended", "unavailable"])("stops renewing a %s reservation", async (failure) => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const memory = createMemoryFiredStore();
+      const claim = vi.spyOn(memory, "claim");
+      const store = createAccountFiredStore(memory, () => "alice");
+      let finish!: (sent: boolean) => void;
+      const pending = store.deliver?.(
+        ["url"],
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+        () => true,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(claim).toHaveBeenCalledTimes(2);
+      if (failure === "contended") claim.mockResolvedValueOnce(false);
+      else claim.mockRejectedValueOnce(new Error("storage unavailable"));
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(claim).toHaveBeenCalledTimes(3);
+      finish(false);
+      expect(await pending).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a slow live delivery reserved when another tab scans again without Web Locks", async () => {
+    vi.useFakeTimers();
+    try {
+      const memory = createMemoryFiredStore();
+      const store = () => createAccountFiredStore(memory, () => "alice");
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      let ready!: () => void;
+      const sending = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const first = store().deliver?.(["url"], async () => {
+        ready();
+        await pending;
+        return true;
+      });
+      await sending;
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      const again = vi.fn(async () => true);
+      expect(await store().deliver?.(["url"], again)).toBe(false);
+      expect(again).not.toHaveBeenCalled();
+      finish();
+      expect(await first).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rechecks delivery after acquiring a new reservation if a competing tab completed during the lookup", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const memory = createMemoryFiredStore();
+      const other = createAccountFiredStore(memory, () => "alice");
+      let pause = true;
+      const stale = createAccountFiredStore(
+        {
+          claim: memory.claim,
+          async has(key) {
+            const present = await memory.has?.(key);
+            if (pause && key.includes(":")) {
+              pause = false;
+              expect(await other.deliver?.(["url"], async () => true)).toBe(true);
+              vi.setSystemTime(Date.now() + 5 * 60_000);
+            }
+            return !!present;
+          },
+        },
+        () => "alice",
+      );
+      const send = vi.fn(async () => true);
+      expect(await stale.deliver?.(["url"], send)).toBe(false);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("clears one account's claims at sign-out and honours pre-prefix digests (sst-1wq3)", async () => {
     const factory = new IDBFactory();
     const alice = "https://pod.test/alice/profile/card#me";
@@ -92,6 +248,9 @@ describe("purging unscoped fired reminders", () => {
       createAccountFiredStore(createIndexedDbFiredStore(factory), () => account);
     // A claim recorded before the account prefix still suppresses its reminder.
     expect(await store(alice).claim("old-key")).toBe(false);
+    const send = vi.fn(async () => true);
+    expect(await store(alice).deliver?.(["old-key"], send)).toBe(false);
+    expect(send).not.toHaveBeenCalled();
     expect(await store(alice).claim("reminder-key")).toBe(true);
     expect(await store(bob).claim("reminder-key")).toBe(true);
     expect(
@@ -127,7 +286,7 @@ describe("purging unscoped fired reminders", () => {
     "7",
     '"text"',
   ])("sign-out leaves a non-object localStorage record (%s) as it is", async (raw) => {
-    const storage = { getItem: vi.fn(() => raw), setItem: vi.fn() };
+    const storage = { getItem: vi.fn(() => raw), setItem: vi.fn(), removeItem: vi.fn() };
     await clearFiredRemindersFor("https://pod.test/alice/profile/card#me", { storage });
     expect(storage.getItem).toHaveBeenCalledOnce();
     expect(storage.setItem).not.toHaveBeenCalled();

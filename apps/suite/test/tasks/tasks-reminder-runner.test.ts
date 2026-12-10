@@ -1,9 +1,12 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2-Astra
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Reminder } from "../../src/apps/tasks/lib/model/reminders";
 import type { StoredTask } from "../../src/apps/tasks/lib/model/store";
 import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import {
+  createAccountFiredStore,
   createLocalStorageFiredStore,
   createMemoryFiredStore,
   type FiredReminderStore,
@@ -355,6 +358,27 @@ describe("reminder tick", () => {
     expect(result.delivered).toHaveLength(1);
     expect(result.undelivered).toHaveLength(1);
   });
+  it("leaves the receipt unwritten when the scheduler stops while waiting for the delivery lock", async () => {
+    const memory = createMemoryFiredStore();
+    let active = true;
+    const store = createAccountFiredStore(memory, () => "alice", {
+      async request(_name, run) {
+        active = false;
+        return run();
+      },
+    });
+    const notify = vi.fn();
+    const result = await runReminderTick(oneHourBefore(), now, store, notify, {
+      active: () => active,
+    });
+    expect(result.undelivered).toHaveLength(1);
+    expect(notify).not.toHaveBeenCalled();
+    expect(await memory.keys?.()).toEqual([]);
+    const next = createAccountFiredStore(memory, () => "alice");
+    expect((await runReminderTick(oneHourBefore(), now, next, notify)).delivered).toHaveLength(1);
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
   it("reports an invalid clock", async () => {
     const result = await runReminderTick(
       oneHourBefore(),
@@ -480,15 +504,9 @@ describe("fallback fired store", () => {
     vi.setSystemTime(now);
     const claimedAt = new Date(now.getTime() - 3600000);
     const legacyKey = `${url}#it/reminder--PT1H@${claimedAt.toISOString()}`;
-    const values = new Map([
-      ["tasks.firedReminders", JSON.stringify({ [legacyKey]: claimedAt.getTime() })],
-    ]);
-    const storage = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        values.set(key, value);
-      },
-    } as Storage;
+    const storage = localStorage;
+    storage.clear();
+    storage.setItem("tasks.firedReminders", JSON.stringify({ [legacyKey]: claimedAt.getTime() }));
     const primary = createMemoryFiredStore();
     if (unavailable) vi.spyOn(primary, "claim").mockRejectedValue(new Error("Unavailable"));
     const makeStore = () =>
@@ -589,13 +607,8 @@ describe("fallback fired store", () => {
   });
 
   it("preserves a single primary winner when tabs share a durable fallback", async () => {
-    const values = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        values.set(key, value);
-      },
-    } as Storage;
+    const storage = localStorage;
+    storage.clear();
     const primary = createMemoryFiredStore();
     const first = fallbackFiredStore(primary, vi.fn(), createLocalStorageFiredStore(storage));
     const other = fallbackFiredStore(primary, vi.fn(), createLocalStorageFiredStore(storage));
@@ -605,13 +618,8 @@ describe("fallback fired store", () => {
   });
 
   it("merges outage claims before accepting claims after recovery and reload", async () => {
-    const values = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        values.set(key, value);
-      },
-    } as Storage;
+    const storage = localStorage;
+    storage.clear();
     const primary = createMemoryFiredStore();
     const claim = vi.spyOn(primary, "claim").mockRejectedValue(new Error("Unavailable"));
     const fallback = () => fallbackFiredStore(createLocalStorageFiredStore(storage), vi.fn());

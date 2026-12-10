@@ -126,6 +126,23 @@ describe("SyncSheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Resolve Notes" }));
     expect(callbacks.onResolve).toHaveBeenCalledWith("notes");
   });
+  it("offers Retry all only when a waiting change is not retried by the app that queued it", () => {
+    const appQueued = { ...change, id: "app", label: "Delete Eve", appQueued: true };
+    const { rerender } = render(
+      <SyncSheet open snapshot={{ ...saved, pending: [appQueued] }} {...callbacks} now={now} />,
+    );
+    expect(screen.getByText("Delete Eve")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry all" })).toBeNull();
+    rerender(
+      <SyncSheet
+        open
+        snapshot={{ ...saved, pending: [appQueued, change] }}
+        {...callbacks}
+        now={now}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Retry all" })).toBeTruthy();
+  });
   it("blocks retries offline with a focusable explanation and enables them on reconnection", async () => {
     const user = userEvent.setup();
     const snapshot: SyncSnapshot = {

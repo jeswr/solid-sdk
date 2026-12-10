@@ -124,6 +124,8 @@ describe("contacts pure data", () => {
         phones: ["+44 (123) 4-5", "tel:123"],
         webId: "https://a.example/#me",
         created: new Date(),
+        birthday: "1990-04-21",
+        photo: "https://a.example/p.jpg",
       }),
     ).not.toThrow();
     for (const data of [
@@ -132,6 +134,8 @@ describe("contacts pure data", () => {
       { name: "A", phones: ["javascript:1"] },
       { name: "A", webId: "javascript:bad" },
       { name: "A", created: new Date("bad") },
+      { name: "A", birthday: "1990-02-30" },
+      { name: "A", photo: "javascript:alert(1)" },
     ]) {
       expect(() => validateContact(data)).toThrow(TypeError);
     }
@@ -455,5 +459,90 @@ describe("postal addresses through the app mapping", () => {
     expect(write([{ locality: "x".repeat(257) }])).toThrow("Invalid address.");
     expect(write([{ locality: 1 as unknown as string }])).toThrow("Invalid address.");
     expect(write([{ kind: "work", street: "y".repeat(2048) }])).not.toThrow();
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+test("reads, replaces and clears a birthday and a photo through the typed model (sst-4b1z)", () => {
+  const dataset = buildPerson(ALICE, {
+    name: "Alice",
+    birthday: "1990-04-21",
+    photo: "https://a.example/p.jpg",
+  });
+  const contact = new Contact(`${ALICE}#this`, dataset, DataFactory);
+  expect(contactData(contact)).toMatchObject({
+    birthday: "1990-04-21",
+    photo: "https://a.example/p.jpg",
+  });
+  applyContact(contact, { ...contactData(contact), birthday: "1991-05-22" });
+  expect(contactData(contact)).toMatchObject({
+    birthday: "1991-05-22",
+    photo: "https://a.example/p.jpg",
+  });
+  const { birthday: _birthday, photo: _photo, ...rest } = contactData(contact);
+  applyContact(contact, rest);
+  expect(contactData(contact).birthday).toBeUndefined();
+  expect(contactData(contact).photo).toBeUndefined();
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("an unrelated edit keeps a birthday and photo the model cannot show (review M1)", () => {
+  const Xsd = "http://www.w3.org/2001/XMLSchema#";
+  const read = async (body: string) => {
+    const dataset = await parse(
+      `${VCARD_PREFIX} @prefix xsd: <${Xsd}> .
+       <#this> a vcard:Individual ; vcard:fn "Alice" ; ${body} .`,
+      ALICE,
+    );
+    return { dataset, contact: new Contact(`${ALICE}#this`, dataset, DataFactory) };
+  };
+  const objects = (dataset: Awaited<ReturnType<typeof read>>["dataset"], local: string) =>
+    [...dataset.match(null, DataFactory.namedNode(`${VCARD}${local}`))].map((quad) => quad.object);
+
+  test("a partial date, a data: photo and a literal photo survive a phone edit", async () => {
+    const { dataset, contact } = await read(
+      `vcard:bday "--04-21" ; vcard:hasPhoto <data:image/png;base64,AA>, "https://a.example/x.png"`,
+    );
+    expect(contactData(contact).birthday).toBeUndefined();
+    applyContact(contact, { ...contactData(contact), phones: ["tel:+15550100"] });
+    expect(objects(dataset, "bday").map((term) => term.value)).toEqual(["--04-21"]);
+    expect(objects(dataset, "hasPhoto")).toHaveLength(2);
+    expect(objects(dataset, "hasTelephone")).toHaveLength(1);
+  });
+
+  test("a zoned date and a date-time are read as their day and kept as written", async () => {
+    for (const bday of [
+      `"1990-04-21Z"^^xsd:date`,
+      `"1990-04-21+01:00"^^xsd:date`,
+      `"1990-04-21-05:00"^^xsd:date`,
+      `"1990-04-21T08:30:00Z"^^xsd:dateTime`,
+    ]) {
+      const { dataset, contact } = await read(`vcard:bday ${bday}`);
+      expect(contactData(contact).birthday).toBe("1990-04-21");
+      applyContact(contact, { ...contactData(contact), note: "edited" });
+      const [kept] = objects(dataset, "bday");
+      expect(
+        `"${kept?.value}"^^xsd:${(kept as { datatype: { value: string } }).datatype.value.slice(Xsd.length)}`,
+      ).toBe(bday);
+    }
+  });
+
+  test("extra values stay on an unrelated edit and are replaced when the field is edited", async () => {
+    const { dataset, contact } = await read(
+      `vcard:bday "1990-04-21"^^xsd:date, "1991-01-01"^^xsd:date ;
+       vcard:hasPhoto <https://a.example/1.png>, <https://a.example/2.png>`,
+    );
+    applyContact(contact, { ...contactData(contact), note: "edited" });
+    expect(objects(dataset, "bday")).toHaveLength(2);
+    expect(objects(dataset, "hasPhoto")).toHaveLength(2);
+    applyContact(contact, {
+      ...contactData(contact),
+      birthday: "1992-02-02",
+      photo: "https://a.example/3.png",
+    });
+    expect(objects(dataset, "bday").map((term) => term.value)).toEqual(["1992-02-02"]);
+    expect(objects(dataset, "hasPhoto").map((term) => term.value)).toEqual([
+      "https://a.example/3.png",
+    ]);
   });
 });

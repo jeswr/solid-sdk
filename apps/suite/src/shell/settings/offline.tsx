@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   AlertDialog,
@@ -13,7 +14,8 @@ import {
   formatBytes,
 } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useState } from "react";
-import { clearSavedCopies } from "../lib/settings-offline";
+import { clearSavedCopies, countKeptChanges, keptChangesMessage } from "../lib/settings-offline";
+import { useOptionalAccounts } from "../session/accounts-context";
 import { usePreferences } from "./preferences";
 
 export function OfflineSettings() {
@@ -23,6 +25,9 @@ export function OfflineSettings() {
   const [error, setError] = useState("");
   const [clearing, setClearing] = useState(false);
   const [open, setOpen] = useState(false);
+  const [kept, setKept] = useState("");
+  const accounts = useOptionalAccounts()?.accounts;
+  const webIds = accounts?.map((account) => account.webId) ?? [];
   const estimate = useCallback(async () => {
     try {
       if (!navigator.storage?.estimate) {
@@ -56,7 +61,13 @@ export function OfflineSettings() {
         <h2 id="saved-copies">Saved copies</h2>
         <p role="status">{size}</p>
         <p>Browser storage usage includes saved copies and other local app data.</p>
-        <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialog
+          open={open}
+          onOpenChange={(next) => {
+            if (next) setKept(keptChangesMessage(countKeptChanges(webIds, localStorage)));
+            setOpen(next);
+          }}
+        >
           <AlertDialogTrigger asChild>
             <Button variant="outline" className="justify-self-start">
               Clear saved copies
@@ -67,6 +78,7 @@ export function OfflineSettings() {
             <AlertDialogDescription>
               Saved copies on this device will be removed. Your original files stay in your storage.
               Close other Solid Suite tabs before continuing.
+              {kept && ` ${kept}`}
             </AlertDialogDescription>
             <AlertDialogFooter>
               <AlertDialogCancel disabled={clearing}>Cancel</AlertDialogCancel>
@@ -80,6 +92,7 @@ export function OfflineSettings() {
                   try {
                     await clearSavedCopies({
                       storage: localStorage,
+                      webIds,
                       ...("caches" in window ? { cacheStorage: caches } : {}),
                       ...("indexedDB" in window ? { databaseFactory: indexedDB } : {}),
                     });

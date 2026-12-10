@@ -41,11 +41,13 @@ import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-
 import { validateImage, validLink } from "@/apps/docs/lib/editor/logic";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { notesExtensions } from "../editor/extensions";
 import { notesMediaContainer } from "../lib/images";
 import { NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
+import { queueErrorMessage } from "../lib/offline/change-queue";
 import { checklistItems } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
@@ -74,7 +76,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     mutations,
     refreshSharing,
     reportError,
+    offlineChanges,
   } = useNotesContext();
+  const connection = useConnectionState();
   const { draft, change, flush, resolve, accept, status, modified, viewOnly } = useNoteDraft(
     note,
     store,
@@ -209,6 +213,34 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         else toast.error("Couldn't complete that action. Your note is still here.");
         unlock();
       });
+  };
+  /**
+   * Offline, a move waits on this device. The open draft is already kept here and is saved
+   * first on reconnect; the move follows it (see lib/offline/change-queue.ts).
+   */
+  const relocate = (
+    action: "archive" | "unarchive" | "trash" | "restore",
+    work: (saved: StoredNote) => Promise<unknown>,
+  ) => {
+    if (connection === "online") return act(work);
+    if (!lock()) return;
+    try {
+      offlineChanges.queue([getPendingDrafts(session.webId).get(note.url)?.note ?? note], {
+        type: action,
+      });
+      toast.success(
+        "Saved on this device. The change will be made in your notes when you're back online.",
+      );
+      closeNote();
+    } catch (error) {
+      toast.error(
+        queueErrorMessage(
+          error,
+          "Couldn't keep this change on this device. Your note is still here.",
+        ),
+      );
+      unlock();
+    }
   };
   const review = async (keepMine: boolean) => {
     if (!lock()) return;
@@ -541,7 +573,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                 variant="outline"
                 disabled={busy}
                 onClick={() =>
-                  act(async (saved) => {
+                  relocate("restore", async (saved) => {
                     await move(saved, "restore");
                     closeNote();
                   })
@@ -593,12 +625,13 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                   label={note.location === "archived" ? "Unarchive note" : "Archive note"}
                   variant="ghost"
                   disabled={busy}
-                  onClick={() =>
-                    act(async (saved) => {
-                      await move(saved, note.location === "archived" ? "unarchive" : "archive");
+                  onClick={() => {
+                    const action = note.location === "archived" ? "unarchive" : "archive";
+                    relocate(action, async (saved) => {
+                      await move(saved, action);
                       closeNote();
-                    })
-                  }
+                    });
+                  }}
                 >
                   {note.location === "archived" ? (
                     <ArchiveRestore size={18} aria-hidden="true" />
@@ -611,7 +644,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                   variant="ghost"
                   disabled={busy}
                   onClick={() =>
-                    act(async (saved) => {
+                    relocate("trash", async (saved) => {
                       await move(saved, "trash");
                       closeNote();
                     })

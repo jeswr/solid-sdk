@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
@@ -34,6 +35,8 @@ export type { NewTask, TaskLoad, TasksSnapshot } from "./tasks-cache";
 export type TasksContextValue = Omit<ReturnType<typeof useTasksValue>["value"], "groupSession"> & {
   groupSession?: PodSession;
 };
+const SHARED_POLL_MS = 30_000;
+const SHARED_POLL_MAX_MS = 5 * 60_000;
 const TasksContext = createContext<TasksContextValue | null>(null);
 function useTasksValue(session: PodSession) {
   const offline = useTasksOffline(session);
@@ -114,21 +117,40 @@ function useTasksValue(session: PodSession) {
   }, [cache]);
   useEffect(() => {
     const urls = new Set<string>();
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = session.subscribe((url) => {
       urls.add(url);
-      clearTimeout(timer);
+      // Focus-only sessions report the user's storage root. Shared trackers can live elsewhere.
+      if (url === session.storageUrl && offline.online())
+        for (const shared of cache.sharedProjectUrls()) urls.add(shared);
+      if (timer !== undefined) return;
       timer = setTimeout(() => {
+        timer = undefined;
         const changed = [...urls];
         urls.clear();
-        for (const target of changed) void cache.invalidate(target);
+        if (session.active?.() !== false) void cache.invalidate(changed);
       }, 150);
     });
+    // Sessions with no remote change feed still see collaborators' edits while the page is open.
+    // A failed poll doubles the wait (up to 5 minutes); a successful one restores 30 seconds.
+    let delay = SHARED_POLL_MS;
+    let stopped = false;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (!document.hidden && offline.online() && session.active?.() !== false) {
+        const ok = await cache.pollShared().catch(() => false);
+        delay = ok ? SHARED_POLL_MS : Math.min(delay * 2, SHARED_POLL_MAX_MS);
+      }
+      if (!stopped) next = setTimeout(poll, delay);
+    };
+    next = setTimeout(poll, delay);
     return () => {
+      stopped = true;
+      clearTimeout(next);
       unsubscribe();
       clearTimeout(timer);
     };
-  }, [cache, session]);
+  }, [cache, session, offline]);
   // Defer sidebar counts until after the frame has painted. A failed project stays isolated.
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -159,6 +181,10 @@ function useTasksValue(session: PodSession) {
               if (!(await cache.syncProjectMember(project, webId, granted, { silent: true })))
                 throw new Error("Couldn't update project members");
             },
+            // "Notify people" reaches other sites' inboxes without session credentials.
+            ...(session.mode !== "demo"
+              ? { announce: { publicFetch: session.publicFetch, senderName: session.displayName } }
+              : {}),
           });
           sharing.set(key, adapter);
         }

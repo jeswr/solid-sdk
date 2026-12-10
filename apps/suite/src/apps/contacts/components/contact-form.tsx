@@ -93,7 +93,7 @@ function ContactDraft({
   ).current;
   const defaults = useRef(contactFormDefaults(person?.data, initialLabels)).current;
   // Unchanged addresses skip the limits, so contacts other apps wrote stay editable.
-  const schema = useRef(contactFormSchemaFor(defaults.addresses)).current;
+  const schema = useRef(contactFormSchemaFor(defaults.addresses, defaults.photo)).current;
   const form = useForm<ContactFormValues>({
     resolver: zodResolver(schema),
     defaultValues: defaults,
@@ -187,6 +187,8 @@ function ContactDraft({
       | "name"
       | "organization"
       | "webId"
+      | "birthday"
+      | "photo"
       | `emails.${number}.value`
       | `phones.${number}.value`
       | `addresses.${number}.${"locality" | "region" | "postalCode" | "country"}`,
@@ -240,6 +242,8 @@ function ContactDraft({
                 "addresses",
                 "webId",
                 "note",
+                "birthday",
+                "photo",
               ] as const) {
                 if (form.formState.dirtyFields[field])
                   Object.assign(patch, { [field]: data[field] });
@@ -256,6 +260,8 @@ function ContactDraft({
               if (data.organization !== undefined) created.organization = data.organization;
               if (data.note !== undefined) created.note = data.note;
               if (data.webId !== undefined) created.webId = data.webId;
+              if (data.birthday !== undefined) created.birthday = data.birthday;
+              if (data.photo !== undefined) created.photo = data.photo;
               void mutations.create(created, url).catch(() => {});
             }
             for (const label of new Set([...initialLabels, ...values.labels])) {
@@ -428,6 +434,8 @@ function ContactDraft({
             </Button>
           </fieldset>
           {input("webId", "WebID", "url")}
+          {input("birthday", "Birthday", "date", "bday")}
+          {input("photo", "Photo address", "url", "photo")}
           <div className="con-field">
             <label htmlFor="con-note">Note</label>
             <Textarea id="con-note" {...form.register("note")} />
