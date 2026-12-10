@@ -35,6 +35,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['test/**/*.test.ts'],
+    setupFiles: ['test/setup-layout.ts'],
     exclude: ['node_modules/**', 'dist/**', 'e2e/**'],
     globals: false,
     coverage: {

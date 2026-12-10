@@ -1,7 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { installFormFill } from '../src/content/formfill-controller';
+import {
+  ICON_PLACEMENTS,
+  ICON_WINDOW_MS,
+  installFormFill,
+} from '../src/content/formfill-controller';
 import type { FormFillResponse } from '../src/shared/messages';
 import { attachShadowTemplates } from './fixtures/forms/corpus';
 
@@ -353,4 +357,127 @@ it('gives the icon the slot of a slotted first field, so the component renders i
   const host = deep('name')!.nextElementSibling!;
   expect(host.getAttribute('slot')).toBe('control');
   expect(host.assignedSlot).not.toBeNull();
+});
+
+// AUTHORED-BY Claude Fable 5.2 (the tests below)
+const settle = async () => {
+  for (let turn = 0; turn < 30; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+it('stops placing the icon when placing it makes the field ineligible, instead of spinning', async () => {
+  // Beside #a the icon makes #a hidden, so the scan removes it, which shows #a again.
+  dom = new JSDOM(
+    `<style>#a:not(:only-child){display:none}</style><form><div><input id="a" autocomplete="name"></div><input id="b" autocomplete="email"></form>`,
+    { url: 'https://shop.example/checkout' },
+  );
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+  const created = vi.spyOn(dom.window.Document.prototype, 'createElement');
+  const spans = () => created.mock.calls.filter(([name]) => name === 'span').length;
+  cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
+  await settle();
+  expect(spans()).toBe(ICON_PLACEMENTS);
+  expect(dom.window.document.querySelectorAll('[data-solid-formfill]')).toHaveLength(0);
+  // Further mutations in the same window place nothing more.
+  dom.window.document.body.append(dom.window.document.createElement('p'));
+  await settle();
+  expect(spans()).toBe(ICON_PLACEMENTS);
+  // The allowance returns with time, and is again bounded.
+  now.mockReturnValue(1_000 + ICON_WINDOW_MS);
+  dom.window.document.body.append(dom.window.document.createElement('p'));
+  await settle();
+  expect(spans()).toBe(2 * ICON_PLACEMENTS);
+  // Once the page stops fighting the icon, it stays.
+  dom.window.document.querySelector('style')!.remove();
+  now.mockReturnValue(1_000 + 2 * ICON_WINDOW_MS);
+  dom.window.document.body.append(dom.window.document.createElement('p'));
+  await settle();
+  expect(dom.window.document.querySelectorAll('#a + [data-solid-formfill]')).toHaveLength(1);
+});
+
+it('survives a scan that throws, and scans again on the next mutation', async () => {
+  dom = new JSDOM(html, { url: 'https://shop.example/checkout' });
+  const walker = vi
+    .spyOn(dom.window.Document.prototype, 'createTreeWalker')
+    .mockImplementation(() => {
+      throw new TypeError('document.createTreeWalker is not a function');
+    });
+  expect(() => {
+    cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
+  }).not.toThrow();
+  expect(dom.window.document.querySelectorAll('[data-solid-formfill]')).toHaveLength(0);
+  walker.mockRestore();
+  dom.window.document.body.append(dom.window.document.createElement('p'));
+  await vi.waitFor(() =>
+    expect(dom.window.document.querySelectorAll('[data-solid-formfill]')).toHaveLength(1),
+  );
+});
+
+it('gives a form whose fields cannot be read no icon, and still serves the others', () => {
+  dom = new JSDOM(`${html}<form id="broken"><input id="other" autocomplete="email"></form>`, {
+    url: 'https://shop.example/checkout',
+  });
+  const elements = Object.getOwnPropertyDescriptor(
+    dom.window.HTMLFormElement.prototype,
+    'elements',
+  )!.get!;
+  vi.spyOn(dom.window.HTMLFormElement.prototype, 'elements', 'get').mockImplementation(function (
+    this: HTMLFormElement,
+  ) {
+    if (this.id === 'broken') throw new TypeError('unreadable');
+    return elements.call(this);
+  });
+  cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
+  const hosts = dom.window.document.querySelectorAll('[data-solid-formfill]');
+  expect(hosts).toHaveLength(1);
+  expect(hosts[0].previousElementSibling?.id).toBe('name');
+});
+
+it('works on a page whose named elements shadow the document and form properties it reads', async () => {
+  dom = new JSDOM(html, { url: 'https://shop.example/checkout' });
+  const document = dom.window.document;
+  const image = document.createElement('img');
+  const form = document.querySelector('form')!;
+  // jsdom has no named properties; define what `<img name>` and `<input name>` would.
+  // `addEventListener` is left to the Chromium spec: jsdom's selector engine calls it on
+  // the document instance itself.
+  for (const name of [
+    'forms',
+    'createElement',
+    'activeElement',
+    'removeEventListener',
+    'createTreeWalker',
+    'defaultView',
+  ])
+    Object.defineProperty(document, name, { configurable: true, value: image });
+  for (const name of ['isConnected', 'elements', 'parentNode', 'host'])
+    Object.defineProperty(form, name, { configurable: true, value: image });
+  cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
+  expect(document.querySelectorAll('#name + [data-solid-formfill]')).toHaveLength(1);
+  trigger();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect((document.getElementById('name') as HTMLInputElement).value).toBe('Alex');
+  expect(() => cleanup()).not.toThrow();
+  cleanup = () => {};
+});
+
+it('requests and writes only the fields that can be seen', async () => {
+  mount(
+    `<form><input id="name" autocomplete="name"><input id="tel" autocomplete="tel" style="opacity:0"><div style="clip-path:inset(100%)"><input id="email" autocomplete="email"></div></form>`,
+  );
+  response = {
+    origin: 'https://shop.example',
+    values: [
+      { field: 'name', category: 'contact', value: 'Alex' },
+      { field: 'tel', category: 'contact', value: '+44 20 7946 0000' },
+      { field: 'email', category: 'contact', value: 'alex@example.test' },
+    ],
+  };
+  trigger();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send.mock.calls[0][0]).toEqual({
+    type: 'SOLID_FORMFILL_REQUEST',
+    fields: [{ field: 'name', category: 'contact' }],
+  });
+  const value = (id: string) => (dom.window.document.getElementById(id) as HTMLInputElement).value;
+  expect([value('name'), value('tel'), value('email')]).toEqual(['Alex', '', '']);
 });
