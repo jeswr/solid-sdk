@@ -192,6 +192,42 @@ function dfLaBox(...more: { type: number; data: Uint8Array }[]) {
   );
   return box("dfLa", full(), ...blocks);
 }
+/** A minimal H.264 record: one SPS (NAL type 7) and one PPS (type 8). */
+function avcCBox(...tail: Uint8Array[]) {
+  return box(
+    "avcC",
+    Uint8Array.of(1, 66, 0, 30, 0xff, 0xe1),
+    uint(2, 2),
+    Uint8Array.of(0x67, 0x42),
+    Uint8Array.of(1),
+    uint(2, 2),
+    Uint8Array.of(0x68, 0xce),
+    ...tail,
+  );
+}
+/** The smallest well-formed payload of each codec configuration box (sst-vp5y). */
+const CONFIG_PAYLOADS: Record<string, Uint8Array> = {
+  hvcC: join(Uint8Array.of(1), new Uint8Array(21), Uint8Array.of(0)),
+  dvcC: new Uint8Array(24),
+  dvvC: new Uint8Array(24),
+  av1C: Uint8Array.of(0x81, 0, 0, 0),
+  vpcC: join(full(0, 1), new Uint8Array(6), uint(0, 2)),
+  dOps: Uint8Array.of(0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+  alac: join(full(), new Uint8Array(24)),
+  dac3: new Uint8Array(3),
+  dec3: new Uint8Array(5),
+  btrt: new Uint8Array(12),
+  pasp: new Uint8Array(8),
+  colr: join(text("nclx"), new Uint8Array(7)),
+  clap: new Uint8Array(32),
+  fiel: new Uint8Array(2),
+  gama: new Uint8Array(4),
+  chan: new Uint8Array(16),
+  mdcv: new Uint8Array(24),
+  clli: new Uint8Array(4),
+  CoLL: new Uint8Array(8),
+  SmDm: new Uint8Array(24),
+};
 interface TrackOptions {
   handler?: string;
   handlerName?: Uint8Array;
@@ -553,14 +589,7 @@ describe("video allow-list privacy rebuild", () => {
       const bytes = movie(
         track(1, {
           handlerName: join(GPS, Uint8Array.of(0)),
-          formats: [
-            box(
-              format,
-              visual,
-              box("avcC", Uint8Array.of(1, 2)),
-              ...(format === "mp4v" ? [esdsBox(0x20)] : []),
-            ),
-          ],
+          formats: [box(format, visual, avcCBox(), ...(format === "mp4v" ? [esdsBox(0x20)] : []))],
         }),
       );
       const before = bytes.slice();
@@ -594,9 +623,30 @@ describe("video allow-list privacy rebuild", () => {
       expect(contains(bytes, box("free", new Uint8Array(group.length - 8)))).toBe(true);
   });
   it("preserves all well-known sample grouping types", () => {
-    for (const group of ["roll", "prol", "rap ", "sync", "tele", "alst", "tscl", "stsa", "sap "]) {
+    // Each sgpd entry is exactly the size its grouping type defines (alst: no roll offsets).
+    const entry: Record<string, number> = {
+      roll: 2,
+      prol: 2,
+      "rap ": 1,
+      sync: 1,
+      tele: 1,
+      alst: 4,
+      tscl: 20,
+      stsa: 0,
+      "sap ": 1,
+    };
+    for (const group of Object.keys(entry)) {
+      const size = entry[group] as number;
       const groups = [
-        box("sgpd", full(0, 1), text(group), uint(2), uint(1), uint(1, 2)),
+        box(
+          "sgpd",
+          full(0, 1),
+          text(group),
+          uint(size),
+          uint(1),
+          // A zero default_length means each entry carries its own (here 0) length.
+          size ? new Uint8Array(size).fill(group === "alst" ? 0 : 1) : uint(0),
+        ),
         box("sbgp", full(), text(group), uint(1), uint(1), uint(1)),
       ];
       const bytes = join(
@@ -802,7 +852,9 @@ describe("video allow-list privacy rebuild", () => {
               ? esdsBox(oti)
               : type === "dfLa"
                 ? dfLaBox()
-                : box(type, Uint8Array.of(1, 2, 3)),
+                : type === "avcC"
+                  ? avcCBox()
+                  : box(type, CONFIG_PAYLOADS[type] as Uint8Array),
           ),
         box(
           "wave",
@@ -862,6 +914,12 @@ describe("video allow-list privacy rebuild", () => {
       vmhd: 12,
       smhd: 8,
       mfro: 8,
+      stsh: 8,
+      saiz: 9,
+      saio: 8,
+      subs: 8,
+      trep: 8,
+      gmin: 16,
     };
     const leaf = (type: string) =>
       box(
@@ -1222,7 +1280,11 @@ describe("video allow-list privacy rebuild", () => {
       .map((type) =>
         box(
           type,
-          type === "tfdt" ? new Uint8Array(8) : uint(0),
+          type === "tfdt" || type === "saio" || type === "subs"
+            ? new Uint8Array(8)
+            : type === "saiz"
+              ? new Uint8Array(9)
+              : uint(0),
           ...(["sbgp", "sgpd"].includes(type) ? [text("roll"), uint(0)] : []),
         ),
       );
@@ -1426,6 +1488,13 @@ describe("fail-closed video refusals", () => {
 describe("retained leaf boxes keep exactly their defined fields", () => {
   const tail = new Uint8Array(5).fill(0xcd);
   const filled = (length: number) => new Uint8Array(length).fill(0xab);
+  /** A tagless ICC header with its device, creator and ID fields already zero. */
+  const iccProfile = () => {
+    const profile = join(uint(132), filled(124), uint(0));
+    profile.fill(0, 48, 56);
+    profile.fill(0, 80, 100);
+    return profile;
+  };
   const versioned = (version: number, length: number) =>
     join(Uint8Array.of(version), filled(length - 1));
   const counted = (version: number, count: number, each: number, base = 8) =>
@@ -1527,7 +1596,7 @@ describe("retained leaf boxes keep exactly their defined fields", () => {
       (t) =>
         movie(
           track(1, {
-            formats: [sample("avc1", [box("colr", text("prof"), uint(132), filled(128), t)])],
+            formats: [sample("avc1", [box("colr", text("prof"), iccProfile(), t)])],
           }),
         ),
       "colr",
@@ -1625,8 +1694,13 @@ describe("elementary stream and FLAC checks", () => {
     );
     for (const esds of [plain, withFields]) {
       const bytes = mp4vTrack(esds);
-      const before = bytes.slice();
-      expect(stripVideoLocation(bytes)).toEqual(before);
+      const expected = bytes.slice();
+      // sst-vp5y: the ES descriptor's URL string ("AB") is free text, so it is zero-filled.
+      if (esds === withFields) {
+        const url = Buffer.from(expected).indexOf(Buffer.from([2, 65, 66])) + 1;
+        expected.fill(0, url, url + 2);
+      }
+      expect(stripVideoLocation(bytes)).toEqual(expected);
     }
   });
   it("refuses an esds with a second DecoderConfigDescriptor, whatever its object type (sst-vp5y)", () => {
