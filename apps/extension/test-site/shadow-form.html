@@ -1,0 +1,38 @@
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Web-component address form</title></head>
+<body>
+  <h1>Delivery details (web components)</h1>
+  <!-- Fillable: fields inside open shadow roots, nested roots, and a slotted light-DOM input. -->
+  <form id="delivery" action="/submitted" method="get">
+    <pod-field><template shadowrootmode="open"><p><label for="name">Full name</label> <input id="name" autocomplete="name"></p></template></pod-field>
+    <pod-field><template shadowrootmode="open" shadowrootdelegatesfocus><p><label for="email">Email</label> <input id="email" type="email" autocomplete="email"></p></template></pod-field>
+    <pod-address><template shadowrootmode="open">
+      <pod-field><template shadowrootmode="open"><p id="street-row"><label for="street">Street address</label> <input id="street" autocomplete="street-address"></p></template></pod-field>
+      <p><label for="city">City</label> <input id="city" autocomplete="address-level2"></p>
+    </template></pod-address>
+    <pod-row><template shadowrootmode="open"><p>Postal code <slot name="control"></slot></p></template><input slot="control" id="postal" aria-label="Postal code" autocomplete="postal-code"></pod-row>
+
+    <!-- Refused: each of these must stay empty. -->
+    <pod-decoy><template shadowrootmode="open">
+      <style>.trap { display: none } .gone { visibility: hidden }</style>
+      <p>Nothing to see in this component.</p>
+      <div class="trap"><input id="trap-display" autocomplete="email"></div>
+      <input class="gone" id="trap-visibility" autocomplete="name">
+      <input id="trap-password" type="password" autocomplete="new-password">
+      <input id="trap-card" autocomplete="cc-number">
+      <input id="trap-code" autocomplete="one-time-code">
+      <input id="trap-readonly" readonly autocomplete="name">
+    </template></pod-decoy>
+    <pod-noslot><template shadowrootmode="open"><p>This component renders none of its children.</p></template><input id="unslotted" autocomplete="name"></pod-noslot>
+    <pod-row><template shadowrootmode="open"><div hidden><slot></slot></div></template><input id="hidden-slot" autocomplete="name"></pod-row>
+    <pod-field disabled><template shadowrootmode="open"><input id="disabled-host" autocomplete="name"></template></pod-field>
+    <pod-field style="display:none"><template shadowrootmode="open"><input id="hidden-host" autocomplete="email"></template></pod-field>
+    <details><summary>More options</summary><input id="collapsed" autocomplete="name"></details>
+    <pod-closed></pod-closed>
+    <button type="submit">Submit delivery</button>
+  </form>
+  <script src="shadow-form.js"></script>
+</body>
+</html>

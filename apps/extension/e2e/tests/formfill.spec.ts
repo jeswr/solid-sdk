@@ -68,6 +68,85 @@ test('cancel leaves every field untouched', async ({ context, extensionId }) => 
   for (const input of await page.locator('input').all()) await expect(input).toHaveValue('');
 });
 
+const shadowSite = 'http://localhost:8080/shadow-form.html';
+const shadowRefused = [
+  'trap-display',
+  'trap-visibility',
+  'trap-password',
+  'trap-card',
+  'trap-code',
+  'trap-readonly',
+  'unslotted',
+  'hidden-slot',
+  'disabled-host',
+  'hidden-host',
+  'collapsed',
+];
+
+test('fills fields in open shadow roots and refuses hidden, unslotted and closed-root fields', async ({
+  context,
+  extensionId,
+}) => {
+  await performLogin(context, extensionId);
+  const page = await context.newPage();
+  await page.goto(shadowSite);
+  // One icon, beside the form's first field (the slotted input, which the form owns).
+  await expect(page.locator('[data-solid-formfill]')).toHaveCount(1);
+  await expect(page.locator('#postal + [data-solid-formfill]')).toBeVisible();
+  const previewPromise = context.waitForEvent('page');
+  await page.locator('[data-solid-formfill]').click();
+  const preview = await previewPromise;
+  await preview.waitForURL('**/formfill/preview.html?*');
+  await expect(preview.locator('dd')).toContainText(['Alex Wilder', '42 Sample Street']);
+  await preview.getByLabel('Contact details', { exact: true }).check();
+  await preview.getByLabel('Address', { exact: true }).check();
+  await clickClosingControl(preview, preview.getByRole('button', { name: 'Fill', exact: true }));
+  // Playwright's CSS locators pierce open roots, as the extension's walk does.
+  await expect(page.locator('#name')).toHaveValue('Alex Wilder');
+  await expect(page.locator('#email')).toHaveValue('test@example.com');
+  await expect(page.locator('#street')).toHaveValue('42 Sample Street');
+  await expect(page.locator('#city')).toHaveValue('Oxford');
+  await expect(page.locator('#postal')).toHaveValue('OX1 1AA');
+  for (const id of shadowRefused) await expect(page.locator(`#${id}`)).toHaveValue('');
+  await expect(page.locator('pod-closed')).toHaveAttribute('data-value', '');
+  expect(page.url()).toBe(shadowSite);
+});
+
+test('a shadow field hidden or swapped while the preview is open is not written', async ({
+  context,
+  extensionId,
+}) => {
+  await performLogin(context, extensionId);
+  const page = await context.newPage();
+  await page.goto(shadowSite);
+  const previewPromise = context.waitForEvent('page');
+  await page.locator('[data-solid-formfill]').click();
+  const preview = await previewPromise;
+  await preview.waitForURL('**/formfill/preview.html?*');
+  await expect(preview.locator('dd')).toContainText(['Alex Wilder', '42 Sample Street']);
+  await preview.getByLabel('Contact details', { exact: true }).check();
+  await preview.getByLabel('Address', { exact: true }).check();
+  // After detection: hide one field by a stylesheet rule inside a nested root, turn another
+  // into a password field, and attach a slotless shadow root over a third.
+  await page.locator('#street').evaluate((street) => {
+    const style = document.createElement('style');
+    style.textContent = '#street-row { display: none }';
+    (street.getRootNode() as ShadowRoot).append(style);
+  });
+  await page.locator('#city').evaluate((city) => city.setAttribute('type', 'password'));
+  await page.locator('#postal').evaluate((postal) => {
+    const wrapper = document.createElement('div');
+    postal.replaceWith(wrapper);
+    wrapper.append(postal);
+    wrapper.attachShadow({ mode: 'open' });
+  });
+  await clickClosingControl(preview, preview.getByRole('button', { name: 'Fill', exact: true }));
+  await expect(page.locator('#name')).toHaveValue('Alex Wilder');
+  await expect(page.locator('#email')).toHaveValue('test@example.com');
+  for (const id of ['street', 'city', 'postal', ...shadowRefused])
+    await expect(page.locator(`#${id}`)).toHaveValue('');
+});
+
 for (const navigation of ['history', 'hash'] as const) {
   test(`${navigation} changes keep the document and allow its reviewed fill`, async ({
     context,

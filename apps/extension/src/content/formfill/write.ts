@@ -105,7 +105,8 @@ export function writeValue(
     setter.call(element, previousValue);
     return false;
   }
-  element.dispatchEvent(new view.Event('input', { bubbles: true }));
+  // As for typed input: `input` crosses shadow boundaries (composed), `change` does not.
+  element.dispatchEvent(new view.Event('input', { bubbles: true, composed: true }));
   element.dispatchEvent(new view.Event('change', { bubbles: true }));
   return true;
 }

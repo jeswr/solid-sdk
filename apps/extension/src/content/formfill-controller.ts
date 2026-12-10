@@ -9,6 +9,9 @@ import {
   detectFields,
   type FormFillElement,
   fieldRefusalReason,
+  OWN_HOST_ATTRIBUTE,
+  SHADOW_LIMITS,
+  scanOpenShadowRoots,
 } from './formfill/detect';
 import { refusalReason } from './formfill/refusal';
 import { writeValue } from './formfill/write';
@@ -37,6 +40,35 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     }
   }
   const eligible = (root: Document | HTMLFormElement) => detectFields(root).filter(permitted);
+  const isControl = (node: unknown): node is FormFillElement =>
+    node instanceof view.HTMLInputElement ||
+    node instanceof view.HTMLTextAreaElement ||
+    node instanceof view.HTMLSelectElement;
+  /**
+   * The form a control is filled with. Ownership stops at a shadow boundary, so an
+   * ownerless control in an open shadow root joins the nearest form around its hosts.
+   */
+  function groupOf(control: FormFillElement): HTMLFormElement | Document {
+    if (control.form) return control.form;
+    let outside = false;
+    for (let node: Node | null = control; node; ) {
+      if (outside && node instanceof view.HTMLFormElement) return node;
+      const host: Element | undefined = (node as Partial<ShadowRoot>).host;
+      if (host) outside = true;
+      node = node.parentNode ?? host ?? null;
+    }
+    return document;
+  }
+  /** Focus inside open shadow roots (including delegatesFocus hosts) reports the host. */
+  function deepActiveElement(): Element | null {
+    let active = document.activeElement;
+    for (let depth = 0; depth < SHADOW_LIMITS.depth; depth++) {
+      const inner: Element | null | undefined = active?.shadowRoot?.activeElement;
+      if (!inner) break;
+      active = inner;
+    }
+    return active;
+  }
   async function fill(root: Document | HTMLFormElement): Promise<void> {
     if (busy) return;
     const fields = eligible(root);
@@ -87,32 +119,44 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   }
   const rememberTarget = (event: MouseEvent) => {
     if (!event.isTrusted) return;
-    const element = event.target;
-    target =
-      element instanceof view.HTMLInputElement ||
-      element instanceof view.HTMLTextAreaElement ||
-      element instanceof view.HTMLSelectElement
-        ? element
-        : null;
+    // The composed path starts inside open shadow roots; closed roots stay retargeted.
+    const element = event.composedPath()[0] ?? event.target;
+    target = isControl(element) ? element : null;
   };
   document.addEventListener('contextmenu', rememberTarget, true);
   const receive = (message: Partial<FormFillTrigger>, sender: chrome.runtime.MessageSender) => {
     if (message?.type !== 'SOLID_FORMFILL_TRIGGER' || sender.id !== chrome.runtime.id || sender.tab)
       return;
-    const active = target ?? document.activeElement;
-    if (
-      !(
-        active instanceof view.HTMLInputElement ||
-        active instanceof view.HTMLTextAreaElement ||
-        active instanceof view.HTMLSelectElement
-      )
-    )
-      return;
-    void fill(active.form ?? document);
+    const active = target ?? deepActiveElement();
+    if (!isControl(active)) return;
+    void fill(groupOf(active));
   };
   chrome.runtime.onMessage.addListener(receive);
 
+  const observed = {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: [
+      'autocomplete',
+      'type',
+      'disabled',
+      'readonly',
+      'hidden',
+      'inert',
+      'style',
+      'class',
+      'form',
+      'name',
+      'id',
+      'slot',
+    ],
+  };
   function scan(): void {
+    // Mutations inside a shadow root do not reach a document observer: watch each open
+    // root found. Observing a root again only replaces its options.
+    const shadow = scanOpenShadowRoots(document);
+    for (const root of shadow.roots) observer.observe(root, observed);
     for (const [form, icon] of icons) {
       if (
         !form.isConnected ||
@@ -123,12 +167,12 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
         icons.delete(form);
       }
     }
-    for (const form of document.forms) {
+    for (const form of [...document.forms, ...shadow.forms]) {
       if (icons.has(form)) continue;
       const first = eligible(form)[0]?.element;
       if (!first) continue;
       const host = document.createElement('span');
-      host.setAttribute('data-solid-formfill', '');
+      host.setAttribute(OWN_HOST_ATTRIBUTE, '');
       const shadow = host.attachShadow({ mode: 'closed' });
       const style = document.createElement('style');
       style.textContent =
@@ -147,33 +191,21 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
         void fill(form);
       });
       shadow.append(style, button);
+      // Beside a slotted field, the icon is rendered only if it takes the same slot.
+      if (first.slot) host.slot = first.slot;
       first.insertAdjacentElement('afterend', host);
       icons.set(form, { host, first });
     }
   }
   const observer = new view.MutationObserver(scan);
-  observer.observe(document, {
-    subtree: true,
-    childList: true,
-    attributes: true,
-    attributeFilter: [
-      'autocomplete',
-      'type',
-      'disabled',
-      'readonly',
-      'hidden',
-      'inert',
-      'style',
-      'class',
-      'form',
-      'name',
-      'id',
-    ],
-  });
+  observer.observe(document, observed);
+  // Attaching a shadow root produces no mutation record; a later focus rescans.
+  document.addEventListener('focusin', scan, true);
   scan();
   return () => {
     observer.disconnect();
     document.removeEventListener('contextmenu', rememberTarget, true);
+    document.removeEventListener('focusin', scan, true);
     chrome.runtime.onMessage.removeListener(receive);
     for (const { host } of icons.values()) host.remove();
   };

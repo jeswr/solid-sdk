@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installFormFill } from '../src/content/formfill-controller';
 import type { FormFillResponse } from '../src/shared/messages';
+import { attachShadowTemplates } from './fixtures/forms/corpus';
 
 let dom: JSDOM;
 let cleanup: () => void;
@@ -10,10 +11,16 @@ let receive: (message: unknown, sender: unknown) => void;
 let roots: ShadowRoot[];
 let send: ReturnType<typeof vi.fn>;
 let response: FormFillResponse;
+/** The page's own attachShadow, for roots a test attaches after the controller starts. */
+let pageAttachShadow: Element['attachShadow'];
+let closedPageRoots: ShadowRoot[];
 const html = `<form><label>Name<input id="name" autocomplete="name"></label><label>Address<input id="address" autocomplete="street-address"></label><input id="password" type="password"><button type="submit">Submit</button></form>`;
 function mount(content = html, url = 'https://shop.example/checkout') {
   dom = new JSDOM(content, { url });
+  // Declarative shadow DOM in the fixture becomes the page's own roots, before the spy.
+  closedPageRoots = attachShadowTemplates(dom.window.document);
   const original = dom.window.Element.prototype.attachShadow;
+  pageAttachShadow = original;
   vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (
     this: Element,
     init: ShadowRootInit,
@@ -194,4 +201,156 @@ it('refuses cross-origin iframe icons and worker triggers locally', async () => 
   (frame.document.getElementById('name') as HTMLInputElement).focus();
   receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
   expect(send).not.toHaveBeenCalled();
+});
+
+const shadowHtml = `<form id="light"><x-field><template shadowrootmode="open" shadowrootdelegatesfocus>
+    <div id="wrap"><input id="name" autocomplete="name"></div></template></x-field>
+  <x-field><template shadowrootmode="open"><x-inner><template shadowrootmode="open">
+    <input id="address" autocomplete="street-address"></template></x-inner></template></x-field>
+  <x-field><template shadowrootmode="closed"><input id="closed" autocomplete="email"></template></x-field>
+  <x-field><template shadowrootmode="open"><input id="card" autocomplete="cc-number"></template></x-field>
+  <button type="submit">Submit</button></form>`;
+/** Test-side lookup through open roots. */
+function deep(id: string, root: ParentNode = dom.window.document): HTMLInputElement | null {
+  const direct = root.querySelector<HTMLInputElement>(`#${id}`);
+  if (direct) return direct;
+  for (const element of Array.from(root.querySelectorAll('*'))) {
+    const found = element.shadowRoot && deep(id, element.shadowRoot);
+    if (found) return found;
+  }
+  return null;
+}
+const requests = () => send.mock.calls.filter(([m]) => m.type === 'SOLID_FORMFILL_REQUEST');
+
+it('puts the icon beside the first open-shadow field of a light form and never enters a closed root', async () => {
+  mount(shadowHtml);
+  expect(roots).toHaveLength(1);
+  const host = deep('name')!.nextElementSibling!;
+  expect(host.hasAttribute('data-solid-formfill')).toBe(true);
+  expect(host.shadowRoot).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  // Focus lands on the delegating host; the worker trigger resolves the inner control.
+  deep('name')!.focus();
+  expect(dom.window.document.activeElement?.localName).toBe('x-field');
+  response = {
+    origin: 'https://shop.example',
+    values: [
+      { field: 'name', category: 'contact', value: 'Alex' },
+      { field: 'street-address', category: 'address', value: '42 Sample Street' },
+      { field: 'email', category: 'contact', value: 'alex@example.test' },
+    ],
+  };
+  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send.mock.calls[0][0].fields).toEqual([
+    { field: 'name', category: 'contact' },
+    { field: 'street-address', category: 'address' },
+  ]);
+  expect(deep('name')!.value).toBe('Alex');
+  expect(deep('address')!.value).toBe('42 Sample Street');
+  expect(deep('card')!.value).toBe('');
+  expect(closedPageRoots[0].querySelector('input')!.value).toBe('');
+  expect(send.mock.calls[1][0]).toEqual({ type: 'SOLID_FORMFILL_REPORT', filled: 2, skipped: 0 });
+});
+
+it('gives a form inside an open shadow root its own icon and fill group', async () => {
+  mount(`<x-checkout><template shadowrootmode="open"><form><input id="name" autocomplete="name">
+    </form></template></x-checkout><input id="outside" autocomplete="email">`);
+  expect(roots).toHaveLength(1);
+  expect(deep('name')!.nextElementSibling!.hasAttribute('data-solid-formfill')).toBe(true);
+  deep('name')!.focus();
+  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send.mock.calls[0][0].fields).toEqual([{ field: 'name', category: 'contact' }]);
+});
+
+it('fills the whole document for an open-shadow control that no form surrounds', async () => {
+  mount(`<x-field><template shadowrootmode="open"><form id="unrelated"></form>
+    <input id="name" form="missing" autocomplete="name"></template></x-field>
+    <input id="outside" autocomplete="street-address">`);
+  expect(roots).toHaveLength(0);
+  deep('name')!.focus();
+  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send.mock.calls[0][0].fields).toEqual([
+    { field: 'street-address', category: 'address' },
+    { field: 'name', category: 'contact' },
+  ]);
+});
+
+it('does not resolve focus into a closed root', () => {
+  mount(`<form><x-field><template shadowrootmode="closed" shadowrootdelegatesfocus>
+    <input id="closed" autocomplete="email"></template></x-field></form>`);
+  closedPageRoots[0].querySelector('input')!.focus();
+  expect(dom.window.document.activeElement?.localName).toBe('x-field');
+  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  expect(roots).toHaveLength(0);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('rechecks shadow fields after the preview: a wrapper hidden meanwhile is not written', async () => {
+  mount(shadowHtml);
+  let release!: (value: FormFillResponse) => void;
+  send.mockImplementation((message: { type: string }) =>
+    message.type === 'SOLID_FORMFILL_REQUEST'
+      ? new Promise<FormFillResponse>((resolve) => {
+          release = resolve;
+        })
+      : Promise.resolve(),
+  );
+  deep('name')!.focus();
+  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  await vi.waitFor(() => expect(requests()).toHaveLength(1));
+  // The page hides one field and swaps the other for a look-alike while the preview is open.
+  deep('wrap')!.toggleAttribute('hidden');
+  const address = deep('address')!;
+  const swapped = address.cloneNode() as HTMLInputElement;
+  address.replaceWith(swapped);
+  release({
+    origin: 'https://shop.example',
+    values: [
+      { field: 'name', category: 'contact', value: 'Alex' },
+      { field: 'street-address', category: 'address', value: '42 Sample Street' },
+    ],
+  });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(deep('name')!.value).toBe('');
+  expect(address.value).toBe('');
+  expect(swapped.value).toBe('');
+  expect(send.mock.calls[1][0]).toEqual({ type: 'SOLID_FORMFILL_REPORT', filled: 0, skipped: 2 });
+});
+
+it('rescans when a field appears inside an observed open root', async () => {
+  mount(
+    '<form><x-field><template shadowrootmode="open"><p>Loading</p></template></x-field></form>',
+  );
+  expect(roots).toHaveLength(0);
+  dom.window.document
+    .querySelector('x-field')!
+    .shadowRoot!.append(
+      Object.assign(dom.window.document.createElement('input'), { autocomplete: 'name' }),
+    );
+  await vi.waitFor(() => expect(roots).toHaveLength(1));
+});
+
+it('finds a root attached after the scan when focus next moves, since attachShadow is silent', async () => {
+  mount('<form><x-field></x-field></form><button id="elsewhere">Other</button>');
+  const root = pageAttachShadow.call(dom.window.document.querySelector('x-field')!, {
+    mode: 'open',
+  });
+  root.innerHTML = '<input id="name" autocomplete="name">';
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(roots).toHaveLength(0);
+  dom.window.document.getElementById('elsewhere')!.focus();
+  expect(roots).toHaveLength(1);
+  cleanup();
+  expect(deep('name')!.nextElementSibling).toBeNull();
+});
+
+it('gives the icon the slot of a slotted first field, so the component renders it', () => {
+  mount(`<form><x-row><template shadowrootmode="open"><slot name="control"></slot></template>
+    <input id="name" slot="control" autocomplete="name"></x-row></form>`);
+  const host = deep('name')!.nextElementSibling!;
+  expect(host.getAttribute('slot')).toBe('control');
+  expect(host.assignedSlot).not.toBeNull();
 });
