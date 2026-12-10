@@ -27,7 +27,7 @@ export function planSkip(
   const original = structuredClone(plan.original);
   // Skipping the final counted occurrence ends the series, but nothing was completed: no
   // completion time is recorded for it (int10 533-4).
-  if (!plan.copy) original.endedAt = previous.endedAt;
+  if (!plan.copy) delete original.endedAt;
   return {
     kind: plan.copy ? "advance" : "close",
     original,

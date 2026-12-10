@@ -92,8 +92,8 @@ describe("detail recurrence adapter", () => {
     expect(() => fromEditorRule(rule, due)).toThrow();
   });
   it.each<EditorRule>([
-    { freq: "MONTHLY", interval: 1, byDay: ["MO", "TU"], bySetPos: 2 } as EditorRule,
-    { freq: "MONTHLY", interval: 1, byDay: ["MO"], bySetPos: 3, byMonthDay: [4] } as EditorRule,
+    { freq: "MONTHLY", interval: 1, byDay: ["Monday", "Tuesday"], bySetPos: 2 },
+    { freq: "MONTHLY", interval: 1, byDay: ["Monday"], bySetPos: 3, byMonthDay: [4] },
   ])("reports an ordinal the model cannot hold as a RangeError (int10 533-5) %j", (rule) => {
     expect(() => fromEditorRule(rule, due)).toThrow(RangeError);
   });
