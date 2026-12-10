@@ -74,28 +74,43 @@ permissions, before the lossy roles projection. Its result is `{ private: true }
 `modes` (lowercase access modes), and `reason` (`non-owner`, `unknown`, `unrepresentable`,
 `unsupported-model`, `not-storage-root`, or `undecided`, which only `checkOwnerOnlyAuto` returns). No policy text, principal identifiers or error messages are returned.
 The only allowed owner is the exact supplied WebID; listing another owner is non-owner access.
+An optional `signal` goes on every HEAD and access-document read; once it aborts the check
+rejects with its reason, even if a request ignores it. Without one the walk is bounded in count
+(64 resources, 1 MiB per document) but not in time.
 
-Use `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal? })`
+Use `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`
 when a Solid document's parent containers may need provisioning. The factory returns
 an async boolean verifier callable as `verify(url)`. It lazily opens storage, creates missing containers
 parent-first at their exact URLs, and verifies each resulting container and the policy of
 an existing target. It never sends the document body. Use a storage transport that observes
 the run signal throughout policy reads. A failed privacy proof resolves to `false`; a scope
 violation, abort, or failure while probing or creating a destination can reject. Use
-`checkOwnerOnly` directly for an existing resource or container.
+`checkOwnerOnly` directly for an existing resource or container. Only `beforeWrite(url, guard)`
+honours a session's refusal; plain `verify(url)` may still create missing empty containers (only
+under a parent proven owner-only). Its single client observes the run signal, so a cancellation
+can interrupt a dispatched container create. Without `acpDialect` (trusted deployment knowledge,
+as for `checkOwnerOnly`) both factories verify WAC pods only: on an ACP pod every check is false.
+A rejected `openStorage` is not cached; the next call opens again.
 
-Use `createOwnerOnlyDestinationChecks({ podRoot, ownerWebId, openStorage, signal? })` to
+Use `createOwnerOnlyDestinationChecks({ podRoot, ownerWebId, openStorage, signal?, acpDialect?,
+confirmationTimeoutMs? })` to
 verify before writing and confirm the written version afterward. It returns
 `verifyPrivateDestination(url)` and `confirmPrivateWrite(url, { etag }, observeEtag?)`.
 Both factories expose `beforeWrite(url, guard)` on the verifier. Pass a `MutationGuard`
 (`() => Promise<never> | undefined`) to recheck the session immediately before each
 missing container is created. A returned promise rejects verification with the refusal.
 The factory passes the run signal to `openStorage` for verification and opens storage without
-that signal for confirmation. Confirmation requires an exact HEAD 200 with a strong ETag
+that signal for confirmation and for creating missing containers, so a cancelled run never
+interrupts a dispatched container create. Confirmation requires an exact HEAD 200 with a strong ETag
 that matches the supplied write ETag, if present. The resource HEAD during policy discovery
 and the final revalidation must see the same version. Confirmation also checks the containing
-policy. If supplied, `observeEtag` receives the first strong validator before the policy checks.
-Treat false or rejection as a refusal.
+policy. If supplied, `observeEtag` receives the first strong validator before the policy checks,
+and with a write ETag only when it equals that ETag (or a weak write ETag's opaque tag, which
+cannot bind confirmation but still identifies the version), so a bound confirmation never reports
+another version. Without a write ETag the observed validator is the only one there is, and it may
+belong to a concurrent replacement: callers should not delete on it alone. Each confirmation has
+a deadline (`confirmationTimeoutMs`, default 30 000) carried by its requests; at the deadline it
+resolves `false` even if a request never settles. Treat false or rejection as a refusal.
 
 `checkOwnerOnly` uses the same public `storage` and optional trusted `acpDialect: 'css' | 'ess'`
 inputs as `createAccessClient`, plus `url` and `ownerWebId`. It follows advertised access
@@ -672,9 +687,12 @@ that a document inherits its folder's access instead of carrying its own. Its `v
 (`<doc> pa:sealedBy <webId>`, `pa:` = `https://jeswr.org/ns/pod-access#`), conditionally on its
 ETag and keeping every other statement; `isSealed(url, options)` reads it, counting only the
 caller's seal on the resource's own document (never an inherited one); `unsealAccess` removes it
-(a no-op without an own document). Only an agent with Control on the resource can write the seal,
-so it records that its owner verified what the resource governs (for example that a folder was
-empty when it was made owner-only). Seal last, after that verification, so a failure part-way
+(a no-op without an own document). Changing a seal needs a strong ETag on the access document
+(`precondition-required` otherwise, including for a weak `W/` validator). Only an agent with
+Control on the resource can write the seal, so it records that an agent with Control wrote the named
+WebID's seal, not that the named WebID wrote it: treat it as the owner's verification of what the
+resource governs (for example that a folder was empty when it was made owner-only) only where the
+owner alone holds Control. Seal last, after that verification, so a failure part-way
 leaves the resource unsealed. Role edits keep the seal: unseal before widening access. An editor
 that rewrites the access document without unknown statements drops the seal, so treat "unsealed"
 as "ask the owner", never as "delete".
@@ -700,7 +718,9 @@ any extra top-level folder named in `reserved`, with everything under them, `.ac
 documents, queries, fragments, empty segments, path parameters (a raw `;`, including `..;/`;
 an encoded `%3B` is a literal character and allowed), ambiguous percent-encodings and Windows
 aliases (a segment ending in a dot or space, raw or `%20`, and `::`), compared case-insensitively
-by decoded path.
+by decoded path. It also refuses a target that is not already in its serialised form
+(`new URL(target).href`) and any userinfo in the target or `storage`, so it is safe on its own
+without scoping the target first.
 
 ```ts
 import { readGrants, setGrants } from "@jeswr/pod-access/roles";

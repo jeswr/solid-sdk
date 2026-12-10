@@ -44,12 +44,17 @@ resource only after URL normalisation. Preserve 100% coverage and document read-
 check neither locks policies nor proves caller write access.
 
 For nominal Solid document destinations whose parents may be missing, use root
-`createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal? })`.
+`createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`
+(without `acpDialect` ACP pods always refuse).
 It returns an async boolean verifier, lazily opens the selected storage, and may create
 empty parents at exact URLs before checking each parent and an existing target's own policy.
 For a session guard, use the verifier's `beforeWrite(url, guard)` variant. It checks
 the guard immediately before each missing container is created and propagates any refusal.
 Treat false or rejection as a refusal. Keep policy reads on the signal-aware run transport.
+`createOwnerOnlyDestinationChecks` creates containers and confirms through a client opened without
+the run signal; confirmation has its own deadline (`confirmationTimeoutMs`, default 30 s) and only
+reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an
+optional `signal`. Rejected `openStorage` promises are never cached.
 For already existing resources and containers, use `checkOwnerOnly` directly.
 
 Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models
