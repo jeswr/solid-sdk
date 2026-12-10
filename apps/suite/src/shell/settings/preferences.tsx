@@ -167,7 +167,6 @@ const OWN_TOASTER = [
   "/dev",
   "/docs",
   "/tasks",
-  "/notes",
   "/contacts",
   "/money",
   "/music",

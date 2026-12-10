@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { Toaster, toast } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { encodeRef } from "../src/lib/refs";
-import { click, h, mount } from "./drive-ui-dom";
+import { act, click, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   path: "/notes",
@@ -100,4 +101,25 @@ it("keeps a moving note open until navigation completes, then forgets the old it
   mocks.path = `/notes/n/${encodeRef(url)}`;
   await ui.render(h(NotesApp, { children: null }));
   expect(ui.host.querySelector('[data-category="not-found"]')).toBeTruthy();
+});
+
+it("leaves the shell's toast region the only one on /notes, so a toast outlives leaving Notes", async () => {
+  mocks.path = "/notes";
+  const regions = () => document.querySelectorAll('section[aria-label^="Notifications"]');
+  // The shell's AppearanceEffect mounts the Toaster beside the route content on /notes.
+  const ui = await mount(h("div", null, h(Toaster), h(NotesApp, { children: null })));
+  expect(regions()).toHaveLength(1);
+  await act(() => {
+    toast("3 notes are still waiting on this device", { duration: Number.POSITIVE_INFINITY });
+  });
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain("3 notes are still waiting on this device"),
+  );
+  // Signing out replaces the route with /welcome: Notes unmounts, the shell region stays.
+  await ui.render(h("div", null, h(Toaster)));
+  expect(regions()).toHaveLength(1);
+  expect(document.body.textContent).toContain("3 notes are still waiting on this device");
+  await act(() => {
+    toast.dismiss();
+  });
 });

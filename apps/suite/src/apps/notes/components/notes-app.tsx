@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { IconButton, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
+import { IconButton, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { Grid2X2, List } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -245,13 +245,14 @@ function SessionGate({ children }: { children: ReactNode }) {
     </NotesProvider>
   );
 }
+// Notes toasts render in the shell's toast region, which stays mounted across navigation, so
+// a notice raised here (for example while signing out) is not lost when the route leaves /notes.
 export function NotesApp({ children }: { children: ReactNode }) {
   return (
     <PodSessionProvider>
       <ShortcutsProvider>
         <SessionGate>{children}</SessionGate>
       </ShortcutsProvider>
-      <Toaster position="bottom-center" />
     </PodSessionProvider>
   );
 }
