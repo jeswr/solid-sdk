@@ -27,7 +27,8 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   (including 5xx, 429, fetch errors and pod discovery) fails the row, which waits for Retry or
   Discard. The pod client is created once per connection. Without a working IndexedDB (no
   factory, a failed open, or a failed enqueue) rows are kept in memory and sent directly, with
-  the same Retry and Discard. Legacy localStorage queues are imported once (including failed
+  the same Retry and Discard; each also keeps a copy in the legacy localStorage envelope until
+  it is sent or discarded, so it survives Chat unmounting or a reload. Legacy localStorage queues are imported once (including failed
   status); a rejected entry is skipped, and every processed per-room key, including empty,
   invalid or non-array ones, is removed. Successful and timeline-acknowledged entries are pruned
   from IndexedDB.

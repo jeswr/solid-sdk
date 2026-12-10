@@ -369,6 +369,27 @@ export class ChatOutbox {
     }
     return entries;
   }
+  /**
+   * Keep a copy of a row that is sent directly (no usable queue, a failed enqueue, or a room the
+   * queue cannot replay) in the legacy localStorage envelope, so it survives Chat unmounting or a
+   * reload (int12 delta D7): the next mount imports or holds it like any legacy row. The copy goes
+   * once the row is sent or discarded; without storage the row still lives in memory.
+   */
+  private keepLocally(item: Outgoing) {
+    const local = new ChatLocalState(this.client.webId);
+    const stored = local.read("outbox", item.room);
+    const rest = (Array.isArray(stored) ? stored : []).filter(
+      (value) => value?.localId !== item.localId,
+    );
+    const value = {
+      localId: item.localId,
+      at: item.at.toISOString(),
+      draft: item.draft,
+      status: "sending",
+      ...(item.inReplyTo !== undefined ? { inReplyTo: item.inReplyTo } : {}),
+    };
+    if (local.write("outbox", item.room, [...rest, value])) this.legacy.add(item.id);
+  }
   /** Show a legacy entry that only lives in memory; its localStorage copy goes once it is sent. */
   private hold(item: Outgoing) {
     this.legacy.add(item.id);
@@ -636,7 +657,10 @@ export class ChatOutbox {
     this.update([...this.entries, item]);
     await this.ready;
     const connection = this.connection;
-    if (!connection || item.unsaved) return this.deliverDirect(item);
+    if (!connection || item.unsaved) {
+      this.keepLocally(item);
+      return this.deliverDirect(item);
+    }
     let queued: OutboxItem;
     try {
       const enqueue = this.enqueue(connection, item);
@@ -647,6 +671,7 @@ export class ChatOutbox {
       queued = await enqueue.finally(() => this.enqueuing.delete(item.id));
     } catch {
       // A quota or storage error after opening: this entry is sent directly instead.
+      this.keepLocally(item);
       return this.deliverDirect(item);
     }
     this.patch(item.id, (entry) => ({ ...entry, queueId: queued.id }));
