@@ -226,7 +226,8 @@ describe("Tasks cache and pure optimistic helpers", () => {
       setItem: (key: string, value: string) => void values.set(key, value),
       removeItem: (key: string) => void values.delete(key),
     };
-    const journal = archiveJournal("archives", storage);
+    const tab = (owner: string) => archiveJournal("archives", storage, { owner, locks: undefined });
+    const journal = tab("left");
     const left = new TasksCache(store, vi.fn(), webId, undefined, journal);
     await left.start();
     // The page unloads while the archive is still reading: its write never reaches the pod.
@@ -234,11 +235,16 @@ describe("Tasks cache and pure optimistic helpers", () => {
     pod.intercept = (request) => (request.method === "PUT" ? stalled.promise : undefined);
     void left.archiveProject(home);
     expect(left.getSnapshot().archived?.map((project) => project.url)).toEqual([home.url]);
-    await vi.waitFor(() =>
-      expect(journal.entries()).toEqual([{ url: home.url, children: "promote" }]),
-    );
+    expect(journal.entries()).toEqual([
+      expect.objectContaining({
+        url: home.url,
+        kind: "archive",
+        children: "promote",
+        owner: "left",
+      }),
+    ]);
     pod.intercept = undefined;
-    const reloaded = new TasksCache(store, vi.fn(), webId, undefined, journal);
+    const reloaded = new TasksCache(store, vi.fn(), webId, undefined, tab("reloaded"));
     await reloaded.start();
     await vi.waitFor(async () =>
       expect((await store.readProject(home.url)).tracker.archivedAt).toBeInstanceOf(Date),
@@ -246,16 +252,91 @@ describe("Tasks cache and pure optimistic helpers", () => {
     await vi.waitFor(() => expect(journal.entries()).toEqual([]));
     expect(reloaded.getSnapshot().archived?.map((project) => project.url)).toEqual([home.url]);
     // Already archived on the pod: a stale entry is dropped without another write.
-    journal.add({ url: home.url, children: "promote" });
+    values.set(
+      "archives",
+      JSON.stringify([
+        { url: home.url, kind: "archive", children: "promote", owner: "gone", at: Date.now() },
+      ]),
+    );
     const writes = pod.mutations().length;
-    await new TasksCache(store, vi.fn(), webId, undefined, journal).start();
-    expect(journal.entries()).toEqual([]);
+    await new TasksCache(store, vi.fn(), webId, undefined, tab("third")).start();
+    await vi.waitFor(() => expect(journal.entries()).toEqual([]));
     expect(
       pod
         .mutations()
         .slice(writes)
         .filter((request) => request.url === home.url),
     ).toEqual([]);
+  });
+  it("journals a restore and a Retry from the archive's failure toast (sst-3bcb)", async () => {
+    const { pod, store } = await setup();
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
+    };
+    const tab = (owner: string) => archiveJournal("archives", storage, { owner, locks: undefined });
+    const journal = tab("one");
+    const failures = vi.fn();
+    const cache = new TasksCache(store, failures, webId, undefined, journal);
+    await cache.start();
+    const home = await cache.createProject("Home");
+    if (!home) throw new Error("Expected project");
+    // The archive fails: its failure toast offers a Retry, which is journalled again.
+    pod.intercept = (request) =>
+      request.method === "PUT" && request.url === home.url
+        ? new Response(null, { status: 500 })
+        : undefined;
+    expect(await cache.archiveProject(home)).toBeUndefined();
+    expect(journal.entries()).toEqual([]);
+    const retry = failures.mock.calls.at(-1)?.[1] as () => void;
+    const stalled = deferred<Response | undefined>();
+    pod.intercept = (request) => (request.method === "PUT" ? stalled.promise : undefined);
+    retry();
+    await vi.waitFor(() =>
+      expect(journal.entries()).toEqual([expect.objectContaining({ kind: "archive" })]),
+    );
+    stalled.resolve(new Response(null, { status: 500 }));
+    await vi.waitFor(() => expect(journal.entries()).toEqual([]));
+    pod.intercept = undefined;
+    await cache.archiveProject(home, "promote");
+    expect((await store.readProject(home.url)).tracker.archivedAt).toBeInstanceOf(Date);
+    // A restore the page leaves before it lands runs again on the next start.
+    const restoring = deferred<Response | undefined>();
+    pod.intercept = (request) => (request.method === "PUT" ? restoring.promise : undefined);
+    void cache.restoreProject(home);
+    expect(journal.entries()).toEqual([
+      expect.objectContaining({ url: home.url, kind: "unarchive", owner: "one" }),
+    ]);
+    pod.intercept = undefined;
+    const reloaded = new TasksCache(store, vi.fn(), webId, undefined, tab("two"));
+    await reloaded.start();
+    await vi.waitFor(async () =>
+      expect((await store.readProject(home.url)).tracker.archivedAt).toBeUndefined(),
+    );
+    await vi.waitFor(() => expect(journal.entries()).toEqual([]));
+    // Already restored on the pod: nothing to resume.
+    values.set(
+      "archives",
+      JSON.stringify([{ url: home.url, kind: "unarchive", owner: "gone", at: Date.now() }]),
+    );
+    const writes = pod.mutations().length;
+    await new TasksCache(store, vi.fn(), webId, undefined, tab("three")).start();
+    await vi.waitFor(() => expect(journal.entries()).toEqual([]));
+    expect(
+      pod
+        .mutations()
+        .slice(writes)
+        .filter((request) => request.url === home.url),
+    ).toEqual([]);
+    // Without a journal, a restore still runs.
+    const plain = new TasksCache(store, vi.fn(), webId);
+    await plain.start();
+    await plain.archiveProject(
+      plain.getSnapshot().projects.find((p) => p.url === home.url) ?? home,
+    );
+    expect(await plain.restoreProject(home)).toBe(1);
   });
   it("retains a cached empty list during refresh and re-reads when a notification arrives mid-read", async () => {
     const { cache, store, inbox } = await setup();
