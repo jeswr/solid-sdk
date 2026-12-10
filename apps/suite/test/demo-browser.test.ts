@@ -296,7 +296,7 @@ it("resets persisted files and invalidates the old facade", async () => {
   expect(fresh.has(`${DEMO_ROOT}drive/notes.md`)).toBe(true);
 });
 
-it("discards the demo account's unsent Chat messages, so none replay into the fresh pod (#601 F14)", async () => {
+it("discards the demo account's unsent Chat messages, so none replay into the fresh pod (PR 601 F14)", async () => {
   storage();
   const { createOutbox } = await import("@jeswr/suite-sdk/offline");
   const { chatOutboxNamespace } = await import("../src/apps/chat/state/outbox");

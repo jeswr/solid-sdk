@@ -17,7 +17,7 @@ async function pending(identity: string, root: string) {
   return items;
 }
 
-describe("discardUnsentChat (#601 F6, F14)", () => {
+describe("discardUnsentChat (PR 601 F6, F14)", () => {
   it("deletes this account's queued messages, legacy copies and drafts, and nothing else", async () => {
     const data = stubLocalStorage();
     const mine = new ChatLocalState(webId);

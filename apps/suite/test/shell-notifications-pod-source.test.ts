@@ -289,7 +289,7 @@ it("uses the account storage root when validating own-pod room paths", async () 
   expect(notifications[1]).not.toHaveProperty("href");
 });
 
-it("never lets a newer Offer for the same room replace one with another sender or text (#600 F14)", async () => {
+it("never lets a newer Offer for the same room replace one with another sender or text (PR 600 F14)", async () => {
   const room = "https://pod.example/chat/rooms/team/";
   const genuine = {
     type: "Offer",

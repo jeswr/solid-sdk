@@ -1160,7 +1160,7 @@ describe("several accounts from one backend (SH-03)", () => {
 it.each([
   ["signOut", [one]],
   ["signOutAll", [one, two]],
-] as const)("deletes unsent Chat text of every account %s removes (#601 F6)", async (action, removed) => {
+] as const)("deletes unsent Chat text of every account %s removes (PR 601 F6)", async (action, removed) => {
   await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
   await act(() => accounts[action]());
   expect(chat.discard.mock.calls).toEqual(removed.map((account) => [account]));

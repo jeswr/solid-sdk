@@ -21,7 +21,7 @@ const direct = () => ({
   },
 });
 
-describe("automatic retry of transient failures (#601 F9)", () => {
+describe("automatic retry of transient failures (PR 601 F9)", () => {
   it.each([
     ["queued", {}],
     ["direct", direct()],
