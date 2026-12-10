@@ -973,16 +973,29 @@ async function addOnce(
   // The descriptor is written last and conditionally: refuse before any grant if it cannot be.
   const ifMatch = strongEtag(index.etag);
   const members = [...listed, ...added].filter((member) => member !== actor);
+  // Security L3: every grant below comes from the list read above. If the list changed since
+  // (another tab removed someone), writing it could give a removed person access again after
+  // their removal's recheck. So each ACL sync is preceded by a fresh read of the descriptor, and
+  // a different version aborts the attempt as a conflict: the add reruns from the new list. Only
+  // a write already in flight when the list changes can still carry the old list; the rerun (or
+  // the recheck after a failed add) takes that grant away again.
+  const current = async () => {
+    const now = await loadChat(fetch, base, index.url);
+    if (now.etag !== index.etag) throw new ChatIoError(412, now.etag);
+  };
   for (const member of added) {
     const own = await memberContainer(container, member);
     await ensureContainer(fetch, base, own);
     granted.set(own, member);
+    await current();
     await syncAcl(fetch, base, own, (acl) => buildRoomAcl(own, acl, actor, members, "v2", member));
   }
   for (const { url, owner } of layout.memberContainers) {
+    await current();
     granted.set(url, owner);
     await syncAcl(fetch, base, url, (acl) => buildRoomAcl(url, acl, actor, members, "v2", owner));
   }
+  await current();
   granted.set(container, undefined);
   await syncAcl(fetch, base, container, (acl) =>
     buildRoomAcl(container, acl, actor, members, "v2"),

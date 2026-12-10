@@ -149,7 +149,9 @@ generated model under sst-m3nr.
 `removeRoomMembers` (v2, creator only, never the creator, never a DM) unlists people first under
 If-Match (rerun on 412), then runs the same access recheck as `addRoomMembers`, so the removed
 lose Read everywhere and Write on their folder; an unconfirmed recheck rejects with
-`access-unverified`. Their folder stays described: `readRoomLayout` returns it in
+`access-unverified`. An add reads the descriptor again before each ACL sync and reruns on a
+changed version, so an add started from the list before a removal (another tab) cannot grant the
+removed person access again (review L3). Their folder stays described: `readRoomLayout` returns it in
 `formerContainers`, which only read paths use (`readableContainers`: messages, reactions,
 files, creator moderation). `deleteAttachment` deletes only a Chat-named file directly in the
 actor's own v2 member folder. A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in

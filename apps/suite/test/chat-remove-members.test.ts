@@ -352,6 +352,90 @@ it("keeps rules the owner added, and adding a removed person back restores their
   await sendMessage(pod.as(BOB), ROOM, { id: "b3", author: BOB, content: "Back", at: AT });
 });
 
+it("never lets an add started from the pre-removal list grant a removed person again (L3)", async () => {
+  const Dave = "https://dave.example/#me";
+  // Tab B read the member list (Bob still on it) and pauses before a write; tab A removes Bob
+  // completely in between. "guard": before tab B's first ACL sync. "in-flight": while its first
+  // ACL write is already on its way.
+  for (const pause of ["guard", "in-flight"] as const) {
+    const pod = await setup();
+    const alice = pod.as(ALICE);
+    let removedAt = -1;
+    const stale: string[] = [];
+    const tabB: typeof fetch = async (target, init) => {
+      const url = String(target);
+      const method = init?.method ?? "GET";
+      const hit =
+        pause === "guard"
+          ? method === "PUT" && !url.endsWith(".acl")
+          : method === "PUT" && url.endsWith(".acl");
+      if (removedAt < 0 && hit) {
+        await removeRoomMembers(alice, ROOT, ROOM, ALICE, [BOB]);
+        removedAt = pod.calls.length;
+      }
+      const response = await alice(target, init);
+      if (removedAt >= 0 && method === "PUT" && url.endsWith(".acl")) {
+        const governed = url.slice(0, -4);
+        if (rules(pod, governed).some((rule) => rule.agent.has(BOB))) stale.push(governed);
+      }
+      return response;
+    };
+    const { added } = await addRoomMembers(tabB, ROOT, ROOM, ALICE, [Dave]);
+    expect(removedAt).toBeGreaterThan(0);
+    expect(added).toEqual([Dave]);
+    // Before the fix every remaining ACL of the stale attempt re-granted Bob. The write already
+    // in flight is conditional on the ACL it read, which the removal's recheck rewrote: it fails.
+    expect(stale).toEqual([]);
+    const layout = await layoutOf(pod);
+    expect(layout?.members).toEqual([ALICE, CAROL, Dave].sort());
+    const folders = [
+      ROOM,
+      ...(layout?.memberContainers ?? []).map(({ url }) => url),
+      await memberContainer(ROOM, BOB),
+    ];
+    expect(granted(pod, folders, BOB)).toEqual([]);
+    expect((await pod.as(BOB)(roomIndex(ROOM))).status).toBe(403);
+    await sendMessage(pod.as(Dave), ROOM, { id: "d1", author: Dave, content: "Hi", at: AT });
+  }
+});
+
+it("aborts an add whose member list changed before an ACL write, without writing it", async () => {
+  const Dave = "https://dave.example/#me";
+  const pod = await setup();
+  const alice = pod.as(ALICE);
+  // Every attempt finds the list changed just before its first ACL write: no ACL is written
+  // from a list that is no longer current, and the add gives up as a conflict.
+  let bump = 0;
+  const changing: typeof fetch = async (target, init) => {
+    const method = init?.method ?? "GET";
+    if (method === "PUT" && !String(target).endsWith(".acl")) {
+      const index = await loadChat(alice, ROOT, roomIndex(ROOM));
+      await alice(roomIndex(ROOM), {
+        method: "PUT",
+        headers: { "content-type": "text/turtle", "if-match": index.etag ?? "" },
+        body: `${await (await alice(roomIndex(ROOM))).text()}\n# ${bump++}`,
+      });
+    }
+    return alice(target, init);
+  };
+  pod.calls.length = 0;
+  await expect(addRoomMembers(changing, ROOT, ROOM, ALICE, [Dave])).rejects.toMatchObject({
+    status: 412,
+  });
+  expect(bump).toBe(3);
+  // Only the recheck after the failed add wrote ACLs, from the list as it was then.
+  const folders = [
+    ROOM,
+    ...(await Promise.all(
+      [ALICE, CAROL, BOB, Dave].map((person) => memberContainer(ROOM, person)),
+    )),
+  ];
+  expect(granted(pod, folders, Dave)).toEqual([]);
+  expect(pod.calls.some((call) => call.method === "PUT" && call.url === roomIndex(ROOM))).toBe(
+    true,
+  );
+});
+
 it("removes people through the client", async () => {
   const pod = createDemoPod({ root: ROOT });
   const client = new ChatClient(pod.fetch, ROOT, ALICE);
