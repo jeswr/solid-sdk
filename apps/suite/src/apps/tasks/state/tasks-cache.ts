@@ -1238,6 +1238,7 @@ export class TasksCache {
           // Only a confirmed 404/410 makes that ambiguous outcome successful.
           if (await optionalTask(current.url)) throw error;
         }
+        if (this.store.commentCleanupPending.includes(current.url)) this.reportCommentCleanup();
         return { result: true, commit: remove };
       },
       () => {
@@ -1248,6 +1249,21 @@ export class TasksCache {
       undefined,
       options.completedOnly,
     );
+  }
+  private commentCleanupReported = false;
+  /**
+   * The task is deleted but its comments are not (sst-fz69): say so once, with a Retry, instead
+   * of only a console warning. The store also retries on the next delete.
+   */
+  private reportCommentCleanup() {
+    if (this.commentCleanupReported) return;
+    this.commentCleanupReported = true;
+    this.onFailure(new Error("Couldn't remove the comments of a deleted task"), () => {
+      this.commentCleanupReported = false;
+      void this.store.retryCommentCleanup().then(() => {
+        if (this.store.commentCleanupPending.length) this.reportCommentCleanup();
+      });
+    });
   }
   /** Temporary visibility owned by the delayed-delete controller, independent of pod writes. */
   hideTask(url: string, hidden: boolean) {
