@@ -287,10 +287,11 @@ for (const [section, title] of [
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
     // The section's own controls load after its heading, and a scrollable main is keyboard
     // reachable only through an enabled control: audit the loaded page, not its placeholder.
+    // A disclosure's summary counts: on a demo account Storage has no other control.
     await expect(
       page
         .locator("#main-content")
-        .locator("a, button:enabled, input:enabled, select:enabled, textarea:enabled")
+        .locator("a, button:enabled, input:enabled, select:enabled, textarea:enabled, summary")
         .first(),
     ).toBeVisible();
     await capture(page, `settings-${section}`, info.project.name);
