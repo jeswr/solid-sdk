@@ -90,7 +90,22 @@ honours a session's refusal; plain `verify(url)` may still create missing empty 
 under a parent proven owner-only). Its single client observes the run signal, so a cancellation
 can interrupt a dispatched container create. Without `acpDialect` (trusted deployment knowledge,
 as for `checkOwnerOnly`) both factories verify WAC pods only: on an ACP pod every check is false.
+`acpDialect: 'detect'` runs every check through `checkOwnerOnlyAuto` instead, which takes the
+model and the ACP dialect from each access document (CSS `acl:*` or ESS `acp:*` modes), so a caller
+without deployment knowledge can verify ACP pods too. It stays fail closed: an undecided model, an
+ambiguous dialect or a document that changes between detection and check refuses, and a dialect
+read from a document only ever decides how that owner-controlled document's modes are read.
 A rejected `openStorage` is not cached; the next call opens again.
+
+When a verification that created missing containers then refuses (`false`), it removes those
+containers again, deepest first, so a refused copy leaves no empty folder behind (sst-uxnd E3).
+Only containers this call created are candidates; one another writer created first (a 412 on
+create) never is. Each delete lists the container, needs an empty listing with a validator, and
+is sent with `If-Match` on it through the client a run cancellation cannot stop, with the
+`confirmationTimeoutMs` deadline; `beforeWrite`'s guard is asked before each delete, and a
+refusal ends the clean-up quietly (the verdict stays `false`). The first container that cannot
+be removed ends it as well, since its parents are then not empty. Clean-up is best effort and
+never changes the verdict; a rejection (abort, guard refusal, failed create) removes nothing.
 
 Use `createOwnerOnlyDestinationChecks({ podRoot, ownerWebId, openStorage, signal?, acpDialect?,
 confirmationTimeoutMs? })` to

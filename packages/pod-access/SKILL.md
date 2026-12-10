@@ -45,7 +45,9 @@ check neither locks policies nor proves caller write access.
 
 For nominal Solid document destinations whose parents may be missing, use root
 `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`
-(without `acpDialect` ACP pods always refuse).
+(without `acpDialect` ACP pods always refuse; `acpDialect: 'detect'` checks through
+`checkOwnerOnlyAuto`, fail closed). A `false` verdict removes the empty containers that call
+created, deepest first (listing-bound If-Match, guard asked first, best effort; README).
 It returns an async boolean verifier, lazily opens the selected storage, and may create
 empty parents at exact URLs before checking each parent and an existing target's own policy.
 For a session guard, use the verifier's `beforeWrite(url, guard)` variant. It checks
