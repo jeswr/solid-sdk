@@ -69,13 +69,19 @@ An `expired` event sets the error “Your session ended. Sign in again.”. A fa
 once; if it fails again the error says the device may still hold the session. Login attempts receive abort signals;
 unmount and logout abort pending work. Cancellation does not call logout.
 
+`useSession().cancelLogin()` abandons the sign-in in flight, if any (for example when the user
+closes a sign-in dialog during an address lookup): it aborts the lookup or login, ignores its
+result, clears `pending`, the error and any issuer choice, and never calls logout. With nothing
+in flight it does nothing.
+
 Behaviour change against the Docs/Drive copies this package replaced: a login still in flight
 when the provider unmounts or the user signs out is now aborted through `login(hint, { signal })`,
 so pod-auth discards any grant it obtained; before, such a late login could still persist a
 session. Both cases are pinned in tests.
 
 `LoginScreen` accepts `appName`, `knownProviders` (comma-separated addresses), `homeIdp`,
-`homeIdpName` and `dev`. Its default home is `https://solidcommunity.net/`; remaining providers
+`homeIdpName`, `dev` and `as` (`"main"` by default; pass `"div"` inside a dialog or a page
+that already has a `main` landmark). Its default home is `https://solidcommunity.net/`; remaining providers
 come from pod-auth's directory. The sign-in card stylesheet is imported by the React entry.
 The fieldset reset is inline, so hosts need no `.login-sign-in` rule. Host applications retain
 their layout CSS and signed-in views and load suite-ui's tokens, theme, density and components

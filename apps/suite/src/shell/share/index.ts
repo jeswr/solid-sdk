@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
+export { DependentSharingAdapter, type DependentSharingOptions } from "./dependent-adapter";
 export { MemorySharingAdapter } from "./memory-adapter";
 export { RequestAccess } from "./request-access";
 export { ShareDialog, type ShareDialogProps, type ShareSaveEvent } from "./share-dialog";
