@@ -17,7 +17,10 @@ import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
  * refuses) is not kept at all, because a partial copy would look complete offline (Contacts).
  * With `evict`, the least recently read documents are dropped first instead, never those of the
  * newest saved load of each group (`begin(group)`: Calendar keeps its calendar list and its
- * current window); only when those alone are too large is the whole copy dropped.
+ * current window); only when those alone are too large is the whole copy dropped. Each kept
+ * document's groups are saved with it (`pinned`), so the protection survives a reload, and a
+ * document served from the copy while offline counts as read again: it becomes recent and is
+ * recorded by the loads running, as a document read from the pod would be.
  */
 
 /** The largest document body kept by default, in bytes (the apps' own RDF read limit). */
@@ -62,6 +65,10 @@ export interface ReadCacheOptions {
 /** One load's record of the documents it read (or found missing: null). */
 export interface CacheLoad {
   readonly id: number;
+}
+/** A saved document as stored: with eviction, the groups whose newest load read it. */
+interface StoredDocument extends CachedDocument {
+  pinned?: unknown;
 }
 interface ActiveLoad extends CacheLoad {
   group: string;
@@ -108,7 +115,7 @@ export class OfflineReadCache {
   private nextLoad = 0;
   /** The newest load saved so far; an older load finishing later is superseded. */
   private newestSaved = -1;
-  /** Each group's newest saved documents, which eviction never drops. */
+  /** Each group's newest saved documents, which eviction never drops (saved with the copy). */
   private readonly pinned = new Map<string, Set<string>>();
   constructor(
     private readonly storage: CacheStorage | null,
@@ -146,8 +153,33 @@ export class OfflineReadCache {
     } catch {
       /* A blocked store or a corrupt copy is no copy. */
     }
-    this.saved = new Map(Array.isArray(entries) ? entries.filter(valid) : []);
+    this.saved = new Map();
+    for (const [url, stored] of Array.isArray(entries) ? entries.filter(valid) : []) {
+      const { pinned, ...doc } = stored as StoredDocument;
+      // The protection of the previous session's newest loads, until each group saves again.
+      for (const group of Array.isArray(pinned) ? pinned : []) {
+        if (typeof group !== "string") continue;
+        const urls = this.pinned.get(group) ?? new Set<string>();
+        this.pinned.set(group, urls.add(url));
+      }
+      this.saved.set(url, doc);
+    }
     return this.saved;
+  }
+
+  /** The copy as stored: with eviction, each pinned document names the groups pinning it. */
+  private serialize(docs: Map<string, CachedDocument>): string {
+    if (!this.options.evict) return JSON.stringify([...docs]);
+    const groups = new Map<string, string[]>();
+    for (const [group, urls] of this.pinned) {
+      for (const url of urls) groups.set(url, [...(groups.get(url) ?? []), group]);
+    }
+    return JSON.stringify(
+      [...docs].map(([url, doc]) => {
+        const pinned = groups.get(url);
+        return pinned ? [url, { ...doc, pinned }] : [url, doc];
+      }),
+    );
   }
 
   wrap(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
@@ -161,9 +193,16 @@ export class OfflineReadCache {
       } catch (error) {
         if (signal?.aborted || !this.unreachable(error)) throw error;
         this.failures++;
-        const saved = method === "GET" && this.enabled !== false ? this.load().get(url) : undefined;
-        if (!saved) throw error;
+        const copy = method === "GET" && this.enabled !== false ? this.load() : undefined;
+        const saved = copy?.get(url);
+        if (!copy || !saved) throw error;
         this.hits++;
+        if (this.options.evict) {
+          // Read again: the document becomes recent, and the loads running record it.
+          copy.delete(url);
+          copy.set(url, saved);
+          for (const load of loads) load.changes.set(url, saved);
+        }
         const headers = new Headers({ "content-type": saved.type });
         if (saved.etag !== null) headers.set("etag", saved.etag);
         return new Response(saved.body, { status: 200, headers });
@@ -243,7 +282,7 @@ export class OfflineReadCache {
   private write(next: Map<string, CachedDocument>) {
     this.unsaved = false;
     try {
-      const text = JSON.stringify([...next]);
+      const text = this.serialize(next);
       if (text.length <= MAX_CACHE_CHARS) {
         try {
           this.storage?.setItem(this.key, text);
@@ -284,7 +323,7 @@ export class OfflineReadCache {
     }
     const pinnedOnly = new Map([...all].filter(([url]) => keep.has(url)));
     for (const attempt of trimmed.size > pinnedOnly.size ? [trimmed, pinnedOnly] : [pinnedOnly]) {
-      const text = JSON.stringify([...attempt]);
+      const text = this.serialize(attempt);
       if (text.length > MAX_CACHE_CHARS) continue;
       try {
         this.storage?.setItem(this.key, text);
