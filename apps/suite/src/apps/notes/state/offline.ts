@@ -93,7 +93,7 @@ export function useNotesOffline(options: {
   }, [accounts, storage, session.webId]);
 
   const view = (list: NotesList, location: NoteLocation): NotesListView =>
-    list.error !== undefined && snapshot && isNetworkFailure(list.error, online)
+    list.error !== undefined && snapshot && isNetworkFailure(list.error)
       ? {
           ...list,
           data: snapshot.notes.filter((note) => note.location === location),
@@ -139,7 +139,7 @@ export function useNotesOffline(options: {
           storage,
           webId: session.webId,
           create: (entry) => createRef.current(entry.input, entry.pinned, entry.colour, entry.id),
-          unreachable: (error) => isNetworkFailure(error, latestOnline.current),
+          unreachable: isNetworkFailure,
           retryFailed,
         });
         if (result.created)
@@ -169,7 +169,7 @@ export function useNotesOffline(options: {
       try {
         return await createRef.current(input, pinned, colour, id);
       } catch (error) {
-        if (!isNetworkFailure(error, latestOnline.current)) throw error;
+        if (!isNetworkFailure(error)) throw error;
       }
     }
     if (!storage) throw new Error("This device can't keep notes while you're offline");

@@ -34,15 +34,35 @@ it("creates a capture at a name derived from its key, once", async () => {
   expect((await store.list("active")).map((note) => note.url)).toEqual([first.url]);
 });
 
-it("never adopts a different note at the same name", async () => {
+it("adopts its own note even when it was edited after the answer was lost", async () => {
   const { store } = fixture();
-  await store.createOnce({ title: "Plan", body: "<p>A</p>" }, KEY);
-  const other = await store.createOnce({ title: "Plan", body: "<p>B</p>" }, KEY);
-  expect(other.url).toBe(`${POD}notes/plan-3f2a9c1e7b4d-2.ttl`);
-  const labelled = await store.createOnce({ title: "Plan", body: "<p>A</p>", labels: ["x"] }, KEY);
-  expect(labelled.url).toBe(`${POD}notes/plan-3f2a9c1e7b4d-3.ttl`);
+  const first = await store.createOnce({ title: "Plan", body: "<p>A</p>" }, KEY);
+  expect(first.instanceId).toBe(KEY);
+  // The person edits the note they can see before the queued retry runs.
+  const edited = await store.save(first, { body: "<p>A, then B</p>", labels: ["x"] }, first.etag);
+  expect(edited.instanceId).toBe(KEY);
+  const again = await store.createOnce({ title: "Plan", body: "<p>A</p>" }, KEY);
+  expect(again.url).toBe(first.url);
+  expect(again.body).toBe("<p>A, then B</p>");
+  expect((await store.list("active")).map((note) => note.url)).toEqual([first.url]);
   const untitled = await store.createOnce({}, KEY);
   expect(untitled.url).toBe(`${POD}notes/note-3f2a9c1e7b4d.ttl`);
+});
+
+it("never adopts another note at the same name, and checks the suffixed names too", async () => {
+  const { store } = fixture();
+  // Another capture whose key starts the same way already holds the base name.
+  const Other = "3f2a9c1e-7b4d-0000-0000-000000000000";
+  const other = await store.createOnce({ title: "Plan", body: "<p>A</p>" }, Other);
+  expect(other.url).toBe(`${POD}notes/plan-3f2a9c1e7b4d.ttl`);
+  const mine = await store.createOnce({ title: "Plan", body: "<p>A</p>" }, KEY);
+  expect(mine.url).toBe(`${POD}notes/plan-3f2a9c1e7b4d-2.ttl`);
+  // A retry of that capture adopts its note at the suffixed name instead of making a third.
+  const retried = await store.createOnce({ title: "Plan", body: "<p>A</p>" }, KEY);
+  expect(retried.url).toBe(mine.url);
+  expect((await store.list("active")).map((note) => note.url).sort()).toEqual(
+    [other.url, mine.url].sort(),
+  );
 });
 
 it("moves past a resource at that name that is not a note", async () => {
@@ -54,7 +74,7 @@ it("moves past a resource at that name that is not a note", async () => {
 
 it("refuses an invalid key and passes on other write failures", async () => {
   const { store, fetchImpl } = fixture();
-  await expect(store.createOnce({ title: "x" }, "../../etc")).rejects.toThrow(TypeError);
+  await expect(store.createOnce({ title: "x" }, "../../etc")).rejects.toThrow(RangeError);
   await store.list("active");
   fetchImpl.mockImplementation(async (input, init) =>
     init?.method === "PUT"

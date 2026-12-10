@@ -20,6 +20,7 @@ export const storedNoteSchema = noteDraftSchema.extend({
   trashedAt: optionalText,
   reminder: optionalText,
   reminderId: optionalText,
+  instanceId: optionalText,
   format: z.string(),
   created: optionalText,
   modified: optionalText,
