@@ -9,6 +9,7 @@ import type { AddressBookData, ContactData, ContactGroupData } from "../lib/mode
 // The model barrel also exports the server-side DAV importer. Keep the browser graph
 // on its client-safe modules so bundlers never pull in Node's HTTP implementation.
 import { ContactsModel } from "../lib/model/book";
+import { validateContact } from "../lib/model/data";
 import { discoverContacts } from "../lib/model/discovery";
 import { absentOr, ensureDeleted, openDocument, saveDocument } from "../lib/model/intent";
 import {
@@ -42,6 +43,14 @@ import {
   mergedDocument,
 } from "./merge";
 import type { ContactsReadCache } from "./offline-cache";
+import {
+  type ContactsOutbox,
+  conflictingFields,
+  contactOf,
+  type OutboxEntry,
+  patchOf,
+  withMember,
+} from "./outbox";
 import { optionalDocument } from "./recovery";
 
 export interface ContactsData {
@@ -61,8 +70,10 @@ export interface ContactsState {
   data: ContactsData;
   error?: unknown;
   saving: boolean;
-  /** The pod could not be reached: this is the copy saved on this device, and changes are refused. */
+  /** The pod could not be reached: this is the copy saved on this device. */
   offline?: boolean;
+  /** Contacts added or edited offline that wait on this device to be saved to the pod. */
+  queued?: number;
 }
 const empty = (): ContactsData => ({
   book: null,
@@ -121,7 +132,9 @@ const selectionKey = (selection: MergeSelection) =>
 
 // AUTHORED-BY Claude Opus 5.5
 export const OFFLINE_MESSAGE =
-  "You're offline. Contacts shows the copy saved on this device; reconnect to make changes.";
+  "You're offline. You can add, edit and label contacts; reconnect to make other changes.";
+export const OUTBOX_MEMORY_MESSAGE =
+  "This browser can't keep changes made offline. Keep this tab open until you're back online.";
 /** A change was refused because the visible contacts are the saved copy, not the pod. */
 export class ContactsOfflineError extends Error {
   constructor() {
@@ -130,8 +143,37 @@ export class ContactsOfflineError extends Error {
   }
 }
 
+/** A change made offline was not saved, because the contact changed or went elsewhere. */
+export class OfflineChangeConflict extends Error {
+  constructor(name: string, reason: "deleted" | "changed" | "label") {
+    super(
+      `Your offline change to “${name}” wasn't saved: ${
+        reason === "deleted"
+          ? "the contact was deleted."
+          : reason === "label"
+            ? "the label was deleted."
+            : "it was changed elsewhere meanwhile."
+      }`,
+    );
+    this.name = "OfflineChangeConflict";
+  }
+}
+
+/** Whether a failed replay should keep its entry for a later attempt (else it is dropped). */
+export function retryLater(error: unknown): boolean {
+  const cause = error instanceof PartialWriteError ? error.cause : error;
+  if (cause instanceof OfflineChangeConflict || cause instanceof IntentConflictError) return false;
+  if (cause instanceof ContactsWriteError)
+    return [401, 403, 408, 429].includes(cause.status) || cause.status >= 500;
+  return true;
+}
+
 export function writeMessage(error: unknown): string {
-  if (error instanceof IntentConflictError || error instanceof PendingMergeError)
+  if (
+    error instanceof IntentConflictError ||
+    error instanceof PendingMergeError ||
+    error instanceof OfflineChangeConflict
+  )
     return error.message;
   if (error instanceof PartialWriteError) return writeMessage(error.cause);
   return error instanceof ContactsWriteError && error.status === 412
@@ -173,6 +215,7 @@ export class ContactsController {
     private intentStorage: () => IntentStorage = browserIntentStorage,
     onDeleted: (token: DeleteToken) => void = () => {},
     private cache: ContactsReadCache | null = null,
+    private outbox: ContactsOutbox | null = null,
   ) {
     this.model = new ContactsModel(cache ? cache.wrap(fetch) : fetch, storage);
     this.indexUrl = new URL("settings/privateTypeIndex.ttl", storage).href;
@@ -187,12 +230,16 @@ export class ContactsController {
     };
   };
   private publish(status: ContactsState["status"] = "ready", error?: unknown) {
+    const data = this.pending.reduce((data, mutation) => mutation.apply(data), this.baseline);
+    const queued = this.outbox?.list().length ?? 0;
     this.current = {
       status,
-      data: this.pending.reduce((data, mutation) => mutation.apply(data), this.baseline),
+      // Queued offline changes show over everything, so a replay in flight never shows twice.
+      data: this.outbox ? this.outbox.apply(data) : data,
       saving: this.pending.length > 0,
       ...(error === undefined ? {} : { error }),
       ...(this.offline && status === "ready" ? { offline: true } : {}),
+      ...(queued ? { queued } : {}),
     };
     for (const listener of this.listeners) listener();
   }
@@ -335,6 +382,14 @@ export class ContactsController {
       ...(await this.loadTrash(book.url)),
     };
   }
+  /** Whether `url` is a contact document of this address book (not its trash). */
+  private ownDocument(url: string) {
+    try {
+      return this.trashOriginal(this.bookUrl, url) === url;
+    } catch {
+      return false;
+    }
+  }
   /** A trashed contact may only return to a person document inside its own book container. */
   private trashOriginal(bookUrl: string, original: string) {
     const url = decodeContactRef(bookUrl, encodeContactRef(bookUrl, original));
@@ -414,6 +469,7 @@ export class ContactsController {
       if (generation !== this.generation) return;
       this.baseline = data;
       this.publish();
+      if (!this.offline) this.flushOutbox();
     } catch (error) {
       if (generation !== this.generation) return;
       this.baseline = empty();
@@ -421,7 +477,92 @@ export class ContactsController {
     }
   }
   setOnline(online: boolean) {
+    const back = online && !this.online;
     this.online = online;
+    // Changes queued while the shell reported offline (over a copy from the pod) replay now.
+    if (back && this.outbox?.list().length) void this.refresh();
+  }
+  /** Another tab changed the queue: show it. */
+  outboxChanged() {
+    this.publish(this.current.status, this.current.error);
+  }
+  /** Adding and editing go to the outbox offline, and behind any changes already queued. */
+  private queues() {
+    if (!this.outbox) return false;
+    return !this.online || this.current.offline === true || this.outbox.list().length > 0;
+  }
+  /** Validate and queue a change (`queue` returns whether storage kept it), then show it. */
+  private enqueue(queue: (outbox: ContactsOutbox) => boolean): Promise<void> {
+    try {
+      if (!queue(this.outbox as ContactsOutbox)) this.onError(OUTBOX_MEMORY_MESSAGE);
+    } catch (error) {
+      this.onError((error as Error).message);
+      return Promise.reject(error);
+    }
+    this.publish(this.current.status, this.current.error);
+    if (this.online && !this.offline) this.flushOutbox();
+    return Promise.resolve();
+  }
+  private flushing: Promise<void> | undefined;
+  /** The queued entry being written now: later edits queue behind it instead of folding in. */
+  private replaying: string | undefined;
+  private flushOutbox() {
+    if (!this.outbox || this.flushing) return;
+    this.flushing = this.replay().finally(() => {
+      this.flushing = undefined;
+    });
+  }
+  /**
+   * Replay queued changes in order through the normal write paths, one at a time. A change that
+   * can never be saved (a conflict, a deleted contact, a refused request) is dropped and the user
+   * told; anything else (offline again, a server or session error) stops and keeps the queue.
+   */
+  private async replay() {
+    const outbox = this.outbox as ContactsOutbox;
+    for (;;) {
+      const entry = outbox.list()[0];
+      if (!entry || !this.online || this.offline) return;
+      // Already saved (by another tab, or before this tab closed): nothing left to do. An add
+      // outside this address book (a damaged or altered queue) is never written.
+      const saved =
+        entry.kind === "create" &&
+        (this.baseline.people.some((p) => p.url === entry.url) || !this.ownDocument(entry.url));
+      this.replaying = entry.id;
+      try {
+        if (!saved)
+          await this.mutate(
+            entry.kind === "create"
+              ? this.creation(contactOf(entry.data), entry.url)
+              : entry.kind === "label"
+                ? this.labelling(`${entry.url}#this`, entry.label, entry.add, true)
+                : this.replayedUpdate(entry),
+          );
+      } catch (error) {
+        if (retryLater(error)) return;
+      } finally {
+        this.replaying = undefined;
+      }
+      outbox.remove(entry.id);
+      this.publish(this.current.status, this.current.error);
+    }
+  }
+  private replayedUpdate(entry: Extract<OutboxEntry, { kind: "update" }>): Mutation {
+    const patch = patchOf(entry.patch);
+    const id = `${entry.url}#this`;
+    return {
+      apply: (data) => data,
+      write: async (data) => {
+        const person = data.people.find((p) => `${p.url}#this` === id);
+        if (!person) throw new OfflineChangeConflict(contactOf(entry.base).name, "deleted");
+        if (conflictingFields(entry, person.data).length)
+          throw new OfflineChangeConflict(person.data.name, "changed");
+        await this.model.updateContact(
+          this.book(data),
+          person,
+          applyContactPatch(person.data, patch),
+        );
+      },
+    };
   }
   /** While offline nothing is written; a refresh checks the connection again. */
   private refuseOffline() {
@@ -504,8 +645,18 @@ export class ContactsController {
     data: ContactData,
     url = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
   ): Promise<string> {
+    if (this.queues())
+      return this.enqueue((outbox) => {
+        this.book(this.current.data);
+        if (!this.ownDocument(url)) throw new TypeError("Invalid contact reference");
+        validateContact(data);
+        return outbox.queueCreate(url, data);
+      }).then(() => `${url}#this`);
+    return this.mutate(this.creation(data, url)).then(() => `${url}#this`);
+  }
+  private creation(data: ContactData, url: string): Mutation {
     const person = { url, etag: null, dataset: new Store(), data };
-    return this.mutate({
+    return {
       apply: (current) => ({ ...current, people: [...current.people, person] }),
       write: async (current) => {
         const book = this.book(current);
@@ -521,9 +672,17 @@ export class ContactsController {
           },
         );
       },
-    }).then(() => `${url}#this`);
+    };
   }
   update(id: string, patch: ContactPatch) {
+    if (this.queues())
+      return this.enqueue((outbox) => {
+        const url = id.replace(/#this$/, "");
+        const visible = this.current.data.people.find((p) => p.url === url);
+        if (!visible || `${url}#this` !== id) throw new Error("Contact no longer exists.");
+        validateContact(applyContactPatch(visible.data, patch));
+        return outbox.queueUpdate(url, patch, visible.data, this.replaying);
+      });
     return this.mutate({
       apply: (data) => ({
         ...data,
@@ -796,29 +955,40 @@ export class ContactsController {
     });
   }
   setLabel(id: string, label: string, add: boolean) {
+    if (this.queues())
+      return this.enqueue((outbox) => {
+        const { data } = this.current;
+        const url = id.replace(/#this$/, "");
+        if (`${url}#this` !== id || !data.people.some((p) => p.url === url))
+          throw new Error("Contact no longer exists.");
+        this.group(data, label);
+        return outbox.queueLabel(url, label, add, this.replaying);
+      });
+    return this.mutate(this.labelling(id, label, add, false));
+  }
+  /** A replayed label change whose contact or label is gone is dropped and the user told. */
+  private labelling(id: string, label: string, add: boolean, replayed: boolean): Mutation {
     const change = (group: Snapshot<ContactGroupData>) => ({
       ...group,
-      data: {
-        ...group.data,
-        members: [
-          ...new Set([
-            ...(group.data.members ?? []).filter((member) => member !== id),
-            ...(add ? [id] : []),
-          ]),
-        ],
-      },
+      data: { ...group.data, members: withMember(group.data.members, id, add) },
     });
-    return this.mutate({
+    return {
       apply: (data) => ({
         ...data,
         groups: data.groups.map((g) => (`${g.url}#this` === label ? change(g) : g)),
       }),
       write: (data) => {
+        if (replayed) {
+          const person = data.people.find((p) => `${p.url}#this` === id);
+          const group = data.groups.find((g) => `${g.url}#this` === label);
+          if (!person) throw new OfflineChangeConflict(group?.data.name ?? "a label", "deleted");
+          if (!group) throw new OfflineChangeConflict(person.data.name, "label");
+        }
         this.person(data, id);
         const group = this.group(data, label);
         return this.model.setGroupMembers(group, change(group).data.members);
       },
-    });
+    };
   }
   createLabel(name: string) {
     const group = {

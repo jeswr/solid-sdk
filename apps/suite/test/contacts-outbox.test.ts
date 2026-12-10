@@ -1,0 +1,573 @@
+// AUTHORED-BY Claude Opus 5.5
+import { Store } from "n3";
+import { describe, expect, it, vi } from "vitest";
+import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
+import {
+  ContactsController,
+  OfflineChangeConflict,
+  OUTBOX_MEMORY_MESSAGE,
+  retryLater,
+  writeMessage,
+} from "../src/apps/contacts/state/controller";
+import { IntentConflictError } from "../src/apps/contacts/state/intents";
+import {
+  ContactsReadCache,
+  contactsCacheKey,
+  countQueuedContactChanges,
+} from "../src/apps/contacts/state/offline-cache";
+import {
+  CONTACTS_OUTBOX_PREFIX,
+  ContactsOutbox,
+  conflictingFields,
+  contactOf,
+  contactsOutboxKey,
+  type OutboxStorage,
+  type StoredFields,
+} from "../src/apps/contacts/state/outbox";
+import {
+  ALICE,
+  BOOK,
+  FRIENDS,
+  GROUPS,
+  INDEX,
+  MemoryIntentStorage,
+  PEOPLE,
+  ROOT,
+  setup,
+  VCARD_PREFIX,
+} from "./contacts-support";
+
+const WEBID = `${ROOT}profile/card#me`;
+const KEY = contactsCacheKey(WEBID, ROOT);
+const OUTBOX = contactsOutboxKey(WEBID, ROOT);
+const ALICE_ID = `${ALICE}#this`;
+const offlineError = () => new TypeError("Failed to fetch");
+
+async function outboxSetup(outboxStorage: OutboxStorage | null = new MemoryIntentStorage()) {
+  const { pod } = await setup();
+  pod.seed(
+    PEOPLE,
+    `${VCARD_PREFIX} <${ALICE}#this> vcard:fn "Alice"; vcard:inAddressBook <${BOOK}#this>.`,
+  );
+  pod.seed(
+    `${ROOT}profile/card`,
+    `@prefix solid: <http://www.w3.org/ns/solid/terms#>. <#me> solid:privateTypeIndex <${INDEX}>.`,
+  );
+  pod.seed(
+    INDEX,
+    `@prefix solid: <http://www.w3.org/ns/solid/terms#>. @prefix vcard: <http://www.w3.org/2006/vcard/ns#>. <#book> a solid:TypeRegistration; solid:forClass vcard:AddressBook; solid:instance <${BOOK}#this>.`,
+  );
+  const link = { offline: false };
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (link.offline) throw offlineError();
+    return pod.fetch(input, init);
+  };
+  const errors = vi.fn();
+  const outbox = new ContactsOutbox(outboxStorage, OUTBOX);
+  const controller = new ContactsController(
+    fetch,
+    ROOT,
+    WEBID,
+    errors,
+    () => new MemoryIntentStorage(),
+    () => {},
+    new ContactsReadCache(new MemoryIntentStorage(), KEY, { offline: () => link.offline }),
+    outbox,
+  );
+  await controller.refresh();
+  expect(controller.getSnapshot().status, String(controller.getSnapshot().error)).toBe("ready");
+  const goOffline = async () => {
+    link.offline = true;
+    await controller.refresh();
+    expect(controller.getSnapshot().offline).toBe(true);
+  };
+  /** Reconnect and wait for the queue to drain (or stop). */
+  const reconnect = async () => {
+    link.offline = false;
+    await controller.refresh();
+    await vi.waitFor(() => expect(controller.getSnapshot().saving).toBe(false));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(controller.getSnapshot().saving).toBe(false));
+  };
+  return { controller, pod, link, errors, outbox, goOffline, reconnect };
+}
+const person = (controller: ContactsController, url: string) =>
+  controller.getSnapshot().data.people.find((p) => p.url === url)?.data;
+const podText = (pod: { files: Map<string, { body: string }> }, url: string) =>
+  pod.files.get(url)?.body ?? "";
+
+describe("Contacts offline outbox", () => {
+  it("queues adds and edits offline, shows them, and saves them in order on reconnect", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    const writes = pod.writes.length;
+    const id = await controller.create({ name: "Offline Olly", emails: ["mailto:o@example.org"] });
+    await controller.update(ALICE_ID, { organization: "New Ltd", note: undefined });
+    expect(pod.writes).toHaveLength(writes);
+    expect(controller.getSnapshot().queued).toBe(2);
+    expect(person(controller, id.replace("#this", ""))?.name).toBe("Offline Olly");
+    expect(person(controller, ALICE)).toMatchObject({ organization: "New Ltd" });
+    expect(person(controller, ALICE)?.note).toBeUndefined();
+    expect(outbox.list().map((entry) => entry.kind)).toEqual(["create", "update"]);
+
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(controller.getSnapshot().queued).toBeUndefined();
+    expect(controller.getSnapshot().offline).toBeUndefined();
+    const url = id.replace("#this", "");
+    expect(podText(pod, url)).toContain("Offline Olly");
+    expect(podText(pod, PEOPLE)).toContain("Offline Olly");
+    expect(podText(pod, ALICE)).toContain("New Ltd");
+    expect(podText(pod, ALICE)).not.toContain("Met at Solid");
+    // Untouched fields and other apps' data survive the edit.
+    expect(podText(pod, ALICE)).toContain("Preserve me");
+    const order = pod.writes.slice(writes).map((write) => write.url);
+    expect(order.indexOf(url)).toBeLessThan(order.indexOf(ALICE));
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("folds edits: of a contact added offline into its add, and of one contact into one entry", async () => {
+    const { controller, pod, outbox, goOffline, reconnect } = await outboxSetup();
+    await goOffline();
+    const id = await controller.create({ name: "Draft Dee" });
+    await controller.update(id, { name: "Final Dee", note: "Hi" });
+    await controller.update(ALICE_ID, { name: "Alicia" });
+    await controller.update(ALICE_ID, { name: "Alice B", note: "Later" });
+    const entries = outbox.list();
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({ kind: "create", data: { name: "Final Dee", note: "Hi" } });
+    // The base stays what the saved copy held before the first edit of each field.
+    expect(entries[1]).toMatchObject({
+      kind: "update",
+      patch: { name: "Alice B", note: "Later" },
+      base: { name: "Alice", note: "Met at Solid" },
+    });
+    await reconnect();
+    expect(podText(pod, id.replace("#this", ""))).toContain("Final Dee");
+    expect(podText(pod, ALICE)).toContain("Alice B");
+    expect(outbox.list()).toEqual([]);
+  });
+
+  it("does not save an edit whose field was changed elsewhere, and says so", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Mine" });
+    pod.seed(ALICE, podText(pod, ALICE).replace("Met at Solid", "Theirs"), '"99"');
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, ALICE)).toContain("Theirs");
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: it was changed elsewhere meanwhile.",
+    );
+  });
+
+  it("applies an edit when the other change was to another field, or already the same value", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Mine", organization: "Same Co" });
+    pod.seed(
+      ALICE,
+      podText(pod, ALICE)
+        .replace('vcard:fn "Alice"', 'vcard:fn "Alice Elsewhere"')
+        .replace("Example Ltd", "Same Co"),
+      '"98"',
+    );
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, ALICE)).toContain("Mine");
+    expect(podText(pod, ALICE)).toContain("Alice Elsewhere");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("drops an edit of a contact deleted meanwhile, and says so", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Mine" });
+    pod.seed(PEOPLE, "");
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: the contact was deleted.",
+    );
+  });
+
+  it("keeps the queue when the pod fails, and saves it on a later load", async () => {
+    const { controller, pod, outbox, goOffline, reconnect } = await outboxSetup();
+    await goOffline();
+    await controller.create({ name: "Retry Rita" });
+    pod.fail = (_url, method) =>
+      method === "GET" ? undefined : new Response(null, { status: 503 });
+    await reconnect();
+    expect(outbox.list()).toHaveLength(1);
+    expect(controller.getSnapshot().queued).toBe(1);
+    pod.fail = undefined;
+    await controller.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(podText(pod, PEOPLE)).toContain("Retry Rita");
+  });
+
+  it("drops a change the pod refuses for good", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Refused" });
+    pod.fail = (url, method) =>
+      method !== "GET" && url === ALICE ? new Response(null, { status: 400 }) : undefined;
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("drops an add that is already saved, without writing it again", async () => {
+    const { controller, pod, outbox, goOffline, link } = await outboxSetup();
+    await goOffline();
+    const id = await controller.create({ name: "Twice Tom" });
+    // Another tab saved it first.
+    const url = id.replace("#this", "");
+    pod.seed(url, podText(pod, ALICE).replace("Alice", "Twice Tom"));
+    pod.seed(
+      PEOPLE,
+      `${podText(pod, PEOPLE)} <${url}#this> <http://www.w3.org/2006/vcard/ns#fn> "Twice Tom"; <http://www.w3.org/2006/vcard/ns#inAddressBook> <${BOOK}#this> .`,
+    );
+    const writes = pod.writes.length;
+    link.offline = false;
+    await controller.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(pod.writes).toHaveLength(writes);
+  });
+
+  it("never writes a queued add outside this address book, and refuses one offline", async () => {
+    const storage = new MemoryIntentStorage();
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup(storage);
+    await goOffline();
+    for (const url of [
+      "https://evil.example/x.ttl",
+      `${ROOT}contacts/.trash/x.ttl`,
+      `${ROOT}contacts/people/x.ttl#frag`,
+    ])
+      await expect(controller.create({ name: "Out" }, url)).rejects.toThrow(
+        "Invalid contact reference",
+      );
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith("Invalid contact reference");
+    // An altered queue is dropped without a write.
+    storage.setItem(
+      outbox.key,
+      JSON.stringify([
+        { id: "1", kind: "create", url: "https://evil.example/x.ttl", data: { name: "Out" } },
+      ]),
+    );
+    const writes = pod.writes.length;
+    await reconnect();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(pod.writes).toHaveLength(writes);
+  });
+
+  it("queues while the shell reports offline, and replays when it is back", async () => {
+    const { controller, pod, outbox } = await outboxSetup();
+    controller.setOnline(false);
+    await controller.update(ALICE_ID, { note: "Queued" });
+    expect(outbox.list()).toHaveLength(1);
+    controller.setOnline(false);
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(podText(pod, ALICE)).toContain("Queued");
+    // Nothing queued: coming back online does not reload.
+    const reads = pod.requests.length;
+    controller.setOnline(false);
+    controller.setOnline(true);
+    expect(pod.requests).toHaveLength(reads);
+  });
+
+  it("queues a change made while earlier ones replay behind them, never into them", async () => {
+    const { controller, pod, outbox, goOffline, link } = await outboxSetup();
+    await goOffline();
+    const id = await controller.create({ name: "Busy Bo" });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const url = id.replace("#this", "");
+    const fetch = pod.fetch;
+    pod.fetch = async (input, init) => {
+      if ((init?.method ?? "GET") === "PUT" && String(input) === url) await gate;
+      return fetch(input, init);
+    };
+    link.offline = false;
+    await controller.refresh();
+    await vi.waitFor(() => expect(controller.getSnapshot().saving).toBe(true));
+    await controller.update(id, { note: "During" });
+    expect(outbox.list().map((entry) => entry.kind)).toEqual(["create", "update"]);
+    release();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(podText(pod, url)).toContain("During");
+  });
+
+  it("queues label changes offline, after the add they need, and saves them on reconnect", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    const friends = `${FRIENDS}#this`;
+    const members = () =>
+      controller.getSnapshot().data.groups.find((g) => g.url === FRIENDS)?.data.members ?? [];
+    await goOffline();
+    const id = await controller.create({ name: "Labelled Lu" });
+    await controller.setLabel(id, friends, true);
+    await controller.setLabel(ALICE_ID, friends, true);
+    await controller.setLabel(ALICE_ID, friends, false);
+    // An edit of Alice is its own entry, never folded into her label change.
+    await controller.update(ALICE_ID, { note: "Still a note" });
+    expect(outbox.list().map((entry) => entry.kind)).toEqual([
+      "create",
+      "label",
+      "label",
+      "update",
+    ]);
+    expect(members()).toEqual([id]);
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, FRIENDS)).toContain(id.replace("#this", ""));
+    expect(podText(pod, FRIENDS)).not.toContain("alice.ttl");
+    expect(podText(pod, ALICE)).toContain("Still a note");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("drops a queued label change whose label or contact was deleted meanwhile", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.setLabel(ALICE_ID, `${FRIENDS}#this`, false);
+    pod.files.delete(FRIENDS);
+    pod.seed(GROUPS, VCARD_PREFIX);
+    pod.seed(
+      `${ROOT}contacts/groups.ttl`,
+      podText(pod, `${ROOT}contacts/groups.ttl`).replace(/<groups\/friends[^.]*\./g, ""),
+    );
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: the label was deleted.",
+    );
+  });
+
+  it("drops a queued label change whose label and contact were both deleted", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.setLabel(ALICE_ID, `${FRIENDS}#this`, false);
+    pod.seed(PEOPLE, "");
+    pod.seed(GROUPS, VCARD_PREFIX);
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “a label” wasn't saved: the contact was deleted.",
+    );
+  });
+
+  it("drops a queued label change of a contact deleted meanwhile", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.setLabel(ALICE_ID, `${FRIENDS}#this`, false);
+    pod.seed(PEOPLE, "");
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Friends” wasn't saved: the contact was deleted.",
+    );
+  });
+
+  it("refuses an invalid change offline, and changes other than adding and editing", async () => {
+    const { controller, outbox, goOffline, errors } = await outboxSetup();
+    await goOffline();
+    await expect(controller.create({ name: "Bad", emails: ["nope"] })).rejects.toThrow(
+      "Invalid email.",
+    );
+    await expect(controller.update(`${ROOT}contacts/people/none.ttl#this`, {})).rejects.toThrow(
+      "Contact no longer exists.",
+    );
+    await expect(controller.update(`${ALICE}#other`, {})).rejects.toThrow(
+      "Contact no longer exists.",
+    );
+    await expect(controller.update(ALICE_ID, { name: " " })).rejects.toThrow();
+    await expect(controller.setLabel(`${ALICE}#x`, `${FRIENDS}#this`, true)).rejects.toThrow(
+      "Contact no longer exists.",
+    );
+    await expect(
+      controller.setLabel(`${ROOT}contacts/people/none.ttl#this`, `${FRIENDS}#this`, true),
+    ).rejects.toThrow("Contact no longer exists.");
+    await expect(controller.setLabel(ALICE_ID, `${FRIENDS}#none`, true)).rejects.toThrow(
+      "Label no longer exists.",
+    );
+    await expect(controller.delete(ALICE_ID)).rejects.toThrow();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith("Invalid email.");
+  });
+
+  it("refuses an add offline before an address book exists", async () => {
+    const { controller, pod, goOffline } = await outboxSetup();
+    pod.files.delete(BOOK);
+    await controller.refresh();
+    await goOffline().catch(() => {});
+    controller.setOnline(false);
+    await expect(controller.create({ name: "Nobook" })).rejects.toThrow(
+      "Create an address book first.",
+    );
+  });
+
+  it("keeps the queue in this tab when storage refuses it, and warns", async () => {
+    const refusing = new MemoryIntentStorage();
+    refusing.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
+    const { controller, outbox, goOffline, reconnect, errors, pod } = await outboxSetup(refusing);
+    await goOffline();
+    await controller.create({ name: "Memory May" });
+    expect(errors).toHaveBeenCalledWith(OUTBOX_MEMORY_MESSAGE);
+    expect(outbox.list()).toHaveLength(1);
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, PEOPLE)).toContain("Memory May");
+  });
+
+  it("shows another tab's queue when told it changed", async () => {
+    const storage = new MemoryIntentStorage();
+    const { controller } = await outboxSetup(storage);
+    new ContactsOutbox(storage, OUTBOX).queueCreate(`${ROOT}contacts/people/x.ttl`, {
+      name: "Other Tab",
+    });
+    expect(controller.getSnapshot().queued).toBeUndefined();
+    controller.outboxChanged();
+    expect(controller.getSnapshot().queued).toBe(1);
+  });
+});
+
+describe("Contacts outbox storage", () => {
+  const update = (patch: StoredFields, base: StoredFields) => ({
+    id: "u",
+    kind: "update" as const,
+    url: ALICE,
+    patch,
+    base,
+  });
+
+  it("reads only well-formed entries, and nothing from unreadable storage", () => {
+    const storage = new MemoryIntentStorage();
+    const outbox = new ContactsOutbox(storage, OUTBOX);
+    expect(OUTBOX.startsWith(CONTACTS_OUTBOX_PREFIX)).toBe(true);
+    const good = [
+      {
+        id: "1",
+        kind: "create",
+        url: "a",
+        data: { name: "A", addresses: [{ kind: "home" }, { kind: "work", street: "S" }] },
+      },
+      { id: "2", kind: "update", url: "b", patch: { note: null, emails: ["x"] }, base: {} },
+      { id: "4", kind: "label", url: "b", label: "g", add: false },
+    ];
+    const bad = [
+      null,
+      "x",
+      { id: 3, kind: "create", url: "a", data: { name: "A" } },
+      { id: "3", kind: "create", url: 1, data: { name: "A" } },
+      { id: "3", kind: "create", url: "a", data: { note: "no name" } },
+      { id: "3", kind: "create", url: "a", data: [] },
+      { id: "3", kind: "create", url: "a", data: null },
+      { id: "3", kind: "create", url: "a", data: { name: null } },
+      { id: "3", kind: "create", url: "a", data: { name: "A", extra: "x" } },
+      { id: "3", kind: "create", url: "a", data: { name: "A", emails: [1] } },
+      { id: "3", kind: "create", url: "a", data: { name: "A", addresses: [null] } },
+      { id: "3", kind: "create", url: "a", data: { name: "A", addresses: [[]] } },
+      { id: "3", kind: "create", url: "a", data: { name: "A", addresses: [{ kind: "x" }] } },
+      { id: "3", kind: "create", url: "a", data: { name: "A", addresses: [{ city: "x" }] } },
+      { id: "3", kind: "create", url: "a", data: { name: "A", addresses: "x" } },
+      { id: "3", kind: "create", url: "a", data: { name: "A", addresses: ["x"] } },
+      { id: "3", kind: "create", url: "a", data: { name: 1 } },
+      { id: "3", kind: "update", url: "a", patch: {} },
+      { id: "3", kind: "delete", url: "a" },
+      { id: "3", kind: "label", url: "a", label: 1, add: true },
+      { id: "3", kind: "label", url: "a", label: "g", add: "yes" },
+    ];
+    storage.setItem(OUTBOX, JSON.stringify([...good, ...bad]));
+    expect(outbox.list()).toEqual(good);
+    storage.setItem(OUTBOX, "{}");
+    expect(outbox.list()).toEqual([]);
+    storage.setItem(OUTBOX, "not json");
+    expect(outbox.list()).toEqual([]);
+    expect(new ContactsOutbox(null, OUTBOX).list()).toEqual([]);
+    // Without storage the queue lives in memory only.
+    const memory = new ContactsOutbox(null, OUTBOX);
+    expect(memory.queueCreate("a", { name: "A" })).toBe(false);
+    expect(memory.list()).toHaveLength(1);
+    expect(memory.remove(memory.list()[0]?.id ?? "")).toBe(false);
+    expect(memory.list()).toEqual([]);
+  });
+
+  it("an add replaces an earlier add of the same document, and emptying removes the key", () => {
+    const storage = new MemoryIntentStorage();
+    const outbox = new ContactsOutbox(storage, OUTBOX);
+    outbox.queueCreate("a", { name: "One", created: new Date() });
+    outbox.queueCreate("a", { name: "Two" });
+    expect(outbox.list()).toMatchObject([{ data: { name: "Two" } }]);
+    expect(outbox.list()[0]).not.toHaveProperty("data.created");
+    outbox.remove(outbox.list()[0]?.id ?? "");
+    expect(storage.getItem(OUTBOX)).toBeNull();
+    // The view is unchanged by an empty queue, and an add already listed is not shown twice.
+    const data = { people: [], groups: [] };
+    expect(outbox.apply(data)).toBe(data);
+    // A label change touches only its own label.
+    outbox.queueLabel("a", "g2#this", true);
+    const group = (url: string) => ({ url, etag: null, dataset: new Store(), data: { name: url } });
+    expect(
+      outbox.apply({ people: [], groups: [group("g1"), group("g2")] }).groups.map((g) => g.data),
+    ).toEqual([{ name: "g1" }, { name: "g2", members: ["a#this"] }]);
+  });
+
+  it("compares sets however the pod ordered them, and treats empty as absent", () => {
+    const entry = update(
+      {
+        emails: ["mailto:b@x", "mailto:a@x"],
+        note: "new",
+        addresses: [{ locality: "L", street: "S" }],
+      },
+      { emails: [], note: "old", addresses: null },
+    );
+    expect(
+      conflictingFields(entry, {
+        name: "A",
+        emails: ["mailto:a@x", "mailto:b@x"],
+        note: "old",
+        addresses: [{ street: "S", locality: "L" }],
+      }),
+    ).toEqual([]);
+    expect(conflictingFields(entry, { name: "A", note: "third", phones: [] })).toEqual(["note"]);
+    expect(contactOf({ name: "N", note: null, emails: ["mailto:a@x"] })).toEqual({
+      name: "N",
+      emails: ["mailto:a@x"],
+    });
+  });
+
+  it("keeps a change for later only when it may still be saved", () => {
+    const write = (status: number) => new ContactsWriteError(status, ALICE, null);
+    for (const status of [401, 403, 408, 429, 500, 503])
+      expect(retryLater(write(status))).toBe(true);
+    for (const status of [400, 404, 409, 412]) expect(retryLater(write(status))).toBe(false);
+    expect(retryLater(new PartialWriteError([ALICE], write(503)))).toBe(true);
+    expect(retryLater(new PartialWriteError([ALICE], write(412)))).toBe(false);
+    expect(retryLater(new IntentConflictError(write(412)))).toBe(false);
+    expect(retryLater(new OfflineChangeConflict("A", "deleted"))).toBe(false);
+    expect(retryLater(offlineError())).toBe(true);
+  });
+
+  it("counts an account's queued changes across its storages without loading the outbox", () => {
+    const storage = new MemoryIntentStorage();
+    storage.setItem(contactsOutboxKey(WEBID, ROOT), "[1,2]");
+    storage.setItem(contactsOutboxKey(WEBID, "https://other.example/"), "[3]");
+    storage.setItem(contactsOutboxKey(`${WEBID}x`, ROOT), "[4]");
+    storage.setItem(`${CONTACTS_OUTBOX_PREFIX}${WEBID}\u0000bad`, "{}");
+    storage.setItem("unrelated", "[5]");
+    expect(countQueuedContactChanges(WEBID, storage)).toBe(3);
+    storage.setItem(`${CONTACTS_OUTBOX_PREFIX}${WEBID}\u0000broken`, "not json");
+    expect(countQueuedContactChanges(WEBID, storage)).toBe(0);
+    // Without a storage argument it uses the browser's, which this environment lacks.
+    expect(countQueuedContactChanges(WEBID)).toBe(0);
+  });
+
+  it("names its conflicts for the user", () => {
+    expect(writeMessage(new OfflineChangeConflict("Zed", "changed"))).toContain("“Zed”");
+  });
+});

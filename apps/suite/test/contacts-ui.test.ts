@@ -254,6 +254,44 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await view.unmount();
   });
 
+  it("adds a contact offline, shows it waiting on this device, and saves it on reconnect", async () => {
+    // AUTHORED-BY Claude Opus 5.5
+    env.width = 1280;
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    await act(async () => env.push("/contacts"));
+    const workingFetch = view.fetch.getMockImplementation();
+    if (!workingFetch) throw new Error("Missing pod transport");
+    view.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => env.refresh());
+    const notice = view.host.querySelector('[aria-label="Offline copy"]') as HTMLElement;
+    expect(notice.textContent).toContain("You can add, edit and label contacts");
+    await act(async () => env.push("/contacts/new"));
+    const form = () => document.querySelector(".con-form") as HTMLFormElement;
+    await fill(form().querySelector('[name="name"]') as HTMLInputElement, "Offline Person");
+    await act(async () => {
+      form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await settle(() =>
+      expect(view.host.querySelector(".con-queued")?.textContent).toBe(
+        "1 change waits on this device and will be saved when you're back online.",
+      ),
+    );
+    expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Offline Person");
+    view.fetch.mockImplementation(workingFetch);
+    onLine.mockRestore();
+    await click(button(notice, "Try again"));
+    await settle(() => expect(view.host.querySelector(".con-queued")).toBeNull());
+    await settle(() => expect(view.host.querySelector(".con-save")?.textContent).toBe(""));
+    expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("41 contacts");
+    // Saved to the pod: a fresh load still shows it.
+    await act(async () => env.refresh());
+    expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Offline Person");
+    expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("41 contacts");
+    await view.unmount();
+  });
+
   it("shows an error, not the saved copy, for a failure while online, then the copy once offline", async () => {
     // AUTHORED-BY Claude Opus 5.5
     const view = await setup();
