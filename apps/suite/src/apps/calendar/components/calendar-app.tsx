@@ -18,6 +18,7 @@ import {
   Toaster,
   ToggleGroup,
   ToggleGroupItem,
+  useDirection,
 } from "@jeswr/suite-ui";
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, Printer, Settings, X } from "lucide-react";
 import Link from "next/link";
@@ -261,6 +262,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
   const search = page === "/calendar/search";
   const settings = page === "/calendar/settings";
   const [picker, setPicker] = useState(false);
+  const dir = useDirection();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && selected) {
@@ -370,7 +372,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
             // A radio group selects as focus moves; the toggle group itself only moves focus.
             onKeyDown={(event) => {
               const from = (event.target as HTMLElement).dataset.view;
-              const next = from && isView(from) ? viewForKey(from, event) : undefined;
+              const next = from && isView(from) ? viewForKey(from, event, dir) : undefined;
               if (next && next !== view) navigate(date, next);
             }}
           >

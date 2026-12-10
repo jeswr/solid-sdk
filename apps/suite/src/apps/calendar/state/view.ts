@@ -16,18 +16,22 @@ export type CalendarView = (typeof VIEWS)[number];
 /**
  * The view an arrow, Home or End key selects in the Month | Week | Day | Agenda radio group,
  * starting from the focused option (the ARIA radio pattern: moving selects, wrapping at the
- * ends); undefined for any other key or a key with a modifier.
+ * ends); undefined for any other key or a key with a modifier. In a right-to-left layout
+ * ArrowLeft moves to the next option and ArrowRight to the previous one, as the toggle
+ * group's roving focus does, so focus and selection stay on the same option.
  */
 export function viewForKey(
   from: CalendarView,
   key: { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean },
+  dir: "ltr" | "rtl" = "ltr",
 ): CalendarView | undefined {
   if (key.altKey || key.ctrlKey || key.metaKey || key.shiftKey) return undefined;
   const index = VIEWS.indexOf(from);
+  const forward = dir === "rtl" ? -1 : 1;
   const step: Record<string, number> = {
-    ArrowRight: index + 1,
+    ArrowRight: index + forward,
     ArrowDown: index + 1,
-    ArrowLeft: index - 1,
+    ArrowLeft: index - forward,
     ArrowUp: index - 1,
     Home: 0,
     End: VIEWS.length - 1,

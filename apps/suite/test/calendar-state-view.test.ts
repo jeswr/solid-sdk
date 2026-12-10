@@ -274,6 +274,18 @@ describe("viewForKey", () => {
     expect(viewForKey("agenda", { key: "ArrowRight" })).toBe("month");
     expect(viewForKey("day", { key: "Home" })).toBe("month");
     expect(viewForKey("day", { key: "End" })).toBe("agenda");
+    expect(viewForKey("week", { key: "ArrowRight" }, "ltr")).toBe("day");
+  });
+
+  it("swaps Left and Right in a right-to-left layout, matching the roving focus", () => {
+    expect(viewForKey("week", { key: "ArrowLeft" }, "rtl")).toBe("day");
+    expect(viewForKey("week", { key: "ArrowRight" }, "rtl")).toBe("month");
+    expect(viewForKey("month", { key: "ArrowRight" }, "rtl")).toBe("agenda");
+    expect(viewForKey("agenda", { key: "ArrowLeft" }, "rtl")).toBe("month");
+    expect(viewForKey("week", { key: "ArrowDown" }, "rtl")).toBe("day");
+    expect(viewForKey("week", { key: "ArrowUp" }, "rtl")).toBe("month");
+    expect(viewForKey("day", { key: "Home" }, "rtl")).toBe("month");
+    expect(viewForKey("day", { key: "End" }, "rtl")).toBe("agenda");
   });
 
   it("ignores other keys and keys with a modifier", () => {
