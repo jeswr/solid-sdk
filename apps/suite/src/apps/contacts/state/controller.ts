@@ -189,6 +189,10 @@ class KeptForLater extends Error {
  * is the reason the change is dropped: retrying is the exception, so a change that can never be
  * saved (a validation error, a 403, a missing label) never blocks the queue.
  */
+function isAbortOrTimeout(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
 export function replayFailure(
   error: unknown,
   network = false,
@@ -201,6 +205,9 @@ export function replayFailure(
     cause instanceof ContactsWriteError || cause instanceof RdfFetchError
       ? cause.status
       : undefined;
+  // A timed-out or aborted request may have reached the pod: retry, and if it keeps failing
+  // treat it as possibly saved, never as certainly refused (review L9).
+  if (isAbortOrTimeout(cause)) return "retry";
   if (status === undefined) return cause instanceof TypeError ? "invalid" : "refused";
   if ([401, 408, 429].includes(status) || status >= 500) return "retry";
   return status === 403 ? "access" : status === 412 ? "changed" : "refused";

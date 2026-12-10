@@ -722,6 +722,32 @@ describe("Contacts outbox replay failures", () => {
       expect(storage.length).toBe(0);
     });
 
+    it("says a dropped add may still be saved when its person write landed but timed out (L9)", async () => {
+      storage.values.clear();
+      const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
+      await setup.goOffline();
+      const id = await setup.controller.create({ name: "Timed Tim" });
+      const person = id.replace(/#this$/, "");
+      const fetch = setup.pod.fetch;
+      const [entry] = setup.outbox.list();
+      for (let attempt = 1; attempt < MAX_REPLAY_ATTEMPTS; attempt++)
+        setup.outbox.attempt(entry?.id as string);
+      setup.pod.fetch = async (input, init) => {
+        if (String(input) !== person || (init?.method ?? "GET") !== "PUT")
+          return fetch(input, init);
+        // The write lands, but the request then times out.
+        await fetch(input, init);
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      };
+      await setup.reconnect();
+      await vi.waitFor(() => expect(setup.outbox.list()).toEqual([]));
+      expect(setup.errors).toHaveBeenCalledWith(
+        "Your offline change to “Timed Tim” may still be saved: part of it was saved before it stopped, because your storage kept refusing it.",
+      );
+      setup.pod.fetch = fetch;
+      expect(names(await reload(setup.pod))).toContain("Timed Tim");
+    });
+
     it("warns when a discarded add was partly saved already", async () => {
       storage.values.clear();
       const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
@@ -953,6 +979,14 @@ describe("Contacts outbox storage", () => {
     expect(replayFailure(new RdfFetchError("parse"))).toBe("refused");
     expect(replayFailure(new PartialWriteError([ALICE], write(503)))).toBe("retry");
     expect(replayFailure(new PartialWriteError([ALICE], write(400)))).toBe("refused");
+    // A timed-out or aborted write may have landed: retried, never certainly refused (L9).
+    expect(replayFailure(new DOMException("t", "TimeoutError"))).toBe("retry");
+    expect(replayFailure(new DOMException("a", "AbortError"))).toBe("retry");
+    expect(replayFailure(new PartialWriteError([ALICE], new DOMException("a", "AbortError")))).toBe(
+      "retry",
+    );
+    expect(replayFailure(new DOMException("x", "NotFoundError"))).toBe("refused");
+    expect(replayFailure("not an error")).toBe("refused");
     expect(replayFailure(new IntentConflictError(write(412)))).toBe("conflict");
     expect(replayFailure(new OfflineChangeConflict("A", "deleted"))).toBe("conflict");
     // Only a request that could not reach the pod waits; any other error drops the change.
