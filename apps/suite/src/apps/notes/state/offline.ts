@@ -190,13 +190,14 @@ export function useNotesOffline(options: {
           if (result.stopped && latestOnline.current) scheduleRetry();
           else retryDelay.current = 0;
         };
-        // One tab sends at a time; another tab holding the lock is already sending this queue.
+        // One tab sends at a time. The lock may be held by another tab's drain or by a Discard
+        // (review F5): try again soon rather than leave this tab's captures until a reload.
         const locks = globalThis.navigator?.locks;
         if (locks)
           await locks.request(
             `${DRAIN_LOCK}\u0000${session.webId}`,
             { ifAvailable: true },
-            (lock) => (lock ? run() : undefined),
+            (lock) => (lock ? run() : latestOnline.current ? scheduleRetry() : undefined),
           );
         else await run();
       } finally {
@@ -258,11 +259,20 @@ export function useNotesOffline(options: {
       removeQueuedCapture(storage, entry);
       return true;
     };
-    const removed = locks
-      ? await locks.request(`${DRAIN_LOCK}\u0000${session.webId}`, { ifAvailable: true }, (lock) =>
-          lock ? remove() : false,
-        )
-      : remove();
+    let removed: boolean;
+    try {
+      removed = locks
+        ? await locks.request(
+            `${DRAIN_LOCK}\u0000${session.webId}`,
+            { ifAvailable: true },
+            (lock) => (lock ? remove() : false),
+          )
+        : remove();
+    } catch {
+      // The browser refused the lock: nothing was removed (review F5).
+      toast.error("This note couldn't be discarded. Try again.");
+      return;
+    }
     if (!removed) {
       toast.error("This note is being added to your notes right now, so it can't be discarded.");
       return;

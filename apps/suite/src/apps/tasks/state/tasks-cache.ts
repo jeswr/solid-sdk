@@ -562,7 +562,8 @@ export class TasksCache {
    * One background poll of shared projects, taking at most `limit` of them in turn. Own projects
    * with other members reload only their tasks. A foreign tracker is re-read, and project
    * discovery runs only when its validator changed or the read failed. Resolves false when any
-   * read failed, so the caller can back off.
+   * read failed, or any shared project is still failing from an earlier poll, so the caller
+   * keeps backing off.
    */
   async pollShared(limit = SHARED_POLL_LIMIT): Promise<boolean> {
     if (this.pending.length) await this.tail;
@@ -593,7 +594,9 @@ export class TasksCache {
           )
           .map((project) => this.loadTasks(project, true)),
       );
-      return batch.every(
+      // Any shared project still failing, polled now or earlier, keeps the caller backing off:
+      // batches without it must not reset the delay (review F6).
+      return urls.every(
         (url) => !this.projectFailures.has(url) && this.baseline.tasks[url]?.status !== "error",
       );
     } catch {

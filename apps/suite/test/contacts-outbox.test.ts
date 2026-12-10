@@ -47,7 +47,10 @@ const OUTBOX = contactsOutboxKey(WEBID, ROOT);
 const ALICE_ID = `${ALICE}#this`;
 const offlineError = () => new TypeError("Failed to fetch");
 
-async function outboxSetup(outboxStorage: OutboxStorage | null = new MemoryIntentStorage()) {
+async function outboxSetup(
+  outboxStorage: OutboxStorage | null = new MemoryIntentStorage(),
+  intentStorage: () => MemoryIntentStorage = () => new MemoryIntentStorage(),
+) {
   const { pod } = await setup();
   pod.seed(
     PEOPLE,
@@ -73,7 +76,7 @@ async function outboxSetup(outboxStorage: OutboxStorage | null = new MemoryInten
     ROOT,
     WEBID,
     errors,
-    () => new MemoryIntentStorage(),
+    intentStorage,
     () => {},
     new ContactsReadCache(new MemoryIntentStorage(), KEY, { offline: () => link.offline }),
     outbox,
@@ -575,6 +578,111 @@ describe("Contacts outbox replay failures", () => {
     const plain = new ContactsController(pod.fetch, ROOT, WEBID, vi.fn());
     plain.discardQueued();
     expect(plain.getSnapshot().queued).toBeUndefined();
+  });
+
+  it("names a dropped edit's contact even if a refresh during the write no longer lists it", async () => {
+    const { controller, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Raced" });
+    vi.spyOn(controller.model, "updateContact").mockImplementationOnce(async () => {
+      const racing = controller as unknown as { baseline: { people: unknown[] } };
+      racing.baseline = { ...racing.baseline, people: [] };
+      throw new Error("boom");
+    });
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “a contact” wasn't saved: your storage refused it.",
+    );
+  });
+
+  describe("a dropped or discarded add is never created by its recovery record", () => {
+    const storage = new MemoryIntentStorage();
+    /** A fresh load of the same pod and recovery records, as after a reload. */
+    const reload = async (pod: Awaited<ReturnType<typeof outboxSetup>>["pod"]) => {
+      const fresh = new ContactsController(pod.fetch, ROOT, WEBID, vi.fn(), () => storage);
+      await fresh.refresh();
+      return fresh;
+    };
+    const names = (controller: ContactsController) =>
+      controller.getSnapshot().data.people.map((p) => p.data.name);
+    const writesTo = (url: string, status: number) => (target: string, method: string) =>
+      method !== "GET" && target.startsWith(url) ? new Response(null, { status }) : undefined;
+    const drop = async (setup: Awaited<ReturnType<typeof outboxSetup>>) => {
+      await setup.reconnect();
+      await vi.waitFor(() => expect(setup.outbox.list()).toEqual([]));
+      setup.pod.fail = undefined;
+    };
+
+    it("forgets the add when the pod refused it before anything was saved", async () => {
+      storage.values.clear();
+      const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
+      await setup.goOffline();
+      await setup.controller.create({ name: "Ghost Gus" });
+      setup.pod.fail = writesTo(`${ROOT}contacts/`, 400);
+      await drop(setup);
+      expect(setup.errors).toHaveBeenCalledWith(
+        "Your offline change to “Ghost Gus” wasn't saved: your storage refused it.",
+      );
+      expect(storage.length).toBe(0);
+      expect(names(await reload(setup.pod))).not.toContain("Ghost Gus");
+      expect(podText(setup.pod, PEOPLE)).not.toContain("Ghost Gus");
+    });
+
+    it("says an add may still be saved when part of it was, and the next load finishes it", async () => {
+      storage.values.clear();
+      const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
+      await setup.goOffline();
+      await setup.controller.create({ name: "Half Hal" });
+      // The person document is saved; the address book's index keeps refusing.
+      setup.pod.fail = writesTo(PEOPLE, 400);
+      await drop(setup);
+      expect(setup.errors).toHaveBeenCalledWith(
+        "Your offline change to “Half Hal” may still be saved: part of it was saved before it stopped, because your storage refused it.",
+      );
+      expect(names(await reload(setup.pod))).toContain("Half Hal");
+    });
+
+    it("forgets a discarded add whose write could not reach the pod", async () => {
+      storage.values.clear();
+      const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
+      await setup.goOffline();
+      await setup.controller.create({ name: "Dropped Dot" });
+      const fetch = setup.pod.fetch;
+      setup.pod.fetch = async (input, init) => {
+        if ((init?.method ?? "GET") !== "GET") throw offlineError();
+        return fetch(input, init);
+      };
+      await setup.reconnect();
+      expect(setup.outbox.list()).toHaveLength(1);
+      expect(storage.length).toBe(1);
+      setup.pod.fetch = fetch;
+      setup.controller.discardQueued();
+      expect(storage.length).toBe(0);
+      expect(setup.errors).not.toHaveBeenCalled();
+      expect(names(await reload(setup.pod))).not.toContain("Dropped Dot");
+    });
+
+    it("warns when a discarded add was partly saved already", async () => {
+      storage.values.clear();
+      const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
+      await setup.goOffline();
+      await setup.controller.create({ name: "Partial Pam" });
+      // Queued behind it, never attempted: nothing to forget, nothing to warn about.
+      await setup.controller.create({ name: "Waiting Will" });
+      setup.pod.fail = writesTo(PEOPLE, 503);
+      await setup.reconnect();
+      await vi.waitFor(() => expect(setup.outbox.list()[0]?.attempts).toBe(1));
+      setup.pod.fail = undefined;
+      setup.controller.discardQueued();
+      expect(setup.errors).toHaveBeenCalledWith(
+        "“Partial Pam” may still be added: part of it was saved before you discarded it.",
+      );
+      expect(setup.errors).toHaveBeenCalledTimes(1);
+      const fresh = names(await reload(setup.pod));
+      expect(fresh).toContain("Partial Pam");
+      expect(fresh).not.toContain("Waiting Will");
+    });
   });
 
   it("reads the address book once after replaying changes to different contacts", async () => {

@@ -157,8 +157,13 @@ const CONFLICT_REASONS = {
 export type ConflictReason = keyof typeof CONFLICT_REASONS;
 /** A change made offline was not saved (and was discarded): the reason says why. */
 export class OfflineChangeConflict extends Error {
-  constructor(name: string, reason: ConflictReason) {
-    super(`Your offline change to “${name}” wasn't saved: ${CONFLICT_REASONS[reason]}`);
+  /** `partly`: part of a queued add reached the pod, so the next load finishes it. */
+  constructor(name: string, reason: ConflictReason, partly = false) {
+    super(
+      partly
+        ? `Your offline change to “${name}” may still be saved: part of it was saved before it stopped, because ${CONFLICT_REASONS[reason]}`
+        : `Your offline change to “${name}” wasn't saved: ${CONFLICT_REASONS[reason]}`,
+    );
     this.name = "OfflineChangeConflict";
   }
 }
@@ -549,6 +554,11 @@ export class ContactsController {
   }
   /** Discard every change waiting on this device (one being saved now may still be saved). */
   discardQueued() {
+    for (const entry of this.outbox?.list() ?? [])
+      if (entry.kind === "create" && entry.id !== this.replaying && this.forgetCreate(entry.url))
+        this.onError(
+          `“${String(entry.data.name)}” may still be added: part of it was saved before you discarded it.`,
+        );
     this.outbox?.clear();
     this.publish(this.current.status, this.current.error);
   }
@@ -688,13 +698,31 @@ export class ContactsController {
       (this.outbox as ContactsOutbox).attempt(entry.id) < MAX_REPLAY_ATTEMPTS
     )
       return new KeptForLater(error);
-    // A replayed edit or label change fails only after it found its contact in the address book.
-    const name =
-      entry.kind === "create"
-        ? String(entry.data.name)
-        : (this.baseline.people.find((p) => p.url === entry.url) as Snapshot<ContactData>).data
-            .name;
-    return new OfflineChangeConflict(name, verdict === "retry" ? "failed" : verdict);
+    const reason = verdict === "retry" ? "failed" : verdict;
+    if (entry.kind === "create")
+      return new OfflineChangeConflict(
+        String(entry.data.name),
+        reason,
+        this.forgetCreate(entry.url),
+      );
+    // A concurrent refresh may no longer list the contact.
+    const name = this.baseline.people.find((p) => p.url === entry.url)?.data.name ?? "a contact";
+    return new OfflineChangeConflict(name, reason);
+  }
+  /**
+   * A queued add is dropped or discarded: forget its journaled create, so a later load cannot
+   * create it, unless part of it already reached the pod (then that load finishes it). Returns
+   * whether it may still be saved.
+   */
+  private forgetCreate(url: string): boolean {
+    let partly = false;
+    for (const journal of this.journals.values())
+      for (const intent of journal.list())
+        if (intent.kind === "create" && intent.destination === url) {
+          if (intent.completed.length) partly = true;
+          else journal.remove(intent);
+        }
+    return partly;
   }
   private replayedUpdate(entry: Extract<OutboxEntry, { kind: "update" }>): Mutation {
     const patch = patchOf(entry.patch);

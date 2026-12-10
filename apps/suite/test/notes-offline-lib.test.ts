@@ -14,7 +14,7 @@ import {
 import {
   CAPTURE_QUEUE_PREFIX,
   clearNotesCachesFor,
-  countQueuedCapturesFor,
+  countQueuedNotesFor,
   discardQueuedCapturesFor,
 } from "../src/apps/notes/lib/offline/keys";
 import {
@@ -466,10 +466,10 @@ describe("sign-out clean-up", () => {
     expect(localStorage.getItem(notesSnapshotKey(WEBID, "https://second.example/"))).toBeNull();
     expect(localStorage.getItem(notesSnapshotKey(other, POD))).toBe("{}");
     expect(localStorage.getItem(notesSnapshotKey(`${WEBID}x`, POD))).toBe("{}");
-    expect(countQueuedCapturesFor(WEBID)).toBe(2);
-    expect(countQueuedCapturesFor(other, localStorage)).toBe(1);
+    expect(countQueuedNotesFor(WEBID)).toEqual({ notes: 2, changes: 0 });
+    expect(countQueuedNotesFor(other, localStorage)).toEqual({ notes: 1, changes: 0 });
     discardQueuedCapturesFor(WEBID);
-    expect(countQueuedCapturesFor(WEBID)).toBe(0);
+    expect(countQueuedNotesFor(WEBID)).toEqual({ notes: 0, changes: 0 });
     expect(localStorage.getItem(queueKey(other, "c"))).toBe("{}");
     vi.unstubAllGlobals();
   });
@@ -483,7 +483,7 @@ describe("sign-out clean-up", () => {
       removeItem: vi.fn(),
     };
     expect(() => clearNotesCachesFor(WEBID, blocked)).not.toThrow();
-    expect(countQueuedCapturesFor(WEBID, blocked)).toBe(0);
+    expect(countQueuedNotesFor(WEBID, blocked)).toEqual({ notes: 0, changes: 0 });
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
       get: () => {
@@ -492,7 +492,7 @@ describe("sign-out clean-up", () => {
     });
     try {
       expect(() => discardQueuedCapturesFor(WEBID)).not.toThrow();
-      expect(countQueuedCapturesFor(WEBID)).toBe(0);
+      expect(countQueuedNotesFor(WEBID)).toEqual({ notes: 0, changes: 0 });
     } finally {
       Reflect.deleteProperty(globalThis, "localStorage");
     }
