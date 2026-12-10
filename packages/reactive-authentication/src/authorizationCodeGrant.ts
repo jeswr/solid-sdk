@@ -1,5 +1,6 @@
 import * as oauth from "oauth4webapi";
 import type { CodeProvider } from "./CodeProvider.js";
+import { ensureDisposeSymbols } from "./disposeSymbols.js";
 import { withDPoPNonceRetry } from "./dpopNonce.js";
 import { clientAuthFor, expectedNonce, isEssMissingIssInteractionNeeded } from "./serverQuirks.js";
 import { assertSecureUrl, type HttpOptions, oauthOptions } from "./transport.js";
@@ -145,6 +146,7 @@ async function attempt(
   for (const [name, value] of Object.entries(options.parameters ?? {})) params.set(name, value);
 
   let callbackParameters: URLSearchParams;
+  ensureDisposeSymbols();
   {
     using response = await options.codeProvider.getCode(url, signal);
     const callback = new URL(response.value);

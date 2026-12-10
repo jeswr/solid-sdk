@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { CodeProvider } from "./CodeProvider.js";
 import { CodeRequestCancelledError } from "./CodeRequestCancelledError.js";
+import { ensureDisposeSymbols } from "./disposeSymbols.js";
 
 const authorizationWindowName = "oidcAuthentication";
 const onlyOnce = { once: true };
@@ -220,6 +221,7 @@ export class AuthorizationCodeFlow extends HTMLElement implements CodeProvider {
 
       const value = await promise;
       // Cleanup is complete under the lock; later disposal must not affect another flow.
+      ensureDisposeSymbols();
       return { value, [Symbol.dispose]() {} };
     });
   }
