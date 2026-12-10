@@ -47,6 +47,7 @@ jobs:
           sparse-checkout: |
             /*
             !/*/
+            /scripts/gate-plan.mjs
             /packages/*/package.json
             /packages/*/turbo.json
             /apps/*/package.json

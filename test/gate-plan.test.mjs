@@ -79,6 +79,11 @@ describe("gate plan", () => {
       for (const file of ["package.json", "turbo.json"])
         expect(patterns?.map((line) => line.trim())).toContain(`/${glob}/${file}`);
     expect(plan).toContain("sparse-checkout-cone-mode: false");
+    // The plan step runs a script; `!/*/` drops every top-level directory, so the script
+    // needs its own pattern (a missing one once failed every plan job).
+    const script = /run: node (scripts\/\S+\.mjs)/.exec(plan)?.[1];
+    expect(script).toBeDefined();
+    expect(patterns?.map((line) => line.trim())).toContain(`/${script}`);
   });
 
   it("is the only place the gate's shard list lives", () => {
