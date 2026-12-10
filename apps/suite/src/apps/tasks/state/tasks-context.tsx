@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
@@ -114,21 +115,40 @@ function useTasksValue(session: PodSession) {
   }, [cache]);
   useEffect(() => {
     const urls = new Set<string>();
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = session.subscribe((url) => {
       urls.add(url);
-      clearTimeout(timer);
+      // Focus-only sessions report the user's storage root. Shared trackers can live elsewhere.
+      if (url === session.storageUrl && offline.online())
+        for (const shared of cache.sharedProjectUrls()) urls.add(shared);
+      if (timer !== undefined) return;
       timer = setTimeout(() => {
+        timer = undefined;
         const changed = [...urls];
         urls.clear();
-        for (const target of changed) void cache.invalidate(target);
+        if (session.active?.() !== false) void cache.invalidate(changed);
       }, 150);
     });
+    let polling = false;
+    const poll = async () => {
+      if (polling || document.hidden || !offline.online() || session.active?.() === false) return;
+      const shared = cache.sharedProjectUrls();
+      if (!shared.length) return;
+      polling = true;
+      try {
+        await cache.invalidate(shared, { silent: true });
+      } finally {
+        polling = false;
+      }
+    };
+    // Sessions with no remote change feed still see collaborators' edits while the page is open.
+    const interval = setInterval(poll, 30_000);
     return () => {
+      clearInterval(interval);
       unsubscribe();
       clearTimeout(timer);
     };
-  }, [cache, session]);
+  }, [cache, session, offline]);
   // Defer sidebar counts until after the frame has painted. A failed project stays isolated.
   useEffect(() => {
     const timer = setTimeout(() => {

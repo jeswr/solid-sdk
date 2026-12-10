@@ -496,22 +496,43 @@ export class TasksCache {
     }
     this.emit();
   }
-  /** Debouncing belongs to the session adapter. Prefixes include stateStore descendants. */
-  async invalidate(url: string): Promise<void> {
+  /** Include remembered remote projects even when the last tracker read failed. */
+  sharedProjectUrls(): string[] {
+    const urls = new Set(this.sharedProjects.keys());
+    for (const { url, tracker } of this.baseline.projects) {
+      if (tracker.archivedAt) urls.delete(url);
+      else if (tracker.groupMembers.some((member) => member !== this.webId)) urls.add(url);
+    }
+    return [...urls];
+  }
+  /** Refresh tracker discovery once for a batch of changes, then reload affected task lists. */
+  async invalidate(
+    change: string | readonly string[],
+    { silent = false }: { silent?: boolean } = {},
+  ): Promise<void> {
     if (this.pending.length) {
       await this.tail;
     }
     try {
-      const projects = this.baseline.projects;
+      const urls = typeof change === "string" ? [change] : change;
       const matches = (project: StoredProject) =>
-        url.startsWith(project.tracker.stateStore as string) ||
-        (project.tracker.stateStore as string).startsWith(url) ||
-        url === project.url;
-      const affected = new Set(projects.filter(matches).map((project) => project.url));
+        urls.some(
+          (url) =>
+            url.startsWith(project.tracker.stateStore as string) ||
+            (project.tracker.stateStore as string).startsWith(url) ||
+            url === project.url,
+        );
+      const affected = new Set(
+        this.baseline.projects.filter(matches).map((project) => project.url),
+      );
       if (
-        url.startsWith(this.store.projects) ||
-        this.store.projects.startsWith(url) ||
-        affected.has(url)
+        urls.some(
+          (url) =>
+            url.startsWith(this.store.projects) ||
+            this.store.projects.startsWith(url) ||
+            affected.has(url) ||
+            this.sharedProjects.has(url),
+        )
       )
         await this.refreshProjects();
       await Promise.all(
@@ -524,8 +545,9 @@ export class TasksCache {
           .map((project) => this.loadTasks(project, true)),
       );
     } catch (error) {
+      if (silent) return;
       this.onFailure(error, () => {
-        void this.invalidate(url);
+        void this.invalidate(change);
       });
     }
   }
