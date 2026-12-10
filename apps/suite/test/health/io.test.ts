@@ -12,7 +12,12 @@ import {
 } from "../../src/apps/health/lib/model/io.js";
 import { toTurtle } from "../../src/apps/health/lib/model/serialise.js";
 import { SAMPLE_GPX } from "./fixtures.js";
-import { BASE, OWNER, podFixture } from "./pod-fixture.js";
+import { BASE, OWNER, podFixture, STORAGE } from "./pod-fixture.js";
+
+/** Before-write refusals of @jeswr/pod-access, through Health's store. */
+const unwritten = { name: "HealthPrivacyError", unwritten: true };
+/** An after-write refusal that removed the file this write created. */
+const removed = { name: "HealthPrivacyError", removed: true, unwritten: false };
 
 const make = () => {
   const pod = podFixture();
@@ -48,7 +53,8 @@ it.each([
   "container",
   "target",
 ])("rejects external contexts in %s ACL reads before writes", async (target) => {
-  const { store, put, calls } = make();
+  const { store, put, resources } = make();
+  if (target === "target") await store.initialize();
   const acl = target === "container" ? ".acl" : "new.ttl.acl";
   put(
     acl,
@@ -63,9 +69,11 @@ it.each([
       target === "container"
         ? store.initialize()
         : store.write("new.ttl", emptyHealthDocument(), { create: true });
-    await expect(operation).rejects.toThrow("External JSON-LD contexts");
+    // pod-access reads a missing target's own ACL only once the write exists, and then
+    // removes what it wrote; the container's is read before anything is written into it.
+    await expect(operation).rejects.toMatchObject(target === "container" ? unwritten : removed);
     expect(globalFetch).not.toHaveBeenCalled();
-    expect(calls.some((call) => call.method === "PUT" && call.url.endsWith("new.ttl"))).toBe(false);
+    expect(resources.has(`${BASE}new.ttl`)).toBe(false);
   } finally {
     globalFetch.mockRestore();
   }
@@ -98,8 +106,11 @@ it("reads inline JSON-LD contexts and ACLs while preserving validators and relat
     }),
     "application/ld+json",
   );
+  await store.initialize();
   await store.write("new.ttl", emptyHealthDocument(), { create: true });
-  expect(calls.at(-1)?.method).toBe("PUT");
+  // The after-write check read the JSON-LD ACL and kept the file.
+  expect(calls.some((call) => call.method === "PUT" && call.url === `${BASE}new.ttl`)).toBe(true);
+  expect(calls.at(-1)?.method).toBe("HEAD");
 });
 it("parses the validated JSON object when context keys are duplicated", async () => {
   const { store, put } = make();
@@ -375,7 +386,7 @@ it("treats absent record/workout containers as empty and rejects escaped listing
 it("fails before sensitive writes on ACL setup failure and safely recovers interrupted creation", async () => {
   const { store, faults, calls, resources } = make();
   faults.set(`PUT ${BASE}.acl`, () => new Response(null, { status: 403 }));
-  await expect(store.addObservation("one", input)).rejects.toMatchObject({ status: 403 });
+  await expect(store.addObservation("one", input)).rejects.toMatchObject(unwritten);
   expect(resources.has(BASE)).toBe(true);
   expect(calls.some((call) => call.method === "PUT" && call.url.includes("observations/"))).toBe(
     false,
@@ -390,10 +401,8 @@ it.each([
   "create-error",
   "head-error",
   "acl-error",
-  "empty-acl",
-  "public-acl",
 ])("fails closed on privacy error %s", async (scenario) => {
-  const { store, faults, put, resources, calls } = make();
+  const { store, faults, resources, calls } = make();
   if (scenario === "missing-link")
     faults.set(`PUT ${BASE}`, () => new Response(null, { status: 201 }));
   if (scenario === "foreign-link")
@@ -413,16 +422,40 @@ it.each([
   }
   if (scenario === "acl-error")
     faults.set(`GET ${BASE}.acl`, () => new Response(null, { status: 403 }));
-  if (scenario === "empty-acl") put(".acl", "");
-  if (scenario === "public-acl")
-    put(
-      ".acl",
-      `@prefix acl: <${NS.ACL}>. <#public> a acl:Authorization; acl:agentClass <${NS.FOAF}Agent>; acl:accessTo <${BASE}>; acl:mode acl:Read.`,
-    );
   await expect(store.addObservation("one", input)).rejects.toThrow();
   expect(calls.some((call) => call.method === "PUT" && call.url.endsWith("2025-01.ttl"))).toBe(
     false,
   );
+});
+it.each([
+  "empty-acl",
+  "public-acl",
+])("replaces a stale %s with owner-only grants on a container it creates", async (scenario) => {
+  const { store, put, resources } = make();
+  put(
+    ".acl",
+    scenario === "empty-acl"
+      ? ""
+      : `@prefix acl: <${NS.ACL}>. <#public> a acl:Authorization; acl:agentClass <${NS.FOAF}Agent>; acl:accessTo <${BASE}>; acl:default <${BASE}>; acl:mode acl:Read.`,
+  );
+  await store.initialize();
+  const acl = resources.get(`${BASE}.acl`);
+  assert(acl);
+  const rules = [
+    ...new AclResource(await parseHealth(acl.body, `${BASE}.acl`), DataFactory).authorizations,
+  ];
+  expect(rules.map((rule) => [...rule.agent])).toEqual([[OWNER]]);
+  expect(rules.every((rule) => rule.agentClass.size === 0)).toBe(true);
+});
+it("verifies, and never rewrites, a container that already exists", async () => {
+  const { store, put, resources } = make();
+  put("", "");
+  const existing = resources.get(BASE);
+  assert(existing);
+  existing.container = true;
+  // No own ACL, and the storage root has none to inherit: refused, and left as it was.
+  await expect(store.initialize()).rejects.toMatchObject(unwritten);
+  expect(resources.has(`${BASE}.acl`)).toBe(false);
 });
 it("rejects unsafe IRI data before serialization", async () => {
   const document = emptyHealthDocument();
@@ -492,7 +525,7 @@ it.each([
         return store.importGpx("run", SAMPLE_GPX);
     }
   };
-  await expect(action()).rejects.toThrow("not owner-private");
+  await expect(action()).rejects.toMatchObject(unwritten);
   expect(resources.get(url)).toEqual(before);
   expect(calls.some((call) => call.url === url && call.method === "PUT")).toBe(false);
 });
@@ -519,7 +552,8 @@ it.each([
   if (scenario === "other-agent")
     put(`${path}.acl`, ownerAcl(url).replace(`<${OWNER}>`, `<https://other.example/#me>`));
   if (scenario === "denied-acl")
-    faults.set(`GET ${url}.acl`, () => new Response(null, { status: 403 }));
+    for (const method of ["HEAD", "GET"])
+      faults.set(`${method} ${url}.acl`, () => new Response(null, { status: 403 }));
   if (scenario === "broken-acl") put(`${path}.acl`, "not turtle");
   if (scenario === "empty-acl") put(`${path}.acl`, "");
   if (scenario === "missing-link")
@@ -534,45 +568,48 @@ it.each([
         }),
     );
   calls.length = 0;
-  await expect(store.write(path, emptyHealthDocument(), { create: true })).rejects.toThrow();
+  // A missing resource has no policy pod-access can read before the write. The after-write
+  // contract reads it on the stored version and removes the file this write created.
+  await expect(store.write(path, emptyHealthDocument(), { create: true })).rejects.toMatchObject(
+    removed,
+  );
   expect(resources.has(url)).toBe(false);
-  expect(calls.some((call) => call.url === url && call.method === "PUT")).toBe(false);
-  expect(calls.some((call) => call.url === BASE || call.url.includes("foreign"))).toBe(false);
+  expect(calls.filter((call) => call.method === "DELETE").map((call) => call.url)).toEqual([url]);
+  expect(calls.some((call) => call.url.includes("foreign"))).toBe(false);
 });
 it.each([
   true,
   false,
-])("checks a missing target's advertised ACL before creation (exists: %s)", async (exists) => {
-  const { store, put, faults, calls } = make();
+])("keeps a created resource whose own or inherited policy is owner-only (own ACL: %s)", async (own) => {
+  const { store, put, resources, calls } = make();
   await store.initialize();
   const url = `${BASE}new.ttl`;
-  const aclUrl = `${BASE}permissions.ttl`;
-  if (exists) put("permissions.ttl", ownerAcl(url));
-  faults.set(
-    `HEAD ${url}`,
-    () =>
-      new Response(null, {
-        status: 404,
-        headers: { link: '<permissions.ttl>; rel="acl"' },
-      }),
-  );
+  if (own) put("new.ttl.acl", ownerAcl(url));
   calls.length = 0;
   await store.write("new.ttl", emptyHealthDocument(), { create: true });
-  expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
-    `HEAD ${url}`,
-    `GET ${aclUrl}`,
-    ...(!exists ? [`HEAD ${BASE}`, `GET ${BASE}.acl`] : []),
-    `PUT ${url}`,
-  ]);
+  expect(resources.has(url)).toBe(true);
+  expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+  // Confirmed after the write, against the version the write returned.
+  const put201 = calls.findIndex((call) => call.method === "PUT" && call.url === url);
+  expect(calls.slice(put201 + 1).some((call) => call.method === "HEAD" && call.url === url)).toBe(
+    true,
+  );
 });
 it("uses the resource ACL link and accepts private overrides without default rules", async () => {
-  const { store, put, faults, calls } = make();
+  const { store, put, faults, calls, resources } = make();
   await store.addObservation("one", input);
   const url = `${BASE}observations/2025-01.ttl`;
   put("permissions.ttl", ownerAcl(url));
   faults.set(
     `HEAD ${url}`,
-    () => new Response(null, { headers: { link: '<../permissions.ttl>; rel="acl"' } }),
+    () =>
+      new Response(null, {
+        headers: {
+          link: '<../permissions.ttl>; rel="acl"',
+          etag: resources.get(url)?.etag ?? "",
+          "wac-allow": 'user="read write append control"',
+        },
+      }),
   );
   await store.addObservation("two", input);
   expect(await store.metric("steps", range)).toHaveLength(2);
@@ -599,7 +636,8 @@ it.each([
       () => new Response(null, { headers: { link: '<https://foreign.example/acl>; rel="acl"' } }),
     );
   if (scenario === "denied-acl")
-    faults.set(`GET ${url}.acl`, () => new Response(null, { status: 403 }));
+    for (const method of ["HEAD", "GET"])
+      faults.set(`${method} ${url}.acl`, () => new Response(null, { status: 403 }));
   if (scenario === "broken-acl") put("observations/2025-01.ttl.acl", "not turtle");
   if (scenario === "empty-acl") put("observations/2025-01.ttl.acl", "");
   calls.length = 0;
@@ -614,20 +652,25 @@ it("walks missing inherited ACLs only inside the health scope and requires priva
   await expect(
     store.write("nested/data.ttl", emptyHealthDocument(), { create: true }),
   ).rejects.toMatchObject({ status: 412 });
+  // Without acl:default, a new member inherits nothing: it is written, refused and removed.
   put("nested/.acl", ownerAcl(`${BASE}nested/`));
   await expect(
     store.write("nested/new.ttl", emptyHealthDocument(), { create: true }),
-  ).rejects.toThrow("not owner-private");
+  ).rejects.toMatchObject(removed);
+  expect(resources.has(`${BASE}nested/new.ttl`)).toBe(false);
   resources.delete(`${BASE}nested/.acl`);
   resources.delete(`${BASE}.acl`);
   calls.length = 0;
+  // Inheritance ends at the storage root, which has no ACL here: refused before any write.
   await expect(
     store.write("nested/data.ttl", emptyHealthDocument(), { create: true }),
-  ).rejects.toThrow("inheritance");
-  expect(calls.every((call) => call.url.startsWith(BASE))).toBe(true);
+  ).rejects.toMatchObject(unwritten);
+  expect(calls.every((call) => call.url.startsWith(STORAGE))).toBe(true);
+  expect(calls.some((call) => call.method === "PUT")).toBe(false);
   await expect(
     store.write("absent/new.ttl", emptyHealthDocument(), { create: true }),
-  ).rejects.toMatchObject({ status: 404 });
+  ).rejects.toMatchObject(unwritten);
+  expect(resources.has(`${BASE}absent/new.ttl`)).toBe(false);
 });
 
 it("lists complete workouts and resumes an identical GPX after its index write fails", async () => {
@@ -674,10 +717,7 @@ it("does not treat a privacy precondition failure as a resumable route conflict"
   resources.delete(index);
   faults.set(`HEAD ${BASE}workouts/run/route.gpx`, () => new Response(null, { status: 412 }));
   calls.length = 0;
-  await expect(store.importGpx("run", SAMPLE_GPX)).rejects.toMatchObject({
-    status: 412,
-    operation: "inspect privacy",
-  });
+  await expect(store.importGpx("run", SAMPLE_GPX)).rejects.toMatchObject(unwritten);
   expect(resources.has(index)).toBe(false);
   expect(calls.some((call) => call.method === "PUT" && call.url === index)).toBe(false);
 });
@@ -716,4 +756,93 @@ it.each([
     <#time> <http://www.w3.org/2006/time#inXSDDateTimeStamp> "${lexical}"^^<${NS.XSD}${datatype}>.`,
   );
   expect(await store.metric("steps", range)).toMatchObject([{ at: input.at, value: 100 }]);
+});
+
+// sst-3uu8 / sst-kurf H8: every Health writer, not only the diary, confirms the stored
+// version with @jeswr/pod-access after writing. A policy that changes between the check and
+// the write is caught; only a file this write created is removed.
+it.each([
+  "observation",
+  "record",
+  "route",
+  "migration",
+])("confirms a %s write afterwards and removes only what it created", async (operation) => {
+  const pod = podFixture();
+  const target = {
+    observation: "observations/2025-01.ttl",
+    record: "records/one.ttl",
+    route: "workouts/run/route.gpx",
+    migration: "record.ttl",
+  }[operation] as string;
+  const url = `${BASE}${target}`;
+  const legacy = Object.keys(LEGACY_NAMESPACES).find((key) => LEGACY_NAMESPACES[key] === NS.CORE);
+  // Another client shares the resource with the public as soon as it is written.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await pod.fetch(input, init);
+    if (init?.method === "PUT" && String(input) === url && response.ok)
+      pod.put(
+        `${target}.acl`,
+        `${ownerAcl(url)}
+        <#public> a <${NS.ACL}Authorization>; <${NS.ACL}accessTo> <${url}>;
+        <${NS.ACL}agentClass> <${NS.FOAF}Agent>; <${NS.ACL}mode> <${NS.ACL}Read>.`,
+      );
+    return response;
+  };
+  const store = createHealthStore(fetch, STORAGE, OWNER);
+  await store.initialize();
+  if (operation === "migration") pod.put(target, `<#r> <${legacy}subject> <${OWNER}>.`);
+  const action = {
+    observation: () => store.addObservation("one", input),
+    record: () =>
+      store.saveRecord(
+        "one",
+        { kind: "records", name: "x", patient: OWNER, reference: OWNER, reminders: [] },
+        { create: true },
+      ),
+    route: () => store.importGpx("run", SAMPLE_GPX),
+    migration: () => store.migrate(target),
+  }[operation] as () => Promise<unknown>;
+  const created = operation !== "migration";
+  await expect(action()).rejects.toMatchObject({
+    name: "HealthPrivacyError",
+    removed: created,
+    unwritten: false,
+  });
+  expect(pod.resources.has(url)).toBe(!created);
+  // A refused route is never followed by its index.
+  expect(pod.resources.has(`${BASE}workouts/run/index.ttl`)).toBe(false);
+});
+it("confirms a container write's parent first and leaves its policy to the next write", async () => {
+  const { store, put, calls } = make();
+  await store.initialize();
+  calls.length = 0;
+  await store.write("folder/", emptyHealthDocument(), { create: true });
+  expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+  put(
+    ".acl",
+    `${ownerAcl(BASE, true)}
+    <#public> a <${NS.ACL}Authorization>; <${NS.ACL}accessTo> <${BASE}>;
+    <${NS.ACL}agentClass> <${NS.FOAF}Agent>; <${NS.ACL}mode> <${NS.ACL}Read>.`,
+  );
+  calls.length = 0;
+  await expect(
+    store.write("other/", emptyHealthDocument(), { create: true }),
+  ).rejects.toMatchObject(unwritten);
+  expect(calls.some((call) => call.method === "PUT")).toBe(false);
+});
+it("lets a caller confirm a write itself", async () => {
+  const { store, calls } = make();
+  await store.initialize();
+  calls.length = 0;
+  const written = await store.write(
+    "own.ttl",
+    emptyHealthDocument(),
+    { create: true },
+    {
+      confirm: false,
+    },
+  );
+  expect(calls.at(-1)?.method).toBe("PUT");
+  await store.confirm(`${BASE}own.ttl`, written);
+  await store.confirm(`${BASE}folder/`, written);
 });

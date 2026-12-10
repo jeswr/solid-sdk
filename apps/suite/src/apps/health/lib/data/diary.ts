@@ -36,7 +36,7 @@ import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { diaryDay } from "../diary-time";
 import { emptyHealthDocument, HealthIoError, type Range } from "../model";
-import { createPrivateWriteConfirmer, type DiaryPrivacyError } from "./diary-confirm";
+import type { HealthPrivacyError } from "../model/privacy";
 import { sameQuadsByValue } from "./quad-value";
 import { createHealthDataStore } from "./store";
 
@@ -257,8 +257,6 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     return fetch(input, init);
   };
   const store = createHealthDataStore(transport, storage, owner);
-  // The shared after-write contract (also used for diary settings).
-  const confirm = createPrivateWriteConfirmer(fetch, storage, owner);
   const base = `${store.base}diary/`;
   const originals = new WeakMap<DiaryEntry, DatasetCore>();
   const scoped = (url: string) => {
@@ -538,7 +536,7 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
   }
   async function confirmPrivate(url: string, written: Response | undefined) {
     try {
-      await confirm(url, written);
+      await store.confirm(url, written);
     } catch (error) {
       invalidateSuite();
       throw error;
@@ -635,7 +633,8 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     };
     let written: Response | undefined;
     try {
-      written = await store.write(url, document, condition);
+      // Confirmed below, so that an unconfirmed move can still be finished first.
+      written = await store.write(url, document, condition, { confirm: false });
     } catch (error) {
       if (!conflict(error) || !(await storedAsIntended())) throw error;
     }
@@ -646,7 +645,7 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
       // A refused move whose new copy could not be removed would list the entry twice (D4).
       // The copy stays either way, so finish the move and then report it as unconfirmed.
       // The confirmer only ever throws its privacy error, which says whether it removed the copy.
-      if (!moving || (error as Partial<DiaryPrivacyError>).removed) throw error;
+      if (!moving || (error as Partial<HealthPrivacyError>).removed) throw error;
       unconfirmed = { error };
     }
     // Without the write's own strong ETag the confirmation is bound to a later HEAD, which
@@ -710,7 +709,7 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
   const restore = (entry: DiaryEntry) => save(entry, "restore", undefined, entry.url);
   return { base, list, read, save, remove, restore, invalidate };
 }
-export { DiaryPrivacyError } from "./diary-confirm";
+export { HealthPrivacyError } from "../model/privacy";
 export type DiaryStore = ReturnType<typeof createDiaryStore>;
 
 export interface DiaryPattern {

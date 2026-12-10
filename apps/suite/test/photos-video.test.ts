@@ -201,6 +201,47 @@ describe("video durations and RDF", () => {
   });
 });
 
+/** A 3GPP `loci` box: FullBox, language, name, role, 16.16 longitude/latitude/altitude. */
+function loci(name: Uint8Array, lat: number, long: number, truncate = 0) {
+  const coordinates = new Uint8Array(12);
+  const view = new DataView(coordinates.buffer);
+  view.setInt32(0, Math.round(long * 65536));
+  view.setInt32(4, Math.round(lat * 65536));
+  const payload = concat(
+    new Uint8Array(6),
+    name,
+    new Uint8Array([0]),
+    coordinates,
+    text("earth\0\0"),
+  );
+  return box("loci", truncate ? payload.subarray(0, truncate) : payload);
+}
+describe("3GPP loci locations (sst-7elv F13)", () => {
+  const read = (...children: Uint8Array[]) =>
+    readVideoMetadata(box("moov", concat(mvhd(), box("udta", concat(...children))))).location;
+  it("reads UTF-8 and UTF-16 names and prefers an ISO 6709 location", () => {
+    expect(read(loci(text("Home\0"), 51.5, -0.125))).toEqual({ lat: 51.5, long: -0.125 });
+    const utf16 = new Uint8Array([0xfe, 0xff, 0, 0x48, 0, 0]);
+    expect(read(loci(utf16, -33.5, 151.25))).toEqual({ lat: -33.5, long: 151.25 });
+    expect(read(loci(text("\0"), 0, 0))).toEqual({ lat: 0, long: 0 });
+    const iso = xyz("+10.0000+020.0000/");
+    expect(read(loci(text("\0"), 51.5, -0.125), iso)).toEqual({ lat: 10, long: 20 });
+    expect(read(loci(text("\0"), 51.5, -0.125), loci(text("\0"), 1, 2))).toEqual({
+      lat: 51.5,
+      long: -0.125,
+    });
+  });
+  it("ignores loci boxes it cannot read", () => {
+    expect(read(loci(text("\0"), 91, 0))).toBeUndefined();
+    expect(read(loci(text("\0"), 0, 181))).toBeUndefined();
+    // No name terminator, or coordinates cut short.
+    expect(read(box("loci", concat(new Uint8Array(6), text("abc"))))).toBeUndefined();
+    expect(
+      read(box("loci", new Uint8Array([0, 0, 0, 0, 0, 0, 0xfe, 0xff, 0, 0x48]))),
+    ).toBeUndefined();
+    expect(read(loci(text("\0"), 1, 2, 14))).toBeUndefined();
+  });
+});
 describe("bounded ISO BMFF metadata", () => {
   it("reads v0 and v1 creation times and fractional durations, including byte subviews", () => {
     for (const version of [0, 1]) {
@@ -357,7 +398,8 @@ describe("video upload and Takeout data paths", () => {
         exif: {
           pixelWidth: 1920,
           pixelHeight: 1080,
-          dateTimeOriginal: type === "video/webm" ? "2020-01-01T00:00:00.000Z" : NOW,
+          // The sidecar's capture time wins over a movie's mvhd time (sst-7elv F10).
+          dateTimeOriginal: "2020-01-01T00:00:00.000Z",
           location: type === "video/webm" ? { lat: 1, long: 2 } : { lat: 51.5074, long: -0.1278 },
         },
       });
@@ -374,6 +416,19 @@ describe("video upload and Takeout data paths", () => {
         expect(readVideoMetadata(await stripped.original.arrayBuffer()).location).toBeUndefined();
       }
     }
+    // Without a sidecar date, the movie's own mvhd time is used.
+    const own = await preparePhoto(
+      ROOT,
+      {
+        original: new Blob([movie()], { type: "video/mp4" }),
+        id: "own",
+        name: "Own",
+        stripLocation: false,
+      },
+      encoder(),
+      NOW,
+    );
+    expect(own.photo.exif.dateTimeOriginal).toBe(NOW);
     const input = {
       id: "empty",
       name: "Untitled",

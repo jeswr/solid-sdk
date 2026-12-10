@@ -1,11 +1,15 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { Container } from "@solid/object";
+import { DataFactory } from "n3";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createDiaryStore } from "../lib/data/diary";
 import { writeSamples } from "../lib/data/import";
 import { saveRecord } from "../lib/data/records";
 import { createHealthDataStore } from "../lib/data/store";
-import { importGpx } from "../lib/data/workouts";
-import type { Measurement } from "../lib/model";
+import { importGpx, PartialGpxImportError } from "../lib/data/workouts";
+import { emptyHealthDocument, HealthIoError, Instant, type Measurement } from "../lib/model";
 
 const pending = new WeakMap<typeof globalThis.fetch, Promise<void>>();
 export function ensureSample(session: PodSession, now = new Date()): Promise<void> {
@@ -18,17 +22,68 @@ export function ensureSample(session: PodSession, now = new Date()): Promise<voi
   pending.set(session.fetch, task);
   return task;
 }
-async function seed(session: PodSession, now: Date) {
+/** Written last: the whole sample is in place. */
+const COMPLETE = ".sample-complete.ttl";
+/** Written first: the clock the sample was built for, so a resumed seed writes the same data. */
+const PROGRESS = ".sample-progress.ttl";
+/** A create conflict is a deterministic write that an interrupted earlier attempt completed. */
+async function alreadyDone(write: () => Promise<unknown>) {
+  try {
+    await write();
+  } catch (error) {
+    const cause = error instanceof PartialGpxImportError ? error.cause : error;
+    if (!(cause instanceof HealthIoError && cause.status === 412)) throw error;
+  }
+}
+async function seed(session: PodSession, current: Date) {
   if (session.mode !== "demo") return;
   const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
-  // The demo pod's own seed already creates health/ (for Activity sharing), so whether the
-  // observations/ container exists tells us if Health's sample has been seeded.
-  const exists = await session.fetch(`${store.base}observations/`, {
-    method: "HEAD",
-    redirect: "error",
-  });
-  if (exists.ok) return;
-  if (exists.status !== 404) throw new Error("Couldn't check your Health storage");
+  const exists = async (path: string) => {
+    const response = await session.fetch(`${store.base}${path}`, {
+      method: "HEAD",
+      redirect: "error",
+    });
+    if (!response.ok && response.status !== 404)
+      throw new Error("Couldn't check your Health storage");
+    return response.ok;
+  };
+  if (await exists(COMPLETE)) return;
+  const progressIri = `${store.base}${PROGRESS}#it`;
+  const reserved = async () => {
+    try {
+      return new Instant(progressIri, (await store.read(PROGRESS)).document, DataFactory).dateTime;
+    } catch (error) {
+      if (error instanceof RdfFetchError && error.status === 404) return undefined;
+      throw error;
+    }
+  };
+  const legacySample = async () => {
+    try {
+      const { document } = await store.read("observations/");
+      return new Container(`${store.base}observations/`, document, DataFactory).contains.size > 0;
+    } catch (error) {
+      if (error instanceof RdfFetchError && error.status === 404) return false;
+      throw error;
+    }
+  };
+  const reserve = async (): Promise<Date | undefined> => {
+    const found = await reserved();
+    if (found) return found;
+    // A pod seeded before these markers existed already holds sample shards: keep it as it is.
+    if (await legacySample()) return undefined;
+    // Reserve the clock first, so a seed resumed on a later day writes the same samples (F16).
+    await store.initialize();
+    const document = emptyHealthDocument();
+    const instant = new Instant(progressIri, document, DataFactory);
+    instant.markInstant();
+    instant.dateTime = current;
+    await alreadyDone(() => store.write(PROGRESS, document, { create: true }));
+    const stored = await reserved();
+    if (!stored) throw new Error("Couldn't check your Health storage");
+    return stored;
+  };
+  const now = await reserve();
+  if (!now) return;
   const samples: Measurement[] = [];
   const today = new Date(now);
   today.setUTCHours(0, 0, 0, 0);
@@ -61,58 +116,56 @@ async function seed(session: PodSession, now: Date) {
     time: "08:00",
     timeZone: "UTC",
   };
-  await saveRecord(
-    store,
-    session.webId,
-    "medications",
-    "sample-vitamin",
-    draft,
-    { create: true },
-    now,
+  await alreadyDone(() =>
+    saveRecord(store, session.webId, "medications", "sample-vitamin", draft, { create: true }, now),
   );
-  await saveRecord(
-    store,
-    session.webId,
-    "medications",
-    "sample-weekly",
-    {
-      ...draft,
-      name: "Weekly supplement",
-      dose: "As recorded on the label",
-      frequency: "weekly",
-      time: "08:00",
-    },
-    { create: true },
-    now,
+  await alreadyDone(() =>
+    saveRecord(
+      store,
+      session.webId,
+      "medications",
+      "sample-weekly",
+      {
+        ...draft,
+        name: "Weekly supplement",
+        dose: "As recorded on the label",
+        frequency: "weekly",
+        time: "08:00",
+      },
+      { create: true },
+      now,
+    ),
   );
-  await saveRecord(
-    store,
-    session.webId,
-    "conditions",
-    "sample-condition",
-    { ...draft, name: "Seasonal hay fever", dose: "", frequency: "none", date: "2024-04-01" },
-    { create: true },
-    now,
+  await alreadyDone(() =>
+    saveRecord(
+      store,
+      session.webId,
+      "conditions",
+      "sample-condition",
+      { ...draft, name: "Seasonal hay fever", dose: "", frequency: "none", date: "2024-04-01" },
+      { create: true },
+      now,
+    ),
   );
   for (const [id, name, date] of [
     ["influenza", "Influenza", "2025-10-12"],
     ["tetanus", "Tetanus booster", "2023-05-20"],
   ]) {
-    await saveRecord(
-      store,
-      session.webId,
-      "immunisations",
-      `sample-${id}`,
-      { ...draft, name: name as string, date: date as string, dose: "", frequency: "none" },
-      { create: true },
-      now,
+    await alreadyDone(() =>
+      saveRecord(
+        store,
+        session.webId,
+        "immunisations",
+        `sample-${id}`,
+        { ...draft, name: name as string, date: date as string, dose: "", frequency: "none" },
+        { create: true },
+        now,
+      ),
     );
   }
   for (let day = 1; day <= 3; day++)
-    await importGpx(
-      store,
-      `sample-run-${day}`,
-      sampleGpx(new Date(today.getTime() - day * 86400000)),
+    await alreadyDone(() =>
+      importGpx(store, `sample-run-${day}`, sampleGpx(new Date(today.getTime() - day * 86400000))),
     );
   const diary = createDiaryStore(session.fetch, session.storageUrl, session.webId);
   for (let day = 6; day >= 0; day--) {
@@ -148,6 +201,7 @@ async function seed(session: PodSession, now: Date) {
         `sample-symptom-${day}`,
       );
   }
+  await alreadyDone(() => store.write(COMPLETE, emptyHealthDocument(), { create: true }));
 }
 export function sampleGpx(date: Date): string {
   const points = Array.from(

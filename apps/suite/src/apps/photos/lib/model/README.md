@@ -60,9 +60,12 @@ pixels and supplies dimensions. WebP EXIF fields are omitted, and thumbnail orie
 to 1.
 
 MP4, MOV and WebM share this upload path and use encoder dimensions with orientation 1.
-MP4/MOV capture dates, legacy QuickTime coordinates and movie duration come from `mp4.ts`;
-sidecars fill missing capture fields and the encoder fills missing duration. WebM uses sidecars
-and encoder metadata directly. The bounded BMFF walker supports ordinary, extended and to-end
+MP4/MOV capture dates, QuickTime `©xyz` coordinates (or, when there are none, a 3GPP `loci`
+box as FFmpeg writes) and movie duration come from `mp4.ts`; sidecars fill missing location and
+caption, and a sidecar capture time wins over the movie's `mvhd` time, which is often the
+encode time and is read as UTC (sst-7elv F10). The encoder fills missing duration; a video
+whose browser duration is unknown (MediaRecorder WebM) gets no duration and a first-frame
+thumbnail (F7). WebM uses sidecars and encoder metadata directly. The bounded BMFF walker supports ordinary, extended and to-end
 box sizes, both movie-header versions and the 1904 epoch, QuickTime and ISO `meta` layouts,
 and zero terminators inside containers only when followed entirely by zero padding. Nested
 size-0 boxes with nonzero bytes are ambiguous with terminators and are refused; top-level
@@ -108,13 +111,14 @@ but the 34-byte STREAMINFO block (tags and pictures live in other blocks); other
 Retained leaf boxes keep only the bytes their own fields define; trailing bytes are zero-filled.
 Trimmed exactly: `ftyp` and `styp` (to a whole number of 4-byte brands), `mvhd`, `tkhd`, `mdhd`
 (versions 0 and 1), `mehd`, `tfdt`, `vmhd`, `smhd`, `mfhd`, `mfro`, `stts`, `ctts`, `stss`,
-`stps`, `elst` and `sidx` (lengths from their own counts). Their lengths are checked: a box
+`stps`, `elst`, `sidx`, `cslg` (versions 0 and 1) and `tfra` (entry sizes from its own
+length fields), and `colr` (`nclx` 11 bytes, `nclc` 10, an ICC `prof`/`rICC` profile to the size
+it declares; other colour kinds stay whole) (sst-vp5y). Their lengths are checked: a box
 shorter than its fields is refused. Already exact elsewhere: `stsc`, `stsz`/`stz2`, `stco`/`co64`,
 `trex`, `tfhd`, `trun`, `hdlr` (name zeroed), `dref` entries and visual compressor names.
-Still kept whole (opaque, not trimmed): `colr` (an ICC profile may carry free text), `esds`
-beyond its object type, `avcC`/`hvcC`/`av1C`/`dvcC`/`vpcC`, `dOps`, `alac`, `dac3`/`dec3`,
-`btrt`, `pasp`, `clap`, `fiel`, `gama`, `chan`, `mdcv`, `clli`, `sgpd`, `sbgp`, `trep`, `tfra`,
-`cslg`, `sdtp`, `stsh`, `subs`, `saiz`, `saio`, `nmhd`, `gmin`, `gmhd`/`tmcd` children, the brand
+Still kept whole (opaque, not trimmed): the ICC profile inside `colr` (its tags may carry free
+text), `esds` beyond its single DecoderConfigDescriptor's object type (a second one refuses), `avcC`/`hvcC`/`av1C`/`dvcC`/`vpcC`, `dOps`, `alac`, `dac3`/`dec3`,
+`btrt`, `pasp`, `clap`, `fiel`, `gama`, `chan`, `mdcv`, `clli`, `sgpd`, `sbgp`, `trep`, `sdtp`, `stsh`, `subs`, `saiz`, `saio`, `nmhd`, `gmin`, `gmhd`/`tmcd` children, the brand
 list of `ftyp`/`styp`, 12 bytes of `hdlr`, and the 4-byte vendor field of visual entries.
 
 The codec bitstreams of retained audio/video samples are not inspected: embedded metadata such

@@ -157,8 +157,12 @@ export async function preparePhoto(
   if (movie.created) read.dateTimeOriginal = movie.created;
   if (movie.location) read.location = movie.location;
   const extra = input.metadata;
-  // The file's own EXIF wins; outside details only fill gaps, and are validated alike.
-  const dateTimeOriginal = read.dateTimeOriginal ?? extra?.dateTimeOriginal;
+  // The file's own EXIF wins; outside details only fill gaps, and are validated alike. A movie's
+  // mvhd time is different: it is often the encode or re-mux time and is read as UTC, so a
+  // sidecar's capture time (e.g. Google Takeout) wins over it (sst-7elv F10).
+  const dateTimeOriginal = video
+    ? (extra?.dateTimeOriginal ?? read.dateTimeOriginal)
+    : (read.dateTimeOriginal ?? extra?.dateTimeOriginal);
   const location = read.location ?? extra?.location;
   const exif = normaliseExif({
     ...read,

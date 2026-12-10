@@ -6,13 +6,14 @@ import { EMERGENCY_GUIDANCE } from "@jeswr/health-insights";
 import { Button, EmptyState, ErrorState, Input, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { diaryPatterns, likelyDiaryTriggers } from "../lib/data/diary";
 import { useDiary } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useHealth } from "../state/health-context";
 import { DiaryReadNote } from "./diary-read-note";
 
+const NO_ENTRIES: readonly never[] = [];
 export function DiaryPatterns() {
   const { state, failures, retry } = useDiary();
   const { clock } = useHealth();
@@ -26,11 +27,17 @@ export function DiaryPatterns() {
     [maximum, setMaximum] = useState("48");
   const [window, setWindow] = useState({ min: 2, max: 48 });
   const [error, setError] = useState("");
-  const entries = state.status === "ready" || state.status === "empty" ? state.data : [];
-  // One time source for the table and the likely triggers, read at render so just-logged entries count.
-  const now = new Date();
-  const rows = diaryPatterns(entries, window.min, window.max, now);
-  const insights = likelyDiaryTriggers(entries, now);
+  const entries = state.status === "ready" || state.status === "empty" ? state.data : NO_ENTRIES;
+  // The pairwise analysis reruns only when the entries, the window or the minute clock change,
+  // not on every render (Diary F4). One time source serves the table and the likely triggers,
+  // read when the entries change so a just-logged entry counts.
+  const { rows, insights } = useMemo(() => {
+    const now = new Date(Math.max(Date.now(), clock.getTime()));
+    return {
+      rows: diaryPatterns(entries, window.min, window.max, now),
+      insights: likelyDiaryTriggers(entries, now),
+    };
+  }, [entries, window.min, window.max, clock]);
   // Emergency guidance does not depend on intolerance tracking (H6); the rest of the rails and
   // the ranked triggers belong to the tracking section.
   const safetyRails = mode.enabled

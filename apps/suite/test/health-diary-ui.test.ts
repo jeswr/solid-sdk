@@ -11,6 +11,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
+import { withoutHealthSample } from "./health-no-sample";
 
 // Radix portals must be imported after the DOM harness installs document.
 const { HealthProvider } = await import("../src/apps/health/state/health-context");
@@ -71,6 +72,7 @@ async function submit() {
 }
 async function setup() {
   const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
   const diary = createDiaryStore(pod.fetch, ROOT, OWNER);
   const at = new Date(Date.now() - 3 * 86400000);
   await diary.save(

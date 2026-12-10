@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /** Bounded ISO BMFF metadata reader and in-place privacy rebuild. */
 export interface VideoMetadata {
   created?: string;
@@ -151,9 +152,32 @@ function location(bytes: Uint8Array, box: Box): VideoMetadata["location"] {
     : undefined;
 }
 
+/**
+ * The 3GPP `loci` box (3GPP TS 26.244), which FFmpeg's MP4 muxer writes for a location: a
+ * FullBox with a language, a null-terminated name (UTF-8, or UTF-16 after a byte order mark),
+ * a role byte, then longitude, latitude and altitude as signed 16.16 fixed-point degrees.
+ */
+function locationInformation(bytes: Uint8Array, box: Box): VideoMetadata["location"] {
+  let offset = box.payload + 6;
+  const utf16 = bytes[offset] === 0xfe && bytes[offset + 1] === 0xff;
+  for (let step = utf16 ? 2 : 1; ; offset += step) {
+    if (offset + step > box.end) return undefined;
+    if (bytes[offset] === 0 && (!utf16 || bytes[offset + 1] === 0)) break;
+  }
+  offset += utf16 ? 3 : 2;
+  if (offset + 8 > box.end) return undefined;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const long = view.getInt32(offset) / 65536;
+  const lat = view.getInt32(offset + 4) / 65536;
+  return Math.abs(lat) <= 90 && Math.abs(long) <= 180
+    ? { lat: lat || 0, long: long || 0 }
+    : undefined;
+}
+
 export function readVideoMetadata(input: Uint8Array | ArrayBuffer): VideoMetadata {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const result: VideoMetadata = {};
+  let located: VideoMetadata["location"];
   try {
     for (const box of boxes(bytes)) {
       if (box.type === "mvhd" && box.parent === "moov")
@@ -162,10 +186,13 @@ export function readVideoMetadata(input: Uint8Array | ArrayBuffer): VideoMetadat
         const point = location(bytes, box);
         if (point) result.location = point;
       }
+      // A QuickTime/ISO 6709 location wins; a 3GPP one is read when there is no other.
+      if (box.type === "loci") located ??= locationInformation(bytes, box);
     }
   } catch {
     return {};
   }
+  if (!result.location && located) result.location = located;
   return result;
 }
 
@@ -334,6 +361,35 @@ function definedLength(bytes: Uint8Array, atom: Atom): number | undefined {
     case "elst":
       readable(version <= 1);
       return counted(8, version === 1 ? 20 : 12);
+    case "cslg":
+      return fixed(24, 44);
+    case "tfra": {
+      // track_ID, the three length-size fields and the entry count, then each entry's time and
+      // moof offset (64-bit in version 1) and its 1-4 byte traf, trun and sample numbers.
+      readable(version <= 1 && size >= 16);
+      const reader = cursorAt(bytes, atom, 8);
+      const sizes = reader.uint(4);
+      const each =
+        (version === 1 ? 16 : 8) + ((sizes >> 4) & 3) + ((sizes >> 2) & 3) + (sizes & 3) + 3;
+      const length = 16 + reader.uint(4) * each;
+      readable(Number.isSafeInteger(length) && length <= size);
+      return length;
+    }
+    case "colr": {
+      // nclx/nclc are fixed; an ICC profile (prof/rICC) keeps only the size it declares.
+      if (size < 4) return undefined;
+      const kind = typeAt(bytes, atom.payload);
+      const length =
+        kind === "nclx"
+          ? 11
+          : kind === "nclc"
+            ? 10
+            : kind === "prof" || kind === "rICC"
+              ? 4 + cursorAt(bytes, atom, 4).uint(4)
+              : undefined;
+      readable(length === undefined || length <= size);
+      return length;
+    }
     case "sidx": {
       readable(version <= 1);
       const header = version === 1 ? 32 : 24;
@@ -685,18 +741,22 @@ function objectType(bytes: Uint8Array, esds: Atom): number {
   }
   if (flags & 0x20) es.uint(2); // OCR_ES_ID
   readable(es.position <= end);
+  // Read every descriptor: a second DecoderConfigDescriptor (which a decoder might use instead)
+  // is ambiguous, so it refuses rather than letting the first one vouch for the stream.
+  let found: number | undefined;
   while (es.position < end) {
     const tag = es.uint(1);
     const size = descriptorLength(es);
     const next = es.position + size;
     readable(next <= end);
     if (tag === 0x04) {
-      readable(size >= 13);
-      return es.uint(1);
+      readable(size >= 13 && found === undefined);
+      found = es.uint(1);
     }
     es.position = next;
   }
-  throw new VideoLocationError(UNREADABLE);
+  readable(found !== undefined);
+  return found;
 }
 /** Sample entries whose real content type or embedded blocks need a closer look. */
 function checkEntry(bytes: Uint8Array, entry: Atom) {

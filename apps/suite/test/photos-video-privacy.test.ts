@@ -857,6 +857,8 @@ describe("video allow-list privacy rebuild", () => {
       stss: 8,
       stps: 8,
       sidx: 24,
+      cslg: 24,
+      tfra: 16,
       vmhd: 12,
       smhd: 8,
       mfro: 8,
@@ -1407,6 +1409,17 @@ describe("fail-closed video refusals", () => {
   it("refuses retained leaf boxes shorter than their own fields", () => {
     refusesUnchanged(box("ftyp", text("isom")));
     refusesUnchanged(box("moov", box("mvhd", new Uint8Array(50))));
+    refusesUnchanged(movie(track(1, { tableExtra: [box("cslg", new Uint8Array(20))] })));
+    refusesUnchanged(box("mfra", box("tfra", Uint8Array.of(2, 0, 0, 0), new Uint8Array(12))));
+    refusesUnchanged(box("mfra", box("tfra", full(), uint(1), uint(0), uint(1))));
+    const colr = (...parts: Uint8Array[]) =>
+      movie(track(1, { formats: [sample("avc1", [box("colr", ...parts)])] }));
+    refusesUnchanged(colr(text("nclx"), new Uint8Array(3)));
+    refusesUnchanged(colr(text("rICC"), uint(500), new Uint8Array(8)));
+    // A colour box of another kind stays whole.
+    const other = colr(text("abcd"), Uint8Array.of(1, 2));
+    const before = other.slice();
+    expect(stripVideoLocation(other)).toEqual(before);
   });
 });
 
@@ -1467,6 +1480,59 @@ describe("retained leaf boxes keep exactly their defined fields", () => {
       type,
       8 + 3 * 4,
     ]),
+    // sst-vp5y: composition shift, fragment random access and colour boxes are trimmed too.
+    ...[0, 1].flatMap((v): typeof cases => [
+      [
+        `cslg v${v}`,
+        (t) => movie(track(1, { tableExtra: [box("cslg", versioned(v, v ? 44 : 24), t)] })),
+        "cslg",
+        v ? 44 : 24,
+      ],
+      [
+        // Two entries with 2-, 3- and 4-byte traf, trun and sample numbers (sizes 1, 2, 3).
+        `tfra v${v}`,
+        (t) =>
+          box(
+            "mfra",
+            box(
+              "tfra",
+              Uint8Array.of(v, 0, 0, 0),
+              filled(4),
+              uint(0b01_10_11),
+              uint(2),
+              filled(2 * ((v ? 16 : 8) + 2 + 3 + 4)),
+              t,
+            ),
+          ),
+        "tfra",
+        16 + 2 * ((v ? 16 : 8) + 2 + 3 + 4),
+      ],
+    ]),
+    ...(
+      [
+        ["nclx", 7],
+        ["nclc", 6],
+      ] as const
+    ).map(([kind, fields]): (typeof cases)[number] => [
+      `colr ${kind}`,
+      (t) =>
+        movie(
+          track(1, { formats: [sample("avc1", [box("colr", text(kind), filled(fields), t)])] }),
+        ),
+      "colr",
+      4 + fields,
+    ]),
+    [
+      "colr ICC profile",
+      (t) =>
+        movie(
+          track(1, {
+            formats: [sample("avc1", [box("colr", text("prof"), uint(132), filled(128), t)])],
+          }),
+        ),
+      "colr",
+      4 + 132,
+    ],
   ];
   it.each(
     cases,
@@ -1561,6 +1627,13 @@ describe("elementary stream and FLAC checks", () => {
       const bytes = mp4vTrack(esds);
       const before = bytes.slice();
       expect(stripVideoLocation(bytes)).toEqual(before);
+    }
+  });
+  it("refuses an esds with a second DecoderConfigDescriptor, whatever its object type (sst-vp5y)", () => {
+    const decoder = (oti: number) => descriptor(0x04, Uint8Array.of(oti, 0x11), new Uint8Array(11));
+    for (const second of [0x20, 0x6c]) {
+      const es = descriptor(0x03, uint(1, 2), uint(0, 1), decoder(0x20), decoder(second));
+      refusesUnchanged(mp4vTrack(box("esds", full(), es)));
     }
   });
   it("finds the decoder configuration after another ES descriptor", () => {
