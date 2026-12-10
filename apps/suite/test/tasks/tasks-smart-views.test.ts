@@ -311,6 +311,7 @@ describe("Upcoming", () => {
       expect(cell.textContent?.startsWith(label)).toBe(true);
       // Every word shown, the count included, is in the name in the order shown (WCAG 2.5.3).
       const count = cell.querySelector(".tsk-day-count")?.textContent ?? "";
+      expect(cell.textContent).toBe(`${label} ${count}`);
       expect(cell.getAttribute("aria-label")?.startsWith(`${label}, ${count} task`)).toBe(true);
     }
     const monday = host.querySelector('[data-day-key="2026-11-02"].tsk-day-cell');

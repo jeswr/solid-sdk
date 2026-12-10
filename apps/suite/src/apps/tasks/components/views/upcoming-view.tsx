@@ -52,7 +52,8 @@ function DayCell({
       >
         <span className="tsk-day-label">
           {weekday} {children}
-        </span>
+        </span>{" "}
+        {/* The space keeps the date and count separate words in the cell's text (not laid out). */}
         <span className="tsk-day-count" aria-hidden="true">
           <span className="tsk-day-dot" data-empty={!count || undefined} />
           {count}
