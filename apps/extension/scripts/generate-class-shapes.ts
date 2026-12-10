@@ -64,7 +64,8 @@ const source = (sector: string, className: string, shapeName = `${className}Shap
 
 /**
  * The reviewed table. A class is listed only when all of these hold; the first four are
- * pinned by `test/class-shapes.test.ts`, the fifth is the review:
+ * pinned by `test/class-shapes.test.ts`, the fifth by `test/class-shapes-writers.test.ts`
+ * for the writers listed there, and by review for finding every writer:
  *   1. exactly one sector shape targets it;
  *   2. its projection compiles in `shacl-lite` with no unsupported constraint, so the
  *      shape can never turn a `conforms` into `unchecked`;
@@ -78,19 +79,23 @@ const source = (sector: string, className: string, shapeName = `${className}Shap
  * Reviewed 2026-12-10:
  *   - media:PlaybackEvent: written by the Spotify connector (registered with
  *     `solid:forClass`) and `@jeswr/solid-listening`; both set one `media:playedWork` IRI
- *     and one `core:atTime` IRI per play.
- *   - health:Observation: written by `@jeswr/solid-health` and the suite Health app with
- *     `health:hasCode`, `health:patient`, one `health:value` and `health:effectiveTime`.
- * Refused, with the reason pinned in the test: finance:Transaction, finance:FinancialAccount,
- * finance:Balance, finance:BudgetCategory (rule 5: `@jeswr/solid-money` writes `xsd:date`
- * posting times and omits the holder, `core:about` and `finance:allocated`); media:Track,
- * scheduling:CalendarEvent, sosa:Sensor, sosa:FeatureOfInterest, sosa:Observation (rule 2);
- * media:Artist, scheduling:Calendar (rule 3).
+ *     and one `core:atTime` IRI per play. `test/class-shapes-writers.test.ts` runs those
+ *     writers through the shipped shape, so a writer that drifts from it fails the gate.
+ * Refused, with the reason pinned in the tests: health:Observation (rule 5: the Home app's
+ * "Add manually" form writes a name, a number, a unit and a date under the class and
+ * registers `health/` for it, and `@jeswr/solid-health-diary` stamps every symptom with it;
+ * neither has a clinical code or a `health:value` to give, so neither can meet the MUSTs,
+ * although `@jeswr/solid-health` and the suite Health app do); finance:Transaction,
+ * finance:FinancialAccount, finance:Balance, finance:BudgetCategory (rule 5:
+ * `@jeswr/solid-money` writes `xsd:date` posting times and omits the holder, `core:about`
+ * and `finance:allocated`); media:Track, scheduling:CalendarEvent, sosa:Sensor,
+ * sosa:FeatureOfInterest, sosa:Observation (rule 2); media:Artist, scheduling:Calendar
+ * (rule 3).
+ *
+ * Before adding a class, add its real writers to `test/class-shapes-writers.test.ts`: that
+ * file fails for a shipped class with no writer listed.
  */
-export const CLASS_SHAPE_SOURCES: readonly ClassShapeSource[] = [
-  source('media', 'PlaybackEvent'),
-  source('health', 'Observation'),
-];
+export const CLASS_SHAPE_SOURCES: readonly ClassShapeSource[] = [source('media', 'PlaybackEvent')];
 
 export const sectorShaclUrl = (sector: string): URL =>
   new URL(

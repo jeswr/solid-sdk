@@ -73,7 +73,9 @@ settings messages only from that page, and a change applies to the next sign-in.
 
 ## `window.solid`
 
-Every page gets a frozen stub with `login`, `requestAccess` and `disconnect`. An origin
+Every page gets a stub with `login`, `requestAccess` and `disconnect`. The stub is a plain
+object, not frozen; only the `window.solid` binding is non-configurable, so a page cannot
+replace it. An origin
 with a live grant also gets `webId`, `fetch`, `setClientId`, `logout`, `listGrants`,
 `revokeGrant` and `resolveClass`. The README gives the types.
 
@@ -100,7 +102,8 @@ An origin grant is `{origin, profileId, scope: {pods, classes}, createdAt, expir
 worker-owned storage, with class grants nested beneath it. Signing in, `setClientId` and
 being a credential origin confer no access; legacy implicit grants require fresh consent.
 `requestAccess` needs a user gesture, is limited to three admitted requests per origin per
-minute, and requires a positive ISO-8601 `duration` of at most 365 days. The consent
+minute, and requires a positive ISO-8601 `duration`. A duration longer than 365 days is
+clamped to 365 days, not rejected. The consent
 window shows the verified origin, a profile picker, each class with its modes, purpose and
 expiry, and the resolved targets grouped by source. Each approved class becomes one grant
 with its targets pinned.
@@ -130,12 +133,16 @@ the account (which clears the old scope) or revoke.
    evidence alone. Targets come back `conforms`, `mixed`, dropped or `unchecked`.
 
 The shipped shapes are a projection of the federation sector SHACL in
-`packages/solid-federation-vocab/sectors`, currently for `media:PlaybackEvent` and
-`health:Observation`. `scripts/generate-class-shapes.ts` writes
+`packages/solid-federation-vocab/sectors`, currently for `media:PlaybackEvent` only.
+`health:Observation` is refused: Home's "Add manually" form and `@jeswr/solid-health-diary`
+write that class without the sector MUSTs, so the shape would drop real data.
+`scripts/generate-class-shapes.ts` writes
 `class-shapes.generated.json`; it keeps only the MUST constraints one sampled document can
 decide, so a projected shape never rejects data the sector shape accepts.
 `test/class-shapes.test.ts` compares the file byte-for-byte with a fresh render and pins
 that each shape compiles in `shacl-lite` with no unsupported constraint.
+`test/class-shapes-writers.test.ts` runs the suite's real writers of each shipped class
+through the check, and pins the writers that keep `health:Observation` out.
 
 `http://www.w3.org/ns/pim/space#Storage` is a built-in class. It skips both rungs and the
 check, and resolves to the profile's `pim:storage` roots as containers. Consent labels it
@@ -215,7 +222,7 @@ These are the gaps that remain. Work is tracked in the suite tracker, not here.
 |------|-------|-----------------------------|
 | Hosting the Client ID Document | No workflow in this repository publishes it, and the URL still names the old standalone repository's Pages site. `document` mode fails sign-in until it is published. | Yes: where it is hosted. The URL is the OAuth client identity. |
 | More shape-tree mappings | The reviewed table has one entry. | Yes: which shape-tree IRIs are canonical for the suite's classes. |
-| More shipped shapes | Two classes have one. A class joins the table only if its projected shape compiles with no unsupported constraint. | No |
+| More shipped shapes | One class has one. A class joins the table only if its projected shape compiles with no unsupported constraint and every suite writer of the class satisfies it. `health:Observation` waits on Home's manual form and the health diary's symptoms. | No |
 | ShEx-only shape trees | Not parsed; such registrations do not match. | No, but a ShEx parser in the worker is a large dependency. |
 | WebSocket invalidation and an offline write queue | Not built. Writes are synchronous write-through. | No for invalidation; the queue is deferred by the design. |
 | Retiring the vendored PKG reader | Needs a browser-safe read-only entry point in `@jeswr/pkg-memory`. | No |

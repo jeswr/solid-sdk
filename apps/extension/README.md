@@ -310,11 +310,14 @@ document.querySelector('#share-contacts').addEventListener('click', async () => 
   focus node must validate against the exact discovered C3 shape. When the SAI rung supplies
   no shape, the check uses the shape shipped in the extension for that class, if there is one:
   a projection of the federation sector SHACL (`packages/solid-federation-vocab/sectors`),
-  currently for `media:PlaybackEvent` and `health:Observation`. The projection keeps only the
+  currently for `media:PlaybackEvent` only (`health:Observation` is held back because Home's
+  manual form and the health diary write it without the sector MUSTs). The projection keeps only the
   MUST constraints one sampled document can decide. It is regenerated with
   `node scripts/generate-class-shapes.ts` into `src/background/core/class-shapes.generated.json`
   and pinned by a drift test (`test/class-shapes.test.ts`), which also checks that each shape
-  compiles with no unsupported constraint. A class with neither shape gets the type-only
+  compiles with no unsupported constraint. `test/class-shapes-writers.test.ts` runs the suite's
+  real writers of each shipped class through the check. All typed nodes of a sampled document
+  are judged together, so one node that breaks a MUST fails that whole member. A class with neither shape gets the type-only
   check. The bounded built-in validator supports targetClass, property
   paths (one IRI or inverse IRI), class, datatype, nodeKind, minCount, maxCount, in and hasValue.
   Unsupported or malformed constraints make a sample incomplete. All passing samples mark
