@@ -1002,8 +1002,7 @@ it("imports workbook sheets into the real engine and seeds their collaborative s
 it("does not rewrite a peer's sanitised unsafe link cell on every reconcile (pr540 M2)", async () => {
   const doc = new Y.Doc();
   doc.transact(() => seedSheets(doc, initial()));
-  const state = sheetStates(doc).get("data") as NonNullable<ReturnType<typeof sheetStates>>;
-  const sheet = state as unknown as Parameters<typeof cells>[0];
+  const sheet = sheetStates(doc).get("data") as Parameters<typeof cells>[0];
   const keyOf = (value: string) =>
     [...cells(sheet)].find(([, cell]) => cell.v === value)?.[0] as string;
   const header = keyOf("Header");

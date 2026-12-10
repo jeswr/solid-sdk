@@ -35,7 +35,7 @@ import {
  * Grid and log cells match. A field cleared with null (a flattened link's `p`) is absent in
  * the grid, and a sanitised cell may list its top-level fields in another order.
  */
-function sameCell(grid: ICellData | null | undefined, log: ICellData | undefined) {
+function sameCell(grid: ICellData | null | undefined, log: ICellData | null | undefined) {
   const present = (cell: ICellData | null | undefined) =>
     cell &&
     JSON.stringify(
