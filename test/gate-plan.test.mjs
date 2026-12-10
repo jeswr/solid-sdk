@@ -16,7 +16,7 @@ describe("gate plan", () => {
     expect(rows.find(({ name }) => name === "agent-reference-2")).toEqual({
       name: "agent-reference-2",
       filter: "--filter=@jeswr/agent-reference",
-      shard: "2/4",
+      shard: "2/6",
     });
     expect(rows.find(({ name }) => name === "rest")?.root).toBe(true);
     expect(rows.find(({ name }) => name === "suite-3")).toEqual({

@@ -53,7 +53,7 @@ jobs:
   # One runner used to run every affected task. Four heavy Vitest suites then shared four
   # cores for up to two hours, tests timed out under the load and the runner sometimes
   # lost contact with GitHub. Each heavy suite now has a runner to itself (agent-reference
-  # has four) and `rest` takes everything else, so no suite competes with another for cores.
+  # has six) and `rest` takes everything else, so no suite competes with another for cores.
   #
   # `--affected` and `--filter` intersect. A package added to a heavy shard's filter must
   # also be excluded from `rest` (both in scripts/gate-plan.mjs).
@@ -69,8 +69,8 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       TURBO_TELEMETRY_DISABLED: 1
-      # agent-reference's suite ran close to an hour on one runner; four runners each take
-      # a quarter of its test files (Vitest --shard, see its package.json).
+      # agent-reference's suite ran close to an hour on one runner; six runners each take
+      # a share of its test files (Vitest --shard, see its package.json).
       AGENT_REFERENCE_SHARD: ${{ matrix.shard }}
       # The Suite's tests run as three shards; see apps/suite/package.json and the
       # suite-coverage job below.
