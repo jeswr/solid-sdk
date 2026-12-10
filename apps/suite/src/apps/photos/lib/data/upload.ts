@@ -88,25 +88,23 @@ export async function uploadFiles(
             if (statusOf(failure) === 404) return null;
             throw failure;
           });
+          const original = existing && (await io.ownedBinary(prepared.photo.contentUrl));
+          const thumbnail =
+            original && (await io.ownedBinary(prepared.photo.thumbnailUrl as string));
           if (
             existing &&
-            (await io.ownsBinary(prepared.photo.contentUrl)) &&
-            (await io.ownsBinary(prepared.photo.thumbnailUrl as string)) &&
+            original &&
+            thumbnail &&
             isomorphic([...existing.dataset], [...buildPhoto(prepared.itemUrl, prepared.photo)])
           ) {
             // A reconciled upload (a lost response, or a retry after an earlier refusal whose
             // cleanup failed) is confirmed owner-only like a fresh one before it counts.
             try {
               await io.confirmUploaded(options.confirmWrite, [
+                // Each binary at the version just verified as this upload's own.
                 [prepared.itemUrl, existing.etag],
-                [
-                  prepared.photo.contentUrl,
-                  io.createdBinaries.get(prepared.photo.contentUrl) ?? null,
-                ],
-                [
-                  prepared.photo.thumbnailUrl as string,
-                  io.createdBinaries.get(prepared.photo.thumbnailUrl as string) ?? null,
-                ],
+                [prepared.photo.contentUrl, original],
+                [prepared.photo.thumbnailUrl as string, thumbnail],
               ]);
             } catch (refusal) {
               if (!(refusal instanceof PrivateWriteUnconfirmedError)) throw refusal;

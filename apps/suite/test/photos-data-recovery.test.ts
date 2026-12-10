@@ -655,9 +655,9 @@ describe("Photos recovery regressions", () => {
     s.fail.clear();
     expect((await s.upload())[0]).toMatchObject({ ok: false, error: { status: 412 } });
     expect(await (await s.pod.fetch(url)).text()).toBe("replacement");
-    expect(await s.io.ownsBinary(url)).toBe(false);
+    expect(await s.io.ownedBinary(url)).toBeNull();
     s.io.createdBinaries.delete(url);
-    expect(await s.io.ownsBinary(url)).toBe(false);
+    expect(await s.io.ownedBinary(url)).toBeNull();
   });
   it("retains partial uploads when a validator check fails", async () => {
     const s = setup();
