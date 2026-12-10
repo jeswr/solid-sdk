@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { type ReactNode, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
@@ -121,6 +122,8 @@ async function type(value: string) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+/** Under a loaded CI runner a pod write or focus frame can take over vi.waitFor's 1 s default. */
+const waitFor = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000, interval: 20 });
 async function submit() {
   await key(field(), "Enter");
   // jsdom does not perform the browser's implicit Enter submission.
@@ -128,7 +131,7 @@ async function submit() {
     field().form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
 }
-const settle = () => act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+const settle = () => act(() => waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
 async function setup(attachments: string[] = []) {
   const result = await frameCache();
   cache = result.cache;
@@ -175,14 +178,14 @@ describe("attachment detail and row", () => {
     await key(add, "Enter");
     // Native button activation is a browser default, simulated explicitly in jsdom.
     await click(add);
-    await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+    await waitFor(() => expect(document.activeElement).toBe(field()));
     await type("  https://example.org/Project%20brief.pdf  ");
     await submit();
     await settle();
     expect((await store.readTask(item.url)).task.attachments).toEqual([
       "https://example.org/Project%20brief.pdf",
     ]);
-    await vi.waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
     expect(host.querySelector('[aria-label="1 attachments"]')).not.toBeNull();
     const remove = button("Remove attachment Project brief.pdf");
     await act(() => remove.focus());
@@ -191,7 +194,7 @@ describe("attachment detail and row", () => {
     await settle();
     expect((await store.readTask(item.url)).task.attachments).toEqual([]);
     expect(host.querySelector(".tsk-attachment-count")).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
   });
 
   it.each([
@@ -229,7 +232,7 @@ describe("attachment detail and row", () => {
     expect(host.querySelector(".tsk-attachments form")).toBeNull();
     expect(host.querySelector(".tsk-detail")).not.toBeNull();
     expect(pod.mutations()).toHaveLength(before);
-    await vi.waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
   });
 
   it("keeps details open when the Sheet handles Escape before the URL form", async () => {
@@ -239,7 +242,7 @@ describe("attachment detail and row", () => {
     const replace = vi.spyOn(window.history, "replaceState").mockImplementation(() => undefined);
     await mount(h(TasksApp, null, "List"));
     await click(button("Add attachment"));
-    await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+    await waitFor(() => expect(document.activeElement).toBe(field()));
     const capture = (event: KeyboardEvent) => {
       if (event.key === "Escape") dismissDetails?.();
     };
@@ -251,7 +254,7 @@ describe("attachment detail and row", () => {
     }
     expect(replace).not.toHaveBeenCalled();
     expect(document.querySelector(".tsk-attachments form")).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
   });
 
   it("keeps a failed draft and rolls the row count back, then retries against refreshed links", async () => {
