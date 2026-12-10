@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { createElement, type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { appQueueItems } from "../src/shell/lib/app-queues";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const env = vi.hoisted(() => ({
@@ -279,11 +281,16 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       ),
     );
     expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Offline Person");
+    // The shell's sync status counts it too.
+    expect(appQueueItems().map((item) => [item.label, item.where])).toEqual([
+      ["Add “Offline Person”", "Contacts"],
+    ]);
     view.fetch.mockImplementation(workingFetch);
     onLine.mockRestore();
     await click(button(notice, "Try again"));
     await settle(() => expect(view.host.querySelector(".con-queued")).toBeNull());
     await settle(() => expect(view.host.querySelector(".con-save")?.textContent).toBe(""));
+    expect(appQueueItems()).toEqual([]);
     expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("41 contacts");
     // Saved to the pod: a fresh load still shows it.
     await act(async () => env.refresh());

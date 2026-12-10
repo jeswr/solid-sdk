@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { reportAppQueue } from "@/shell/lib/app-queues";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { sectionContacts } from "../lib/list";
@@ -119,6 +120,18 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     if (connection === "online" && snapshot?.offline) void controller?.refresh();
     if (connection === "offline" && snapshot?.status === "error") void controller?.refresh();
   }, [connection, controller]);
+  // The shell's sync status counts the changes waiting in Contacts' own queue.
+  useEffect(() => {
+    if (!controller) return;
+    let release = reportAppQueue("contacts", controller.queuedItems());
+    const unsubscribe = controller.subscribe(() => {
+      release = reportAppQueue("contacts", controller.queuedItems());
+    });
+    return () => {
+      unsubscribe();
+      release();
+    };
+  }, [controller]);
   const [stars, setStars] = useState<ReadonlySet<string>>(new Set());
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   // Consecutive dismissals before a re-render must build on each other.

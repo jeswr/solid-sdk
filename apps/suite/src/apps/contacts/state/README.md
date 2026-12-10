@@ -136,6 +136,11 @@ before it (`base`); a field the pod now holds with a third value was changed els
 edit is dropped with `OfflineChangeConflict` ("wasn't saved: it was changed elsewhere"), as is an
 edit of a contact deleted meanwhile, and a label change whose contact or label was deleted.
 
+The shell's sync status (offline pill, Sync sheet) lists the queue too: `ContactsProvider`
+reports `controller.queuedItems()` ("Add “Ann”", "Delete “Eve”", with the time each was
+queued) to the shell's app-queue store (`@/shell/lib/app-queues`) on every change, as `pending`
+items with no Retry, and clears them when Contacts closes.
+
 A delete (moving to the trash) is queued with `snapshot`, the contact's fields as shown when it
 was deleted; the contact leaves every list and label at once. `delete` returns a
 `QueuedDeleteToken` whose undo takes the entry out of the queue while it is not being saved. On

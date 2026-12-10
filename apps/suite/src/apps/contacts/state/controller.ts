@@ -591,6 +591,14 @@ export class ContactsController {
     // Changes queued while the shell reported offline (over a copy from the pod) replay now.
     if (back && this.outbox?.list().length) void this.refresh();
   }
+  /** The changes waiting on this device, as the shell's sync status lists them. */
+  queuedItems() {
+    return (
+      this.outbox?.describe(
+        (url) => this.current.data.people.find((person) => person.url === url)?.data.name,
+      ) ?? []
+    );
+  }
   /** Another tab changed the queue: show it. */
   outboxChanged() {
     this.publish(this.current.status, this.current.error);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import type { OutboxItem } from "@jeswr/suite-ui/sync";
 import { Store } from "n3";
 import type { ContactData, ContactGroupData } from "../lib/model";
 import type { Snapshot } from "../lib/model/transport";
@@ -35,7 +36,10 @@ export const FIELDS = [
 type Field = (typeof FIELDS)[number];
 /** Field values as stored: `null` is a cleared field (JSON has no `undefined`). */
 export type StoredFields = Partial<Record<Field, unknown>>;
-/** `attempts`: how many times the pod refused it with an error that may pass (a 5xx, 429…). */
+/**
+ * `attempts`: how many times the pod refused it with an error that may pass (a 5xx, 429…).
+ * `at`: when it was queued (ISO 8601), for the shell's sync status.
+ */
 export type OutboxEntry = (
   | { id: string; kind: "create"; url: string; data: StoredFields }
   | { id: string; kind: "update"; url: string; patch: StoredFields; base: StoredFields }
@@ -46,7 +50,7 @@ export type OutboxEntry = (
    * deleting: a contact changed since (elsewhere) is not trashed, and the user is told.
    */
   | { id: string; kind: "delete"; url: string; snapshot: StoredFields }
-) & { attempts?: number };
+) & { attempts?: number; at?: string };
 export type OutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const ADDRESS_KEYS = ["street", "locality", "region", "postalCode", "country"] as const;
@@ -78,6 +82,7 @@ function validEntry(value: unknown): value is OutboxEntry {
   const entry = value as Record<string, unknown>;
   if (typeof entry.id !== "string" || typeof entry.url !== "string") return false;
   if (entry.attempts !== undefined && !Number.isSafeInteger(entry.attempts)) return false;
+  if (entry.at !== undefined && typeof entry.at !== "string") return false;
   if (entry.kind === "create")
     return validFields(entry.data) && typeof (entry.data as StoredFields).name === "string";
   if (entry.kind === "label")
@@ -143,9 +148,14 @@ export function changedSince(snapshot: StoredFields, current: ContactData): Fiel
   return FIELDS.filter((field) => comparable(current[field]) !== comparable(snapshot[field]));
 }
 
+const now = () => new Date().toISOString();
+const VERBS = { create: "Add", update: "Edit", label: "Change labels of", delete: "Delete" };
+
 /** The queue for one account and storage. Storage failures fall back to this tab's memory. */
 export class ContactsOutbox {
   private memory: OutboxEntry[] | null = null;
+  /** Stands in for the queue time of entries stored before it was recorded. */
+  private readonly opened = new Date();
   constructor(
     private readonly storage: OutboxStorage | null,
     readonly key: string,
@@ -175,7 +185,7 @@ export class ContactsOutbox {
   queueCreate(url: string, data: ContactData): boolean {
     return this.save([
       ...this.list().filter((entry) => entry.url !== url),
-      { id: crypto.randomUUID(), kind: "create", url, data: storedContact(data) },
+      { id: crypto.randomUUID(), kind: "create", url, data: storedContact(data), at: now() },
     ]);
   }
   /**
@@ -216,6 +226,7 @@ export class ContactsOutbox {
             url,
             patch: changes,
             base: stored(shown, [...new Set([...fields, "name" as const])]),
+            at: now(),
           },
         ];
     return this.save(entries);
@@ -229,7 +240,7 @@ export class ContactsOutbox {
       !busy.includes(entry.id);
     return this.save([
       ...this.list().filter((entry) => !same(entry)),
-      { id: crypto.randomUUID(), kind: "label", url, label, add },
+      { id: crypto.randomUUID(), kind: "label", url, label, add, at: now() },
     ]);
   }
   /**
@@ -241,7 +252,7 @@ export class ContactsOutbox {
     const id = crypto.randomUUID();
     const kept = this.save([
       ...this.list(),
-      { id, kind: "delete", url, snapshot: storedContact(shown) },
+      { id, kind: "delete", url, snapshot: storedContact(shown), at: now() },
     ]);
     return { id, kept };
   }
@@ -259,6 +270,29 @@ export class ContactsOutbox {
       }),
     );
     return count;
+  }
+  /**
+   * The queue as the shell's sync status lists it. `name` gives a contact's shown name, for the
+   * changes that do not hold it (label changes).
+   */
+  describe(name: (url: string) => string | undefined): OutboxItem[] {
+    return this.list().map((entry) => {
+      const who =
+        entry.kind === "create"
+          ? entry.data.name
+          : entry.kind === "update"
+            ? (entry.patch.name ?? entry.base.name)
+            : entry.kind === "delete"
+              ? entry.snapshot.name
+              : name(entry.url);
+      return {
+        id: entry.id,
+        label: `${VERBS[entry.kind]} “${typeof who === "string" ? who : "a contact"}”`,
+        where: "Contacts",
+        queuedAt: entry.at ? new Date(entry.at) : this.opened,
+        state: "pending",
+      };
+    });
   }
   /** Discard every queued change. */
   clear(): boolean {

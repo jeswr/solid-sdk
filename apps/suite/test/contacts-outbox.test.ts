@@ -332,6 +332,7 @@ describe("Contacts offline outbox", () => {
     await controller.setLabel(id, friends, true);
     await controller.setLabel(ALICE_ID, friends, true);
     await controller.setLabel(ALICE_ID, friends, false);
+    expect(controller.queuedItems()[2]?.label).toBe("Change labels of “Alice”");
     // An edit of Alice is its own entry, never folded into her label change.
     await controller.update(ALICE_ID, { note: "Still a note" });
     expect(outbox.list().map((entry) => entry.kind)).toEqual([
@@ -584,6 +585,7 @@ describe("Contacts outbox replay failures", () => {
     const plain = new ContactsController(pod.fetch, ROOT, WEBID, vi.fn());
     plain.discardQueued();
     expect(plain.getSnapshot().queued).toBeUndefined();
+    expect(plain.queuedItems()).toEqual([]);
   });
 
   it("repairs the index name a replayed edit left stale when only the contact was saved", async () => {
@@ -956,7 +958,7 @@ describe("Contacts outbox storage", () => {
       people: [snap(ALICE, { name: "Alice" }), snap(`${ROOT}b.ttl`, { name: "B" })],
       groups: [
         snap(FRIENDS, { name: "Friends", members: [ALICE_ID, `${ROOT}b.ttl#this`] }),
-        snap(`${ROOT}g.ttl`, { name: "Empty" }),
+        snap(`${ROOT}g.ttl`, { name: "Empty" } as { name: string; members?: string[] }),
         snap(`${ROOT}h.ttl`, { name: "Others", members: [`${ROOT}b.ttl#this`] }),
       ],
     };
@@ -968,6 +970,44 @@ describe("Contacts outbox storage", () => {
     expect(shown.groups[2]).toBe(data.groups[2]);
     expect(changedSince({ name: "Alice", emails: [] }, { name: "Alice" })).toEqual([]);
     expect(changedSince({ name: "Alice" }, { name: "Alice", note: "x" })).toEqual(["note"]);
+  });
+
+  it("describes the queue for the shell's sync status", () => {
+    const storage = new MemoryIntentStorage();
+    const outbox = new ContactsOutbox(storage, OUTBOX);
+    const before = Date.now();
+    outbox.queueCreate(`${ROOT}a.ttl`, { name: "Ann" });
+    outbox.queueUpdate(ALICE, { note: "x" }, { name: "Alice" });
+    outbox.queueUpdate(`${ROOT}b.ttl`, { name: "Bea" }, { name: "B" });
+    outbox.queueLabel(`${ROOT}c.ttl`, `${FRIENDS}#this`, true);
+    outbox.queueLabel(`${ROOT}d.ttl`, `${FRIENDS}#this`, true);
+    outbox.queueDelete(`${ROOT}e.ttl`, { name: "Eve" });
+    const items = outbox.describe((url) => (url === `${ROOT}c.ttl` ? "Cy" : undefined));
+    expect(items.map((item) => item.label)).toEqual([
+      "Add “Ann”",
+      "Edit “Alice”",
+      "Edit “Bea”",
+      "Change labels of “Cy”",
+      "Change labels of “a contact”",
+      "Delete “Eve”",
+    ]);
+    for (const item of items) {
+      expect(item).toMatchObject({ where: "Contacts", state: "pending" });
+      expect(item.queuedAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    }
+    // An entry stored before queue times were kept shows when this queue was opened.
+    storage.setItem(
+      OUTBOX,
+      JSON.stringify([{ id: "1", kind: "label", url: "a", label: "g", add: true }]),
+    );
+    const older = new ContactsOutbox(storage, OUTBOX);
+    const [first] = older.describe(() => "A");
+    expect(older.describe(() => "A")[0]?.queuedAt).toBe(first?.queuedAt);
+    storage.setItem(
+      OUTBOX,
+      JSON.stringify([{ id: "1", kind: "label", url: "a", label: "g", add: true, at: 5 }]),
+    );
+    expect(older.list()).toEqual([]);
   });
 
   it("an add replaces an earlier add of the same document, and emptying removes the key", () => {
@@ -1098,9 +1138,11 @@ describe("Contacts offline delete", () => {
     expect(person(controller, ALICE)).toBeUndefined();
     expect(members(controller)).toEqual([]);
     expect(controller.getSnapshot().queued).toBe(1);
+    expect(controller.queuedItems().map((item) => item.label)).toEqual(["Delete “Alice”"]);
     expect(pod.writes).toHaveLength(writes);
 
     await reconnect();
+    expect(controller.queuedItems()).toEqual([]);
     expect(outbox.list()).toEqual([]);
     expect(pod.files.has(ALICE)).toBe(false);
     expect(podText(pod, PEOPLE)).not.toContain("alice.ttl");
