@@ -49,8 +49,14 @@ const DismissedContext = createContext<{
 }>({ dismissed: new Set(), dismiss: () => {} });
 export function ContactsProvider({ children }: { children: ReactNode }) {
   const session = usePodSessionState();
-  // Settings > Offline ("Keep my recent items available offline") also governs this copy.
-  const keepOffline = useOptionalPreferences()?.preferences.offline ?? true;
+  // Settings > Offline ("Keep my recent items available offline") also governs this copy. While
+  // the account's settings are still loading it is unknown (null), and nothing is written yet.
+  const preferences = useOptionalPreferences();
+  const keepOffline = !preferences
+    ? true
+    : preferences.ready
+      ? preferences.preferences.offline
+      : null;
   const connection = useConnectionState();
   // Read at fetch time: the saved copy stands in only while the device is known to be offline.
   const latestConnection = useRef(connection);
@@ -62,6 +68,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
             browserStorage(),
             contactsCacheKey(session.session.webId, session.session.storageUrl),
             {
+              enabled: null,
               offline: () =>
                 latestConnection.current !== "online" || globalThis.navigator?.onLine === false,
             },
@@ -69,7 +76,9 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
         : null,
     [session],
   );
-  useEffect(() => cache?.setEnabled(keepOffline), [cache, keepOffline]);
+  useEffect(() => {
+    if (keepOffline !== null) cache?.setEnabled(keepOffline);
+  }, [cache, keepOffline]);
   const controller = useMemo(() => {
     if (session.status !== "ready") return null;
     const controller = new ContactsController(

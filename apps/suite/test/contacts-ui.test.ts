@@ -235,6 +235,8 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     view.fetch.mockRejectedValue(
       new TypeError("Failed to fetch", { cause: "private transport details" }),
     );
+    // The copy stands in only for a network failure while the device reports itself offline.
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await act(async () => env.refresh());
     const notice = view.host.querySelector('[aria-label="Offline copy"]') as HTMLElement;
     expect(notice.textContent).toContain(
@@ -245,9 +247,41 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(findRow(view.host, "Ada Fern")).not.toBeNull();
     expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("40 contacts");
     view.fetch.mockImplementation(workingFetch);
+    onLine.mockRestore();
     await click(button(notice, "Try again"));
     await settle(() => expect(view.host.querySelector('[aria-label="Offline copy"]')).toBeNull());
     expect(findRow(view.host, "Ada Fern")).not.toBeNull();
+    await view.unmount();
+  });
+
+  it("shows an error, not the saved copy, for a failure while online, then the copy once offline", async () => {
+    // AUTHORED-BY Claude Opus 5.5
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    await act(async () => env.push("/contacts"));
+    const workingFetch = view.fetch.getMockImplementation();
+    if (!workingFetch) throw new Error("Missing pod transport");
+    view.fetch.mockRejectedValue(new Error("Account session is unavailable"));
+    await act(async () => env.refresh());
+    expect(view.host.querySelector('[aria-label="Offline copy"]')).toBeNull();
+    expect(view.host.querySelector('.con-list [role="alert"]')).not.toBeNull();
+    // A network failure the browser has not yet reported is an error too, until it does.
+    view.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    await act(async () => env.refresh());
+    expect(view.host.querySelector('[aria-label="Offline copy"]')).toBeNull();
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      await act(async () => {
+        window.dispatchEvent(new Event("offline"));
+      });
+      await settle(() =>
+        expect(view.host.querySelector('[aria-label="Offline copy"]')).not.toBeNull(),
+      );
+      expect(findRow(view.host, "Ada Fern")).not.toBeNull();
+    } finally {
+      onLine.mockRestore();
+      view.fetch.mockImplementation(workingFetch);
+    }
     await view.unmount();
   });
 

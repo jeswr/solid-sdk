@@ -32,6 +32,15 @@ const offlineError = () => new TypeError("Failed to fetch");
 /** The device is known to be offline, so a network failure may use the saved copy. */
 const OFFLINE = { offline: () => true };
 
+/** Keep one load recording on `cache`; `save` saves it and starts the next. */
+function recording(cache: ContactsReadCache) {
+  let load = cache.begin();
+  return (replace: boolean) => {
+    cache.persist(load, replace);
+    load = cache.begin();
+  };
+}
+
 /** A pod double whose documents are plain strings, switchable offline. */
 function network(files: Record<string, string | null> = {}) {
   const state = { offline: false };
@@ -53,10 +62,11 @@ describe("Contacts saved copy", () => {
     const storage = new MemoryIntentStorage();
     const net = network({ [DOC]: "<a> <b> <c> ." });
     const cache = new ContactsReadCache(storage, KEY, OFFLINE);
+    const saveCache = recording(cache);
     const fetch = cache.wrap(net.fetch);
     await (await fetch(`${DOC}#this`)).text();
     expect(storage.getItem(KEY)).toBeNull(); // Saved only once the load completes.
-    cache.persist(false);
+    saveCache(false);
     expect(JSON.parse(storage.getItem(KEY) ?? "")).toEqual([
       [DOC, { body: "<a> <b> <c> .", etag: '"7"', type: "text/n3" }],
     ]);
@@ -80,13 +90,14 @@ describe("Contacts saved copy", () => {
     const storage = new MemoryIntentStorage();
     const net = network({ [DOC]: "x" });
     const cache = new ContactsReadCache(storage, KEY, OFFLINE);
+    const saveCache = recording(cache);
     const fetch = cache.wrap(net.fetch);
     await fetch(new Request(DOC, { method: "PUT", body: "y" }));
     await fetch(DOC, { method: "delete" });
-    cache.persist(false);
+    saveCache(false);
     expect(storage.getItem(KEY)).toBe("[]");
     await fetch(new Request(DOC));
-    cache.persist(false);
+    saveCache(false);
     expect(JSON.parse(storage.getItem(KEY) ?? "")).toHaveLength(1);
   });
 
@@ -99,10 +110,11 @@ describe("Contacts saved copy", () => {
     })(DOC);
     expect(served.headers.get("etag")).toBeNull();
     const plain = new ContactsReadCache(storage, KEY, OFFLINE);
+    const savePlain = recording(plain);
     // A stream body carries no content type of its own.
     const untyped = new Blob(["q"]).stream();
     await plain.wrap(async () => new Response(untyped))(DOC);
-    plain.persist(true);
+    savePlain(true);
     expect(JSON.parse(storage.getItem(KEY) ?? "")).toEqual([
       [DOC, { body: "q", etag: null, type: "text/turtle" }],
     ]);
@@ -129,20 +141,21 @@ describe("Contacts saved copy", () => {
     const files: Record<string, string | null> = { [DOC]: "a", [other]: "b" };
     const net = network(files);
     const cache = new ContactsReadCache(storage, KEY, OFFLINE);
+    const saveCache = recording(cache);
     const fetch = cache.wrap(net.fetch);
     await fetch(DOC);
     await fetch(other);
-    cache.persist(true);
+    saveCache(true);
     expect(JSON.parse(storage.getItem(KEY) ?? "")).toHaveLength(2);
     delete files[DOC];
     await fetch(DOC); // 404
     files[other] = null;
     await fetch(other); // 500: an HTTP error neither replaces nor removes the copy.
-    cache.persist(false);
+    saveCache(false);
     expect(JSON.parse(storage.getItem(KEY) ?? "").map(([url]: [string]) => url)).toEqual([other]);
     files[DOC] = "c";
     await fetch(DOC);
-    cache.persist(true);
+    saveCache(true);
     expect(JSON.parse(storage.getItem(KEY) ?? "").map(([url]: [string]) => url)).toEqual([DOC]);
   });
 
@@ -150,11 +163,12 @@ describe("Contacts saved copy", () => {
     const storage = new MemoryIntentStorage();
     storage.setItem(KEY, "[]");
     const cache = new ContactsReadCache(storage, KEY, OFFLINE);
+    const saveCache = recording(cache);
     const body = "x".repeat(MAX_RDF_BYTES - 1);
     const fetch = cache.wrap(async () => new Response(body));
     for (let index = 0; index * body.length <= MAX_CACHE_CHARS; index++)
       await fetch(`${ROOT}contacts/${index}.ttl`);
-    cache.persist(false);
+    saveCache(false);
     expect(storage.getItem(KEY)).toBeNull();
     // In this tab the copy still stands in.
     const served = await cache.wrap(async () => {
@@ -172,14 +186,16 @@ describe("Contacts saved copy", () => {
       }),
     };
     const blocked = new ContactsReadCache(refusing, KEY, OFFLINE);
+    const saveBlocked = recording(blocked);
     await blocked.wrap(async () => new Response("a"))(DOC);
-    expect(() => blocked.persist(false)).not.toThrow();
+    expect(() => saveBlocked(false)).not.toThrow();
     expect(refusing.removeItem).toHaveBeenCalledWith(KEY);
     expect(() => blocked.clear()).not.toThrow();
     // No storage at all: memory only.
     const memory = new ContactsReadCache(null, KEY, OFFLINE);
+    const saveMemory = recording(memory);
     await memory.wrap(async () => new Response("m"))(DOC);
-    memory.persist(false);
+    saveMemory(false);
     memory.clear();
     await expect(
       memory.wrap(async () => {
@@ -191,8 +207,9 @@ describe("Contacts saved copy", () => {
   it("skips a body over the RDF limit and passes other read errors on", async () => {
     const storage = new MemoryIntentStorage();
     const cache = new ContactsReadCache(storage, KEY, OFFLINE);
+    const saveCache = recording(cache);
     await cache.wrap(async () => new Response("y".repeat(MAX_RDF_BYTES + 1)))(DOC);
-    cache.persist(false);
+    saveCache(false);
     expect(storage.getItem(KEY)).toBe("[]");
     const broken = new ReadableStream({
       start(controller) {
@@ -243,9 +260,10 @@ describe("Contacts saved copy", () => {
     const net = network({ [DOC]: "a" });
     const cache = new ContactsReadCache(storage, KEY, OFFLINE);
     cache.setEnabled(false);
+    const saveCache = recording(cache);
     expect(storage.getItem(KEY)).toBeNull();
     await cache.wrap(net.fetch)(DOC);
-    cache.persist(false);
+    saveCache(false);
     expect(storage.getItem(KEY)).toBeNull();
     net.state.offline = true;
     storage.setItem(KEY, JSON.stringify([[DOC, { body: "z", etag: null, type: "text/turtle" }]]));
@@ -290,7 +308,8 @@ async function offlineSetup() {
     INDEX,
     `@prefix solid: <http://www.w3.org/ns/solid/terms#>. @prefix vcard: <http://www.w3.org/2006/vcard/ns#>. <#book> a solid:TypeRegistration; solid:forClass vcard:AddressBook; solid:instance <${BOOK}#this>. <#pm> a solid:TypeRegistration; solid:forClass vcard:Individual; solid:instance <${PM}#it>.`,
   );
-  const link = { offline: false, writes: false };
+  // `device`: the device reports itself offline although the pod still answers reads.
+  const link = { offline: false, writes: false, device: false };
   const fetch: typeof globalThis.fetch = async (input, init) => {
     if (link.offline || (link.writes && (init?.method ?? "GET") !== "GET")) throw offlineError();
     return pod.fetch(input, init);
@@ -298,7 +317,9 @@ async function offlineSetup() {
   const errors = vi.fn();
   const intents = new MemoryIntentStorage();
   const saved = new MemoryIntentStorage();
-  const cache = new ContactsReadCache(saved, KEY, { offline: () => link.offline });
+  const cache = new ContactsReadCache(saved, KEY, {
+    offline: () => link.offline || link.device,
+  });
   const controller = new ContactsController(
     fetch,
     ROOT,
@@ -407,6 +428,17 @@ describe("Contacts offline", () => {
     expect(errors).toHaveBeenCalled();
   });
 
+  it("a recovery that cannot reach the pod fails a load that did not use the copy", async () => {
+    const { controller, link, intents } = await offlineSetup();
+    link.device = true;
+    link.writes = true;
+    await expect(controller.create({ name: "Stuck Sam" })).rejects.toThrow();
+    expect(intents.values.size).toBe(1);
+    await controller.refresh();
+    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot().offline).toBeUndefined();
+  });
+
   it("a recovery the pod refuses is an error even with a saved copy", async () => {
     const { controller, pod, intents } = await offlineSetup();
     pod.fail = (_url, method) =>
@@ -477,5 +509,108 @@ describe("Contacts saved copy: only a real network failure stands in (F6)", () =
     expect(fresh.getSnapshot().offline).toBeUndefined();
     link.offline = true;
     expect(controller.getSnapshot().status).toBe("ready");
+  });
+});
+
+describe("Contacts saved copy: settings not yet known, and overlapping loads (F10)", () => {
+  it("writes nothing until the setting is known, then writes the last load if it is on", async () => {
+    const storage = new MemoryIntentStorage();
+    const net = network({ [DOC]: "a" });
+    const cache = new ContactsReadCache(storage, KEY, { ...OFFLINE, enabled: null });
+    const load = cache.begin();
+    await cache.wrap(net.fetch)(DOC);
+    cache.persist(load, true);
+    expect(storage.getItem(KEY)).toBeNull();
+    // The load's documents still stand in for this tab meanwhile.
+    net.state.offline = true;
+    expect(await (await cache.wrap(net.fetch)(DOC)).text()).toBe("a");
+    cache.setEnabled(true);
+    expect(JSON.parse(storage.getItem(KEY) ?? "")).toHaveLength(1);
+    // Known and on: nothing more is pending.
+    storage.removeItem(KEY);
+    cache.setEnabled(true);
+    expect(storage.getItem(KEY)).toBeNull();
+  });
+
+  it("never writes a load finished while the setting was unknown when it turns out off", async () => {
+    const storage = new MemoryIntentStorage();
+    const cache = new ContactsReadCache(storage, KEY, { ...OFFLINE, enabled: null });
+    const load = cache.begin();
+    await cache.wrap(async () => new Response("a"))(DOC);
+    cache.persist(load, true);
+    cache.setEnabled(false);
+    cache.setEnabled(true);
+    expect(storage.getItem(KEY)).toBeNull();
+  });
+
+  it("a superseded load cannot overwrite a newer one's copy", async () => {
+    const storage = new MemoryIntentStorage();
+    const files: Record<string, string | null> = { [DOC]: "old" };
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
+    const fetch = cache.wrap(network(files).fetch);
+    const older = cache.begin();
+    await fetch(DOC);
+    files[DOC] = "new";
+    const newer = cache.begin();
+    await fetch(DOC);
+    cache.persist(newer, true);
+    cache.persist(older, true);
+    expect(JSON.parse(storage.getItem(KEY) ?? "")[0][1].body).toBe("new");
+  });
+
+  it("a load saves only what was read while it ran, not an earlier offline load's reads", async () => {
+    const storage = new MemoryIntentStorage();
+    const other = `${ROOT}contacts/other.ttl`;
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
+    const fetch = cache.wrap(network({ [DOC]: "a", [other]: "b" }).fetch);
+    const offline = cache.begin();
+    await fetch(other);
+    cache.end(offline); // Ended without saving (it used the copy).
+    const load = cache.begin();
+    await fetch(DOC);
+    cache.persist(load, true);
+    expect(JSON.parse(storage.getItem(KEY) ?? "").map(([url]: [string]) => url)).toEqual([DOC]);
+    // Reads with no load running are not recorded at all.
+    await fetch(other);
+    const empty = cache.begin();
+    cache.persist(empty, false);
+    expect(JSON.parse(storage.getItem(KEY) ?? "").map(([url]: [string]) => url)).toEqual([DOC]);
+    // Ending a load twice, or persisting an ended one, is harmless.
+    cache.end(load);
+    cache.persist(load, true);
+    expect(JSON.parse(storage.getItem(KEY) ?? "").map(([url]: [string]) => url)).toEqual([DOC]);
+  });
+});
+
+describe("Contacts saved copy: a full device storage (F7)", () => {
+  it("drops this account's copy on a quota error and leaves other saved data alone", async () => {
+    class FullStorage extends MemoryIntentStorage {
+      full = false;
+      override setItem(key: string, value: string) {
+        if (this.full) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        super.setItem(key, value);
+      }
+    }
+    const storage = new FullStorage();
+    storage.setItem(KEY, JSON.stringify([[DOC, { body: "old", etag: null, type: "text/turtle" }]]));
+    storage.setItem("suite.notes.capture-queue.v1.x", "keep");
+    storage.full = true;
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
+    const load = cache.begin();
+    await cache.wrap(async () => new Response("new"))(DOC);
+    expect(() => cache.persist(load, true)).not.toThrow();
+    // The stale copy is gone (freeing its space), nothing else is touched.
+    expect([...storage.values.keys()]).toEqual(["suite.notes.capture-queue.v1.x"]);
+    // This tab still has the fresh documents in memory.
+    const served = await cache.wrap(async () => {
+      throw offlineError();
+    })(DOC);
+    expect(await served.text()).toBe("new");
+    // Once there is room again, the next load saves normally.
+    storage.full = false;
+    const next = cache.begin();
+    await cache.wrap(async () => new Response("newer"))(DOC);
+    cache.persist(next, true);
+    expect(JSON.parse(storage.getItem(KEY) ?? "")[0][1].body).toBe("newer");
   });
 });

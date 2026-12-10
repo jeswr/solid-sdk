@@ -291,12 +291,18 @@ export class ContactsController {
   private async load(discovery: boolean): Promise<ContactsData> {
     const hits = this.cache?.hits ?? 0;
     const load: Load = {};
-    const data = await this.read(discovery, load);
-    const offline = this.cache !== null && this.cache.hits > hits;
-    if (load.deferred && !offline) throw load.deferred.error;
-    if (!offline) this.cache?.persist(discovery);
-    this.offline = offline;
-    return data;
+    // This load's own record of what it read: an overlapping or older load cannot add to it.
+    const recorded = this.cache?.begin();
+    try {
+      const data = await this.read(discovery, load);
+      const offline = this.cache !== null && this.cache.hits > hits;
+      if (load.deferred && !offline) throw load.deferred.error;
+      if (!offline && recorded) this.cache?.persist(recorded, discovery);
+      this.offline = offline;
+      return data;
+    } finally {
+      if (recorded) this.cache?.end(recorded);
+    }
   }
   private async read(discovery: boolean, load: Load): Promise<ContactsData> {
     // Recover the conventional/previous book before discovery can observe half a migration.
