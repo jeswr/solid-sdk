@@ -8,7 +8,7 @@ import {
   buildNote,
   carryPreferences,
   forgetPreferences,
-  hasPreferences,
+  lendPreferences,
   type Note,
   NoteColour,
   NoteDoc,
@@ -18,6 +18,7 @@ import {
   prunePreferences,
   rekeyPreferences,
   selectNotes,
+  settlePreferences,
   togglePinned,
 } from "../src/apps/notes/lib/model";
 
@@ -172,10 +173,6 @@ describe("preferences", () => {
     expect(rekeyPreferences(prefs, "missing", "z")).toEqual(prefs);
     expect(prefs.colours).toEqual({ a: "red", b: "teal" });
     // A move's destination takes a note's pin and colour before the move, and gives them back.
-    expect(hasPreferences(prefs, "a")).toBe(true);
-    expect(hasPreferences({ ...prefs, colours: {} }, "a")).toBe(true);
-    expect(hasPreferences({ ...prefs, pinned: [] }, "a")).toBe(true);
-    expect(hasPreferences(prefs, "z")).toBe(false);
     expect(carryPreferences(prefs, "a", "z")).toEqual({
       pinned: ["a", "b", "z"],
       view: "list",
@@ -192,6 +189,23 @@ describe("preferences", () => {
     });
     expect(forgetPreferences(carryPreferences(prefs, "a", "z"), "z")).toEqual(prefs);
     expect(forgetPreferences(prefs, "missing")).toEqual(prefs);
+    // A free name's leftover pin and colour (from a move that never finished) are replaced.
+    const leftover = {
+      ...defaults,
+      pinned: ["z"],
+      colours: { a: "red" as const, z: "teal" as const },
+    };
+    expect(lendPreferences(leftover, "a", "z")).toEqual({
+      ...defaults,
+      pinned: [],
+      colours: { a: "red", z: "red" },
+    });
+    expect(settlePreferences(leftover, "a", "z")).toEqual({
+      ...defaults,
+      pinned: [],
+      colours: { z: "red" },
+    });
+    expect(settlePreferences(leftover, "z", "z")).toEqual(leftover);
   });
 });
 

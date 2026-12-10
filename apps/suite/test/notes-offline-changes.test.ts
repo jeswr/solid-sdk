@@ -980,7 +980,7 @@ it("accepts a shorter history only when the save had to drop its oldest entries"
   // History entries that aren't entries at all never match.
   for (const [sent, revisions] of [
     [[0], []],
-    [[0], [history[0]]],
+    [[0], [history[0] as StoredNote["revisions"][number]]],
   ] as const) {
     await lostLabelChange();
     const [entry] = listNoteChanges(localStorage, WEBID) as [QueuedNoteChange];
