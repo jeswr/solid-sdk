@@ -254,7 +254,7 @@ function Details() {
 }
 function CalendarChrome({ children }: { children: ReactNode }) {
   const { date, view, navigate, weekStart } = useCalendarNavigation();
-  const { selected, closeEvent, eventTrigger, syncStatus } = useCalendarState();
+  const { selected, closeEvent, eventTrigger, syncStatus, offlineCopy } = useCalendarState();
   const pathname = usePathname();
   const page = pathname.replace(/\/+$/, "");
   const search = page === "/calendar/search";
@@ -378,6 +378,12 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       {syncStatus && (
         <p className="cal-sync-status" role="status" aria-live="polite">
           {syncStatus}
+        </p>
+      )}
+      {offlineCopy && (
+        <p className="cal-sync-status" role="status">
+          You're offline. These are the events saved on this device; they update when you're back
+          online.
         </p>
       )}
       <CalendarDropArea>{children}</CalendarDropArea>

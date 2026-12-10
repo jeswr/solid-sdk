@@ -334,15 +334,19 @@ it("shows a repeated skipped-retirement notice once when sign-out-all removes se
   const notice = "Signed out here. A session in another tab may still be active.";
   vi.spyOn(first, "signOut").mockResolvedValue({ notice });
   vi.spyOn(second, "signOut").mockResolvedValue({ notice });
-  // Contacts' saved copies leave with every account.
-  localStorage.setItem(`suite.contacts.cache.v1.${one.webId}\u0000${one.storageUrl}`, "cached");
-  localStorage.setItem(`suite.contacts.cache.v1.${two.webId}\u0000${two.storageUrl}`, "cached");
+  // Contacts' and Calendar's saved copies leave with every account.
+  for (const account of [one, two]) {
+    localStorage.setItem(contactsCacheKey(account), "cached");
+    localStorage.setItem(calendarCacheKey(account), "cached");
+  }
   await mount(h(AccountsProvider, { backends: [first, second], children: h(Probe) }));
   await act(async () => {
     await accounts.signOutAll();
   });
   expect(
-    Object.keys(localStorage).filter((key) => key.startsWith("suite.contacts.cache.v1.")),
+    Object.keys(localStorage).filter(
+      (key) => key.startsWith("suite.contacts.cache.v1.") || key.startsWith("suite.calendar."),
+    ),
   ).toEqual([]);
   expect(first.signOut).toHaveBeenCalledWith(one);
   expect(second.signOut).toHaveBeenCalledWith(two);
@@ -418,6 +422,8 @@ const tasksCacheKey = (account: SuiteAccount) =>
   `suite.tasks.cache.v1.${account.webId}\u0000${account.storageUrl}`;
 const contactsCacheKey = (account: SuiteAccount) =>
   `suite.contacts.cache.v1.${account.webId}\u0000${account.storageUrl}`;
+const calendarCacheKey = (account: SuiteAccount) =>
+  `suite.calendar.cache.v1.${account.webId}\u0000${account.storageUrl}`;
 const notesCopyKey = (account: SuiteAccount) =>
   `suite.notes.offline.v1\u0000${account.webId}\u0000${account.storageUrl}`;
 const notesQueueKey = (account: SuiteAccount, id: string) =>
@@ -549,6 +555,7 @@ it.each([
   );
   localStorage.setItem(tasksCacheKey(one), "cached");
   localStorage.setItem(contactsCacheKey(one), "cached");
+  localStorage.setItem(calendarCacheKey(one), "cached");
   localStorage.setItem(notesCopyKey(one), "cached");
   localStorage.setItem(`suite.recent.v1.${twin.id}`, "[]");
   const solid = backend(one);
@@ -561,12 +568,14 @@ it.each([
   expect(localStorage.getItem(`suite.recent.v1.${twin.id}`)).toBeNull();
   expect(localStorage.getItem(tasksCacheKey(one))).toBe("cached");
   expect(localStorage.getItem(contactsCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(calendarCacheKey(one))).toBe("cached");
   expect(localStorage.getItem(notesCopyKey(one))).toBe("cached");
   expect(nativeCache.purge).not.toHaveBeenCalled();
   // The last account of that person takes the caches with it.
   await act(() => accounts.signOut(one.id));
   expect(localStorage.getItem(tasksCacheKey(one))).toBeNull();
   expect(localStorage.getItem(contactsCacheKey(one))).toBeNull();
+  expect(localStorage.getItem(calendarCacheKey(one))).toBeNull();
   expect(localStorage.getItem(notesCopyKey(one))).toBeNull();
   expect(nativeCache.purge).toHaveBeenCalledWith(one.webId);
 });
@@ -580,7 +589,9 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   localStorage.setItem(tasksCacheKey(one), "cached");
   localStorage.setItem(tasksCacheKey(two), "cached");
   localStorage.setItem(contactsCacheKey(one), "cached");
+  localStorage.setItem(calendarCacheKey(one), "cached");
   localStorage.setItem(contactsCacheKey(two), "cached");
+  localStorage.setItem(calendarCacheKey(two), "cached");
   localStorage.setItem(notesCopyKey(one), "cached");
   localStorage.setItem(notesCopyKey(two), "cached");
   localStorage.setItem(notesQueueKey(two, "a"), "{}");
@@ -591,7 +602,9 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   expect(localStorage.getItem(tasksCacheKey(one))).toBe("cached");
   expect(localStorage.getItem(tasksCacheKey(two))).toBeNull();
   expect(localStorage.getItem(contactsCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(calendarCacheKey(one))).toBe("cached");
   expect(localStorage.getItem(contactsCacheKey(two))).toBeNull();
+  expect(localStorage.getItem(calendarCacheKey(two))).toBeNull();
   expect(localStorage.getItem(notesCopyKey(one))).toBe("cached");
   expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
   expect(nativeCache.purge).toHaveBeenCalledExactlyOnceWith(two.webId);
