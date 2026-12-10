@@ -197,7 +197,7 @@ describe("one queue per storage root, however it is spelled (D8)", () => {
     expect(next.queue.snapshot().map((row) => row.draft)).toEqual(["unreadable"]);
   });
 
-  it("drops a former row whose body was read and is missing, so it is not kept forever (#872 F4)", async () => {
+  it("drops a former row whose body was read and is missing, so it is not kept forever (PR 872 F4)", async () => {
     await queueFormer("bodiless");
     await queueFormer("whole");
     const { queue } = current(
