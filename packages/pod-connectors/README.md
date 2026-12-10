@@ -995,12 +995,116 @@ People mapping and SolidOS address-book index), owned files below `Drive/`, YouT
 history and `My Activity/**/MyActivity.json`, Semantic Location History place visits, and Fit
 daily CSV metrics. Fit retains the Apple Health/Fitbit `schema:ExerciseAction` daily-activity
 model with typed steps, distance, calories, heart-point and move-minute measurements. Raw
-`Records.json` points are unsupported. Unknown entries are grouped by product in
-`report.unsupported`; `archive_browser.html` and directory entries are ignored.
+`Records.json` points are imported as derived stays (below). Unknown entries are grouped by
+product in `report.unsupported`; `archive_browser.html` and directory entries are ignored.
+
+### Raw location points (`Records.json`)
+
+`Records.json` holds every raw Location History fix and can be hundreds of megabytes. The
+raw track is never stored: the file is reduced to **stays**, and each stay is written through
+the same `schema:Place` visit mapping as a Semantic Location History visit (type, latitude,
+longitude, `schema:startTime`, `schema:endTime`, plus the fixed `schema:description`
+"Stay derived from Location History raw points"; no name or address, and no new vocabulary).
+The data stays in the connector's private container, as all Takeout data does.
+
+The stay rule is fixed and deterministic (`src/google-takeout/records.ts`):
+
+1. A record is a usable point when it has numeric `latitudeE7`/`longitudeE7` within ±90°/±180°
+   and a time from 2000 to 2099, read from `timestamp` (strict ISO 8601 with an offset) or the
+   older `timestampMs`. A time that is not a real calendar time (`2026-02-30`, `T24:00:00`) is
+   not usable. Other records and non-object members are skipped and counted in
+   `report.skipped`. Points are grouped by device (`deviceTag`, else `deviceId`, else one
+   unnamed device) and each device is reduced on its own, so two devices on one account
+   reporting in turn keep their stays. Within a device the points must be in time order: one
+   point is held back, so a single record out of order (one wrong clock reading, early or
+   late) is skipped and counted by itself. Two or more consecutive records with a wrong later
+   time are not recognised: the records after them are skipped and counted.
+2. A usable point with `accuracy` above 100 m is dropped without being counted (it is a valid
+   record that cannot place the device within the radius). Missing accuracy is kept.
+3. A stay is a run of consecutive kept points, each within 150 m of the mean position of the
+   run so far and at most 60 minutes after the previous point.
+4. A run is written only when it spans at least 15 minutes.
+
+The radius exceeds the worst accepted fix error so a stationary phone does not split its own
+stay; the 60-minute gap stops a stay from covering a period with no data. A stay means "the
+device stayed within about 150 m for at least 15 minutes": it is not a named place and can be
+a long queue. Its position is the mean of the run rounded to 4 decimals (about 11 m).
+
+Stays live in `location/takeout/Records/<YYYY-MM>.ttl#stay-<start>`, where the month and
+`<start>` (`20260612T090000000Z`) are the UTC time of the stay's first point. That point does
+not move when a stay grows, so re-importing an export, or importing a later export that
+continues the history, addresses the same stays; the last stay of the earlier export keeps its
+id and receives its later end time. Ids carry no device: when stays of two devices start in
+the same millisecond the longer one is kept and the other is counted as skipped. The device
+itself is never stored.
+
+A file speaks only for its **window**, and each import is fitted to what the pod already
+holds. The first and the last accepted point of a device have one neighbour only, so the
+out-of-order check in rule 1 cannot judge them; a single wrong clock reading there (a first
+record stamped 2000, a last record stamped 2098) must not decide what the file covers. A
+device's window therefore runs from its second accepted point to its second-to-last one, and
+the file's window runs from the earliest such start to the latest such end over all devices.
+The window is file-wide, not per device, because a stored stay does not say which device it
+came from: one device's points extend the window for every device in the file. A file in
+which no device has three accepted points in order has an empty window.
+
+- **Pruning.** A stored stay is removed only when this file did not write it and either it
+  lies wholly inside the window, or the file derived a stay with the same start and left it
+  out (for a semantic visit, below). Any other stay that starts before the window or ends
+  after it is kept. So a later export that starts mid-month (history auto-delete moves the
+  start every day) keeps that month's earlier stays, and an older, shorter export imported
+  after a newer one keeps the later stays. A stored `#stay-` subject that cannot be read as a
+  stay is never removed.
+- **Start of the file.** An export that begins inside a stored stay would derive a shorter
+  stay with a new id. Instead the file's head stay continues the stored one (same id and
+  position, the later end) when the stored stay began before the window, starts earlier than
+  the head, covers the head's start, lies within 150 m and is in the same or the previous
+  month document. A stored stay that began inside the window is never continued: the file
+  derives or prunes that stay itself. The head is the stay that starts at the first or second
+  kept point of the device whose points open the window; a device that first reports later
+  in the file has no head, so its stay is never joined to another device's stored stay
+  (re-importing a file with two devices at one place changes nothing). A stored stay that
+  started more than one month document earlier is not found: both stays are then kept.
+- **End of the file.** A device's last stay (closed by its last point, or still open after
+  it) keeps the stored end and position when the stored stay of the same id ends later, so an
+  older export does not shorten it.
+- **Limits of this.** Ids carry no device. When two devices are cut by the start of one
+  export, only the leading device's stay continues a stored stay; the other device's cut
+  stay is written under its new start beside the stored one, and the head may continue a
+  stored stay of the other device at the same place. Two or more consecutive records with a
+  wrong time at the start or the end of a device's records are not recognised and do move the
+  window.
+- Only month documents in which this file has a stay are reconciled. A stored stay inside
+  the window, in a month where the file has no stay at all, is left in place.
+
+When the archive also contains Semantic Location History, the semantic visit wins:
+`Records.json` is read after every other entry, and a derived stay that overlaps an imported
+semantic visit in time (`stay.start < visit.end` and `visit.start < stay.end`) is not written.
+A month whose stays are all left out is still reconciled, so stays derived by an earlier
+import are removed once a later export supplies semantic visits for them. Only the semantic
+visits of the archive being imported are compared. A visit stored by an earlier run is not
+read, so importing an archive that has `Records.json` but no Semantic Location History for a
+period already imported as visits writes a derived stay beside the stored visit for the same
+hours: a duplicate, told apart by the fixed description and the missing name. Importing an
+archive that contains both removes it again.
+
+Limits: the entry is streamed in 64 KiB pieces by a byte-level scanner with fixed state
+(64 nesting levels; a number longer than 64 bytes fails the file), so it is exempt from the
+64 MiB whole-entry cap and instead capped at 2 GiB inflated, inside the 16 GiB run cap. At
+most 10,000,000 records are read, at most 64 devices are told apart and at most the shared
+100,000-row cap of stays kept; excess records, the records of further devices and excess stays
+are counted as skipped. Stays are held until the entry's size and CRC have
+been verified, so truncated or invalid JSON imports nothing and counts as one skipped entry.
+Any skipped record makes the product incomplete: stays are added or updated, never pruned.
+Up to 1,000,000 semantic visits are retained for the comparison; beyond that `Records.json`
+is skipped and reported (`too many semantic visits to compare`). Only the first `Records.json`
+in an archive is read; another is reported as ignored. Out-of-range coordinates (including
+the unsigned wrap some old exports contain) are skipped, not repaired. A bare `Records.json`
+outside a ZIP is not accepted.
 
 Drive binaries live at `drive/takeout/<escaped path>` and metadata in the separate
 `drive/takeout-meta/<escaped path>.ttl` tree to avoid collisions with source filenames.
-Calendar, activity, location and Fit documents have deterministic paths per export entry;
+Calendar, activity, semantic location and Fit documents have deterministic paths per export entry;
 a later complete product snapshot replaces them, including removed optional fields.
 Any skipped/capped/corrupt/unparseable entry makes its product incomplete: successful
 entries only add/update records and preserve previous membership. Archive-wide inflation

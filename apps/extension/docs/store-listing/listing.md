@@ -51,13 +51,23 @@ Productivity
 Let people sign in to their Solid accounts in the browser and control which account and
 data each supported website can access.
 
-## Planned screenshots
+## Screenshots
 
-These are capture plans, not supplied images. Capture each as a **1280 × 800 PNG**, showing
-the named surface in a browser window. Use demonstration accounts and data; keep all visible
-text readable. Jesse must review the final captures and captions before submission.
+The five captures below are committed in [`screenshots/`](screenshots/) as **1280 × 800 PNGs**.
+`e2e/tests/screenshots.spec.ts` produces them from the two seeded local demonstration accounts
+(Alex Wilder and Morgan Chen on `localhost`); they contain no real account or data. Each shows
+the extension page itself, without browser window chrome. Regenerate them after a UI change,
+from `apps/extension`:
 
-| Planned file | Surface and state | Caption |
+```sh
+pnpm run build
+CAPTURE_STORE_SCREENSHOTS=1 pnpm exec playwright test --config e2e/playwright.config.ts screenshots.spec.ts
+```
+
+Without that variable the spec is skipped, so a normal E2E run never rewrites the files.
+Jesse must review the captures and captions before submission.
+
+| File | Surface and state | Caption |
 |---|---|---|
 | `01-sign-in.png` | Toolbar popup with the account sign-in form and pin reminder | Add your Solid account to your browser. |
 | `02-accounts.png` | Toolbar popup with two signed-in accounts, their names, and the default-account control | Keep work and personal accounts together. |

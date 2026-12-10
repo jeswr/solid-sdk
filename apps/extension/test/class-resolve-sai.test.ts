@@ -1,8 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+import { Store } from 'n3';
 import { describe, expect, it, vi } from 'vitest';
 import { type ResolveOptions, resolveClassTargets } from '../src/background/core/class-resolve';
-import { memoiseResolveFetch } from '../src/background/core/class-resolve-sai';
+import {
+  memoiseResolveFetch,
+  mergeClassTargets,
+  resolveSaiTargets,
+} from '../src/background/core/class-resolve-sai';
 import { buildPendingConsent, consentDecisionToGrants } from '../src/background/core/consent';
 
 const POD = 'https://alice.pod.example';
@@ -516,4 +521,86 @@ describe('the merged resolution ladder', () => {
       f.fetch.mock.calls.filter(([url]) => url.startsWith('https://trees.example')),
     ).toHaveLength(1);
   });
+});
+
+it('caches failures for malformed inputs and non-HTTP final URLs without returning their bytes', async () => {
+  const send = vi.fn(async () => ({ ok: true, url: 'file:///redirect', text: 'discarded' }));
+  const fetch = memoiseResolveFetch(send);
+  for (const url of ['invalid URL', WEBID, WEBID]) {
+    expect(await fetch(url, false)).toEqual({ ok: false, url, text: '' });
+  }
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('merges independently discovered targets by kind and URL and preserves truncation', async () => {
+  const f = fixture();
+  const sai = await resolveSaiTargets(CLASS, f.options, await f.fetch(WEBID, false));
+  expect(
+    mergeClassTargets({ ...sai, truncated: true }, [
+      { url: CONTACTS, kind: 'container' },
+      { url: CONTACTS, kind: 'instance' },
+    ]),
+  ).toEqual({
+    targets: [
+      { ...saiTarget(), sources: ['sai', 'type-index'] },
+      {
+        url: CONTACTS,
+        kind: 'instance',
+        source: 'type-index',
+        sources: ['type-index'],
+        check: 'unchecked',
+      },
+    ],
+    truncated: true,
+  });
+});
+
+it('discards a private document delivered after cancellation', async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const profile = await f.fetch(WEBID, false);
+  const fetch = vi.fn(async (url: string, auth: boolean) => {
+    const doc = await f.fetch(url, auth);
+    controller.abort();
+    return doc;
+  });
+  expect(
+    await resolveSaiTargets(CLASS, { ...f.options, fetch, signal: controller.signal }, profile),
+  ).toEqual({ targets: [], truncated: false });
+  expect(fetch.mock.calls).toEqual([[SET, true]]);
+});
+
+it.each([
+  [`${I}hasRegistrySet`, []],
+  [`${I}hasDataRegistry`, [SET]],
+  [`${I}hasDataRegistration`, [SET, REGISTRY]],
+  [`${I}registeredShapeTree`, [SET, REGISTRY, CONTACTS]],
+  [`${ST}shape`, [SET, REGISTRY, CONTACTS, TREE]],
+  // Cancellation while inspecting the local shape must prevent the external shape read.
+  ['http://www.w3.org/1999/02/22-rdf-syntax-ns#type', [SET, REGISTRY, CONTACTS, TREE]],
+] as const)('does not follow further links when cancelled while traversing %s', async (predicate, reads) => {
+  const shape = 'https://shapes.example/contact';
+  const f = fixture({
+    [CONTACTS]: links(CONTACTS, `${I}registeredShapeTree`, [TREE]),
+    [TREE]: links(TREE, `${ST}shape`, [shape]),
+  });
+  const profile = await f.fetch(WEBID, false);
+  f.fetch.mockClear();
+  const controller = new AbortController();
+  const read = Store.prototype.readQuads;
+  const traversal = vi.spyOn(Store.prototype, 'readQuads').mockImplementation(function* (
+    this: Store,
+    ...args
+  ) {
+    if (typeof args[1] !== 'string' && args[1]?.value === predicate) controller.abort();
+    yield* read.apply(this, args);
+  });
+  try {
+    expect(
+      await resolveSaiTargets(CLASS, { ...f.options, signal: controller.signal }, profile),
+    ).toEqual({ targets: [], truncated: false });
+    expect(f.fetch.mock.calls.map(([url]) => url)).toEqual(reads);
+  } finally {
+    traversal.mockRestore();
+  }
 });
