@@ -6,6 +6,8 @@ describe("shell toast region", () => {
   it.each([
     "/tasks",
     "/tasks/inbox",
+    "/notes",
+    "/notes/search",
     "/drive/my",
     "/docs",
     "/dev/components",
@@ -24,6 +26,7 @@ describe("shell toast region", () => {
     "/photosynth",
     "/settings",
     "/taskslist",
+    "/notesy",
     "/mailbox",
     "/homework",
     "/",
