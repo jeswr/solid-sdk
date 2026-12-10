@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 // Real-server proof for @jeswr/pod-media-store, on the harness every other CSS test here uses:
 // `cssTarget` (file-backed CSS 7.2.0, in-process, loopback port, a seeded account, an owner-only
 // root ACL and a DPoP client-credentials `auth.fetch`). Opt-in: `pnpm run test:media-store`.
@@ -16,6 +17,7 @@ import {
   type MediaStoreOptions,
   openMediaStore,
 } from "@jeswr/pod-media-store";
+import { openProjectDocumentStore } from "@jeswr/pod-media-store/documents";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { serialize } from "@jeswr/rdf-serialize";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
@@ -986,6 +988,43 @@ describe("pod-media-store against a real Community Solid Server", () => {
     await status("HEAD container", base, { method: "HEAD" });
     facts.probes = probes;
     expect(Object.keys(probes).length).toBeGreaterThan(10);
+  });
+  it("reads a project on CSS and revalidates the negotiated RDF with its GET validator", async () => {
+    const library = await storage.create(running.root, null, {
+      kind: "container",
+      name: "project-media",
+    });
+    const docs = ok(
+      openProjectDocumentStore({
+        storage,
+        typeIndex: typeIndexFor(),
+        libraryUrl: library.url,
+        exposure: ownerOnlyVia(informed(storage)),
+      }),
+    );
+    const saved = ok(
+      await docs.put({
+        localId: "css-board",
+        name: "Board",
+        dateCreated: AT,
+        dateModified: AT,
+        hasPart: [],
+        json: '{"onPod":true}',
+      }),
+    );
+    const before = log.length;
+    expect(ok(await docs.get(saved))).toMatchObject({
+      content: { onPod: true },
+      version: saved.version,
+    });
+    const reads = log
+      .slice(before)
+      .filter((x) => x.path === saved.descriptionUrl.replace(running.root, "/"));
+    const accept = "text/turtle, application/ld+json;q=0.9";
+    expect(reads.map((x) => [x.method, x.request.accept, x.request["if-none-match"]])).toEqual([
+      ["GET", accept, undefined],
+      ["GET", accept, saved.version.descriptionEtag],
+    ]);
   });
 });
 

@@ -1,5 +1,5 @@
 {
-  "$comment": "AUTHORED-BY Claude Sonnet 5.5",
+  "$comment": "AUTHORED-BY Claude Sonnet 5.5; AUTHORED-BY GPT 6.2 Astra (Codex)",
   "name": "@jeswr/pod-media-store",
   "version": "0.1.0",
   "private": true,
@@ -11,6 +11,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./documents": {
+      "types": "./dist/documents.d.ts",
+      "default": "./dist/documents.js"
     }
   },
   "files": [
@@ -31,6 +35,7 @@
   "dependencies": {
     "@jeswr/guarded-fetch": "workspace:*",
     "@jeswr/pod-type-index": "workspace:*",
+    "@jeswr/solid-creative-assets": "workspace:*",
     "@jeswr/storage-capabilities": "workspace:*",
     "@jeswr/storage-client": "workspace:*"
   },

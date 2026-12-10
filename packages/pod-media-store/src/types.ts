@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import type { TypeIndex } from "@jeswr/pod-type-index";
 import type { Features } from "@jeswr/storage-capabilities";
 import type { StorageClient } from "@jeswr/storage-client";
@@ -26,6 +27,8 @@ export interface BuildContext {
 export interface MediaLocation {
   readonly binaryUrl: string | undefined;
   readonly thumbnailUrl?: string | undefined;
+  /** Compare the parsed model's writer attribution with this writer. Omit when unknown. */
+  readonly attributedToWriter?: boolean | undefined;
 }
 
 export interface MediaStoreOptions<T, I> {
@@ -116,6 +119,7 @@ export interface PutInput<I> {
   signal?: AbortSignal;
 }
 
+/** The store supplies all provenance fields. Older producers of this result can omit them. */
 export interface PutOutcome {
   descriptionUrl: string;
   binaryUrl: string;
@@ -128,8 +132,21 @@ export interface PutOutcome {
   thumbnailMissing: boolean;
   /** Lowercase hex SHA-256 of the binary. */
   sha256: string;
-  /** True when the description and the binary were already there and verified. */
+  /** True when this call adopted a description or filled an existing empty shell. */
   existed: boolean;
+  /**
+   * The store reports "created" only when this call created the description (`existed` is false).
+   * If an older producer omits this field, treat the description as not created by this call.
+   */
+  descriptionStatus?: "created" | "adopted" | "filled-shell";
+  /**
+   * Best effort. True when this call observed a successful create of the main binary, including
+   * a repair. If the response is lost after the server stores the bytes, a retry can report false.
+   * This field grants no ownership of the copy.
+   */
+  binaryCreated?: boolean;
+  /** The adopted description's attribution from `locate`, or undefined when unknown or inapplicable. */
+  attributedToWriter?: boolean | undefined;
 }
 
 export interface MediaItem<T> {
@@ -154,7 +171,21 @@ export interface SkipCounts {
   outOfScope: number;
 }
 
+/** A month container. Its URL distinguishes duplicate labels on LWS. */
+export interface MonthShard {
+  readonly key: string; // yyyy/mm
+  readonly url: string;
+}
+
+export interface YearShard {
+  readonly key: string; // yyyy
+  readonly url: string;
+  readonly months: readonly MonthShard[];
+}
+
 export interface ListOptions {
+  /** Limit the page to the month container URL returned by listShards(). */
+  shard?: string;
   /** Opaque cursor from a previous page. */
   cursor?: string;
   /** Items per page, 1 to 200. Default 50. */
@@ -298,6 +329,7 @@ export interface MediaStore<T, I> {
    */
   ensureLibrary(options?: { signal?: AbortSignal }): Promise<Result<LibraryStatus>>;
   put(input: PutInput<I>): Promise<Result<PutOutcome>>;
+  listShards(options?: { signal?: AbortSignal }): Promise<Result<readonly YearShard[]>>;
   list(options?: ListOptions): Promise<Result<ListPage<T>>>;
   get(descriptionUrl: string, signal?: AbortSignal): Promise<Result<MediaItem<T>>>;
   /**

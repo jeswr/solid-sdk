@@ -3,6 +3,7 @@ name: pod-media-loader
 description: Use when showing authenticated pod images, audio, video or GLB models in a browser or webview through blob object URLs, or when changing @jeswr/pod-media-loader's scope, sniffing, reference counting, ETag freshness, purge-on-logout or React hook.
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
 
 # Work with `@jeswr/pod-media-loader`
 
@@ -35,6 +36,14 @@ React: `useMedia(loader, url)` from `@jeswr/pod-media-loader/react` returns
 `"over-budget"` means "no room right now": the hook retries by itself on the loader's `"capacity"`
 event (debounced, at most 3 times in a row), and `retry()` is the manual way. Render it as a
 placeholder with a retry affordance, not as a hard error.
+
+### Animation metadata
+
+Read `result.value.animated` on the acquired handle. GIF, WebP, PNG and AVIF use structural
+animation markers within the first 64 KiB. JPEG is `"still"`. Treat `"unknown"` as
+undetermined, including when the next relevant header lies beyond that prefix. Non-image
+handles, including opaque inert downloads, have `undefined`. Reuse the handle for this
+metadata and release it normally.
 
 ## GLB / glTF: external URIs
 

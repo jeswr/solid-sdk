@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT 6.2 Astra (Codex)
+import { type AnimationState, SNIFF_WINDOW } from "./animation.js";
 import { type ByteView, bytesView } from "./view.js";
 
 export interface Dimensions {
@@ -31,17 +33,25 @@ const MAX_GIF_BLOCKS = 100_000;
  * (colour tables, extensions and image data are skipped by their lengths); a truncated or
  * malformed stream, or one with no frame, has no dimensions.
  */
-function gif(b: ByteView): Dimensions | undefined {
+export function inspectGif(
+  b: ByteView,
+): { dimensions: Dimensions; animated: AnimationState } | undefined {
   if (b.length < 13) return undefined;
   let best: Dimensions = { width: u16le(b, 6), height: u16le(b, 8) };
   let at = 13;
   const packed = u8(b, 10);
   if (packed & 0x80) at += 3 * 2 ** ((packed & 7) + 1);
   let frames = 0;
+  let animated: AnimationState = "unknown";
   for (let blocks = 0; blocks < MAX_GIF_BLOCKS; blocks++) {
     if (at >= b.length) return undefined;
     const introducer = u8(b, at);
-    if (introducer === 0x3b) return frames > 0 ? best : undefined;
+    if (introducer === 0x3b) {
+      if (frames === 0) return undefined;
+      if (frames === 1 && at < SNIFF_WINDOW) animated = "still";
+      return { dimensions: best, animated };
+    }
+    let loopApplication = false;
     if (introducer === 0x2c) {
       if (at + 10 > b.length) return undefined;
       best = largest(best, {
@@ -49,11 +59,17 @@ function gif(b: ByteView): Dimensions | undefined {
         height: u16le(b, at + 3) + u16le(b, at + 7),
       });
       frames++;
+      if (frames > 1 && at + 10 <= SNIFF_WINDOW) animated = "animated";
       const local = u8(b, at + 9);
       at += 10;
       if (local & 0x80) at += 3 * 2 ** ((local & 7) + 1);
       at += 1; // LZW minimum code size
     } else if (introducer === 0x21) {
+      loopApplication =
+        at + 14 <= Math.min(b.length, SNIFF_WINDOW) &&
+        b.at(at + 1) === 0xff &&
+        b.at(at + 2) === 11 &&
+        (ascii(b, at + 3, "NETSCAPE2.0") || ascii(b, at + 3, "ANIMEXTS1.0"));
       at += 2; // introducer and label
     } else {
       return undefined;
@@ -62,6 +78,10 @@ function gif(b: ByteView): Dimensions | undefined {
     for (;;) {
       if (at >= b.length) return undefined;
       const length = u8(b, at);
+      // Sub-block 1 carries the 16-bit loop count. Other application data may surround it.
+      if (loopApplication && length === 3 && at + 4 <= SNIFF_WINDOW && b.at(at + 1) === 1) {
+        animated = "animated";
+      }
       at += 1 + length;
       if (length === 0) break;
     }
@@ -237,7 +257,7 @@ export function imageDimensions(
     case "image/png":
       return png(b);
     case "image/gif":
-      return gif(b);
+      return inspectGif(b)?.dimensions;
     case "image/jpeg":
       return jpeg(b);
     case "image/webp":
@@ -248,4 +268,14 @@ export function imageDimensions(
     default:
       return undefined;
   }
+}
+
+/** The GIF dimension walk also supplies its animation state. */
+export function inspectImage(
+  contentType: string,
+  body: ByteView,
+): { dimensions: Dimensions; animated?: AnimationState } | undefined {
+  if (contentType === "image/gif") return inspectGif(body);
+  const dimensions = imageDimensions(contentType, body);
+  return dimensions && { dimensions };
 }
