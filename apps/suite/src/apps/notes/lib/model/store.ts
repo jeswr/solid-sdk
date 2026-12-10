@@ -28,6 +28,7 @@ import { verifyPrivateIndexAccess } from "../../../docs/lib/model/type-index-acc
 import { readSharing } from "../../../drive/lib/sharing";
 import { NoteImageCleanup } from "../image-cleanup";
 import { notesMediaContainer } from "../images";
+import { markUnreachable } from "../offline/snapshot";
 import { deleteLabel, mergeLabels } from "../organise/labels";
 import { createBrowserFiredStore, type FiredReminderStore } from "../reminders/fired-store";
 import { reminderKey } from "../reminders/scheduler";
@@ -89,7 +90,7 @@ export class NotesStore {
     this.podRoot = normalizePodBase(options.podRoot);
     this.webId = options.webId;
     this.fired = options.fired;
-    this.fetchImpl = refuseRedirects(options.fetch);
+    this.fetchImpl = refuseRedirects(markUnreachable(options.fetch));
     this.now = options.now ?? (() => new Date());
     const active = new URL("notes/", this.podRoot).href;
     this.containers = Object.freeze({
@@ -255,41 +256,41 @@ export class NotesStore {
 
   /**
    * Create a note at a name derived from `key`, so retrying the same capture never makes a
-   * second copy: when the name is taken by an identical note (an earlier attempt whose answer
-   * was lost) that note is returned; a different note there gets the next free name.
+   * second copy. The note records `key` as its identity (`dct:identifier`, kept across edits and
+   * moves). A name already taken by the note with that identity (an earlier attempt whose answer
+   * was lost) is adopted, even if it was edited since; any other resource there moves the note
+   * on to the next suffixed name, and those names are checked the same way.
    */
   async createOnce(input: NoteChanges, key: string): Promise<StoredNote> {
-    if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) throw new TypeError("Invalid capture key");
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) throw new RangeError("Invalid capture key");
     await this.ensureContainers();
-    const filename = `${toSlug(input.title) || "note"}-${key.replaceAll("-", "").slice(0, 12).toLowerCase()}.ttl`;
-    const url = `${this.containers.active}${filename}`;
-    const build = (target: string) =>
-      buildNote(target, {
+    const stem = `${toSlug(input.title) || "note"}-${key.replaceAll("-", "").slice(0, 12).toLowerCase()}`;
+    for (let suffix = 1; ; suffix++) {
+      const url = `${this.containers.active}${stem}${suffix === 1 ? "" : `-${suffix}`}.ttl`;
+      const dataset = buildNote(url, {
         ...input,
         title: input.title ?? "",
+        instanceId: key,
         creator: this.webId,
         now: this.now(),
       });
-    const intended = parseNote(url, build(url), "active") as Note;
-    try {
-      const { etag } = await writeRdf(url, build(url), {
-        createOnly: true,
-        fetchImpl: this.fetchImpl,
-        prefixes: PREFIXES,
-      });
-      return { ...intended, etag, localGeneration: ++this.generation };
-    } catch (error) {
-      if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
+      try {
+        const { etag } = await writeRdf(url, dataset, {
+          createOnly: true,
+          fetchImpl: this.fetchImpl,
+          prefixes: PREFIXES,
+        });
+        return {
+          ...(parseNote(url, dataset, "active") as Note),
+          etag,
+          localGeneration: ++this.generation,
+        };
+      } catch (error) {
+        if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
+      }
+      const existing = await this.read(url);
+      if (existing?.instanceId === key) return existing;
     }
-    const existing = await this.read(url);
-    if (
-      existing &&
-      existing.title === intended.title &&
-      existing.body === intended.body &&
-      JSON.stringify([...existing.labels].sort()) === JSON.stringify([...intended.labels].sort())
-    )
-      return existing;
-    return this.allocate(this.containers.active, filename, build);
   }
 
   private input(note: Note): BuildNoteInput {

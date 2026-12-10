@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
-import { listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
+import { enqueueCapture, listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
 import { notesSnapshotKey } from "../src/apps/notes/lib/offline/snapshot";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
+import { CAPTURE_RETRY_MS } from "../src/apps/notes/state/offline";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { AccountsContext } from "../src/shell/session/accounts-context";
@@ -15,6 +16,13 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   toast: toasts,
 }));
 vi.mock("../src/apps/notes/components/share-note", () => ({ ShareNote: () => null }));
+const settings = vi.hoisted(() => ({
+  value: null as null | { ready: boolean; preferences: { offline: boolean } },
+}));
+vi.mock("../src/shell/settings/preferences", async (original) => ({
+  ...(await original<typeof import("../src/shell/settings/preferences")>()),
+  useOptionalPreferences: () => settings.value,
+}));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/notes",
   useSearchParams: () => new URLSearchParams(),
@@ -27,6 +35,7 @@ let online = true;
 beforeEach(() => {
   localStorage.clear();
   online = true;
+  settings.value = null;
   Object.defineProperty(navigator, "onLine", { configurable: true, get: () => online });
   toasts.error.mockClear();
   toasts.success.mockClear();
@@ -54,11 +63,11 @@ function fixture(pod = createDemoPod({ root: POD })) {
     value = useNotesContext();
     return null;
   }
-  const accounts = (webIds: string[]) =>
-    ({ accounts: webIds.map((webId) => ({ webId })) }) as unknown as AccountsContextValue;
-  const render = (known?: string[]) => {
+  const accounts = (webIds: string[], status: string) =>
+    ({ status, accounts: webIds.map((webId) => ({ webId })) }) as unknown as AccountsContextValue;
+  const render = (known?: string[], status = "ready") => {
     const tree = h(NotesProvider, { session, children: h(Harness) });
-    return known ? h(AccountsContext.Provider, { value: accounts(known) }, tree) : tree;
+    return known ? h(AccountsContext.Provider, { value: accounts(known, status) }, tree) : tree;
   };
   return {
     pod,
@@ -69,8 +78,8 @@ function fixture(pod = createDemoPod({ root: POD })) {
     setMode(next: Mode) {
       mode = next;
     },
-    async mount(known?: string[]) {
-      const ui = await mount(render(known));
+    async mount(known?: string[], status?: string) {
+      const ui = await mount(render(known, status));
       await vi.waitFor(() =>
         expect(value.active.loading || value.archived.loading || value.trashed.loading).toBe(false),
       );
@@ -133,9 +142,13 @@ it("never shows the device copy for an error the pod answered", async () => {
   expect(failing.value.offline.fromDevice).toBeUndefined();
 });
 
-it("removes device copies of accounts that are signed out", async () => {
+it("removes device copies of accounts that are signed out, once the account list is known", async () => {
   const other = "https://other.example/profile/card#me";
   localStorage.setItem(notesSnapshotKey(other, POD), "{}");
+  // While the accounts are still loading, an empty list says nothing about who signed out.
+  const loading = await fixture().mount([], "loading");
+  expect(localStorage.getItem(notesSnapshotKey(other, POD))).toBe("{}");
+  await loading.unmount();
   const s = fixture();
   await s.mount([WEBID]);
   expect(localStorage.getItem(notesSnapshotKey(other, POD))).toBeNull();
@@ -271,4 +284,201 @@ it("keeps images referenced by a waiting note out of image clean-up", async () =
     );
   });
   expect(storedDraftTexts().some((text) => text.includes("cat.png"))).toBe(true);
+});
+
+it("follows Settings > Offline: no device copy is kept, read or left behind when it is off", async () => {
+  const s = fixture();
+  settings.value = { ready: false, preferences: { offline: false } };
+  const ui = await s.mount();
+  // Not written while the account's settings load, and not yet removed either.
+  expect(localStorage.getItem(notesSnapshotKey(WEBID, POD))).toBeNull();
+  await ui.unmount();
+  settings.value = { ready: true, preferences: { offline: true } };
+  const kept = await fixture(s.pod).mount();
+  await vi.waitFor(() => expect(localStorage.getItem(notesSnapshotKey(WEBID, POD))).not.toBeNull());
+  await kept.unmount();
+  settings.value = { ready: true, preferences: { offline: false } };
+  const off = fixture(s.pod);
+  off.setMode("network");
+  await off.mount();
+  expect(localStorage.getItem(notesSnapshotKey(WEBID, POD))).toBeNull();
+  expect(off.value.active.fromDevice).toBe(false);
+  expect(off.value.active.error).toBeDefined();
+});
+
+it("sends a capture whose answer was lost while online, without waiting for a reconnect", async () => {
+  const s = fixture();
+  await s.mount();
+  s.setMode("network");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      await s.value.create({ title: "Lost answer" }, true, "default");
+    });
+    expect(s.value.offline.queued).toHaveLength(1);
+    s.setMode("ok");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CAPTURE_RETRY_MS);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  await vi.waitFor(() => expect(s.value.offline.queued).toEqual([]));
+  await vi.waitFor(() =>
+    expect(s.value.notes.filter((note) => note.title === "Lost answer")).toHaveLength(1),
+  );
+  const saved = s.value.notes.find((note) => note.title === "Lost answer");
+  expect(saved?.etag).not.toBeNull();
+  expect(s.value.prefs.pinned).toEqual([saved?.url]);
+});
+
+it("sends waiting captures after any load in which the pod answered", async () => {
+  const s = fixture();
+  await s.mount();
+  s.setMode("network");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      await s.value.create({ title: "Next load" }, false, "default");
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  s.setMode("ok");
+  await act(async () => {
+    await s.value.refresh();
+  });
+  await vi.waitFor(() => expect(s.value.offline.queued).toEqual([]));
+});
+
+it("drops this account's device copy to make room for a capture", async () => {
+  const s = fixture();
+  await s.mount();
+  await vi.waitFor(() => expect(localStorage.getItem(notesSnapshotKey(WEBID, POD))).not.toBeNull());
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  // jsdom keeps setItem on Storage.prototype; an own property would be stored as an item.
+  const proto = (window as unknown as { Storage: typeof Storage }).Storage.prototype;
+  const setItem = proto.setItem;
+  const full = vi.spyOn(proto, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (key.includes("capture-queue") && this.getItem(notesSnapshotKey(WEBID, POD)) !== null)
+      throw new DOMException("full", "QuotaExceededError");
+    setItem.call(this, key, value);
+  });
+  try {
+    await act(async () => {
+      await s.value.create({ title: "Must keep" }, false, "default");
+    });
+  } finally {
+    full.mockRestore();
+  }
+  expect(localStorage.getItem(notesSnapshotKey(WEBID, POD))).toBeNull();
+  expect(listQueuedCaptures(localStorage, WEBID).map((entry) => entry.input.title)).toEqual([
+    "Must keep",
+  ]);
+});
+
+it("pins a capture once when it is adopted twice, and leaves the queue to a tab already sending", async () => {
+  const s = fixture();
+  await s.mount();
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  await act(async () => {
+    await s.value.create({ title: "Twice" }, true, "default");
+  });
+  const [entry] = listQueuedCaptures(localStorage, WEBID);
+  const { version: _version, ...rest } = entry as NonNullable<typeof entry>;
+  // Another tab holds the lock: this tab leaves the queue alone.
+  const request = vi.fn(async (_name: string, _options: unknown, run: (lock: null) => unknown) =>
+    run(null),
+  );
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  try {
+    online = true;
+    await goOnline();
+    await act(async () => {
+      await s.value.offline.retry();
+    });
+    expect(request).toHaveBeenCalled();
+    expect(s.value.offline.queued).toHaveLength(1);
+  } finally {
+    Reflect.deleteProperty(navigator, "locks");
+  }
+  await act(async () => {
+    await s.value.offline.retry();
+  });
+  expect(s.value.offline.queued).toEqual([]);
+  // The other tab had read the same capture and adopts the same note.
+  enqueueCapture(localStorage, rest);
+  await act(async () => {
+    await s.value.offline.retry();
+  });
+  expect(s.value.offline.queued).toEqual([]);
+  const saved = s.value.notes.filter((note) => note.title === "Twice");
+  expect(saved).toHaveLength(1);
+  expect(s.value.prefs.pinned).toEqual([saved[0]?.url]);
+});
+
+it("shows a capture once when its note is already in the pod, and never discards one being sent", async () => {
+  const s = fixture();
+  await s.mount();
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  await act(async () => {
+    await s.value.create({ title: "Once" }, false, "default");
+  });
+  const [entry] = s.value.offline.queued;
+  // The note landed, but this tab can't remove the entry yet (another tab is sending).
+  await s.value.store.createOnce({ title: "Once" }, (entry as NonNullable<typeof entry>).id);
+  const request = vi.fn(async () => undefined);
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  try {
+    online = true;
+    await goOnline();
+    await act(async () => {
+      await s.value.refresh();
+    });
+    await vi.waitFor(() =>
+      expect(s.value.active.data?.some((note) => note.title === "Once")).toBe(true),
+    );
+    expect(s.value.offline.queued).toHaveLength(1);
+    expect(s.value.notes.filter((note) => note.title === "Once")).toHaveLength(1);
+  } finally {
+    Reflect.deleteProperty(navigator, "locks");
+  }
+  // Discard is refused while a send is in flight.
+  let finish!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: { request: async () => hold },
+  });
+  try {
+    let sending!: Promise<void>;
+    act(() => {
+      sending = s.value.offline.retry();
+    });
+    await vi.waitFor(() => expect(s.value.offline.sending).toBe(true));
+    await act(async () => s.value.offline.discard(entry as NonNullable<typeof entry>));
+    expect(listQueuedCaptures(localStorage, WEBID)).toHaveLength(1);
+    finish();
+    await act(async () => {
+      await sending;
+    });
+    expect(s.value.offline.sending).toBe(false);
+  } finally {
+    Reflect.deleteProperty(navigator, "locks");
+  }
 });

@@ -2,13 +2,15 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { z } from "zod";
 import type { StoredNote } from "../model/store";
+import { NOTES_SNAPSHOT_PREFIX } from "./keys";
 import { storedNoteSchema } from "./stored-note";
+
+export { NOTES_SNAPSHOT_PREFIX };
 
 /** The spec's bound: the most recent notes kept for reading without a connection. */
 export const NOTES_SNAPSHOT_LIMIT = 500;
 /** Device storage is shared with every app, so the copy is also bounded in size. */
 export const NOTES_SNAPSHOT_BYTES = 2_000_000;
-export const NOTES_SNAPSHOT_PREFIX = "suite.notes.offline.v1\u0000";
 
 type SnapshotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export interface NotesSnapshot {
@@ -131,15 +133,41 @@ export function purgeStaleNotesSnapshots(
 }
 
 /**
- * Only an unreachable pod may fall back to the device copy: the browser is offline, or the
- * request never got an answer. HTTP, permission, session and parse failures never do.
+ * The pod gave no answer: `fetch` rejected with a TypeError. Marked where Notes calls fetch, so a
+ * TypeError from anything else (a bug, an invalid argument) is never mistaken for a lost answer.
  */
-export function isNetworkFailure(error: unknown, online: boolean): boolean {
-  if (!online) return true;
-  // fetch() rejects with a TypeError when no answer arrives; reads wrap it in RdfFetchError.
+export class PodUnreachableError extends TypeError {
+  constructor(cause: unknown) {
+    super("The pod could not be reached", { cause });
+    this.name = "PodUnreachableError";
+  }
+}
+
+/** Wrap a fetch so the TypeErrors it rejects with become {@link PodUnreachableError}s. */
+export function markUnreachable(fetchImpl: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    try {
+      return await fetchImpl(input, init);
+    } catch (error) {
+      if (error instanceof TypeError && !(error instanceof PodUnreachableError))
+        throw new PodUnreachableError(error);
+      throw error;
+    }
+  };
+}
+
+/**
+ * Only an unreachable pod may fall back to the device copy or queue a capture: the request got
+ * no answer. HTTP, permission, session and parse failures never do, whatever the connection
+ * state says, and neither does a TypeError fetch did not raise.
+ */
+export function isNetworkFailure(error: unknown): boolean {
+  // Reads wrap the fetch rejection in an RdfFetchError with no status or code.
   if (error instanceof RdfFetchError)
     return (
-      error.status === undefined && error.code === undefined && error.cause instanceof TypeError
+      error.status === undefined &&
+      error.code === undefined &&
+      error.cause instanceof PodUnreachableError
     );
-  return error instanceof TypeError;
+  return error instanceof PodUnreachableError;
 }

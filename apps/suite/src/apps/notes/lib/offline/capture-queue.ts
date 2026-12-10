@@ -2,9 +2,11 @@
 import { z } from "zod";
 import { NoteColour } from "../model/prefs";
 import type { StoredNote } from "../model/store";
+import { CAPTURE_QUEUE_PREFIX } from "./keys";
 import { noteDraftSchema } from "./stored-note";
 
-export const CAPTURE_QUEUE_PREFIX = "suite.notes.capture-queue.v1\u0000";
+export { CAPTURE_QUEUE_PREFIX };
+
 /** Pending cards of queued captures use this prefix; they cannot be opened or changed. */
 export const QUEUED_NOTE_PREFIX = "pending-offline-";
 
@@ -19,6 +21,8 @@ const entrySchema = z.object({
   colour: NoteColour,
   queuedAt: z.string(),
   error: z.string().optional(),
+  /** Drains in a row that this capture stopped because the pod gave no answer. */
+  stops: z.number().int().nonnegative().optional(),
 });
 export type QueuedCapture = z.infer<typeof entrySchema>;
 export type CaptureInput = QueuedCapture["input"];
@@ -26,13 +30,26 @@ export type CaptureInput = QueuedCapture["input"];
 /** One key per capture, so tabs adding captures at once never overwrite each other. */
 const entryKey = (webId: string, id: string) => `${CAPTURE_QUEUE_PREFIX}${webId}\u0000${id}`;
 
-/** Keep a capture on this device until it can be created in the pod. Throws if storage fails. */
+/**
+ * Keep a capture on this device until it can be created in the pod. When storage refuses it
+ * (usually full), `makeRoom` may drop something expendable before one more try. Throws if
+ * storage still fails.
+ */
 export function enqueueCapture(
   storage: QueueStorage,
-  capture: Omit<QueuedCapture, "version" | "error">,
+  capture: Omit<QueuedCapture, "version" | "error" | "stops">,
+  makeRoom?: () => void,
 ): QueuedCapture {
   const entry = entrySchema.parse({ ...capture, version: 1 });
-  storage.setItem(entryKey(entry.webId, entry.id), JSON.stringify(entry));
+  const key = entryKey(entry.webId, entry.id);
+  const text = JSON.stringify(entry);
+  try {
+    storage.setItem(key, text);
+  } catch (error) {
+    if (!makeRoom) throw error;
+    makeRoom();
+    storage.setItem(key, text);
+  }
   return entry;
 }
 
@@ -70,13 +87,30 @@ export function removeQueuedCapture(storage: QueueStorage, entry: QueuedCapture)
   }
 }
 
-function markFailed(storage: QueueStorage, entry: QueuedCapture, error: string): void {
+/** Rewrite an entry that is still queued; one discarded meanwhile stays discarded. */
+function update(storage: QueueStorage, entry: QueuedCapture): void {
   try {
-    storage.setItem(entryKey(entry.webId, entry.id), JSON.stringify({ ...entry, error }));
+    if (stillQueued(storage, entry))
+      storage.setItem(entryKey(entry.webId, entry.id), JSON.stringify(entry));
   } catch {
     /* The entry is retried unmarked. */
   }
 }
+
+function stillQueued(storage: QueueStorage, entry: QueuedCapture): boolean {
+  try {
+    return storage.getItem(entryKey(entry.webId, entry.id)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+const FAILED = "This note couldn't be added to your pod.";
+/**
+ * A capture whose create gets no answer this many drains in a row is marked failed, so a
+ * capture that can never be sent does not hold every later one back.
+ */
+export const MAX_CAPTURE_STOPS = 5;
 
 export interface DrainResult {
   created: number;
@@ -100,16 +134,23 @@ export async function drainCaptureQueue(options: {
   const result: DrainResult = { created: 0, failed: 0, stopped: false };
   for (const entry of listQueuedCaptures(options.storage, options.webId)) {
     if (entry.error !== undefined && !options.retryFailed) continue;
+    // Discarded (here or in another tab) after the list was read: never create it.
+    if (!stillQueued(options.storage, entry)) continue;
     try {
       await options.create(entry);
       removeQueuedCapture(options.storage, entry);
       result.created++;
     } catch (error) {
       if (options.unreachable(error)) {
-        result.stopped = true;
-        break;
+        // A retry the person asked for starts counting again.
+        const stops = (entry.error === undefined ? (entry.stops ?? 0) : 0) + 1;
+        if (stops < MAX_CAPTURE_STOPS) {
+          update(options.storage, { ...entry, error: undefined, stops });
+          result.stopped = true;
+          break;
+        }
       }
-      markFailed(options.storage, entry, "This note couldn't be added to your pod.");
+      update(options.storage, { ...entry, error: FAILED, stops: undefined });
       result.failed++;
     }
   }

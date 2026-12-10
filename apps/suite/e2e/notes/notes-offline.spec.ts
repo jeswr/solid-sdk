@@ -19,6 +19,9 @@ test("a note captured offline waits on this device and is added on reconnect", a
     page.getByRole("status").filter({ hasText: "1 note is saved on this device" }),
   ).toBeVisible();
   await context.setOffline(false);
+  // Wait for the queued card to go before matching by name, so one card is ever matched.
+  await expect(page.locator(".notes-device-chip")).toHaveCount(0);
+  await expect(page.getByRole("article", { name: "Offline idea", exact: true })).toHaveCount(1);
   await expect(card(page, "Offline idea")).not.toContainText("Saved on this device");
   await expect(card(page, "Offline idea")).toHaveAttribute("aria-busy", "false");
   await expect(page.getByText("1 note is saved on this device")).toHaveCount(0);

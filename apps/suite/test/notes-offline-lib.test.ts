@@ -7,14 +7,23 @@ import {
   enqueueCapture,
   isQueuedNote,
   listQueuedCaptures,
+  MAX_CAPTURE_STOPS,
   type QueuedCapture,
   queuedCaptureNote,
   removeQueuedCapture,
 } from "../src/apps/notes/lib/offline/capture-queue";
 import {
+  CAPTURE_QUEUE_PREFIX,
+  clearNotesCachesFor,
+  countQueuedCapturesFor,
+  discardQueuedCapturesFor,
+} from "../src/apps/notes/lib/offline/keys";
+import {
   isNetworkFailure,
+  markUnreachable,
   NOTES_SNAPSHOT_LIMIT,
   notesSnapshotKey,
+  PodUnreachableError,
   purgeStaleNotesSnapshots,
   readNotesSnapshot,
   selectSnapshotNotes,
@@ -162,22 +171,47 @@ describe("notes snapshot", () => {
     expect(() => purgeStaleNotesSnapshots(throwing, [])).not.toThrow();
   });
 
-  it("falls back only when the pod could not be reached", () => {
-    const network = new RdfFetchError("Network error", { cause: new TypeError("Failed to fetch") });
-    expect(isNetworkFailure(network, true)).toBe(true);
-    expect(isNetworkFailure(new Error("anything"), false)).toBe(true);
-    expect(isNetworkFailure(new RdfFetchError("HTTP 403", { status: 403 }), true)).toBe(false);
-    expect(
-      isNetworkFailure(
-        new RdfFetchError("limit", { code: "PARSE_LIMIT", cause: new TypeError("x") }),
-        true,
-      ),
-    ).toBe(false);
-    expect(isNetworkFailure(new RdfFetchError("session", { cause: new Error("x") }), true)).toBe(
+  it("falls back only when the pod could not be reached", async () => {
+    const lost = new PodUnreachableError(new TypeError("Failed to fetch"));
+    const network = new RdfFetchError("Network error", { cause: lost });
+    expect(isNetworkFailure(network)).toBe(true);
+    expect(isNetworkFailure(lost)).toBe(true);
+    // Shape only: a connection state never turns another failure into "unreachable".
+    expect(isNetworkFailure(new Error("anything"))).toBe(false);
+    expect(isNetworkFailure(new RdfFetchError("HTTP 403", { status: 403 }))).toBe(false);
+    expect(isNetworkFailure(new RdfFetchError("limit", { code: "PARSE_LIMIT", cause: lost }))).toBe(
       false,
     );
-    expect(isNetworkFailure(new TypeError("Failed to fetch"), true)).toBe(true);
-    expect(isNetworkFailure(new Error("Failed"), true)).toBe(false);
+    expect(isNetworkFailure(new RdfFetchError("session", { cause: new Error("x") }))).toBe(false);
+    // A TypeError that fetch itself did not raise (a bug, a bad argument) is not a lost answer.
+    expect(isNetworkFailure(new TypeError("Failed to fetch"))).toBe(false);
+    expect(isNetworkFailure(new RdfFetchError("bug", { cause: new TypeError("undefined") }))).toBe(
+      false,
+    );
+    expect(isNetworkFailure(new Error("Failed"))).toBe(false);
+    expect(lost.cause).toBeInstanceOf(TypeError);
+    expect(lost).toBeInstanceOf(TypeError);
+  });
+
+  it("marks only the TypeErrors fetch rejects with", async () => {
+    const failing = markUnreachable(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(failing("https://x.example/")).rejects.toBeInstanceOf(PodUnreachableError);
+    const marked = new PodUnreachableError(new TypeError("inner"));
+    await expect(
+      markUnreachable(async () => {
+        throw marked;
+      })("https://x.example/"),
+    ).rejects.toBe(marked);
+    const session = new Error("Account session is unavailable");
+    await expect(
+      markUnreachable(async () => {
+        throw session;
+      })("https://x.example/"),
+    ).rejects.toBe(session);
+    const ok = new Response("ok");
+    await expect(markUnreachable(async () => ok)("https://x.example/")).resolves.toBe(ok);
   });
 });
 
@@ -267,6 +301,87 @@ describe("capture queue", () => {
     expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
   });
 
+  it("marks a capture failed when the pod never answers for it, so it can't block the queue", async () => {
+    enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Stuck"));
+    enqueueCapture(localStorage, capture("bbbbbbbb-2", "2026-12-10T08:00:01Z", "Next"));
+    const create = vi.fn(async (entry: QueuedCapture) => {
+      if (entry.input.title === "Stuck") throw "offline";
+    });
+    const drain = (retryFailed = false) =>
+      drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        create,
+        unreachable: (error) => error === "offline",
+        retryFailed,
+      });
+    for (let attempt = 1; attempt < MAX_CAPTURE_STOPS; attempt++) {
+      expect(await drain()).toEqual({ created: 0, failed: 0, stopped: true });
+      expect(listQueuedCaptures(localStorage, WEBID)[0]?.stops).toBe(attempt);
+    }
+    expect(await drain()).toEqual({ created: 1, failed: 1, stopped: false });
+    const [stuck] = listQueuedCaptures(localStorage, WEBID);
+    expect(stuck).toMatchObject({ error: "This note couldn't be added to your pod." });
+    expect(stuck?.stops).toBeUndefined();
+    // Trying again counts afresh: one more lost answer waits instead of failing at once.
+    expect(await drain(true)).toEqual({ created: 0, failed: 0, stopped: true });
+    expect(listQueuedCaptures(localStorage, WEBID)[0]).toMatchObject({ stops: 1 });
+    expect(listQueuedCaptures(localStorage, WEBID)[0]?.error).toBeUndefined();
+  });
+
+  it("never creates a capture discarded while the drain runs", async () => {
+    const first = enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "A"));
+    const second = enqueueCapture(localStorage, capture("bbbbbbbb-2", "2026-12-10T08:00:01Z", "B"));
+    const created: string[] = [];
+    const result = await drainCaptureQueue({
+      storage: localStorage,
+      webId: WEBID,
+      create: async (entry) => {
+        created.push(entry.input.title);
+        // The person discards the next capture while this one is being sent.
+        removeQueuedCapture(localStorage, second);
+      },
+      unreachable: () => false,
+    });
+    expect(result).toEqual({ created: 1, failed: 0, stopped: false });
+    expect(created).toEqual(["A"]);
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
+    // A failure for a capture discarded mid-request does not bring it back.
+    enqueueCapture(localStorage, first);
+    await drainCaptureQueue({
+      storage: localStorage,
+      webId: WEBID,
+      create: async (entry) => {
+        removeQueuedCapture(localStorage, entry);
+        throw new Error("refused");
+      },
+      unreachable: () => false,
+    });
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
+    // Storage that can no longer be read never sends a capture it can't confirm is queued.
+    enqueueCapture(localStorage, first);
+    let reads = 0;
+    const create = vi.fn();
+    expect(
+      await drainCaptureQueue({
+        storage: {
+          length: localStorage.length,
+          key: (index: number) => localStorage.key(index),
+          getItem: (key: string) => {
+            if (++reads > 1) throw new Error("blocked");
+            return localStorage.getItem(key);
+          },
+          setItem: vi.fn(),
+          removeItem: vi.fn(),
+        },
+        webId: WEBID,
+        create,
+        unreachable: () => false,
+      }),
+    ).toEqual({ created: 0, failed: 0, stopped: false });
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("survives storage that refuses to mark or remove an entry", async () => {
     const entry = enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026"));
     const stubborn = {
@@ -307,5 +422,87 @@ describe("capture queue", () => {
     expect(isQueuedNote(card)).toBe(true);
     expect(isQueuedNote({ ...card, etag: '"1"' })).toBe(false);
     expect(isQueuedNote(note(1))).toBe(false);
+  });
+});
+
+describe("sign-out clean-up", () => {
+  const queueKey = (webId: string, id: string) => `${CAPTURE_QUEUE_PREFIX}${webId}\u0000${id}`;
+  const other = "https://other.example/profile/card#me";
+
+  it("removes one account's device copies on every pod and counts or discards its captures", () => {
+    localStorage.setItem(notesSnapshotKey(WEBID, POD), "{}");
+    localStorage.setItem(notesSnapshotKey(WEBID, "https://second.example/"), "{}");
+    localStorage.setItem(notesSnapshotKey(other, POD), "{}");
+    // A WebID that merely starts with this one is another account.
+    localStorage.setItem(notesSnapshotKey(`${WEBID}x`, POD), "{}");
+    localStorage.setItem(queueKey(WEBID, "a"), "{}");
+    localStorage.setItem(queueKey(WEBID, "b"), "{}");
+    localStorage.setItem(queueKey(other, "c"), "{}");
+    // The shell passes no storage: the browser's own is used.
+    vi.stubGlobal("localStorage", localStorage);
+    clearNotesCachesFor(WEBID);
+    expect(localStorage.getItem(notesSnapshotKey(WEBID, POD))).toBeNull();
+    expect(localStorage.getItem(notesSnapshotKey(WEBID, "https://second.example/"))).toBeNull();
+    expect(localStorage.getItem(notesSnapshotKey(other, POD))).toBe("{}");
+    expect(localStorage.getItem(notesSnapshotKey(`${WEBID}x`, POD))).toBe("{}");
+    expect(countQueuedCapturesFor(WEBID)).toBe(2);
+    expect(countQueuedCapturesFor(other, localStorage)).toBe(1);
+    discardQueuedCapturesFor(WEBID);
+    expect(countQueuedCapturesFor(WEBID)).toBe(0);
+    expect(localStorage.getItem(queueKey(other, "c"))).toBe("{}");
+    vi.unstubAllGlobals();
+  });
+
+  it("never throws when storage is blocked or missing", () => {
+    const blocked = {
+      length: 1,
+      key: () => {
+        throw new Error("blocked");
+      },
+      removeItem: vi.fn(),
+    };
+    expect(() => clearNotesCachesFor(WEBID, blocked)).not.toThrow();
+    expect(countQueuedCapturesFor(WEBID, blocked)).toBe(0);
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get: () => {
+        throw new Error("SecurityError");
+      },
+    });
+    try {
+      expect(() => discardQueuedCapturesFor(WEBID)).not.toThrow();
+      expect(countQueuedCapturesFor(WEBID)).toBe(0);
+    } finally {
+      Reflect.deleteProperty(globalThis, "localStorage");
+    }
+  });
+
+  it("makes room for a capture once, and only when asked to", () => {
+    const entry = {
+      id: "aaaaaaaa-1",
+      webId: WEBID,
+      input: { title: "Keep", body: "", labels: [] },
+      pinned: false,
+      colour: "default" as const,
+      queuedAt: "2026",
+    };
+    let full = true;
+    const storage = {
+      length: 0,
+      key: () => null,
+      getItem: () => null,
+      removeItem: vi.fn(),
+      setItem: vi.fn(() => {
+        if (full) throw new Error("QuotaExceededError");
+      }),
+    };
+    expect(() => enqueueCapture(storage, entry)).toThrow("QuotaExceededError");
+    const makeRoom = vi.fn(() => {
+      full = false;
+    });
+    expect(enqueueCapture(storage, entry, makeRoom).id).toBe(entry.id);
+    expect(makeRoom).toHaveBeenCalledOnce();
+    full = true;
+    expect(() => enqueueCapture(storage, entry, () => {})).toThrow("QuotaExceededError");
   });
 });

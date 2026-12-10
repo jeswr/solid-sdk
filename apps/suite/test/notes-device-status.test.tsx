@@ -25,7 +25,10 @@ it("says when it shows the device copy and how many captures wait", async () => 
   const status = ui.host.querySelector('[role="status"]');
   expect(status?.textContent).toContain("Showing the copy saved on this device on");
   expect(status?.textContent).toContain("1 note is saved on this device");
-  expect(ui.host.querySelector("button")).toBeNull();
+  // A waiting capture can be sent again without waiting for a reconnect.
+  expect([...ui.host.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+    "Try again",
+  ]);
   await ui.render(
     h(NotesDeviceStatus, {
       queued: [
@@ -67,4 +70,17 @@ it("offers to retry or discard captures that couldn't be added", async () => {
   online.mockReturnValue(false);
   await act(() => window.dispatchEvent(new Event("offline")));
   expect(([...ui.host.querySelectorAll("button")].at(-1) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("disables retry and discard while captures are being sent", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const failed = { id: "a", input: { title: "Plan" }, error: "refused" };
+  const ui = await mount(
+    h(NotesDeviceStatus, { queued: [failed], sending: true, onRetry: vi.fn(), onDiscard: vi.fn() }),
+  );
+  const buttons = [...ui.host.querySelectorAll("button")];
+  expect(buttons.map((button) => [button.textContent, button.disabled])).toEqual([
+    ["Discard", true],
+    ["Adding…", true],
+  ]);
 });

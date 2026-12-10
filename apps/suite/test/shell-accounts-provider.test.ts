@@ -418,6 +418,10 @@ const tasksCacheKey = (account: SuiteAccount) =>
   `suite.tasks.cache.v1.${account.webId}\u0000${account.storageUrl}`;
 const contactsCacheKey = (account: SuiteAccount) =>
   `suite.contacts.cache.v1.${account.webId}\u0000${account.storageUrl}`;
+const notesCopyKey = (account: SuiteAccount) =>
+  `suite.notes.offline.v1\u0000${account.webId}\u0000${account.storageUrl}`;
+const notesQueueKey = (account: SuiteAccount, id: string) =>
+  `suite.notes.capture-queue.v1\u0000${account.webId}\u0000${id}`;
 
 it("removes an account whose backend cannot renew a lost session, instead of asking to sign in again", async () => {
   const first = backend(one);
@@ -545,6 +549,7 @@ it.each([
   );
   localStorage.setItem(tasksCacheKey(one), "cached");
   localStorage.setItem(contactsCacheKey(one), "cached");
+  localStorage.setItem(notesCopyKey(one), "cached");
   localStorage.setItem(`suite.recent.v1.${twin.id}`, "[]");
   const solid = backend(one);
   const extension = removable(twin);
@@ -556,11 +561,13 @@ it.each([
   expect(localStorage.getItem(`suite.recent.v1.${twin.id}`)).toBeNull();
   expect(localStorage.getItem(tasksCacheKey(one))).toBe("cached");
   expect(localStorage.getItem(contactsCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(notesCopyKey(one))).toBe("cached");
   expect(nativeCache.purge).not.toHaveBeenCalled();
   // The last account of that person takes the caches with it.
   await act(() => accounts.signOut(one.id));
   expect(localStorage.getItem(tasksCacheKey(one))).toBeNull();
   expect(localStorage.getItem(contactsCacheKey(one))).toBeNull();
+  expect(localStorage.getItem(notesCopyKey(one))).toBeNull();
   expect(nativeCache.purge).toHaveBeenCalledWith(one.webId);
 });
 
@@ -574,6 +581,9 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   localStorage.setItem(tasksCacheKey(two), "cached");
   localStorage.setItem(contactsCacheKey(one), "cached");
   localStorage.setItem(contactsCacheKey(two), "cached");
+  localStorage.setItem(notesCopyKey(one), "cached");
+  localStorage.setItem(notesCopyKey(two), "cached");
+  localStorage.setItem(notesQueueKey(two, "a"), "{}");
   const gone: SessionBackend = { ...removable(twin, null).session };
   await mount(h(AccountsProvider, { backends: [backend(one), gone], children: h(Probe) }));
   // Both extension accounts are forgotten; only the one nobody else uses loses its caches.
@@ -582,7 +592,64 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   expect(localStorage.getItem(tasksCacheKey(two))).toBeNull();
   expect(localStorage.getItem(contactsCacheKey(one))).toBe("cached");
   expect(localStorage.getItem(contactsCacheKey(two))).toBeNull();
+  expect(localStorage.getItem(notesCopyKey(one))).toBe("cached");
+  expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
   expect(nativeCache.purge).toHaveBeenCalledExactlyOnceWith(two.webId);
+  // The forgotten account's note made offline is kept for it, and the person is told.
+  expect(localStorage.getItem(notesQueueKey(two, "a"))).toBe("{}");
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 note made offline is still saved on this device. It will be added to your notes when you sign in again.",
+    expect.objectContaining({ action: expect.objectContaining({ label: "Discard" }) }),
+  );
+});
+
+it("removes Notes device copies at sign-out and lets the person discard notes made offline", async () => {
+  localStorage.setItem(notesCopyKey(one), "cached");
+  localStorage.setItem(notesCopyKey(two), "cached");
+  for (const id of ["a", "b"]) localStorage.setItem(notesQueueKey(one, id), "{}");
+  localStorage.setItem(notesQueueKey(two, "c"), "{}");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOut(one.id));
+  expect(localStorage.getItem(notesCopyKey(one))).toBeNull();
+  expect(localStorage.getItem(notesCopyKey(two))).toBe("cached");
+  // Kept for this account only until the person decides; never silently.
+  expect(localStorage.getItem(notesQueueKey(one, "a"))).toBe("{}");
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "2 notes made offline are still saved on this device. They will be added to your notes when you sign in again.",
+    {
+      duration: Number.POSITIVE_INFINITY,
+      closeButton: true,
+      dismissible: true,
+      action: { label: "Discard", onClick: expect.any(Function) },
+    },
+  );
+  const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discard();
+  expect(localStorage.getItem(notesQueueKey(one, "a"))).toBeNull();
+  expect(localStorage.getItem(notesQueueKey(one, "b"))).toBeNull();
+  expect(localStorage.getItem(notesQueueKey(two, "c"))).toBe("{}");
+
+  // Signing out of everything clears every copy and covers every account's waiting notes.
+  notices.toast.mockClear();
+  await act(() => accounts.signOutAll());
+  expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 note made offline is still saved on this device. It will be added to your notes when you sign in again.",
+    expect.anything(),
+  );
+  const discardAll = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discardAll();
+  expect(localStorage.getItem(notesQueueKey(two, "c"))).toBeNull();
+});
+
+it("says nothing about Notes when no note made offline is waiting", async () => {
+  localStorage.setItem(notesCopyKey(one), "cached");
+  localStorage.setItem(notesCopyKey(two), "cached");
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.signOutAll());
+  expect(localStorage.getItem(notesCopyKey(one))).toBeNull();
+  expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
+  expect(notices.toast).not.toHaveBeenCalled();
 });
 
 it("removes only the account a backend names as lost", async () => {
