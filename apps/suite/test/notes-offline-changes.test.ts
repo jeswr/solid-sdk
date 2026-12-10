@@ -13,6 +13,7 @@ import {
   QUEUEABLE_CHANGES,
   type QueuedNoteChange,
   queueNoteChange,
+  rebaseNoteChanges,
   removeNoteChange,
   restoreNoteChange,
   skippedChangesMessage,
@@ -360,4 +361,30 @@ it("counts and discards changes made offline with the account's offline notes", 
   expect(countQueuedCapturesFor(WEBID)).toBe(2);
   discardQueuedCapturesFor(WEBID);
   expect(countQueuedCapturesFor(WEBID)).toBe(0);
+});
+
+it("follows this device's own saves of a note, and still skips changes made elsewhere", async () => {
+  queue({ type: "archive" });
+  queue({ type: "trash" }, { url: "https://pod.example/notes/two.ttl", title: "Two" });
+  // Saved from this device: version v1 of one.ttl became v2.
+  rebaseNoteChanges(localStorage, WEBID, URL1, '"v1"', '"v2"');
+  rebaseNoteChanges(localStorage, WEBID, URL1, '"v0"', '"v9"');
+  expect(listNoteChanges(localStorage, WEBID).map((entry) => entry.etag)).toEqual(['"v2"', '"v1"']);
+  const apply = vi.fn(async (current: StoredNote) => current);
+  // two.ttl is rebased while the drain runs, after the drain listed it.
+  const read = vi.fn(async (url: string) => {
+    if (url === URL1) {
+      rebaseNoteChanges(localStorage, WEBID, `${url.slice(0, -7)}two.ttl`, '"v1"', '"v3"');
+      return note({ etag: '"v2"' });
+    }
+    return note({ url, etag: '"v3"' });
+  });
+  const result = await drain(read, apply);
+  expect(result).toMatchObject({ applied: 2, skipped: [] });
+  queue({ type: "archive" });
+  rebaseNoteChanges(localStorage, WEBID, URL1, '"v1"', '"v2"');
+  // Changed elsewhere after this device's save.
+  expect((await drain(async () => note({ etag: '"v5"' }), apply)).skipped).toEqual([
+    { title: "One", reason: "changed" },
+  ]);
 });

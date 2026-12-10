@@ -39,12 +39,15 @@ import { useNotesPreferences } from "./prefs";
 import { useNotes } from "./use-notes";
 
 function useNotesValue(session: PodSession) {
+  // Changes made offline follow this device's own saves of a note (see change-queue.ts).
+  const rebaseRef = useRef<(url: string, from: string, to: string | null) => void>(() => {});
   const store = useMemo(
     () =>
       createNotesStore({
         fetch: session.fetch,
         podRoot: session.storageUrl,
         webId: session.webId,
+        saved: (url, from, to) => rebaseRef.current(url, from, to),
       }),
     [session],
   );
@@ -105,6 +108,7 @@ function useNotesValue(session: PodSession) {
   });
   const pending = getPendingDrafts(session.webId);
   const [, redrawDrafts] = useState(0);
+  rebaseRef.current = changes.rebase;
   useEffect(() => {
     const unsubscribe = pending.subscribe((_url, saved) => {
       redrawDrafts((value) => value + 1);

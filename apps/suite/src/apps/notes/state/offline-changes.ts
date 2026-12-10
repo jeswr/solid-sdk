@@ -9,6 +9,7 @@ import {
   type NoteChange,
   type QueuedNoteChange,
   queueNoteChange,
+  rebaseNoteChanges,
   removeNoteChange,
   restoreNoteChange,
   skippedChangesMessage,
@@ -152,7 +153,14 @@ export function useNotesOfflineChanges(options: {
     });
   };
 
-  return { changes, sending, queue, discard, retry: () => drain(true) };
+  /** An edit saved from this device turned version `from` of a note into `to`. */
+  const rebase = (url: string, from: string, to: string | null) => {
+    if (!storage || to === null) return;
+    rebaseNoteChanges(storage, webId, url, from, to);
+    reload();
+  };
+
+  return { changes, sending, queue, discard, rebase, retry: () => drain(true) };
 }
 
 class AccountChangedError extends Error {

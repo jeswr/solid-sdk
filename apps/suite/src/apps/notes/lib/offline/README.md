@@ -81,6 +81,12 @@ saw and the changes in the order they were made. Notes shows such notes at once 
 be (moved, relabelled) with a "Change waiting" chip; a note whose version differs from the
 entry's is shown as the pod has it.
 
+A save this device makes of a note (an edit sent on reconnect, say) moves its waiting
+changes onto the version it wrote (`NotesStore` `saved` callback, `rebaseNoteChanges`), so the
+person's own edit never counts as a change made elsewhere; the drain re-reads an entry whose
+version differs before giving up on it. A save over a version this device did not see (after
+"keep mine" in conflict review) is not followed.
+
 When the device is online and the latest load reached the pod, the entries are made oldest
 first (one tab at a time). Each note is read first: if it was changed, moved or deleted since,
 or a move is refused because the note is shared, its changes are dropped and a notice that

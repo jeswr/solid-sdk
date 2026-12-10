@@ -72,6 +72,8 @@ export interface NotesStoreOptions {
   webId: string;
   now?: () => Date;
   fired?: FiredReminderStore;
+  /** Told after this store saved version `from` of a note as version `to` (null: unknown). */
+  saved?: (url: string, from: string, to: string | null) => void;
 }
 
 /** Account-scoped I/O; every caller and listing URL is checked before it is used. */
@@ -85,11 +87,13 @@ export class NotesStore {
   private initialization?: Promise<void>;
   private generation = 0;
   private readonly fired: FiredReminderStore | undefined;
+  private readonly onSaved: NotesStoreOptions["saved"];
 
   constructor(options: NotesStoreOptions) {
     this.podRoot = normalizePodBase(options.podRoot);
     this.webId = options.webId;
     this.fired = options.fired;
+    this.onSaved = options.saved;
     this.fetchImpl = refuseRedirects(markUnreachable(options.fetch));
     this.now = options.now ?? (() => new Date());
     const active = new URL("notes/", this.podRoot).href;
@@ -320,6 +324,8 @@ export class NotesStore {
   async save(note: Note, input: NoteChanges, etag: string | null): Promise<StoredNote> {
     const saved = await this.write(note, input, etag);
     this.recordOverdueIdentity(note, saved);
+    // A save always sends the version it replaces (writeRdf refuses one without).
+    this.onSaved?.(note.url, etag as string, saved.etag);
     return saved;
   }
 

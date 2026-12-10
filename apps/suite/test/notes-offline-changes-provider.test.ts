@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
+import { createNotesStore } from "../src/apps/notes/lib/model/store";
 import { listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
 import { hasQueuedChange, listNoteChanges } from "../src/apps/notes/lib/offline/change-queue";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
@@ -54,6 +55,7 @@ function fixture() {
     return null;
   }
   return {
+    session,
     get value() {
       return value;
     },
@@ -136,7 +138,11 @@ it("leaves a note changed in the pod since alone and tells the person", async ()
   });
   expect(titled(s, "Plan")?.location).toBe("trashed");
   // Changed elsewhere (another device) while this one was offline.
-  await s.value.store.save(plan as never, { title: "Plan v2" }, plan?.etag ?? null);
+  await createNotesStore({ fetch: s.session.fetch, podRoot: POD, webId: WEBID }).save(
+    plan as never,
+    { title: "Plan v2" },
+    plan?.etag ?? null,
+  );
   await goOnline();
   await vi.waitFor(() =>
     expect(toasts.error).toHaveBeenCalledWith(
@@ -211,4 +217,29 @@ it("shows one card, not two, while a note saved on this device is being added", 
     expect(s.value.notes.filter((note) => note.title === "Offline idea")).toHaveLength(1),
   );
   expect(titled(s, "Offline idea")?.etag).toBeTruthy();
+});
+
+it("applies a change made offline after the person's own offline edit of the same note", async () => {
+  const s = fixture();
+  await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Draft", body: "<p>A</p>" }, false, "default");
+  });
+  await vi.waitFor(() => expect(titled(s, "Draft")?.etag).toBeTruthy());
+  const draft = titled(s, "Draft");
+  await goOffline();
+  await act(async () => {
+    s.value.offlineChanges.queue([draft as never], { type: "archive" });
+  });
+  // This device saves its own edit first (a draft sent on reconnect).
+  await act(async () => {
+    await s.value.store.save(draft as never, { body: "<p>B</p>" }, draft?.etag ?? null);
+  });
+  expect(s.value.offlineChanges.changes[0]?.etag).not.toBe(draft?.etag);
+  await goOnline();
+  await vi.waitFor(() =>
+    expect(s.value.archived.data?.map((note) => note.title)).toEqual(["Draft"]),
+  );
+  expect(s.value.archived.data?.[0]?.body).toBe("<p>B</p>");
+  expect(toasts.error).not.toHaveBeenCalled();
 });

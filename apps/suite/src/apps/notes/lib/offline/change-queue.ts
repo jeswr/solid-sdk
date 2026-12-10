@@ -114,6 +114,21 @@ export function queueNoteChange(
   return entry;
 }
 
+/**
+ * Move waiting changes onto a note's new version when this device itself made that version
+ * (an edit saved from here), so the person's own edit never counts as a change made elsewhere.
+ */
+export function rebaseNoteChanges(
+  storage: QueueStorage,
+  webId: string,
+  url: string,
+  from: string,
+  to: string,
+): void {
+  for (const entry of listNoteChanges(storage, webId))
+    if (entry.url === url && entry.etag === from) rewrite(storage, { ...entry, etag: to });
+}
+
 /** Put back an entry the person discarded (Undo). */
 export function restoreNoteChange(storage: QueueStorage, entry: QueuedNoteChange): void {
   write(storage, entry);
@@ -231,8 +246,14 @@ export async function drainNoteChanges(options: {
         continue;
       }
       if (note.etag !== entry.etag) {
-        skip(entry, "changed");
-        continue;
+        // An edit saved from this device meanwhile may have moved the entry onto this version.
+        const id = entry.id;
+        const rebased = listNoteChanges(storage, options.webId).find((item) => item.id === id);
+        if (rebased?.etag !== note.etag) {
+          skip(entry, "changed");
+          continue;
+        }
+        entry = { ...rebased, error: undefined };
       }
       let discarded = false;
       while (entry.changes.length) {
