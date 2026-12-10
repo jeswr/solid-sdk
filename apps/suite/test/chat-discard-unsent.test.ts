@@ -5,6 +5,7 @@ import {
   countLocalUnsentChat,
   countUnsentChat,
   discardUnsentChat,
+  liveQueueFactory,
 } from "../src/apps/chat/state/discard-unsent";
 import { ChatLocalState } from "../src/apps/chat/state/local-state";
 import { chatOutboxNamespace, formerChatOutboxNamespace } from "../src/apps/chat/state/outbox";
@@ -293,6 +294,76 @@ describe("discardUnsentChat (PR 601 F6, F14)", () => {
         locks: { request: () => Promise.reject(new DOMException("no", "SecurityError")) },
       });
       await expect(discardUnsentChat({ webId, storageUrl }, idb)).resolves.toBeUndefined();
+    });
+  });
+  describe("a live queue in another tab never recreates a discarded database (r9 L7)", () => {
+    const namespace = () => chatOutboxNamespace(storageUrl);
+    const database = () => `solid-offline-outbox:${namespace()}:${encodeURIComponent(webId)}`;
+    const names = async () => (await idb.databases()).map(({ name }) => name);
+    /** Wait until no queue cleanup is left to run. */
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+    const live = () =>
+      createOutbox({ webId, namespace: namespace(), idb: liveQueueFactory(idb) as IDBFactory });
+
+    it("deletes the empty database a refresh after another tab's change creates", async () => {
+      stubLocalStorage();
+      const outbox = live();
+      await outbox.ready;
+      await settle();
+      // Opening Chat leaves no empty queue behind either.
+      expect(await names()).toEqual([]);
+      const changed = new Promise<void>((resolve) => {
+        const stop = outbox.on("change", () => {
+          stop();
+          resolve();
+        });
+      });
+      // Another tab's purge announces its change after the discard deleted the database.
+      const channel = new BroadcastChannel(database());
+      channel.postMessage({ event: "change" });
+      channel.close();
+      await changed;
+      await settle();
+      expect(await names()).toEqual([]);
+      outbox.close();
+    });
+
+    it("keeps nothing after a Discard in another tab, and keeps a queue it writes to", async () => {
+      stubLocalStorage();
+      const outbox = live();
+      await outbox.ready;
+      await outbox.enqueue({
+        op: "write",
+        url: `${storageUrl}chat/rooms/a/2026/06/01/chat.ttl`,
+        body: JSON.stringify({ webId, storageUrl }),
+        contentType: "application/json",
+        guard: { tag: "chat.message.v1" },
+      });
+      await settle();
+      expect(await names()).toEqual([database()]);
+      await discardUnsentChat({ webId, storageUrl }, idb);
+      await vi.waitFor(() => expect(outbox.pending()).toEqual([]));
+      await settle();
+      expect(await names()).toEqual([]);
+      outbox.close();
+    });
+
+    it("passes the factory's other members through, and needs a factory", async () => {
+      const factory = liveQueueFactory(idb) as IDBFactory;
+      expect(factory.cmp(1, 2)).toBe(-1);
+      expect(liveQueueFactory(undefined)).toBeUndefined();
+      vi.stubGlobal("indexedDB", idb);
+      expect(liveQueueFactory()).toBeDefined();
+      // An open of an existing database with a version is passed on as it is.
+      const opening = factory.open("unrelated", 2);
+      const db = await new Promise<IDBDatabase>((resolve) => {
+        opening.onsuccess = () => resolve(opening.result);
+      });
+      expect(db.version).toBe(2);
+      db.close();
+      await settle();
+      // Not a queue's: it is created by the caller and never deleted here.
+      expect(await names()).toEqual(["unrelated"]);
     });
   });
 });
