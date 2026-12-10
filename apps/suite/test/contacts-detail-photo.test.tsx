@@ -36,7 +36,9 @@ beforeEach(() => {
   const src = Object.getOwnPropertyDescriptor(image, "src");
   Object.defineProperty(image, "src", {
     configurable: true,
-    get: src?.get,
+    get() {
+      return src?.get?.call(this);
+    },
     set(value: string) {
       requested.push(value);
       src?.set?.call(this, value);
