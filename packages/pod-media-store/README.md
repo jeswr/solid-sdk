@@ -501,22 +501,28 @@ layout still works with `get`, `recover` and `delete`.
 - `list()` follows the listing pages once. An `ok` item has the key, both URLs, the
   description and the version. It gets the JSON validator by HEAD. A `pending` or
   `damaged` item carries its key. Pending items also carry the journal timestamps
-  when available. Authentication, permission and transient storage errors fail the
-  listing. Summaries reflect the listing observed during the walk. Use `get` to validate and read the payload. Any listed `{ key }` works with
-  `get`, `recover` and `delete`.
-- `delete(id, { ifMatch?, signal? })` deletes JSON first, then RDF. Omitting `ifMatch`
-  uses the observed validators and also permits removing a lone sibling. Delete uses
+  when available. If a listed sibling returns 404 during the description GET or JSON
+  HEAD, the listing skips that key. Authentication, permission and transient storage
+  errors fail the listing. Summaries reflect the listing observed during the walk.
+  Use `get` to validate and read the payload. Any listed `{ key }` works with `get`,
+  `recover` and `delete`.
+- `delete(id, { ifMatch?, signal? })` deletes JSON first, then RDF. BoardMirror and UI
+  callers deleting a healthy board should pass `{ ifMatch: version }` from the revision
+  the user saw. A newer edit then causes a conflict. Bare `delete(id)` is a force-delete
+  of the revision the store observes, which can include another device’s latest edit.
+  Reserve it for a damaged board after explicit user confirmation. Delete uses
   a JSON HEAD and a negotiated RDF GET without parsing either body, so an out-of-profile
   description or corrupt payload can still be removed. It only deletes this key’s
   listed siblings. Deleting an absent board succeeds. As with media removal, **delete remains available when either
   container is exposed or its exposure is unknown**. Access control on the pod still applies.
 - `recover(id, signal?)` (also `abandon`) reclaims an interrupted operation without its
   original input. A successful recovery of a readable journal returns the timestamps
-  observed before recovery. With no readable journal it returns `undefined`.
+  observed before recovery. A successful recovery with no readable journal returns `undefined`.
   `startedAt` records the reservation and `lastProgressAt` refreshes on each claim.
-  Legacy journals may omit these fields. A startup client such as BoardMirror can wait
-  until the last progress is older than its recovery threshold (for example, ten
-  debounce intervals) before interrupting another writer. Read the resulting version
+  Legacy journals may omit these fields. BoardMirror should allow several minutes
+  since `lastProgressAt` before reclaiming a journal (for example, five minutes).
+  The timestamp can stay fixed throughout a live upload. Allow for a slow 2 MiB
+  upload and clock skew between devices when choosing the threshold. Read the resulting version
   before submitting another edit. All operations return the media store’s `Result`.
 
 **Exposure and discovery.** Before a put or recovery that republishes a backup, the store
@@ -539,14 +545,20 @@ incomplete create. For a torn update it restores the saved base if the write gat
 permits. When the backup is absent, unreadable or too large, or the gate refuses,
 recovery releases the journal and leaves the siblings as found. For a readable update
 journal, `rollbackSkipped: true` tells the caller that recovery could neither verify
-nor restore the pair. Retrying the original
-put before recovery can finish a large update that has no backup.
+nor restore the pair. The JSON can contain the new board while the description still
+lists the old `hasPart` members, even when `list()` reports `ok`. On this signal,
+BoardMirror and other callers must read the current version and immediately re-put
+the board and its members from local state using that version as `ifMatch`. Suspend
+all `hasPart`-based reference counting and media sweeps until the put succeeds,
+including if a read or write fails. Retrying the original put before recovery can
+also finish a large update that has no backup.
 
 Recovery finishes a prepared delete if each remaining sibling still has its recorded
 validator. A changed sibling causes recovery to release the journal and leave the
 survivors alone. All repairs check the journal ETag, current bindings and member
-validators. With no journal, recovery can remove a lone JSON sibling. An invalid
-pair or lone description returns `failed / description-invalid`. Clients reading
+validators. With no journal, a lone JSON sibling, a lone description or an invalid
+pair returns `failed / description-invalid`. Recovery preserves the surviving files.
+Use an explicit `delete(id)` to remove them. Clients reading
 individual files directly can observe the interval between writes.
 
 Solid named creates use `If-None-Match: *`. On LWS the server assigns identifiers on POST.

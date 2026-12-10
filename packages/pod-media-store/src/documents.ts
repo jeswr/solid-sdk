@@ -55,7 +55,10 @@ export type ProjectListItem =
   | { state: "damaged"; key: string };
 
 export interface ProjectRecovery extends JournalTiming {
-  /** The update journal was released without restoring or verifying a complete pair. */
+  /**
+   * Recovery released the update journal without verifying or restoring the pair.
+   * Immediately re-put local state with fresh validators before any hasPart-based sweep.
+   */
   rollbackSkipped?: true;
 }
 
@@ -799,10 +802,9 @@ export function openProjectDocumentStore(
       const files = await dir.entries(Object.values(names));
       const url = files.get(names.intent);
       if (!url) {
-        if (files.has(names.rdf)) {
-          if (!(await inspectForRecovery(load(dir, key, files), signal)))
-            throw fail("failed", "description-invalid");
-        } else await removeOrphan(dir, key, files);
+        if (files.size === 0) return;
+        if (!files.has(names.rdf) || !(await inspectForRecovery(load(dir, key, files), signal)))
+          throw fail("failed", "description-invalid");
         return;
       }
 
@@ -1082,6 +1084,7 @@ export function openProjectDocumentStore(
                 });
               } catch (cause) {
                 const error = toError(cause, signal);
+                if (error.kind === "not-found" && error.reason === "storage") continue;
                 if (
                   ![
                     "description-invalid",
