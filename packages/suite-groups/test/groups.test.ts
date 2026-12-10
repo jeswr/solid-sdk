@@ -242,6 +242,110 @@ describe("group storage and membership", () => {
       url: `${root}settings/stray.ttl`,
     }));
     await expect(directory.create("Elsewhere")).rejects.toThrow("Choose a shareable group");
+    // A foreign location is never deleted on the server's say-so; the groups folder still lists.
+    expect((await directory.list()).map((found) => found.name)).toContain("Friends");
+  });
+  /** Store new groups under a server-chosen name, so the subject must be rewritten. */
+  function renaming(storage: ReturnType<typeof make>["storage"]) {
+    const create = storage.create.bind(storage);
+    return vi
+      .spyOn(storage, "create")
+      .mockImplementation(async (parent, body, options) =>
+        create(
+          parent,
+          body,
+          options?.name?.endsWith(".ttl")
+            ? { ...options, name: `assigned-${options.name}` }
+            : options,
+        ),
+      );
+  }
+  /** The head behaviour `make` installed, for a test to wrap again without recursing. */
+  function wrappedHead(storage: ReturnType<typeof make>["storage"]) {
+    const head = vi.mocked(storage.head).getMockImplementation();
+    if (!head) throw new Error("make() wraps head");
+    return head;
+  }
+  async function groupDocuments(storage: ReturnType<typeof make>["storage"]) {
+    const found: string[] = [];
+    for await (const entry of storage.listAll(`${root}groups/`)) found.push(entry.url);
+    return found;
+  }
+  // A failed rewrite must not leave a misnamed document that breaks every later list().
+  it("conditionally removes a misnamed group when the rewrite fails", async () => {
+    const { directory, storage } = make();
+    const kept = await directory.create("Kept");
+    renaming(storage);
+    const write = vi.spyOn(storage, "write").mockRejectedValueOnce(new Error("write failed"));
+    const remove = vi.spyOn(storage, "delete");
+    await expect(directory.create("Broken")).rejects.toThrow("write failed");
+    expect(remove).toHaveBeenCalledWith(
+      expect.stringMatching(/\/groups\/assigned-/),
+      expect.objectContaining({ ifMatch: expect.stringMatching(/^"/) }),
+    );
+    expect(await groupDocuments(storage)).toEqual([kept.id.replace("#this", "")]);
+    expect(await directory.list()).toEqual([kept]);
+    write.mockRestore();
+    remove.mockRestore();
+  });
+  it("removes a misnamed group when only a weak ETag is offered", async () => {
+    const { directory, storage } = make();
+    const create = storage.create.bind(storage);
+    vi.spyOn(storage, "create").mockImplementation(async (parent, body, options) =>
+      options?.name?.endsWith(".ttl")
+        ? {
+            ...(await create(parent, body, { ...options, name: `assigned-${options.name}` })),
+            etag: null,
+          }
+        : create(parent, body, options),
+    );
+    // `make` already wraps head; keep its behaviour and weaken the validator.
+    const head = wrappedHead(storage);
+    vi.mocked(storage.head).mockImplementation(async (url, options) => {
+      const found = await head(url, options);
+      return { ...found, etag: found.etag && `W/${found.etag}` };
+    });
+    // A server that compares weakly honours the weak validator on DELETE.
+    const remove = storage.delete.bind(storage);
+    const deleted = vi
+      .spyOn(storage, "delete")
+      .mockImplementation((url, options) =>
+        remove(url, { ...options, ifMatch: options?.ifMatch?.replace(/^W\//, "") }),
+      );
+    await expect(directory.create("Broken")).rejects.toThrow("a strong ETag is required");
+    expect(deleted).toHaveBeenCalledWith(
+      expect.stringMatching(/\/groups\/assigned-/),
+      expect.objectContaining({ ifMatch: expect.stringMatching(/^W\/"/) }),
+    );
+    expect(await groupDocuments(storage)).toEqual([]);
+    expect(await directory.list()).toEqual([]);
+  });
+  it("deletes nothing unconditionally when the server offers no validator", async () => {
+    const { directory, storage } = make();
+    const create = storage.create.bind(storage);
+    vi.spyOn(storage, "create").mockImplementation(async (parent, body, options) =>
+      options?.name?.endsWith(".ttl")
+        ? {
+            ...(await create(parent, body, { ...options, name: `assigned-${options.name}` })),
+            etag: null,
+          }
+        : create(parent, body, options),
+    );
+    const head = wrappedHead(storage);
+    vi.mocked(storage.head).mockImplementation(async (url, options) => ({
+      ...(await head(url, options)),
+      etag: null,
+    }));
+    const deleted = vi.spyOn(storage, "delete");
+    await expect(directory.create("Broken")).rejects.toThrow("a strong ETag is required");
+    expect(deleted).not.toHaveBeenCalled();
+  });
+  it("reports the rewrite failure even when the cleanup fails", async () => {
+    const { directory, storage } = make();
+    renaming(storage);
+    vi.spyOn(storage, "write").mockRejectedValueOnce(new Error("write failed"));
+    vi.spyOn(storage, "delete").mockRejectedValueOnce(new Error("delete failed"));
+    await expect(directory.create("Broken")).rejects.toThrow("write failed");
   });
   it("marks exactly one Family group in private settings", async () => {
     const { directory, storage } = make();
