@@ -291,8 +291,8 @@
   left: 0;
   z-index: 7;
   background: var(--background);
-  flex: 0 0 48px;
-  width: 48px;
+  flex: 0 0 var(--cal-gutter, 48px);
+  width: var(--cal-gutter, 48px);
   font-size: 10px;
   padding: 6px 2px;
 }
@@ -310,7 +310,7 @@
   position: relative;
 }
 .cal-hour-gutter {
-  width: 48px;
+  width: var(--cal-gutter, 48px);
   height: 100%;
   position: sticky;
   left: 0;
@@ -318,15 +318,26 @@
   background: var(--background);
   border-right: 1px solid var(--border);
 }
-.cal-hour-gutter span {
+.cal-hour-gutter > span {
   position: absolute;
   width: 100%;
+  display: flex;
+  justify-content: space-around;
   font-size: 10px;
   text-align: center;
 }
+/* The second time zone's clock, to the left of the viewer's own. */
+.cal-second-hour,
+.cal-two-zones > span:first-child {
+  color: var(--muted-foreground);
+}
+.cal-two-zones {
+  display: flex;
+  justify-content: space-around;
+}
 .cal-slots {
   position: absolute;
-  left: 48px;
+  left: var(--cal-gutter, 48px);
   right: 0;
   top: 0;
   display: grid;
@@ -345,7 +356,7 @@
 }
 .cal-event-layer {
   position: absolute;
-  left: 48px;
+  left: var(--cal-gutter, 48px);
   right: 0;
   top: 0;
   height: 1152px;
