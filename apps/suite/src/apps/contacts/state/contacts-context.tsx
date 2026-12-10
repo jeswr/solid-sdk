@@ -223,6 +223,7 @@ export function useAddressBook() {
     book: state.data.book,
     retry: () => controller.refresh(),
     createAddressBook: () => controller.createBook(),
+    discardQueued: () => controller.discardQueued(),
   };
 }
 export function useGroups() {

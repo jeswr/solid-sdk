@@ -5,7 +5,7 @@
 
 `ContactsProvider` belongs below `PodSessionProvider`; the Contacts layout already supplies both.
 
-- `useAddressBook()` exposes `status`, `book`, `data`, `saving`, `retry()` and `createAddressBook()`.
+- `useAddressBook()` exposes `status`, `book`, `data`, `saving`, `retry()`, `createAddressBook()` and `discardQueued()`.
   A ready state with `book === null` is first use; unreadable documents are errors.
 - `useContacts()` adds projected `contacts`, alphabetical `sections` and `labels(contactId)`.
 - `useContact(ref)` adds the person's `contact` snapshot. Invalid or missing references yield no contact.
@@ -121,10 +121,29 @@ update of the freshly loaded person (`If-Match`); a label change is the label do
 conditional membership write (a set add or remove, so it needs no base). Each edit remembers the value its fields had
 before it (`base`); a field the pod now holds with a third value was changed elsewhere, and the
 edit is dropped with `OfflineChangeConflict` ("wasn't saved: it was changed elsewhere"), as is an
-edit of a contact deleted meanwhile, and a label change whose contact or label was deleted. Other refusals (4xx except 401/403/408/429) drop the entry
-with the usual write message; network, session and server errors stop the replay and keep the
-queue for the next load. An edit made while its contact's entry is being written queues behind
-it. If storage refuses the queue it is kept in this tab only, with a warning
+edit of a contact deleted meanwhile, and a label change whose contact or label was deleted.
+
+Retrying is the exception (`replayFailure`). Only two cases keep an entry and stop the pass: the
+pod could not be reached (a fetch `TypeError` during the attempt, or the device is offline; not
+counted, since waiting for a connection is the point of the queue), and a refusal that may pass
+(401, 408, 429, 5xx; counted in the entry's `attempts`, and after `MAX_REPLAY_ATTEMPTS` the entry
+is dropped as "your storage kept refusing it"). 401 is retried because the shell may still
+refresh the session; a lasting 401 ends in the sign-out flow, or the cap. Everything else drops
+the entry with an `OfflineChangeConflict` the person sees: 403 ("you can't change this address
+book any more"), 412 ("changed elsewhere"), an edit that with the pod's current details fails
+`validateContact` ("isn't a valid contact"), and any other error, including plain `Error`s
+("your storage refused it"). So no entry can block the queue, and later changes made online
+reach the pod. Kept entries show no toast; the banner says the changes "couldn't be saved yet"
+while online (or "will be saved when you're back online" while offline), with Try again and a
+Discard action (`discardQueued()`, after a confirmation), which removes every queued change.
+
+A queued add is only ever written to `people/<uuid>.ttl` directly in the address book, as
+`create` names it, both at queue time and at replay: an altered queue cannot create any other
+document. A pass reloads the address book once at its end, not once per change; a change to a
+document the pass already wrote (an edit after an add of the same contact, or a second change to
+one label) reloads first, so every write stays conditional on the version it replaces. Saved
+entries stay shown from the queue until that reload. An edit made while its contact's entry is
+being written, or after it was saved in the current pass, queues behind it. If storage refuses the queue it is kept in this tab only, with a warning
 (`OUTBOX_MEMORY_MESSAGE`). Other tabs see the queue through the `storage` event.
 
 Not queued offline (they still need a connection): creating, renaming and deleting labels, delete, Undo, trash, merge, import, migration and book creation.

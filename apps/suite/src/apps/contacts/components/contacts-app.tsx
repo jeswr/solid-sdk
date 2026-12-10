@@ -365,12 +365,38 @@ function ContactsChrome({ children }: { children: ReactNode }) {
           </section>
         )}
         {state.queued !== undefined && (
-          <p className="con-queued" role="status">
-            {state.queued === 1
-              ? "1 change waits on this device"
-              : `${state.queued} changes wait on this device`}{" "}
-            and will be saved when you're back online.
-          </p>
+          <section className="con-queued-bar" aria-label="Changes on this device">
+            <p className="con-queued" role="status">
+              {state.queued === 1
+                ? "1 change waits on this device"
+                : `${state.queued} changes wait on this device`}
+              {state.queuedOffline
+                ? " and will be saved when you're back online."
+                : ": your contacts couldn't be saved yet."}
+            </p>
+            {!state.queuedOffline && (
+              <Button variant="outline" size="sm" onClick={() => void state.retry()}>
+                Try again
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={state.saving}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    state.queued === 1
+                      ? "Discard the change waiting on this device? It won't be saved."
+                      : `Discard the ${state.queued} changes waiting on this device? They won't be saved.`,
+                  )
+                )
+                  state.discardQueued();
+              }}
+            >
+              Discard
+            </Button>
+          </section>
         )}
         {(listRoute || ref || (formRoute && wide)) && (
           <>
