@@ -40,10 +40,19 @@ Lifecycle:
   rebuilt on its next request. Any other sign-in adds an account in a fresh scope; a failed or cancelled attempt
   leaves the other accounts alone. Switching accounts while the window is open does not discard
   the sign-in: the backend has already committed the session, so the shell records it and makes
-  it active. A sign-out or a newer sign-in during the attempt still discards it, and the
+  it active. A sign-out during the attempt still discards it, and so does a newer sign-in that
+  is still waiting or has completed (the last thing the person did wins); a newer sign-in that
+  failed or was cancelled discards nothing. The
   backend's `discard` then removes that account's scope from pod-auth, so a reload does not
   restore an account the shell never listed. A sign-in of the same WebID while that removal is
-  still queued authorizes again instead of reviving the discarded grant.
+  still queued authorizes again instead of reviving the discarded grant. The removal is queued
+  behind pod-auth's lock and can fail, or the page can close first, so `discard` first records
+  the grant's ID (pod-auth's public name for the grant; no WebID, token or key) under
+  `suite.auth.pending-discards.v1` in `localStorage`, and takes it back once the manager no
+  longer holds the grant. `restoreAll()` does not list, and never revives, a grant recorded
+  there, and tries its removal again. Where `localStorage` is blocked the removal is best
+  effort, as before. A pointer pod-auth cannot restore (offline, say) keeps its record until a
+  start that restores it; the list is capped at 32.
 - `signOut(account)` removes that account's scope (revocation, credentials, key) only.
 - Expiry is per account: `onExpired(accountId)` reports the account whose grant pod-auth
   dropped, or whose own storage answered its credentials with 401. The reauthentication dialog
@@ -67,6 +76,18 @@ manager's sessions are untouched). Success sets `suite.auth.legacy-purged.v1` in
 
 The app pod session (`lib/session/shell-pod-session.tsx`) sends through
 `fetchFor(account)` for its own account, never the provider's active-account `fetch`.
+
+## Extension sign-out when storage refuses the marker
+
+`ExtensionBackend.signOut` records each sign-out whose disconnect the extension has not
+confirmed in `localStorage` (`EXTENSION_SIGNED_OUT_KEY`), so no
+tab restores the account and the next sign-in asks for a new approval. When that write fails
+(storage blocked, or full while reads still work) the backend remembers the sign-out in memory
+instead: for the life of that tab the "extension still has access" notice still shows, restore
+returns nothing and the next sign-in asks for a new approval. An approval, a confirmed
+disconnect, or a later sign-out whose marker is stored ends the stand-in. Other tabs and a
+reload cannot be covered without storage: there the kept binding restores and signs in without
+a new approval. The notice names the side panel's "Revoke", which ends the binding everywhere.
 
 ## Sign-out cleanup
 

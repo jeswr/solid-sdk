@@ -215,6 +215,8 @@ export function AccountsProvider({
   const retiring = useRef(new Set<string>());
   const generation = useRef(0);
   const signInAttempt = useRef(0);
+  /** The sign-in attempts a backend has not answered yet. */
+  const signInAttempts = useRef(new Set<number>());
   const signingIn = useRef(new Map<SessionBackend, number>());
   const sessionVersion = useRef(0);
   const removeAccount = useRef<(id: string) => Promise<void>>(async () => {});
@@ -463,16 +465,24 @@ export function AccountsProvider({
       throw new SignInError("unavailable");
     const pending = signingIn.current;
     pending.set(backend, (pending.get(backend) ?? 0) + 1);
+    const attempts = signInAttempts.current;
+    attempts.add(attempt);
     let account: SuiteAccount;
     try {
       account = await backend.signIn(hint, options);
     } finally {
       pending.set(backend, (pending.get(backend) ?? 1) - 1);
+      attempts.delete(attempt);
     }
-    // A sign-out, a newer sign-in or a remount wins over this one. Switching accounts while the
-    // sign-in window is open does not: the backend has already committed the session, and the
-    // person finished signing in after the switch, so the new account is kept and made active.
-    if (revision !== generation.current || attempt !== signInAttempt.current) {
+    // A sign-out, a newer sign-in or a remount wins over this one. A newer sign-in wins while
+    // it is still waiting (it is what the person did last) or once it has completed (that
+    // advanced the generation); one that failed or was cancelled has nothing to win with, so
+    // it does not cost the person a sign-in they completed. Switching accounts while the
+    // sign-in window is open does not win either: the backend has already committed the
+    // session, and the person finished signing in after the switch, so the new account is
+    // kept and made active.
+    const superseded = [...attempts].some((other) => other > attempt);
+    if (revision !== generation.current || superseded) {
       // The backend must not keep a session for an account this provider does not list. A
       // sign-in still pending on the same backend may share that session and decides instead.
       if (!pending.get(backend) && sessions.current.get(account.id) !== backend)

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   accountId,
   LEGACY_PURGED_KEY,
+  PENDING_DISCARDS_KEY,
   SolidBackend,
   type SolidBackendOptions,
 } from "../src/shell/session/solid-backend";
@@ -492,6 +493,124 @@ it("authorizes anew when the same WebID signs in while its discarded grant is st
   expect((await f.backend().restoreAll()).map((account) => account.webId).sort()).toEqual(
     [f.webIds.alice, f.webIds.bob].sort(),
   );
+});
+
+describe("a discarded sign-in whose removal did not complete", () => {
+  /** This origin's `localStorage`, shared by every backend of a fixture as by reloads. */
+  function browserStorage() {
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
+    });
+    return values;
+  }
+
+  it("is not listed after a reload when the store refused the removal, and is removed then", async () => {
+    const f = fixture();
+    const values = browserStorage();
+    // The session store refuses writes for a while (the removal's pointer write among them).
+    let refuseWrites = false;
+    const sessions = f.storage.sessions;
+    const flaky: typeof f.storage = {
+      ...f.storage,
+      sessions: {
+        getItem: (key) => sessions.getItem(key),
+        setItem: async (key, value) => {
+          if (refuseWrites) throw new Error("write refused");
+          return sessions.setItem(key, value);
+        },
+        removeItem: (key) => sessions.removeItem(key),
+      },
+    };
+    const createManager: SolidBackendOptions["createManager"] = (options) =>
+      createAccountManager({
+        ...options,
+        clientId: f.ops.alice.clientId,
+        redirectUri: f.ops.alice.redirectUri,
+        storage: flaky,
+      });
+    const shell = f.backend({ createManager });
+    await f.signIn(shell, "alice");
+    const bob = await f.signIn(shell, "bob");
+    const revocations = f.ops.bob.stats.revocations;
+    refuseWrites = true;
+    shell.discard(bob);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(f.ops.bob.stats.revocations).toBe(revocations); // The removal failed.
+    const kept = values.get(PENDING_DISCARDS_KEY);
+    refuseWrites = false;
+
+    // After a reload Bob is not listed, and his stored session is removed and revoked.
+    const reloaded = f.backend({ createManager });
+    expect((await reloaded.restoreAll()).map((account) => account.webId)).toEqual([f.webIds.alice]);
+    // What was kept names the grant only: pod-auth's ID for it, no WebID, token or key.
+    expect(JSON.parse(kept ?? "null")).toEqual([
+      expect.stringMatching(/^pod-auth-grant:[0-9a-f]{64}$/),
+    ]);
+    await vi.waitFor(() => expect(f.ops.bob.stats.revocations).toBe(revocations + 1));
+    await vi.waitFor(() => expect(values.has(PENDING_DISCARDS_KEY)).toBe(false));
+    expect((await f.backend().restoreAll()).map((account) => account.webId)).toEqual([
+      f.webIds.alice,
+    ]);
+    // Signing in as Bob afterwards is an ordinary new sign-in, listed after the next reload.
+    const before = f.authorizations();
+    await f.signIn(reloaded, "bob");
+    expect(f.authorizations()).toBe(before + 1);
+    expect((await f.backend().restoreAll()).map((account) => account.webId).sort()).toEqual(
+      [f.webIds.alice, f.webIds.bob].sort(),
+    );
+  });
+
+  it("is not listed after a reload when the page closed before the removal ran", async () => {
+    const f = fixture();
+    const values = browserStorage();
+    // The removal stays queued behind pod-auth's lock until the page is gone.
+    const shell = f.backend({
+      createManager: (options) => ({
+        ...createAccountManager({
+          ...options,
+          clientId: f.ops.alice.clientId,
+          redirectUri: f.ops.alice.redirectUri,
+          storage: f.storage,
+        }),
+        remove: () => new Promise<void>(() => {}),
+      }),
+    });
+    await f.signIn(shell, "alice");
+    const bob = await f.signIn(shell, "bob");
+    const revocations = f.ops.bob.stats.revocations;
+    shell.discard(bob);
+    expect(values.has(PENDING_DISCARDS_KEY)).toBe(true);
+
+    const reloaded = f.backend();
+    expect((await reloaded.restoreAll()).map((account) => account.webId)).toEqual([f.webIds.alice]);
+    await vi.waitFor(() => expect(f.ops.bob.stats.revocations).toBe(revocations + 1));
+    await vi.waitFor(() => expect(values.has(PENDING_DISCARDS_KEY)).toBe(false));
+  });
+
+  it("keeps other tabs' records, bounds the list and ignores a value that is not a list", async () => {
+    const f = fixture();
+    const values = browserStorage();
+    const others = Array.from({ length: 40 }, (_item, index) => `other-${index}`);
+    values.set(PENDING_DISCARDS_KEY, JSON.stringify(others));
+    const shell = f.backend();
+    await f.signIn(shell, "alice");
+    const bob = await f.signIn(shell, "bob");
+    const revocations = f.ops.bob.stats.revocations;
+    shell.discard(bob);
+    expect(JSON.parse(values.get(PENDING_DISCARDS_KEY) ?? "[]")).toHaveLength(32);
+    await vi.waitFor(() => expect(f.ops.bob.stats.revocations).toBe(revocations + 1));
+    // Its own record is taken back; the others stay.
+    await vi.waitFor(() =>
+      expect(JSON.parse(values.get(PENDING_DISCARDS_KEY) ?? "[]")).toEqual(others.slice(-31)),
+    );
+    values.set(PENDING_DISCARDS_KEY, JSON.stringify({ not: "a list" }));
+    expect((await f.backend().restoreAll()).map((account) => account.webId)).toEqual([
+      f.webIds.alice,
+    ]);
+  });
 });
 
 it("keeps the first account when adding a second is cancelled or refused", async () => {

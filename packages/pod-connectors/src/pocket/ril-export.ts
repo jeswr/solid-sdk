@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
-// AUTHORED-BY Claude Fable 5.2 (text after the last tag)
+// AUTHORED-BY Claude Fable 5.2 (text after the last tag, anchor attribute filter)
 /**
  * A bounded streaming reader for Pocket's legacy `ril_export.html`:
  *
@@ -15,7 +15,7 @@
  * numeric references is expanded, nothing is fetched, and no script or style runs.
  */
 import { BoundedUnit, MAX_XML_TAG_BYTES, MAX_XML_TEXT_BYTES } from "../core/file-stream.js";
-import { decodeXmlEntities, parseAttrs } from "../core/mini-xml.js";
+import { type AttrFilter, decodeXmlEntities, parseAttrs } from "../core/mini-xml.js";
 
 export interface PocketItem {
   readonly url?: string;
@@ -106,10 +106,20 @@ function tagName(raw: string): { name: string; closing: boolean; rest: string } 
   };
 }
 
-/** Own attributes only, with lower-cased names (no prototype lookups). */
+/** The anchor attributes that are read, lower-cased. */
+const ANCHOR_ATTRIBUTES: ReadonlySet<string> = new Set(["href", "time_added", "tags"]);
+/** Those names in any case: a tag's other attributes are never kept. */
+const ANCHOR_ATTRIBUTE_FILTER: AttrFilter = {
+  has: (name) => ANCHOR_ATTRIBUTES.has(name.toLowerCase()),
+};
+
+/** The attributes an anchor is read for, with lower-cased names (no prototype lookups). */
 function attributes(rest: string): Map<string, string> {
   return new Map(
-    Object.entries(parseAttrs(rest)).map(([key, value]) => [key.toLowerCase(), value]),
+    Object.entries(parseAttrs(rest, ANCHOR_ATTRIBUTE_FILTER)).map(([key, value]) => [
+      key.toLowerCase(),
+      value,
+    ]),
   );
 }
 

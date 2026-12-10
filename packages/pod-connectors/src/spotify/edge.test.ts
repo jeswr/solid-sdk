@@ -145,4 +145,60 @@ describe("Spotify live items", () => {
     expect(duration("short")).toBe("PT42S");
     expect(duration("hour")).toBe("PT1H0S");
   });
+
+  it("names a play by the same normalised id as its track", async () => {
+    const Recent = "https://api.spotify.com/v1/me/player/recently-played";
+    const playedAt = "2026-10-25T12:00:00Z";
+    const at = Date.parse(playedAt);
+    const item = (id: string, type?: string) => ({
+      track: { id, name: `Item ${id.trim()}`, ...(type ? { type } : {}) },
+      played_at: playedAt,
+    });
+    const { pod } = await sparseImport(spotifyAdapter, [
+      ...SPOTIFY_FIXTURES.filter((route) => route.url !== Recent),
+      {
+        url: Recent,
+        json: { items: [item("plain"), item(" padded\t"), item("\nep 1 ", "episode")] },
+      },
+    ]);
+    const doc = `${ROOT}music/recently-played.ttl`;
+    const dataset = pod.dataset(doc);
+    const term = DataFactory.namedNode;
+    const one = (subject: string, predicate: string) =>
+      dataset.getObjects(term(subject), term(predicate), null).map((object) => object.value);
+    const events = dataset
+      .getSubjects(RDF_TYPE, term(`${MEDIA}PlaybackEvent`), null)
+      .map((subject) => subject.value)
+      .sort();
+    // An id without surrounding white space gives the IRI it always gave.
+    expect(events).toEqual([
+      `${doc}#play-ep%201-${at}`,
+      `${doc}#play-padded-${at}`,
+      `${doc}#play-plain-${at}`,
+    ]);
+    const facts = (play: string) => {
+      const event = new MusicRecording(`${doc}#play-${play}-${at}`, dataset, DataFactory);
+      return [
+        one(`${doc}#play-${play}-${at}`, `${MEDIA}playedWork`),
+        [event.identifier],
+        [event.sourceUrl],
+      ];
+    };
+    expect(facts("plain")).toEqual([
+      [`${doc}#track-plain`],
+      [`plain-${at}`],
+      ["https://open.spotify.com/track/plain"],
+    ]);
+    // A padded id names the play as it names the track: no `%20` or `%09` around it.
+    expect(facts("padded")).toEqual([
+      [`${doc}#track-padded`],
+      [`padded-${at}`],
+      ["https://open.spotify.com/track/padded"],
+    ]);
+    expect(facts("ep%201")).toEqual([
+      [`${doc}#episode-ep%201`],
+      [`ep%201-${at}`],
+      ["https://open.spotify.com/episode/ep%201"],
+    ]);
+  });
 });
