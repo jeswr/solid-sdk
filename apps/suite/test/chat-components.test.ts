@@ -637,6 +637,46 @@ it("says a failed message held only in memory was not saved for offline sending"
   expect(failure()).toBe("Couldn't send message. It wasn't saved for offline sending.");
   expect(view.host.querySelectorAll(".chat-send-failure button")).toHaveLength(2);
 });
+it("says an old queued message waits for Retry, and that a discarded queued one may still arrive (#601 F7, F11)", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const pod = createDemoPod({ root: ROOT });
+  const discard = vi.fn();
+  const failed = {
+    ...message("old"),
+    localId: "old",
+    at: new Date(),
+    room: ROOM,
+    draft: "old",
+    status: "failed" as const,
+  };
+  const render = (row: typeof failed & { stale?: true; queueId?: string }) =>
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(Timeline, { ...timelineProps, discard, messages: [], outgoing: [row] }),
+    });
+  const view = await mount(render({ ...failed, stale: true, queueId: "q1" }));
+  expect(view.host.querySelector(".chat-send-failure span")?.textContent).toBe(
+    "Not sent: this message was written over a day ago, and the room may have changed since. Retry sends it to the room as it is now.",
+  );
+  const discardButton = () =>
+    Array.from(view.host.querySelectorAll(".chat-send-failure button")).find(
+      (button) => button.textContent === "Discard",
+    ) as Element;
+  await click(discardButton());
+  expect(discard).toHaveBeenCalledWith(failed.id);
+  const notice = toast.getHistory().at(-1);
+  if (!notice || !("title" in notice)) throw new Error("Missing discard notice");
+  const title = typeof notice.title === "function" ? notice.title() : notice.title;
+  expect(renderToStaticMarkup(h("div", null, title))).toContain(
+    "Message discarded. If another open tab was already sending it, it may still arrive.",
+  );
+  // A row held only in this tab has no other sender: no such notice.
+  const before = toast.getHistory().length;
+  await view.render(render(failed));
+  await click(discardButton());
+  expect(discard).toHaveBeenCalledTimes(2);
+  expect(toast.getHistory()).toHaveLength(before);
+});
 it("composer sends on Enter, preserves Shift+Enter, cancels edits and exposes the last-message shortcut", async () => {
   const pod = createDemoPod({ root: ROOT });
   const edit = vi.fn();

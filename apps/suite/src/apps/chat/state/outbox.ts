@@ -39,6 +39,8 @@ export interface Outgoing extends Message {
   queueId?: string | undefined;
   /** Held only in memory (a room outside the user's storage): a failure fails the row. */
   unsaved?: true | undefined;
+  /** Failed because it was written over a day ago and waits for the user's Retry (#601 F7). */
+  stale?: true | undefined;
 }
 export interface ChatOutboxConnection {
   outbox: Outbox;
@@ -58,6 +60,12 @@ const duplicateOf = (item: Outgoing, error: ChatModelError): Message => ({
 const invalidDestination = (error: unknown) =>
   error instanceof TypeError ||
   (error instanceof StorageError && (error.code === "scope" || error.code === "bad-request"));
+/**
+ * A message written longer ago than this is not delivered by itself (#601 F7): the room's members
+ * or access may have changed since, so it fails with Retry, and Retry is the confirmation.
+ */
+export const STALE_INTENT_MS = 24 * 60 * 60 * 1000;
+const stale = (item: Outgoing, now = Date.now()) => now - item.at.getTime() > STALE_INTENT_MS;
 /** How often rows waiting on an unusable session check whether it is usable again. */
 const SESSION_POLL_MS = 2000;
 const documentOf = (item: Outgoing) => item.id.split("#")[0]!;
@@ -123,6 +131,8 @@ export class ChatOutbox {
   private resend = new Set<string>();
   /** Checks for a usable session while rows wait; no replay runs until it is. */
   private waker: ReturnType<typeof setTimeout> | undefined;
+  /** Intent IDs the user chose to send although they were written over a day ago. */
+  private confirmed = new Set<string>();
   /** True once the queue was disconnected (or before it first connects): no timer may be armed. */
   private closed = true;
   ready: Promise<void> = Promise.resolve();
@@ -260,7 +270,12 @@ export class ChatOutbox {
           item.status === "conflict" ||
           this.unreachable ||
           this.stalled;
-        return { ...entry, queueId: item.id, status: failed ? "failed" : "sending" } as Outgoing;
+        return {
+          ...entry,
+          queueId: item.id,
+          status: failed ? "failed" : "sending",
+          ...(failed && this.unconfirmed(entry) ? { stale: true } : {}),
+        } as Outgoing;
       }),
     );
     if (this.connection !== connection || revision !== this.revision) return;
@@ -288,6 +303,15 @@ export class ChatOutbox {
         byId.set(entry.id, entry);
     this.update([...byId.values()]);
     if (settledElsewhere) this.onPeerSettled?.();
+  }
+  /** Written over a day ago and not yet confirmed with Retry: never delivered by itself. */
+  private unconfirmed(item: Outgoing): boolean {
+    return stale(item) && !this.confirmed.has(item.id);
+  }
+  /** Refuse an unconfirmed old message; the row fails and shows Retry, which confirms it. */
+  private assertFresh(item: Outgoing): void {
+    if (this.unconfirmed(item))
+      throw new Error("Written over a day ago: the room may have changed. Retry to send it.");
   }
   /**
    * Whether solid-offline can replay this entry: it replays only within the user's storage, the
@@ -442,7 +466,7 @@ export class ChatOutbox {
     this.local.add(item.id);
     if (this.direct.has(item.id)) return;
     this.direct.add(item.id);
-    this.patch(item.id, (entry) => ({ ...entry, status: "sending" }));
+    this.patch(item.id, (entry) => ({ ...entry, status: "sending", stale: undefined }));
     const document = documentOf(item);
     const turn = (this.lanes.get(document) ?? Promise.resolve()).then(() => this.attempt(item));
     this.lanes.set(document, turn);
@@ -468,6 +492,7 @@ export class ChatOutbox {
       // (The provider is keyed by account, so `client` cannot be another account's; this does
       // not rely on that.)
       if (!this.active()) throw new Error("The session is not active");
+      this.assertFresh(item);
       let message: Message = item;
       try {
         message = await this.client.send(item.room, item.draft, sendOptions(item));
@@ -487,10 +512,14 @@ export class ChatOutbox {
     } catch {
       // Offline rows wait for reconnection, unless nothing would keep them over a reload; any
       // failure while online offers Retry and Discard.
-      this.patch(item.id, (entry) => ({
-        ...entry,
-        status: (this.online() && this.active()) || entry.unsaved ? "failed" : "sending",
-      }));
+      this.patch(item.id, (entry) => {
+        const failed = (this.online() && this.active()) || entry.unsaved;
+        return {
+          ...entry,
+          status: failed ? "failed" : "sending",
+          stale: failed && this.unconfirmed(entry) ? true : undefined,
+        };
+      });
     }
   }
   /** Open storage and register the delegate only after React commits. */
@@ -538,6 +567,7 @@ export class ChatOutbox {
         const network = () => new StorageError("network", { url: delivery.url, method: "PATCH" });
         const fenced = () => !this.online() || !this.active() || this.connection !== connection;
         if (fenced()) throw network();
+        this.assertFresh(item);
         const started = this.session();
         let message: Message = item;
         try {
@@ -709,6 +739,8 @@ export class ChatOutbox {
     await this.ready;
     const item = this.entries.find((entry) => entry.id === id);
     if (!item) return;
+    // Retry is the user's choice to send it to the room as it is now, however old it is.
+    this.confirmed.add(id);
     const connection = this.connection;
     if (!connection || !item.queueId) return this.deliverDirect(item);
     const queueId = item.queueId;
@@ -728,7 +760,10 @@ export class ChatOutbox {
   };
   private remove = async (ids: ReadonlySet<string>): Promise<void> => {
     if (!ids.size) return;
-    for (const id of ids) this.removing.add(id);
+    for (const id of ids) {
+      this.removing.add(id);
+      this.confirmed.delete(id);
+    }
     for (const entry of this.entries) if (ids.has(entry.id)) this.forget(entry);
     this.update(this.entries.filter((entry) => !ids.has(entry.id)));
     try {

@@ -35,7 +35,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   replay across tabs; without them the SDK serializes within a realm, and the model's duplicate
   check and conditional day writes protect stable message identities during competing replays.
   Discard removes the queued intent across tabs. A request already in flight in another tab
-  may still post the message; discard does not retract a message from the room.
+  may still post the message (the Discard notice says so); discard does not retract a message
+  from the room. A message written more than a day ago (`STALE_INTENT_MS`) is never delivered
+  by itself: the room's members or access may have changed since, so its row fails with Retry,
+  and Retry in that tab is the confirmation that sends it to the room as it is now.
 - Messages expose `reactions` aggregated by distinct actor and emoji, with `reactedByMe`
   for the current WebID. `react(room, messageId, emoji)` reads the current day and toggles
   one Like on, or appends Undos for all matching active Likes by that WebID (re-reading the
