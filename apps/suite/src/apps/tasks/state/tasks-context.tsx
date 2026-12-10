@@ -159,6 +159,10 @@ function useTasksValue(session: PodSession) {
               if (!(await cache.syncProjectMember(project, webId, granted, { silent: true })))
                 throw new Error("Couldn't update project members");
             },
+            // "Notify people" reaches other sites' inboxes without session credentials.
+            ...(session.mode !== "demo"
+              ? { announce: { publicFetch: session.publicFetch, senderName: session.displayName } }
+              : {}),
           });
           sharing.set(key, adapter);
         }
