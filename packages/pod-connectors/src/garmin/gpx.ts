@@ -110,8 +110,18 @@ export class GpxScanner {
   selfClosing = false;
   /** For a tag: offset just past its name, where its attributes start. */
   attrs = 0;
+  /**
+   * A quoted attribute value held the start or end of a track or track point (`<trk>`,
+   * `</trkpt>`, with the root's prefix or none). XML allows no `<` in an attribute value, so
+   * a well-formed file never sets this: it means a quote opened by mistake paired with a
+   * later one and took the elements between them for a value (or that the file wrote a track
+   * into an attribute). They are not read, as before; this records that they were there.
+   */
+  swallowed = false;
   /** The root's GPX prefix with its colon, `""` for none; unset before the first start tag. */
   private prefix: string | undefined;
+  /** Offset of the first `<` at or after the last place `lessFrom` looked (the length for none). */
+  private less = -1;
 
   constructor(readonly xml: string) {}
 
@@ -169,30 +179,62 @@ export class GpxScanner {
       if (c === LESS) return this.broken();
     }
     const nameEnd = i;
+    const raw = xml.slice(nameStart, nameEnd);
+    if (!closing && this.prefix === undefined) {
+      // The first start tag is the root: only it can bind the GPX prefix.
+      const colon = raw.indexOf(":") + 1;
+      this.prefix = raw.slice(colon) === "gpx" ? raw.slice(0, colon) : "";
+    }
     // The tag ends at the first ">" outside a quoted attribute value.
     for (; i < length; i++) {
       const c = xml.charCodeAt(i);
       if (c === GREATER) break;
       if (c === LESS) return this.broken();
       if (c === QUOTE || c === APOSTROPHE) {
-        i = xml.indexOf(c === QUOTE ? '"' : "'", i + 1);
-        if (i < 0) return this.broken();
+        const close = xml.indexOf(c === QUOTE ? '"' : "'", i + 1);
+        if (close < 0) return this.broken();
+        if (!this.swallowed) this.swallowed = this.holdsTrack(i + 1, close);
+        i = close;
       }
     }
     if (i >= length) return this.broken();
-    const raw = xml.slice(nameStart, nameEnd);
     this.raw = raw;
     this.attrs = nameEnd;
     this.end = i + 1;
-    if (!closing && this.prefix === undefined) {
-      // The first start tag is the root: only it can bind the GPX prefix.
-      const colon = raw.indexOf(":") + 1;
-      this.prefix = raw.slice(colon) === "gpx" ? raw.slice(0, colon) : "";
-    }
     this.name = this.prefix && raw.startsWith(this.prefix) ? raw.slice(this.prefix.length) : raw;
     if (closing) return GpxToken.Close;
     this.selfClosing = xml.charCodeAt(i - 1) === SLASH;
     return GpxToken.Start;
+  }
+
+  /**
+   * Whether the quoted value `[from, to)` holds a `<` that starts or ends a track or a track
+   * point: `<`, an optional `/`, the root's prefix or none, `trk` or `trkpt`, then the end of a
+   * name. Every `<` of the value is looked at once.
+   */
+  private holdsTrack(from: number, to: number): boolean {
+    const { xml } = this;
+    for (let at = this.lessFrom(from); at < to; at = this.lessFrom(at + 1)) {
+      let i = xml.charCodeAt(at + 1) === SLASH ? at + 2 : at + 1;
+      if (this.prefix && xml.startsWith(this.prefix, i)) i += this.prefix.length;
+      if (!xml.startsWith("trk", i)) continue;
+      i += xml.startsWith("pt", i + 3) ? 5 : 3;
+      if (endsName(xml.charCodeAt(i))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Offset of the first `<` at or after `from` (the file length for none). The answer is kept
+   * while it still lies ahead, so a tag of millions of values is searched once, not once per
+   * value; `from` never moves back.
+   */
+  private lessFrom(from: number): number {
+    if (this.less < from) {
+      const at = this.xml.indexOf("<", from);
+      this.less = at < 0 ? this.xml.length : at;
+    }
+    return this.less;
   }
 }
 
@@ -211,7 +253,9 @@ export const MAX_GPX_HEADER_DEPTH = 32;
 /**
  * The file's own time: the text of the first `<time>` that is a child of `<gpx>` (GPX 1.0) or
  * of `<metadata>` (GPX 1.1) and comes before the first track, waypoint or route. `undefined`
- * when there is none, or when that element holds markup.
+ * when there is none, or when that element is empty or holds an element. Comments and
+ * processing instructions inside it are dropped, a CDATA section there is text, and its end
+ * tag may hold white space (`</time >`), as for a track point's time.
  *
  * The header is read as markup, in one pass. Comments, CDATA sections, processing
  * instructions, declarations (DOCTYPE) and quoted attribute values are skipped, so text inside
@@ -242,14 +286,31 @@ export function gpxHeaderTime(xml: string): string | undefined {
       if (scan.selfClosing) continue;
       // Only a short path can match: never join a deep (hostile) one.
       if (scan.name === "time" && path.length <= 2 && HEADER_TIME_PARENTS.has(path.join("/"))) {
-        const end = xml.indexOf("<", scan.end);
-        if (end < 0 || !xml.startsWith(`</${scan.raw}>`, end)) return undefined;
-        return decodeXmlEntities(xml.slice(scan.end, end)).trim();
+        return headerTimeText(scan, kind);
       }
       if (open.length >= MAX_GPX_HEADER_DEPTH) return undefined;
       open.push(scan.raw);
       path.push(scan.name);
     }
+  }
+}
+
+/**
+ * The text of the header `<time>` whose start tag the scanner is at: what a track point's time
+ * gets (`GpxLeaf`), with the end tag required. Comments and processing instructions in it are
+ * dropped, a CDATA section is its literal text, and its end tag is the start tag's own name
+ * (white space before the `>` allowed). `undefined` when the element is empty, holds an
+ * element or a stray `<`, is closed by another name, or never ends.
+ */
+function headerTimeText(scan: GpxScanner, start: GpxTokenKind): string | undefined {
+  const raw = scan.raw;
+  const leaf = new GpxLeaf("time");
+  leaf.feed(scan, start);
+  for (;;) {
+    const kind = scan.next();
+    if (kind === GpxToken.Close && scan.raw === raw) return leaf.close(scan.xml, scan.start);
+    if (kind !== GpxToken.Hidden && kind !== GpxToken.Cdata) return undefined;
+    leaf.feed(scan, kind);
   }
 }
 
@@ -349,6 +410,11 @@ export interface GpxTrackVisitor {
  * Returns `false` when the file holds markup that never ends (an unterminated comment, CDATA
  * section, processing instruction, declaration or tag). Nothing after the start of that markup
  * is read; what precedes it is reported as usual, an open track included.
+ *
+ * Also returns `false` when a quoted attribute value in the part that was read held the start
+ * or end of a track or track point (`GpxScanner.swallowed`): a stray quote paired with a later
+ * one and hid those elements. Reading goes on after such a value exactly as it did before;
+ * only the result says that something was not read.
  */
 export function readGpxTracks(xml: string, maxPoints: number, visitor: GpxTrackVisitor): boolean {
   const scan = new GpxScanner(xml);
@@ -372,7 +438,7 @@ export function readGpxTracks(xml: string, maxPoints: number, visitor: GpxTrackV
     const kind = scan.next();
     if (kind === GpxToken.End || kind === GpxToken.Broken) {
       if (inTrack) endTrack(scan.start);
-      return kind === GpxToken.End;
+      return kind === GpxToken.End && !scan.swallowed;
     }
     const tag = kind === GpxToken.Start || kind === GpxToken.Close ? scan.name : "";
     if (!inTrack) {
@@ -398,6 +464,6 @@ export function readGpxTracks(xml: string, maxPoints: number, visitor: GpxTrackV
       }
       continue;
     }
-    if (!inTrack && tracks >= MAX_GPX_TRACKS) return true;
+    if (!inTrack && tracks >= MAX_GPX_TRACKS) return !scan.swallowed;
   }
 }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   AlertDialog,
@@ -56,6 +57,7 @@ import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { offerNotificationPermission } from "../../state/reminders";
 import { useTasks } from "../../state/tasks-context";
 import { DueControl } from "./due-control";
+import { useDictation } from "./use-dictation";
 
 export const TASK_PLACEHOLDER =
   "Add a task… e.g. Pay rent tomorrow 5pm #Home @bills p2 every month";
@@ -171,10 +173,15 @@ export function Composer({
         ? "__create__"
         : project.url;
   const focus = () => requestAnimationFrame(() => input.current?.focus());
+  const dictation = useDictation((transcript) => {
+    editText([text.trimEnd(), transcript].filter(Boolean).join(" "));
+    focus();
+  });
   useEffect(() => {
     input.current?.focus();
   }, []);
   const requestClose = () => {
+    dictation.cancel();
     if (text.trim() || batch) setDiscard(true);
     else onClose();
   };
@@ -276,6 +283,7 @@ export function Composer({
   }
   async function saveDraft(prepared: DraftSave) {
     if (busyRef.current) return;
+    dictation.cancel();
     busyRef.current = true;
     setBusy(true);
     try {
@@ -378,6 +386,7 @@ export function Composer({
             if (!/[\r\n]/.test(pasted)) return;
             event.preventDefault();
             if (busyRef.current || batch) return;
+            dictation.cancel();
             let entries: PasteEntry[];
             try {
               entries = planPaste(pasted, { ...ctx, now: new Date(), keepText: new Set() });
@@ -429,6 +438,17 @@ export function Composer({
             .join(", ")}
         </span>
         <div className="tsk-composer-controls">
+          {dictation.available && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy || Boolean(batch)}
+              onClick={dictation.toggle}
+            >
+              {dictation.listening ? "Finish dictation" : "Dictate task"}
+            </Button>
+          )}
           <DueControl
             label="Due"
             value={result.due}
@@ -569,6 +589,11 @@ export function Composer({
           <p id={`${id}-error`} role="alert" className="tsk-composer-note">
             {parseFailure}
           </p>
+        )}
+        {dictation.available && (
+          <span role="status" className="tsk-composer-note">
+            {dictation.listening ? "Listening…" : dictation.message}
+          </span>
         )}
         {result.chips.some((chip) => chip.invalid) && (
           <p className="tsk-composer-note">Reminders require a due date.</p>

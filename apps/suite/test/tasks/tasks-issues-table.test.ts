@@ -79,6 +79,19 @@ describe("Issues table", () => {
     ).toEqual(["Beta"]);
     expect(issueTable(rows, { ...filters, label: "absent" }, webId, "title")).toEqual([]);
   });
+  it("matches every filter term, in any order and field, ignoring case and accents", () => {
+    const accented: IssueRow[] = [
+      { view: { ...view, title: "Café crash", description: "On login" }, labels: "Bug" },
+      { view: { ...view, url: "https://pod.test/y", title: "Cafe menu" }, labels: "" },
+    ];
+    const titles = (text: string) =>
+      issueTable(accented, { ...filters, text }, webId, "title").map((row) => row.view.title);
+    expect(titles("cafe")).toEqual(["Café crash", "Cafe menu"]);
+    // Terms may come from the title, the description and a label name.
+    expect(titles("bug LOGIN café")).toEqual(["Café crash"]);
+    expect(titles("crash menu")).toEqual([]);
+    expect(titles("   ")).toEqual(["Café crash", "Cafe menu"]);
+  });
   it.each(
     issueColumns,
   )("sorts %s both ways, with deterministic ties and missing values", (column) => {

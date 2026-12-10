@@ -84,9 +84,12 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
                   toast.success(
                     `Added ${fresh.length} ${fresh.length === 1 ? "person" : "people"}`,
                   );
-                  if (failed)
+                  // Without notifyAgents nobody was notified: the link is the only invitation.
+                  if (failed || !client.notifyAgents)
                     toast(
-                      `Couldn't notify ${failed} ${failed === 1 ? "person" : "people"}. Share the invite link instead.`,
+                      client.notifyAgents
+                        ? `Couldn't notify ${failed} ${failed === 1 ? "person" : "people"}. Share the invite link instead.`
+                        : "Share the invite link with the people you added.",
                       {
                         action: {
                           label: "Copy link",

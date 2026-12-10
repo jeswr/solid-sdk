@@ -555,3 +555,38 @@ it("leaves a reply draft out of Archive, Mark unread and Star on the thread", as
   expect(view.host.textContent).toContain("Edit draft");
   await view.unmount();
 });
+it("offers to remove only a sent message's labels, not one on an unsent draft", async () => {
+  const sent = conversation.messages[0]!;
+  const work = `${client.root("imported")}folders/work.ttl#it`;
+  const later = `${client.root("imported")}folders/later.ttl#it`;
+  folders.push(
+    { iri: work, key: "work", title: "Work", system: false, total: 1, unread: 0 },
+    { iri: later, key: "later", title: "Later", system: false, total: 1, unread: 0 },
+  );
+  sent.labels = [work];
+  // Another app labelled the reply draft "Later"; the sent message does not carry it.
+  conversation.messages.push({
+    ...sent,
+    iri: `${client.root("imported")}messages/draft-2.ttl#it`,
+    draft: true,
+    labels: [later],
+  });
+  // The "Add label" select needs these DOM classes.
+  for (const name of ["HTMLFormElement", "HTMLSelectElement", "DocumentFragment"] as const)
+    vi.stubGlobal(name, window[name]);
+  const labelled = vi.spyOn(client, "label").mockResolvedValue(undefined);
+  const view = await mount(h(ThreadView, { iri: conversation.iri }));
+  const chips = [...view.host.querySelectorAll(".mail-chip")];
+  expect(chips.map((chip) => chip.textContent)).toEqual([
+    "Work",
+    "Later, applies when the draft is sent",
+  ]);
+  expect(view.host.querySelector('[aria-label="Remove Later label"]')).toBeNull();
+  expect(chips[1]?.getAttribute("title")).toBe("Applies when the draft is sent");
+  expect(chips[0]?.hasAttribute("title")).toBe(false);
+  // The draft's label can still be added to the sent messages, where it then applies.
+  expect(view.host.querySelector('[aria-label="Add label"]')).not.toBeNull();
+  await click(view.host.querySelector('[aria-label="Remove Work label"]')!);
+  expect(labelled).toHaveBeenCalledExactlyOnceWith(sent.iri, work, false);
+  await view.unmount();
+});

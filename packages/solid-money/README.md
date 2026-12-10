@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 # @jeswr/solid-money
 
 Shared, browser-safe finance RDF model extracted from Suite Money. Account, category,
@@ -23,6 +24,22 @@ const back = await parseMoney(turtle, "https://pod.example/money/transactions/20
 Depend on `"@jeswr/solid-money": "workspace:*"`. `MoneyDocument` exposes `accounts()`,
 `balances()`, `transactions()` and `categories()`. `putAccount`, `putBalance`,
 `putTransaction`, `putCategories` and `createTransfer` validate domain policy before writes.
+
+`transactions()` is strict: one transaction subject that cannot be read (a required field
+is missing or invalid, for example a subject another application wrote in its own form)
+throws for the whole document, so a total over its result never misses a stored record.
+`listTransactions()` reads the same document leniently and returns
+`{ items, skipped }`: `items` holds every readable transaction, in the order and form
+`transactions()` gives for a clean document, and `skipped` holds one `{ id, reason }` per
+subject left out, where `reason` is the message the strict read throws for it (such as
+"Incomplete money RDF record"). Use it where one bad subject must not hide a month.
+A skipped subject may be a real transaction, so its amount is missing from any sum over
+`items`: show the person that records were skipped. A skipped `id` is the stored subject
+(an IRI or a blank node label) and is not validated, unlike every other ID the model
+returns, so never use it as a link. Skipped subjects stay in the dataset and survive
+writes of other records. `accounts()`, `balances()` and `categories()` have no lenient
+form.
+
 `putMoney(document, ownerId, money)` is the low-level amount-node writer shared with Suite
 budget assignments. It validates the owner IRI, the decimal amount and the three-letter
 currency before writing, isolates shared/self-referencing amount nodes and returns their RDF

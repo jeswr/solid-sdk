@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_ID_URL } from "../src/lib/urls";
 import {
   lockedSignOut,
+  PENDING_DISCARDS_KEY,
   refusedSignOut,
   SolidBackend,
   type SolidBackendOptions,
@@ -1560,6 +1561,20 @@ describe("Solid shell over the account manager", () => {
     const h = harness();
     h.manager.restoreAll.mockRejectedValueOnce(new Error("storage blocked"));
     expect((await h.backend.signIn({ webId: alice.webId })).webId).toBe(alice.webId);
+  });
+
+  it("does not revive a grant whose discard is still pending when the start-up restore failed", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) =>
+        key === PENDING_DISCARDS_KEY ? JSON.stringify([alice.grantId]) : null,
+    });
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    h.manager.restoreAll.mockRejectedValueOnce(new Error("storage blocked"));
+    // The retried restore brings the discarded grant back; signing in must authorize anew.
+    expect((await h.backend.signIn({ webId: alice.webId })).webId).toBe(alice.webId);
+    expect(h.manager.restoreAll).toHaveBeenCalledTimes(2);
+    expect(h.manager.add).toHaveBeenCalledOnce();
   });
 
   it("does not abandon a committed grant when cancellation arrives during optional display reads", async () => {

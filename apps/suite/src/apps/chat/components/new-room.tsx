@@ -89,8 +89,9 @@ export function NewRoomPage() {
               <Label htmlFor={`${id}-link`}>Invite link</Label>
               <Input id={`${id}-link`} value={link} readOnly />
               <p>
-                Invitations are sent to members’ inboxes when available. People need an account that
-                has access.
+                {client.notifyAgents
+                  ? "Invitations are sent to members’ inboxes when available. People need an account that has access."
+                  : "Your storage can’t send invitations, so share this link with the people you added. They need an account that has access."}
               </p>
               <DialogFooter>
                 <Button

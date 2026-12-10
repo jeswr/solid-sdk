@@ -516,10 +516,125 @@ document of its shard chain: a URL stored in two fails `load()` with "Malformed 
 sync links.", and a write that re-reads a document storing a link this store holds in another
 document checks that other document and fails with the same error, writing nothing, while both
 store it (when the other no longer does, the store follows the record). Hosts must still serialize
-runs across processes. Strong ETags are required on existing sync resources and link
+runs across processes; when two overlapping hosts have stored a link twice, repair it as described
+under "Repairing a link stored twice" below instead of deleting the links container. Strong ETags are required on existing sync resources and link
 documents. New documents are create-only. Sync resource reads use the import session's
 metadata-preserving `readResource()` seam without retaining its precondition cache, so legacy
 suite vocabulary aliases are normalized before canonical hashing and typed outbound access.
+
+#### Repairing a link stored twice
+
+Two hosts whose runs overlap can store one pod URL in two documents of a shard chain with an
+ordinary delete and put (the documents differ, so their ETags do not collide). `load()` and
+writes keep refusing that state. The first recourse is the explicit repair, not deleting
+`<account>/links/` (which loses every baseline, intent and conflict record):
+
+```ts
+// Diagnose (reads only: no document is written and `ensureOwnerOnly` is not called):
+const report = await createLinkStore(podWriter, account).repair({ dryRun: true });
+// Repair as part of one run, through the run's destination-verified writer:
+const { linkRepair } = await runTwoWaySync(adapter, connection, { ...ports, repairLinks: true });
+```
+
+`repair()` works only on a store that has not loaded (`load()` afterwards reads the repaired
+state). `ports.repairLinks` is a per-run opt-in: do not set it on every run. Use it for private
+connectors, so the rewrites pass the private-destination gate; calling `repair()` directly
+with a host writer is for diagnosis and for connectors without that gate. The report
+(`LinkRepairReport`) lists, per pod URL in URL order, the rule used, the kept copy (document
+and record as stored after the repair) and every dropped copy; refused URLs list every copy
+and are not changed. It is owner-only link data: show it to the owner, do not log it.
+
+Link records carry no version counter and `remoteVersion` is an opaque provider string, so
+copies cannot be ordered by age. The rule therefore keeps a copy only where the choice is
+safe whichever copy is newer, drops a baseline it cannot trust, and refuses otherwise. A
+`needsInbound` mark does not protect a stale baseline (the inbound pass clears the mark when
+the provider's content matches the stored baseline, without reading the pod, and the outbound
+pass of the same run then pushes the pod's content), which is why copies with different
+baselines keep none:
+
+| Copies of one pod URL | Result |
+|---|---|
+| All identical | `identical`: the earliest document of the chain keeps it. |
+| Different `remoteId`, or differing copies without one | Refused, `identity`: choosing would re-point the pod resource to another provider item. |
+| A live copy carries a create intent, a conflict (resolved or not), a move marker, a pending delete (`pendingDelete: true`), a held-delete count, or a trash or deletion time | Refused, `state`: dropping it would lose an intent or an owner decision. `pendingDelete: false`, which every outbound push stores, is not state. |
+| Same `remoteId`, one tombstone (`status` set) beside plain live copies | `tombstone`: the tombstone is kept. The runner never revives a tombstone, so the live copy is the stale one; a deleted item cannot come back from it. Keeping it has an effect: a kept `remote-deleted` tombstone (a provider deletion that had not finished) makes the next run move the pod resource to `<account>/trash/` and remove it, as that record stored once would. A kept `trashed` or `pod-deleted` tombstone leaves the pod resource alone; later activity on it becomes a manual conflict. |
+| Same `remoteId`, tombstones that differ | Refused, `tombstones`. |
+| Same `remoteId`, plain live copies that all carry the same `lastSyncedHash` (they differ in `remoteVersion` or `podEtag` only) | `unverified-baseline`: the earliest document's copy is kept whole and stored with `needsInbound`. The baseline every copy agrees on is the last one written, whichever copy is newer. The next run fetches the item (`pendingRemoteIds()`) before it sends anything outbound for it. |
+| Same `remoteId`, plain live copies whose `lastSyncedHash` differ or are absent | `cleared-baseline`: the earliest document's copy is kept without `lastSyncedHash` and `podEtag`, and stored with `needsInbound`. No copy's baseline is trusted. The next run fetches the item and compares pod and provider directly: equal content becomes the baseline and nothing is written; different content is a conflict under the connection's policy, recorded on the link with a snapshot of the side that does not win. An edit made on one side only since the last sync is therefore reported as a conflict instead of being synced silently, and under `lww` it can be the side that loses (see below). |
+
+A repaired link stays `needsInbound` until a run fetches its item. A run whose fetch of it
+fails (the adapter calls `sync.fail`, or the item's upsert throws) has verified nothing, so
+it writes nothing to the provider for that link: no outbound update, no move, and, when the
+pod resource is missing, no provider delete and no pending or held delete on the link, even
+with `propagateDeletes`. (With `writeBack: false` nothing can reach the provider, so the
+missing resource is flagged `pendingDelete` as on any link, without a held-delete count.)
+The inbound failure is reported as usual, and the first run whose fetch works decides. This
+holds for every `needsInbound` link, including one awaiting the echo of an ordinary push.
+
+**The create hold.** While such a link keeps a baseline (`lastSyncedHash`) and its pod
+resource is missing or unreadable, a pod resource with no link is not created at the provider
+when it could be that link's renamed resource: its mapped content hash equals the link's
+`lastSyncedHash`, or it refers to the link's URL (as a subject, or as the object of a PROV
+link). These are the two pairings move detection makes, so the run that verifies the link
+turns the pair into a move instead of a second provider item. The held resource is reported
+as `deferred`, with a `skippedItems` entry `{ direction: "outbound", podUrl, reason:
+"deferred" }`, beside the link's inbound failure, and is retried every run. Every other new
+resource is created as usual, and a link without a baseline (`cleared-baseline`) holds
+nothing: its rename cannot be recognised, so the renamed resource becomes a new provider item.
+The hold is per resource and has no run limit. It ends when:
+
+- the link's fetch works (the adapter delivers the item named by `pendingRemoteIds()`): the
+  held resource is paired as a move, or created when the link turns out not to match;
+- a readable resource exists again at the link's pod URL (the held resource is then created
+  as a new item);
+- the held resource is edited so that it no longer carries the link's content or refers to
+  its URL, or is removed.
+
+What the owner should expect from a `cleared-baseline` link once its item is fetched:
+
+- **`lww` may keep the older content.** With no baseline the runner cannot tell which side
+  was edited; `lww` compares the provider's `modifiedAt` with the pod's `Last-Modified`. A
+  later timestamp on the unedited side wins over a one-sided edit on the other. A conflict is
+  always recorded and the losing content is always kept as a snapshot under
+  `<account>/conflicts/` (snapshots do not expire), so the edit is recoverable. Timestamps
+  within the skew guard, or a missing one, give a manual conflict.
+- **A missing pod resource is a manual conflict**, with a snapshot of the provider's item and
+  `pendingDelete: true`. The provider's item is not deleted, whatever `propagateDeletes` says.
+- **A renamed pod resource is not followed.** Move detection needs a baseline, so the old URL
+  gets the manual conflict above and the resource at its new URL is created as a second
+  provider item. Nothing is lost; the owner removes the duplicate. (An `unverified-baseline`
+  link keeps its baseline and is moved as usual once verified.)
+- **A provider deletion is applied as for any link**: the pod resource is moved to
+  `<account>/trash/` (kept 30 days) and removed, with no conflict record, even when the pod
+  resource was edited. The trash copy holds that edit.
+
+A link that has ever recorded a conflict keeps the record after the conflict is resolved,
+automatically or by the owner, so it stays refused (`state`) if it is later stored twice;
+on an `lww`, `pod-wins` or `remote-wins` connection that is every link that has conflicted.
+Reconcile those by hand as described below.
+
+Fields of two copies are never merged (the kept copy's baseline fields may be cleared), no
+record changes document and no document is created,
+so a party able to write link documents gains nothing it could not do by editing one record.
+The whole store is read and validated as by `load()` (placement, record identity, URL
+confinement, strong ETags, document, record and link caps) before the first write; any other
+malformation throws and nothing is written. Each changed document is rewritten once with
+`If-Match` on the validator it was read with: a concurrent writer fails the repair with a 412
+and its write stands. Documents are written in chain order, so the kept record (marked, its
+baseline cleared where the copies disagreed) is stored before the other copy is dropped; an interrupted repair is resumed by running it again, and a
+repair of a consistent store reads every document and writes none. A dry run never calls
+`ensureOwnerOnly` (which may create an ACL resource); the repair itself calls it for each
+document it reads, as `load()` does. When a write fails partway, `repair()` (and a run with
+`repairLinks`) rethrows that write's own error, or the abort reason, and
+`interruptedLinkRepair(error)` returns the planned report with the documents already
+`written` and those still `unwritten` (the first of which is the failed write, which may
+have been stored). A run with `repairLinks` that leaves a
+refused URL fails with `LinkRepairRefusedError` (its `report.refused` holds the copies; the
+property is not enumerable, so `JSON.stringify(error)` and default logging omit it);
+reconcile those by hand, deleting one copy's record, or as a last resort delete the links
+container. A link removed outright by one host (no tombstone) while another host's stale copy
+remains is stored once, which no rule can tell from a link the other host created: it is
+followed as before. Serializing runs remains the requirement.
 
 The link-store terms come from `CONNECTOR_SYNC` in `@jeswr/suite-vocab` (all under `NS.CORE`):
 `ConnectorSyncLink`, `ConnectorSyncLinkShard`, `ConnectorSyncManifest` and
@@ -1139,12 +1254,20 @@ instructions, a DOCTYPE or attribute values is neither a time nor the end of the
 `<time>` under any other element (a stray `<trkpt>`, `<extensions>`) is never used, and a
 header with a mismatched end tag, markup that never ends, or one nesting more than 32
 elements (`MAX_GPX_HEADER_DEPTH`, which keeps the scan's memory constant), gives no time. A
-look-alike element (`<trkö>`) neither ends the header nor supplies its time.
+look-alike element (`<trkö>`) neither ends the header nor supplies its time. The time's own
+text is read as a track point's is: its end tag may hold white space (`</time >`), comments
+and processing instructions inside it are dropped, and a CDATA section there is its text
+(`<time><![CDATA[2020-02-02T00:00:00Z]]></time>`). An empty time, or one holding an element or
+a bare `<`, gives no time. Earlier versions read none of those three forms, so a file whose
+header time uses one now gives its untimed tracks a start, and with it a different stored
+activity IRI (the fragment is derived from name, type and start) than an import made before:
+re-importing such a file writes the activity under the new IRI beside the old one.
 
 Tracks are read from the same markup, in place (`src/garmin/gpx.ts`: one scanner shared with
 the header, one pass, no rewritten copy of the file): a `<trk>` or `<trkpt>` written inside a
 comment, CDATA section, processing instruction, DOCTYPE (its internal subset scanned with its
-quotes, comments and processing instructions) or attribute value is not a track, comments
+quotes, comments and processing instructions) or attribute value is not a track (one in an
+attribute value is also reported, see below), comments
 inside a `<name>`, `<type>` or `<time>` are dropped and CDATA there is kept as text. Element
 names are compared whole: `<trkö>`, `<nameé>` and `<timeß>` are extension elements, never
 `<trk>`, `<name>` or `<time>`. A file whose root binds the GPX namespace to a prefix
@@ -1157,6 +1280,14 @@ read; nothing after the 50th track is looked at. Reading costs about the file's 
 memory (measured at 63 MiB: +79 to +86 MiB for a realistic track against +73 MiB before the reader
 knew about comments, and the reader itself stays within a 1 GiB heap on every shape tried under
 the 64 MiB cap).
+
+Record fragments are bounded the same way for every adapter: `slugify` (`src/core/slug.ts`,
+behind `recordFragment` and `strongRecordFragment`) folds a label 1,024 characters at a time
+and stops reading once the 48 kept characters are found, so a name of any length costs one
+piece of memory. A 63 MiB track name of punctuation and letters, which used to exhaust a
+1 GiB heap, is slugged in well under a second. Slugs are unchanged for every input
+(`src/core/slug-bounded.test.ts` compares the function with its whole-input predecessor on
+every code point and on fuzzed labels).
 
 A well-formed GPX file with no comment, CDATA section, DOCTYPE or markup character in an
 attribute value imports exactly as it did before (`src/garmin/gpx.test.ts` compares the two
@@ -1173,7 +1304,15 @@ points read so far), and the report carries `skipped: 1` and the `unsupported` n
 `Garmin unterminated-GPX-markup: 1 skipped.` (`GPX_UNTERMINATED_NOTE`) instead of a clean
 success; with nothing importable before it the report holds only that note, not the
 wrong-file error. This follows the adapter's ZIP path, which skips a corrupt entry, keeps
-the rest and counts it in `unsupported`. A file that simply stops between two elements, with
+the rest and counts it in `unsupported`. The same note is given when a quoted attribute value
+holds the start or end of a track or track point (`<trk>`, `</trkpt>`, with the root's
+prefix or none): XML allows no `<` in an attribute value, so no well-formed file has one,
+and in practice it is a stray quote inside a tag that paired with a later quote and took the
+elements between them for a value (`<x y'>…<trk>…</trk>…<z a='>'/>`). Those elements are
+not read, as before, and the rest of the file is read exactly as before; only the report
+changes, from a clean success to `skipped: 1` with the note. A `<` in an attribute value
+that starts no track or point (`href="a<b"`) adds no note. The check looks at each `<` of a
+value once (`GpxScanner.swallowed`). A file that simply stops between two elements, with
 every tag complete, still imports without a note, as before. TCX is still read by the
 comment-blind block reader (`core/mini-xml.ts`), whose start-tag and attribute scans are now
 linear and whose reference decoding runs in bounded memory.
@@ -1690,7 +1829,10 @@ Non-JSON readers retain chunk slices with independent UTF-8 byte limits:
 64 KiB per XML tag, 1 MiB per XML text node or text line, and 4 MiB per
 CSV data record (including quotes and embedded newlines). XML character data,
 comments and CDATA retain no text. Apple Health retains only `Workout` tags;
-ignored tag attributes are scanned without buffering. Oversized tags, text nodes, lines and CSV
+ignored tag attributes are scanned without buffering. Of a retained tag, only the attributes
+that are read are kept: Apple Health asks `parseAttrs` for its six workout attributes and the
+Pocket HTML reader for `href`, `time_added` and `tags` in any case, so a tag's other
+attributes build no map (GPX track points already did this for `lat`/`lon`). Oversized tags, text nodes, lines and CSV
 records are discarded through the next safe boundary and counted in
 `report.skipped` and `report.state.counts.skipped`. Unterminated XML markup or
 quoted CSV records fail with an explicit error. A skipped WhatsApp line also
@@ -2246,7 +2388,10 @@ The Spotify adapter imports saved tracks, playlists with ordered items, followed
 short/medium/long-term top tracks and artists, and recently-played history. The existing
 `music/top-tracks.ttl` remains the medium-term snapshot. Other top ranges use explicit
 range suffixes. Library collections replace snapshots; playback events merge by track id
-and played-at timestamp in `music/recently-played.ttl`.
+and played-at timestamp in `music/recently-played.ttl`. A play (`#play-<id>-<ms>`, its
+identifier and its `open.spotify.com` link) uses the same trimmed track id as the track it
+points at (`#track-<id>`); ids without surrounding white space, which is every id Spotify
+issues, give the IRIs they always gave.
 
 Spotify validates every page before importing its items and uses the shared 32 MiB JSON
 response cap and per-run budget (20,000 source requests, including rate-limit retries, and

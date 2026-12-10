@@ -8,7 +8,20 @@ import type { FetchForOptions } from "@jeswr/pod-auth";
 import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { clearCalendarCachesFor } from "@/apps/calendar/state/offline-cache";
+import {
+  countLocalUnsentChat,
+  countUnsentChat,
+  discardUnsentChat,
+} from "@/apps/chat/state/discard-unsent";
+import { canonicalStorage } from "@/apps/chat/state/outbox";
+import {
+  clearContactsCachesFor,
+  discardQueuedContactChangesFor,
+} from "@/apps/contacts/state/offline-cache";
+import { clearNotesCachesFor, discardQueuedCapturesFor } from "@/apps/notes/lib/offline/keys";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
+import { clearReminderTray, retireReminderSurfaces } from "@/apps/tasks/state/reminder-surfaces";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
 import { clearAccountPreferences } from "../lib/account-storage";
 import {
@@ -23,6 +36,7 @@ import {
 import { suiteEnv } from "../lib/env";
 import { clearRecentItems } from "../lib/recent-items";
 import { clearRecentSearches } from "../lib/search-results";
+import { countKeptChanges, keptChangesPhrase, keptIsSingular } from "../lib/settings-offline";
 import { AccountsContext } from "./accounts-context";
 import { DemoBackend, demoAccount } from "./demo-backend";
 import { ExtensionBackend } from "./extension-backend";
@@ -51,6 +65,78 @@ function showNotice({ notice, message, persistent }: SignOutNotice): void {
   if (persistent)
     toast(text, { duration: Number.POSITIVE_INFINITY, closeButton: true, dismissible: true });
   else toast(text);
+}
+
+/** The device-only work a sign-out notice covers. */
+interface Waiting {
+  /** WebIDs whose notes and Contacts changes wait. */
+  webIds: readonly string[];
+  /**
+   * Accounts (WebID and storage) whose unsent Chat messages wait, with how many. Chat's drafts
+   * and legacy queue copies are kept per WebID only: `includeLocal` marks the one entry per WebID
+   * that covers them, and none while another account of that WebID is signed in (review F1).
+   */
+  chat: readonly { account: ChatAccount; count: number; includeLocal: boolean }[];
+}
+type ChatAccount = Pick<SuiteAccount, "webId" | "storageUrl">;
+/** Chat keeps one queue per WebID and storage root. */
+const sameChat = (a: ChatAccount, b: ChatAccount) =>
+  a.webId === b.webId && canonicalStorage(a.storageUrl) === canonicalStorage(b.storageUrl);
+
+/**
+ * Notes made or changed offline, Contacts changes made offline, and Chat messages never sent
+ * stay on this device for their account only (no other account lists them) and are saved or
+ * sent when that account signs in again. They hold personal details (contact names, emails,
+ * phones, private messages), so signing out says so and offers to discard them: they are never
+ * kept, or deleted, without the person knowing (review M2). Returns the notice's id, or
+ * undefined when nothing waits.
+ */
+function noticeQueuedNotes(
+  { webIds, chat }: Waiting,
+  onDismiss: (id: string | number) => void,
+): string | number | undefined {
+  const kept = {
+    ...countKeptChanges(webIds),
+    chat: chat.reduce((sum, { count }) => sum + count, 0),
+  };
+  const phrase = keptChangesPhrase(kept);
+  if (!phrase) return undefined;
+  const one = keptIsSingular(kept);
+  // Notes and Contacts changes are saved; Chat messages are sent again, or drafts restored.
+  const saved = kept.notes + kept.noteChanges + kept.contacts > 0;
+  const outcome = !kept.chat
+    ? "will be saved"
+    : saved
+      ? "will be saved, or be back in Chat,"
+      : "will be back in Chat";
+  const id = toast(
+    `${phrase} ${one ? "is" : "are"} still waiting on this device. ${
+      one ? "It" : "They"
+    } ${outcome} when you sign in again.`,
+    {
+      duration: Number.POSITIVE_INFINITY,
+      closeButton: true,
+      dismissible: true,
+      action: {
+        label: "Discard",
+        onClick: () => {
+          for (const webId of webIds) {
+            discardQueuedCapturesFor(webId);
+            discardQueuedContactChangesFor(webId);
+          }
+          for (const { account, includeLocal } of chat)
+            void discardUnsentChat(account, undefined, includeLocal);
+        },
+      },
+      onDismiss: () => onDismiss(id),
+    },
+  );
+  return id;
+}
+
+/** The sign-out notice runs after sign-out returns, so its failures are reported here (review L1). */
+function reportNoticeFailure(error: unknown): void {
+  console.warn("Couldn't check for unsent changes after sign-out:", error);
 }
 
 function finishSignOut(
@@ -129,9 +215,45 @@ export function AccountsProvider({
   const retiring = useRef(new Set<string>());
   const generation = useRef(0);
   const signInAttempt = useRef(0);
+  /** The sign-in attempts a backend has not answered yet. */
+  const signInAttempts = useRef(new Set<number>());
   const signingIn = useRef(new Map<SessionBackend, number>());
   const sessionVersion = useRef(0);
   const removeAccount = useRef<(id: string) => Promise<void>>(async () => {});
+  /** Open sign-out notices, by toast id, with the accounts whose waiting work they cover. */
+  const notesNotices = useRef(new Map<string | number, Waiting>());
+  /**
+   * Tell the person what the departed accounts left waiting on this device. Chat's queue is
+   * counted first (IndexedDB); an account that signed in again meanwhile is left out.
+   */
+  const noticeNotes = useCallback(
+    async (webIds: readonly string[], chatAccounts: readonly ChatAccount[] = []) => {
+      const queued = await Promise.all(
+        chatAccounts.map(async (account) => ({
+          account,
+          count: await countUnsentChat(account, undefined, false),
+        })),
+      );
+      const listed = current.current.accounts;
+      // The WebID-wide drafts count once, and only when no listed account still uses them.
+      const localCounted = new Set(listed.map((item) => item.webId));
+      const counted = queued.map(({ account, count }) => {
+        const includeLocal = !localCounted.has(account.webId);
+        localCounted.add(account.webId);
+        const local = includeLocal ? countLocalUnsentChat(account.webId) : 0;
+        return { account, count: count + local, includeLocal };
+      });
+      const waiting: Waiting = {
+        webIds: webIds.filter((webId) => !listed.some((item) => item.webId === webId)),
+        chat: counted.filter(
+          ({ account, count }) => count > 0 && !listed.some((item) => sameChat(item, account)),
+        ),
+      };
+      const id = noticeQueuedNotes(waiting, (closed) => notesNotices.current.delete(closed));
+      if (id !== undefined) notesNotices.current.set(id, waiting);
+    },
+    [],
+  );
   const getActiveAccount = useCallback(() => {
     const { activeId, accounts } = current.current;
     return accounts.find((account) => account.id === activeId);
@@ -155,6 +277,9 @@ export function AccountsProvider({
   const changeStatus = useCallback((value: SessionStatus) => {
     currentStatus.current = value;
     setStatus(value);
+    // Reminders on screen belong to the account that was active: close them when it changes or
+    // its session ends, whether or not Tasks is open (review F6).
+    retireReminderSurfaces();
   }, []);
   const publish = useCallback(
     (value: AccountsState) => {
@@ -249,6 +374,8 @@ export function AccountsProvider({
       if (remembered.activeId)
         next = accountsReducer(next, { type: "switch", id: remembered.activeId });
       publish(next);
+      const forgottenWebIds = new Set<string>();
+      const forgottenChat: SuiteAccount[] = [];
       for (const account of forgotten) {
         try {
           clearRecentItems(localStorage, account.id);
@@ -256,11 +383,25 @@ export function AccountsProvider({
         } catch {
           /* Browser storage may be blocked. */
         }
+        // The tray's reminder items name this account's tasks (review F7).
+        void clearReminderTray(account.id);
+        // Unsent Chat text is kept, and counted in the notice, unless an account on the same
+        // WebID and storage still sends it (review M2, L1).
+        if (
+          !current.current.accounts.some((item) => sameChat(item, account)) &&
+          !forgottenChat.some((item) => sameChat(item, account))
+        )
+          forgottenChat.push(account);
         // These caches are keyed by WebID: another account of the same person still uses them.
         if (current.current.accounts.some((item) => item.webId === account.webId)) continue;
         void clearTasksCachesFor(account.webId);
+        clearContactsCachesFor(account.webId);
+        clearCalendarCachesFor(account.webId);
+        clearNotesCachesFor(account.webId);
+        forgottenWebIds.add(account.webId);
         void purgeNativePodCache(account.webId).catch(() => {});
       }
+      void noticeNotes([...forgottenWebIds], forgottenChat).catch(reportNoticeFailure);
     });
     const unsubscribe = backends.map((backend) =>
       backend.onExpired((accountId) => {
@@ -292,7 +433,24 @@ export function AccountsProvider({
       ++generation.current;
       for (const stop of unsubscribe) stop();
     };
-  }, [backends, changeStatus, publish]);
+  }, [backends, changeStatus, publish, noticeNotes]);
+
+  // When an account signs in again, its waiting notes will be sent: its sign-out notice must no
+  // longer offer to discard them (review D6). Other accounts' waiting notes keep a notice.
+  useEffect(() => {
+    for (const [id, { webIds, chat }] of [...notesNotices.current]) {
+      const back =
+        webIds.some((webId) => state.accounts.some((item) => item.webId === webId)) ||
+        chat.some(({ account }) => state.accounts.some((item) => sameChat(item, account)));
+      if (!back) continue;
+      notesNotices.current.delete(id);
+      toast.dismiss(id);
+      void noticeNotes(
+        webIds,
+        chat.map(({ account }) => account),
+      ).catch(reportNoticeFailure);
+    }
+  }, [state.accounts, noticeNotes]);
 
   const signInWith = async (
     kind: SuiteAccount["kind"],
@@ -307,16 +465,24 @@ export function AccountsProvider({
       throw new SignInError("unavailable");
     const pending = signingIn.current;
     pending.set(backend, (pending.get(backend) ?? 0) + 1);
+    const attempts = signInAttempts.current;
+    attempts.add(attempt);
     let account: SuiteAccount;
     try {
       account = await backend.signIn(hint, options);
     } finally {
       pending.set(backend, (pending.get(backend) ?? 1) - 1);
+      attempts.delete(attempt);
     }
-    // A sign-out, a newer sign-in or a remount wins over this one. Switching accounts while the
-    // sign-in window is open does not: the backend has already committed the session, and the
-    // person finished signing in after the switch, so the new account is kept and made active.
-    if (revision !== generation.current || attempt !== signInAttempt.current) {
+    // A sign-out, a newer sign-in or a remount wins over this one. A newer sign-in wins while
+    // it is still waiting (it is what the person did last) or once it has completed (that
+    // advanced the generation); one that failed or was cancelled has nothing to win with, so
+    // it does not cost the person a sign-in they completed. Switching accounts while the
+    // sign-in window is open does not win either: the backend has already committed the
+    // session, and the person finished signing in after the switch, so the new account is
+    // kept and made active.
+    const superseded = [...attempts].some((other) => other > attempt);
+    if (revision !== generation.current || superseded) {
       // The backend must not keep a session for an account this provider does not list. A
       // sign-in still pending on the same backend may share that session and decides instead.
       if (!pending.get(backend) && sessions.current.get(account.id) !== backend)
@@ -357,9 +523,23 @@ export function AccountsProvider({
     // These caches are keyed by WebID: another account of the same person still uses them.
     const shared = current.current.accounts.some((item) => item.webId === account.webId);
     const tasksCleanup = shared ? undefined : clearTasksCachesFor(account.webId);
+    if (!shared) {
+      clearContactsCachesFor(account.webId);
+      clearCalendarCachesFor(account.webId);
+      clearNotesCachesFor(account.webId);
+    }
+    // Unsent Chat text is kept for this WebID and storage and counted in the notice, which
+    // offers Discard; no other account sends it unless one shares both (review M2, L1).
+    const chatShared = current.current.accounts.some((item) => sameChat(item, account));
+    // The notice waits on IndexedDB; sign-out never waits on the notice.
+    void noticeNotes(shared ? [] : [account.webId], chatShared ? [] : [account]).catch(
+      reportNoticeFailure,
+    );
     try {
       const results = await Promise.allSettled([
         tasksCleanup,
+        // The tray's reminder items name this account's tasks (review F7).
+        clearReminderTray(id),
         shared ? undefined : purgeNativePodCache(account.webId),
         backend?.signOut(account),
       ]);
@@ -394,14 +574,26 @@ export function AccountsProvider({
     }
     dispatch({ type: "clear" });
     const tasksCleanups = previous.map(({ account }) => clearTasksCachesFor(account.webId));
+    for (const { account } of previous) {
+      clearContactsCachesFor(account.webId);
+      clearCalendarCachesFor(account.webId);
+    }
+    const webIds = [...new Set(previous.map(({ account }) => account.webId))];
+    for (const webId of webIds) clearNotesCachesFor(webId);
+    const chatAccounts = previous
+      .map(({ account }) => account)
+      .filter((account, index, all) => all.findIndex((item) => sameChat(item, account)) === index);
+    // The notice waits on IndexedDB; sign-out never waits on the notice.
+    void noticeNotes(webIds, chatAccounts).catch(reportNoticeFailure);
     try {
-      const results = await Promise.allSettled(
-        previous.flatMap(({ account, backend }, index) => [
+      const results = await Promise.allSettled([
+        ...previous.flatMap(({ account, backend }, index) => [
           tasksCleanups[index],
+          clearReminderTray(account.id),
           purgeNativePodCache(account.webId),
           backend?.signOut(account),
         ]),
-      );
+      ]);
       finishSignOut([...cleanupResults, ...results]);
     } finally {
       retiring.current.clear();

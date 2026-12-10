@@ -48,6 +48,7 @@ export const fr = {
     notifications: "Notifications",
     offline: "Hors ligne",
     shortcuts: "Raccourcis",
+    calendar: "Calendrier",
     assistants: "Assistants",
     advanced: "Avancé",
     language: "Langue et région",

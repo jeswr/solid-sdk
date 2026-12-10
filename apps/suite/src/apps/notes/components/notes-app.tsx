@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { IconButton, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
+import { IconButton, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { Grid2X2, List } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -20,7 +20,7 @@ import { useNoteReminders } from "../state/reminders";
 import { NoteDialog } from "./note-dialog";
 import { NoteFailures } from "./note-failures";
 import { NotesGrid } from "./notes-grid";
-import { NotesLoadError, NotesMissingState } from "./notes-states";
+import { NotesDeviceStatus, NotesLoadError, NotesMissingState } from "./notes-states";
 import { SharedNote } from "./shared-note";
 import { NotesSidebar } from "./sidebar";
 
@@ -101,7 +101,8 @@ function NotesRoutes() {
 function NotesChrome({ children }: { children: ReactNode }) {
   const filters = parseNoteSearch(useSearchParams());
   const router = useRouter();
-  const { store, session, refresh, prefs, updatePrefs, notes, openNote } = useNotesContext();
+  const { store, session, refresh, prefs, updatePrefs, notes, openNote, offline, offlineChanges } =
+    useNotesContext();
   const [purgeFailures, setPurgeFailures] = useState<NoteFailure[]>([]);
   useNoteReminders(
     session.webId,
@@ -158,6 +159,24 @@ function NotesChrome({ children }: { children: ReactNode }) {
         </>
       }
     >
+      <NotesDeviceStatus
+        savedAt={offline.fromDevice}
+        queued={offline.queued}
+        changes={offlineChanges.changes}
+        sending={offline.sending || offlineChanges.sending}
+        onRetry={() => {
+          void offline.retry();
+          void offlineChanges.retry();
+        }}
+        onDiscard={(capture) => {
+          const entry = offline.queued.find((item) => item.id === capture.id);
+          if (entry) offline.discard(entry);
+        }}
+        onDiscardChange={(change) => {
+          const entry = offlineChanges.changes.find((item) => item.id === change.id);
+          if (entry) offlineChanges.discard(entry);
+        }}
+      />
       <NotesRoutes />
       <NoteFailures failures={purgeFailures} />
       {children}
@@ -226,13 +245,14 @@ function SessionGate({ children }: { children: ReactNode }) {
     </NotesProvider>
   );
 }
+// Notes toasts render in the shell's toast region, which stays mounted across navigation, so
+// a notice raised here (for example while signing out) is not lost when the route leaves /notes.
 export function NotesApp({ children }: { children: ReactNode }) {
   return (
     <PodSessionProvider>
       <ShortcutsProvider>
         <SessionGate>{children}</SessionGate>
       </ShortcutsProvider>
-      <Toaster position="bottom-center" />
     </PodSessionProvider>
   );
 }

@@ -21,10 +21,17 @@ import { GroupedTasks } from "./grouped-tasks";
 import { ViewGroup } from "./view-group";
 
 /**
- * A week-strip cell is also a drop target: dropping a row reschedules it to that day. The
- * visible weekday and date start the accessible name, so speech input matches what is shown.
- * The count badge is described by the expanded accessible name (WCAG 2.5.3).
+ * A week-strip cell's accessible name. The visible weekday and date start it, so speech input
+ * matches what is shown; the count follows, as it does on screen, and the month comes last:
+ * every word shown is in the name, in the order shown (WCAG 2.5.3, axe
+ * label-content-name-mismatch).
  */
+function dayCellName(date: Date, dayOfMonth: number, count: number): string {
+  const weekday = date.toLocaleDateString("en-GB", { weekday: "short" });
+  const month = date.toLocaleDateString("en-GB", { month: "long" });
+  return `${weekday} ${dayOfMonth}, ${count} ${count === 1 ? "task" : "tasks"}, ${month}`;
+}
+/** A week-strip cell is also a drop target: dropping a row reschedules it to that day. */
 function DayCell({
   dayKey,
   weekday,
@@ -45,7 +52,8 @@ function DayCell({
       >
         <span className="tsk-day-label">
           {weekday} {children}
-        </span>
+        </span>{" "}
+        {/* The space keeps the date and count separate words in the cell's text (not laid out). */}
         <span className="tsk-day-count" aria-hidden="true">
           <span className="tsk-day-dot" data-empty={!count || undefined} />
           {count}
@@ -138,7 +146,7 @@ export function UpcomingView() {
                     count={day.count}
                     aria-current={day.isToday ? "date" : undefined}
                     aria-pressed={selected === day.dayKey}
-                    aria-label={`${shortDayLabel(day.date)}, ${day.count} ${day.count === 1 ? "task" : "tasks"}`}
+                    aria-label={dayCellName(day.date, day.dayOfMonth, day.count)}
                     onClick={() => {
                       setSelected(day.dayKey);
                       const heading = root.current?.querySelector<HTMLElement>(

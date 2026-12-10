@@ -24,6 +24,11 @@ export interface Intent {
   completed: string[];
   repairs: string[];
   attempting?: string;
+  /**
+   * Create only: the queued add was discarded or dropped while its person write may have landed
+   * (`attempting`, nothing `completed`). A later load finishes it only if that write did land.
+   */
+  abandoned?: true;
   phase: "forward" | "reconcile" | "rollback";
 }
 export interface MergeDuplicate {

@@ -1827,13 +1827,92 @@ describe("sign-out", () => {
     expect(f.stub.requestAccess).toHaveBeenCalledOnce();
     await f.backend.signIn(hint);
     expect(f.stub.requestAccess).toHaveBeenCalledOnce();
-    // Storage works again: what it holds decides, not what this tab remembered.
+    // Storage works again, but it never received this sign-out's marker: the tab still
+    // remembers it, so signing in takes a new approval, which ends the stand-in.
     await leave(f.backend);
     methods.forEach((method, index) => {
       method.mockImplementation(real[index] as never);
     });
     await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledTimes(2);
+    await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledTimes(2);
+  });
+
+  it("remembers the kept binding in this tab when the marker cannot be written but the key can be read", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    // A full quota: writes throw, reads answer.
+    const write = f.storage.setItem.getMockImplementation();
+    f.storage.setItem.mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    failing(f);
+    expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull(); // Nothing was stored.
+    // This tab restores nothing and its next sign-in asks for a new approval.
+    expect(await f.backend.restore()).toBeNull();
+    expect(f.stub.requestAccess).not.toHaveBeenCalled();
+    expect(await f.backend.signIn(hint)).toEqual(account);
     expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    // Approved: the stand-in is gone and the next sign-in is an ordinary one.
+    await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    // A confirmed disconnect ends the stand-in too.
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockImplementationOnce(async () => true);
+    expect(await leave(f.backend)).toBeUndefined();
+    await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    // So does a later sign-out whose marker is stored: storage decides again.
+    await leave(f.backend);
+    f.storage.setItem.mockImplementation(write as never);
+    await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledTimes(2);
+    expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    f.storage.removeItem(EXTENSION_SIGNED_OUT_KEY); // Another tab's approval.
+    await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives no notice for an unstored sign-out that an approval ended while storage is blocked", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    for (const method of [f.storage.getItem, f.storage.setItem, f.storage.removeItem])
+      method.mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    failingLate(f);
+    const { later } = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    // Approved again before the extension answered: the stand-in is gone with the approval.
+    await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await later).toBeUndefined();
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("does not let an earlier sign-out's late answer end an unstored later one", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    let answer!: (ok: boolean) => void;
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const first = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    await f.backend.signIn(hint);
+    f.storage.setItem.mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    failing(f);
+    const second = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    answer(true);
+    expect(await first.later).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await second.later).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledTimes(2);
   });
 
   it("treats an unreadable grant list as a binding that is still there", async () => {

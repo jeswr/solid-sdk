@@ -46,3 +46,15 @@ export class NoteMoveUncertainError extends Error {
     this.name = "NoteMoveUncertainError";
   }
 }
+
+/** A move failed and its new copy (at `copy`) could not be removed: the note may exist twice. */
+export class NoteMoveCleanupError extends AggregateError {
+  constructor(
+    readonly copy: string,
+    errors: readonly unknown[],
+    options: ErrorOptions,
+  ) {
+    super(errors, "Move failed and its new copy could not be removed", options);
+    this.name = "NoteMoveCleanupError";
+  }
+}

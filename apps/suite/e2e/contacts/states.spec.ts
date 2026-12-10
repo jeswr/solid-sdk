@@ -53,7 +53,12 @@ test("unreachable pod shows an accessible error and Retry recovers the list", as
   // The demo fetch checks navigator.onLine. Keep the app server reachable while
   // making its pod transport fail on a fresh load, without a production test hook.
   // Every pod request reads the flag, so the count of reads shows that a load was attempted.
+  // The first load saved a copy for offline reading (offline-cache.ts), which would stand in
+  // for the pod; remove it so this test sees a device with nothing saved.
   await page.addInitScript(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("suite.contacts.cache.v1.")) localStorage.removeItem(key);
+    }
     let reads = 0;
     Object.defineProperty(window, "offlineChecks", { get: () => reads });
     Object.defineProperty(navigator, "onLine", {

@@ -48,6 +48,7 @@ export const ar = {
     notifications: "الإشعارات",
     offline: "دون اتصال",
     shortcuts: "الاختصارات",
+    calendar: "التقويم",
     assistants: "المساعدون",
     advanced: "خيارات متقدمة",
     language: "اللغة والمنطقة",

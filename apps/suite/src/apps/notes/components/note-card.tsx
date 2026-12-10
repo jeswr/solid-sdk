@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
-import { Button, IconButton } from "@jeswr/suite-ui";
+import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Archive, ArchiveRestore, Pin, PinOff, RotateCcw, Trash2, Users } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { cardTextExcerpt } from "../lib/excerpt";
 import { firstNoteImage } from "../lib/images";
 import { NoteCover } from "./note-cover";
@@ -13,9 +15,13 @@ import { ShareNote } from "./share-note";
 /** Spec: a card shows the first six lines; the grapheme cap bounds one very long line. */
 const EXCERPT_LINES = 6;
 const EXCERPT_GRAPHEMES = 400;
+const OFFLINE_SAVED =
+  "Saved on this device. The change will be made in your notes when you're back online.";
 
 import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
+import { isQueuedNote } from "../lib/offline/capture-queue";
+import { hasQueuedChange, type NoteChange } from "../lib/offline/change-queue";
 import { checklistItems, toggleChecklistItem } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
@@ -50,7 +56,9 @@ export function NoteCard({
     sharedNotes,
     refreshSharing,
     store,
+    offlineChanges,
   } = useNotesContext();
+  const connection = useConnectionState();
   const id = useId();
   const [cover, setCover] = useState<ReturnType<typeof firstNoteImage>>();
   useEffect(() => {
@@ -73,6 +81,13 @@ export function NoteCard({
       }
     });
   };
+  /** Offline, a move waits on this device like the selection toolbar's moves. */
+  const relocate = (action: "archive" | "unarchive" | "trash" | "restore") =>
+    run(async () => {
+      if (connection === "online") return move(note, action);
+      offlineChanges.queue([note], { type: action });
+      toast.success(OFFLINE_SAVED);
+    });
   return (
     <article
       className="notes-card"
@@ -135,6 +150,8 @@ export function NoteCard({
           {items.length > 5 && <li className="notes-more-items">+{items.length - 5} more</li>}
         </ul>
       )}
+      {isQueuedNote(note) && <span className="notes-device-chip">Saved on this device</span>}
+      {hasQueuedChange(note) && <span className="notes-device-chip">Change waiting</span>}
       {sharedNotes?.[note.url] === true && (
         <span className="notes-shared-indicator">
           <Users size={14} aria-hidden="true" />
@@ -151,7 +168,7 @@ export function NoteCard({
                 label="Restore note"
                 variant="ghost"
                 disabled={busy || pending}
-                onClick={() => run(() => move(note, "restore"))}
+                onClick={() => relocate("restore")}
               >
                 <RotateCcw size={17} aria-hidden="true" />
               </IconButton>
@@ -188,9 +205,7 @@ export function NoteCard({
                 label={note.location === "archived" ? "Unarchive note" : "Archive note"}
                 variant="ghost"
                 disabled={busy || pending}
-                onClick={() =>
-                  run(() => move(note, note.location === "archived" ? "unarchive" : "archive"))
-                }
+                onClick={() => relocate(note.location === "archived" ? "unarchive" : "archive")}
               >
                 {note.location === "archived" ? (
                   <ArchiveRestore size={17} aria-hidden="true" />
@@ -211,7 +226,24 @@ export function NoteCard({
               <LabelPicker
                 disabled={busy || pending}
                 value={note.labels}
-                onChange={(labels) => run(() => mutations.save(note, { labels }))}
+                onChange={(labels) =>
+                  connection === "online"
+                    ? run(() => mutations.save(note, { labels }))
+                    : run(async () => {
+                        // Offline, the added and removed labels wait on this device as one change,
+                        // so storage keeps all of them or none.
+                        const changes: NoteChange[] = [
+                          ...labels
+                            .filter((name) => !note.labels.includes(name))
+                            .map((label) => ({ type: "addLabel" as const, label })),
+                          ...note.labels
+                            .filter((name) => !labels.includes(name))
+                            .map((label) => ({ type: "removeLabel" as const, label })),
+                        ];
+                        if (changes.length) offlineChanges.queue([note], changes);
+                        toast.success(OFFLINE_SAVED);
+                      })
+                }
               />
               <NoteDocsActions
                 disabled={busy || pending}
@@ -256,7 +288,7 @@ export function NoteCard({
                 <Button
                   variant="ghost"
                   disabled={busy || pending}
-                  onClick={() => run(() => move(note, "trash"))}
+                  onClick={() => relocate("trash")}
                 >
                   Move to trash
                 </Button>

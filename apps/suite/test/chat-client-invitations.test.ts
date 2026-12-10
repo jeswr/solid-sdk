@@ -379,16 +379,52 @@ it("returns every verified row and reports the room-check budget as truncated", 
     ...real.map((url) => offer(url, `; as:actor <${BOB}>${published(20)}`)),
     ...empty.map((url) => offer(url, `; as:actor <${BOB}>${published(10)}`)),
   ]);
+  const indexReads = (from: number) =>
+    fetch.mock.calls.slice(from).filter(([url]) => String(url).endsWith("/index.ttl")).length;
+  let before = fetch.mock.calls.length;
+  const found = await client.invitations();
+  // 111 existing claimed rooms, but only 100 indexes are read, in room-URL order (never in the
+  // poster-chosen date order, E4): the 60 empty rooms and 40 genuine ones. The other 11 genuine
+  // rooms are returned unverified, after the verified ones, and the scan reports the cut-off.
+  expect(indexReads(before)).toBe(100);
+  expect(found.invitations).toHaveLength(51);
+  expect(found.invitations.filter((item) => item.verified)).toHaveLength(40);
+  expect(found.invitations.slice(0, 40).every((item) => item.verified)).toBe(true);
+  expect(found.truncated).toBe(true);
+  // A cached check costs no request, so the next scan spends the budget on the 11 rooms left
+  // and every genuine room is verified (no row cap: all 51 are returned).
+  before = fetch.mock.calls.length;
+  const next = await client.invitations();
+  expect(indexReads(before)).toBe(11);
+  expect(next.invitations).toHaveLength(51);
+  expect(next.invitations.every((item) => item.verified)).toBe(true);
+  expect(next.truncated).toBe(false);
+});
+it("spends the room-check budget in room-URL order, not the poster-chosen date order (E4)", async () => {
+  const { client, fetch } = await inboxFixture([]);
+  const { url: genuine } = await client.createRoom({ name: "Zebra", members: [BOB] });
+  await client.leave(genuine);
+  // 100 existing, unjoined rooms whose URLs sort after the genuine one, claimed by newer Offers.
+  const decoys = Array.from({ length: 100 }, (_, i) => `${ROOT}chat/rooms/zz${i}/`);
+  for (const url of decoys)
+    await client.fetch(`${url}index.ttl`, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: "",
+    });
+  await writeInbox(client, [
+    offer(genuine, `; as:actor <${BOB}>${published(1)}`),
+    ...decoys.map((url) => offer(url, `; as:actor <${BOB}>${published(30)}`)),
+  ]);
   const before = fetch.mock.calls.length;
   const found = await client.invitations();
-  // Changed: no 50-row cap on verified rows; all 51 genuine rooms are returned, and the room-check
-  // budget (100 of 111 listed rooms) still reports a cut-off scan, and the 11 unchecked rooms
-  // are returned as unverified rows after the verified ones.
-  expect(found.invitations).toHaveLength(62);
-  expect(found.invitations.filter((item) => item.verified)).toHaveLength(51);
-  expect(found.invitations.slice(0, 51).every((item) => item.verified)).toBe(true);
+  // Newest first, the decoys would have spent the whole budget; by URL the genuine room is
+  // checked and one decoy is left unchecked (an unverified row, and a cut-off scan).
+  expect(found.invitations).toEqual([
+    { room: genuine, actor: BOB, name: "Zebra", verified: true },
+    { room: `${ROOT}chat/rooms/zz99/`, actor: BOB, verified: false },
+  ]);
   expect(found.truncated).toBe(true);
-  // 111 existing claimed rooms, but only 100 indexes are read.
   expect(
     fetch.mock.calls.slice(before).filter(([url]) => String(url).endsWith("/index.ttl")),
   ).toHaveLength(100);

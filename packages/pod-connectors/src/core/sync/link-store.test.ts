@@ -556,7 +556,9 @@ describe("link manifest", () => {
   });
 });
 
-describe("shard capacity and concurrent writers", () => {
+// These tests write and re-read full 128-link shard documents: under coverage on a loaded CI runner one
+// has passed the default 5 s, so the group carries an explicit allowance.
+describe("shard capacity and concurrent writers", { timeout: 60_000 }, () => {
   /** 131 pod URLs that share one base shard, with the first 128 stored as one full document. */
   async function fullShard() {
     const pod = createMemorySyncPod();

@@ -227,6 +227,38 @@ function inStorage(url: string, storageUrl: string): boolean {
 /** Set once the pre-SH-03 single-session credentials have been purged from this browser. */
 export const LEGACY_PURGED_KEY = "suite.auth.legacy-purged.v1";
 
+/**
+ * Grant IDs of discarded sign-ins whose removal from pod-auth is not known to have happened
+ * (see `discard`). A grant ID is pod-auth's public name for a grant: no token, key or WebID.
+ */
+export const PENDING_DISCARDS_KEY = "suite.auth.pending-discards.v1";
+const MAX_PENDING_DISCARDS = 32;
+
+/** None where browser storage is blocked or holds something else. */
+function pendingDiscards(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(PENDING_DISCARDS_KEY) ?? "[]");
+    if (!Array.isArray(value)) return [];
+    return value.filter((item) => typeof item === "string").slice(-MAX_PENDING_DISCARDS);
+  } catch {
+    return [];
+  }
+}
+
+function setPendingDiscard(grantId: string, pending: boolean): void {
+  try {
+    const stored = pendingDiscards();
+    const others = stored.filter((item) => item !== grantId);
+    // Nothing of ours to take back: write nothing.
+    if (!pending && others.length === stored.length) return;
+    const next = pending ? [...others, grantId].slice(-MAX_PENDING_DISCARDS) : others;
+    if (next.length) localStorage.setItem(PENDING_DISCARDS_KEY, JSON.stringify(next));
+    else localStorage.removeItem(PENDING_DISCARDS_KEY);
+  } catch {
+    /* Blocked storage: the removal is best effort for this page only. */
+  }
+}
+
 const signInAgain = () => new Error("Sign in to continue");
 
 /**
@@ -591,6 +623,22 @@ export class SolidBackend implements SessionBackend {
     );
   }
 
+  /**
+   * Remove a discarded sign-in's grant from pod-auth. The grant ID is recorded first and taken
+   * back only once the manager no longer holds the grant, so a removal that fails, or that the
+   * page never gets to run, is retried by `restoreAll` on a later start.
+   */
+  #removeDiscarded(identity: Identity & { webId: string }): void {
+    const { grantId } = identity;
+    if (grantId) setPendingDiscard(grantId, true);
+    const settle = () => {
+      // The manager forgets the stored session before it revokes: a failed revocation leaves
+      // nothing to retry, as for a cancelled sign-in. A failed forget keeps the record.
+      if (grantId && !this.#holds(identity)) setPendingDiscard(grantId, false);
+    };
+    void this.#manager?.remove(identity.webId).then(settle, settle);
+  }
+
   /** End the shell session of one account; other accounts are untouched. */
   #drop(webId: string): void {
     this.#epochs.set(webId, this.#epoch(webId) + 1);
@@ -673,13 +721,16 @@ export class SolidBackend implements SessionBackend {
   async #revive(webId: string, signal: AbortSignal): Promise<SuiteAccount | undefined> {
     const manager = this.#accounts();
     const epoch = this.#epoch(webId);
-    // A grant whose session ended here (its storage refused it, say) needs a new sign-in.
+    const discarded = pendingDiscards();
+    // A grant whose session ended here (its storage refused it, say) needs a new sign-in, and
+    // so does one whose sign-in was discarded and is still to be removed.
     const find = (identities: readonly Identity[]) =>
       identities.find(
         (identity) =>
           identity.webId === webId &&
           this.#holds(identity) &&
-          !(this.#ended.has(webId) && this.#ended.get(webId) === identity.grantId),
+          !(this.#ended.has(webId) && this.#ended.get(webId) === identity.grantId) &&
+          !discarded.includes(identity.grantId ?? ""),
       );
     const held = manager.accounts();
     let identity = find(held);
@@ -718,10 +769,19 @@ export class SolidBackend implements SessionBackend {
         const manager = this.#accounts();
         const epochs = new Map(this.#epochs);
         const identities = await manager.restoreAll();
+        const discarded = pendingDiscards();
         const accounts = await Promise.all(
-          identities.map((identity) =>
-            this.#accept(identity, epochs.get(identity.webId ?? "") ?? 0).catch(() => null),
-          ),
+          identities.map((identity) => {
+            const { webId, grantId } = identity;
+            // A discarded sign-in whose removal did not complete (it failed, or the page
+            // closed first) is not listed or revived; its removal is tried again.
+            if (webId && grantId && discarded.includes(grantId)) {
+              this.#ended.set(webId, grantId);
+              this.#removeDiscarded({ ...identity, webId });
+              return null;
+            }
+            return this.#accept(identity, epochs.get(webId ?? "") ?? 0).catch(() => null);
+          }),
         );
         return accounts.filter((account) => account !== null);
       })();
@@ -933,7 +993,8 @@ export class SolidBackend implements SessionBackend {
    * unlisted and `restoreAll` would list the account again after a reload. Only the exact
    * account a sign-in or restore returned is removed: a later sign-in of the same WebID is
    * another object, and so is kept. Nothing is reported through `onExpired`, because the
-   * provider does not list the account.
+   * provider does not list the account. The removal is recorded until it is known to have
+   * happened (`#removeDiscarded`), so one that fails or never runs is retried after a reload.
    */
   discard(account: SuiteAccount): void {
     const live = this.#live.get(account.id);
@@ -947,9 +1008,7 @@ export class SolidBackend implements SessionBackend {
     this.#ended.set(webId, live.identity.grantId);
     // Another tab may already have removed or replaced the grant: that one is not ours to end.
     if (!this.#holds(live.identity)) return;
-    // The manager forgets the stored session before it revokes; a failed revocation changes
-    // nothing here, as for a cancelled sign-in.
-    void this.#manager?.remove(webId).catch(() => undefined);
+    this.#removeDiscarded(live.identity);
   }
 
   /** The exact live account and grant this handle was made for, or nothing. */

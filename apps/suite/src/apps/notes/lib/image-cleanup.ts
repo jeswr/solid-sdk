@@ -19,6 +19,7 @@ import { deleteRdf, readRdf } from "../../docs/lib/model/rdf-io";
 import { NS } from "../../docs/lib/model/vocab";
 import { ByteLimitError, noteImageSource, notesMediaContainer, readCappedBlob } from "./images";
 import type { Note } from "./model/note";
+import { CAPTURE_QUEUE_PREFIX } from "./offline/capture-queue";
 
 export interface UnusedNoteImage {
   readonly url: string;
@@ -54,7 +55,12 @@ export function storedDraftTexts(): string[] {
   try {
     const texts: string[] = [];
     for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith("suite.notes.pending-drafts.") && !key.startsWith("notes-capture-draft"))
+      if (
+        !key.startsWith("suite.notes.pending-drafts.") &&
+        !key.startsWith("notes-capture-draft") &&
+        // Notes kept on this device until the pod can be reached (a queued copy may hold images).
+        !key.startsWith(CAPTURE_QUEUE_PREFIX)
+      )
         continue;
       const value = localStorage.getItem(key);
       if (value === null) continue;

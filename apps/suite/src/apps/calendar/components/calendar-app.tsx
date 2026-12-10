@@ -16,8 +16,11 @@ import {
   PopoverContent,
   PopoverTrigger,
   Toaster,
+  ToggleGroup,
+  ToggleGroupItem,
+  useDirection,
 } from "@jeswr/suite-ui";
-import { CalendarDays, ChevronLeft, ChevronRight, Plus, Settings, X } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Plus, Printer, Settings, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -39,6 +42,7 @@ import {
   reminderSummary,
   stepDate,
   VIEWS,
+  viewForKey,
 } from "../state/view";
 import { CalendarReminders, DesktopRemindersButton } from "./calendar-reminders";
 import { CalendarDropArea, CalendarMenu, CalendarTransferProvider } from "./calendar-transfer";
@@ -252,12 +256,13 @@ function Details() {
 }
 function CalendarChrome({ children }: { children: ReactNode }) {
   const { date, view, navigate, weekStart } = useCalendarNavigation();
-  const { selected, closeEvent, eventTrigger, syncStatus } = useCalendarState();
+  const { selected, closeEvent, eventTrigger, syncStatus, offlineCopy } = useCalendarState();
   const pathname = usePathname();
   const page = pathname.replace(/\/+$/, "");
   const search = page === "/calendar/search";
   const settings = page === "/calendar/settings";
   const [picker, setPicker] = useState(false);
+  const dir = useDirection();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && selected) {
@@ -354,25 +359,53 @@ function CalendarChrome({ children }: { children: ReactNode }) {
               />
             </PopoverContent>
           </Popover>
-          <label className="cal-view-switch">
-            <span className="sr-only">Calendar view</span>
-            <select
-              aria-label="Calendar view"
-              value={view}
-              onChange={(event) => navigate(date, event.target.value as CalendarView)}
-            >
-              {VIEWS.map((v) => (
-                <option key={v} value={v}>
-                  {v.charAt(0).toUpperCase() + v.slice(1)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            className="cal-view-switch"
+            aria-label="Calendar view"
+            value={view}
+            onValueChange={(value) => {
+              if (isView(value)) navigate(date, value);
+            }}
+            // A radio group selects as focus moves; the toggle group itself only moves focus.
+            onKeyDown={(event) => {
+              const from = (event.target as HTMLElement).dataset.view;
+              const next = from && isView(from) ? viewForKey(from, event, dir) : undefined;
+              if (next && next !== view) navigate(date, next);
+            }}
+          >
+            {VIEWS.map((v) => (
+              <ToggleGroupItem key={v} value={v} data-view={v}>
+                {v.charAt(0).toUpperCase() + v.slice(1)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <IconButton
+            variant="ghost"
+            label={`Print this ${view === "agenda" ? "agenda" : view}`}
+            onClick={() => window.print()}
+          >
+            <Printer size={20} aria-hidden="true" />
+          </IconButton>
         </div>
+      )}
+      {!search && !settings && (
+        // The shell's top bar, which holds the range title, is not printed.
+        <p className="cal-print-title" aria-hidden="true">
+          {rangeTitle(view, date, weekStart)}
+        </p>
       )}
       {syncStatus && (
         <p className="cal-sync-status" role="status" aria-live="polite">
           {syncStatus}
+        </p>
+      )}
+      {offlineCopy && (
+        <p className="cal-offline-notice" role="status">
+          You're offline. These are the events saved on this device; they update when you're back
+          online.
         </p>
       )}
       <CalendarDropArea>{children}</CalendarDropArea>
