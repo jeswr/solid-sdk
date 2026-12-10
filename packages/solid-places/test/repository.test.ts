@@ -1137,6 +1137,17 @@ describe("documents name the server-assigned location (C18)", () => {
     });
     await expect(f.repo.importTimeline(input)).rejects.toThrow("version");
   });
+  // sst-5o1d: a failed rewrite leaves no misnamed document behind.
+  it("removes the server-named document when rewriting it against its location fails", async () => {
+    const f = await renamed();
+    vi.mocked(f.storage.write).mockImplementationOnce(async () => {
+      throw new StorageError("network", { url: "", method: "PUT", status: null });
+    });
+    await expect(f.repo.importTimeline(input)).rejects.toThrow();
+    const listing = await f.memory.list(`${root}places/places/`);
+    expect(listing.items.filter((item) => item.url.includes("/assigned-"))).toEqual([]);
+    expect((await f.repo.load()).skipped).toBe(0);
+  });
   it.each([
     ["another folder", () => `${root}places/visits/stray.ttl`],
     ["a query", (parent: string) => `${parent}x.ttl?q=1`],
