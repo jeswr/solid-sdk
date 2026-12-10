@@ -94,12 +94,39 @@ offline, Contacts loads again from the copy when it does. Settings > Offline ("K
 off and deletes it; the shell removes an account's copies at sign-out like the Tasks cache.
 
 While `offline` is set, or the shell reports the device offline (`setOnline(false)`; "reconnecting"
-still tries), the controller writes nothing: every mutation and `migrate()` reject with
-`ContactsOfflineError` and report `OFFLINE_MESSAGE`, and a refresh checks the connection again.
-Contacts shows a notice with Try again, and refreshes when the shell's connection returns.
-Journaled operations that cannot reach the pod stay pending while the copy is shown and resume on
-the next load that reaches it; a recovery failure on a load that reached the pod still fails that
-load, as before. There is no offline outbox: changes are made online only (see the audit).
+still tries), the controller writes nothing to the pod. Adding and editing a contact go to the
+offline outbox (below); every other mutation and `migrate()` reject with `ContactsOfflineError`
+and report `OFFLINE_MESSAGE`, and a refresh checks the connection again. Contacts shows a notice
+with Try again, and refreshes when the shell's connection returns. Journaled operations that
+cannot reach the pod stay pending while the copy is shown and resume on the next load that
+reaches it; a recovery failure on a load that reached the pod still fails that load, as before.
+
+### Offline outbox
+
+`outbox.ts` keeps contacts added or edited offline in localStorage
+(`suite.contacts.outbox.v1.<WebID>\0<storage>`), as plain field values, never RDF. `create` and
+`update` validate the change and queue it instead of writing while offline, and also while
+earlier changes still wait, so the pod receives them in order. The visible state shows queued
+changes over the pod's (or the copy's) data, and `queued` counts them for the "waits on this
+device" line. Edits of one contact fold into one entry; an edit of a contact added offline folds
+into its add. Sign-out and Settings > Offline "Clear saved copies" keep the queue: it is unsent
+work, and replays when the same account signs in again.
+
+After a load that reached the pod (and when the shell's connection returns with changes queued),
+the controller replays the queue one entry at a time through the normal write queue: an add is
+the journaled `create` intent with the document URL chosen offline (an add already on the pod,
+saved by another tab or before a reload, is dropped without writing); an edit is a conditional
+update of the freshly loaded person (`If-Match`). Each edit remembers the value its fields had
+before it (`base`); a field the pod now holds with a third value was changed elsewhere, and the
+edit is dropped with `OfflineChangeConflict` ("wasn't saved: it was changed elsewhere"), as is an
+edit of a contact deleted meanwhile. Other refusals (4xx except 401/403/408/429) drop the entry
+with the usual write message; network, session and server errors stop the replay and keep the
+queue for the next load. An edit made while its contact's entry is being written queues behind
+it. If storage refuses the queue it is kept in this tab only, with a warning
+(`OUTBOX_MEMORY_MESSAGE`). Other tabs see the queue through the `storage` event.
+
+Not queued offline (they still need a connection): labels (including labels chosen in the add
+form), delete, Undo, trash, merge, import, migration and book creation.
 
 ## Trash
 

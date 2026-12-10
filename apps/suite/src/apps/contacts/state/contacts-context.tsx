@@ -29,6 +29,7 @@ import {
 import { browserIntentStorage } from "./journal";
 import { dismissedKey, dismissGroup, findDuplicates, readDismissed } from "./merge";
 import { ContactsReadCache, contactsCacheKey } from "./offline-cache";
+import { ContactsOutbox, contactsOutboxKey } from "./outbox";
 
 function browserStorage() {
   try {
@@ -98,6 +99,10 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
           },
         }),
       cache,
+      new ContactsOutbox(
+        browserStorage(),
+        contactsOutboxKey(session.session.webId, session.session.storageUrl),
+      ),
     );
     return controller;
   }, [session, cache]);
@@ -144,6 +149,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     const sync = (event: StorageEvent) => {
       if (event.key === starsKey(pod.webId)) syncStars();
       if (event.key === dismissedKey(pod.webId)) syncDismissed();
+      if (event.key === contactsOutboxKey(pod.webId, pod.storageUrl)) controller.outboxChanged();
       if (event.key?.startsWith(`solid-suite:contacts:intent:${encodeURIComponent(pod.webId)}:`)) {
         clearTimeout(timer);
         timer = setTimeout(() => {
