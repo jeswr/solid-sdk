@@ -36,6 +36,7 @@ import { type NoteAction, reduceNoteState } from "../state";
 import {
   NoteConflictError,
   NoteMoveBlockedError,
+  NoteMoveCleanupError,
   NoteMoveUncertainError,
   NotePermissionError,
 } from "./errors";
@@ -77,6 +78,16 @@ export interface NotesStoreOptions {
   fired?: FiredReminderStore;
   /** Told after this store saved version `from` of a note as version `to` (null: unknown). */
   saved?: (url: string, from: string, to: string | null) => void;
+}
+
+/** Where a move leaves a note; throws for a move that doesn't fit where it is. */
+function stateAfter(note: StoredNote, action: NoteAction) {
+  return reduceNoteState(
+    note.location === "trashed"
+      ? { status: "trashed", previous: note.previous ?? "active" }
+      : { status: note.location },
+    action,
+  );
 }
 
 /** Account-scoped I/O; every caller and listing URL is checked before it is used. */
@@ -394,12 +405,7 @@ export class NotesStore {
 
   private async move(note: StoredNote, action: NoteAction): Promise<StoredNote> {
     this.scope(note.url, note.location);
-    const state = reduceNoteState(
-      note.location === "trashed"
-        ? { status: "trashed", previous: note.previous ?? "active" }
-        : { status: note.location },
-      action,
-    );
+    const state = stateAfter(note, action);
     if (state.status === note.location) return note;
     const sourceEtag = note.etag;
     await this.assertMovable(note);
@@ -459,15 +465,26 @@ export class NotesStore {
       try {
         await this.remove(moved.url, moved.etag);
       } catch (cleanup) {
-        throw new AggregateError(
-          [error, cleanup],
-          "Move failed and its new copy could not be removed",
-          { cause: error },
-        );
+        throw new NoteMoveCleanupError([error, cleanup], { cause: error });
       }
       throw error;
     }
     return moved;
+  }
+
+  /**
+   * Where a move puts the note when its name is free there (a taken name gets a suffix);
+   * undefined when the move leaves it in place or no longer fits where it is.
+   */
+  destinationOf(note: StoredNote, action: NoteAction["type"]): string | undefined {
+    let state: ReturnType<typeof reduceNoteState>;
+    try {
+      state = stateAfter(note, { type: action });
+    } catch {
+      return undefined;
+    }
+    if (state.status === note.location) return undefined;
+    return `${this.containers[state.status]}${new URL(note.url).pathname.split("/").at(-1)}`;
   }
 
   archive(note: StoredNote): Promise<StoredNote> {
