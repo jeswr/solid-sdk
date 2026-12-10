@@ -20,6 +20,8 @@ import type { GrantRecord } from "./types";
 import { ACL, ODRL, UnsupportedAccessError } from "./vocab";
 import { aclLink, loadPermissions } from "./walk";
 
+const ROLE_RANK: Readonly<Record<"viewer" | "editor", number>> = { viewer: 0, editor: 1 };
+
 export type HistoryStatus = "granted" | "approving" | "denied" | "revoked" | "unknown";
 
 /** The ODRL grant an approval recorded: the exact places it shared and the role they got. */
@@ -292,6 +294,12 @@ export interface RevokeOutcome {
    * place, and goes when the last such approval is revoked.
    */
   keptForOther: readonly string[];
+  /**
+   * Places another active approval also gives the same recipient, but with a weaker role than
+   * this one did: the stronger role is removed in full, so the weaker access goes too until the
+   * place is shared again.
+   */
+  endedForOther: readonly string[];
 }
 
 /** A folder could not be checked all the way down, so copies of its access may be left. */
@@ -477,17 +485,19 @@ export async function revokeHistoryGrant(
   const copiesRemoved: string[] = [];
   const stillHeld: string[] = [];
   const keptForOther: string[] = [];
+  const endedForOther: string[] = [];
   if (current.revokedAt === undefined) {
     const records = await readRecordsDataset(options.fetch, storage);
     const unfinished = approvingGrantIds(records);
     // Another approval still active for the same recipient on the same place relies on that
-    // access, so it is left for that approval (sst-1ugk).
-    const otherwiseGranted = new Set(
-      historyFrom(records)
-        .filter(isActiveGrant)
-        .filter((other) => other.recipient === recipient && other.grant.url !== grant.url)
-        .flatMap((other) => other.grant.targets),
-    );
+    // access (sst-1ugk). Approvals only ever raise a role, so the place holds the strongest role
+    // any of them gave. It is left only when another approval gives a role at least as strong as
+    // this one's; when the other gives less, this approval's stronger role is removed in full
+    // rather than leave more access than the remaining approvals justify.
+    const otherRoles = historyFrom(records)
+      .filter(isActiveGrant)
+      .filter((other) => other.recipient === recipient && other.grant.url !== grant.url)
+      .flatMap((other) => Object.entries(other.grant.targetRoles));
     if (
       subjectOf(fresh.dataset, grant.url)
         .texts(ACCM.grantId)
@@ -497,9 +507,15 @@ export async function revokeHistoryGrant(
     const failed: { url: string; error: unknown }[] = [];
     const holding: string[] = [];
     for (const url of current.targets) {
-      if (otherwiseGranted.has(url)) {
-        keptForOther.push(url);
-        continue;
+      const others = otherRoles
+        .filter(([place]) => place === url)
+        .map(([, role]) => ROLE_RANK[role]);
+      if (others.length) {
+        if (Math.max(...others) >= ROLE_RANK[current.targetRoles[url] as "viewer" | "editor"]) {
+          keptForOther.push(url);
+          continue;
+        }
+        endedForOther.push(url);
       }
       // A place that was deleted has nothing to remove; one that can't be read stays listed as
       // not removed, and never blocks the places that can be.
@@ -600,7 +616,7 @@ export async function revokeHistoryGrant(
     RequiredAs.object(node, ACCM.revokedAt, when, LiteralFrom.dateTime);
     return true;
   });
-  return { removed, alreadyGone: gone, copiesRemoved, stillHeld, keptForOther };
+  return { removed, alreadyGone: gone, copiesRemoved, stillHeld, keptForOther, endedForOther };
 }
 
 const STATUS_TEXT: Readonly<Record<HistoryStatus, string>> = {

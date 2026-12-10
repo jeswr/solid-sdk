@@ -403,6 +403,7 @@ describe("revoking from the history", () => {
         copiesRemoved: [],
         stillHeld: [],
         keptForOther: [],
+        endedForOther: [],
       });
       expect(await agentsOn(memory, FOLDER)).toEqual([OWNER]);
       expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
@@ -445,6 +446,7 @@ describe("revoking from the history", () => {
       copiesRemoved: [],
       stillHeld: [],
       keptForOther: [FILE],
+      endedForOther: [],
     });
     expect(await agentsOn(memory, FILE)).toContain(BOB);
     expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
@@ -455,6 +457,102 @@ describe("revoking from the history", () => {
     expect(last.removed).toEqual([FILE]);
     expect(last.keptForOther).toEqual([]);
     expect(await agentsOn(memory, FILE)).not.toContain(BOB);
+  });
+
+  // PR 865 review: approvals only raise a role, so the place holds the strongest role any of
+  // them gave. Revoking keeps it only for another approval at least as strong; otherwise the
+  // role is removed in full, and revoking the other approval afterwards still succeeds.
+  describe.each([
+    ["editor", "viewer"],
+    ["viewer", "editor"],
+    ["viewer", "viewer"],
+    ["editor", "editor"],
+  ] as const)("first approval %s, second %s on the same place", (firstRole, secondRole) => {
+    const Grant2 = `${RECORDS}grant-2.ttl`;
+    const Receipt2 = `${RECORDS}receipt-3.ttl`;
+    const action = (role: string) => (role === "editor" ? "odrl:write" : "odrl:read");
+    function twoApprovals() {
+      const memory = pod();
+      memory.put(
+        RECORDS,
+        `${PREFIXES} <> a ldp:Container; ldp:contains <grant-1.ttl>, <receipt-1.ttl>, <grant-2.ttl>, <receipt-3.ttl>.`,
+      );
+      for (const [grant, receipt, id, role] of [
+        [GRANT, RECEIPT, "1", firstRole],
+        [Grant2, Receipt2, "2", secondRole],
+      ] as const) {
+        memory.put(
+          grant,
+          `${PREFIXES} <${grant}> a odrl:Agreement; odrl:assigner <${OWNER}>; odrl:assignee <${BOB}>;
+            odrl:permission [ a odrl:Permission; odrl:action ${action(role)}; odrl:target <${FILE}>; odrl:assignee <${BOB}> ];
+            accm:grantId "${id}"; dct:created "2026-11-0${id}T09:00:00Z"^^xsd:dateTime.`,
+        );
+        memory.put(
+          receipt,
+          `${PREFIXES} <${receipt}> a dpv:ConsentRecord; dpv:hasDataSubject <${OWNER}>;
+            dpv:hasRecipient <${BOB}>; dpv:hasConsentStatus dpv:ConsentGiven; dpv:hasPurpose dpv:ServiceProvision;
+            accm:grantRef <${grant}>; dct:created "2026-11-0${id}T09:00:00Z"^^xsd:dateTime.`,
+        );
+      }
+      const strongest = firstRole === "editor" || secondRole === "editor";
+      memory.put(
+        `${FILE}.acl`,
+        `${PREFIXES} ${ownerRule(FILE, false)} ${bobRule(FILE, false, strongest)}`,
+      );
+      return memory;
+    }
+    async function bobWrites(memory: ReturnType<typeof pod>) {
+      const body = memory.docs.get(`${FILE}.acl`)?.body ?? "";
+      const dataset = new Store([
+        ...(await parseRdf(body, "text/turtle", { baseIRI: `${FILE}.acl` })),
+      ]);
+      const acl = (name: string) => DataFactory.namedNode(`http://www.w3.org/ns/auth/acl#${name}`);
+      const bobRules = [...dataset.match(null, acl("agent"), DataFactory.namedNode(BOB))].map(
+        (quad) => quad.subject,
+      );
+      return bobRules.some((rule) => dataset.countQuads(rule, acl("mode"), acl("Write"), null) > 0);
+    }
+    const rank = { viewer: 0, editor: 1 } as const;
+
+    for (const order of ["first", "second"] as const) {
+      it(`revoking the ${order} approval, then the other`, async () => {
+        const memory = twoApprovals();
+        const entries = (await readAccessHistory(memory.fetch, ROOT)).filter(isActiveGrant);
+        const first = entries.find((entry) => entry.grant.url === GRANT);
+        const second = entries.find((entry) => entry.grant.url === Grant2);
+        if (!first || !second) throw new Error("Expected both approvals");
+        const [revoked, other] = order === "first" ? [first, second] : [second, first];
+        const [revokedRole, otherRole] =
+          order === "first" ? [firstRole, secondRole] : [secondRole, firstRole];
+        const writesBefore = await bobWrites(memory);
+        const outcome = await revokeHistoryGrant(revoked, options(memory));
+        if (rank[otherRole] >= rank[revokedRole]) {
+          // The other approval is at least as strong: Bob keeps exactly the role he had.
+          expect(outcome).toMatchObject({ removed: [], keptForOther: [FILE], endedForOther: [] });
+          expect(await agentsOn(memory, FILE)).toContain(BOB);
+          expect(await bobWrites(memory)).toBe(writesBefore);
+        } else {
+          // The other approval is weaker: never leave the stronger role behind.
+          expect(outcome).toMatchObject({
+            removed: [FILE],
+            keptForOther: [],
+            endedForOther: [FILE],
+          });
+          expect(await agentsOn(memory, FILE)).not.toContain(BOB);
+        }
+        expect(
+          await terms(memory, revoked.grant.url, "https://jeswr.org/ns/accm#revokedAt"),
+        ).toEqual([NOW.toISOString()]);
+        // Revoking the remaining approval always succeeds and leaves Bob nothing.
+        const last = await revokeHistoryGrant(other, options(memory));
+        expect(last.keptForOther).toEqual([]);
+        expect(last.endedForOther).toEqual([]);
+        expect(await agentsOn(memory, FILE)).not.toContain(BOB);
+        expect(await terms(memory, other.grant.url, "https://jeswr.org/ns/accm#revokedAt")).toEqual(
+          [NOW.toISOString()],
+        );
+      });
+    }
   });
 
   it("counts a 404 as gone only when the access document and folder listing agree (sst-67pi)", async () => {
@@ -790,6 +888,7 @@ describe("revoking a folder approval whose rules were copied into items inside i
       copiesRemoved: [Run],
       stillHeld: [],
       keptForOther: [],
+      endedForOther: [],
     });
     expect((await agentsOn(memory, Run)).sort()).toEqual([CAROL, OWNER].sort());
     expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([

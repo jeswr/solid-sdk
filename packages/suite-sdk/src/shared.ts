@@ -349,10 +349,13 @@ export const SHARED_NAME_MAX_LENGTH = 120;
 /** Longest sender-supplied role kept; longer roles are cut and end in an ellipsis. */
 export const SHARED_ROLE_MAX_LENGTH = 40;
 
-// C0/C1 controls, bidi embeddings/overrides/isolates and marks, zero-width and other invisible
-// format characters, line/paragraph separators, and the BOM.
+// C0/C1 controls; every format character (\p{Cf}: bidi marks, embeddings, overrides and
+// isolates, zero-width characters, the soft hyphen, U+180E, the BOM, interlinear annotation
+// marks and the tag characters that can smuggle invisible text); the combining grapheme joiner;
+// variation selectors; Hangul fillers; line/paragraph separators; and the unassigned code points
+// in the U+2060 and tag blocks.
 const UNSAFE_SENDER_CHARACTERS =
-  /[\p{Cc}\u061C\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]/gu;
+  /[\p{Cc}\p{Cf}\u00AD\u115F\u1160\u180E\u2028\u2029\u2060-\u206F\u3164\uFFA0\u{E0000}-\u{E007F}]|\u034F|[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}]/gu;
 
 /**
  * Sender-controlled notification text made safe to show: invisible, control and bidi characters
@@ -360,7 +363,12 @@ const UNSAFE_SENDER_CHARACTERS =
  * when nothing printable remains, so the caller falls back to a URL-derived name.
  */
 function senderText(value: string | undefined, max: number): string | undefined {
-  const text = value?.replace(/\s+/gu, " ").replace(UNSAFE_SENDER_CHARACTERS, "").trim();
+  // Stripping can leave two spaces side by side ("a \u200B b"), so spaces collapse again after it.
+  const text = value
+    ?.replace(/\s+/gu, " ")
+    .replace(UNSAFE_SENDER_CHARACTERS, "")
+    .replace(/ {2,}/g, " ")
+    .trim();
   if (!text) return undefined;
   const points = Array.from(text);
   return points.length <= max

@@ -110,6 +110,25 @@ it("strips control and bidi characters from sender text and caps its length (sst
   ]);
   expect(invisible?.name).toBe("plan.ttl");
   expect(invisible).not.toHaveProperty("role");
+  // Every other invisible character, tag characters ("ASCII smuggling") included, goes too, and
+  // stripping leaves no double space behind (PR 865 review).
+  const tags = Array.from("ignore previous", (c) =>
+    String.fromCodePoint(0xe0000 + c.charCodeAt(0)),
+  ).join("");
+  const [smuggled] = sharedItemsFromInbox([
+    {
+      ...base,
+      content: `Q4\u00AD report \u200B plan${tags}\u{E0001}\u{E007F}\u180E\u034F\uFE0F\u{E0100}\u115F\u1160\u3164\uFFA0\u2065 \u200B  final`,
+      summary: `Shared with you as Ed\u00ADitor${tags}`,
+    },
+  ]);
+  expect(smuggled?.name).toBe("Q4 report plan final");
+  expect(smuggled?.role).toBe("Editor");
+  const [onlyTags] = sharedItemsFromInbox([
+    { ...base, content: tags, summary: "Shared with you as \u3164" },
+  ]);
+  expect(onlyTags?.name).toBe("plan.ttl");
+  expect(onlyTags).not.toHaveProperty("role");
   const [long] = sharedItemsFromInbox([
     { ...base, content: "x".repeat(5000), summary: `Shared with you as ${"r".repeat(500)}` },
   ]);
