@@ -180,6 +180,8 @@ export const de = {
       "in-progress": "Eine Anmeldung läuft bereits.",
       "locked-out":
         "Zu viele Entsperrversuche. Entsperre dein Gerät mit seinem Code und versuche es dann erneut.",
+      "storage-full":
+        "Auf diesem Gerät sind zu viele Anmeldungen gespeichert. Melde dich von diesem Konto ab und dann erneut an.",
       "invalid-identity":
         "Dieses Konto benötigt eine WebID und einen Pod-Speicher, um Solid Suite zu nutzen.",
       failed: "Anmeldung fehlgeschlagen. Bitte erneut versuchen.",

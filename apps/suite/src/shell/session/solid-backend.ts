@@ -32,6 +32,7 @@ import {
   type NativeRefreshTokenStore,
   type SecureStore,
   type SecureStorePlugin,
+  secureStoreFailure,
   type UnlockRefusal,
   unlockRefusal,
 } from "@jeswr/suite-native";
@@ -171,6 +172,10 @@ function signInFailure(error: unknown): SignInError {
   // The stored session survives a refused unlock (MOB-P4 S12); signing in again retries it.
   const refusal = unlockRefusal(error);
   if (refusal) return refusedUnlock(refusal);
+  // sst-06gd: the native store's key cap counts grants, and pod-auth keeps superseded grants
+  // until logout, so a new grant can fail to store after its code was redeemed. Signing out of
+  // the account revokes and deletes them all.
+  if (secureStoreFailure(error) === "full") return new SignInError("storage-full");
   if (
     error instanceof Error &&
     ["AbortError", "CodeRequestCancelledError", "UserCancelledError"].includes(error.name)

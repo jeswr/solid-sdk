@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
-import { SecureStoreError } from "./errors.js";
+import { SecureStoreError, type SecureStoreErrorCode } from "./errors.js";
 import type { SecureStore } from "./secure-store.js";
 
 /**
@@ -47,18 +47,26 @@ const UNLOCK_CODES: ReadonlySet<string> = new Set(["cancelled", "background", "l
 export type UnlockRefusal = "cancelled" | "background" | "lockout";
 
 /**
+ * The secure-store code of a failure, or of the failure it wraps (pod-auth wraps storage errors),
+ * looking at most three errors deep; undefined for anything else.
+ */
+export function secureStoreFailure(error: unknown): SecureStoreErrorCode | undefined {
+  for (let current = error, depth = 0; depth < 3; depth++) {
+    if (current instanceof SecureStoreError) return current.code;
+    if (!(current instanceof Error)) return undefined;
+    current = current.cause;
+  }
+  return undefined;
+}
+
+/**
  * The refused-unlock code of a failure (or of the failure it wraps, as pod-auth's storage errors
  * do): `cancelled`, `background` or `lockout`, else undefined. `lockout` means the platform
  * stopped offering biometrics after too many attempts: tell the user to unlock the device itself.
  */
 export function unlockRefusal(error: unknown): UnlockRefusal | undefined {
-  for (let current = error, depth = 0; depth < 3; depth++) {
-    if (current instanceof SecureStoreError)
-      return UNLOCK_CODES.has(current.code) ? (current.code as UnlockRefusal) : undefined;
-    if (!(current instanceof Error)) return undefined;
-    current = current.cause;
-  }
-  return undefined;
+  const code = secureStoreFailure(error);
+  return code !== undefined && UNLOCK_CODES.has(code) ? (code as UnlockRefusal) : undefined;
 }
 
 /**

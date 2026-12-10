@@ -178,6 +178,8 @@ export const pt = {
       "in-progress": "Já está a decorrer um início de sessão.",
       "locked-out":
         "Demasiadas tentativas de desbloqueio. Desbloqueie o dispositivo com o código e tente novamente.",
+      "storage-full":
+        "Este dispositivo guarda demasiados inícios de sessão. Termine sessão nesta conta e volte a iniciar sessão.",
       "invalid-identity":
         "Esta conta precisa de um WebID e de um armazenamento de pod para usar o Solid Suite.",
       failed: "Não foi possível iniciar sessão. Tente novamente.",

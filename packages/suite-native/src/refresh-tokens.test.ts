@@ -9,6 +9,7 @@ import {
   refreshTokenKey,
   SecureStoreError,
   type SecureStorePlugin,
+  secureStoreFailure,
   unlockRefusal,
 } from "./index.js";
 
@@ -396,6 +397,7 @@ describe("isUnlockRefused", () => {
     ["lockout", true],
     ["unavailable", false],
     ["stale", false],
+    ["full", false],
     ["failed", false],
   ] as const)("%s: %s, directly and wrapped", (refused, expected) => {
     const error = new SecureStoreError(refused);
@@ -405,6 +407,7 @@ describe("isUnlockRefused", () => {
     const code = expected ? refused : undefined;
     expect(unlockRefusal(error)).toBe(code);
     expect(unlockRefusal(new Error("Session storage failed", { cause: error }))).toBe(code);
+    expect(secureStoreFailure(new Error("Session storage failed", { cause: error }))).toBe(refused);
   });
 
   test("other failures are not refused unlocks", () => {
@@ -420,5 +423,7 @@ describe("isUnlockRefused", () => {
     expect(isUnlockRefused(deep)).toBe(false);
     expect(unlockRefusal(deep)).toBeUndefined();
     expect(unlockRefusal("lockout")).toBeUndefined();
+    expect(secureStoreFailure(deep)).toBeUndefined();
+    expect(secureStoreFailure(new Error("x"))).toBeUndefined();
   });
 });

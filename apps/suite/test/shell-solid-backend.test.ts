@@ -774,6 +774,24 @@ describe("native Solid shell over pod-auth", () => {
       expect(h.manager.add).not.toHaveBeenCalled();
     });
 
+    it("a full secure store says so, so the user can sign out to free it (sst-06gd)", async () => {
+      vi.stubGlobal("window", {});
+      nativeBindings.secureItems.clear();
+      const h = nativeHarness();
+      h.manager.restoreAll.mockResolvedValue([]);
+      // pod-auth wraps the storage error of the new grant's write.
+      h.manager.add.mockImplementationOnce(async () => {
+        await h.config().refreshTokens?.set(grant, "new-token");
+        return h.commit(alice);
+      });
+      nativeBindings.secureStore.set.mockRejectedValueOnce(
+        Object.assign(new Error("full"), { code: "full" }),
+      );
+      await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toMatchObject({
+        code: "storage-full",
+      });
+    });
+
     it("a storage failure on the repeated unlock reports unavailable once, then signs in", async () => {
       const h = await lockedBob().start();
       nativeBindings.secureStore.get.mockRejectedValueOnce(

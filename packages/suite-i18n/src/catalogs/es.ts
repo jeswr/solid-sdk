@@ -181,6 +181,8 @@ export const es = {
       "in-progress": "Ya hay un inicio de sesión en curso.",
       "locked-out":
         "Demasiados intentos de desbloqueo. Desbloquea el dispositivo con su código y vuelve a intentarlo.",
+      "storage-full":
+        "Este dispositivo guarda demasiados inicios de sesión. Cierra la sesión de esta cuenta y vuelve a iniciarla.",
       "invalid-identity":
         "Esta cuenta necesita un WebID y un almacenamiento de pod para usar Solid Suite.",
       failed: "No pudimos iniciar sesión. Inténtalo de nuevo.",
