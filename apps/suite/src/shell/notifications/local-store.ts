@@ -57,6 +57,19 @@ export function createLocalNotificationStore(
     });
     return database;
   };
+  /**
+   * Forget the connection so the next use opens a fresh one, closing it first: a connection
+   * left open until garbage collection would block a later deleteDatabase ("Clear saved
+   * copies") that its versionchange handler does not reach.
+   */
+  const drop = async () => {
+    const previous = database;
+    database = undefined;
+    await previous?.then(
+      (db) => db.close(),
+      () => {},
+    );
+  };
   const read = async () => {
     if (unavailable) return;
     try {
@@ -81,7 +94,7 @@ export function createLocalNotificationStore(
       if (strict && factory && unavailable) {
         // A retry gets a fresh attempt instead of inheriting an earlier failure.
         unavailable = false;
-        database = undefined;
+        await drop();
       }
       await read();
       if (strict && factory && unavailable) throw new Error("Notification storage is unavailable");
@@ -99,7 +112,7 @@ export function createLocalNotificationStore(
         } catch (error) {
           if (strict) {
             strict.revert();
-            database = undefined;
+            await drop();
             throw error;
           }
           unavailable = true;
@@ -165,7 +178,7 @@ export function createLocalNotificationStore(
         // failure, which would leave the rows on disk.
         if (factory && unavailable) {
           unavailable = false;
-          database = undefined;
+          await drop();
         }
         // Never create an account's database just to find it empty: where the browser lists its
         // databases, one that is not there holds nothing to delete. Without the list, open it.

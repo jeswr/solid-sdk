@@ -265,3 +265,42 @@ it("opens the database to remove when the browser cannot list databases (review 
     expect(await createLocalNotificationStore("unlisted", factory).list(signal)).toEqual([]);
   }
 });
+
+it("closes the connection an earlier failure left open before reopening to remove (review L8)", async () => {
+  const { createRequire } = await import("node:module");
+  const fake = createRequire(
+    new URL("../../../packages/solid-offline/package.json", import.meta.url),
+  )("fake-indexeddb") as { IDBFactory: new () => IDBFactory; IDBDatabase: typeof IDBDatabase };
+  const factory = new fake.IDBFactory();
+  const store = createLocalNotificationStore("stale", factory);
+  const [first, second] = demoNotifications() as [SuiteNotification, SuiteNotification];
+  await store.add(first);
+  // A failed write marks storage unavailable while its connection stays open.
+  const original = fake.IDBDatabase.prototype.transaction;
+  const transaction = vi
+    .spyOn(fake.IDBDatabase.prototype, "transaction")
+    .mockImplementation(function (this: IDBDatabase, ...args: Parameters<typeof original>) {
+      if (args[1] === "readwrite") throw new Error("quota");
+      return original.apply(this, args);
+    });
+  await store.add(second);
+  transaction.mockRestore();
+  const close = vi.spyOn(fake.IDBDatabase.prototype, "close");
+  const open = vi.spyOn(factory, "open");
+  await store.remove(() => true);
+  expect(close).toHaveBeenCalledOnce();
+  expect(close.mock.invocationCallOrder[0]).toBeLessThan(
+    open.mock.invocationCallOrder[0] as number,
+  );
+  close.mockRestore();
+  // Nothing else holds the database open: deleting it is not blocked.
+  const blocked = vi.fn();
+  await store.list(new AbortController().signal);
+  await new Promise<void>((resolve, reject) => {
+    const request = factory.deleteDatabase("suite-notifications-stale");
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+    request.onblocked = blocked;
+  });
+  expect(blocked).not.toHaveBeenCalled();
+});
