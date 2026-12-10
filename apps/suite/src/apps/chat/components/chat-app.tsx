@@ -22,7 +22,7 @@ import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
 import { classifyChatError, ownAttachment, type Room } from "../lib/client";
-import { attachmentLabel } from "../lib/text";
+import { attachmentLabel, personLabel } from "../lib/text";
 import {
   ChatProvider,
   useAsync,
@@ -67,12 +67,26 @@ export function useProfile(webId: string) {
 }
 export function PersonName({ webId }: { webId: string }) {
   const { displayName } = useProfile(webId);
-  return <>{displayName || webId || "Unknown author"}</>;
+  return <>{displayName || (webId ? personLabel(webId) : "Unknown author")}</>;
 }
-/** Remove, named for the person as the details pane shows them. */
-function MemberRemove({ room, webId }: { room: Room; webId: string }) {
+/**
+ * One member in the details pane: their profile name, or a plain label while it loads or when
+ * the profile has none, never their WebID. Where the host is not already in the label, it is
+ * shown under the name so two people with the same name can be told apart.
+ */
+function MemberRow({ room, webId, actor }: { room: Room; webId: string; actor: string }) {
   const { displayName } = useProfile(webId);
-  return <RemoveMember room={room} webId={webId} name={displayName || webId} />;
+  const name = displayName || personLabel(webId);
+  const host = URL.canParse(webId) ? new URL(webId).host : "";
+  return (
+    <li>
+      <strong>{name}</strong>
+      {host && !name.includes(host) && <span className="chat-member-host">{host}</span>}
+      {canRemoveMember(room, actor, webId) && (
+        <RemoveMember room={room} webId={webId} name={name} />
+      )}
+    </li>
+  );
 }
 export function RoomName({ room }: { room: Room }) {
   const { session } = useChat();
@@ -204,17 +218,7 @@ function Details({ url }: { url: string }) {
       ) : (
         <ul>
           {room.data?.members.map((webId) => (
-            <li key={webId}>
-              <strong>
-                <PersonName webId={webId} />
-              </strong>
-              <a href={webId} target="_blank" rel="noopener noreferrer nofollow">
-                {webId}
-              </a>
-              {room.data && canRemoveMember(room.data, session.webId, webId) && (
-                <MemberRemove room={room.data} webId={webId} />
-              )}
-            </li>
+            <MemberRow key={webId} room={room.data as Room} webId={webId} actor={session.webId} />
           ))}
         </ul>
       )}

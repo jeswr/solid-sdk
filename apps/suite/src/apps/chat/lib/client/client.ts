@@ -65,7 +65,7 @@ import {
   type SearchMessage,
   type SearchSnippet,
 } from "../search";
-import { attachmentLinks } from "../text";
+import { attachmentLinks, personLabel } from "../text";
 import { aggregateReactions, type ReactionSummary } from "../timeline";
 import {
   deliverInvitations,
@@ -981,10 +981,9 @@ export class ChatClient {
   profile(webId: string): Promise<string> {
     let pending = this.profiles.get(webId);
     if (!pending) {
-      pending = loadProfileName(this.fetch, this.publicFetch, this.storageUrl, webId).catch(() => {
-        const url = new URL(webId);
-        return `${url.host}${url.pathname}${url.hash}`;
-      });
+      pending = loadProfileName(this.fetch, this.publicFetch, this.storageUrl, webId).catch(() =>
+        personLabel(webId),
+      );
       pending = pending.then((name) => {
         this.resolvedNames.set(webId, name);
         return name;

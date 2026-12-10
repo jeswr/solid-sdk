@@ -28,6 +28,9 @@ import { RoomView } from "../src/apps/chat/components/room";
 const ROOT = "https://alice.example/";
 const ME = `${ROOT}profile#me`;
 const BOB = "https://bob.example/#me";
+/** How the details pane labels Bob and Carol, whose profiles give no name. */
+const BOB_LABEL = "bob.example";
+const CAROL_LABEL = "carol.example";
 const CAROL = "https://carol.example/#me";
 afterEach(() => {
   vi.restoreAllMocks();
@@ -49,7 +52,10 @@ async function details(url: string) {
   const view = await mount(h(ChatApp, { children: h(RoomView, { url }) }));
   await key(view.host.querySelector("main") as HTMLElement, "]");
   const pane = () => view.host.querySelector(".chat-details") as HTMLElement;
-  await vi.waitFor(() => expect(pane().textContent).toContain(BOB));
+  await vi.waitFor(() => expect(pane().textContent).toContain(BOB_LABEL));
+  // Plain language: names (or a plain label), never a WebID.
+  expect(pane().textContent).not.toContain("#me");
+  expect(pane().textContent).not.toContain("https://");
   return { view, pane };
 }
 const buttons = (root: ParentNode, name: string) =>
@@ -80,7 +86,15 @@ it("removes a member after confirmation, and keeps them listed when cancelled", 
   const { pane } = await details(room.url);
   // One Remove per other member; none for the creator.
   expect(buttons(pane(), "Remove")).toHaveLength(2);
-  const bobItem = [...pane().querySelectorAll("li")].find((li) => li.textContent?.includes(BOB));
+  const bobItem = [...pane().querySelectorAll("li")].find((li) =>
+    li.textContent?.includes(BOB_LABEL),
+  );
+  // A named member shows their name, with their host underneath to tell same names apart.
+  const aliceItem = [...pane().querySelectorAll("li")].find(
+    (li) => li.querySelector("strong")?.textContent === "Alice",
+  );
+  expect(aliceItem?.querySelector(".chat-member-host")?.textContent).toBe("alice.example");
+  expect(bobItem?.querySelector(".chat-member-host")).toBeNull();
   // Each Remove button is named for its person, by name rather than address once known.
   const bobName = bobItem?.querySelector("strong")?.textContent;
   expect(buttons(bobItem as HTMLElement, "Remove")[0]?.getAttribute("aria-label")).toBe(
@@ -90,12 +104,12 @@ it("removes a member after confirmation, and keeps them listed when cancelled", 
   expect(dialog()?.textContent).toContain("Messages and files they already shared stay");
   await click(buttons(dialog() as HTMLElement, "Cancel")[0] as Element);
   await vi.waitFor(() => expect(dialog()).toBeNull());
-  expect(pane().textContent).toContain(BOB);
+  expect(pane().textContent).toContain(BOB_LABEL);
   await click(buttons(bobItem as HTMLElement, "Remove")[0] as Element);
   await click(buttons(dialog() as HTMLElement, "Remove")[0] as Element);
-  await vi.waitFor(() => expect(pane().textContent).not.toContain(BOB));
+  await vi.waitFor(() => expect(pane().textContent).not.toContain(BOB_LABEL));
   expect(dialog()).toBeNull();
-  expect(pane().textContent).toContain(CAROL);
+  expect(pane().textContent).toContain(CAROL_LABEL);
   expect((await client.room(room.url)).members).toEqual([ME, CAROL].sort());
 });
 

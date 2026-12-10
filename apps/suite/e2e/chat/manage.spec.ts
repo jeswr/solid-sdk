@@ -4,6 +4,7 @@ import { createRoom, resetChatDemo } from "./helpers";
 
 // Removing people and deleting attachments from the room's details pane.
 const BOB = "https://bob.example.org/profile/card#me";
+const BOB_LABEL = "bob.example.org";
 test.use({ locale: "en" });
 test.beforeEach(async ({ page }) => {
   await resetChatDemo(page);
@@ -33,7 +34,9 @@ test("the room's creator removes a person, who is then no longer a member", asyn
   const details = await openDetails(page);
   // The creator has no Remove for themselves; each Remove is named for its person.
   await expect(details.getByRole("button", { name: /^Remove / })).toHaveCount(1);
-  const bob = details.getByRole("listitem").filter({ hasText: BOB });
+  // Members show by name or a plain label, never by WebID.
+  await expect(details.getByText(BOB)).toHaveCount(0);
+  const bob = details.getByRole("listitem").filter({ hasText: BOB_LABEL });
   const name = await bob.locator("strong").innerText();
   await bob.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
   const confirm = page.getByRole("alertdialog");
@@ -41,7 +44,7 @@ test("the room's creator removes a person, who is then no longer a member", asyn
   await confirm.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(confirm).toBeHidden();
   await expect(page.getByText("Removed from this room", { exact: true })).toBeVisible();
-  await expect(details.getByText(BOB)).toHaveCount(0);
+  await expect(details.getByText(BOB_LABEL)).toHaveCount(0);
   await expect(page.getByRole("list", { name: "1 member", exact: true })).toBeVisible();
 });
 
