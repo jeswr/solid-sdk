@@ -42,6 +42,12 @@ export function formerChatOutboxNamespace(storageUrl: string): string | undefine
   const former = hashNamespace(storageUrl);
   return former === chatOutboxNamespace(storageUrl) ? undefined : former;
 }
+/**
+ * The per-WebID lock the one-time moves into the queue (legacy localStorage copies, the former
+ * namespace) run under. Discarding unsent Chat takes it too, so a move in another tab cannot
+ * write a row back after the discard read past it (review r8 L3).
+ */
+export const chatMigrateLock = (webId: string) => `solid-suite:chat-migrate:${webId}`;
 function hashNamespace(storageUrl: string): string {
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
@@ -420,7 +426,7 @@ export class ChatOutbox {
       await this.adopt(connection);
     };
     if (typeof navigator !== "undefined" && navigator.locks)
-      await navigator.locks.request(`solid-suite:chat-migrate:${this.client.webId}`, run);
+      await navigator.locks.request(chatMigrateLock(this.client.webId), run);
     else await run();
   }
   /**
@@ -435,17 +441,18 @@ export class ChatOutbox {
       await former.ready;
       for (const item of former.pending()) {
         if (item.guard?.tag !== TAG) continue;
-        // A read that fails, or finds no body, may pass: the row stays for the next mount.
-        // Only a body that was read and is not a chat intent is dropped (review L4).
+        // A read that fails may pass: the row stays for the next mount (review L4). A read
+        // that succeeds and finds no body, or a body that is not a chat intent, never changes
+        // (nothing writes to the former queue any more): that row is dropped (#872 F4).
         let body: Uint8Array | null;
         try {
           body = await former.localBody(item.id);
         } catch {
           continue;
         }
-        if (body === null) continue;
         let intent: Outgoing;
         try {
+          if (body === null) throw new TypeError("No chat intent body");
           intent = this.decode(body, item.url);
         } catch {
           await former.discard(item.id);

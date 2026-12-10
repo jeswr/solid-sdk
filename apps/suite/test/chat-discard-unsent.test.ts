@@ -142,10 +142,11 @@ describe("discardUnsentChat (PR 601 F6, F14)", () => {
       open: fresh.open.bind(fresh),
       databases: () => Promise.reject(new DOMException("unsupported", "NotSupportedError")),
     }) as IDBFactory;
+    // Opening a queue it cannot see may create its database: an empty one is deleted again.
+    expect(await countUnsentChat({ webId: other, storageUrl }, unlisted)).toBe(0);
+    expect(await fresh.databases()).toEqual([]);
     await discardUnsentChat({ webId: other, storageUrl }, unlisted);
-    expect((await fresh.databases()).map(({ name }) => name)).toEqual([
-      `solid-offline-outbox:${chatOutboxNamespace(storageUrl)}:${encodeURIComponent(other)}`,
-    ]);
+    expect(await fresh.databases()).toEqual([]);
   });
 
   it("never rejects when the queue cannot open, and closes it", async () => {
@@ -161,5 +162,137 @@ describe("discardUnsentChat (PR 601 F6, F14)", () => {
       },
     } as unknown as IDBFactory;
     await expect(discardUnsentChat({ webId, storageUrl }, broken)).resolves.toBeUndefined();
+  });
+
+  describe("leaves no database named after the WebID, and reaches older spellings (r8 L2)", () => {
+    const database = (namespace: string, identity = webId) =>
+      `solid-offline-outbox:${namespace}:${encodeURIComponent(identity)}`;
+    const names = async () => (await idb.databases()).map(({ name }) => name).sort();
+    /** Queue a record under a namespace, as some version of Chat (or another app) did. */
+    async function queue(
+      namespace: string | undefined,
+      body: string | undefined,
+      tag = "chat.message.v1",
+    ) {
+      const outbox = createOutbox({ webId, idb, ...(namespace ? { namespace } : {}) });
+      await outbox.ready;
+      await outbox.enqueue({
+        url: `${storageUrl}chat/rooms/a/2026/06/01/chat.ttl`,
+        guard: { tag },
+        ...(body === undefined
+          ? { op: "delete" as const }
+          : { op: "write" as const, body, contentType: "application/json" }),
+      });
+      outbox.close();
+    }
+    const intent = (value: Record<string, unknown>) => JSON.stringify({ webId, ...value });
+
+    it("deletes the emptied queues and only this root's rows under older spellings", async () => {
+      stubLocalStorage();
+      const current = chatOutboxNamespace(storageUrl);
+      const older = formerChatOutboxNamespace("https://Alice.example") as string;
+      const oldest = formerChatOutboxNamespace("https://alice.example:443/") as string;
+      const second = chatOutboxNamespace(otherStorage);
+      const unused = chatOutboxNamespace("https://carol.example/");
+      await queue(current, intent({ storageUrl }));
+      // An older spelling's queue also holds rows it cannot tell are this root's: they stay.
+      await queue(older, intent({ storageUrl: "https://Alice.example" }));
+      await queue(older, intent({ storageUrl: otherStorage }));
+      await queue(older, JSON.stringify({ webId: other, storageUrl }));
+      await queue(older, intent({ storageUrl: 7 }));
+      await queue(older, "null");
+      await queue(older, "{corrupt");
+      await queue(older, undefined);
+      await queue(older, intent({ storageUrl }), "other.tag");
+      await queue(oldest, intent({ storageUrl: "https://alice.example:443/" }));
+      // Another storage of the same WebID, an unused queue, the shell's and another app's.
+      await queue(second, intent({ storageUrl: otherStorage }));
+      createOutbox({ webId, idb, namespace: unused }).close();
+      await queue(undefined, intent({ storageUrl }));
+      await queue("notes", intent({ storageUrl }));
+      const bob = createOutbox({ webId: other, idb, namespace: current });
+      await bob.ready;
+      bob.close();
+      await new Promise((resolve) => {
+        const opening = idb.open("unrelated");
+        opening.onsuccess = () => {
+          opening.result.close();
+          resolve(undefined);
+        };
+      });
+      const before = await names();
+
+      expect(await countUnsentChat({ webId, storageUrl }, idb, false)).toBe(3);
+      expect(await names()).toEqual(before);
+      await discardUnsentChat({ webId, storageUrl }, idb);
+
+      expect(await countUnsentChat({ webId, storageUrl }, idb, false)).toBe(0);
+      expect(await names()).toEqual(
+        [
+          database(older),
+          database(second),
+          database(unused),
+          `solid-offline-outbox:${encodeURIComponent(webId)}`,
+          database("notes"),
+          database(current, other),
+          "unrelated",
+        ].sort(),
+      );
+      const kept = createOutbox({ webId, idb, namespace: older });
+      await kept.ready;
+      expect(kept.pending()).toHaveLength(7);
+      kept.close();
+      expect(await pending(webId, otherStorage)).toHaveLength(1);
+    });
+
+    it("keeps an emptied queue's database without Web Locks, as a write may be on its way", async () => {
+      stubLocalStorage();
+      vi.stubGlobal("navigator", undefined);
+      await queue(chatOutboxNamespace(storageUrl), intent({ storageUrl }));
+      await discardUnsentChat({ webId, storageUrl }, idb);
+      expect(await pending(webId, storageUrl)).toEqual([]);
+      expect(await names()).toEqual([database(chatOutboxNamespace(storageUrl))]);
+    });
+
+    it("never recreates a queue another tab deleted meanwhile", async () => {
+      stubLocalStorage();
+      await queue(chatOutboxNamespace(storageUrl), intent({ storageUrl }));
+      const racing = Object.assign(Object.create(idb), {
+        databases: idb.databases.bind(idb),
+        deleteDatabase: idb.deleteDatabase.bind(idb),
+        open(name: string, version?: number) {
+          if (version !== undefined) return idb.open(name, version);
+          // The emptiness check runs after another discard deleted the database.
+          const request = idb.deleteDatabase(name);
+          const opening = {} as IDBOpenDBRequest;
+          request.onsuccess = () => {
+            const real = idb.open(name);
+            real.onupgradeneeded = (event) => {
+              Object.defineProperty(opening, "transaction", { value: real.transaction });
+              opening.onupgradeneeded?.call(real, event as IDBVersionChangeEvent);
+            };
+            real.onsuccess = (event) => {
+              Object.defineProperty(opening, "result", { value: real.result });
+              opening.onsuccess?.call(real, event);
+            };
+            real.onerror = (event) => {
+              Object.defineProperty(opening, "error", { value: real.error });
+              opening.onerror?.call(real, event);
+            };
+          };
+          return opening;
+        },
+      }) as IDBFactory;
+      await discardUnsentChat({ webId, storageUrl }, racing);
+      expect(await names()).toEqual([]);
+    });
+
+    it("never rejects when the lock manager refuses", async () => {
+      stubLocalStorage();
+      vi.stubGlobal("navigator", {
+        locks: { request: () => Promise.reject(new DOMException("no", "SecurityError")) },
+      });
+      await expect(discardUnsentChat({ webId, storageUrl }, idb)).resolves.toBeUndefined();
+    });
   });
 });
