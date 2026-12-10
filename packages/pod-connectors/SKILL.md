@@ -408,8 +408,8 @@ text port stays bounded, and MAX_FILE_BYTES applies to non-streaming uploads onl
 Reuse `calendarEvents`, `personDocument`/`writeContactIndex`, Gmail's shared system-label map,
 `DriveMetadata`/`binaryType` and `createMailWriter`; do not fork their mapping/layouts.
 Escape every path segment with mail `pathId`, reject empty/dot/traversal/absolute paths,
-and keep Drive metadata in a separate tree from copied source files. Raw Records.json is
-unsupported; list unknown products on the report. Fit uses the existing ExerciseAction
+and keep Drive metadata in a separate tree from copied source files. Raw Records.json becomes derived stays
+(README "Raw location points"; never store the track or device; derive per device; window = each device's second to second-to-last accepted point, file-wide, so one edge record never widens it; prune only stays wholly inside it or re-derived and left out; only the window-opening device's head may continue a stored stay, and only one that began before the window); list unknown products on the report. Fit uses the existing ExerciseAction
 activity model with typed daily metrics. Synthetic fixtures only, including a generated
 >50 MiB stream and 100% branch coverage for reader/dispatch modules.
 

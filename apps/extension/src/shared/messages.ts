@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 /**
  * The message protocol shared across the four contexts (MAIN-world inject, ISOLATED
  * content script, service worker, popup). All payloads MUST be JSON-serialisable —
@@ -245,6 +246,25 @@ export type OriginGrantRequest =
       readonly expiresAt: number;
     };
 
+/**
+ * Extension settings. Accepted only from this extension's own top-level settings page
+ * (`options/options.html`): never a web page, content script, another extension or any
+ * other extension page.
+ */
+export type SettingsRequest =
+  | { readonly type: 'SOLID_SETTINGS_GET' }
+  | {
+      readonly type: 'SOLID_SETTINGS_SET_CLIENT_ID_MODE';
+      /** `dcr` or `document`; the worker validates the value against that closed set. */
+      readonly clientIdMode: 'dcr' | 'document';
+    };
+
+export interface SettingsResponse {
+  readonly ok?: boolean;
+  readonly clientIdMode?: 'dcr' | 'document';
+  readonly error?: string;
+}
+
 /** Worker-to-ISOLATED message; never exposed to the MAIN world. */
 export interface FormFillTrigger {
   readonly type: 'SOLID_FORMFILL_TRIGGER';
@@ -297,6 +317,7 @@ export type WorkerRequest =
   | FormFillPreviewRequest
   | FormFillReport
   | OriginGrantRequest
+  | SettingsRequest
   | ProfileRequest
   | FetchRequest
   | LoginRequest

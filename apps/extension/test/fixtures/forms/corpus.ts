@@ -172,11 +172,128 @@ export const forms: readonly FormFixture[] = [
     },
   },
   {
+    name: 'split telephone and three-line address',
+    html: `<form><input id="cc" autocomplete="tel-country-code"><input id="nat" autocomplete="mobile tel-national">
+      <input id="ext" autocomplete="tel-extension" name="phone">
+      <input id="l1" autocomplete="shipping address-line1"><input id="l2" autocomplete="shipping address-line2">
+      <input id="l3" autocomplete="section-a shipping address-line3">
+      <input id="district" autocomplete="address-level3" name="city">
+      <input id="middle" autocomplete="additional-name" name="first_name">
+      <input id="title" autocomplete="honorific-prefix" name="name"></form>`,
+    confidence: 'autocomplete',
+    expected: {
+      cc: 'tel-country-code',
+      nat: 'tel-national',
+      l1: 'address-line1',
+      l2: 'address-line2',
+      l3: 'address-line3',
+    },
+  },
+  {
+    name: 'three labelled address lines',
+    html: `<form><label for="a1">Address line 1</label><input id="a1">
+      <label for="a2">Address line 2</label><input id="a2">
+      <label for="a3">Address line 3</label><input id="a3" name="address3"></form>`,
+    confidence: 'heuristic',
+    expected: { a1: 'address-line1', a2: 'address-line2', a3: 'address-line3' },
+  },
+  {
     name: 'placeholder-only contact form',
     html: `<form><input id="p1" placeholder="Full name"><input id="p2" placeholder="Email">
       <input id="p3" placeholder="Mobile number"><input id="p4" placeholder="Organisation">
       <textarea id="p5" placeholder="Street address"></textarea></form>`,
     confidence: 'heuristic',
     expected: { p1: 'name', p2: 'email', p3: 'tel', p4: 'organization', p5: 'street-address' },
+  },
+];
+
+/**
+ * Give every `<template shadowrootmode>` in `root` a real shadow root, as the HTML parser
+ * does for declarative shadow DOM (jsdom and `innerHTML` do not). Nested templates work.
+ * Returns the closed roots, which are otherwise unreachable, so a test can assert on them.
+ */
+export function attachShadowTemplates(root: ParentNode, closed: ShadowRoot[] = []): ShadowRoot[] {
+  for (const template of Array.from(
+    root.querySelectorAll<HTMLTemplateElement>('template[shadowrootmode]'),
+  )) {
+    const host = template.parentElement!;
+    const mode = template.getAttribute('shadowrootmode') as ShadowRootMode;
+    const shadow = host.attachShadow({
+      mode,
+      delegatesFocus: template.hasAttribute('shadowrootdelegatesfocus'),
+    });
+    shadow.append(template.content);
+    template.remove();
+    if (mode === 'closed') closed.push(shadow);
+    attachShadowTemplates(shadow, closed);
+  }
+  return closed;
+}
+
+interface ShadowFormFixture extends FormFixture {
+  /** Controls the light `<form>` (when there is one) is filled with; defaults to `expected`. */
+  readonly group?: readonly string[];
+}
+
+/** Web-component forms, written as declarative shadow DOM (see attachShadowTemplates). */
+export const shadowForms: readonly ShadowFormFixture[] = [
+  {
+    name: 'light form of single-input components',
+    html: `<form><x-field><template shadowrootmode="open"><label for="sf-name">Name</label>
+        <input id="sf-name" autocomplete="name"></template></x-field>
+      <x-field><template shadowrootmode="open"><input id="sf-email" type="email" autocomplete="email"></template></x-field>
+      <x-field><template shadowrootmode="open"><input id="sf-card" autocomplete="cc-number"></template></x-field>
+      <x-field><template shadowrootmode="open"><input id="sf-secret" type="password"></template></x-field>
+      <button>Continue</button></form>`,
+    confidence: 'autocomplete',
+    expected: { 'sf-name': 'name', 'sf-email': 'email' },
+  },
+  {
+    name: 'whole checkout form inside one component',
+    html: `<x-checkout><template shadowrootmode="open"><form>
+        <input id="sc-street" autocomplete="shipping address-line1">
+        <input id="sc-city" autocomplete="shipping address-level2">
+        <select id="sc-country" autocomplete="shipping country"><option>GB</option></select>
+        <input id="sc-otc" autocomplete="one-time-code"></form></template></x-checkout>`,
+    confidence: 'autocomplete',
+    expected: {
+      'sc-street': 'address-line1',
+      'sc-city': 'address-level2',
+      'sc-country': 'country',
+    },
+  },
+  {
+    name: 'nested components with labelled inner inputs',
+    html: `<form><x-address><template shadowrootmode="open">
+        <x-field><template shadowrootmode="open"><label>Postcode <input id="sn-postal"></label></template></x-field>
+        <x-field><template shadowrootmode="open"><input id="sn-town" aria-label="Town or city"></template></x-field>
+      </template></x-address></form>`,
+    confidence: 'heuristic',
+    expected: { 'sn-postal': 'postal-code', 'sn-town': 'address-level2' },
+  },
+  {
+    name: 'slotted light-DOM inputs beside a shadow input',
+    html: `<form><x-row><template shadowrootmode="open"><div><slot name="control"></slot></div>
+        <input id="ss-phone" autocomplete="tel"></template>
+        <input id="ss-first" slot="control" autocomplete="given-name"></x-row></form>`,
+    confidence: 'autocomplete',
+    expected: { 'ss-first': 'given-name', 'ss-phone': 'tel' },
+  },
+  {
+    name: 'component form nested in a light form keeps its own controls',
+    html: `<form><input id="so-org" autocomplete="organization">
+      <x-login><template shadowrootmode="open"><form><input id="so-email" autocomplete="email"></form>
+        <input id="so-family" autocomplete="family-name"></template></x-login></form>`,
+    confidence: 'autocomplete',
+    expected: { 'so-org': 'organization', 'so-email': 'email', 'so-family': 'family-name' },
+    group: ['so-org', 'so-family'],
+  },
+  {
+    name: 'closed component and the extension icon host are not entered',
+    html: `<form><x-closed><template shadowrootmode="closed"><input id="sx-closed" autocomplete="email"></template></x-closed>
+      <span data-solid-formfill><template shadowrootmode="open"><input id="sx-own" autocomplete="email"></template></span>
+      <x-open><template shadowrootmode="open"><input id="sx-open" autocomplete="email"></template></x-open></form>`,
+    confidence: 'autocomplete',
+    expected: { 'sx-open': 'email' },
   },
 ];

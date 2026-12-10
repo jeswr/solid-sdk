@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Claude Fable 5.2
 /**
  * The shared account UI surface, wired ONCE and reused by BOTH the ephemeral toolbar
  * popup (popup.ts) and the persistent MV3 side panel (sidepanel/sidepanel.ts).
@@ -48,6 +49,8 @@ export interface AccountSurfaceElements {
   readonly loginPanel: LoginPanelElement;
   readonly accountMenu: HTMLElement;
   readonly shortcutProfile: HTMLAnchorElement;
+  /** Opens the extension's settings page. Present in both shipped surfaces. */
+  readonly openSettings?: HTMLButtonElement | null;
 }
 
 type View = 'signed-out' | 'busy' | 'signed-in';
@@ -81,6 +84,7 @@ export function resolveAccountSurfaceElements(doc: Document = document): Account
     loginPanel: byId<LoginPanelElement>('login-panel'),
     accountMenu: byId('account-menu'),
     shortcutProfile: byId<HTMLAnchorElement>('shortcut-profile'),
+    openSettings: doc.getElementById('open-settings') as HTMLButtonElement | null,
   };
 }
 
@@ -220,6 +224,17 @@ export function mountAccountSurface(els: AccountSurfaceElements): MountedAccount
   };
   accountMenu.addEventListener('sign-out', onSignOut);
   detachers.push(() => accountMenu.removeEventListener('sign-out', onSignOut));
+
+  // Settings live on the extension's own options page, the only context allowed to change
+  // them. This control only asks Chrome to open that page; it carries no setting itself.
+  const { openSettings } = els;
+  if (openSettings) {
+    const onOpenSettings = (): void => {
+      void chrome.runtime.openOptionsPage();
+    };
+    openSettings.addEventListener('click', onOpenSettings);
+    detachers.push(() => openSettings.removeEventListener('click', onOpenSettings));
+  }
 
   // React to background state broadcasts while the surface is open (a page logs in, or the
   // worker's token expires/logs out): re-read state and re-render. This is the LONG-LIVED
