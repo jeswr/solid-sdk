@@ -3,7 +3,8 @@
 // AUTHORED-BY Claude Opus 5.5
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
-import { checkOwnerOnly, untilAborted } from "./owner-only.js";
+import { untilAborted } from "./access-detect.js";
+import { checkOwnerOnly } from "./owner-only.js";
 
 /** Returns a rejection when the session has refused further mutations. */
 export type MutationGuard = () => Promise<never> | undefined;

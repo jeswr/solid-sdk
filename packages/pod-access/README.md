@@ -130,8 +130,8 @@ Access documents are read with `storage.read` and parsed by `@jeswr/fetch-rdf`.
 ```ts
 checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOnlyResult>
 // OwnerOnlyOptions adds `accessModel?: 'wac' | 'acp'` to storage, url, ownerWebId, acpDialect?
-detectAccessControl(o: { storage; url }): Promise<DetectedAccessControl>
-checkOwnerOnlyAuto(o: { storage; url; ownerWebId }): Promise<OwnerOnlyAutoResult>
+detectAccessControl(o: { storage; url; signal? }): Promise<DetectedAccessControl>
+checkOwnerOnlyAuto(o: { storage; url; ownerWebId; signal? }): Promise<OwnerOnlyAutoResult>
 isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
 ```
 
@@ -163,7 +163,10 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   discovered model or dialect the document contradicts stays a refusal
   (`unrepresentable`/`unknown`), as before. The message holds no
   document text. No error class is exported, so there is no mutable prototype.
-- **`detectAccessControl`** never throws and returns a closed result: `{ model: 'wac',
+- **Cancellation.** Both also take an optional `signal`, as `checkOwnerOnly` does: every HEAD and
+  access-document read carries it, and once it aborts they reject with its reason, even when a
+  request ignores it (and even when the cancelled request would otherwise read as a refusal).
+- **`detectAccessControl`** never throws (apart from an aborted `signal`) and returns a closed result: `{ model: 'wac',
   accessDocument }`, `{ model: 'acp', dialect: 'css' | 'ess', accessDocument }` or `{ model: 'undecided',
   reason }`. It reads only what the package already trusts: the resource's `acl` /
   `acp:accessControl` link relation and the access document it names, through the storage

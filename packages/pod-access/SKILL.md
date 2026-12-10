@@ -55,7 +55,8 @@ Treat false or rejection as a refusal. Keep policy reads on the signal-aware run
 the run signal; confirmation and each container create have their own deadline (`confirmationTimeoutMs`, an
 integer from 1 to 2^31-1, default 30 s; other values throw a `RangeError` at creation); confirmation only
 reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an
-optional `signal`. Rejected `openStorage` promises are never cached.
+optional `signal`, and so do `checkOwnerOnlyAuto` and `detectAccessControl` (abort rejects with its reason).
+Rejected `openStorage` promises are never cached.
 For already existing resources and containers, use `checkOwnerOnly` directly.
 
 Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models

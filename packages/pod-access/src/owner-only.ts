@@ -15,6 +15,7 @@ import {
   ownerOnlyConflict,
   shownDialect,
   shownModel,
+  withSignal,
 } from "./access-detect.js";
 import { ACL, ACP, modeIri, parent, RDF, RdfNode, safeIri } from "./rdf.js";
 import { scoped } from "./roles/http.js";
@@ -294,36 +295,6 @@ async function inspect(
   }
 }
 
-/** Settle with `promise`, or reject with `signal.reason` as soon as it aborts. */
-export async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted();
-  let abort!: () => void;
-  const aborted = new Promise<never>((_, reject) => {
-    abort = () => reject(signal.reason);
-  });
-  signal.addEventListener("abort", abort, { once: true });
-  try {
-    return await Promise.race([promise, aborted]);
-  } finally {
-    signal.removeEventListener("abort", abort);
-  }
-}
-
-type Storage = OwnerOnlyOptions["storage"];
-
-/** A view of `storage` whose HEADs and reads carry `signal`. */
-function signalled(storage: Storage, signal: AbortSignal): Storage {
-  return {
-    ...storage,
-    protocol: storage.protocol,
-    root: storage.root,
-    features: storage.features,
-    isWithinStorage: storage.isWithinStorage.bind(storage),
-    head: (url, options) => storage.head(url, { ...options, signal }),
-    read: (url, options) => storage.read(url, { ...options, signal }),
-  } as Storage;
-}
-
 /**
  * Inspect raw effective access, never the lossy role projection. Containers include member
  * defaults. Any discovery, transport or representation uncertainty refuses the assertion.
@@ -358,20 +329,16 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
     return refused("unsupported-model");
   if (model === "acp" && acpDialect !== "css" && acpDialect !== "ess")
     return refused("unrepresentable");
-  const { signal } = options;
-  if (!signal)
-    return (await inspect(options, model, acpDialect, options.accessModel !== undefined)).result;
-  signal.throwIfAborted();
-  const inspection = inspect(
-    { ...options, storage: signalled(storage, signal) },
-    model,
-    acpDialect,
-    options.accessModel !== undefined,
-  );
-  const { result } = await untilAborted(inspection, signal);
-  // A request the signal cancelled reads as a refusal inside the walk; report the abort instead.
-  signal.throwIfAborted();
-  return result;
+  return (
+    await withSignal(storage, options.signal, (signalled) =>
+      inspect(
+        { ...options, storage: signalled },
+        model,
+        acpDialect,
+        options.accessModel !== undefined,
+      ),
+    )
+  ).result;
 }
 
 /**
@@ -380,9 +347,17 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
  * documents decided. A separate function rather than an option on `checkOwnerOnly`, because its
  * result carries extra fields and it needs no `features` or `acpDialect` from the caller.
  * Anything undecided is a refusal with reason `"undecided"`, never private. It does not throw
- * for a document that changed between detection and the check: that is a refusal too.
+ * for a document that changed between detection and the check: that is a refusal too. An
+ * optional `signal` behaves as for `checkOwnerOnly`: every request carries it, and once it aborts
+ * the check rejects with its reason.
  */
 export async function checkOwnerOnlyAuto(
+  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "signal">,
+): Promise<OwnerOnlyAutoResult> {
+  return withSignal(options.storage, options.signal, (storage) => auto({ ...options, storage }));
+}
+
+async function auto(
   options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId">,
 ): Promise<OwnerOnlyAutoResult> {
   const detected = await detectAccessControl(options);

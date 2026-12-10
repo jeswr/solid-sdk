@@ -792,3 +792,63 @@ describe("checkOwnerOnly explicit model and dialect", () => {
     expect(isOwnerOnlyConflictError(null)).toBe(false);
   });
 });
+
+// A-4 follow-on (sst-ou3q): detection and the automatic check take the caller's signal too.
+describe("detectAccessControl and checkOwnerOnlyAuto signal", () => {
+  test("pass the signal to every HEAD and read", async () => {
+    const { storage, head, read } = wacPod({ [FILE]: wac(FILE) });
+    const { signal } = new AbortController();
+    expect(await detectAccessControl({ storage, url: FILE, signal })).toMatchObject({
+      model: "wac",
+    });
+    expect(await checkOwnerOnlyAuto({ ...options(storage), signal })).toMatchObject({
+      private: true,
+    });
+    for (const call of [...head.mock.calls, ...read.mock.calls])
+      expect(call[1]).toMatchObject({ signal });
+  });
+
+  test("reject with the reason before any request when already aborted", async () => {
+    const { storage, head } = wacPod({ [FILE]: wac(FILE) });
+    const reason = new Error("stopped");
+    const signal = AbortSignal.abort(reason);
+    await expect(detectAccessControl({ storage, url: FILE, signal })).rejects.toBe(reason);
+    await expect(checkOwnerOnlyAuto({ ...options(storage), signal })).rejects.toBe(reason);
+    expect(head).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [
+      "detection",
+      (storage: StorageClient, signal: AbortSignal) =>
+        detectAccessControl({ storage, url: FILE, signal }),
+    ],
+    [
+      "the automatic check",
+      (storage: StorageClient, signal: AbortSignal) =>
+        checkOwnerOnlyAuto({ ...options(storage), signal }),
+    ],
+  ] as const)("%s rejects with the reason when a request stalls", async (_, run) => {
+    const { storage, read } = wacPod({ [FILE]: wac(FILE) });
+    read.mockImplementation(() => new Promise(() => {}));
+    const controller = new AbortController();
+    const pending = run(storage, controller.signal);
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    const reason = new Error("deadline");
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+  });
+
+  test("an abort a request turned into an undecided answer is still reported", async () => {
+    const { storage, read } = wacPod({ [FILE]: wac(FILE) });
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    read.mockImplementation(async () => {
+      controller.abort(reason);
+      throw reason;
+    });
+    await expect(
+      detectAccessControl({ storage, url: FILE, signal: controller.signal }),
+    ).rejects.toBe(reason);
+  });
+});
