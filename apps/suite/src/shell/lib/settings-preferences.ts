@@ -5,6 +5,7 @@ import { locales } from "@jeswr/suite-i18n";
 import { z } from "zod";
 import { START_PAGE } from "./next";
 import { parseRailPreferences } from "./preferences";
+import { PREFERENCES_KEY_PREFIX } from "./storage-keys";
 
 export const preferencesSchema = z.object({
   /** "" = never chosen (the device choice applies); "auto" = explicitly follow the browser. */
@@ -77,8 +78,7 @@ export const preferencesSchema = z.object({
 });
 export type Preferences = z.output<typeof preferencesSchema>;
 export const defaultPreferences: Preferences = preferencesSchema.parse({});
-/** Each account's preferences live at this prefix plus its id; the language boot script reads it. */
-export const PREFERENCES_KEY_PREFIX = "suite.prefs.v1.";
+export { PREFERENCES_KEY_PREFIX };
 export const preferencesKey = (accountId: string) => `${PREFERENCES_KEY_PREFIX}${accountId}`;
 
 /** Malformed fields fall back independently, preserving valid preferences. */

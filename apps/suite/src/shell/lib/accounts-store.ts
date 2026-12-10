@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { z } from "zod";
 import type { SuiteAccount } from "../session/types";
+import { ACCOUNTS_KEY } from "./storage-keys";
 
-export const ACCOUNTS_KEY = "suite.accounts.v1";
+export { ACCOUNTS_KEY };
+
 const publicAccount = z.object({
   id: z.string().min(1),
   webId: z.url({ protocol: /^https?$/ }),

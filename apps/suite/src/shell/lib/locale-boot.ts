@@ -1,7 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { DEVICE_LOCALE_KEY, localeBootScript } from "@jeswr/suite-i18n";
-import { ACCOUNTS_KEY } from "./accounts-store";
-import { PREFERENCES_KEY_PREFIX } from "./settings-preferences";
+import { ACCOUNTS_KEY, PREFERENCES_KEY_PREFIX } from "./storage-keys";
 
 /**
  * The root layout's pre-hydration language script. It reads the persisted active account's own
