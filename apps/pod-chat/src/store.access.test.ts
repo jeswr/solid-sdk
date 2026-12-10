@@ -12,6 +12,7 @@ import { createChatStore } from "./store.js";
 const POD = "https://alice.pod/";
 const WEBID = "https://alice.pod/profile/card#me";
 const CHAT = `${POD}pod-chat/`;
+const DESCRIPTION = `${POD}.well-known/solid`;
 
 const ROOT_ACL = `@prefix acl: <http://www.w3.org/ns/auth/acl#> .
 @prefix foaf: <http://xmlns.com/foaf/0.1/> .
@@ -22,7 +23,7 @@ const ROOT_ACL = `@prefix acl: <http://www.w3.org/ns/auth/acl#> .
 `;
 
 /** An in-memory WAC pod: containers, `.acl` documents with ETags, conditional PUTs. */
-function wacPod(existing: string[] = []) {
+function wacPod(existing: string[] = [], { wacAllow = true } = {}) {
   const containers = new Set<string>([POD, ...existing]);
   const acls = new Map<string, { body: string; etag: number }>([
     [`${POD}.acl`, { body: ROOT_ACL, etag: 1 }],
@@ -48,17 +49,27 @@ function wacPod(existing: string[] = []) {
         headers: { "content-type": "text/turtle", etag: `"${doc.etag}"` },
       });
     }
+    if (url === DESCRIPTION)
+      return new Response(`<${POD}> a <http://www.w3.org/ns/pim/space#Storage>.`, {
+        headers: { "content-type": "text/turtle" },
+      });
     if (method === "PUT" && url.endsWith("/")) {
       if (containers.has(url)) return new Response(null, { status: 412 });
       containers.add(url);
       return new Response(null, { status: 201 });
     }
     if (!containers.has(url)) return new Response(null, { status: 404 });
-    return new Response(method === "HEAD" ? null : "", {
+    return new Response(method === "HEAD" || method === "OPTIONS" ? null : "", {
       status: 200,
       headers: {
         "content-type": "text/turtle",
-        link: `<${url}.acl>; rel="acl", <http://www.w3.org/ns/ldp#BasicContainer>; rel="type"`,
+        link: [
+          `<${url}.acl>; rel="acl"`,
+          `<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"`,
+          `<${DESCRIPTION}>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`,
+          ...(url === POD ? [`<http://www.w3.org/ns/pim/space#Storage>; rel="type"`] : []),
+        ].join(", "),
+        ...(wacAllow ? { "wac-allow": 'user="read write append control"' } : {}),
         etag: '"c"',
       },
     });
@@ -87,5 +98,18 @@ describe("ensureContainers with @jeswr/pod-access (sst-plbj)", () => {
     expect(err).toBeInstanceOf(NotOwnerOnlyError);
     expect(err.url).toBe(CHAT);
     expect(pod.acls.has(`${CHAT}.acl`)).toBe(false);
+  });
+
+  it("refuses an owner-only pod-chat/ when the server shows no WAC evidence (checkOwnerOnly)", async () => {
+    const pod = wacPod([], { wacAllow: false });
+    const err = await createChatStore({ podRoot: POD, webId: WEBID, fetchImpl: pod.fetchImpl })
+      .ensureContainers()
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(NotOwnerOnlyError);
+    expect(err.url).toBe(CHAT);
+    // The new container did get its own owner-only ACL; only the verdict was withheld.
+    const acl = pod.acls.get(`${CHAT}.acl`)?.body ?? "";
+    expect(acl).toContain(WEBID);
+    expect(acl).not.toContain("foaf/0.1/Agent");
   });
 });

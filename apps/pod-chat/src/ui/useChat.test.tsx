@@ -20,7 +20,10 @@ import { chronological, describeError, type MessageView, useChat } from "./useCh
 // Container privacy is the data layer's concern (store.test.ts); here every
 // pod-chat container is already owner-only, so sends reach the message write.
 vi.mock("@jeswr/pod-access/roles", async () =>
-  (await import("../test-helpers.js")).ownerOnlyRoles("https://pod.example/profile/card#me"),
+  (await import("../test-helpers.js")).ownerOnlyRoles(),
+);
+vi.mock("@jeswr/storage-client", async () =>
+  (await import("../test-helpers.js")).stubStorageClient(),
 );
 
 afterEach(() => {

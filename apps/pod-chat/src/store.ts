@@ -18,12 +18,8 @@
  * bespoke parser.
  */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
-import {
-  type AccessModesSnapshot,
-  type RolesOptions,
-  readAccessModes,
-  setGrants,
-} from "@jeswr/pod-access/roles";
+import { ensurePrivateContainerAccess, type PrivateAccessSession } from "@jeswr/pod-access/roles";
+import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import type { DatasetCore } from "@rdfjs/types";
 import { ContainerDataset } from "@solid/object";
 import { DataFactory } from "n3";
@@ -125,22 +121,12 @@ function rethrowNon404(e: unknown): undefined {
   throw e;
 }
 
-/** The modes the owner must hold, in every scope, for a container to count as theirs. */
-const OWNER_MODES = ["control", "read", "write"] as const;
-
 /**
- * True when every principal holding any mode on `snapshot`'s resource (and, for a
- * container, on what its members inherit) is `webId`, and `webId` holds Read, Write
- * and Control in each scope. Raw modes (not roles), so Append-only or other odd
- * grants that map to no role still count against privacy.
+ * How long a passed owner-only check is trusted before it is read again. Access can
+ * change while the app is open (someone shares the folder in another app), so a pass
+ * is never remembered for the store's lifetime.
  */
-function ownerOnly(snapshot: AccessModesSnapshot, webId: string): boolean {
-  return [snapshot.resource, snapshot.members].every(
-    (rows) =>
-      rows.every((row) => row.agent.type === "webid" && row.agent.id === webId) &&
-      rows.some((row) => OWNER_MODES.every((mode) => row.modes.includes(mode))),
-  );
-}
+export const OWNER_ONLY_TTL_MS = 60_000;
 
 /** Mint a fresh, collision-resistant `.ttl` resource URL inside `container`. */
 function mintUrl(container: string, slugHint?: string): string {
@@ -160,6 +146,8 @@ export class ChatStore {
   private readonly roomsUrl: string;
   private readonly messagesUrl: string;
   private containersReady: Promise<void> | undefined;
+  private containersCheckedAt = 0;
+  private storage: Promise<StorageClient> | undefined;
 
   constructor(
     private readonly podRoot: string,
@@ -345,56 +333,74 @@ export class ChatStore {
    * servers that do NOT need them created up-front so the first room/message
    * write does not 404/409 on a missing parent.
    *
-   * Access goes through `@jeswr/pod-access/roles`: a `pod-chat/` this call just
+   * Access goes through `@jeswr/pod-access`: a `pod-chat/` this call just
    * created gets an owner-only policy of its own (so it never inherits a public
-   * pod root's access); every container is then verified owner-only from its raw
-   * effective modes. A container that already existed is verified, never
+   * pod root's access); every container is then verified with `checkOwnerOnly`,
+   * which reads the raw WAC/ACP policy, needs WAC evidence and stops at a
+   * `pim:Storage` root. A container that already existed is verified, never
    * rewritten, so a folder someone shared on purpose is refused with
-   * {@link NotOwnerOnlyError} rather than silently made private. The first
-   * successful check is remembered for this store; a failed one is retried on
-   * the next call.
+   * {@link NotOwnerOnlyError} rather than silently made private. A passed check
+   * is trusted for {@link OWNER_ONLY_TTL_MS}, then read again; a failed one is
+   * retried on the next call.
    */
   ensureContainers(): Promise<void> {
-    this.containersReady ??= this.prepareContainers().catch((error: unknown) => {
+    if (this.containersReady && Date.now() - this.containersCheckedAt >= OWNER_ONLY_TTL_MS)
       this.containersReady = undefined;
-      throw error;
-    });
+    if (!this.containersReady) {
+      this.containersCheckedAt = Date.now();
+      this.containersReady = this.prepareContainers().catch((error: unknown) => {
+        this.containersReady = undefined;
+        throw error;
+      });
+    }
     return this.containersReady;
   }
 
   private async prepareContainers(): Promise<void> {
-    const options: RolesOptions = {
+    const session: PrivateAccessSession = {
       fetch: this.fetchImpl ?? ((input, init) => fetch(input, init)),
-      root: this.podRoot,
-      kind: "folder",
+      storageUrl: this.podRoot,
+      webId: this.webId,
+      mode: "solid",
     };
     const created = await ensureContainer(this.chatRoot, this.fetchImpl);
-    if (created) {
-      const owner = { type: "webid" as const, id: this.webId };
-      const result = await setGrants(
-        [this.chatRoot],
-        [{ agent: owner, role: "manager", inherited: false, source: this.chatRoot }],
-        { ...options, webId: this.webId, ownOnly: true },
-      );
-      const failure = result.failed[0];
-      if (failure) throw new NotOwnerOnlyError(this.chatRoot, { cause: failure.error });
-    }
-    await this.assertOwnerOnly(this.chatRoot, options);
+    await this.assertOwnerOnly(session, this.chatRoot, created);
     for (const url of [this.roomsUrl, this.messagesUrl]) {
       await ensureContainer(url, this.fetchImpl);
-      await this.assertOwnerOnly(url, options);
+      await this.assertOwnerOnly(session, url, false);
     }
   }
 
-  /** Refuse unless `url`'s effective access (own or inherited) is the owner's alone. */
-  private async assertOwnerOnly(url: string, options: RolesOptions): Promise<void> {
-    let snapshot: AccessModesSnapshot;
+  /** The session's storage client, opened once; a failed open is retried next time. */
+  private openStorage(fetchImpl: typeof fetch): Promise<StorageClient> {
+    this.storage ??= createPodClient({ fetch: fetchImpl, storage: this.podRoot }).then(
+      (client) => client.storage,
+      (error: unknown) => {
+        this.storage = undefined;
+        throw error;
+      },
+    );
+    return this.storage;
+  }
+
+  /**
+   * Refuse unless `url`'s effective access (own or inherited) is the owner's alone, as
+   * pod-access's `checkOwnerOnly` reads it (raw WAC/ACP, WAC evidence, `pim:Storage` root).
+   * A container this store just `created` first gets an owner-only policy of its own.
+   */
+  private async assertOwnerOnly(
+    session: PrivateAccessSession,
+    url: string,
+    created: boolean,
+  ): Promise<void> {
+    let verdict: Awaited<ReturnType<typeof ensurePrivateContainerAccess>>;
     try {
-      snapshot = await readAccessModes(url, options);
+      const storage = await this.openStorage(session.fetch);
+      verdict = await ensurePrivateContainerAccess(session, url, { created, storage });
     } catch (error) {
       throw new NotOwnerOnlyError(url, { cause: error });
     }
-    if (!ownerOnly(snapshot, this.webId)) throw new NotOwnerOnlyError(url);
+    if (!verdict.private) throw new NotOwnerOnlyError(url);
   }
 
   /**
