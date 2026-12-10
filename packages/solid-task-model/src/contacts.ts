@@ -54,6 +54,7 @@ import {
   OptionalAs,
   OptionalFrom,
   SetFrom,
+  TermAs,
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
@@ -65,6 +66,7 @@ import {
   dct,
   rdf,
   VCARD_ADDRESS_BOOK,
+  VCARD_BDAY,
   VCARD_CELL,
   VCARD_COUNTRY_NAME,
   VCARD_FN,
@@ -73,6 +75,7 @@ import {
   VCARD_HAS_ADDRESS,
   VCARD_HAS_EMAIL,
   VCARD_HAS_MEMBER,
+  VCARD_HAS_PHOTO,
   VCARD_HAS_TELEPHONE,
   VCARD_HAS_UID,
   VCARD_HOME,
@@ -90,6 +93,7 @@ import {
   VCARD_VALUE,
   VCARD_WEB_ID,
   VCARD_WORK,
+  xsd,
 } from "./vocab.js";
 
 /**
@@ -170,6 +174,24 @@ export interface ContactData {
   addresses?: ContactAddress[];
   /** `dct:created` (DC Terms) — when the person document was created. */
   created?: Date;
+  /** `vcard:bday` — the contact's birthday, as a calendar date `YYYY-MM-DD`. */
+  birthday?: string;
+  /** `vcard:hasPhoto` — an image of the contact, as an http(s) IRI. */
+  photo?: string;
+}
+
+/**
+ * A calendar date `YYYY-MM-DD` that exists (no 31 February), or `undefined`. A date-time
+ * value is read as its date part, which is how vCard and SolidOS producers often write it.
+ */
+export function birthdayOrUndefined(value: string | undefined): string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(value ?? "");
+  if (!match) return undefined;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    ? (match[0].slice(0, 10) as string)
+    : undefined;
 }
 
 // AUTHORED-BY Claude Opus 5.5
@@ -438,6 +460,44 @@ export class Contact extends TermWrapper {
   }
   set organization(value: string | undefined) {
     OptionalAs.object(this, VCARD_ORGANIZATION_NAME, value, LiteralFrom.string);
+  }
+
+  /**
+   * `vcard:bday` — the birthday as `YYYY-MM-DD`. Reads any literal whose value starts with a
+   * real calendar date (an `xsd:date`, an `xsd:dateTime` or a plain string); anything else is
+   * not a birthday. Writes an `xsd:date` literal; a value that is not a real date throws.
+   */
+  get birthday(): string | undefined {
+    return birthdayOrUndefined(OptionalFrom.subjectPredicate(this, VCARD_BDAY, LiteralAs.string));
+  }
+  set birthday(value: string | undefined) {
+    if (value !== undefined && birthdayOrUndefined(value) !== value)
+      throw new TypeError("A birthday is a calendar date (YYYY-MM-DD).");
+    OptionalAs.object(
+      this,
+      VCARD_BDAY,
+      value === undefined ? undefined : ([xsd("date"), value] as [string, string]),
+      LiteralFrom.datatypeTuple,
+    );
+  }
+
+  /**
+   * `vcard:hasPhoto` — an image of the contact. Pod data is untrusted, so only an http(s) IRI
+   * is returned (a literal, a `data:` or a `javascript:` value is dropped). Writing anything
+   * other than an http(s) IRI throws.
+   */
+  get photo(): string | undefined {
+    const value = OptionalFrom.subjectPredicate(
+      this,
+      VCARD_HAS_PHOTO,
+      TermAs.instance(TermWrapper),
+    );
+    return value?.termType === "NamedNode" ? httpIriOrUndefined(value.value) : undefined;
+  }
+  set photo(value: string | undefined) {
+    if (value !== undefined && !isHttpIri(value))
+      throw new TypeError("A contact photo is an http(s) address.");
+    OptionalAs.object(this, VCARD_HAS_PHOTO, value, NamedNodeFrom.string);
   }
 
   /**
@@ -799,6 +859,8 @@ export function parsePerson(personDocUrl: string, dataset: DatasetCore): Contact
   const addresses = person.addresses;
   if (addresses.length > 0) data.addresses = addresses;
   if (person.created !== undefined) data.created = person.created;
+  if (person.birthday !== undefined) data.birthday = person.birthday;
+  if (person.photo !== undefined) data.photo = person.photo;
   return data;
 }
 
@@ -827,6 +889,8 @@ export function buildPerson(personDocUrl: string, data: ContactData): Store {
   person.organization = data.organization || undefined;
   person.setAddresses(data.addresses ?? []);
   person.created = data.created ?? new Date();
+  person.birthday = birthdayOrUndefined(data.birthday);
+  person.photo = httpIriOrUndefined(data.photo);
   return store;
 }
 
