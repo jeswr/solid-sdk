@@ -103,7 +103,14 @@ or a move is refused because the note is shared, its changes are dropped and a n
 stays until closed names the notes. Changes go through the normal write paths (moves flush
 an open draft and carry pins and colours along; label changes merge with the labels in the
 pod). An unreachable pod stops the drain; within a note, the entry is rewritten after each
-change, so a later try continues from there. Other failures mark the entry, which the status
+change, so a later try continues from there. Before each change and after it, the drain
+re-reads the entry and keeps what is stored, so a change queued meanwhile (in this tab or
+another) is made after it, and a change it cancels (an archive undone while a label change
+is made) is not made. A change in flight is marked as sent and stays first whatever is
+queued behind it. A sent label change whose answer was lost counts as made only when the
+note reads exactly as that change leaves it: title, body, format, labels, place, trash date,
+reminder and history (apart from a snapshot of the current content, which the save itself
+may add). Other failures mark the entry, which the status
 line lists with Discard (Undo) and Try again. At sign-out the shell's notice counts notes
 made offline and notes with waiting changes apart ("1 note you made offline and changes to 2
 notes"), alongside queued Contacts changes, and its Discard removes them all.

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { DEFAULT_FORMAT } from "@jeswr/solid-docs/vocab";
 import { z } from "zod";
 import { NoteConflictError, NoteMoveBlockedError } from "../model/errors";
 import type { StoredNote } from "../model/store";
@@ -211,6 +212,16 @@ export function removeNoteChange(storage: QueueStorage, entry: QueuedNoteChange)
   }
 }
 
+/** The entry as it is stored now; undefined once discarded, or when it can't be read. */
+function readEntry(storage: QueueStorage, entry: QueuedNoteChange): QueuedNoteChange | undefined {
+  try {
+    const text = storage.getItem(keyOf(entry.webId, entry.id));
+    return text === null ? undefined : entrySchema.parse(JSON.parse(text));
+  } catch {
+    return undefined;
+  }
+}
+
 function isQueued(storage: QueueStorage, entry: QueuedNoteChange): boolean {
   try {
     return storage.getItem(keyOf(entry.webId, entry.id)) !== null;
@@ -219,12 +230,17 @@ function isQueued(storage: QueueStorage, entry: QueuedNoteChange): boolean {
   }
 }
 
-/** Rewrite an entry that is still waiting; one discarded meanwhile stays discarded. */
-function rewrite(storage: QueueStorage, entry: QueuedNoteChange): void {
+/**
+ * Rewrite an entry just read from storage, so one discarded meanwhile stays discarded. True
+ * when it was written.
+ */
+function rewrite(storage: QueueStorage, entry: QueuedNoteChange): boolean {
   try {
-    if (isQueued(storage, entry)) write(storage, entry);
+    write(storage, entry);
+    return true;
   } catch {
-    /* The entry keeps its earlier state. */
+    // The entry keeps its earlier state.
+    return false;
   }
 }
 
@@ -249,19 +265,56 @@ function applyChange(note: StoredNote, change: NoteChange): StoredNote {
   }
 }
 
+/** A part of a fingerprint that a label change's own save sets, so any value matches it. */
+const ANY = "\u0000any";
+
 /**
  * What a label change leaves of a note that only it changed: everything a save from elsewhere
- * could touch (title, body, labels, location, reminder), but not its new version or date.
+ * could touch (title, body, format, labels, location, trash date, reminder, history), but not
+ * its new version or date. Pass `saving` for the note as this device's label save writes it: a
+ * save always writes the default format, may give a reminder its first id, and may add a
+ * snapshot of the current content to the history, so those are left open or out.
  */
-function labelFingerprint(note: StoredNote): string {
-  return JSON.stringify([
+function labelFingerprint(note: StoredNote, saving = false): unknown[] {
+  return [
     note.title,
     note.body,
+    saving ? DEFAULT_FORMAT : note.format,
     [...note.labels].sort(),
     note.location,
     note.previous ?? null,
+    note.trashedAt ?? null,
     note.reminder ?? null,
-  ]);
+    saving && note.reminder !== undefined && note.reminderId === undefined
+      ? ANY
+      : (note.reminderId ?? null),
+    // A snapshot of the current content is what a save may add; any other history change is not.
+    note.revisions
+      .filter((item) => item.body !== note.body || (item.title ?? note.title) !== note.title)
+      .map((item) => [item.id, item.generatedAt, item.label ?? null]),
+  ];
+}
+
+function parseFingerprint(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when `note` reads exactly as the sent label change left it (`expected`). */
+function readsAsSent(expected: string, note: StoredNote): boolean {
+  const parts = parseFingerprint(expected);
+  const actual = labelFingerprint(note);
+  return (
+    Array.isArray(parts) &&
+    parts.length === actual.length &&
+    actual.every(
+      (part, index) =>
+        parts[index] === ANY || JSON.stringify(parts[index]) === JSON.stringify(part),
+    )
+  );
 }
 
 /** Notes with waiting changes, marked, shown as they will be once the changes are made. */
@@ -324,8 +377,23 @@ export async function drainNoteChanges(options: {
   };
   const stored = (id: string) =>
     listNoteChanges(storage, options.webId).find((item) => item.id === id);
-  /** Make one entry's changes; `current.entry` follows its progress. */
-  const makeChanges = async (current: { entry: QueuedNoteChange }) => {
+  /**
+   * The entry with its changes as stored now, so changes queued meanwhile (in this tab or
+   * another) are kept and changes they cancelled are not made; undefined once discarded.
+   * `unrecorded` counts the first stored changes already made whose progress could not be
+   * recorded (the pod gave no new version, or storage refused the write).
+   */
+  const latest = (current: Progress): QueuedNoteChange | undefined => {
+    const saved = readEntry(storage, current.entry);
+    return saved && { ...current.entry, changes: saved.changes.slice(current.unrecorded) };
+  };
+  /** Every change made: removed at once, so nothing queued meanwhile is lost with it. */
+  const done = (current: Progress) => {
+    removeNoteChange(storage, current.entry);
+    return "applied" as const;
+  };
+  /** Make one entry's changes; `current` follows its progress. */
+  const makeChanges = async (current: Progress) => {
     let note = await options.read(current.entry.url).catch((error: unknown) => {
       if (error instanceof RdfFetchError && (error.status === 404 || error.status === 410))
         return undefined;
@@ -342,38 +410,59 @@ export async function drainNoteChanges(options: {
       if (rebased?.etag === note.etag) current.entry = { ...rebased, error: undefined };
       else if (
         sent?.expected !== undefined &&
-        sent.expected === labelFingerprint(note) &&
+        readsAsSent(sent.expected, note) &&
         note.etag !== null
       ) {
-        // The sent label change was made; only its answer was lost.
-        const rest = current.entry.changes.slice(1);
-        current.entry = { ...current.entry, etag: note.etag, changes: rest, sent: undefined };
-        if (rest.length) rewrite(storage, current.entry);
+        // The sent label change was made; only its answer was lost. A change queued meanwhile
+        // went behind it (a sent change stays first).
+        const now = latest(current);
+        if (!now) return "discarded" as const;
+        const rest = now.changes.slice(1);
+        current.entry = { ...now, etag: note.etag, changes: rest, sent: undefined };
+        if (!rest.length) return done(current);
+        if (!rewrite(storage, current.entry)) current.unrecorded++;
       } else return "changed" as const;
     }
-    while (current.entry.changes.length) {
+    for (;;) {
       // Discarded (here or in another tab) part-way: make no more of its changes.
-      if (!isQueued(storage, current.entry)) return "discarded" as const;
-      const change = current.entry.changes[0] as NoteChange;
+      const now = latest(current);
+      if (!now) return "discarded" as const;
+      if (!now.changes.length) break;
+      current.entry = now;
+      const change = now.changes[0] as NoteChange;
       if (note.etag !== null) {
+        // Marked as sent, a change stays first whatever is queued behind it while it is made.
         const expected =
-          "label" in change ? labelFingerprint(applyChange(note, change)) : undefined;
+          "label" in change
+            ? JSON.stringify(labelFingerprint(applyChange(note, change), true))
+            : undefined;
         current.entry = { ...current.entry, sent: { etag: note.etag, expected } };
-        rewrite(storage, current.entry);
+        // Written on the note's current version, it records any progress made before it too.
+        if (rewrite(storage, current.entry)) current.unrecorded = 0;
       }
       note = await options.apply(note, change);
-      const rest = current.entry.changes.slice(1);
-      current.entry =
-        rest.length && note.etag !== null
-          ? { ...current.entry, url: note.url, etag: note.etag, changes: rest, sent: undefined }
-          : { ...current.entry, changes: rest, sent: undefined };
-      if (rest.length && note.etag !== null) rewrite(storage, current.entry);
+      const after = latest(current);
+      if (!after) return "discarded" as const;
+      const rest = after.changes.slice(1);
+      if (note.etag === null) {
+        // Progress can't be recorded without the new version; the rest follow in memory.
+        current.unrecorded++;
+        current.entry = { ...after, changes: rest, sent: undefined };
+        continue;
+      }
+      current.entry = { ...after, url: note.url, etag: note.etag, changes: rest, sent: undefined };
+      if (!rest.length) break;
+      if (rewrite(storage, current.entry)) current.unrecorded = 0;
+      else current.unrecorded++;
     }
-    return "applied" as const;
+    return done(current);
   };
   for (const listed of listNoteChanges(storage, options.webId)) {
     if (listed.error !== undefined && !options.retryFailed) continue;
-    const current = { entry: { ...listed, error: undefined } as QueuedNoteChange };
+    const current: Progress = {
+      entry: { ...listed, error: undefined } as QueuedNoteChange,
+      unrecorded: 0,
+    };
     if (!isQueued(storage, current.entry)) continue;
     try {
       let outcome: Awaited<ReturnType<typeof makeChanges>>;
@@ -388,10 +477,8 @@ export async function drainNoteChanges(options: {
         outcome = await makeChanges(current);
       }
       if (outcome === "discarded") continue;
-      if (outcome === "applied") {
-        removeNoteChange(storage, current.entry);
-        result.applied++;
-      } else skip(current.entry, outcome);
+      if (outcome === "applied") result.applied++;
+      else skip(current.entry, outcome);
     } catch (error) {
       if (options.unreachable(error)) {
         result.stopped = true;
@@ -400,12 +487,21 @@ export async function drainNoteChanges(options: {
       if (error instanceof NoteConflictError) skip(current.entry, "changed");
       else if (error instanceof NoteMoveBlockedError) skip(current.entry, "shared");
       else {
-        rewrite(storage, { ...current.entry, error: FAILED });
+        // Changes queued while it failed stay with it; one discarded meanwhile stays discarded.
+        const now = latest(current);
+        if (!now) continue;
+        rewrite(storage, { ...now, error: FAILED });
         result.failed++;
       }
     }
   }
   return result;
+}
+
+/** A drain's progress through one entry. */
+interface Progress {
+  entry: QueuedNoteChange;
+  unrecorded: number;
 }
 
 const REASONS: Record<SkipReason, string> = {
