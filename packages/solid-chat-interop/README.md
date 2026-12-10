@@ -389,7 +389,16 @@ have grown since. `migrateRedaction()` is an owner-run repair (bead sst-5ax.39):
 const report = await chats.migrateRedaction({ dryRun: true }); // counts only, no writes
 await chats.migrateRedaction();
 // { conversations, titles, messagesRewritten, messagesReplaced, conflicts, failed, unverified }
+// plus messagesMerged and notOwnerOnly when either is above 0
+await chats.migrateRedaction({ onIssue: ({ url, issue }) => console.error(issue, url) });
 ```
+
+`onIssue` is called once for every count added to `failed`, with the resource's URL and a
+cause (`unreadable`, `invalid`, `missing-etag`, `request-failed`, `copy-mismatch`,
+`unverified`, `unconverged`), and once for each resource not proven owner-only
+(`not-owner-only`), so the owner can find what to fix. URLs hold only the provider and IDs;
+the report itself stays content-free. `conversations` counts every conversation container
+found, including those that then failed.
 
 It walks every provider's conversations and redacts each one as a whole, like `save`: the
 title and all messages go through the same redaction together (`redactSecretFields`), so a
@@ -400,7 +409,7 @@ resource that changed meanwhile (412) is counted in `conflicts` and left for the
 
 What the repair guarantees, and what it does not:
 
-- **Stored order.** Messages are read in stored order (`createdAt`, then ID), which equals the
+- **Stored order.** Messages are read in stored order (`createdAt` compared as an instant, then ID), which equals the
   order they were submitted in only when timestamps differ. Messages sharing one `createdAt`
   sort by ID, a digest for ID-less messages, so their stored order is arbitrary. The stored
   data carries no sequence number, reply link or derivable ID that restores it. So each run
@@ -480,11 +489,31 @@ What the repair guarantees, and what it does not:
   counted in `failed`, the metadata is left as it is and its messages are redacted anyway. An
   account label that fails validation (too long, control characters) may still hold a secret,
   so it is replaced by `[REDACTED]` and counted in `titles`.
-- The repair does not audit who can read a conversation; it never changes an ACL it did not
-  create.
+- Access is audited only through a port that offers `verifyOwnerOnly(url)` (the
+  `@jeswr/solid-mcp` chat port does: it walks the effective WAC ACL and accepts only rules
+  for the owner alone). In every conversation with something to change, the conversation
+  container and each resource the repair rewrites in place or moves onto (the redacted
+  copy) are checked; a conversation where any of them is shared or cannot be proven
+  owner-only counts once in `notOwnerOnly`. The repair still redacts it, because redacting
+  only narrows what others can read, but others may already have read the unredacted text.
+  It never changes an ACL it did not create (sst-3aca).
+- Two ID-less legacy messages with the same role and time that differ only in what
+  redaction removes have the same redacted copy. The first moves onto it, the second is
+  deleted once the copy is verified: they become one message. Each such merge is counted in
+  `messagesMerged` (and in `messagesReplaced`).
+- An in-place rewrite changes only the message's content literal and keeps every other
+  stored triple (reply links, author, fields a later writer added).
+- A message that cannot be read (anything but a 404) is counted in `failed`, and nothing in
+  its conversation is written on that run: the redaction would lack its context (a PEM END,
+  the other half of a token) and could leave fragments the next run cannot see.
+- When a message moves, its old `.acl` goes with it only on servers that delete auxiliary
+  resources with their subject, as Solid servers do; elsewhere an owner-only `.acl` is left
+  behind. A crash between a copy's ACL write and its content write also leaves an
+  owner-only ACL for a message that the next run creates. Both are harmless and not
+  cleaned up.
 
 One unreadable or malformed conversation or message, a missing ETag, or a failed request
-counts in `failed` (no URLs or content are reported). A failed or conflicting write stops
+counts in `failed` (the report carries no URLs or content; `onIssue` locates them). A failed or conflicting write stops
 only its own conversation; the run carries on with the next one. After a run that reports
 `failed` and `conflicts` of 0, every title, label and message the run could check matches
 the current rules and each message appears once. Replaying the original conversation writes

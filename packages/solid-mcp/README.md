@@ -754,7 +754,10 @@ and `createChatPodPort(config)` let `@jeswr/agent-session-capture` reuse the std
 configuration, DPoP login, pod scope and WAC discovery behavior. The chat adapter
 keeps write permission checks; callers must supply `readOnly: false` explicitly. Its
 `delete` (used only by the owner-run chat redaction repair) requires a non-empty `If-Match`
-and the same write permission and pod scope.
+and the same write permission and pod scope. Its read-only `verifyOwnerOnly(url)` lets the
+repair audit access: it walks the effective WAC ACL (the resource's own, else the nearest
+ancestor's) and is true only when every rule names the owner alone and `WAC-Allow` grants
+the public nothing; ACP, a missing ACL or any other agent, group, class or origin is false.
 Capture uses the same narrow, owner-only chat ACL path as `chat_save`; generic
 mutation tools continue to refuse ACL provisioning.
 
