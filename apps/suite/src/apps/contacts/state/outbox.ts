@@ -1,13 +1,14 @@
 // AUTHORED-BY Claude Opus 5.5
 import { Store } from "n3";
-import type { ContactData } from "../lib/model";
+import type { ContactData, ContactGroupData } from "../lib/model";
 import type { Snapshot } from "../lib/model/transport";
 import { applyContactPatch, type ContactPatch } from "./data";
 
 /**
  * Contacts' offline outbox: contacts added or edited while the pod cannot be reached, kept on
  * this device per WebID and storage and replayed in order by the controller once a load reaches
- * the pod again. Only adding and editing are queued; every other change still needs a connection.
+ * the pod again. Adding, editing and labelling contacts are queued; every other change still
+ * needs a connection.
  *
  * An entry holds plain field values, never RDF: replay goes through the controller's normal
  * paths (the journaled create, the conditional update), so the pod's own data and ETags decide.
@@ -36,7 +37,9 @@ type Field = (typeof FIELDS)[number];
 export type StoredFields = Partial<Record<Field, unknown>>;
 export type OutboxEntry =
   | { id: string; kind: "create"; url: string; data: StoredFields }
-  | { id: string; kind: "update"; url: string; patch: StoredFields; base: StoredFields };
+  | { id: string; kind: "update"; url: string; patch: StoredFields; base: StoredFields }
+  /** Add the contact at `url` to the label `label` (a group ID), or remove it. */
+  | { id: string; kind: "label"; url: string; label: string; add: boolean };
 export type OutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const ADDRESS_KEYS = ["street", "locality", "region", "postalCode", "country"] as const;
@@ -69,6 +72,8 @@ function validEntry(value: unknown): value is OutboxEntry {
   if (typeof entry.id !== "string" || typeof entry.url !== "string") return false;
   if (entry.kind === "create")
     return validFields(entry.data) && typeof (entry.data as StoredFields).name === "string";
+  if (entry.kind === "label")
+    return typeof entry.label === "string" && typeof entry.add === "boolean";
   return entry.kind === "update" && validFields(entry.patch) && validFields(entry.base);
 }
 
@@ -89,6 +94,11 @@ export function patchOf(fields: StoredFields): ContactPatch {
   return Object.fromEntries(
     Object.entries(fields).map(([key, value]) => [key, value ?? undefined]),
   ) as ContactPatch;
+}
+
+/** `members` with `id` added or removed, in order and without duplicates. */
+export function withMember(members: readonly string[] | undefined, id: string, add: boolean) {
+  return [...new Set([...(members ?? []).filter((member) => member !== id), ...(add ? [id] : [])])];
 }
 
 /** A value in a form that compares equal however the pod ordered a set's members. */
@@ -161,31 +171,48 @@ export class ContactsOutbox {
     const fields = FIELDS.filter((field) => field in patch);
     const changes = stored(patch, fields);
     const queue = this.list();
-    const target = queue.find((entry) => entry.url === url && entry.id !== busy);
-    const entries = queue.map((entry): OutboxEntry => {
-      if (entry !== target) return entry;
+    const target = queue.find(
+      (entry): entry is Exclude<OutboxEntry, { kind: "label" }> =>
+        entry.url === url && entry.kind !== "label" && entry.id !== busy,
+    );
+    const fold = (entry: Exclude<OutboxEntry, { kind: "label" }>): OutboxEntry => {
       if (entry.kind === "create")
         return { ...entry, data: storedContact(applyContactPatch(contactOf(entry.data), patch)) };
       // The first edit of a field keeps the value the user saw before it as its base.
       const base = stored(shown, fields);
       return { ...entry, patch: { ...entry.patch, ...changes }, base: { ...base, ...entry.base } };
-    });
+    };
     // The base always holds the name, so a dropped edit can say which contact it was.
-    if (!target)
-      entries.push({
-        id: crypto.randomUUID(),
-        kind: "update",
-        url,
-        patch: changes,
-        base: stored(shown, [...new Set([...fields, "name" as const])]),
-      });
+    const entries: OutboxEntry[] = target
+      ? queue.map((entry) => (entry === target ? fold(target) : entry))
+      : [
+          ...queue,
+          {
+            id: crypto.randomUUID(),
+            kind: "update",
+            url,
+            patch: changes,
+            base: stored(shown, [...new Set([...fields, "name" as const])]),
+          },
+        ];
     return this.save(entries);
+  }
+  /** Queue a label change; it replaces an earlier queued change of the same label and contact. */
+  queueLabel(url: string, label: string, add: boolean, busy?: string): boolean {
+    const same = (entry: OutboxEntry) =>
+      entry.kind === "label" && entry.url === url && entry.label === label && entry.id !== busy;
+    return this.save([
+      ...this.list().filter((entry) => !same(entry)),
+      { id: crypto.randomUUID(), kind: "label", url, label, add },
+    ]);
   }
   remove(id: string): boolean {
     return this.save(this.list().filter((entry) => entry.id !== id));
   }
   /** What the user sees: the queued contacts and edits over `data`. */
-  apply<T extends { people: Snapshot<ContactData>[] }>(data: T): T {
+  apply<T extends { people: Snapshot<ContactData>[]; groups: Snapshot<ContactGroupData>[] }>(
+    data: T,
+  ): T {
     const entries = this.list();
     if (!entries.length) return data;
     let people = data.people.map((person) => {
@@ -201,6 +228,19 @@ export class ContactsOutbox {
         { url: entry.url, etag: null, dataset: new Store(), data: contactOf(entry.data) },
       ];
     }
-    return { ...data, people };
+    let groups = data.groups;
+    for (const entry of entries) {
+      if (entry.kind !== "label") continue;
+      const id = `${entry.url}#this`;
+      groups = groups.map((group) =>
+        `${group.url}#this` === entry.label
+          ? {
+              ...group,
+              data: { ...group.data, members: withMember(group.data.members, id, entry.add) },
+            }
+          : group,
+      );
+    }
+    return { ...data, people, groups };
   }
 }

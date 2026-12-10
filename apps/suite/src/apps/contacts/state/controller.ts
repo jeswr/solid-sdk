@@ -49,6 +49,7 @@ import {
   contactOf,
   type OutboxEntry,
   patchOf,
+  withMember,
 } from "./outbox";
 import { optionalDocument } from "./recovery";
 
@@ -131,7 +132,7 @@ const selectionKey = (selection: MergeSelection) =>
 
 // AUTHORED-BY Claude Opus 5.5
 export const OFFLINE_MESSAGE =
-  "You're offline. You can add and edit contacts; reconnect to make other changes.";
+  "You're offline. You can add, edit and label contacts; reconnect to make other changes.";
 export const OUTBOX_MEMORY_MESSAGE =
   "This browser can't keep changes made offline. Keep this tab open until you're back online.";
 /** A change was refused because the visible contacts are the saved copy, not the pod. */
@@ -144,11 +145,15 @@ export class ContactsOfflineError extends Error {
 
 /** A change made offline was not saved, because the contact changed or went elsewhere. */
 export class OfflineChangeConflict extends Error {
-  constructor(name: string, deleted: boolean) {
+  constructor(name: string, reason: "deleted" | "changed" | "label") {
     super(
-      deleted
-        ? `Your offline change to “${name}” wasn't saved: the contact was deleted.`
-        : `Your offline change to “${name}” wasn't saved: it was changed elsewhere meanwhile.`,
+      `Your offline change to “${name}” wasn't saved: ${
+        reason === "deleted"
+          ? "the contact was deleted."
+          : reason === "label"
+            ? "the label was deleted."
+            : "it was changed elsewhere meanwhile."
+      }`,
     );
     this.name = "OfflineChangeConflict";
   }
@@ -518,7 +523,9 @@ export class ContactsController {
           await this.mutate(
             entry.kind === "create"
               ? this.creation(contactOf(entry.data), entry.url)
-              : this.replayedUpdate(entry),
+              : entry.kind === "label"
+                ? this.labelling(`${entry.url}#this`, entry.label, entry.add, true)
+                : this.replayedUpdate(entry),
           );
       } catch (error) {
         if (retryLater(error)) return;
@@ -536,9 +543,9 @@ export class ContactsController {
       apply: (data) => data,
       write: async (data) => {
         const person = data.people.find((p) => `${p.url}#this` === id);
-        if (!person) throw new OfflineChangeConflict(contactOf(entry.base).name, true);
+        if (!person) throw new OfflineChangeConflict(contactOf(entry.base).name, "deleted");
         if (conflictingFields(entry, person.data).length)
-          throw new OfflineChangeConflict(person.data.name, false);
+          throw new OfflineChangeConflict(person.data.name, "changed");
         await this.model.updateContact(
           this.book(data),
           person,
@@ -937,29 +944,40 @@ export class ContactsController {
     });
   }
   setLabel(id: string, label: string, add: boolean) {
+    if (this.queues())
+      return this.enqueue((outbox) => {
+        const { data } = this.current;
+        const url = id.replace(/#this$/, "");
+        if (`${url}#this` !== id || !data.people.some((p) => p.url === url))
+          throw new Error("Contact no longer exists.");
+        this.group(data, label);
+        return outbox.queueLabel(url, label, add, this.replaying);
+      });
+    return this.mutate(this.labelling(id, label, add, false));
+  }
+  /** A replayed label change whose contact or label is gone is dropped and the user told. */
+  private labelling(id: string, label: string, add: boolean, replayed: boolean): Mutation {
     const change = (group: Snapshot<ContactGroupData>) => ({
       ...group,
-      data: {
-        ...group.data,
-        members: [
-          ...new Set([
-            ...(group.data.members ?? []).filter((member) => member !== id),
-            ...(add ? [id] : []),
-          ]),
-        ],
-      },
+      data: { ...group.data, members: withMember(group.data.members, id, add) },
     });
-    return this.mutate({
+    return {
       apply: (data) => ({
         ...data,
         groups: data.groups.map((g) => (`${g.url}#this` === label ? change(g) : g)),
       }),
       write: (data) => {
+        if (replayed) {
+          const person = data.people.find((p) => `${p.url}#this` === id);
+          const group = data.groups.find((g) => `${g.url}#this` === label);
+          if (!person) throw new OfflineChangeConflict(group?.data.name ?? "a label", "deleted");
+          if (!group) throw new OfflineChangeConflict(person.data.name, "label");
+        }
         this.person(data, id);
         const group = this.group(data, label);
         return this.model.setGroupMembers(group, change(group).data.members);
       },
-    });
+    };
   }
   createLabel(name: string) {
     const group = {

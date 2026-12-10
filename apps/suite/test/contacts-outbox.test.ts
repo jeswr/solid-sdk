@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import { Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
 import {
@@ -22,6 +23,8 @@ import {
 import {
   ALICE,
   BOOK,
+  FRIENDS,
+  GROUPS,
   INDEX,
   MemoryIntentStorage,
   PEOPLE,
@@ -268,6 +271,75 @@ describe("Contacts offline outbox", () => {
     expect(podText(pod, url)).toContain("During");
   });
 
+  it("queues label changes offline, after the add they need, and saves them on reconnect", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    const friends = `${FRIENDS}#this`;
+    const members = () =>
+      controller.getSnapshot().data.groups.find((g) => g.url === FRIENDS)?.data.members ?? [];
+    await goOffline();
+    const id = await controller.create({ name: "Labelled Lu" });
+    await controller.setLabel(id, friends, true);
+    await controller.setLabel(ALICE_ID, friends, true);
+    await controller.setLabel(ALICE_ID, friends, false);
+    // An edit of Alice is its own entry, never folded into her label change.
+    await controller.update(ALICE_ID, { note: "Still a note" });
+    expect(outbox.list().map((entry) => entry.kind)).toEqual([
+      "create",
+      "label",
+      "label",
+      "update",
+    ]);
+    expect(members()).toEqual([id]);
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, FRIENDS)).toContain(id.replace("#this", ""));
+    expect(podText(pod, FRIENDS)).not.toContain("alice.ttl");
+    expect(podText(pod, ALICE)).toContain("Still a note");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("drops a queued label change whose label or contact was deleted meanwhile", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.setLabel(ALICE_ID, `${FRIENDS}#this`, false);
+    pod.files.delete(FRIENDS);
+    pod.seed(GROUPS, VCARD_PREFIX);
+    pod.seed(
+      `${ROOT}contacts/groups.ttl`,
+      podText(pod, `${ROOT}contacts/groups.ttl`).replace(/<groups\/friends[^.]*\./g, ""),
+    );
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: the label was deleted.",
+    );
+  });
+
+  it("drops a queued label change whose label and contact were both deleted", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.setLabel(ALICE_ID, `${FRIENDS}#this`, false);
+    pod.seed(PEOPLE, "");
+    pod.seed(GROUPS, VCARD_PREFIX);
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “a label” wasn't saved: the contact was deleted.",
+    );
+  });
+
+  it("drops a queued label change of a contact deleted meanwhile", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.setLabel(ALICE_ID, `${FRIENDS}#this`, false);
+    pod.seed(PEOPLE, "");
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Friends” wasn't saved: the contact was deleted.",
+    );
+  });
+
   it("refuses an invalid change offline, and changes other than adding and editing", async () => {
     const { controller, outbox, goOffline, errors } = await outboxSetup();
     await goOffline();
@@ -281,6 +353,15 @@ describe("Contacts offline outbox", () => {
       "Contact no longer exists.",
     );
     await expect(controller.update(ALICE_ID, { name: " " })).rejects.toThrow();
+    await expect(controller.setLabel(`${ALICE}#x`, `${FRIENDS}#this`, true)).rejects.toThrow(
+      "Contact no longer exists.",
+    );
+    await expect(
+      controller.setLabel(`${ROOT}contacts/people/none.ttl#this`, `${FRIENDS}#this`, true),
+    ).rejects.toThrow("Contact no longer exists.");
+    await expect(controller.setLabel(ALICE_ID, `${FRIENDS}#none`, true)).rejects.toThrow(
+      "Label no longer exists.",
+    );
     await expect(controller.delete(ALICE_ID)).rejects.toThrow();
     expect(outbox.list()).toEqual([]);
     expect(errors).toHaveBeenCalledWith("Invalid email.");
@@ -345,6 +426,7 @@ describe("Contacts outbox storage", () => {
         data: { name: "A", addresses: [{ kind: "home" }, { kind: "work", street: "S" }] },
       },
       { id: "2", kind: "update", url: "b", patch: { note: null, emails: ["x"] }, base: {} },
+      { id: "4", kind: "label", url: "b", label: "g", add: false },
     ];
     const bad = [
       null,
@@ -366,6 +448,8 @@ describe("Contacts outbox storage", () => {
       { id: "3", kind: "create", url: "a", data: { name: 1 } },
       { id: "3", kind: "update", url: "a", patch: {} },
       { id: "3", kind: "delete", url: "a" },
+      { id: "3", kind: "label", url: "a", label: 1, add: true },
+      { id: "3", kind: "label", url: "a", label: "g", add: "yes" },
     ];
     storage.setItem(OUTBOX, JSON.stringify([...good, ...bad]));
     expect(outbox.list()).toEqual(good);
@@ -392,8 +476,14 @@ describe("Contacts outbox storage", () => {
     outbox.remove(outbox.list()[0]?.id ?? "");
     expect(storage.getItem(OUTBOX)).toBeNull();
     // The view is unchanged by an empty queue, and an add already listed is not shown twice.
-    const data = { people: [] };
+    const data = { people: [], groups: [] };
     expect(outbox.apply(data)).toBe(data);
+    // A label change touches only its own label.
+    outbox.queueLabel("a", "g2#this", true);
+    const group = (url: string) => ({ url, etag: null, dataset: new Store(), data: { name: url } });
+    expect(
+      outbox.apply({ people: [], groups: [group("g1"), group("g2")] }).groups.map((g) => g.data),
+    ).toEqual([{ name: "g1" }, { name: "g2", members: ["a#this"] }]);
   });
 
   it("compares sets however the pod ordered them, and treats empty as absent", () => {
@@ -428,11 +518,11 @@ describe("Contacts outbox storage", () => {
     expect(retryLater(new PartialWriteError([ALICE], write(503)))).toBe(true);
     expect(retryLater(new PartialWriteError([ALICE], write(412)))).toBe(false);
     expect(retryLater(new IntentConflictError(write(412)))).toBe(false);
-    expect(retryLater(new OfflineChangeConflict("A", true))).toBe(false);
+    expect(retryLater(new OfflineChangeConflict("A", "deleted"))).toBe(false);
     expect(retryLater(offlineError())).toBe(true);
   });
 
   it("names its conflicts for the user", () => {
-    expect(writeMessage(new OfflineChangeConflict("Zed", false))).toContain("“Zed”");
+    expect(writeMessage(new OfflineChangeConflict("Zed", "changed"))).toContain("“Zed”");
   });
 });

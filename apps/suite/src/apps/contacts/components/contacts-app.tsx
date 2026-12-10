@@ -356,8 +356,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         {state.offline && (
           <section className="con-migration" aria-label="Offline copy">
             <p>
-              You're offline. These are the contacts saved on this device. You can add and edit
-              contacts; other changes can be made when you reconnect.
+              You're offline. These are the contacts saved on this device. You can add, edit and
+              label contacts; other changes can be made when you reconnect.
             </p>
             <Button variant="outline" onClick={() => void state.retry()}>
               Try again
