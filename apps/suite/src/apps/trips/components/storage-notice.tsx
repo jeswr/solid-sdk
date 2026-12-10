@@ -1,0 +1,52 @@
+// AUTHORED-BY Claude Opus 5.5
+"use client";
+import type { TripsRegistration, TripsStore } from "@jeswr/solid-trips";
+import { Button } from "@jeswr/suite-ui";
+import { useState } from "react";
+
+type Store = Pick<TripsStore, "registration" | "sharedFolders" | "retryRegistration">;
+
+/**
+ * What the store knows about its own folders: a folder that is shared (so private writes refuse
+ * and its bookings read as unverified) and a Type Index registration that failed or was skipped.
+ * Trips never changes sharing itself; the user fixes it in Drive, then retries here.
+ */
+export function StorageNotice({ store }: { store: Store }) {
+  const [registration, setRegistration] = useState<TripsRegistration>(store.registration);
+  const [retrying, setRetrying] = useState(false);
+  const [retryFailed, setRetryFailed] = useState(false);
+  // Read on every render: each load refreshes the store's view of its folders.
+  const shared = store.sharedFolders;
+  const unregistered =
+    registration.status === "failed" || registration.status === "skipped" ? registration : null;
+  if (!shared.length && !unregistered) return null;
+  function retry() {
+    setRetrying(true);
+    setRetryFailed(false);
+    void store
+      .retryRegistration()
+      .then(setRegistration, () => setRetryFailed(true))
+      .finally(() => setRetrying(false));
+  }
+  return (
+    <div className="tr-notice" role="status">
+      {shared.length > 0 && (
+        <p>
+          {shared.length === 1 ? "A Trips folder is" : "Some Trips folders are"} shared with
+          others, so Trips won't save private trips or bookings there and treats the bookings in
+          it as unverified. Trips hasn't changed its sharing. Bookings read while a folder was
+          shared stay unverified until you reopen Trips.
+        </p>
+      )}
+      {unregistered && (
+        <p>
+          {unregistered.message}{" "}
+          <Button variant="outline" size="sm" onClick={retry} disabled={retrying}>
+            {retrying ? "Trying again…" : "Try again"}
+          </Button>
+        </p>
+      )}
+      {retryFailed && <p>Trips still couldn't reach your Type Index. Try again later.</p>}
+    </div>
+  );
+}

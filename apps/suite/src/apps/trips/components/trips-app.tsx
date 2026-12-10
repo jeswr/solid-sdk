@@ -46,6 +46,7 @@ import { RequiresOnline } from "@/shell/sync/requires-online";
 import { TripsProvider, useTrips } from "../state/trips-context";
 import { BookingEditor, kindLabels, TripEditor } from "./editors";
 import { ReadNotice } from "./read-notice";
+import { StorageNotice } from "./storage-notice";
 import "./trips.css";
 
 const icons = {
@@ -277,6 +278,7 @@ function Workspace() {
           </p>
         )}
         <ReadNotice notice={notice} />
+        <StorageNotice store={store} />
         <p className="tr-save" role="status" aria-live="polite">
           {saving ? "Saving to your pod…" : (error ?? "")}
         </p>

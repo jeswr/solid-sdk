@@ -524,24 +524,43 @@ export function createTripsStore(ports: StorePorts) {
   };
 }
 export type TripsStore = ReturnType<typeof createTripsStore>;
+/**
+ * A trusted ACP dialect assertion, as for `checkOwnerOnly`. Supply it only from deployment
+ * configuration, never from the pod itself; without it an ACP pod fails closed.
+ */
+export type TripsAcpDialect = "css" | "ess";
 export async function openTripsStore(
   fetch: typeof globalThis.fetch,
   root: string,
   owner: string,
   demo = false,
+  options: { acpDialect?: TripsAcpDialect } = {},
 ): Promise<TripsStore> {
+  const { acpDialect } = options;
   const storage = demo
     ? createSolidBackend({ fetch, root })
     : (await createPodClient({ fetch, storage: root })).storage;
-  const { index, verifyPrivateIndex } = tripsTypeIndex(storage, fetch, owner, demo);
-  const verified = verifiedOwnerOnly(storage, owner, async (url, folder) => {
-    const result = await setGrants(
-      [url],
-      [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: "" }],
-      { fetch, webId: owner, root, kind: folder ? "folder" : "resource", ownOnly: true },
-    );
-    return !result.failed.length;
-  });
+  const { index, verifyPrivateIndex } = tripsTypeIndex(storage, fetch, owner, demo, acpDialect);
+  const verified = verifiedOwnerOnly(
+    storage,
+    owner,
+    async (url, folder) => {
+      const result = await setGrants(
+        [url],
+        [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: "" }],
+        {
+          fetch,
+          webId: owner,
+          root,
+          kind: folder ? "folder" : "resource",
+          ownOnly: true,
+          ...(acpDialect && { implementation: acpDialect }),
+        },
+      );
+      return !result.failed.length;
+    },
+    acpDialect,
+  );
   return createTripsStore({
     storage,
     index,
@@ -562,11 +581,16 @@ export function verifiedOwnerOnly(
   storage: StorageClient,
   owner: string,
   establish: (url: string, folder: boolean) => Promise<boolean>,
+  acpDialect?: TripsAcpDialect,
 ): StorePorts["protect"] {
   return async (url, folder, created) => {
     if (created && !(await establish(url, folder)))
       throw new TripsPrivacyError("Could not establish owner-only Trips storage", "unestablished");
-    if (!(await checkOwnerOnly({ storage, url, ownerWebId: owner })).private)
+    if (
+      !(
+        await checkOwnerOnly({ storage, url, ownerWebId: owner, ...(acpDialect && { acpDialect }) })
+      ).private
+    )
       throw created
         ? new TripsPrivacyError("Could not verify owner-only Trips storage", "unverified")
         : new TripsPrivacyError(

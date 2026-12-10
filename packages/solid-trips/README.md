@@ -103,10 +103,13 @@ folder immediately before writing. Trips never widens and never silently narrows
 model `checkOwnerOnly` cannot represent (LWS, or ACP without a trusted dialect) is treated the
 same way, failing closed.
 
-**ACP pods currently fail closed for private writes.** Trips passes no `acpDialect`, so on an ACP
-pod `checkOwnerOnly` cannot represent the policy: Trips cannot create or verify its own folders
-there, and every private write refuses with a `TripsPrivacyError`. Nothing falls back to an
-unverified write. A trusted dialect belongs to later ACP storage integration.
+**ACP pods fail closed unless the deployment supplies a trusted dialect.** Without
+`openTripsStore(fetch, root, owner, demo, { acpDialect })`, `checkOwnerOnly` cannot represent an
+ACP policy: Trips cannot create or verify its own folders there, and every private write refuses
+with a `TripsPrivacyError`. Nothing falls back to an unverified write. `acpDialect` (`"css"` or
+`"ess"`) is forwarded to every seal (`setGrants` `implementation`) and every owner-only
+verification, including the private Type Index checks. Supply it only from deployment
+configuration, never from what the pod reports about itself.
 
 Editing an existing trip re-verifies the trip document's own access as well as `trips/`, so a trip
 shared individually is refused.
