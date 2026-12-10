@@ -479,6 +479,54 @@ it("keeps a part-made folder it could not reach for a later session, then remove
   expect(localStorage.getItem(LEDGER)).toBeNull();
 });
 
+/** A copy that failed part-way and recorded `docs/birds/` from a lost answer, from a closed session. */
+async function recordedFolder() {
+  const f = await fixture();
+  let offline = false;
+  f.http.mockImplementation(async (url, init) => {
+    if (offline) throw new TypeError("Failed to fetch");
+    if (init?.method === "PUT" && String(url) === `${ROOT}docs/birds/updates/`) {
+      offline = true;
+      return new Response(null, { status: 503 });
+    }
+    return f.pod.fetch(url, init);
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow();
+  expect(Object.values(ledger())[0]?.folders).toEqual([`${ROOT}docs/birds/`]);
+  fromClosedSession();
+  return f;
+}
+
+it("keeps a recorded part-made folder while its owner check is refused for now (sst-zblo)", async () => {
+  const f = await recordedFolder();
+  f.http.mockImplementation(async (url, init) =>
+    init?.method === "HEAD" ? new Response(null, { status: 503 }) : f.pod.fetch(url, init),
+  );
+  await sweep(f);
+  expect(Object.values(ledger())[0]?.folders).toEqual([`${ROOT}docs/birds/`]);
+  expect(reserved(f)).toEqual([`${ROOT}docs/birds/`]);
+  f.http.mockImplementation((...args) => f.pod.fetch(...args));
+  await sweep(f);
+  expect(reserved(f)).toEqual([]);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+});
+
+it.each([
+  ["the owner check is refused for good (405)", "HEAD", 405],
+  ["the folder changed before its conditional delete (412)", "DELETE", 412],
+])("settles a recorded part-made folder when %s, leaving it in place (sst-zblo)", async (_, method, status) => {
+  const f = await recordedFolder();
+  f.http.mockImplementation(async (url, init) =>
+    init?.method === method && String(url).startsWith(`${ROOT}docs/birds`)
+      ? new Response(null, { status })
+      : f.pod.fetch(url, init),
+  );
+  await sweep(f);
+  // A final answer settles the folder: it is not retried, and it is never deleted unchecked.
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+  expect(reserved(f)).toEqual([`${ROOT}docs/birds/`]);
+});
+
 it("starts afresh when a retried copy's reservation was swept meanwhile (sst-zblo)", async () => {
   const f = await fixture();
   const state = breakSecondImage(f);
