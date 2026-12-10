@@ -785,7 +785,10 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(ios).toContain("pnpm --filter @jeswr/app-mobile run sync:ios");
     expect(ios.replace(releaseGuard, "")).not.toMatch(/MOBILE_DEBUG|SUITE_URL|ios-e2e\.mjs/);
     expect(job).toContain("runs-on: macos-15");
-    expect(job).toContain("timeout-minutes: 75");
+    expect(job).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
+      "timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 75 }}",
+    );
     expect(job).toContain("node-version: 24");
     expect(job).toContain("SUITE_URL: http://localhost:4173");
     expect(job).toContain('MOBILE_DEBUG: "1"');
@@ -842,8 +845,12 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(step).toContain("node apps/mobile/e2e/ios-bundled.mjs");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
     expect(step).toContain("TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}");
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
-    expect(step).toContain("if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}");
+    // Main pushes and manual dispatch only, to keep pull-request macOS time down (sst-tp82).
+    expect(step).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
+      "if: ${{ !cancelled() && steps.simulator.outcome == 'success' && github.event_name != 'pull_request' }}",
+    );
+    expect(workflow).toMatch(/^ {2}workflow_dispatch:$/m);
     expect(job.indexOf("node apps/mobile/e2e/ios-e2e.mjs")).toBeLessThan(job.indexOf(step));
     const driver = read("e2e/ios-bundled.mjs");
     expect(driver).toContain('"-only-testing:AppUITests/FixtureTests/testBundledOrigin"');
