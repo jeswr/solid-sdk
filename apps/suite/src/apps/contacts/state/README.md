@@ -83,7 +83,8 @@ document stands in; a load that used any saved document publishes `offline: true
 are never replaced. Settings > Offline ("Keep my recent items available offline") turns the copy
 off and deletes it; the shell removes an account's copies at sign-out like the Tasks cache.
 
-While `offline` is set the controller writes nothing: every mutation and `migrate()` reject with
+While `offline` is set, or the shell reports the device offline (`setOnline(false)`; "reconnecting"
+still tries), the controller writes nothing: every mutation and `migrate()` reject with
 `ContactsOfflineError` and report `OFFLINE_MESSAGE`, and a refresh checks the connection again.
 Contacts shows a notice with Try again, and refreshes when the shell's connection returns.
 Journaled operations that cannot reach the pod stay pending while the copy is shown and resume on

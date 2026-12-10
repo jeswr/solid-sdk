@@ -87,6 +87,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
   }, [session, cache]);
   // Back online: replace the saved copy with the pod's contacts (and resume pending changes).
   useEffect(() => {
+    controller?.setOnline(connection !== "offline");
     if (connection === "online" && controller?.getSnapshot().offline) void controller.refresh();
   }, [connection, controller]);
   const [stars, setStars] = useState<ReadonlySet<string>>(new Set());

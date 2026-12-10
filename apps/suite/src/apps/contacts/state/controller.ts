@@ -163,6 +163,8 @@ export class ContactsController {
   private journals = new Map<string, IntentJournal>();
   private current: ContactsState = { status: "loading", data: this.baseline, saving: false };
   private offline = false;
+  /** False while the shell knows the device is offline: changes are refused before any write. */
+  private online = true;
   constructor(
     fetch: typeof globalThis.fetch,
     readonly storage: string,
@@ -412,9 +414,12 @@ export class ContactsController {
       this.publish("error", error);
     }
   }
-  /** While the saved copy is shown nothing is written; a refresh checks the connection again. */
+  setOnline(online: boolean) {
+    this.online = online;
+  }
+  /** While offline nothing is written; a refresh checks the connection again. */
   private refuseOffline() {
-    if (!this.current.offline) return undefined;
+    if (this.online && !this.current.offline) return undefined;
     this.onError(OFFLINE_MESSAGE);
     void this.refresh();
     return new ContactsOfflineError();

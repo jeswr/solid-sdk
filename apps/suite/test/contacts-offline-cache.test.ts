@@ -345,6 +345,20 @@ describe("Contacts offline", () => {
     expect(controller.getSnapshot().offline).toBeUndefined();
   });
 
+  it("refuses changes while the device is known to be offline, before any write", async () => {
+    const { controller, pod, errors } = await offlineSetup();
+    const writes = pod.writes.length;
+    controller.setOnline(false);
+    await expect(
+      controller.update(controller.getSnapshot().data.people[0]?.url ?? "", {}),
+    ).rejects.toBeInstanceOf(ContactsOfflineError);
+    expect(errors).toHaveBeenCalledWith(OFFLINE_MESSAGE);
+    expect(pod.writes).toHaveLength(writes);
+    controller.setOnline(true);
+    await controller.create({ name: "Back Bea" });
+    expect(names(controller)).toContain("Back Bea");
+  });
+
   it("without a saved copy an offline load is still an error", async () => {
     const { controller, link, saved } = await offlineSetup();
     saved.removeItem(KEY);
