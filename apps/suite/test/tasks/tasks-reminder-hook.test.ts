@@ -865,6 +865,55 @@ describe("useReminderScheduler", () => {
     expect(notices.map((item) => item.close.mock.calls.length)).toEqual([0, 0, 1]);
   });
 
+  for (const [label, signedIn, closed] of [
+    [
+      "closes the worker notifications of a listed account whose session expired (review L9)",
+      (id: string) => id !== "shell-dave",
+      [0, 0, 1, 1],
+    ],
+    [
+      "keeps every listed account's notifications when the shell cannot say who is signed in",
+      undefined,
+      [0, 0, 1, 0],
+    ],
+  ] as const) {
+    it(label, async () => {
+      vi.useFakeTimers({ now });
+      const { accountFiredPrefix } = await import("../../src/apps/tasks/lib/reminders/fired-store");
+      const notices = ["alice", "bob", "carol", "dave"].map((account) => ({
+        tag: `tasks-reminder:${accountFiredPrefix(account)}${event.tag}`,
+        close: vi.fn(),
+      }));
+      const registration = {
+        getNotifications: vi.fn(async () => notices),
+        showNotification: vi.fn(),
+      };
+      stubServiceWorker(registration);
+      const { useReminderScheduler } = await load();
+      const { AccountsContext } = await import("../../src/shell/session/accounts-context");
+      const source = new Source(snapshot([]));
+      function Page() {
+        useReminderScheduler(source, vi.fn(), undefined, "bob");
+        return null;
+      }
+      const account = (webId: string) =>
+        ({ id: `shell-${webId}`, webId, kind: "demo", name: webId, storageUrl: project }) as const;
+      // Dave is still listed, but his session expired; Carol has signed out.
+      const shell = {
+        active: account("bob"),
+        accounts: [account("alice"), account("bob"), account("dave")],
+        status: "ready",
+        isActiveAccount: (id: string) => id === "shell-bob",
+        isSignedInAccount: signedIn,
+      } as unknown as AccountsContextValue;
+      await act(async () =>
+        root.render(createElement(AccountsContext.Provider, { value: shell }, createElement(Page))),
+      );
+      await flush();
+      expect(notices.map((item) => item.close.mock.calls.length)).toEqual(closed);
+    });
+  }
+
   it("keeps reminders on screen when Tasks unmounts, and retires them when the account changes (review F6)", async () => {
     vi.useFakeTimers({ now });
     vi.stubGlobal("Notification", FakeNotification);

@@ -136,8 +136,9 @@ const OS_PREFIX = REMINDER_TAG_PREFIX;
 /**
  * A worker notification can outlive its page, including the in-memory dismissal handles. Another
  * account's reminders stay while that account is signed in (`signedIn`): a tab where it is active
- * shows them, and its own audience closes them on a switch or sign-out (review F8). Without the
- * shell's account list, every other account's reminder is retired.
+ * shows them, and its own audience closes them on a switch or sign-out (review F8). A listed
+ * account whose session expired is not signed in, so its reminders are retired too (review L9).
+ * Without the shell's account list, every other account's reminder is retired.
  */
 async function dismissRetiredWorkerNotifications(
   audience: ReminderAudience,
@@ -267,7 +268,10 @@ export function useReminderScheduler(
   const signedIn = useRef<string[] | undefined>(undefined);
   useEffect(() => {
     latest.current = open;
-    signedIn.current = accounts?.accounts.map((entry) => entry.webId);
+    // A shell that cannot tell who is signed in (no isSignedInAccount) keeps every listed one.
+    signedIn.current = accounts?.accounts
+      .filter((entry) => accounts.isSignedInAccount?.(entry.id) ?? true)
+      .map((entry) => entry.webId);
   });
   useEffect(() => {
     let testNow: Date | undefined;
