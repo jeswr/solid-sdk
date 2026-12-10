@@ -19,6 +19,28 @@ const TAG = "chat.message.v1";
  * share a database, and every intent also carries its exact storage URL, which `decode` checks.
  */
 export function chatOutboxNamespace(storageUrl: string): string {
+  return hashNamespace(canonicalStorage(storageUrl));
+}
+/**
+ * One spelling per storage root (host case, a default port, an empty path), so a profile that
+ * presents the same root differently between sessions still finds its queue (D8).
+ */
+export function canonicalStorage(storageUrl: string): string {
+  try {
+    return new URL(storageUrl).href;
+  } catch {
+    return storageUrl;
+  }
+}
+/**
+ * The namespace this storage's queue had before roots were canonicalised (the hash of the exact
+ * string), when it differs from today's: rows queued there are moved over once.
+ */
+export function formerChatOutboxNamespace(storageUrl: string): string | undefined {
+  const former = hashNamespace(storageUrl);
+  return former === chatOutboxNamespace(storageUrl) ? undefined : former;
+}
+function hashNamespace(storageUrl: string): string {
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
   for (let i = 0; i < storageUrl.length; i++) {
@@ -44,6 +66,8 @@ export interface Outgoing extends Message {
 export interface ChatOutboxConnection {
   outbox: Outbox;
   storage(): Promise<StorageClient>;
+  /** The queue under this storage's former namespace, if it has one (D8). */
+  former?(): Outbox | undefined;
 }
 const isDuplicate = (error: unknown): error is ChatModelError =>
   error instanceof ChatModelError && error.code === "duplicate";
@@ -188,7 +212,8 @@ export class ChatOutbox {
     const value = JSON.parse(new TextDecoder().decode(body ?? new Uint8Array()));
     if (
       value?.webId !== this.client.webId ||
-      value.storageUrl !== this.client.storageUrl ||
+      typeof value.storageUrl !== "string" ||
+      canonicalStorage(value.storageUrl) !== canonicalStorage(this.client.storageUrl) ||
       typeof value.room !== "string" ||
       typeof value.draft !== "string" ||
       typeof value.localId !== "string" ||
@@ -378,10 +403,44 @@ export class ChatOutbox {
         if (kept.length) local.write("outbox", room, kept);
         else local.removeOutbox(room);
       }
+      await this.adopt(connection);
     };
     if (typeof navigator !== "undefined" && navigator.locks)
       await navigator.locks.request(`solid-suite:chat-migrate:${this.client.webId}`, run);
     else await run();
+  }
+  /**
+   * Move rows queued under this storage's former namespace into the queue (D8). A row that
+   * cannot be queued here stays there for the next mount; an undecodable one is dropped.
+   */
+  private async adopt(connection: ChatOutboxConnection) {
+    let former: Outbox | undefined;
+    try {
+      former = connection.former?.();
+      if (!former) return;
+      await former.ready;
+      for (const item of former.pending()) {
+        if (item.guard?.tag !== TAG) continue;
+        let intent: Outgoing;
+        try {
+          intent = this.decode(await former.localBody(item.id), item.url);
+        } catch {
+          await former.discard(item.id);
+          continue;
+        }
+        if (item.status !== "waiting" && item.status !== "replaying") intent.status = "failed";
+        try {
+          await this.enqueue(connection, intent);
+        } catch {
+          continue;
+        }
+        await former.discard(item.id);
+      }
+    } catch {
+      /* A former queue that cannot open or be read is tried again on the next mount. */
+    } finally {
+      former?.close();
+    }
   }
   /** One pod client per connection; a failed discovery is retried by the next delivery. */
   private async storage(connection: ChatOutboxConnection): Promise<StorageClient> {

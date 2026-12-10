@@ -3,7 +3,7 @@ import { createOutbox } from "@jeswr/suite-sdk/offline";
 import { describe, expect, it, vi } from "vitest";
 import { discardUnsentChat } from "../src/apps/chat/state/discard-unsent";
 import { ChatLocalState } from "../src/apps/chat/state/local-state";
-import { chatOutboxNamespace } from "../src/apps/chat/state/outbox";
+import { chatOutboxNamespace, formerChatOutboxNamespace } from "../src/apps/chat/state/outbox";
 import { box, idb, room, storageUrl, stubLocalStorage, webId } from "./chat-outbox-helpers";
 
 const other = "https://bob.example/profile#me";
@@ -49,6 +49,26 @@ describe("discardUnsentChat (#601 F6, F14)", () => {
     expect(new ChatLocalState(other).draft(room)).toBe("Bob's draft");
     expect(data.get("solid-suite:chat:v1:draft:not json")).toBe("kept");
     expect(data.get("unrelated")).toBe("kept");
+  });
+
+  it("also empties the queue under the root's former namespace (D8)", async () => {
+    stubLocalStorage();
+    const spelled = "https://ALICE.example:443";
+    const namespace = formerChatOutboxNamespace(spelled) as string;
+    const former = createOutbox({ webId, idb, namespace });
+    await former.ready;
+    await former.enqueue({
+      op: "write",
+      url: `${storageUrl}chat/rooms/a/2026/06/01/chat.ttl`,
+      body: "{}",
+      contentType: "application/json",
+    });
+    former.close();
+    await discardUnsentChat({ webId, storageUrl: spelled }, idb);
+    const after = createOutbox({ webId, idb, namespace });
+    await after.ready;
+    expect(after.pending()).toEqual([]);
+    after.close();
   });
 
   it("never rejects without IndexedDB or localStorage", async () => {

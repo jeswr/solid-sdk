@@ -16,7 +16,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
 - Appends use stable IDs and retry exactly one 412 after reading the winning document.
   The Chat outbox uses `@jeswr/solid-offline`'s IndexedDB queue in Chat's own namespace, one
   per WebID and storage root (`chatOutboxNamespace`: its own database, BroadcastChannel and
-  Web Locks replay; each intent also records its storage URL, which decoding checks), so a
+  Web Locks replay; each intent also records its storage URL, which decoding checks). The root
+  is compared and hashed in its `new URL().href` form, so a profile that spells it differently
+  between sessions finds the same queue; rows queued under the exact-string hash used before
+  are moved over once on mount (`formerChatOutboxNamespace`). So a
   session on another storage of the same WebID never sees or fails these rows. Chat never
   replays the shell's queued writes and the shell's sync sheet never lists chat intents. Its
   guard policy covers only day documents under the pod's `chat/` container. Composer drafts

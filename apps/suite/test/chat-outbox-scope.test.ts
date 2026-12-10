@@ -1,7 +1,14 @@
 // AUTHORED-BY Claude Sonnet 5.5
-import { expect, it, vi } from "vitest";
-import { chatOutboxNamespace } from "../src/apps/chat/state/outbox";
-import { box, reopen, result, webId } from "./chat-outbox-helpers";
+import { createMemoryStorage } from "@jeswr/storage-client/memory";
+import { createOutbox, type Outbox } from "@jeswr/suite-sdk/offline";
+import { describe, expect, it, vi } from "vitest";
+import { messageSubject } from "../src/apps/chat/lib/model";
+import {
+  canonicalStorage,
+  chatOutboxNamespace,
+  formerChatOutboxNamespace,
+} from "../src/apps/chat/state/outbox";
+import { box, boxes, idb, reopen, result, sender, webId } from "./chat-outbox-helpers";
 
 const A = "https://alice.example/";
 const B = "https://alice.example/second-storage/";
@@ -67,4 +74,146 @@ it("hides and never sends an intent recorded for another storage, even in the sa
   await other.queue.flush();
   expect(other.queue.snapshot()).toEqual([]);
   expect(send).not.toHaveBeenCalled();
+});
+
+describe("one queue per storage root, however it is spelled (D8)", () => {
+  const spelled = "https://ALICE.example:443";
+  const canonical = "https://alice.example/";
+  const room = `${canonical}chat/rooms/a/`;
+  const formerName = () => formerChatOutboxNamespace(spelled) as string;
+  async function openFormer() {
+    const outbox = createOutbox({ webId, idb, namespace: formerName() });
+    boxes.push(outbox);
+    await outbox.ready;
+    return outbox;
+  }
+  /** Queue an intent under the former (exact-string) namespace, as Chat did before D8. */
+  async function queueFormer(
+    draft: string,
+    initialStatus: "waiting" | "failed" = "waiting",
+    body?: string,
+    tag = "chat.message.v1",
+  ) {
+    const outbox = await openFormer();
+    const localId = crypto.randomUUID();
+    const at = new Date("2026-06-01T12:00:00Z");
+    await outbox.enqueue({
+      op: "write",
+      url: messageSubject(room, at, localId).split("#")[0] as string,
+      body:
+        body ??
+        JSON.stringify({
+          webId,
+          storageUrl: spelled,
+          room,
+          draft,
+          localId,
+          at: at.toISOString(),
+        }),
+      contentType: "application/vnd.solid-suite.chat-intent+json",
+      guard: { tag },
+      initialStatus,
+    });
+    outbox.close();
+  }
+  /** Today's queue for the spelled root, adopting from the former namespace. */
+  function current(
+    send = sender(),
+    online = () => false,
+    former: () => Outbox | undefined = () => createOutbox({ webId, idb, namespace: formerName() }),
+    enqueue?: (sdk: Outbox) => void,
+  ) {
+    return box(send, online, webId, {
+      storageUrl: spelled,
+      open: () => {
+        const sdk = createOutbox({ webId, idb, namespace: chatOutboxNamespace(spelled) });
+        boxes.push(sdk);
+        enqueue?.(sdk);
+        return {
+          outbox: sdk,
+          storage: async () => createMemoryStorage({ root: canonical, protocol: "solid" }),
+          former: () => {
+            const outbox = former();
+            if (outbox) boxes.push(outbox);
+            return outbox;
+          },
+        };
+      },
+    });
+  }
+
+  it("names one namespace for every spelling of a root, and the former one only when it differs", () => {
+    expect(canonicalStorage(spelled)).toBe(canonical);
+    expect(canonicalStorage("not a url")).toBe("not a url");
+    expect(chatOutboxNamespace(spelled)).toBe(chatOutboxNamespace(canonical));
+    expect(chatOutboxNamespace("https://alice.example")).toBe(chatOutboxNamespace(canonical));
+    expect(formerChatOutboxNamespace(canonical)).toBeUndefined();
+    expect(formerChatOutboxNamespace("not a url")).toBeUndefined();
+    expect(formerName()).toMatch(/^chat-[0-9a-f]{14}$/);
+    expect(formerName()).not.toBe(chatOutboxNamespace(spelled));
+  });
+
+  it("moves rows queued under the former namespace over once, keeping waiting and failed", async () => {
+    await queueFormer("waiting");
+    await queueFormer("failed", "failed");
+    await queueFormer("junk", "waiting", "{not json");
+    await queueFormer("other", "waiting", "{}", "other.tag");
+    let online = false;
+    const send = sender();
+    const { queue } = current(send, () => online);
+    await queue.ready;
+    expect(queue.snapshot().map((row) => [row.draft, row.status])).toEqual([
+      ["waiting", "sending"],
+      ["failed", "failed"],
+    ]);
+    // Moved rows and undecodable chat intents leave; another tag's record is not Chat's.
+    expect((await openFormer()).pending().map((item) => item.guard?.tag)).toEqual(["other.tag"]);
+    online = true;
+    await queue.flush();
+    await queue.retry(queue.snapshot()[1]!.id);
+    expect(send.mock.calls.map(([, draft]) => draft)).toEqual(["waiting", "failed"]);
+    expect(queue.snapshot().map((row) => row.status)).toEqual([undefined, undefined]);
+  });
+
+  it("accepts an intent whose root is spelled differently from this session's", async () => {
+    // Stored by a session that spelled the root canonically, read by one that does not.
+    const first = box(undefined, () => false, webId, { storageUrl: canonical });
+    await first.queue.send(room, "from the canonical session");
+    first.close();
+    const { queue } = current();
+    await queue.ready;
+    expect(queue.snapshot().map((row) => row.draft)).toEqual(["from the canonical session"]);
+  });
+
+  it("keeps a row in the former queue when it cannot be queued here, and survives a broken one", async () => {
+    await queueFormer("kept");
+    const { queue, close } = current(
+      sender(),
+      () => false,
+      undefined,
+      (sdk) => {
+        vi.spyOn(sdk, "enqueue").mockRejectedValue(new DOMException("full", "QuotaExceededError"));
+      },
+    );
+    await queue.ready;
+    expect(queue.snapshot()).toEqual([]);
+    close();
+    expect((await openFormer()).pending()).toHaveLength(1);
+    const broken = current(
+      sender(),
+      () => false,
+      () => {
+        throw new Error("cannot open");
+      },
+    );
+    await broken.queue.ready;
+    broken.close();
+    const none = current(
+      sender(),
+      () => false,
+      () => undefined,
+    );
+    await none.queue.ready;
+    expect(none.queue.snapshot()).toEqual([]);
+  });
 });

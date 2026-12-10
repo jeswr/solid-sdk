@@ -23,7 +23,12 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { ChatClient, classifyChatError, type JoinedRoom, type Message } from "../lib/client";
 import { ChatModelError, type ReadPreferences } from "../lib/model";
 import { ChatLocalState, INVITATIONS_JOINED } from "./local-state";
-import { ChatOutbox, chatOutboxNamespace, type Outgoing } from "./outbox";
+import {
+  ChatOutbox,
+  chatOutboxNamespace,
+  formerChatOutboxNamespace,
+  type Outgoing,
+} from "./outbox";
 
 export type { Outgoing } from "./outbox";
 
@@ -116,6 +121,10 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       () => ({
         // Chat's own queue: the shell's replay and sync sheet never handle chat intents.
         outbox: createOutbox({ webId, namespace: chatOutboxNamespace(storageUrl) }),
+        former: () => {
+          const namespace = formerChatOutboxNamespace(storageUrl);
+          return namespace ? createOutbox({ webId, namespace }) : undefined;
+        },
         storage: async () =>
           mode === "demo"
             ? createMemoryStorage({ root: storageUrl, protocol: "solid" })
