@@ -178,6 +178,10 @@ export const de = {
       "session-elsewhere":
         "In diesem Browser ist noch eine gespeicherte Solid-Sitzung aktiv. Melde dich mit der WebID dieses Kontos an oder melde dich in dem Tab ab, der sie verwendet.",
       "in-progress": "Eine Anmeldung läuft bereits.",
+      "locked-out":
+        "Zu viele Entsperrversuche. Entsperre dein Gerät mit seinem Code und versuche es dann erneut.",
+      "storage-full":
+        "Auf diesem Gerät sind zu viele Anmeldungen gespeichert. Melde dich von diesem Konto ab und dann erneut an.",
       "invalid-identity":
         "Dieses Konto benötigt eine WebID und einen Pod-Speicher, um Solid Suite zu nutzen.",
       failed: "Anmeldung fehlgeschlagen. Bitte erneut versuchen.",

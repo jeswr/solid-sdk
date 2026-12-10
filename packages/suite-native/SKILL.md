@@ -123,11 +123,14 @@ Read `solid-suite-planning/specs/mobile/P4-SECURE-STORE.md` completely before ch
     rotation. `stale` drops the memory copy.
   - A grant this instance deleted is refused on write.
   - Gating (`status().userPresence && unlock()`) is decided once per instance and cached. Never
-    add a bridge call between the issuer's rotation and the token write.
+    add a bridge call between the issuer's rotation and the token write. Call `regate()` after
+    the unlock preference changes.
+  - The unlock preference is native (`unlockPreference`, `setUnlockPreference`), enforced by
+    native `set`; never keep it in WebView storage. Turning it off prompts.
   - Never delete on a read error.
   - `isUnlockRefused` (also through `cause`) marks the codes that mean "stay signed out, offer
-    Unlock".
-  - The README lists the known limits (page-writable unlock preference, logout prompt).
+    Unlock"; `unlockRefusal` names which one (word a `lockout` differently).
+  - The README lists the known limits (32-key cap counts grants, logout prompt).
   - apps/suite wires the store in `solid-backend.ts`, on native only.
 
 <!-- AUTHORED-BY Codex GPT-6 -->

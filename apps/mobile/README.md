@@ -124,6 +124,13 @@ artifacts again, even with a marker, to resume interrupted deletion. `SuiteSecur
 only `takeMigrationNotice()` → `{ signInAgain: boolean }`, which atomically consumes the
 pending notice. It accepts no origin or namespace and performs no migration. The native
 sign-in surface displays “Sign in again to continue” once; fresh installs show no notice.
+`SuiteSecureStore` also keeps the unlock preference natively (sst-72th): `unlockPreference()`
+→ `{ enabled }` and `setUnlockPreference({ enabled })`. While it is on and the device supports
+user presence, `set` gates every value even when the page asks for an ungated write. Turning it
+off asks the device owner to authenticate with biometrics or the device credential (foreground
+only). iOS keeps it in `UserDefaults`; Android as a `securestore-unlock` marker file in the
+no-backup directory. No native test exercises it yet; the source guardrail tests pin it.
+
 The JVM and XCTest migration tests cover partial artifacts, retries, malformed plans, namespace
 isolation, inbox retention and consumption failures. Android Gradle and iOS XCTest remain
 required CI checks, including the real Keychain namespace-deletion test on the simulator.

@@ -49,10 +49,14 @@ export {
 export {
   createRefreshTokenStore,
   isUnlockRefused,
+  type NativeRefreshTokenStore,
   type RefreshTokenGrant,
   type RefreshTokenStore,
   type RefreshTokenStoreOptions,
   refreshTokenGrantKey,
+  secureStoreFailure,
+  type UnlockRefusal,
+  unlockRefusal,
 } from "./refresh-tokens.js";
 export {
   createSecureStore,

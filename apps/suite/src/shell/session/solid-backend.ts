@@ -29,7 +29,12 @@ import {
   isNativeApp,
   isUnlockRefused,
   MOBILE_REDIRECT_URI,
+  type NativeRefreshTokenStore,
+  type SecureStore,
   type SecureStorePlugin,
+  secureStoreFailure,
+  type UnlockRefusal,
+  unlockRefusal,
 } from "@jeswr/suite-native";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
@@ -41,6 +46,7 @@ import {
   SignInError,
   type SignInHint,
   type SignInOptions,
+  type SignOutNotice,
   type SuiteAccount,
 } from "./types";
 
@@ -62,20 +68,12 @@ export interface SolidBackendOptions {
   loadAuthSessionPlugin?: () => Promise<AuthSessionPlugin>;
   createNativeCodeDriver?: typeof createNativeCodeDriver;
   loadSecureStorePlugin?: () => Promise<SecureStorePlugin>;
-  /** Whether the user turned on unlock (MOB-P4 S12); default {@link nativeUnlockEnabled}. */
-  unlockEnabled?: () => boolean;
-}
-
-/** The device preference that gates the refresh token behind Face ID, a fingerprint or the passcode. */
-export const NATIVE_UNLOCK_KEY = "suite:native-unlock";
-
-/** Unlock is off unless the user turned it on; unreadable storage counts as off. */
-export function nativeUnlockEnabled(): boolean {
-  try {
-    return localStorage.getItem(NATIVE_UNLOCK_KEY) === "on";
-  } catch {
-    return false;
-  }
+  /**
+   * Whether the user turned on unlock (MOB-P4 S12). Default: the native preference
+   * (`SuiteSecureStore.unlockPreference`, sst-72th), off when it cannot be read. Native code
+   * enforces that preference on every write, so a page script cannot downgrade it.
+   */
+  unlockEnabled?: () => boolean | Promise<boolean>;
 }
 
 async function loadAuthSessionPlugin(): Promise<AuthSessionPlugin> {
@@ -100,6 +98,8 @@ async function loadSecureStorePlugin(): Promise<SecureStorePlugin> {
     remove: (options) => secureStorePlugin.remove(options),
     clear: () => secureStorePlugin.clear(),
     cancel: () => secureStorePlugin.cancel(),
+    unlockPreference: () => secureStorePlugin.unlockPreference(),
+    setUnlockPreference: (options) => secureStorePlugin.setUnlockPreference(options),
   };
 }
 
@@ -122,6 +122,8 @@ function lazySecureStorePlugin(load: () => Promise<SecureStorePlugin>): SecureSt
     remove: async (options) => (await plugin()).remove(options),
     clear: async () => (await plugin()).clear(),
     cancel: async () => (await plugin()).cancel(),
+    unlockPreference: async () => (await plugin()).unlockPreference(),
+    setUnlockPreference: async (options) => (await plugin()).setUnlockPreference(options),
   };
 }
 
@@ -168,7 +170,12 @@ function signInFailure(error: unknown): SignInError {
   // pod-auth refused to publish over a sign-in another tab committed after this one was decided.
   if (error instanceof OwnershipChangedError) return new SignInError("session-elsewhere");
   // The stored session survives a refused unlock (MOB-P4 S12); signing in again retries it.
-  if (isUnlockRefused(error)) return new SignInError("cancelled");
+  const refusal = unlockRefusal(error);
+  if (refusal) return refusedUnlock(refusal);
+  // sst-06gd: the native store's key cap counts grants, and pod-auth keeps superseded grants
+  // until logout, so a new grant can fail to store after its code was redeemed. Signing out of
+  // the account revokes and deletes them all.
+  if (secureStoreFailure(error) === "full") return new SignInError("storage-full");
   if (
     error instanceof Error &&
     ["AbortError", "CodeRequestCancelledError", "UserCancelledError"].includes(error.name)
@@ -176,6 +183,14 @@ function signInFailure(error: unknown): SignInError {
     return new SignInError("cancelled");
   recordSignInDiagnostic(error);
   return new SignInError("failed");
+}
+
+/**
+ * A refused unlock as a sign-in failure (sst-nmgf): a platform lockout asks the user to unlock
+ * the device itself; a cancelled or backgrounded prompt is a cancelled sign-in.
+ */
+function refusedUnlock(refusal: UnlockRefusal): SignInError {
+  return new SignInError(refusal === "lockout" ? "locked-out" : "cancelled");
 }
 
 /** An account this tab accepted. Replaced, never mutated, when the account signs in again. */
@@ -215,6 +230,17 @@ export const LEGACY_PURGED_KEY = "suite.auth.legacy-purged.v1";
 const signInAgain = () => new Error("Sign in to continue");
 
 /**
+ * Sign-out of a locked account whose unlock was refused (sst-htgg): nothing was revoked or
+ * deleted. The shell has already unlisted the account; the grant comes back, still locked, at
+ * the next start, where unlocking it and signing out again ends it at the provider too.
+ */
+export const lockedSignOut: SignOutNotice = {
+  notice:
+    "Sign-out isn't finished: Solid Suite needs you to unlock it to end your sign-in with your provider. Your sign-in stays locked on this device. Unlock Solid Suite when it next asks, then sign out again.",
+  persistent: true,
+};
+
+/**
  * Any number of Solid accounts signed in at once, over pod-auth's account manager: each account
  * has its own pod-auth core, session scope, DPoP key and refresh lock. Every request names its
  * account explicitly (`manager.fetchFor(webId)`); nothing here follows a "current account", so a
@@ -228,6 +254,12 @@ export class SolidBackend implements SessionBackend {
   readonly #native: boolean;
   /** Count of refresh-token reads the user refused to unlock (MOB-P4 S12). */
   #unlockRefusals = 0;
+  /** How the latest refused unlock was refused. */
+  #lastRefusal: UnlockRefusal = "cancelled";
+  /** The native secure store under the refresh-token adapter, to dismiss a pending unlock. */
+  #secureStore: SecureStore | undefined;
+  /** The adapter itself, to re-gate held tokens when the unlock preference changes. */
+  #nativeTokens: NativeRefreshTokenStore | undefined;
   /** Per WebID, the last grant whose read the user refused to unlock and nothing has read since. */
   readonly #locked = new Map<string, RefreshTokenGrant>();
   /** The native refresh-token store as pod-auth sees it, once the manager exists. */
@@ -275,8 +307,10 @@ export class SolidBackend implements SessionBackend {
           this.#locked.delete(grant.webId);
           return token;
         } catch (error) {
-          if (isUnlockRefused(error)) {
+          const refusal = unlockRefusal(error);
+          if (refusal) {
             this.#unlockRefusals += 1;
+            this.#lastRefusal = refusal;
             this.#locked.set(grant.webId, grant);
           }
           throw error;
@@ -293,20 +327,73 @@ export class SolidBackend implements SessionBackend {
 
   /**
    * MOB-P4 S12: before a new login for a WebID whose stored grant stayed locked, ask to unlock
-   * it again. Only a successful read lets the login go on: a refusal cancels, so a refused
-   * unlock never leads to a login over that grant. Any other storage failure reports the store
-   * as unavailable once and forgets the record, so the next attempt can sign in.
+   * it again. Only a successful read lets the login go on: a refusal cancels (a lockout says
+   * so), so a refused unlock never leads to a login over that grant. Any other storage failure
+   * reports the store as unavailable once and forgets the record, so the next attempt can sign
+   * in. Cancelling the attempt dismisses the prompt (sst-nmgf): pod-auth's token seam carries
+   * no signal, so the native store's own cancel ends the pending read.
    */
-  async #unlock(webId: string): Promise<void> {
+  async #unlock(webId: string, signal: AbortSignal): Promise<void> {
     const grant = this.#locked.get(webId);
     if (!grant || !this.#tokens) return;
+    const store = this.#secureStore;
+    let stop = () => {};
+    const aborted = new Promise<never>((_resolve, reject) => {
+      stop = () => {
+        reject(new SignInError("cancelled"));
+        void store?.cancel().catch(() => undefined);
+      };
+      signal.addEventListener("abort", stop, { once: true });
+    });
     try {
-      await this.#tokens.get(grant);
+      await Promise.race([this.#tokens.get(grant), aborted]);
     } catch (error) {
-      if (isUnlockRefused(error)) throw new SignInError("cancelled");
+      if (error instanceof SignInError) throw error;
+      const refusal = unlockRefusal(error);
+      if (refusal) throw refusedUnlock(refusal);
       this.#locked.delete(webId);
       throw new SignInError("unavailable");
+    } finally {
+      signal.removeEventListener("abort", stop);
     }
+  }
+
+  #createNativeTokens(): NativeRefreshTokenStore {
+    const store = createSecureStore(
+      lazySecureStorePlugin(this.#options.loadSecureStorePlugin ?? loadSecureStorePlugin),
+    );
+    this.#secureStore = store;
+    this.#nativeTokens = createRefreshTokenStore(store, {
+      unlock:
+        this.#options.unlockEnabled ??
+        // A build whose native code predates the preference cannot gate by it: off.
+        (() => store.unlockPreference().catch(() => false)),
+    });
+    return this.#nativeTokens;
+  }
+
+  /**
+   * Whether refresh tokens are gated behind Face ID, a fingerprint or the passcode, as the
+   * native preference holds it (sst-72th); undefined outside the native app.
+   */
+  async nativeUnlock(): Promise<boolean | undefined> {
+    if (!this.#native) return undefined;
+    this.#accounts();
+    return await (this.#secureStore as SecureStore).unlockPreference();
+  }
+
+  /**
+   * Turn unlock on or off for a Settings toggle (sst-72th). The native app stores the preference
+   * and asks the user to confirm turning it off; a refused prompt rejects with its code
+   * (`isUnlockRefused`) and changes nothing. Once it changed, every token held in memory is
+   * rewritten under it at once. A token that cannot be rewritten now (signed out elsewhere, a
+   * failed write) is left to its next write, which native code gates by the new preference.
+   */
+  async setNativeUnlock(enabled: boolean): Promise<void> {
+    if (!this.#native) throw new SignInError("unavailable");
+    this.#accounts();
+    await (this.#secureStore as SecureStore).setUnlockPreference(enabled);
+    await this.#nativeTokens?.regate().catch(() => undefined);
   }
 
   #accounts(): AccountManager {
@@ -336,16 +423,7 @@ export class SolidBackend implements SessionBackend {
       // an earlier build left in IndexedDB there on first read. The web keeps IndexedDB.
       ...(this.#native
         ? {
-            refreshTokens: this.#watchUnlock(
-              createRefreshTokenStore(
-                createSecureStore(
-                  lazySecureStorePlugin(
-                    this.#options.loadSecureStorePlugin ?? loadSecureStorePlugin,
-                  ),
-                ),
-                { unlock: this.#options.unlockEnabled ?? nativeUnlockEnabled },
-              ),
-            ),
+            refreshTokens: this.#watchUnlock(this.#createNativeTokens()),
           }
         : {}),
       ui: {
@@ -681,7 +759,7 @@ export class SolidBackend implements SessionBackend {
       // as a count. Refusing unlock cancels the sign-in and keeps the stored grant for a later
       // unlock, instead of replacing it with a new login.
       const refused = () => {
-        if (this.#unlockRefusals !== refusals) throw new SignInError("cancelled");
+        if (this.#unlockRefusals !== refusals) throw refusedUnlock(this.#lastRefusal);
       };
       refused();
       let target: Awaited<ReturnType<typeof resolveLoginTarget>>;
@@ -710,7 +788,7 @@ export class SolidBackend implements SessionBackend {
         // #revive cannot restore one core while another is live (pod-auth's manager restores
         // every core at once), so an account whose unlock was refused earlier asks again here.
         // Even once unlocked, it then needs a new login, which replaces its stored grant.
-        await this.#unlock(target.webId);
+        await this.#unlock(target.webId, attempt.signal);
         attempt.signal.throwIfAborted();
       }
       // A provider-address sign-in is an explicit new login: it may land in an account whose
@@ -736,9 +814,13 @@ export class SolidBackend implements SessionBackend {
     }
   }
 
-  /** Sign out of this account only: its scope's credentials and key; other accounts stay. */
-  async signOut(account: SuiteAccount): Promise<void> {
-    if (account.kind !== "solid" || account.id !== accountId(account.webId)) return;
+  /**
+   * Sign out of this account only: its scope's credentials and key; other accounts stay. On
+   * native, a grant that stayed locked asks to unlock first (sst-htgg); if that is refused, the
+   * grant is kept and the returned notice says so.
+   */
+  async signOut(account: SuiteAccount): Promise<SignOutNotice | undefined> {
+    if (account.kind !== "solid" || account.id !== accountId(account.webId)) return undefined;
     // Fence pending work first, so nothing can bring the removed account back.
     this.#epochs.set(account.webId, this.#epoch(account.webId) + 1);
     this.#live.delete(account.id);
@@ -748,7 +830,7 @@ export class SolidBackend implements SessionBackend {
       (this.#options.createManager || typeof location !== "undefined"
         ? this.#accounts()
         : undefined);
-    if (!manager) return;
+    if (!manager) return undefined;
     const remove = async () => {
       try {
         await manager.remove(account.webId);
@@ -758,15 +840,42 @@ export class SolidBackend implements SessionBackend {
         return false;
       }
     };
+    // sst-htgg: revoking a grant at the issuer needs its refresh token, and pod-auth purges a
+    // grant whose read is refused without revoking it. So a locked grant is unlocked first, and
+    // a refused unlock ends here: the grant stays stored, still gated, instead of being dropped
+    // while the issuer keeps it alive.
+    if (!(await this.#unlockToSignOut(account.webId))) return lockedSignOut;
     // Not live here (another tab signed it in, or this tab's restore failed): restore the
     // remembered sessions once so its credentials can be revoked and purged, then remove it.
     // A pointer pod-auth still cannot restore keeps its record; the account manager has no
     // way to forget it without a live session.
     if (!(await remove())) {
       await manager.restoreAll().catch(() => []);
+      // That restore asked to unlock this grant and was refused: keep it, as above.
+      if (this.#locked.has(account.webId)) return lockedSignOut;
       await remove();
     }
     // The restore above cannot bring the account back: its epoch advanced first.
+  }
+
+  /**
+   * Whether sign-out may go on for a WebID whose stored grant stayed locked: true when there is
+   * no such grant or the user unlocks it now (the adapter then keeps the token in memory, so
+   * the revocation that follows reads it without a second prompt). Only a refused unlock
+   * (`cancelled`, `background`, `lockout`) returns false. Any other storage failure lets
+   * sign-out go on: that token cannot be read, so it cannot be revoked from here either way.
+   */
+  async #unlockToSignOut(webId: string): Promise<boolean> {
+    const grant = this.#locked.get(webId);
+    if (!grant || !this.#tokens) return true;
+    try {
+      await this.#tokens.get(grant);
+      return true;
+    } catch (error) {
+      if (isUnlockRefused(error)) return false;
+      this.#locked.delete(webId);
+      return true;
+    }
   }
 
   /**
