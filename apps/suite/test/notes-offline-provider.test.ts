@@ -509,3 +509,40 @@ it("shows a capture once when its note is already in the pod, and never discards
     Reflect.deleteProperty(navigator, "locks");
   }
 });
+
+it("never discards a capture while another tab is sending the queue (review D4)", async () => {
+  const s = fixture();
+  await s.mount();
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  await act(async () => {
+    await s.value.create({ title: "Elsewhere" }, false, "default");
+  });
+  const [entry] = s.value.offline.queued;
+  // Another tab holds the drain lock: this tab's Discard can't take it, so nothing is removed.
+  let held = true;
+  const request = vi.fn(
+    async (name: string, options: LockOptions, callback: (lock: Lock | null) => unknown) => {
+      expect(name).toContain(WEBID);
+      expect(options).toEqual({ ifAvailable: true });
+      return callback(held ? null : ({ name, mode: "exclusive" } as Lock));
+    },
+  );
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  try {
+    toasts.error.mockClear();
+    await act(async () => s.value.offline.discard(entry as NonNullable<typeof entry>));
+    expect(listQueuedCaptures(localStorage, WEBID)).toHaveLength(1);
+    expect(toasts.error).toHaveBeenCalledWith(
+      "This note is being added to your notes right now, so it can't be discarded.",
+    );
+    // Once the other tab is done, Discard holds the lock while it removes the note.
+    held = false;
+    await act(async () => s.value.offline.discard(entry as NonNullable<typeof entry>));
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
+  } finally {
+    Reflect.deleteProperty(navigator, "locks");
+  }
+});

@@ -59,7 +59,9 @@ note waiting, however long the outage lasts; the drain is tried again with a bac
 reconnect and after every load that reached the pod. Any other failure
 marks the note, which then waits for Try again or Discard (with Undo) in the status line.
 Discard is disabled while notes are being sent, and the drain re-checks each entry
-before sending it, so a discarded note is never created. Image clean-up treats queued
+before sending it, so a discarded note is never created. Discard also takes the per-WebID
+drain lock (`ifAvailable`): while another tab is sending, it is refused with a message
+instead of racing that tab's create. Image clean-up treats queued
 notes as drafts.
 
 ### At sign-out

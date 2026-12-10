@@ -248,10 +248,25 @@ export function useNotesOffline(options: {
     return queuedCaptureNote(entry, store.containers.active);
   };
 
-  const discard = (entry: QueuedCapture) => {
-    // A capture being sent can't be taken back; Discard is disabled meanwhile.
+  const discard = async (entry: QueuedCapture) => {
+    // A capture being sent can't be taken back; Discard is disabled meanwhile in this tab.
     if (!storage || draining.current) return;
-    removeQueuedCapture(storage, entry);
+    // Another tab may be sending the queue: Discard takes the same lock, so the drain's
+    // re-check before each create and this removal never overlap (review D4).
+    const locks = globalThis.navigator?.locks;
+    const remove = () => {
+      removeQueuedCapture(storage, entry);
+      return true;
+    };
+    const removed = locks
+      ? await locks.request(`${DRAIN_LOCK}\u0000${session.webId}`, { ifAvailable: true }, (lock) =>
+          lock ? remove() : false,
+        )
+      : remove();
+    if (!removed) {
+      toast.error("This note is being added to your notes right now, so it can't be discarded.");
+      return;
+    }
     reload();
     toast.success("Note discarded", {
       action: {
