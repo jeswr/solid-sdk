@@ -23,7 +23,31 @@ describe("gate plan", () => {
       name: "suite-3",
       filter: "--filter=@jeswr/app-suite",
       suiteShard: "3/3",
+      only: "test",
     });
+    expect(rows.find(({ name }) => name === "suite-build")).toEqual({
+      name: "suite-build",
+      filter: "--filter=@jeswr/app-suite",
+      only: "build",
+    });
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("builds and typechecks every package whose tests a row runs alone", () => {
+    const testOnly = SHARDS.filter(({ only }) => only === "test");
+    expect(testOnly.length).toBeGreaterThan(0);
+    for (const { filter } of testOnly)
+      expect(
+        SHARDS.some((row) => row.only === "build" && row.filter.join(" ") === filter.join(" ")),
+      ).toBe(true);
+  });
+
+  // The Suite's tests skip its own build only because its turbo.json says so; without
+  // that the test rows would run the Next build again through `test -> typecheck -> build`.
+  it("lets a test-only row's package test without its own build", () => {
+    const turbo = readFileSync(new URL("../apps/suite/turbo.json", import.meta.url), "utf8");
+    const config = JSON.parse(turbo.replace(/^\s*\/\/.*$/gm, ""));
+    expect(config.tasks.test.dependsOn).toEqual(["^build"]);
   });
 
   it("excludes every heavy shard's packages from rest", () => {
@@ -39,6 +63,24 @@ describe("gate plan", () => {
     expect(() => taskCount('{"packages":[]}')).toThrow("no task list");
   });
 
+  // AUTHORED-BY Claude Opus 5.5
+  it("checks out every workspace manifest and turbo.json for the plan", () => {
+    const workflow = readFileSync(
+      new URL("../.github/workflows/gate.yml", import.meta.url),
+      "utf8",
+    );
+    const plan = workflow.slice(workflow.indexOf("  plan:"), workflow.indexOf("  shard:"));
+    const patterns = /sparse-checkout: \|\n((?: {12}\S.*\n)+)/.exec(plan)?.[1].split("\n");
+    const globs = readFileSync(new URL("../pnpm-workspace.yaml", import.meta.url), "utf8")
+      .split("\n")
+      .flatMap((line) => /^\s+- "([^"]+)"$/.exec(line)?.[1] ?? []);
+    expect(globs.length).toBeGreaterThan(0);
+    for (const glob of globs)
+      for (const file of ["package.json", "turbo.json"])
+        expect(patterns?.map((line) => line.trim())).toContain(`/${glob}/${file}`);
+    expect(plan).toContain("sparse-checkout-cone-mode: false");
+  });
+
   it("is the only place the gate's shard list lives", () => {
     const workflow = readFileSync(
       new URL("../.github/workflows/gate.yml", import.meta.url),
@@ -46,5 +88,7 @@ describe("gate plan", () => {
     );
     expect(workflow).toContain("fromJSON(needs.plan.outputs.matrix)");
     expect(workflow).not.toMatch(/- name: agent-reference-\d/);
+    expect(workflow).toContain("if: matrix.only != 'test'");
+    expect(workflow).toContain("if: matrix.only != 'build'");
   });
 });
