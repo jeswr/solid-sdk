@@ -1,7 +1,23 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it, vi } from "vitest";
+import { CALENDAR_CACHE_PREFIX } from "../src/apps/calendar/state/offline-cache";
+import {
+  CONTACTS_CACHE_PREFIX,
+  CONTACTS_OUTBOX_PREFIX,
+} from "../src/apps/contacts/state/offline-cache";
+import {
+  CAPTURE_QUEUE_PREFIX,
+  CHANGE_QUEUE_PREFIX,
+  countQueuedNotesFor,
+  NOTES_SNAPSHOT_PREFIX,
+} from "../src/apps/notes/lib/offline/keys";
+import { CACHE_PREFIX as TASKS_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
 import { diagnostics } from "../src/shell/lib/settings-diagnostics";
-import { clearSavedCopies } from "../src/shell/lib/settings-offline";
+import {
+  clearSavedCopies,
+  countKeptChanges,
+  keptChangesMessage,
+} from "../src/shell/lib/settings-offline";
 import { defaultPreferences } from "../src/shell/lib/settings-preferences";
 
 describe("clearing saved copies", () => {
@@ -20,6 +36,94 @@ describe("clearing saved copies", () => {
     };
     await clearSavedCopies({ storage });
     expect([...entries.keys()]).toEqual(["suite.outbox.v1.one"]);
+  });
+  it("clears Tasks, Contacts, Notes and Calendar copies of the signed-in accounts and keeps unsent notes", async () => {
+    const alice = "https://alice.example/profile#me";
+    const bob = "https://bob.example/profile#me";
+    const kept = [
+      `${TASKS_PREFIX}${bob}\u0000https://bob.example/`,
+      `${CONTACTS_CACHE_PREFIX}${bob}\u0000https://bob.example/`,
+      `${NOTES_SNAPSHOT_PREFIX}${bob}\u0000https://bob.example/`,
+      `${CALENDAR_CACHE_PREFIX}${bob}\u0000https://bob.example/`,
+      `${CAPTURE_QUEUE_PREFIX}${alice}\u0000one`,
+      `${CHANGE_QUEUE_PREFIX}${alice}\u0000three`,
+      `${CAPTURE_QUEUE_PREFIX}${alice}\u0000two`,
+      `${CONTACTS_OUTBOX_PREFIX}${alice}\u0000https://alice.example/`,
+      "tasks.firedReminders.v2",
+      "suite.outbox.v1.alice",
+    ];
+    const entries = new Map<string, string>(
+      [
+        ...kept,
+        `${TASKS_PREFIX}${alice}\u0000https://alice.example/`,
+        `${CONTACTS_CACHE_PREFIX}${alice}\u0000https://alice.example/`,
+        `${NOTES_SNAPSHOT_PREFIX}${alice}\u0000https://alice.example/`,
+        `${CALENDAR_CACHE_PREFIX}${alice}\u0000https://alice.example/`,
+        `${CALENDAR_CACHE_PREFIX}${alice}\u0000https://other.example/`,
+      ].map((key) => [key, key.startsWith(CONTACTS_OUTBOX_PREFIX) ? "[1,2,3]" : "{}"]),
+    );
+    const storage = {
+      get length() {
+        return entries.size;
+      },
+      key: (index: number) => [...entries.keys()][index] ?? null,
+      getItem: (key: string) => entries.get(key) ?? null,
+      removeItem: (key: string) => entries.delete(key),
+    };
+    expect(countKeptChanges([alice, alice, bob], storage)).toEqual({
+      notes: 2,
+      noteChanges: 1,
+      contacts: 3,
+    });
+    expect(countKeptChanges([], storage)).toEqual({ notes: 0, noteChanges: 0, contacts: 0 });
+    // The same WebID twice (two accounts of one person) is cleared once.
+    await clearSavedCopies({ storage, webIds: [alice, alice] });
+    expect([...entries.keys()]).toEqual(kept);
+    // Without storage, no account copy is touched.
+    await clearSavedCopies({ webIds: [bob] });
+    expect([...entries.keys()]).toEqual(kept);
+  });
+  it("says which offline changes stay, counting changes to notes apart from new notes", () => {
+    const kept = (notes: number, noteChanges: number, contacts: number) =>
+      keptChangesMessage({ notes, noteChanges, contacts });
+    expect(kept(0, 0, 0)).toBe("");
+    expect(kept(1, 0, 0)).toBe(
+      "1 note you made offline is still waiting to be saved and will stay on this device.",
+    );
+    expect(kept(0, 0, 1)).toBe(
+      "1 change to your contacts is still waiting to be saved and will stay on this device.",
+    );
+    expect(kept(0, 1, 0)).toBe(
+      "changes to 1 note are still waiting to be saved and will stay on this device.",
+    );
+    expect(kept(2, 0, 3)).toBe(
+      "2 notes you made offline and 3 changes to your contacts are still waiting to be saved and will stay on this device.",
+    );
+    expect(kept(1, 2, 1)).toBe(
+      "1 note you made offline, changes to 2 notes and 1 change to your contacts are still waiting to be saved and will stay on this device.",
+    );
+  });
+  it("counts notes made offline apart from changes to notes, and never throws", () => {
+    const webId = "https://alice.example/profile#me";
+    const keys = [
+      `${CAPTURE_QUEUE_PREFIX}${webId}\u0000a`,
+      `${CHANGE_QUEUE_PREFIX}${webId}\u0000b`,
+      `${CHANGE_QUEUE_PREFIX}${webId}\u0000c`,
+    ];
+    const storage = {
+      length: keys.length,
+      key: (index: number) => keys[index] ?? null,
+      removeItem: () => {},
+    };
+    expect(countQueuedNotesFor(webId, storage)).toEqual({ notes: 1, changes: 2 });
+    const broken = {
+      get length(): number {
+        throw new Error("blocked");
+      },
+      key: () => null,
+      removeItem: () => {},
+    };
+    expect(countQueuedNotesFor(webId, broken)).toEqual({ notes: 0, changes: 0 });
   });
   it("deletes suite copies and preserves unrelated caches, demo originals and sessions", async () => {
     const cacheStorage = {

@@ -102,6 +102,15 @@ export async function accessible(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 
+/** Picks a view in the toolbar's segmented Month | Week | Day | Agenda control. */
+export async function chooseView(page: Page, view: string) {
+  const option = page
+    .getByRole("radiogroup", { name: "Calendar view", exact: true })
+    .getByRole("radio", { name: view.charAt(0).toUpperCase() + view.slice(1), exact: true });
+  await option.click();
+  await expect(option).toHaveAttribute("aria-checked", "true");
+}
+
 export function eventEditor(page: Page) {
   return (page.viewportSize()?.width ?? 1280) >= 1024
     ? page.getByRole("dialog", { name: /^(New|Edit) event$/ })

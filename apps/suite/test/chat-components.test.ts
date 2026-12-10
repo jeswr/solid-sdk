@@ -1012,7 +1012,16 @@ it.each([
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   vi.stubGlobal("location", new URL("https://suite.example/"));
   try {
-    await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
+    // A signed-in session can notify people (notifyAgents); demo pods cannot (below).
+    const solid: ChatSession = {
+      mode: "solid",
+      webId: ME,
+      storageUrl: ROOT,
+      displayName: "Alice",
+      fetch: pod.fetch,
+      publicFetch: pod.fetch,
+    };
+    await mount(h(ChatProvider, { session: solid, children: h(NewRoomPage) }));
     await fill(
       document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,
       "Invited room",

@@ -8,8 +8,9 @@ import { buildTask } from "@jeswr/solid-task-model/task";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { createConcurrentMapper } from "../../../../lib/parallel";
+import { personLabel } from "../text/person";
 import { ensureContainer, loadChat, loadMemberChat, type MemberReadOptions, saveChat } from "./io";
-import { readRoomLayout } from "./layout";
+import { readableContainers, readRoomLayout } from "./layout";
 import type { ChatMessage } from "./messages";
 import { roomContainer, roomIndex } from "./paths";
 import { ChatNode, NS, readText } from "./rdf";
@@ -38,7 +39,7 @@ export async function loadProfileName(
   return (
     readText(document.dataset, webId, `${NS.FOAF}name`)?.trim() ||
     readText(document.dataset, webId, `${NS.VCARD}fn`)?.trim() ||
-    (fallback ?? `${url.host}${url.pathname}${url.hash}`)
+    (fallback ?? personLabel(webId))
   );
 }
 export async function loadRoomFiles(
@@ -55,10 +56,11 @@ export async function loadRoomFiles(
   } catch (error) {
     if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
   }
-  let pending: { url: string; root: string; owner: string | undefined }[] =
-    layout?.memberContainers?.map((member) => ({ ...member, root: member.url })) ?? [
-      { url: base, root: base, owner: undefined },
-    ];
+  let pending: { url: string; root: string; owner: string | undefined }[] = (
+    layout && readableContainers(layout)
+  )?.map((member) => ({ ...member, root: member.url })) ?? [
+    { url: base, root: base, owner: undefined },
+  ];
   const seen = new Set(pending.map(({ url }) => url));
   const files: string[] = [];
   let dropped = 0;

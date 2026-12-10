@@ -6,6 +6,7 @@ import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import type { Outbox, OutboxItem } from "@jeswr/suite-sdk/offline";
 import type { ChatClient, Message } from "../lib/client";
 import { ChatModelError, messageSubject, roomContainer } from "../lib/model";
+import { DAY_DOCUMENT, landedAs } from "../lib/timeline";
 import { ChatLocalState } from "./local-state";
 
 const TAG = "chat.message.v1";
@@ -29,7 +30,6 @@ export function chatOutboxNamespace(storageUrl: string): string {
   const hash = (4294967296 * (2097151 & b) + (a >>> 0)).toString(16).padStart(14, "0");
   return `chat-${hash}`;
 }
-const DAY_DOCUMENT = /\/\d{4}\/\d{2}\/\d{2}\.ttl$/;
 export interface Outgoing extends Message {
   status?: "sending" | "failed" | undefined;
   localId: string;
@@ -69,22 +69,6 @@ const stale = (item: Outgoing, now = Date.now()) => now - item.at.getTime() > ST
 /** How often rows waiting on an unusable session check whether it is usable again. */
 const SESSION_POLL_MS = 2000;
 const documentOf = (item: Outgoing) => item.id.split("#")[0]!;
-/**
- * Whether a stored message is this queued intent, written under another document: a
- * member-container (v2) room stores a send in the sender's own container, so its stored ID is not
- * the room-level intent ID. Same room, same day document name and same local ID.
- */
-function landedAs(entry: Outgoing, stored: Pick<Message, "id">): boolean {
-  const [document = "", fragment] = stored.id.split("#");
-  const day = DAY_DOCUMENT.exec(documentOf(entry))?.[0];
-  return (
-    stored.id !== entry.id &&
-    fragment === entry.localId &&
-    day !== undefined &&
-    document.startsWith(entry.room) &&
-    document.endsWith(day)
-  );
-}
 /** The client options that deliver an entry under its own ID and time, in its thread. */
 const sendOptions = (item: Outgoing) => ({
   id: item.localId,

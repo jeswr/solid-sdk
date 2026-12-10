@@ -131,7 +131,7 @@ test("an attached file is linked in the draft and the sent message links to it i
 
 test("the room's creator adds a person, who is then counted as a member", async ({ page }) => {
   await createRoom(page, "People room");
-  await expect(page.getByRole("list", { name: "1 members", exact: true })).toBeVisible();
+  await expect(page.getByRole("list", { name: "1 member", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Add people", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add people", exact: true });
   const submit = dialog.getByRole("button", { name: "Add people", exact: true });

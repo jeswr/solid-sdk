@@ -3,3 +3,4 @@ export * from "./client";
 export * from "./errors";
 export type { Invitation, InvitationDelivery, InvitationScan } from "./invitations";
 export * from "./preferences-store";
+export { findSolidOsChats, LONG_CHAT, MAX_SOLIDOS_CHATS, solidOsRoom } from "./solidos";

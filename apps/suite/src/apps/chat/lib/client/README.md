@@ -200,6 +200,15 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   by this client, so `has:attachment` and `is:thread` do not match; text link/mention filters
   use the pure engine. Query and zone failures propagate as its typed `SearchError`.
 
+`solidOsChats()` lists chats SolidOS registered in the owner's type index (`meeting:LongChat`,
+private and public, through `@jeswr/pod-type-index` and `createPodClient`). It is read-only:
+only an in-pod `<folder>/index.ttl#this` registration counts (`solidOsRoom`), at most
+`MAX_SOLIDOS_CHATS`, and only folders that read as a SolidOS chat are returned. A profile
+outside the storage gives none. The sidebar lists them under "Made in SolidOS" when they are
+not already in the room list (`test/chat-solidos-discovery.test.ts`).
+Member, author and DM names fall back to `personLabel` (host, or user and host on a shared
+host), never the WebID.
+
 `test/chat-client*.test.ts` exercises the facade against the demo pod, including LongChat,
 UTC midnight, competing writers and preference conflicts. The client and model retain
 100% per-file coverage. Hook, outbox and DOM behavior are covered by `chat-state`,

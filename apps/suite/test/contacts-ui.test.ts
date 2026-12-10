@@ -224,7 +224,8 @@ function button(host: ParentNode, text: string) {
 }
 
 describe("Contacts rendered behavior with the existing Drive DOM harness", () => {
-  it("recovers a failed pod load through the error state's Retry action", async () => {
+  it("shows the copy saved on this device when the pod can't be reached, and Try again returns to it", async () => {
+    // AUTHORED-BY Claude Opus 5.5
     const view = await setup();
     // ContactRoute captures the provider's refresh action when a child route is mounted.
     await act(async () => env.push("/contacts/import"));
@@ -234,18 +235,155 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     view.fetch.mockRejectedValue(
       new TypeError("Failed to fetch", { cause: "private transport details" }),
     );
+    // The copy stands in only for a network failure while the device reports itself offline.
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await act(async () => env.refresh());
-    const alert = view.host.querySelector('.con-list [role="alert"]') as HTMLElement;
-    expect(alert.textContent).toContain("Can't reach your storage");
-    expect(alert.textContent).toContain("Check your connection and try again.");
-    expect(alert.textContent).not.toContain("private transport details");
-    expect(view.host.textContent).not.toContain("No contacts yet");
-    expect(view.host.textContent).not.toContain("Create your address book");
-    view.fetch.mockImplementation(workingFetch);
-    await click(button(alert, "Retry"));
-    await settle(() => expect(findRow(view.host, "Ada Fern")).not.toBeNull());
+    const notice = view.host.querySelector('[aria-label="Offline copy"]') as HTMLElement;
+    expect(notice.textContent).toContain(
+      "You're offline. These are the contacts saved on this device.",
+    );
+    expect(view.host.textContent).not.toContain("private transport details");
     expect(view.host.querySelector('.con-list [role="alert"]')).toBeNull();
+    expect(findRow(view.host, "Ada Fern")).not.toBeNull();
     expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("40 contacts");
+    view.fetch.mockImplementation(workingFetch);
+    onLine.mockRestore();
+    await click(button(notice, "Try again"));
+    await settle(() => expect(view.host.querySelector('[aria-label="Offline copy"]')).toBeNull());
+    expect(findRow(view.host, "Ada Fern")).not.toBeNull();
+    await view.unmount();
+  });
+
+  it("adds a contact offline, shows it waiting on this device, and saves it on reconnect", async () => {
+    // AUTHORED-BY Claude Opus 5.5
+    env.width = 1280;
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    await act(async () => env.push("/contacts"));
+    const workingFetch = view.fetch.getMockImplementation();
+    if (!workingFetch) throw new Error("Missing pod transport");
+    view.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => env.refresh());
+    const notice = view.host.querySelector('[aria-label="Offline copy"]') as HTMLElement;
+    expect(notice.textContent).toContain("You can add, edit and label contacts");
+    await act(async () => env.push("/contacts/new"));
+    const form = () => document.querySelector(".con-form") as HTMLFormElement;
+    await fill(form().querySelector('[name="name"]') as HTMLInputElement, "Offline Person");
+    await act(async () => {
+      form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await settle(() =>
+      expect(view.host.querySelector(".con-queued")?.textContent).toBe(
+        "1 change waits on this device and will be saved when you're back online.",
+      ),
+    );
+    expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Offline Person");
+    view.fetch.mockImplementation(workingFetch);
+    onLine.mockRestore();
+    await click(button(notice, "Try again"));
+    await settle(() => expect(view.host.querySelector(".con-queued")).toBeNull());
+    await settle(() => expect(view.host.querySelector(".con-save")?.textContent).toBe(""));
+    expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("41 contacts");
+    // Saved to the pod: a fresh load still shows it.
+    await act(async () => env.refresh());
+    expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Offline Person");
+    expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("41 contacts");
+    await view.unmount();
+  });
+
+  it("says a queued change couldn't be saved yet while online, and discards it on request", async () => {
+    // AUTHORED-BY Claude Opus 5.5
+    env.width = 1280;
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    await act(async () => env.push("/contacts"));
+    const workingFetch = view.fetch.getMockImplementation();
+    if (!workingFetch) throw new Error("Missing pod transport");
+    view.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => env.refresh());
+    await act(async () => env.push("/contacts/new"));
+    const form = () => document.querySelector(".con-form") as HTMLFormElement;
+    await fill(form().querySelector('[name="name"]') as HTMLInputElement, "Busy Person");
+    await act(async () => {
+      form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    const bar = () =>
+      view.host.querySelector('[aria-label="Changes on this device"]') as HTMLElement;
+    await settle(() => expect(bar()).not.toBeNull());
+    expect(bar().textContent).not.toContain("Try again");
+    // Back online, but the pod refuses writes for now. While the first write is in flight the
+    // banner says the change is being saved, without offering to try again.
+    let refuse: (response: Response) => void = () => {};
+    const pending = new Promise<Response>((resolve) => {
+      refuse = resolve;
+    });
+    view.fetch.mockImplementation((input, init) =>
+      (init?.method ?? "GET") === "GET"
+        ? workingFetch(input, init)
+        : pending.then(() => new Response(null, { status: 503 })),
+    );
+    onLine.mockRestore();
+    await click(
+      button(view.host.querySelector('[aria-label="Offline copy"]') as HTMLElement, "Try again"),
+    );
+    await settle(() =>
+      expect(view.host.querySelector(".con-queued")?.textContent).toBe(
+        "1 change waits on this device and is being saved.",
+      ),
+    );
+    expect(bar().textContent).not.toContain("Try again");
+    refuse(new Response(null, { status: 503 }));
+    await settle(() =>
+      expect(view.host.querySelector(".con-queued")?.textContent).toBe(
+        "1 change waits on this device: your contacts couldn't be saved yet.",
+      ),
+    );
+    await settle(() => expect(view.host.querySelector(".con-save")?.textContent).toBe(""));
+    await click(button(bar(), "Try again"));
+    await settle(() => expect(view.host.querySelector(".con-save")?.textContent).toBe(""));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+    await click(button(bar(), "Discard"));
+    expect(confirm).toHaveBeenCalledWith(
+      "Discard the change waiting on this device? It won't be saved.",
+    );
+    expect(bar()).not.toBeNull();
+    confirm.mockReturnValueOnce(true);
+    await click(button(bar(), "Discard"));
+    await settle(() => expect(bar()).toBeNull());
+    confirm.mockRestore();
+    await view.unmount();
+  });
+
+  it("shows an error, not the saved copy, for a failure while online, then the copy once offline", async () => {
+    // AUTHORED-BY Claude Opus 5.5
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    await act(async () => env.push("/contacts"));
+    const workingFetch = view.fetch.getMockImplementation();
+    if (!workingFetch) throw new Error("Missing pod transport");
+    view.fetch.mockRejectedValue(new Error("Account session is unavailable"));
+    await act(async () => env.refresh());
+    expect(view.host.querySelector('[aria-label="Offline copy"]')).toBeNull();
+    expect(view.host.querySelector('.con-list [role="alert"]')).not.toBeNull();
+    // A network failure the browser has not yet reported is an error too, until it does.
+    view.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    await act(async () => env.refresh());
+    expect(view.host.querySelector('[aria-label="Offline copy"]')).toBeNull();
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      await act(async () => {
+        window.dispatchEvent(new Event("offline"));
+      });
+      await settle(() =>
+        expect(view.host.querySelector('[aria-label="Offline copy"]')).not.toBeNull(),
+      );
+      expect(findRow(view.host, "Ada Fern")).not.toBeNull();
+    } finally {
+      onLine.mockRestore();
+      view.fetch.mockImplementation(workingFetch);
+    }
     await view.unmount();
   });
 

@@ -23,6 +23,7 @@ import {
   ChatModelError,
   countUnread,
   createRoom as createModelRoom,
+  deleteAttachment as deleteModelAttachment,
   deleteOwnMessage,
   httpIri,
   isStrongEtag,
@@ -42,6 +43,7 @@ import {
   readRoomLayout,
   removeJoinedRoom,
   removeMessage,
+  removeRoomMembers as removeModelRoomMembers,
   repairRoomAccess as repairModelRoomAccess,
   roomContainer,
   saveJoinedRoom,
@@ -63,7 +65,7 @@ import {
   type SearchMessage,
   type SearchSnippet,
 } from "../search";
-import { attachmentLinks } from "../text";
+import { attachmentLinks, personLabel } from "../text";
 import { aggregateReactions, type ReactionSummary } from "../timeline";
 import {
   deliverInvitations,
@@ -75,6 +77,7 @@ import {
   readInvitations,
 } from "./invitations";
 import { PreferencesStore } from "./preferences-store";
+import { findSolidOsChats } from "./solidos";
 
 export interface Room {
   url: string;
@@ -83,6 +86,10 @@ export interface Room {
   creator: string | undefined;
   created: string | undefined;
   memberContainers?: MemberContainer[];
+  /** Folders of people taken off the list: their history, which only the creator may moderate. */
+  formerContainers?: MemberContainer[];
+  /** A chat SolidOS made: Chat shows it but does not post, react or edit in it. */
+  solidOs?: true;
   isDirect: boolean;
   lastActivity?: Date;
 }
@@ -142,6 +149,24 @@ function displayMessage(message: ChatMessage): Message {
     reactions: [],
   };
 }
+/** Whether a file in the room's Files list is one `webId` attached (and so may delete). */
+export function ownAttachment(room: Room, webId: string, file: string): boolean {
+  const own = room.memberContainers?.find((member) => member.owner === webId);
+  return !!own && directlyIn(own.url, file);
+}
+/**
+ * Whether `webId` created the room and the file is one a former member attached, so they may
+ * delete it as moderation (see `deleteAttachment` with `moderate`).
+ */
+export function formerAttachment(room: Room, webId: string, file: string): boolean {
+  return (
+    room.creator === webId &&
+    !!room.formerContainers?.some((folder) => directlyIn(folder.url, file))
+  );
+}
+function directlyIn(folder: string, file: string): boolean {
+  return file.startsWith(folder) && !file.slice(folder.length).includes("/");
+}
 function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>): Room {
   return {
     url: roomContainer(url),
@@ -150,6 +175,8 @@ function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>)
     creator: room.creator,
     created: room.created,
     ...(room.memberContainers !== undefined ? { memberContainers: room.memberContainers } : {}),
+    ...(room.formerContainers !== undefined ? { formerContainers: room.formerContainers } : {}),
+    ...(room.solidOs ? { solidOs: true as const } : {}),
     isDirect: room.members.length === 2 && (room.name === "" || room.name.startsWith("dm:")),
   };
 }
@@ -212,6 +239,11 @@ export class ChatClient {
     readonly webId: string,
     private readonly publicFetch: typeof globalThis.fetch = globalThis.fetch,
     displayName?: string,
+    /**
+     * `notifyAgents`: whether invitations go to people's inboxes. Without it (in-browser demo
+     * pods have no reachable inboxes) nothing is sent and every invitee gets the invite link.
+     */
+    readonly notifyAgents = true,
   ) {
     this.fetch = createPodScopedFetch(roomContainer(storageUrl), {
       fetch: refuseRedirects(sessionFetch),
@@ -268,6 +300,22 @@ export class ChatClient {
     );
     this.joinedCache = joined;
     return joined;
+  }
+  /**
+   * Chats SolidOS registered in the owner's type index (see `findSolidOsChats`), loaded four at
+   * a time. Read-only rooms: only registrations that read as a SolidOS chat are kept, and one
+   * that cannot be read is left out rather than failing the list.
+   */
+  async solidOsChats({ signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room[]> {
+    const fetch = abortableFetch(this.fetch, signal);
+    const urls = await findSolidOsChats(fetch, this.storageUrl, this.webId, signal);
+    const rooms = await mapConcurrent(
+      urls,
+      (url) => this.room(url, { signal }).catch(() => undefined),
+      4,
+    );
+    signal?.throwIfAborted();
+    return rooms.filter((room): room is Room => room?.solidOs === true);
   }
   async room(url: string, { signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room> {
     signal?.throwIfAborted();
@@ -715,6 +763,7 @@ export class ChatClient {
   }
 
   private async invited(room: Room, signal?: AbortSignal): Promise<CreatedRoom> {
+    if (!this.notifyAgents) return { ...room, invitations: [] };
     return {
       ...room,
       invitations: await deliverInvitations(
@@ -752,6 +801,23 @@ export class ChatClient {
         ? (await this.invited({ ...room, members: [this.webId, ...added] }, signal)).invitations
         : [],
     };
+  }
+  /**
+   * Take people off a room this account created. They lose access; what they posted stays.
+   * Rejects with `access-unverified` when their access could not be confirmed as removed.
+   */
+  async removeMembers(url: string, people: readonly string[]): Promise<Room> {
+    const { document } = await removeModelRoomMembers(
+      this.fetch,
+      this.storageUrl,
+      url,
+      this.webId,
+      people,
+    );
+    return roomResult(
+      url,
+      (await readRoomLayout(url, document.dataset)) as NonNullable<ReturnType<typeof readRoom>>,
+    );
   }
   /**
    * Recheck who can reach a room this account created against its member list, and fix any ACL
@@ -948,10 +1014,9 @@ export class ChatClient {
   profile(webId: string): Promise<string> {
     let pending = this.profiles.get(webId);
     if (!pending) {
-      pending = loadProfileName(this.fetch, this.publicFetch, this.storageUrl, webId).catch(() => {
-        const url = new URL(webId);
-        return `${url.host}${url.pathname}${url.hash}`;
-      });
+      pending = loadProfileName(this.fetch, this.publicFetch, this.storageUrl, webId).catch(() =>
+        personLabel(webId),
+      );
       pending = pending.then((name) => {
         this.resolvedNames.set(webId, name);
         return name;
@@ -964,6 +1029,18 @@ export class ChatClient {
   async attach(room: string, file: Blob & { name: string }): Promise<string> {
     assertWithinPodScope(this.storageUrl, roomContainer(room));
     return uploadAttachment(this.fetch, room, this.webId, file);
+  }
+  /**
+   * Delete a file this account attached to the room (see `ownAttachment`), or, with `moderate`,
+   * one a former member attached in a room this account created (see `formerAttachment`).
+   */
+  async deleteAttachment(
+    room: string,
+    url: string,
+    { moderate = false }: { moderate?: boolean } = {},
+  ): Promise<void> {
+    assertWithinPodScope(this.storageUrl, roomContainer(room));
+    await deleteModelAttachment(this.fetch, room, this.webId, url, { moderate });
   }
   async files(room: string) {
     return (await loadRoomFiles(this.fetch, room, { reader: this.webId, map: this.readMap })).files;

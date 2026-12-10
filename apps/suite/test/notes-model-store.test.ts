@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { RedirectRefusedError } from "@jeswr/guarded-fetch";
 import { DataFactory, Store } from "n3";
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import {
   ConcurrencyValidatorError,
   OutOfScopeError,
@@ -112,6 +112,15 @@ async function fixture(
 }
 
 describe("notes store", () => {
+  it("tells its owner which version each save replaced", async () => {
+    const s = await fixture();
+    const saved = vi.fn();
+    const store = createNotesStore({ ...s.options, saved });
+    const note = await store.create({ body: "first" });
+    const next = await store.save(note, { body: "second" }, note.etag);
+    expect(saved).toHaveBeenCalledExactlyOnceWith(note.url, note.etag, next.etag);
+  });
+
   it("creates containers and create-only slugs, defaults to note, and scopes stored reads", async () => {
     const s = await fixture();
     expect(s.store.containers).toEqual({

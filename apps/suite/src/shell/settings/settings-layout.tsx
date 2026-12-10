@@ -25,6 +25,8 @@ const sections = [
   ["assistants", "settings.assistants"],
   ["advanced", "settings.advanced"],
 ] as const;
+/** Apps with their own settings page, listed after the suite's sections. */
+const appSettings = [["calendar", "settings.calendar", "/calendar/settings"]] as const;
 
 export function SettingsLayout({ children }: { children: ReactNode }) {
   const t = useT();
@@ -47,12 +49,20 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
             {
               id: "settings",
               label: t("settings.title"),
-              items: sections.map(([slug, label]) => ({
-                id: slug,
-                label: t(label),
-                href: `/settings/${slug}`,
-                current: pathname === `/settings/${slug}`,
-              })),
+              items: [
+                ...sections.map(([slug, label]) => ({
+                  id: slug,
+                  label: t(label),
+                  href: `/settings/${slug}`,
+                  current: pathname === `/settings/${slug}`,
+                })),
+                ...appSettings.map(([id, label, href]) => ({
+                  id,
+                  label: t(label),
+                  href,
+                  current: false,
+                })),
+              ],
             },
           ],
         }}

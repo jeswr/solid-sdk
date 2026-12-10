@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { NoteColour, NotesPreferences } from "./model/prefs";
 import type { NoteChanges, StoredNote } from "./model/store";
+import { type NoteChange, type NoteChangeType, QUEUEABLE_CHANGES } from "./offline/change-queue";
 
 export type NotesBulkAction =
   | { type: "archive" | "unarchive" | "trash" | "restore" | "deleteForever" | "pin" | "unpin" }
@@ -42,8 +43,14 @@ export function notesBulkActions(notes: readonly StoredNote[]): NotesBulkAction[
   ];
 }
 
+/** Offline, moves and label changes are kept on this device and made when the pod answers. */
+export function bulkQueueable(type: NotesBulkAction["type"]): type is NoteChangeType {
+  return QUEUEABLE_CHANGES.includes(type as NoteChangeType);
+}
+
+/** Only permanent deletion needs a connection; pin and colour are kept on this device. */
 export function bulkNeedsConnection(type: NotesBulkAction["type"]) {
-  return !["pin", "unpin", "colour"].includes(type);
+  return type === "deleteForever";
 }
 
 export interface NotesBulkPaths {
@@ -56,6 +63,8 @@ export interface NotesBulkPaths {
   pin: (url: string) => void;
   colour: (url: string, value: NoteColour) => void;
   prefs: NotesPreferences;
+  /** When set, moves and label changes are kept on this device instead of written now. */
+  queue?: ((note: StoredNote, change: NoteChange) => void) | undefined;
 }
 
 /** Each note follows its single-note write path. A failure never rolls back another note. */
@@ -77,6 +86,11 @@ export async function applyNotesBulk(
       // Search and reminders can mix active and archived notes. Already at the
       // requested destination counts as success without another move or new ETag.
       if (atDestination) {
+        succeeded.push(note);
+        continue;
+      }
+      if (paths.queue && bulkQueueable(action.type)) {
+        paths.queue(note, action as NoteChange);
         succeeded.push(note);
         continue;
       }

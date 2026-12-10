@@ -923,3 +923,54 @@ it("shows one More note actions menu in the editor, holding history and the Docs
   await click(menus[0] as HTMLButtonElement);
   for (const label of ["Version history", "Copy to Docs", "Move to Docs"]) button(label);
 });
+
+it("keeps the editor's archive, trash and restore made offline on the device and closes", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const queue = vi.fn();
+  Object.assign(mocks.context, { offlineChanges: { queue } });
+  const store = mocks.context.store as { save: ReturnType<typeof vi.fn> };
+  const first = note();
+  await mount(h(NoteDialog, { note: first }));
+  await fill("Note title", "Edited offline");
+  await click(button("Archive note"));
+  // The draft stays on the device; the move is made on the version it was written over.
+  expect(queue).toHaveBeenCalledWith([expect.objectContaining({ url: first.url, etag: '"v1"' })], {
+    type: "archive",
+  });
+  expect(store.save).not.toHaveBeenCalled();
+  expect(mocks.context.move).not.toHaveBeenCalled();
+  expect(mocks.context.closeNote).toHaveBeenCalledOnce();
+  expect(mocks.toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Saved on this device/));
+});
+
+it("keeps the note open when this device can't keep an offline move", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const queue = vi.fn(() => {
+    throw new Error("full");
+  });
+  Object.assign(mocks.context, { offlineChanges: { queue } });
+  const trashed = { ...note(), location: "trashed" as const };
+  await mount(h(NoteDialog, { note: trashed }));
+  await click(button("Restore note"));
+  expect(queue).toHaveBeenCalledWith([trashed], { type: "restore" });
+  expect(mocks.context.closeNote).not.toHaveBeenCalled();
+  expect(mocks.toast.error).toHaveBeenCalledWith(
+    "Couldn't keep this change on this device. Your note is still here.",
+  );
+  expect(button("Restore note").disabled).toBe(false);
+});
+
+it("moves an archived note back from the editor offline, and trashes one", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const queue = vi.fn();
+  Object.assign(mocks.context, { offlineChanges: { queue } });
+  const archived = { ...note(), location: "archived" as const };
+  const ui = await mount(h(NoteDialog, { note: archived }));
+  await click(button("Unarchive note"));
+  expect(queue).toHaveBeenLastCalledWith([archived], { type: "unarchive" });
+  await ui.unmount();
+  const active = note();
+  await mount(h(NoteDialog, { note: active }));
+  await click(button("Move to trash"));
+  expect(queue).toHaveBeenLastCalledWith([active], { type: "trash" });
+});

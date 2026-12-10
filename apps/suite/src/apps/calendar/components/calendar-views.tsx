@@ -27,6 +27,8 @@ import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
 import { columnAt, dayDistance, PX_PER_MINUTE, pointerMinutes } from "../state/drag";
 import { layoutMonth, monthBarLabel, monthRangeLabel } from "../state/month-layout";
+import { secondZoneColumn, useSecondZone } from "../state/second-zone";
+import { localZone } from "../state/time-zone";
 import {
   addDays,
   addMonths,
@@ -592,7 +594,12 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
   const scroll = useRef<HTMLDivElement>(null);
   const scrolled = useRef(false);
   const grid = useRef<HTMLDivElement>(null);
-  const { focusRequest } = useCalendarState();
+  const { focusRequest, session } = useCalendarState();
+  const [secondZone] = useSecondZone(session.webId);
+  // The column follows the selected day; a clock change elsewhere in the week is noted.
+  const second = secondZoneColumn(days, date, secondZone);
+  const secondHours = second?.hours;
+  const gutter = secondHours ? 96 : 48;
   const drag = useEventDrag();
   const ghost = drag?.active && drag.active.surface !== "month" ? drag.active : undefined;
   const ghostSegments =
@@ -698,6 +705,7 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
     <div
       ref={scroll}
       className={`cal-time-scroll cal-time-${view}`}
+      style={{ "--cal-gutter": `${gutter}px` } as CSSProperties}
       onFocusCapture={(event) => {
         if ((event.target as HTMLElement).closest("button.cal-event")) setEventMode(true);
       }}
@@ -705,14 +713,34 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setEventMode(false);
       }}
     >
-      <div className="cal-time-content" style={{ minWidth: count * 88 + 48 }}>
+      <div className="cal-time-content" style={{ minWidth: count * 88 + gutter }}>
         <div
           className="cal-time-header"
-          style={{ gridTemplateColumns: `48px repeat(${count}, minmax(88px, 1fr))` }}
+          style={{ gridTemplateColumns: `${gutter}px repeat(${count}, minmax(88px, 1fr))` }}
         >
-          <span className="cal-zone" title={Intl.DateTimeFormat().resolvedOptions().timeZone}>
-            Time
-          </span>
+          {second ? (
+            <span
+              className="cal-zone cal-two-zones"
+              {...(second.note ? { title: second.note } : {})}
+            >
+              <span className="sr-only">{second.label}</span>
+              <span className="cal-second-name" title={secondZone} aria-hidden="true">
+                {second.names[0]}
+              </span>
+              <span title={localZone()} aria-hidden="true">
+                {second.names[1]}
+              </span>
+              {second.short && (
+                <span className="cal-zone-note" aria-hidden="true">
+                  {second.short}
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="cal-zone" title={localZone()}>
+              Time
+            </span>
+          )}
           {days.map((day) => (
             <Link
               key={day}
@@ -775,7 +803,15 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
           <div className="cal-hour-gutter" aria-hidden="true">
             {Array.from({ length: 24 }, (_, hour) => (
               <span key={String(hour)} style={{ top: hour * 48 }}>
-                {String(hour).padStart(2, "0")}:00
+                {secondHours && (
+                  <span className="cal-second-hour">
+                    {secondHours[hour]?.time}
+                    {secondHours[hour]?.dayOffset ? (
+                      <sup>{secondHours[hour].dayOffset > 0 ? "+1" : "−1"}</sup>
+                    ) : null}
+                  </span>
+                )}
+                <span>{String(hour).padStart(2, "0")}:00</span>
               </span>
             ))}
           </div>

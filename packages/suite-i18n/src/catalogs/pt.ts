@@ -48,6 +48,7 @@ export const pt = {
     notifications: "Notificações",
     offline: "Offline",
     shortcuts: "Atalhos",
+    calendar: "Calendário",
     assistants: "Assistentes",
     advanced: "Avançado",
     language: "Idioma e região",

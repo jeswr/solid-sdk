@@ -16,10 +16,12 @@ import {
   useState,
 } from "react";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type CalendarEvent, expandEvent, validateEvent } from "../lib/model";
 import { eventDocument } from "./editing";
 import { intentsKey } from "./intents";
+import { CalendarReadCache, calendarCacheStorage, deviceOffline } from "./offline-cache";
 import { createEventOutbox } from "./outbox";
 import {
   CalendarPrivacyError,
@@ -62,6 +64,10 @@ interface CalendarContextValue {
   setPrefs: (update: (value: Preferences) => Preferences) => void;
   reload: () => void;
   revision: number;
+  /** Run a read through the saved copy kept for offline use. */
+  track: CalendarReadCache["track"];
+  /** Something on screen came from the saved copy because the pod could not be reached. */
+  offlineCopy: boolean;
   cache: Map<string, Promise<RangeResult>>;
   writes: EventWrite[];
   syncStatus: string;
@@ -91,6 +97,31 @@ function SessionCalendarProvider({
   children: ReactNode;
 }) {
   const connection = useConnectionState();
+  const latestConnection = useRef(connection);
+  latestConnection.current = connection;
+  // Settings > Offline governs the saved copy; unknown (null) while the settings load.
+  const preferences = useOptionalPreferences();
+  const keepOffline = !preferences
+    ? true
+    : preferences.ready
+      ? preferences.preferences.offline
+      : null;
+  const reader = useMemo(
+    () =>
+      new CalendarReadCache(session, calendarCacheStorage(session.mode), {
+        enabled: null,
+        offline: () => deviceOffline(latestConnection.current),
+      }),
+    [session],
+  );
+  useEffect(() => {
+    if (keepOffline !== null) reader.setEnabled(keepOffline);
+  }, [reader, keepOffline]);
+  const [offlineCopy, setOfflineCopy] = useState(false);
+  const track = useCallback<CalendarReadCache["track"]>(
+    (run) => reader.track(run).finally(() => setOfflineCopy(reader.usedCopy)),
+    [reader],
+  );
   const [calendars, setCalendars] = useState<CalendarsState>({ status: "loading" });
   const [prefs, updatePrefs] = useState<Preferences>({ hidden: [], view: "week", weekStart: 1 });
   const [revision, setRevision] = useState(0);
@@ -147,10 +178,17 @@ function SessionCalendarProvider({
     });
   }, [session, reload]);
   useEffect(() => () => clearTimeout(refreshTimer.current), []);
+  // Back online after showing the saved copy: load everything from the pod again.
+  useEffect(() => {
+    if (connection !== "online" || !reader.usedCopy) return;
+    reader.acknowledge();
+    setOfflineCopy(false);
+    reload();
+  }, [connection, reader, reload]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision explicitly requests rediscovery
   useEffect(() => {
     let live = true;
-    discoverCalendars(session).then(
+    track(discoverCalendars).then(
       (result) => live && setCalendars({ status: "ready", ...result }),
       (error: unknown) =>
         live &&
@@ -161,7 +199,7 @@ function SessionCalendarProvider({
     return () => {
       live = false;
     };
-  }, [session, revision, connection]);
+  }, [track, revision, connection]);
   const mutate = useMemo(
     () =>
       eventMutations(
@@ -298,6 +336,8 @@ function SessionCalendarProvider({
         setPrefs,
         reload,
         revision,
+        track,
+        offlineCopy,
         cache,
         writes: visibleWrites,
         syncStatus,
@@ -388,7 +428,7 @@ export function useEventsInRange(
   to: string,
   reconcileSelection = true,
 ): EventsState & { reload: () => void } {
-  const { session, calendars, prefs, cache, revision, writes, reload, reconcile } =
+  const { session, track, calendars, prefs, cache, revision, writes, reload, reconcile } =
     useCalendarState();
   const latestWrites = useRef(writes);
   latestWrites.current = writes;
@@ -412,12 +452,8 @@ export function useEventsInRange(
     let request = cache.get(key);
     if (!request) {
       const acknowledged = latestWrites.current.filter((write) => write.confirmation);
-      request = loadRange(
-        session,
-        visible,
-        localDate(loaded.from),
-        localDate(loaded.to),
-        zone,
+      request = track((account) =>
+        loadRange(account, visible, localDate(loaded.from), localDate(loaded.to), zone),
       ).then((result) => ({
         ...result,
         acknowledged: acknowledged.filter(

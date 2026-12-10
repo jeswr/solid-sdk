@@ -8,6 +8,12 @@ import type { FetchForOptions } from "@jeswr/pod-auth";
 import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { clearCalendarCachesFor } from "@/apps/calendar/state/offline-cache";
+import {
+  clearContactsCachesFor,
+  discardQueuedContactChangesFor,
+} from "@/apps/contacts/state/offline-cache";
+import { clearNotesCachesFor, discardQueuedCapturesFor } from "@/apps/notes/lib/offline/keys";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
 import { clearAccountPreferences } from "../lib/account-storage";
@@ -23,6 +29,7 @@ import {
 import { suiteEnv } from "../lib/env";
 import { clearRecentItems } from "../lib/recent-items";
 import { clearRecentSearches } from "../lib/search-results";
+import { countKeptChanges, keptChangesPhrase, keptIsSingular } from "../lib/settings-offline";
 import { AccountsContext } from "./accounts-context";
 import { DemoBackend, demoAccount } from "./demo-backend";
 import { ExtensionBackend } from "./extension-backend";
@@ -51,6 +58,44 @@ function showNotice({ notice, message, persistent }: SignOutNotice): void {
   if (persistent)
     toast(text, { duration: Number.POSITIVE_INFINITY, closeButton: true, dismissible: true });
   else toast(text);
+}
+
+/**
+ * Notes made or changed offline, and Contacts changes made offline, that never reached the pod
+ * stay on this device for their account only (no other account lists them) and are saved when
+ * that account signs in again. They hold personal details (contact names, emails, phones), so
+ * signing out says so and offers to discard them: they are never kept without the person
+ * knowing. Returns the notice's id, or undefined when nothing waits.
+ */
+function noticeQueuedNotes(
+  webIds: readonly string[],
+  onDismiss: (id: string | number) => void,
+): string | number | undefined {
+  const kept = countKeptChanges(webIds);
+  const phrase = keptChangesPhrase(kept);
+  if (!phrase) return undefined;
+  const one = keptIsSingular(kept);
+  const id = toast(
+    `${phrase} ${one ? "is" : "are"} still waiting on this device. ${
+      one ? "It" : "They"
+    } will be saved when you sign in again.`,
+    {
+      duration: Number.POSITIVE_INFINITY,
+      closeButton: true,
+      dismissible: true,
+      action: {
+        label: "Discard",
+        onClick: () => {
+          for (const webId of webIds) {
+            discardQueuedCapturesFor(webId);
+            discardQueuedContactChangesFor(webId);
+          }
+        },
+      },
+      onDismiss: () => onDismiss(id),
+    },
+  );
+  return id;
 }
 
 function finishSignOut(
@@ -175,6 +220,12 @@ export function AccountsProvider({
   const signingIn = useRef(new Map<SessionBackend, number>());
   const sessionVersion = useRef(0);
   const removeAccount = useRef<(id: string) => Promise<void>>(async () => {});
+  /** Open Notes sign-out notices, by toast id, with the WebIDs whose waiting notes they cover. */
+  const notesNotices = useRef(new Map<string | number, readonly string[]>());
+  const noticeNotes = useCallback((webIds: readonly string[]) => {
+    const id = noticeQueuedNotes(webIds, (closed) => notesNotices.current.delete(closed));
+    if (id !== undefined) notesNotices.current.set(id, webIds);
+  }, []);
   const getActiveAccount = useCallback(() => {
     const { activeId, accounts } = current.current;
     return accounts.find((account) => account.id === activeId);
@@ -292,6 +343,7 @@ export function AccountsProvider({
       if (remembered.activeId)
         next = accountsReducer(next, { type: "switch", id: remembered.activeId });
       publish(next);
+      const forgottenWebIds = new Set<string>();
       for (const account of forgotten) {
         try {
           clearRecentItems(localStorage, account.id);
@@ -302,8 +354,13 @@ export function AccountsProvider({
         // These caches are keyed by WebID: another account of the same person still uses them.
         if (current.current.accounts.some((item) => item.webId === account.webId)) continue;
         void clearTasksCachesFor(account.webId);
+        clearContactsCachesFor(account.webId);
+        clearCalendarCachesFor(account.webId);
+        clearNotesCachesFor(account.webId);
+        forgottenWebIds.add(account.webId);
         void purgeNativePodCache(account.webId).catch(() => {});
       }
+      noticeNotes([...forgottenWebIds]);
     });
     const unsubscribe = backends.map((backend) =>
       backend.onExpired((accountId) => {
@@ -335,7 +392,19 @@ export function AccountsProvider({
       ++generation.current;
       for (const stop of unsubscribe) stop();
     };
-  }, [backends, changeStatus, publish]);
+  }, [backends, changeStatus, publish, noticeNotes]);
+
+  // When an account signs in again, its waiting notes will be sent: its sign-out notice must no
+  // longer offer to discard them (review D6). Other accounts' waiting notes keep a notice.
+  useEffect(() => {
+    for (const [id, webIds] of [...notesNotices.current]) {
+      const back = webIds.filter((webId) => state.accounts.some((item) => item.webId === webId));
+      if (!back.length) continue;
+      notesNotices.current.delete(id);
+      toast.dismiss(id);
+      noticeNotes(webIds.filter((webId) => !back.includes(webId)));
+    }
+  }, [state.accounts, noticeNotes]);
 
   const signInWith = async (
     kind: SuiteAccount["kind"],
@@ -400,6 +469,12 @@ export function AccountsProvider({
     // These caches are keyed by WebID: another account of the same person still uses them.
     const shared = current.current.accounts.some((item) => item.webId === account.webId);
     const tasksCleanup = shared ? undefined : clearTasksCachesFor(account.webId);
+    if (!shared) {
+      clearContactsCachesFor(account.webId);
+      clearCalendarCachesFor(account.webId);
+      clearNotesCachesFor(account.webId);
+      noticeNotes([account.webId]);
+    }
     try {
       const results = await Promise.allSettled([
         tasksCleanup,
@@ -437,6 +512,13 @@ export function AccountsProvider({
     }
     dispatch({ type: "clear" });
     const tasksCleanups = previous.map(({ account }) => clearTasksCachesFor(account.webId));
+    for (const { account } of previous) {
+      clearContactsCachesFor(account.webId);
+      clearCalendarCachesFor(account.webId);
+    }
+    const webIds = [...new Set(previous.map(({ account }) => account.webId))];
+    for (const webId of webIds) clearNotesCachesFor(webId);
+    noticeNotes(webIds);
     try {
       const results = await Promise.allSettled(
         previous.flatMap(({ account, backend }, index) => [
