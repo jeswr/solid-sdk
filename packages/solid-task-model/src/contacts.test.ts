@@ -273,6 +273,13 @@ describe("birthday (vcard:bday) and photo (vcard:hasPhoto) — sst-4b1z", () => 
     expect(birthdayOrUndefined("2023-02-29")).toBeUndefined();
     expect(birthdayOrUndefined("2024-02-29T23:00:00+05:00")).toBe("2024-02-29");
     expect(birthdayOrUndefined("2024-02-29x")).toBeUndefined();
+    // An xsd:date may carry a timezone (review M1).
+    expect(birthdayOrUndefined("2024-02-29Z")).toBe("2024-02-29");
+    expect(birthdayOrUndefined("2024-02-29+01:00")).toBe("2024-02-29");
+    expect(birthdayOrUndefined("2024-02-29-05:30")).toBe("2024-02-29");
+    expect(birthdayOrUndefined("2024-02-29+1:00")).toBeUndefined();
+    expect(birthdayOrUndefined("2024-02-29Zx")).toBeUndefined();
+    expect(birthdayOrUndefined("--02-29")).toBeUndefined();
     expect(birthdayOrUndefined(undefined)).toBeUndefined();
   });
 

@@ -332,8 +332,11 @@ export function applyContact(contact: Contact, data: ContactData): void {
   contact.name = data.name;
   contact.note = data.note;
   contact.organization = data.organization;
-  contact.birthday = data.birthday;
-  contact.photo = data.photo;
+  // Write a birthday or photo only when it changed from the value the model can read: an
+  // unchanged save then leaves values the reader cannot show (a partial or zoned date, a
+  // literal or data: photo, extra values) and never narrows a date-time to a date (review M1).
+  if (contact.birthday !== data.birthday) contact.birthday = data.birthday;
+  if (contact.photo !== data.photo) contact.photo = data.photo;
 }
 
 /** Refuse deletion of source RDF outside the flat fields that the migration can reproduce. */

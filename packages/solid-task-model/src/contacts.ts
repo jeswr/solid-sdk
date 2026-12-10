@@ -182,10 +182,11 @@ export interface ContactData {
 
 /**
  * A calendar date `YYYY-MM-DD` that exists (no 31 February), or `undefined`. A date-time
- * value is read as its date part, which is how vCard and SolidOS producers often write it.
+ * value, or an `xsd:date` with a timezone (`Z`, `+hh:mm`, `-hh:mm`), is read as its date part,
+ * which is how vCard and SolidOS producers often write it.
  */
 export function birthdayOrUndefined(value: string | undefined): string | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(value ?? "");
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T|(?:Z|[+-]\d{2}:\d{2})?$)/.exec(value ?? "");
   if (!match) return undefined;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
   const date = new Date(Date.UTC(year, month - 1, day));
