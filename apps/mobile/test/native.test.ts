@@ -787,7 +787,7 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(job).toContain("runs-on: macos-15");
     expect(job).toContain(
       // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
-      "timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 75 }}",
+      "timeout-minutes: ${{ needs.scope.outputs.bundled == 'false' && 45 || 75 }}",
     );
     expect(job).toContain("node-version: 24");
     expect(job).toContain("SUITE_URL: http://localhost:4173");
@@ -848,7 +848,7 @@ describe("mobile CI iOS fixture guardrails", () => {
     // Main pushes and manual dispatch only, to keep pull-request macOS time down (sst-tp82).
     expect(step).toContain(
       // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
-      "if: ${{ !cancelled() && steps.simulator.outcome == 'success' && github.event_name != 'pull_request' }}",
+      "if: ${{ !cancelled() && steps.simulator.outcome == 'success' && needs.scope.outputs.bundled != 'false' }}",
     );
     expect(workflow).toMatch(/^ {2}workflow_dispatch:$/m);
     expect(job.indexOf("node apps/mobile/e2e/ios-e2e.mjs")).toBeLessThan(job.indexOf(step));
