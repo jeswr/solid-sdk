@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+export { compileShape } from "./closure.js";
 export { compileForm } from "./compile.js";
 export { serialize } from "./rdf.js";
 export { formToShapes } from "./shapes.js";
