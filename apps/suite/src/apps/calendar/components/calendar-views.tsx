@@ -26,7 +26,7 @@ import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
 import { columnAt, dayDistance, PX_PER_MINUTE, pointerMinutes } from "../state/drag";
 import { layoutMonth, monthBarLabel, monthRangeLabel } from "../state/month-layout";
-import { secondZoneHours, useSecondZone, zoneShortName } from "../state/second-zone";
+import { secondZoneColumn, useSecondZone } from "../state/second-zone";
 import { localZone } from "../state/time-zone";
 import {
   addDays,
@@ -595,7 +595,9 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
   const grid = useRef<HTMLDivElement>(null);
   const { focusRequest, session } = useCalendarState();
   const [secondZone] = useSecondZone(session.webId);
-  const secondHours = secondZoneHours(range.from, secondZone);
+  // The column follows the selected day; a clock change elsewhere in the week is noted.
+  const second = secondZoneColumn(days, date, secondZone);
+  const secondHours = second?.hours;
   const gutter = secondHours ? 96 : 48;
   const drag = useEventDrag();
   const ghost = drag?.active && drag.active.surface !== "month" ? drag.active : undefined;
@@ -715,10 +717,23 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
           className="cal-time-header"
           style={{ gridTemplateColumns: `${gutter}px repeat(${count}, minmax(88px, 1fr))` }}
         >
-          {secondHours ? (
-            <span className="cal-zone cal-two-zones">
-              <span title={secondZone}>{zoneShortName(secondZone, localDate(range.from))}</span>
-              <span title={localZone()}>{zoneShortName(localZone(), localDate(range.from))}</span>
+          {second ? (
+            <span
+              className="cal-zone cal-two-zones"
+              {...(second.note ? { title: second.note } : {})}
+            >
+              <span className="sr-only">{second.label}</span>
+              <span className="cal-second-name" title={secondZone} aria-hidden="true">
+                {second.names[0]}
+              </span>
+              <span title={localZone()} aria-hidden="true">
+                {second.names[1]}
+              </span>
+              {second.short && (
+                <span className="cal-zone-note" aria-hidden="true">
+                  {second.short}
+                </span>
+              )}
             </span>
           ) : (
             <span className="cal-zone" title={localZone()}>

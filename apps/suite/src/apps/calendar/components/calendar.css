@@ -328,12 +328,20 @@
 }
 /* The second time zone's clock, to the left of the viewer's own. */
 .cal-second-hour,
-.cal-two-zones > span:first-child {
+.cal-second-name,
+.cal-zone-note {
   color: var(--muted-foreground);
 }
 .cal-two-zones {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-around;
+}
+/* A clock change on a visible day: the gap between the zones is not the same all week. */
+.cal-zone-note {
+  flex-basis: 100%;
+  font-size: 10px;
+  text-align: center;
 }
 .cal-slots {
   position: absolute;

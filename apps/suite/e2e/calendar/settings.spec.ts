@@ -173,9 +173,23 @@ test("a second time zone from settings adds its own column of hours to the week"
   const section = await settings(page);
   await section.getByLabel("Second time zone", { exact: true }).selectOption("America/New_York");
   await open(page, "/calendar/week?d=2026-11-03");
-  await expect(page.locator(".cal-two-zones")).toHaveText("GMT-5GMT");
+  const zones = page.locator(".cal-two-zones");
+  await expect(zones.locator('[aria-hidden="true"]')).toHaveText(["GMT-5", "GMT"]);
+  // Screen readers hear both zones by name (the hour column itself is hidden from them).
+  await expect(zones.locator(".sr-only")).toHaveText("Times in New York (GMT-5) and London (GMT)");
   await expect(page.locator(".cal-hour-gutter > span").nth(15)).toHaveText("10:0015:00");
   await page.reload();
   await expect(page.locator(".cal-hour-gutter > span").nth(15)).toHaveText("10:0015:00");
   await accessible(page);
+  // In the week New York leaves summer time (Sun 1 Nov), the column follows the selected
+  // day and the header says the gap changes during the week.
+  await open(page, "/calendar/week?d=2026-11-01");
+  await expect(zones.locator(".cal-zone-note")).toHaveText("Clocks change Sun 1 Nov");
+  await expect(zones).toHaveAttribute(
+    "title",
+    "New York changes its clocks on Sun 1 Nov. The New York times beside the grid are for Sun 1 Nov.",
+  );
+  await expect(page.locator(".cal-hour-gutter > span").nth(12)).toHaveText("07:0012:00");
+  await open(page, "/calendar/week?d=2026-10-26");
+  await expect(page.locator(".cal-hour-gutter > span").nth(12)).toHaveText("08:0012:00");
 });
