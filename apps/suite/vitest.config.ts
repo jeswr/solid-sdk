@@ -73,6 +73,7 @@ export default defineConfig({
         "src/shell/search/local-source.ts",
         "src/shell/notifications/pod-source.ts",
         "src/shell/registration/{demo-backend,types}.ts",
+        "src/shell/groups/foreign-files.ts",
         "src/apps/tasks/lib/model/**/*.ts",
         "src/apps/tasks/lib/share/**/*.ts",
         "src/apps/tasks/state/preferences-reducer.ts",

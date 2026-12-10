@@ -16,9 +16,22 @@ import { useAccounts } from "../session/accounts-provider";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
 import { familySpaces } from "./family-spaces";
+import { foreignFiles, removeForeignFile } from "./foreign-files";
 import { RESOLVED, UnverifiedNotice } from "./unverified-notice";
 
 const profile = () => ({ loading: false });
+/** Lists the foreign files for `set`; a failed listing keeps the last one. */
+async function refreshForeign(
+  session: GroupsSession,
+  directory: GroupDirectory,
+  set: (found: string[]) => void,
+) {
+  try {
+    set(await foreignFiles(session, directory.container));
+  } catch {
+    /* Listing is advisory: the folder's own checks are unaffected. */
+  }
+}
 export function GroupsSettings() {
   const { active, fetch, isActiveAccount } = useAccounts();
   const session = useMemo(
@@ -61,6 +74,8 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
   const [spaces, setSpaces] = useState<string[]>([]);
   const [role, setRole] = useState<"viewer" | "editor">("editor");
   const [contactError, setContactError] = useState("");
+  // Files others left in the public groups folder; listed for removal, never read (sst-kk3o).
+  const [foreign, setForeign] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
     void groupDirectory(session)
@@ -68,6 +83,7 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
         // The directory is kept even when listing is refused, so the owner can resolve a
         // folder changed outside the suite.
         if (live) setDirectory(directory);
+        void refreshForeign(session, directory, (found) => live && setForeign(found));
         const pending = await directory.unverified();
         if (live) setUnverified(pending);
         const groups = await directory.list();
@@ -133,6 +149,7 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
       setUnverified(await directory.unverified());
       setGroups(await directory.list());
       setReady(true);
+      await refreshForeign(session, directory, setForeign);
     };
     try {
       await action(directory);
@@ -183,6 +200,32 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
           resolve={(decision) => void resolve(folder, decision)}
         />
       ))}
+      {foreign.length > 0 && (
+        <section aria-label="Other files in your groups folder">
+          <h2>Other files in your groups folder</h2>
+          <p>
+            These files are not groups. Someone else or another app put them in your public groups
+            folder, so anyone may be able to read them. Groups never use them.
+          </p>
+          <ul>
+            {foreign.map((url) => (
+              <li key={url} className="su-account-id">
+                {url}{" "}
+                <Button
+                  variant="ghost"
+                  aria-label={`Remove ${url}`}
+                  disabled={busy || connection.disabled}
+                  onClick={() =>
+                    void act((directory) => removeForeignFile(session, directory.container, url))
+                  }
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section aria-label="Create group">
         <h2>{family ? "Set up Family" : "Create a group"}</h2>
         <fieldset disabled={!ready || busy || connection.disabled}>

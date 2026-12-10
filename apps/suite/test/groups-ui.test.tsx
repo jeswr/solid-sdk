@@ -14,6 +14,7 @@ import {
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { groupDirectory } from "../src/shell/groups/client";
 import { familySpaces } from "../src/shell/groups/family-spaces";
+import { foreignFiles, removeForeignFile } from "../src/shell/groups/foreign-files";
 import { GroupSharing } from "../src/shell/groups/group-sharing";
 import { GroupsSettings } from "../src/shell/groups/groups-settings";
 import { AccountsContext } from "../src/shell/session/accounts-context";
@@ -21,6 +22,10 @@ import type { AccountsContextValue } from "../src/shell/session/accounts-provide
 
 vi.mock("../src/shell/groups/client", () => ({ groupDirectory: vi.fn() }));
 vi.mock("../src/shell/groups/family-spaces", () => ({ familySpaces: vi.fn(() => []) }));
+vi.mock("../src/shell/groups/foreign-files", () => ({
+  foreignFiles: vi.fn(async () => []),
+  removeForeignFile: vi.fn(async () => {}),
+}));
 vi.mock("../src/apps/contacts/lib/model/discovery", () => ({
   discoverContacts: async () => {
     throw new Error("Unavailable");
@@ -47,6 +52,7 @@ function setup() {
     },
   ];
   const directory = {
+    container: `${root}groups/`,
     list: vi.fn(async () => [...groups]),
     create: vi.fn(async (name: string, members: string[]) => {
       const group = { id: `${root}groups/new.ttl#this`, name, members, family: false };
@@ -578,5 +584,40 @@ it("removes group access data-first and keeps listing a group any target still h
   await waitFor(() => expect(order).toEqual([folder, folder, tracker]));
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Remove group access" })).toBeNull(),
+  );
+});
+
+it("lists files others left in the public groups folder and removes one on request (sst-kk3o)", async () => {
+  const directory = setup();
+  const planted = `${root}groups/photo.png`;
+  vi.mocked(foreignFiles)
+    .mockClear()
+    .mockResolvedValueOnce([planted])
+    .mockRejectedValueOnce(new Error("Listing failed"))
+    .mockResolvedValue([]);
+  render(
+    <AccountsContext.Provider value={context}>
+      <GroupsSettings />
+    </AccountsContext.Provider>,
+  );
+  const section = await screen.findByRole("region", { name: "Other files in your groups folder" });
+  expect(within(section).getByText(/anyone may be able to read them/)).toBeTruthy();
+  const remove = within(section).getByRole("button", { name: `Remove ${planted}` });
+  await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(remove);
+  await waitFor(() =>
+    expect(removeForeignFile).toHaveBeenCalledWith(
+      expect.objectContaining({ webId: session.webId }),
+      directory.container,
+      planted,
+    ),
+  );
+  // The listing after that removal failed, so the last list stays until a listing succeeds.
+  await waitFor(() => expect(foreignFiles).toHaveBeenCalledTimes(2));
+  const again = screen.getByRole("button", { name: `Remove ${planted}` });
+  await waitFor(() => expect((again as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(again);
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: "Other files in your groups folder" })).toBeNull(),
   );
 });
