@@ -9,6 +9,8 @@ import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { clearCalendarCachesFor } from "@/apps/calendar/state/offline-cache";
+import { countUnsentChat, discardUnsentChat } from "@/apps/chat/state/discard-unsent";
+import { canonicalStorage } from "@/apps/chat/state/outbox";
 import {
   clearContactsCachesFor,
   discardQueuedContactChangesFor,
@@ -60,18 +62,34 @@ function showNotice({ notice, message, persistent }: SignOutNotice): void {
   else toast(text);
 }
 
+/** The device-only work a sign-out notice covers. */
+interface Waiting {
+  /** WebIDs whose notes and Contacts changes wait. */
+  webIds: readonly string[];
+  /** Accounts (WebID and storage) whose unsent Chat messages wait, with how many. */
+  chat: readonly { account: ChatAccount; count: number }[];
+}
+type ChatAccount = Pick<SuiteAccount, "webId" | "storageUrl">;
+/** Chat keeps one queue per WebID and storage root. */
+const sameChat = (a: ChatAccount, b: ChatAccount) =>
+  a.webId === b.webId && canonicalStorage(a.storageUrl) === canonicalStorage(b.storageUrl);
+
 /**
- * Notes made or changed offline, and Contacts changes made offline, that never reached the pod
- * stay on this device for their account only (no other account lists them) and are saved when
- * that account signs in again. They hold personal details (contact names, emails, phones), so
- * signing out says so and offers to discard them: they are never kept without the person
- * knowing. Returns the notice's id, or undefined when nothing waits.
+ * Notes made or changed offline, Contacts changes made offline, and Chat messages never sent
+ * stay on this device for their account only (no other account lists them) and are saved or
+ * sent when that account signs in again. They hold personal details (contact names, emails,
+ * phones, private messages), so signing out says so and offers to discard them: they are never
+ * kept, or deleted, without the person knowing (review M2). Returns the notice's id, or
+ * undefined when nothing waits.
  */
 function noticeQueuedNotes(
-  webIds: readonly string[],
+  { webIds, chat }: Waiting,
   onDismiss: (id: string | number) => void,
 ): string | number | undefined {
-  const kept = countKeptChanges(webIds);
+  const kept = {
+    ...countKeptChanges(webIds),
+    chat: chat.reduce((sum, { count }) => sum + count, 0),
+  };
   const phrase = keptChangesPhrase(kept);
   if (!phrase) return undefined;
   const one = keptIsSingular(kept);
@@ -90,6 +108,7 @@ function noticeQueuedNotes(
             discardQueuedCapturesFor(webId);
             discardQueuedContactChangesFor(webId);
           }
+          for (const { account } of chat) void discardUnsentChat(account);
         },
       },
       onDismiss: () => onDismiss(id),
@@ -177,12 +196,29 @@ export function AccountsProvider({
   const signingIn = useRef(new Map<SessionBackend, number>());
   const sessionVersion = useRef(0);
   const removeAccount = useRef<(id: string) => Promise<void>>(async () => {});
-  /** Open Notes sign-out notices, by toast id, with the WebIDs whose waiting notes they cover. */
-  const notesNotices = useRef(new Map<string | number, readonly string[]>());
-  const noticeNotes = useCallback((webIds: readonly string[]) => {
-    const id = noticeQueuedNotes(webIds, (closed) => notesNotices.current.delete(closed));
-    if (id !== undefined) notesNotices.current.set(id, webIds);
-  }, []);
+  /** Open sign-out notices, by toast id, with the accounts whose waiting work they cover. */
+  const notesNotices = useRef(new Map<string | number, Waiting>());
+  /**
+   * Tell the person what the departed accounts left waiting on this device. Chat's queue is
+   * counted first (IndexedDB); an account that signed in again meanwhile is left out.
+   */
+  const noticeNotes = useCallback(
+    async (webIds: readonly string[], chatAccounts: readonly ChatAccount[] = []) => {
+      const counted = await Promise.all(
+        chatAccounts.map(async (account) => ({ account, count: await countUnsentChat(account) })),
+      );
+      const listed = current.current.accounts;
+      const waiting: Waiting = {
+        webIds: webIds.filter((webId) => !listed.some((item) => item.webId === webId)),
+        chat: counted.filter(
+          ({ account, count }) => count > 0 && !listed.some((item) => sameChat(item, account)),
+        ),
+      };
+      const id = noticeQueuedNotes(waiting, (closed) => notesNotices.current.delete(closed));
+      if (id !== undefined) notesNotices.current.set(id, waiting);
+    },
+    [],
+  );
   const getActiveAccount = useCallback(() => {
     const { activeId, accounts } = current.current;
     return accounts.find((account) => account.id === activeId);
@@ -301,6 +337,7 @@ export function AccountsProvider({
         next = accountsReducer(next, { type: "switch", id: remembered.activeId });
       publish(next);
       const forgottenWebIds = new Set<string>();
+      const forgottenChat: SuiteAccount[] = [];
       for (const account of forgotten) {
         try {
           clearRecentItems(localStorage, account.id);
@@ -308,6 +345,13 @@ export function AccountsProvider({
         } catch {
           /* Browser storage may be blocked. */
         }
+        // Unsent Chat text is kept, and counted in the notice, unless an account on the same
+        // WebID and storage still sends it (review M2, L1).
+        if (
+          !current.current.accounts.some((item) => sameChat(item, account)) &&
+          !forgottenChat.some((item) => sameChat(item, account))
+        )
+          forgottenChat.push(account);
         // These caches are keyed by WebID: another account of the same person still uses them.
         if (current.current.accounts.some((item) => item.webId === account.webId)) continue;
         void clearTasksCachesFor(account.webId);
@@ -317,7 +361,7 @@ export function AccountsProvider({
         forgottenWebIds.add(account.webId);
         void purgeNativePodCache(account.webId).catch(() => {});
       }
-      noticeNotes([...forgottenWebIds]);
+      void noticeNotes([...forgottenWebIds], forgottenChat);
     });
     const unsubscribe = backends.map((backend) =>
       backend.onExpired((accountId) => {
@@ -354,12 +398,17 @@ export function AccountsProvider({
   // When an account signs in again, its waiting notes will be sent: its sign-out notice must no
   // longer offer to discard them (review D6). Other accounts' waiting notes keep a notice.
   useEffect(() => {
-    for (const [id, webIds] of [...notesNotices.current]) {
-      const back = webIds.filter((webId) => state.accounts.some((item) => item.webId === webId));
-      if (!back.length) continue;
+    for (const [id, { webIds, chat }] of [...notesNotices.current]) {
+      const back =
+        webIds.some((webId) => state.accounts.some((item) => item.webId === webId)) ||
+        chat.some(({ account }) => state.accounts.some((item) => sameChat(item, account)));
+      if (!back) continue;
       notesNotices.current.delete(id);
       toast.dismiss(id);
-      noticeNotes(webIds.filter((webId) => !back.includes(webId)));
+      void noticeNotes(
+        webIds,
+        chat.map(({ account }) => account),
+      );
     }
   }, [state.accounts, noticeNotes]);
 
@@ -430,11 +479,14 @@ export function AccountsProvider({
       clearContactsCachesFor(account.webId);
       clearCalendarCachesFor(account.webId);
       clearNotesCachesFor(account.webId);
-      noticeNotes([account.webId]);
     }
+    // Unsent Chat text is kept for this WebID and storage and counted in the notice, which
+    // offers Discard; no other account sends it unless one shares both (review M2, L1).
+    const chatShared = current.current.accounts.some((item) => sameChat(item, account));
     try {
       const results = await Promise.allSettled([
         tasksCleanup,
+        noticeNotes(shared ? [] : [account.webId], chatShared ? [] : [account]),
         shared ? undefined : purgeNativePodCache(account.webId),
         backend?.signOut(account),
       ]);
@@ -475,15 +527,18 @@ export function AccountsProvider({
     }
     const webIds = [...new Set(previous.map(({ account }) => account.webId))];
     for (const webId of webIds) clearNotesCachesFor(webId);
-    noticeNotes(webIds);
+    const chatAccounts = previous
+      .map(({ account }) => account)
+      .filter((account, index, all) => all.findIndex((item) => sameChat(item, account)) === index);
     try {
-      const results = await Promise.allSettled(
-        previous.flatMap(({ account, backend }, index) => [
+      const results = await Promise.allSettled([
+        noticeNotes(webIds, chatAccounts),
+        ...previous.flatMap(({ account, backend }, index) => [
           tasksCleanups[index],
           purgeNativePodCache(account.webId),
           backend?.signOut(account),
         ]),
-      );
+      ]);
       finishSignOut([...cleanupResults, ...results]);
     } finally {
       retiring.current.clear();
