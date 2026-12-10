@@ -277,6 +277,9 @@ occurs. Unknown categories require an explicit policy permit.
 Offline fixtures contain only fictional identities. See
 [test/fixtures/README.md](test/fixtures/README.md) for the independent Python oracle.
 `@jeswr/pkg-memory/testing` exposes fixed fictional build options for consumer tests.
+Shipped demo code imports the same fictional options and in-memory port from
+`@jeswr/pkg-memory/demo`, which `./testing` re-exports, so applications never import a
+`/testing` entry point.
 
 The parity contract is checked against the five synthetic Python facts and the
 committed canonicalization edge cases. RDFlib 7.1.4 itself can choose different

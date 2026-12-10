@@ -43,12 +43,16 @@ it("imports `/testing` entry points in Health only from the demo module, loaded 
   const files = (await readdir(root, { recursive: true })).filter((file) => /\.tsx?$/.test(file));
   const importers: string[] = [];
   const staticDemo: string[] = [];
+  const memoryTesting: string[] = [];
   for (const file of files) {
     const source = await readFile(new URL(file, root), "utf8");
     if (/["']@jeswr\/[\w-]+\/testing["']/.test(source)) importers.push(file);
+    // pkg-memory's demo fixtures come from its non-testing `./demo` entry point.
+    if (/["']@jeswr\/pkg-memory\/testing["']/.test(source)) memoryTesting.push(file);
     if (/^import[^;]*["'][./]*lib\/knowledge\/demo["']/m.test(source)) staticDemo.push(file);
   }
   expect(importers).toEqual(["lib/knowledge/demo.ts"]);
+  expect(memoryTesting).toEqual([]);
   expect(staticDemo).toEqual([]);
   const context = await readFile(new URL("state/knowledge-context.tsx", root), "utf8");
   expect(context).toContain('import("../lib/knowledge/demo")');
