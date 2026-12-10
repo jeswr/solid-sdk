@@ -186,6 +186,14 @@ it("ignores a dct:isReplacedBy that does not come from the author's own SolidOS 
     await contents(`${victim}.
       <#Forged> a sioc:Note; sioc:content "Forged"; foaf:maker <${ALICE}>; dct:isReplacedBy <#Msg1>.`),
   ).toEqual(["Alice's"]);
+  // A third party links two of Alice's real messages (both linked by the chat) with
+  // dct:isReplacedBy: solid-ui never links an edit, so both stay visible as written.
+  expect(
+    await contents(`<#this> <http://www.w3.org/2005/01/wf/flow#message> <#Msg1>, <#Msg2>.
+      ${victim}.
+      <#Msg2> a sioc:Note; sioc:content "Alice's second"; foaf:maker <${ALICE}>.
+      <#Msg1> dct:isReplacedBy <#Msg2>.`),
+  ).toEqual(["Alice's", "Alice's second"]);
 });
 
 it("follows a SolidOS edit chain with a bound and a cycle guard", async () => {
@@ -224,6 +232,13 @@ it("follows a SolidOS edit chain with a bound and a cycle guard", async () => {
   ).toEqual([["Two", false]]);
   // Two linked messages that replace each other are shown as written.
   expect(await read(linked("A", "B") + note("A", "One", "B") + note("B", "Two", "A"))).toEqual([
+    ["One", false],
+    ["Two", false],
+  ]);
+  // Two unlinked typed messages that replace each other are also shown as written.
+  const typedNote = (id: string, content: string, next: string) =>
+    `<#${id}> a sioc:Note; sioc:content "${content}"; foaf:maker <${ALICE}>; dct:isReplacedBy <#${next}>.\n`;
+  expect(await read(typedNote("A", "One", "B") + typedNote("B", "Two", "A"))).toEqual([
     ["One", false],
     ["Two", false],
   ]);
