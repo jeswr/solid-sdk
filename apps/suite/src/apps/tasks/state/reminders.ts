@@ -133,18 +133,29 @@ async function showSystemNotification(
 
 const OS_PREFIX = REMINDER_TAG_PREFIX;
 
-/** A worker notification can outlive its page, including the in-memory dismissal handles. */
-async function dismissRetiredWorkerNotifications(audience: ReminderAudience) {
+/**
+ * A worker notification can outlive its page, including the in-memory dismissal handles. Another
+ * account's reminders stay while that account is signed in (`signedIn`): a tab where it is active
+ * shows them, and its own audience closes them on a switch or sign-out (review F8). Without the
+ * shell's account list, every other account's reminder is retired.
+ */
+async function dismissRetiredWorkerNotifications(
+  audience: ReminderAudience,
+  signedIn: readonly string[] | undefined,
+) {
   try {
     const registration = await navigator.serviceWorker?.getRegistration();
     const items = await registration?.getNotifications?.();
     if (!items || !audience.isCurrent()) return;
+    const kept = (signedIn ?? []).map((webId) => OS_PREFIX + accountFiredPrefix(webId));
     for (const item of items) {
       if (item.tag.startsWith(audience.prefix)) {
         audience.shown.set(item.tag.slice(audience.prefix.length), () => item.close());
+      } else if (item.tag.startsWith(OS_PREFIX)) {
+        if (!kept.some((prefix) => item.tag.startsWith(prefix))) item.close();
       } else if (
-        item.tag.startsWith(OS_PREFIX) ||
-        (typeof item.data?.taskUrl === "string" && item.tag.startsWith(`${item.data.taskUrl}@`))
+        typeof item.data?.taskUrl === "string" &&
+        item.tag.startsWith(`${item.data.taskUrl}@`)
       ) {
         // Older Tasks notifications named the task but did not identify its account.
         item.close();
@@ -253,8 +264,10 @@ export function useReminderScheduler(
   const isActiveAccount = accounts?.isActiveAccount;
   const version = accounts?.sessionVersion;
   const latest = useRef(open);
+  const signedIn = useRef<string[] | undefined>(undefined);
   useEffect(() => {
     latest.current = open;
+    signedIn.current = accounts?.accounts.map((entry) => entry.webId);
   });
   useEffect(() => {
     let testNow: Date | undefined;
@@ -272,7 +285,7 @@ export function useReminderScheduler(
         (!isActiveAccount || (!!shellId && isActiveAccount(shellId, version))),
     };
     setCurrentReminderAudience(audience);
-    void dismissRetiredWorkerNotifications(audience);
+    void dismissRetiredWorkerNotifications(audience, signedIn.current);
     const scheduler = startReminderScheduler({
       source,
       store: store ?? firedReminderStore(account),
