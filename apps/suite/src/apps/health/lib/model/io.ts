@@ -10,10 +10,12 @@ import {
   readBoundedText,
   refuseRedirects,
 } from "@jeswr/guarded-fetch";
+import { checkOwnerOnly, createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
+import { ensurePrivateContainerAccess } from "@jeswr/pod-access/roles";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
-import { AclResource, Authorization, Container } from "@solid/object";
+import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { gpxToWorkout } from "./gpx.js";
 import {
@@ -28,11 +30,19 @@ import {
   validateMeasurement,
 } from "./metrics.js";
 import { HealthDocument } from "./model.js";
+import { createPrivateWriteConfirmer, HealthPrivacyError, healthStorageOpener } from "./privacy.js";
 import { addRecord, type RecordInput, type RecordKind, records } from "./records.js";
 import { toTurtle } from "./serialise.js";
 import { WorkoutFile, type WorkoutSummary, workouts } from "./workouts.js";
 
 export type Precondition = { etag: string } | { create: true };
+/**
+ * `confirm: false` is only for a caller that confirms the write itself straight away with
+ * the store's `confirm` (the diary, which must finish an unconfirmed move first).
+ */
+export interface WriteOptions {
+  readonly confirm?: boolean;
+}
 export class HealthIoError extends Error {
   constructor(
     readonly status: number,
@@ -79,7 +89,8 @@ export const MAX_HEALTH_BODY_BYTES = 16 * 1024 * 1024;
 export function createHealthStore(fetch: typeof globalThis.fetch, storage: string, owner: string) {
   if (safeHttpIri(owner) !== owner) throw new TypeError("Invalid owner IRI");
   const base = assertWithinPodScope(normalizePodBase(storage), "health/");
-  const transport = createPodScopedFetch(base, { fetch: refuseRedirects(fetch) });
+  const storageFetch = refuseRedirects(fetch);
+  const transport = createPodScopedFetch(base, { fetch: storageFetch });
   const resolve = (path: string) => assertWithinPodScope(base, path);
   const rdfTransport: typeof globalThis.fetch = async (input, init) => {
     const response = await transport(input, init);
@@ -107,22 +118,77 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
       url: result.url,
     };
   }
-  async function put(path: string, body: string, contentType: string, condition: Precondition) {
+  // Owner-only checks come from @jeswr/pod-access: the effective WAC/ACP policy, read fail
+  // closed, before every write, and the after-write contract on every stored document.
+  const openStorage = healthStorageOpener(storageFetch, storage);
+  const destination = createOwnerOnlyDestinationChecks({
+    podRoot: storage,
+    ownerWebId: owner,
+    openStorage,
+  });
+  const confirmWrite = createPrivateWriteConfirmer(transport, storage, owner, openStorage);
+  /** Containers this store created whose owner-only setup has not yet succeeded. */
+  const unprovisioned = new Set<string>();
+  const accessSession = { fetch: storageFetch, storageUrl: storage, webId: owner, mode: "solid" };
+  /** Any uncertainty (discovery, transport, an unreadable policy) is a refusal. */
+  async function refuseUnlessPrivate(check: () => Promise<boolean>) {
+    let verified = false;
+    try {
+      verified = await check();
+    } catch {
+      // Refused below.
+    }
+    if (!verified) throw new HealthPrivacyError(false, true);
+  }
+  /** Before a write: the destination's container, and any stored resource, are owner-only. */
+  async function verifyDestination(url: string) {
+    await refuseUnlessPrivate(async () =>
+      url.endsWith("/")
+        ? // A new container inherits its parent's policy, so that policy is the one checked.
+          (
+            await checkOwnerOnly({
+              storage: await openStorage(),
+              url: new URL("../", url).href,
+              ownerWebId: owner,
+            })
+          ).private
+        : destination.verifyPrivateDestination(url),
+    );
+  }
+  /** Containers' own policies are checked when they are made and before each write into them. */
+  async function confirm(url: string, written: Response | undefined) {
+    if (!url.endsWith("/")) await confirmWrite(url, written);
+  }
+  async function put(
+    path: string,
+    body: string,
+    contentType: string,
+    condition: Precondition,
+    options: WriteOptions = {},
+  ) {
     precondition(condition);
-    await verifyPrivacy(resolve(path));
-    return checked(
-      await transport(resolve(path), {
+    const url = resolve(path);
+    await verifyDestination(url);
+    const written = checked(
+      await transport(url, {
         method: "PUT",
         headers: { "content-type": contentType, ...precondition(condition) },
         body,
       }),
       "write",
     );
+    if (options.confirm !== false) await confirm(url, written);
+    return written;
   }
-  async function write(path: string, document: DatasetCore, condition: Precondition) {
+  async function write(
+    path: string,
+    document: DatasetCore,
+    condition: Precondition,
+    options?: WriteOptions,
+  ) {
     // Validate concurrency before expensive serialization.
     precondition(condition);
-    return put(path, await toTurtle(document), "text/turtle", condition);
+    return put(path, await toTurtle(document), "text/turtle", condition, options);
   }
   async function createContainer(path: string) {
     const url = resolve(path);
@@ -136,86 +202,25 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
       body: "",
     });
     if (response.status !== 412) checked(response, "create container");
-    const metadata =
-      response.status === 412
-        ? checked(await transport(url, { method: "HEAD" }), "inspect container")
-        : response;
-    // The Link header is authoritative. Never assume a .acl suffix or overwrite
-    // an existing container's deliberately shared access rules.
-    const aclUrl = aclLink(metadata, url);
-    // Retry after a partial creation must never mistake inherited public access
-    // for successful privacy setup. Verify existing ACLs, or create a missing one.
+    // Only a container this store created gets owner-only grants. An existing one is verified
+    // and never rewritten, so a folder the owner shared on purpose keeps its collaborators.
+    // A container created here whose setup was refused stays eligible for setup until it
+    // succeeds: nothing is ever written into it before then.
+    const created = response.ok || unprovisioned.has(url);
+    unprovisioned.delete(url);
     try {
-      const existing = await readRdf(aclUrl);
-      verifyOwnerAcl(existing.dataset, url, true);
-      return;
+      await refuseUnlessPrivate(
+        async () =>
+          (
+            await ensurePrivateContainerAccess(accessSession, url, {
+              created,
+              storage: await openStorage(),
+            })
+          ).private,
+      );
     } catch (error) {
-      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
-    }
-    const document = new Store();
-    const authorization = new Authorization(`${aclUrl}#owner`, document, DataFactory);
-    authorization.type.add(`${NS.ACL}Authorization`);
-    authorization.agent.add(owner);
-    authorization.accessTo = url;
-    authorization.default = url;
-    authorization.canRead = true;
-    authorization.canWrite = true;
-    authorization.canReadWriteAcl = true;
-    checked(
-      await transport(aclUrl, {
-        method: "PUT",
-        headers: { "content-type": "text/turtle", "if-none-match": "*" },
-        body: await toTurtle(document),
-      }),
-      "set owner access",
-    );
-  }
-  function aclLink(metadata: Response, url: string): string {
-    const link = metadata.headers.get("link") ?? "";
-    const acl = link
-      .split(",")
-      .map((part) => part.match(/<([^>]+)>\s*;\s*rel="?acl"?(?:\s*;|\s*$)/i))
-      .find((match) => match !== null)?.[1];
-    if (acl === undefined) throw new TypeError("Owner-private access requires an ACL link");
-    return assertWithinPodScope(base, new URL(acl, url).href);
-  }
-  function verifyOwnerAcl(dataset: DatasetCore, url: string, inherited: boolean) {
-    const rules = [...new AclResource(dataset, DataFactory).authorizations];
-    if (rules.length !== 1) throw new TypeError("Resource is not owner-private");
-    const rule = rules[0] as Authorization;
-    if (
-      rule.accessTo !== url ||
-      (inherited && rule.default !== url) ||
-      rule.agent.size !== 1 ||
-      !rule.agent.has(owner) ||
-      rule.agentClass.size !== 0 ||
-      rule.agentGroup !== undefined ||
-      rule.origin.size !== 0 ||
-      !rule.canRead ||
-      !rule.canWrite ||
-      !rule.canReadWriteAcl
-    )
-      throw new TypeError("Resource is not owner-private");
-  }
-  async function verifyParentPrivacy(url: string) {
-    if (url === base) throw new TypeError("Cannot establish owner-private inheritance");
-    await verifyPrivacy(
-      assertWithinPodScope(base, new URL(url.endsWith("/") ? "../" : ".", url).href),
-      true,
-    );
-  }
-  async function verifyPrivacy(url: string, inherited = false): Promise<void> {
-    const metadata = await transport(url, { method: "HEAD" });
-    // A missing resource may still have an ACL. Only inherit after that ACL
-    // itself returns 404; the advertised link remains authoritative.
-    if (metadata.status !== 404 || inherited) checked(metadata, "inspect privacy");
-    const aclUrl = aclLink(metadata, url);
-    try {
-      const acl = await readRdf(aclUrl);
-      verifyOwnerAcl(acl.dataset, url, inherited);
-    } catch (error) {
-      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
-      await verifyParentPrivacy(url);
+      if (created) unprovisioned.add(url);
+      throw error;
     }
   }
   async function initialize() {
@@ -355,6 +360,7 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     base,
     read,
     write,
+    confirm,
     initialize,
     addObservation,
     metric,
