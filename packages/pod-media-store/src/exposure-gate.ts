@@ -1,5 +1,4 @@
-// AUTHORED-BY Claude Sonnet 5.5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import { abortable, fail } from "./errors.js";
 import type { ExposureState } from "./exposure.js";
 import type { MediaStoreOptions } from "./types.js";

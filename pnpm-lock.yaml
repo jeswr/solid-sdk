@@ -4649,6 +4649,9 @@ importers:
       '@jeswr/pod-type-index':
         specifier: workspace:*
         version: link:../pod-type-index
+      '@jeswr/solid-creative-assets':
+        specifier: workspace:*
+        version: link:../solid-creative-assets
       '@jeswr/storage-capabilities':
         specifier: workspace:*
         version: link:../storage-capabilities

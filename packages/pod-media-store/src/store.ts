@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 // AUTHORED-BY Claude Sonnet 5.5
 import { displayNameOf, type Entry } from "@jeswr/storage-client";
 import { isExactChildUrl, retryOnConflict } from "@jeswr/storage-client/helpers";

@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import { type CreateOptions, isAuxiliaryResource, type StorageClient } from "@jeswr/storage-client";
 import { isExactChildUrl } from "@jeswr/storage-client/helpers";
 import { fail, isStorageCode, MediaFailure, toError } from "./errors.js";
@@ -35,24 +35,30 @@ export class ProjectDirectory {
     readonly signal?: AbortSignal,
   ) {}
 
-  private async bindings() {
+  private async bindings(damaged?: Set<string>) {
     const meta = await this.storage.metadata(this.parent, { signal: this.signal });
     const names = new Map<string, string>();
-    const urls = new Set<string>();
+    const urls = new Map<string, string>();
     for (const link of meta.links.get(this.parent)?.get(related) ?? []) {
       const title = link.params.title;
       if (!title?.startsWith(prefix)) continue;
       const name = title.slice(prefix.length);
-      if (names.has(name) || urls.has(link.href)) throw conflict();
+      const other = urls.get(link.href);
+      if (names.has(name) || other !== undefined) {
+        if (!damaged) throw conflict();
+        damaged.add(name);
+        if (other !== undefined) damaged.add(other);
+      }
       names.set(name, link.href);
-      urls.add(link.href);
+      urls.set(link.href, name);
     }
     return { names, etag: meta.etag };
   }
 
-  async entries(wanted?: readonly string[]): Promise<Map<string, string>> {
+  async entries(wanted?: readonly string[], damaged?: Set<string>): Promise<Map<string, string>> {
     const result = new Map<string, string>();
-    const labels = this.storage.protocol === "lws" ? (await this.bindings()).names : undefined;
+    const labels =
+      this.storage.protocol === "lws" ? (await this.bindings(damaged)).names : undefined;
     const byUrl = labels && new Map(Array.from(labels, ([label, url]) => [url, label]));
     for await (const entry of this.storage.listAll(this.parent, {
       signal: this.signal,
@@ -73,8 +79,11 @@ export class ProjectDirectory {
       if (
         byUrl &&
         (await this.storage.parentOf(entry.url, { signal: this.signal })) !== this.parent
-      )
-        throw fail("failed", "out-of-scope");
+      ) {
+        if (!damaged) throw fail("failed", "out-of-scope");
+        damaged.add(name);
+        continue;
+      }
       result.set(name, entry.url);
     }
     return result;
