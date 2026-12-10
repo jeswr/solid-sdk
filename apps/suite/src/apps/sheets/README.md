@@ -213,7 +213,9 @@ appends updates.
 
 A writer that opens a log with 100 or more readable members besides the seed compacts it in
 the background: it writes the doc's full state as one new member (at most 16 MiB), then deletes
-the members it read. The canonical `seed` stays, members it could not read or decode are never
+the members it read, four at a time and stopping at the first refused DELETE. Live syncs wait
+only for the merged member, not for the deletes, so a long log does not delay the first sync
+after open. The canonical `seed` stays, members it could not read or decode are never
 folded, a log with pending structs is left alone, and viewers never compact. Closing the
 writer right after open waits for the compaction rather than skipping it, and the writer
 records the merged member as already read, so its next sync does not download it. A client

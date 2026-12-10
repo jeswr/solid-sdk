@@ -62,6 +62,8 @@ const CURRENCY_TTL_MS = 2000;
  * every reader can still read the one member that replaces the folded ones.
  */
 const COMPACT_MAX_BYTES = 16 * 1024 * 1024;
+/** Concurrent DELETEs while compaction removes the members it folded. */
+const COMPACT_DELETES_AT_ONCE = 4;
 
 /** Whether workbook.json still names this log's instance, names another, or is gone. */
 export type WorkbookCurrency = "current" | "replaced" | "missing";
@@ -296,10 +298,11 @@ export class WorkbookCollaboration {
     const folded = [...this.readMembers].filter((url) => url !== this.seedUrl).length;
     if (!this.readOnly && folded >= WorkbookCollaboration.compactAfter) {
       // Compaction heads the sync chain (nothing has queued on it before open), so no sync
-      // can read a member that compaction then counts as merged before it is applied.
-      const compaction = this.syncing.then(() => this.compact());
-      this.syncing = compaction;
-      this.compaction = compaction.catch(() => {});
+      // can read a member that compaction then counts as merged before it is applied. The
+      // chain waits only for the merged member: the deletes run beside later syncs.
+      const merged = this.syncing.then(() => this.compact());
+      this.syncing = merged;
+      this.compaction = merged.then((result) => result?.deletes).catch(() => {});
     }
   }
 
@@ -367,8 +370,13 @@ export class WorkbookCollaboration {
    * (and re-reads the log for the merged member). It runs in the `syncing` chain and folds
    * only {@link readMembers}, which holds a member once its load or sync has applied it:
    * a member that was only read, or could not be read or integrated, is never deleted.
+   *
+   * It resolves once the merged member is written, with the deletes still running: a long
+   * log would otherwise hold the first live sync behind one DELETE per folded member. The
+   * folded set is fixed before the merged write and holds only applied members, which the
+   * provider already knows, so a sync beside the deletes never reads one of them again.
    */
-  private async compact() {
+  private async compact(): Promise<{ deletes: Promise<void> } | undefined> {
     await this.provider.flush();
     const { pendingStructs, pendingDs } = this.doc.store;
     // A close right after open still compacts (destroy awaits this before it tears the
@@ -381,9 +389,32 @@ export class WorkbookCollaboration {
     // members and the next sync does not download it again (sst-797f). Every folded member
     // is already in the doc, so the full state is a superset of each one deleted after it.
     const { url } = await this.provider.persistFullState();
-    for (const member of folded) await this.provider.store.deleteUpdate(member);
     for (const member of folded) this.readMembers.delete(member);
     this.readMembers.add(url);
+    // Wrapped: an async function returning the promise itself would wait for it.
+    return { deletes: this.deleteFolded(folded) };
+  }
+
+  /**
+   * Delete folded members a few at a time. The first failure stops further deletes (a
+   * refused DELETE would refuse every one): what is left stays in the log, still covered by
+   * the merged member, for the next compaction.
+   */
+  private async deleteFolded(folded: string[]) {
+    const queue = [...folded];
+    let failed: unknown;
+    const worker = async () => {
+      for (let member = queue.shift(); member !== undefined && failed === undefined; ) {
+        try {
+          await this.provider.store.deleteUpdate(member);
+        } catch (error) {
+          failed ??= error;
+        }
+        member = queue.shift();
+      }
+    };
+    await Promise.all(Array.from({ length: COMPACT_DELETES_AT_ONCE }, worker));
+    if (failed !== undefined) throw failed;
   }
 
   private async openMirror(snapshot: Snapshot) {
