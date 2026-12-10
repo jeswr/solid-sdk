@@ -71,6 +71,16 @@ other properties (addresses, birthdays, other apps' RDF) and other subjects. `me
 latter, like migration's lossless check, and the review lists them before the merge. There is no
 Undo; the review asks for confirmation instead.
 
+## People index names
+
+An edit writes the contact document, then the people index (`people.ttl`) with its name; the two
+writes are not atomic, so a failure between them leaves the index naming the contact by its old
+name (an online edit or a replayed offline one alike). Every load that reaches the pod (not the
+copy, and not while the shell reports offline) compares each index name with its contact
+document's and, when any differ, rewrites those names after the writes already queued
+(`ContactsModel.renameIndexEntries`, conditional on the index as read). The repair is quiet: a
+failure is retried by the next load that still finds the names differ.
+
 ## Offline
 
 `ContactsProvider` gives the controller a `ContactsReadCache` (`offline-cache.ts`) under the
@@ -94,8 +104,8 @@ offline, Contacts loads again from the copy when it does. Settings > Offline ("K
 off and deletes it; the shell removes an account's copies at sign-out like the Tasks cache.
 
 While `offline` is set, or the shell reports the device offline (`setOnline(false)`; "reconnecting"
-still tries), the controller writes nothing to the pod. Adding, editing and labelling a contact
-go to the offline outbox (below); every other mutation and `migrate()` reject with `ContactsOfflineError`
+still tries), the controller writes nothing to the pod. Adding, editing, labelling and deleting
+a contact go to the offline outbox (below); every other mutation and `migrate()` reject with `ContactsOfflineError`
 and report `OFFLINE_MESSAGE`, and a refresh checks the connection again. Contacts shows a notice
 with Try again, and refreshes when the shell's connection returns. Journaled operations that
 cannot reach the pod stay pending while the copy is shown and resume on the next load that
@@ -125,6 +135,19 @@ conditional membership write (a set add or remove, so it needs no base). Each ed
 before it (`base`); a field the pod now holds with a third value was changed elsewhere, and the
 edit is dropped with `OfflineChangeConflict` ("wasn't saved: it was changed elsewhere"), as is an
 edit of a contact deleted meanwhile, and a label change whose contact or label was deleted.
+
+The shell's sync status (offline pill, Sync sheet) lists the queue too: `ContactsProvider`
+reports `controller.queuedItems()` ("Add “Ann”", "Delete “Eve”", with the time each was
+queued) to the shell's app-queue store (`@/shell/lib/app-queues`) on every change, as `pending`
+items with no Retry, and clears them when Contacts closes.
+
+A delete (moving to the trash) is queued with `snapshot`, the contact's fields as shown when it
+was deleted; the contact leaves every list and label at once. `delete` returns a
+`QueuedDeleteToken` whose undo takes the entry out of the queue while it is not being saved. On
+replay it is the normal journaled delete intent: a contact already gone is skipped quietly, and
+one whose freshly loaded fields differ from the snapshot was changed elsewhere and is not trashed
+(`OfflineChangeConflict`, "changed elsewhere"). Queued edits of the contact replay first, so the
+trash keeps them; a later queued change of a label the contact was in reloads that label first.
 
 Retrying is the exception (`replayFailure`). Only two cases keep an entry and stop the pass: the
 pod could not be reached (a fetch `TypeError` during the attempt, or the device is offline; not
