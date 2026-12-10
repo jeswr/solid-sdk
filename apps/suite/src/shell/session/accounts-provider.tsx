@@ -75,6 +75,37 @@ function finishSignOut(
   if (failures.length > 1) throw new AggregateError(failures, "Sign-out cleanup failed");
 }
 
+/** The longest an account switch waits for its before-switch handlers. */
+export const BEFORE_SWITCH_BOUND_MS = 3000;
+type SwitchHandler = (from: SuiteAccount) => unknown;
+const switchHandlers = new Set<SwitchHandler>();
+
+/**
+ * Work that must finish under the current account before an in-place switch, such as a delete
+ * confirmed inside its Undo window. `switchTo` waits for every handler, at most
+ * `BEFORE_SWITCH_BOUND_MS`, then switches whatever they did.
+ */
+export function onBeforeSwitch(handler: SwitchHandler): () => void {
+  switchHandlers.add(handler);
+  return () => {
+    switchHandlers.delete(handler);
+  };
+}
+
+function beforeSwitch(from: SuiteAccount | undefined): Promise<void> | undefined {
+  if (!from || !switchHandlers.size) return undefined;
+  const handlers = [...switchHandlers].map(async (handler) => {
+    await handler(from);
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, BEFORE_SWITCH_BOUND_MS);
+  });
+  return Promise.race([Promise.allSettled(handlers).then(() => {}), bound]).finally(() =>
+    clearTimeout(timer),
+  );
+}
+
 export interface AccountsContextValue {
   status: SessionStatus;
   active: SuiteAccount | null;
@@ -128,6 +159,7 @@ export function AccountsProvider({
   const sessions = useRef(new Map<string, SessionBackend>());
   const retiring = useRef(new Set<string>());
   const generation = useRef(0);
+  const switching = useRef(0);
   const signInAttempt = useRef(0);
   const signingIn = useRef(new Map<SessionBackend, number>());
   const sessionVersion = useRef(0);
@@ -458,11 +490,25 @@ export function AccountsProvider({
         add: signIn,
         // Not a generation change: a sign-in still in progress completes and is recorded.
         switchTo: (id) => {
-          // An Undo, View or error toast raised for one account must not stay on screen, or be
-          // actionable, under the next (sst-78ot). Sign-out notices are raised after a sign-out
-          // switches accounts, so only this in-place switch clears them.
-          if (id !== current.current.activeId) toast.dismiss();
-          dispatch({ type: "switch", id });
+          const request = ++switching.current;
+          const switchNow = () => {
+            // A later switch request supersedes this one.
+            if (request !== switching.current) return;
+            // An Undo, View or error toast raised for one account must not stay on screen, or
+            // be actionable, under the next (sst-78ot). Sign-out notices are raised after a
+            // sign-out switches accounts, so only this in-place switch clears them.
+            if (id !== current.current.activeId) toast.dismiss();
+            dispatch({ type: "switch", id });
+          };
+          // Pending work of the account being left (Tasks' confirmed deletes) commits first.
+          const waiting =
+            id === current.current.activeId
+              ? undefined
+              : beforeSwitch(
+                  current.current.accounts.find((item) => item.id === current.current.activeId),
+                );
+          if (waiting) void waiting.then(switchNow);
+          else switchNow();
         },
         signOut,
         signOutAll,

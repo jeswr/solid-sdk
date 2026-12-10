@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DelayedDeletes } from "../../src/apps/tasks/state/delayed-delete";
 
@@ -86,4 +87,25 @@ it("completion visuals finish at 400ms, flush on teardown, and skip waiting for 
   vi.unstubAllGlobals();
   await visuals.wait("d");
   expect(visuals.getSnapshot().size).toBe(0);
+});
+
+it("settles every pending delete and waits for its write, failed or not", async () => {
+  const queue = new DelayedDeletes();
+  let landed = false;
+  queue.schedule(
+    "a",
+    vi.fn(),
+    async () => {
+      await Promise.resolve();
+      landed = true;
+    },
+    vi.fn(),
+  );
+  queue.schedule("b", vi.fn(), () => Promise.reject(new Error("offline")), vi.fn());
+  queue.schedule("c", vi.fn(), vi.fn(), vi.fn());
+  await queue.settle();
+  expect(landed).toBe(true);
+  expect(queue.undo("a")).toBe(false);
+  await queue.settle();
+  await queue.finish("a");
 });

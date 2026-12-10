@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { onBeforeSwitch } from "../../../shell/session/accounts-provider";
 import { classifyError } from "../lib/model/errors";
 import type { StoredProject } from "../lib/model/store";
 import { TasksSharingAdapter } from "../lib/share/adapter";
@@ -109,6 +110,17 @@ function useTasksValue(session: PodSession) {
       flush();
     };
   }, [cache]);
+  // A delete confirmed inside its Undo window commits under this account before a switch:
+  // afterwards this account's session rejects the write and the delete would be lost.
+  useEffect(
+    () =>
+      onBeforeSwitch((from) => {
+        if (from.webId !== session.webId || from.storageUrl !== session.storageUrl) return;
+        completionVisuals(cache).flush();
+        return pendingDeletes(cache).settle();
+      }),
+    [cache, session.webId, session.storageUrl],
+  );
   useEffect(() => {
     void cache.start();
   }, [cache]);
