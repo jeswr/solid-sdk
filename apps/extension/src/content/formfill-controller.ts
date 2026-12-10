@@ -7,15 +7,16 @@ import {
   type DetectedField,
   detectField,
   detectFields,
+  type FieldKind,
   type FormFillElement,
   fieldRefusalReason,
   OWN_HOST_ATTRIBUTE,
   SHADOW_LIMITS,
   scanOpenShadowRoots,
 } from './formfill/detect';
-import { call, prop } from './formfill/dom';
+import { call, prop, scanPass } from './formfill/dom';
 import { refusalReason } from './formfill/refusal';
-import { writeValue } from './formfill/write';
+import { announceWrite, applyWrite, type PendingWrite, prepareWrite } from './formfill/write';
 
 /**
  * How often an icon may be placed for one form within ICON_WINDOW_MS. Placing the icon
@@ -32,21 +33,24 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   let target: FormFillElement | null = null;
   const icons = new Map<HTMLFormElement, { host: HTMLElement; first: FormFillElement }>();
   const categories = new Set<'contact' | 'address'>(['contact', 'address']);
-  function permitted(field: DetectedField): boolean {
+  /**
+   * Where this frame is; null where that cannot be read (a top page of another origin).
+   * Read once per pass over the fields, not once per field.
+   */
+  function here() {
     try {
-      return (
-        refusalReason({
-          url: view.location.href,
-          isTopFrame: view === view.top,
-          frameOrigin: view.location.origin,
-          topOrigin: view.top!.location.origin,
-          field,
-          consentedCategories: categories,
-        }) === null
-      );
+      return {
+        url: view.location.href,
+        isTopFrame: view === view.top,
+        frameOrigin: view.location.origin,
+        topOrigin: view.top!.location.origin,
+      };
     } catch {
-      return false;
+      return null;
     }
+  }
+  function permitted(field: DetectedField, page = here()): boolean {
+    return !!page && refusalReason({ ...page, field, consentedCategories: categories }) === null;
   }
   const placements = new WeakMap<HTMLFormElement, { count: number; since: number }>();
   /** Counts a placement for `form`; false once it has had its share for now. */
@@ -60,9 +64,13 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     return record.count++ < ICON_PLACEMENTS;
   }
   /** A page can make a read throw (see ./formfill/dom): such a form has no fields. */
-  function eligible(root: Document | HTMLFormElement): DetectedField[] {
+  function eligible(
+    root: Document | HTMLFormElement,
+    shadow?: readonly FormFillElement[],
+  ): DetectedField[] {
     try {
-      return detectFields(root).filter(permitted);
+      const page = here();
+      return scanPass(() => detectFields(root, shadow).filter((field) => permitted(field, page)));
     } catch {
       return [];
     }
@@ -96,9 +104,25 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     }
     return active;
   }
-  async function fill(root: Document | HTMLFormElement): Promise<void> {
+  /**
+   * The fields each scan found fillable, and the time of the scan that first found each
+   * one in an unbroken run of scans. A fill takes only fields found before the gesture
+   * that asked for it began. A page listener for that gesture runs before the extension's
+   * own, and can show a hidden field for the length of the task; the scan its change
+   * causes is later than the gesture, so the field is not taken.
+   */
+  let shown = new Map<FormFillElement, { field: FieldKind; since: number }>();
+  /** `timeStamp` of the last trusted `pointerdown`, which begins a pointer click. */
+  let pressed: number | undefined;
+  /** `timeStamp` of the last trusted `contextmenu`, which precedes a worker trigger. */
+  let menu: number | undefined;
+  /** `before`: when the person's gesture began, on the clock of `performance.now()`. */
+  async function fill(root: Document | HTMLFormElement, before: number): Promise<void> {
     if (busy) return;
-    const fields = eligible(root);
+    const fields = eligible(root).filter(({ element, field }) => {
+      const seen = shown.get(element);
+      return seen?.field === field && seen.since < before;
+    });
     if (!fields.length) return;
     const origin = view.location.origin;
     busy = true;
@@ -115,24 +139,39 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
         !Array.isArray(response.values)
       )
         return;
-      let filled = 0;
-      for (const field of fields) {
-        if (!field.element.isConnected || fieldRefusalReason(field.element) || !permitted(field))
-          continue;
-        const current = detectField(field.element);
-        if (current?.field !== field.field || current.category !== field.category) continue;
-        const approved = response.values.find(
-          (v) => v.field === field.field && v.category === field.category,
-        );
-        if (
-          !approved ||
-          !formFillFields([approved]).length ||
-          typeof approved.value !== 'string' ||
-          approved.value.length > MAX_FORM_FILL_VALUE_LENGTH
-        )
-          continue;
-        if (writeValue(field.element, approved.value)) filled++;
-      }
+      // Check every field, then write every field, then dispatch every event. The first
+      // page listener runs only once all values are in, so nothing a listener does (such
+      // as showing a hidden field) can change what is written.
+      const writes = scanPass(() => {
+        const checked: PendingWrite[] = [];
+        const page = here();
+        for (const field of fields) {
+          if (
+            !field.element.isConnected ||
+            fieldRefusalReason(field.element) ||
+            !permitted(field, page)
+          )
+            continue;
+          const current = detectField(field.element);
+          if (current?.field !== field.field || current.category !== field.category) continue;
+          const approved = response.values.find(
+            (v) => v.field === field.field && v.category === field.category,
+          );
+          if (
+            !approved ||
+            !formFillFields([approved]).length ||
+            typeof approved.value !== 'string' ||
+            approved.value.length > MAX_FORM_FILL_VALUE_LENGTH
+          )
+            continue;
+          const write = prepareWrite(field.element, approved.value);
+          if (write) checked.push(write);
+        }
+        return checked;
+      });
+      const written = writes.filter(applyWrite);
+      for (const write of written) announceWrite(write);
+      const filled = written.length;
       await chrome.runtime.sendMessage({
         type: 'SOLID_FORMFILL_REPORT',
         filled,
@@ -146,6 +185,7 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   }
   const rememberTarget = (event: MouseEvent) => {
     if (!event.isTrusted) return;
+    menu = event.timeStamp;
     // The composed path starts inside open shadow roots; closed roots stay retargeted.
     const element = event.composedPath()[0] ?? event.target;
     target = isControl(element) ? element : null;
@@ -156,8 +196,12 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       return;
     const active = target ?? deepActiveElement();
     if (!isControl(active)) return;
-    void fill(groupOf(active));
+    void fill(groupOf(active), menu ?? view.performance.now());
   };
+  const rememberPress = (event: Event) => {
+    if (event.isTrusted) pressed = event.timeStamp;
+  };
+  call(document, 'addEventListener', 'pointerdown', rememberPress, true);
   chrome.runtime.onMessage.addListener(receive);
 
   const observed = {
@@ -188,28 +232,52 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       /* Nothing is filled without a scan: an unreadable page simply gets no icon. */
     }
   }
+  /**
+   * One reading of the page: which icons no longer belong, and which forms get one.
+   * Records what is fillable now in `shown`. Changes nothing in the page.
+   */
+  function survey(shadow: ReturnType<typeof scanOpenShadowRoots>) {
+    return scanPass(() => {
+      const now = view.performance.now();
+      const next: typeof shown = new Map();
+      for (const { element, field } of eligible(document, shadow.controls)) {
+        const seen = shown.get(element);
+        next.set(element, { field, since: seen?.field === field ? seen.since : now });
+      }
+      shown = next;
+      const stale: HTMLFormElement[] = [];
+      for (const [form, icon] of icons) {
+        if (
+          !prop(form, 'isConnected') ||
+          eligible(form)[0]?.element !== icon.first ||
+          !icon.host.isConnected
+        )
+          stale.push(form);
+      }
+      // Choose every field before placing any icon: a placement changes the layout the
+      // next choice would read.
+      const chosen: [HTMLFormElement, FormFillElement][] = [];
+      for (const form of [...prop(document, 'forms'), ...shadow.forms]) {
+        if (icons.has(form)) continue;
+        const first = eligible(form)[0]?.element;
+        if (first) chosen.push([form, first]);
+      }
+      return { stale, chosen };
+    });
+  }
   function rescan(): void {
     // Mutations inside a shadow root do not reach a document observer: watch each open
     // root found. Observing a root again only replaces its options.
     const shadow = scanOpenShadowRoots(document);
     for (const root of shadow.roots) observer.observe(root, observed);
-    for (const [form, icon] of icons) {
-      if (
-        !prop(form, 'isConnected') ||
-        eligible(form)[0]?.element !== icon.first ||
-        !icon.host.isConnected
-      ) {
-        icon.host.remove();
+    let { stale, chosen } = survey(shadow);
+    if (stale.length) {
+      for (const form of stale) {
+        icons.get(form)!.host.remove();
         icons.delete(form);
       }
-    }
-    // Choose every field before placing any icon: a placement changes the layout the
-    // next choice would read.
-    const chosen: [HTMLFormElement, FormFillElement][] = [];
-    for (const form of [...prop(document, 'forms'), ...shadow.forms]) {
-      if (icons.has(form)) continue;
-      const first = eligible(form)[0]?.element;
-      if (first) chosen.push([form, first]);
+      // Removing an icon changes the layout: read the page again.
+      ({ chosen } = survey(shadow));
     }
     for (const [form, first] of chosen) {
       if (!mayPlace(form)) continue;
@@ -225,12 +293,18 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       button.setAttribute('aria-label', 'Fill from pod');
       button.title = 'Fill from pod';
       button.addEventListener('click', (event) => {
-        if (event.isTrusted) void fill(form);
+        if (!event.isTrusted) return;
+        // A pointer click (`detail` counts its presses) began at its `pointerdown`.
+        const began =
+          event.detail > 0 && pressed !== undefined
+            ? Math.min(pressed, event.timeStamp)
+            : event.timeStamp;
+        void fill(form, began);
       });
       button.addEventListener('keydown', (event) => {
         if (!event.isTrusted || event.repeat || !['Enter', ' '].includes(event.key)) return;
         event.preventDefault();
-        void fill(form);
+        void fill(form, event.timeStamp);
       });
       shadow.append(style, button);
       // Beside a slotted field, the icon is rendered only if it takes the same slot.
@@ -241,13 +315,25 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   }
   const observer = new view.MutationObserver(scan);
   observer.observe(document, observed);
-  // Attaching a shadow root produces no mutation record; a later focus rescans.
-  call(document, 'addEventListener', 'focusin', scan, true);
+  // Attaching a shadow root produces no mutation record; a later focus rescans. So does
+  // what else can change what is shown without a mutation: a click or a change (a
+  // stylesheet keyed on `:checked`), the end of a transition or animation (a panel that
+  // fades in), and `content-visibility: auto` content being rendered.
+  const rescanOn = [
+    'focusin',
+    'click',
+    'change',
+    'transitionend',
+    'animationend',
+    'contentvisibilityautostatechange',
+  ];
+  for (const type of rescanOn) call(document, 'addEventListener', type, scan, true);
   scan();
   return () => {
     observer.disconnect();
     call(document, 'removeEventListener', 'contextmenu', rememberTarget as EventListener, true);
-    call(document, 'removeEventListener', 'focusin', scan, true);
+    call(document, 'removeEventListener', 'pointerdown', rememberPress, true);
+    for (const type of rescanOn) call(document, 'removeEventListener', type, scan, true);
     chrome.runtime.onMessage.removeListener(receive);
     for (const { host } of icons.values()) host.remove();
   };

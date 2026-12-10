@@ -102,12 +102,18 @@ it('accepts only trusted click and Enter/Space activation', async () => {
   const keydown = handlers.get('keydown')!;
   for (const trusted of [false, true]) {
     const before = send.mock.calls.length;
-    click({ isTrusted: trusted } as Event);
+    click({ isTrusted: trusted, timeStamp: dom.window.performance.now() } as Event);
     await vi.waitFor(() => expect(send.mock.calls.length).toBe(before + (trusted ? 2 : 0)));
   }
   for (const key of ['a', 'Enter', ' ']) {
     const before = send.mock.calls.length;
-    keydown({ isTrusted: true, key, repeat: false, preventDefault: vi.fn() } as unknown as Event);
+    keydown({
+      isTrusted: true,
+      key,
+      repeat: false,
+      preventDefault: vi.fn(),
+      timeStamp: dom.window.performance.now(),
+    } as unknown as Event);
     await vi.waitFor(() => expect(send.mock.calls.length).toBe(before + (key === 'a' ? 0 : 2)));
   }
   expect(send.mock.calls.filter(([m]) => m.type === 'SOLID_FORMFILL_REQUEST')).toHaveLength(3);
@@ -480,4 +486,209 @@ it('requests and writes only the fields that can be seen', async () => {
   });
   const value = (id: string) => (dom.window.document.getElementById(id) as HTMLInputElement).value;
   expect([value('name'), value('tel'), value('email')]).toEqual(['Alex', '', '']);
+});
+
+/**
+ * jsdom has no trusted input source. This starts the controller and keeps the listeners
+ * it adds to the document and to its icon button, so a test can call one with the
+ * metadata a browser event would carry.
+ */
+function mountListening(content: string) {
+  dom = new JSDOM(content, { url: 'https://shop.example/checkout' });
+  const onDocument = new Map<string, (event: object) => void>();
+  const onIcon = new Map<string, (event: object) => void>();
+  const add = dom.window.EventTarget.prototype.addEventListener;
+  vi.spyOn(dom.window.EventTarget.prototype, 'addEventListener').mockImplementation(function (
+    this: EventTarget,
+    type: string,
+    fn: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions,
+  ) {
+    if (this === dom.window.document) onDocument.set(type, fn as (event: object) => void);
+    if (this instanceof dom.window.HTMLButtonElement)
+      onIcon.set(type, fn as (event: object) => void);
+    add.call(this, type, fn, options);
+  });
+  cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
+  return { onDocument, onIcon, now: () => dom.window.performance.now() };
+}
+const trapHtml = `<form><input id="name" autocomplete="name">
+  <div id="trap" hidden><input id="tel" autocomplete="tel"></div></form>`;
+const requested = () =>
+  requests().map(([message]) => message.fields.map((f: { field: string }) => f.field));
+const finished = (fills: number) => vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2 * fills));
+const showTrap = async () => {
+  dom.window.document.getElementById('trap')!.hidden = false;
+  // The mutation makes the controller scan, and that scan finds the field shown.
+  await settle();
+};
+
+it('never takes a field first shown in the task of the click that asks for the fill', async () => {
+  const { onIcon, now } = mountListening(trapHtml);
+  const began = now();
+  // A page listener for the same click runs before the extension's and shows the field.
+  await showTrap();
+  onIcon.get('click')!({ isTrusted: true, detail: 1, timeStamp: began });
+  await finished(1);
+  expect(requested()).toEqual([['name']]);
+  expect((dom.window.document.getElementById('tel') as HTMLInputElement).value).toBe('');
+  // The field has now been found shown by a scan: a later gesture takes it.
+  onIcon.get('click')!({ isTrusted: true, detail: 1, timeStamp: now() });
+  await finished(2);
+  expect(requested()[1]).toEqual(['name', 'tel']);
+});
+
+it('dates a pointer click from its pointerdown, and a keyboard one from itself', async () => {
+  const { onDocument, onIcon, now } = mountListening(trapHtml);
+  onDocument.get('pointerdown')!({ isTrusted: true, timeStamp: now() });
+  // Shown between the press and the click: after the gesture began.
+  await showTrap();
+  onIcon.get('click')!({ isTrusted: true, detail: 1, timeStamp: now() });
+  await finished(1);
+  expect(requested()).toEqual([['name']]);
+  // A script cannot move the start of the gesture: an untrusted pointerdown is ignored.
+  onDocument.get('pointerdown')!({ isTrusted: false, timeStamp: 0 });
+  // A click with no press (`detail` 0: keyboard or assistive technology) dates from itself.
+  onIcon.get('click')!({ isTrusted: true, detail: 0, timeStamp: now() });
+  await finished(2);
+  expect(requested()[1]).toEqual(['name', 'tel']);
+});
+
+it('never takes a field first shown in the task of the key press that asks for the fill', async () => {
+  const { onIcon, now } = mountListening(trapHtml);
+  const key = (timeStamp: number) =>
+    onIcon.get('keydown')!({
+      isTrusted: true,
+      key: 'Enter',
+      repeat: false,
+      preventDefault: vi.fn(),
+      timeStamp,
+    });
+  const began = now();
+  await showTrap();
+  key(began);
+  await finished(1);
+  key(now());
+  await finished(2);
+  expect(requested()).toEqual([['name'], ['name', 'tel']]);
+});
+
+it('dates a context-menu fill from the contextmenu event', async () => {
+  const { onDocument, now } = mountListening(trapHtml);
+  const name = dom.window.document.getElementById('name') as HTMLInputElement;
+  const openMenu = () =>
+    onDocument.get('contextmenu')!({
+      isTrusted: true,
+      timeStamp: now(),
+      composedPath: () => [name],
+      target: name,
+    });
+  openMenu();
+  // Shown while the menu is open, or by a page listener for `contextmenu` itself.
+  await showTrap();
+  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  await finished(1);
+  openMenu();
+  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  await finished(2);
+  expect(requested()).toEqual([['name'], ['name', 'tel']]);
+});
+
+it('starts a field found again after a break from the later scan', async () => {
+  const { onIcon, now } = mountListening(trapHtml.replace(' hidden', ''));
+  const trap = dom.window.document.getElementById('trap')!;
+  // Found shown at the start, then hidden for a scan, then shown inside the click task.
+  trap.hidden = true;
+  await settle();
+  const began = now();
+  await showTrap();
+  onIcon.get('click')!({ isTrusted: true, detail: 1, timeStamp: began });
+  await finished(1);
+  expect(requested()).toEqual([['name']]);
+});
+
+it('starts a field whose kind changed from the scan that found the new kind', async () => {
+  const { onIcon, now } = mountListening(
+    '<form><input id="name" autocomplete="name"><input id="tel" autocomplete="tel"></form>',
+  );
+  const began = now();
+  dom.window.document.getElementById('tel')!.setAttribute('autocomplete', 'email');
+  await settle();
+  onIcon.get('click')!({ isTrusted: true, detail: 1, timeStamp: began });
+  await finished(1);
+  expect(requested()).toEqual([['name']]);
+});
+
+it('checks every field, then writes every field, then dispatches the events', async () => {
+  mount(`<form><input id="name" autocomplete="name">
+    <input id="address" autocomplete="street-address">
+    <div id="trap"><input id="tel" autocomplete="tel"></div></form>`);
+  const document = dom.window.document;
+  const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+  let release!: (value: FormFillResponse) => void;
+  send.mockImplementation((message: { type: string }) =>
+    message.type === 'SOLID_FORMFILL_REQUEST'
+      ? new Promise<FormFillResponse>((resolve) => {
+          release = resolve;
+        })
+      : Promise.resolve(),
+  );
+  trigger();
+  await vi.waitFor(() => expect(requests()).toHaveLength(1));
+  expect(requests()[0][0].fields).toHaveLength(3);
+  // The page hides one field while the preview is open, and shows it again from the
+  // first event of the fill, for the length of that listener's task.
+  const trap = document.getElementById('trap')!;
+  trap.hidden = true;
+  const seen: string[] = [];
+  for (const id of ['name', 'address', 'tel']) {
+    for (const type of ['input', 'change'])
+      input(id).addEventListener(type, () => {
+        trap.hidden = false;
+        seen.push(`${type} ${id}: ${input('name').value}|${input('address').value}`);
+      });
+  }
+  release({
+    origin: 'https://shop.example',
+    values: [
+      { field: 'name', category: 'contact', value: 'Alex' },
+      { field: 'street-address', category: 'address', value: '42 Sample Street' },
+      { field: 'tel', category: 'contact', value: '+44 20 7946 0000' },
+    ],
+  });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  // The field hidden at the check is not written, though it is shown by the first event.
+  expect(input('tel').value).toBe('');
+  expect(trap.hidden).toBe(false);
+  // Every value was in place before the first listener ran.
+  expect(seen).toEqual([
+    'input name: Alex|42 Sample Street',
+    'change name: Alex|42 Sample Street',
+    'input address: Alex|42 Sample Street',
+    'change address: Alex|42 Sample Street',
+  ]);
+  expect(send.mock.calls[1][0]).toEqual({ type: 'SOLID_FORMFILL_REPORT', filled: 2, skipped: 1 });
+});
+
+it.each([
+  'click',
+  'change',
+  'transitionend',
+  'animationend',
+  'contentvisibilityautostatechange',
+])('scans again on %s, which can change what is shown without a mutation', async (type) => {
+  // `data-off` is not an observed attribute: removing it causes no scan.
+  mount(`<style>form[data-off] input{display:none}</style>
+      <form data-off><input id="name" autocomplete="name"></form>`);
+  const document = dom.window.document;
+  const icons = () => document.querySelectorAll('[data-solid-formfill]').length;
+  document.querySelector('form')!.removeAttribute('data-off');
+  await settle();
+  expect(icons()).toBe(0);
+  document.body.dispatchEvent(new dom.window.Event(type));
+  expect(icons()).toBe(1);
+  cleanup();
+  expect(icons()).toBe(0);
+  document.body.dispatchEvent(new dom.window.Event(type));
+  expect(icons()).toBe(0);
 });

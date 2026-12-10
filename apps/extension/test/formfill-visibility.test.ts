@@ -7,7 +7,7 @@ import {
   fieldRefusalReason,
   scanOpenShadowRoots,
 } from '../src/content/formfill/detect';
-import { call, flatStep, prop } from '../src/content/formfill/dom';
+import { call, flatStep, prop, reader, remembered, scanPass } from '../src/content/formfill/dom';
 import {
   browserLayout,
   layout,
@@ -247,6 +247,119 @@ const hidden: Record<string, Case> = {
     html: within(`transform:translateX(1px);${CLIP}`, styled('position:fixed')),
     at: { '#w': { box: [10, 10, 0, 0] } },
   },
+  // Chromium serialises `opacity(0.0000001)` in exponent form.
+  'filter: opacity() in exponent notation': {
+    html: within(''),
+    computed: { '#w': { filter: 'opacity(1e-07)' } },
+  },
+  'filter: opacity() with a bare decimal point': {
+    html: F,
+    computed: { '#t': { filter: 'blur(1px) opacity(.05)' } },
+  },
+  'filter: opacity() above 100%, which cannot undo a transparent ancestor': {
+    html: within('opacity:0.05'),
+    computed: { '#t': { filter: 'opacity(300%)' } },
+  },
+  'filter: opacity() with an argument it cannot evaluate': {
+    html: within(''),
+    computed: { '#w': { filter: 'opacity(calc(1 / 3))' } },
+  },
+  'filter: url(), an SVG filter that can paint nothing': {
+    html: within(''),
+    computed: { '#w': { filter: 'url("#flood")' } },
+  },
+  'a filter function it does not know': {
+    html: F,
+    computed: { '#t': { filter: 'blur(1px) vanish(1)' } },
+  },
+  'a filter value it cannot read as a list of functions': {
+    html: F,
+    computed: { '#t': { filter: 'drop-shadow(color-mix(in srgb, rgb(0, 0, 0), red) 1px 1px)' } },
+  },
+  'mask-image on an ancestor': {
+    html: within(''),
+    computed: { '#w': { maskImage: 'linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0))' } },
+  },
+  'mask-image on the field': {
+    html: F,
+    computed: { '#t': { maskImage: 'url("mask.png")' } },
+  },
+  '-webkit-mask-image on an ancestor': {
+    html: within(''),
+    computed: { '#w': { webkitMaskImage: 'linear-gradient(transparent, transparent)' } },
+  },
+  'an SVG mask on an ancestor': {
+    html: within(''),
+    computed: { '#w': { mask: 'url("#m")' } },
+  },
+  '-webkit-mask-box-image on an ancestor': {
+    html: within(''),
+    computed: { '#w': { webkitMaskBoxImageSource: 'url("m.png")' } },
+  },
+  'backface-visibility: hidden on a field turned in 3D': {
+    html: F,
+    computed: {
+      '#t': {
+        backfaceVisibility: 'hidden',
+        transform: 'matrix3d(-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)',
+      },
+    },
+  },
+  'backface-visibility: hidden on a field under an ancestor turned in 3D': {
+    html: within(''),
+    computed: { '#t': { backfaceVisibility: 'hidden' }, '#w': { rotate: 'y 180deg' } },
+  },
+  'backface-visibility: hidden on an ancestor, with the field flipped by `scale`': {
+    html: within(''),
+    computed: { '#w': { backfaceVisibility: 'hidden' }, '#t': { scale: '1 1 -1' } },
+  },
+  'backface-visibility: hidden on an ancestor moved in depth by `translate`': {
+    html: within(''),
+    computed: { '#w': { backfaceVisibility: 'hidden', translate: '0px 0px 10px' } },
+  },
+  'backface-visibility: hidden with a transform that is not a flat matrix': {
+    html: within(''),
+    computed: { '#w': { backfaceVisibility: 'hidden', transform: 'rotateY(180deg)' } },
+  },
+  'content-visibility: auto around a zero box, which contains paint': {
+    html: within(''),
+    at: { '#w': { box: [10, 10, 0, 0] } },
+    computed: { '#w': { contentVisibility: 'auto' } },
+  },
+  'inside a zero-size <svg>, which clips though it is inline': {
+    html: `<svg id="w" width="0" height="0"><foreignObject width="200" height="40">${F}</foreignObject></svg>`,
+    at: { '#w': { box: [10, 10, 0, 0] } },
+    computed: { '#w': { display: 'inline', overflowX: 'hidden', overflowY: 'hidden' } },
+  },
+  'absolutely positioned inside a foreignObject of a zero-size <svg>': {
+    html: `<svg id="w" width="0" height="0"><foreignObject width="200" height="40">${styled('position:absolute')}</foreignObject></svg>`,
+    at: { '#w': { box: [10, 10, 0, 0] } },
+    computed: { '#w': { display: 'inline', overflowX: 'hidden', overflowY: 'hidden' } },
+  },
+  'far down a page whose root cannot be scrolled': {
+    html: F,
+    at: { '#t': { box: [10, 3000, 200, 20] } },
+    viewport: { scroll: [0, 0, 1024, 5000] },
+    computed: { html: { overflowX: 'hidden', overflowY: 'hidden' } },
+  },
+  'far down a page whose body makes the viewport unscrollable': {
+    html: F,
+    at: { body: { box: [0, 0, 1024, 100] }, '#t': { box: [10, 3000, 200, 20] } },
+    viewport: { scroll: [0, 0, 1024, 5000] },
+    computed: { body: { overflowX: 'hidden', overflowY: 'hidden' } },
+  },
+  'far to the right of a page that cannot be scrolled sideways': {
+    html: F,
+    at: { '#t': { box: [2560, 10, 200, 20] } },
+    viewport: { scroll: [0, 0, 5000, 768] },
+    computed: { html: { overflowX: 'hidden', overflowY: 'auto' } },
+  },
+  'far down a page whose root clips on the vertical axis only': {
+    html: F,
+    at: { '#t': { box: [10, 6000, 200, 20] } },
+    viewport: { scroll: [0, 0, 1024, 9000] },
+    computed: { html: { overflowX: 'visible', overflowY: 'clip' } },
+  },
   'a body that scrolls on its own, with the field before its start': {
     html: F,
     at: {
@@ -316,11 +429,65 @@ const visible: Record<string, Case> = {
       body: { overflowX: 'hidden', overflowY: 'hidden' },
     },
   },
+  // The body's own box clips nothing: its overflow belongs to the viewport, which here
+  // scrolls down. (With `hidden` on both axes the viewport cannot scroll: see above.)
   'far down a page whose body takes the viewport scrolling': {
     html: F,
     at: { body: { box: [0, 0, 1024, 100] }, '#t': { box: [10, 3000, 200, 20] } },
     viewport: { scroll: [0, 0, 1024, 5000] },
+    computed: { body: { overflowX: 'hidden', overflowY: 'auto' } },
+  },
+  'in view on a page that cannot be scrolled': {
+    html: F,
+    viewport: { scroll: [0, 0, 1024, 5000] },
+    computed: { html: { overflowX: 'hidden', overflowY: 'hidden' } },
+  },
+  'fixed in view on a page whose body makes the viewport unscrollable': {
+    html: styled('position:fixed'),
+    at: { body: { box: [0, 0, 1024, 0] } },
     computed: { body: { overflowX: 'hidden', overflowY: 'hidden' } },
+  },
+  'filters that leave the field to be seen': {
+    html: within(''),
+    computed: {
+      '#w': { filter: 'blur(1px) drop-shadow(rgb(0, 0, 0) 1px 1px 2px) opacity(0.5)' },
+      '#t': { filter: 'grayscale(1) opacity(1E+0) opacity(50%)' },
+    },
+  },
+  'mask properties that are set to no mask': {
+    html: within(''),
+    computed: {
+      '#w': {
+        maskImage: 'none',
+        webkitMaskImage: 'none',
+        mask: 'none repeat',
+        webkitMaskBoxImageSource: 'none',
+      },
+    },
+  },
+  'backface-visibility: hidden with flat transforms only': {
+    html: within(''),
+    computed: {
+      '#w': {
+        backfaceVisibility: 'hidden',
+        transform: 'matrix(1, 0, 0, 1, 0, 0)',
+        rotate: '45deg',
+      },
+      '#t': { backfaceVisibility: 'hidden', scale: '-1 1', translate: '10px 2px' },
+    },
+  },
+  'turned in 3D, with both faces showing': {
+    html: within(''),
+    computed: { '#w': { rotate: 'x 10deg' }, '#t': { scale: '1 1 2' } },
+  },
+  'inside an <svg> it fits in': {
+    html: `<svg id="w" width="300" height="60"><foreignObject width="200" height="40">${F}</foreignObject></svg>`,
+    at: { '#w': { box: [0, 0, 300, 60] } },
+    computed: { '#w': { display: 'inline', overflowX: 'hidden', overflowY: 'hidden' } },
+  },
+  'content-visibility: auto around a box the field fits in': {
+    html: within(''),
+    computed: { '#w': { contentVisibility: 'auto' } },
   },
   'far down a page whose root element has overflow set': {
     html: F,
@@ -417,6 +584,20 @@ describe.each(trees)('visibility rule, %s DOM', (tree) => {
     ['backdrop-filter', { backdropFilter: 'blur(1px)' }],
     ['container-type', { containerType: 'size' }],
     ['layout containment', { contain: 'layout' }],
+    ['translate', { translate: '0px 0.001px' }],
+    ['rotate', { rotate: '1deg' }],
+    ['scale', { scale: '1.01' }],
+    ['transform-style: preserve-3d', { transformStyle: 'preserve-3d' }],
+    ['offset-path', { offsetPath: 'path("M 0 0 L 1 1")' }],
+    ['offset-position', { offsetPosition: '10px 10px' }],
+    ['content-visibility: auto', { contentVisibility: 'auto' }],
+    ['will-change: translate', { willChange: 'translate' }],
+    ['will-change: rotate', { willChange: 'rotate' }],
+    ['will-change: scale', { willChange: 'scale' }],
+    ['will-change: offset-path', { willChange: 'offset-path' }],
+    ['will-change: contain', { willChange: 'contain' }],
+    ['will-change: backdrop-filter', { willChange: 'backdrop-filter' }],
+    ['will-change: transform-style', { willChange: 'transform-style' }],
   ])('takes an ancestor with %s as the containing block of a fixed field', (_, style) => {
     const control = arrange(
       {
@@ -476,6 +657,22 @@ describe('visibility rule edges', () => {
       null as unknown as HTMLElement,
     );
     expect(visibilityRefusal(control)).toBeNull();
+  });
+
+  it('judges a field in a document that has no body', () => {
+    mount(F);
+    const control = field();
+    document.documentElement.append(control);
+    const body = document.body;
+    body.remove();
+    try {
+      expect(visibilityRefusal(control)).toBeNull();
+      place(control, { box: [10, 6000, 200, 20] });
+      expect(visibilityRefusal(control)).toBe('invisible-field');
+    } finally {
+      control.remove();
+      document.documentElement.append(body);
+    }
   });
 
   it('refuses a field when layout cannot be read at all', () => {
@@ -692,5 +889,179 @@ describe('prototype reads', () => {
     const fragment = document.createDocumentFragment();
     const orphan = fragment.appendChild(document.createElement('p'));
     expect(flatStep(orphan)).toEqual({ next: null, crossed: true });
+  });
+});
+
+describe('fields inside same-origin frames', () => {
+  /** A frame in `#w`, holding one field. `depth` 2 puts that frame inside another. */
+  function framed(depth = 1): { frames: HTMLIFrameElement[]; control: HTMLInputElement } {
+    document.body.innerHTML = '<div id="w"><iframe></iframe></div>';
+    const frames = [find<HTMLIFrameElement>('iframe')];
+    for (let level = 1; level < depth; level++) {
+      const inner = frames[level - 1].contentDocument!;
+      inner.body.innerHTML = '<iframe></iframe>';
+      frames.push(inner.querySelector('iframe')!);
+    }
+    const last = frames[depth - 1].contentDocument!;
+    last.body.innerHTML = `${F}<input id="second" autocomplete="name">`;
+    return { frames, control: last.querySelector<HTMLInputElement>('#t')! };
+  }
+
+  it('fills a field in a frame the person can see', () => {
+    const { control } = framed();
+    expect(fieldRefusalReason(control)).toBeNull();
+    expect(writeValue(control, 'alex@example.test')).toBe(true);
+  });
+
+  it.each([
+    ['transparent', (frame: HTMLIFrameElement) => frame.setAttribute('style', 'opacity:0')],
+    ['with the hidden attribute', (frame: HTMLIFrameElement) => frame.toggleAttribute('hidden')],
+    ['under an inert ancestor', () => find('#w').toggleAttribute('inert')],
+    [
+      'placed off-screen',
+      (frame: HTMLIFrameElement) => place(frame, { box: [-9999, 10, 300, 150] }),
+    ],
+    [
+      'inside a zero-size box that clips',
+      () => {
+        find('#w').setAttribute('style', CLIP);
+        place(find('#w'), { box: [10, 10, 0, 0] });
+      },
+    ],
+    ['not rendered', (frame: HTMLIFrameElement) => place(frame, { rendered: false })],
+  ])('refuses a field in a frame that is %s', (_, hide) => {
+    const { frames, control } = framed();
+    hide(frames[0]);
+    expect(fieldRefusalReason(control)).toBe('hidden-frame');
+    expect(detectFields(control.ownerDocument).map(({ element }) => element)).toEqual([]);
+    expect(writeValue(control, 'alex@example.test', { overwrite: true })).toBe(false);
+    expect(control.value).toBe('');
+  });
+
+  it('walks the whole chain: a visible frame inside a hidden one is refused', () => {
+    const { frames, control } = framed(2);
+    expect(fieldRefusalReason(control)).toBeNull();
+    frames[0].setAttribute('style', 'opacity:0');
+    expect(fieldRefusalReason(control)).toBe('hidden-frame');
+    frames[0].removeAttribute('style');
+    place(frames[1], { box: [10, 10, 2, 2] });
+    expect(fieldRefusalReason(control)).toBe('hidden-frame');
+  });
+
+  it('judges nothing above a frame whose parent it cannot read', () => {
+    const { frames, control } = framed();
+    frames[0].setAttribute('style', 'opacity:0');
+    // What a frame under a parent of another origin sees.
+    Object.defineProperty(control.ownerDocument.defaultView, 'frameElement', { value: null });
+    expect(fieldRefusalReason(control)).toBeNull();
+  });
+
+  it('stops at a frame element that has no window of its own', () => {
+    const { frames, control } = framed();
+    const detached = new DOMParser().parseFromString('<iframe></iframe>', 'text/html');
+    Object.defineProperty(control.ownerDocument.defaultView, 'frameElement', {
+      value: detached.querySelector('iframe'),
+    });
+    frames[0].setAttribute('style', 'opacity:0');
+    expect(fieldRefusalReason(control)).toBeNull();
+  });
+
+  it('judges the frame once for every field in it during a pass', () => {
+    const { frames, control } = framed();
+    frames[0].setAttribute('style', 'opacity:0');
+    const second = control.ownerDocument.querySelector<HTMLInputElement>('#second')!;
+    const box = vi.spyOn(layout.current, 'box');
+    scanPass(() => {
+      expect(fieldRefusalReason(control)).toBe('hidden-frame');
+      expect(fieldRefusalReason(second)).toBe('hidden-frame');
+    });
+    expect(box.mock.calls.filter(([element]) => element === frames[0])).toHaveLength(1);
+  });
+});
+
+describe('a pass over the page', () => {
+  it('reads each ancestor once, however many fields lie under it', () => {
+    mount(
+      `<div id="w" style="${CLIP}"><p><input id="t" autocomplete="email"></p>
+        <p><input id="u" autocomplete="name"></p><p><input id="v" autocomplete="tel"></p></div>`,
+    );
+    const view = prop(document, 'defaultView')!;
+    const styles = vi.spyOn(view, 'getComputedStyle');
+    const boxes = vi.spyOn(layout.current, 'box');
+    const wrapper = find('#w');
+    const reads = () => styles.mock.calls.filter(([element]) => element === wrapper).length;
+    expect(scanPass(() => detectFields(document).map(({ field }) => field))).toEqual([
+      'email',
+      'name',
+      'tel',
+    ]);
+    // Once for the hidden walk and once for the visibility walk; its box once.
+    expect(reads()).toBe(2);
+    expect(boxes.mock.calls.filter(([element]) => element === wrapper)).toHaveLength(1);
+    // Outside a pass nothing is remembered: every field reads its ancestors again.
+    styles.mockClear();
+    detectFields(document);
+    expect(reads()).toBe(6);
+  });
+
+  it('gives the same answers as judging each field alone', () => {
+    mount(
+      `<div style="opacity:0.2"><input id="a" autocomplete="name">
+        <div style="opacity:0.2"><input id="b" autocomplete="email"></div>
+        <div style="position:relative;${CLIP}" id="w">
+          <input id="c" autocomplete="tel"><input id="d" autocomplete="postal-code" style="position:fixed">
+          <input id="e" autocomplete="street-address" style="position:absolute">
+        </div></div>`,
+    );
+    place(find('#w'), { box: [10, 10, 0, 0] });
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    const alone = ids.map((id) => fieldRefusalReason(find<HTMLInputElement>(`#${id}`)));
+    expect(alone).toEqual([null, 'invisible-field', 'invisible-field', null, 'invisible-field']);
+    for (const order of [ids, [...ids].reverse()]) {
+      const together = scanPass(() =>
+        Object.fromEntries(
+          order.map((id) => [id, fieldRefusalReason(find<HTMLInputElement>(`#${id}`))]),
+        ),
+      );
+      expect(ids.map((id) => together[id])).toEqual(alone);
+    }
+  });
+
+  it('remembers a verdict only until the pass ends', () => {
+    mount(within(''));
+    const control = field();
+    scanPass(() => {
+      expect(fieldRefusalReason(control)).toBeNull();
+      // Inside a pass the caller changes nothing; a change made anyway is not seen.
+      place(control, { box: [-9999, 10, 200, 20] });
+      expect(fieldRefusalReason(control)).toBeNull();
+      // A pass begun inside another is the same pass.
+      expect(scanPass(() => fieldRefusalReason(control))).toBeNull();
+    });
+    expect(fieldRefusalReason(control)).toBe('invisible-field');
+  });
+
+  it('ends when its work throws', () => {
+    expect(() =>
+      scanPass(() => {
+        throw new Error('stop');
+      }),
+    ).toThrow('stop');
+    const table = remembered<object, number>('t');
+    expect(remembered<object, number>('t')).not.toBe(table);
+    scanPass(() => expect(remembered('t')).toBe(remembered('t')));
+  });
+
+  it('reads one built-in property from many nodes after a single lookup', () => {
+    mount('<form id="f"><input name="id"></form><p id="p"></p>');
+    const form = find<HTMLFormElement>('#f');
+    shadowProperty(form, 'id', 'shadowed');
+    const id = reader(form as Element, 'id');
+    expect(id(form)).toBe('f');
+    expect(id(find('#p'))).toBe('p');
+    class Plain {}
+    Object.defineProperty(Plain.prototype, 'shared', { value: 2 });
+    expect(reader(new Plain() as { shared: number }, 'shared')(new Plain() as never)).toBe(2);
+    expect(reader({} as { missing?: number }, 'missing')({})).toBeUndefined();
   });
 });
