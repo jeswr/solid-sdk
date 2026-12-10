@@ -6,7 +6,7 @@ import {
 } from "@jeswr/solid-creative-assets";
 import { isAuxiliaryResource, type ReadResult } from "@jeswr/storage-client";
 import { conflict, missing, ProjectDirectory, safeResource, validator } from "./document-layout.js";
-import { fail, MediaFailure, type Result, run, toError } from "./errors.js";
+import { fail, type JournalTiming, MediaFailure, type Result, run, toError } from "./errors.js";
 import { createExposureGate } from "./exposure-gate.js";
 import {
   baseType,
@@ -21,8 +21,9 @@ const JSON_TYPE = "application/json";
 const CLASS = "https://schema.org/CreativeWork";
 const JSON_LIMIT = 2 * 1024 * 1024;
 const RDF_LIMIT = 1024 * 1024;
-// JSON escaping a saved pair costs at most six bytes per original byte.
-const JOURNAL_LIMIT = 6 * (JSON_LIMIT + RDF_LIMIT) + 4096;
+// Budget the serialized UTF-8 backup, including escapes in both halves.
+const BACKUP_LIMIT = 256 * 1024;
+const JOURNAL_LIMIT = BACKUP_LIMIT + 8 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const hash = (s: string) => sha256Hex(encoder.encode(s));
@@ -50,7 +51,13 @@ export interface ProjectSummary extends ProjectKey {
 }
 export type ProjectListItem =
   | ({ state: "ok" } & ProjectSummary)
-  | { state: "pending" | "damaged"; key: string };
+  | ({ state: "pending"; key: string } & JournalTiming)
+  | { state: "damaged"; key: string };
+
+export interface ProjectRecovery extends JournalTiming {
+  /** The update journal was released without restoring or verifying a complete pair. */
+  rollbackSkipped?: true;
+}
 
 export interface ProjectDocument extends ProjectSummary {
   content: Record<string, unknown>;
@@ -62,6 +69,9 @@ export interface PutProjectDocument {
   dateCreated: Date;
   dateModified: Date;
   schemaVersion?: string;
+  /** Omit to preserve the previous value, or pass null to remove it. */
+  creator?: string | null;
+  additionalType?: string | null;
   /** UTF-8 JSON object text, preserved verbatim. */
   json: string;
   /** Absent for create. Pass both validators from the last read for a replacement. */
@@ -72,7 +82,11 @@ export interface ProjectDocumentStore {
   put(input: PutProjectDocument): Promise<Result<ProjectSummary>>;
   get(id: string | ProjectKey, signal?: AbortSignal): Promise<Result<ProjectDocument>>;
   list(signal?: AbortSignal): Promise<Result<ProjectListItem[]>>;
-  recover(id: string | ProjectKey, signal?: AbortSignal): Promise<Result<void>>;
+  /** Returns the timing observed before reclaiming a readable journal. */
+  recover(
+    id: string | ProjectKey,
+    signal?: AbortSignal,
+  ): Promise<Result<ProjectRecovery | undefined>>;
   /** Alias for recover when abandoning the previous operation. */
   abandon: ProjectDocumentStore["recover"];
   delete(
@@ -162,11 +176,26 @@ async function matchesBuilt(url: string, actual: ProjectDocumentData, turtle: st
   const expected = (await parseProjectDocumentTtl(url, turtle)) as ProjectDocumentData;
   return modelValues(actual) === modelValues(expected);
 }
-interface Intent {
+function timing(data: { startedAt?: unknown; lastProgressAt?: unknown }): JournalTiming {
+  const valid = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  return {
+    ...(valid(data.startedAt) && { startedAt: data.startedAt }),
+    ...(valid(data.lastProgressAt) && { lastProgressAt: data.lastProgressAt }),
+  };
+}
+
+function pairHash(data: ProjectDescription, json: string, root: string) {
+  return hash(JSON.stringify([modelValues({ ...data, contentUrl: root }), json]));
+}
+
+interface Intent extends JournalTiming {
   nonce: string;
   prepared: boolean;
-  target: string; // SHA-256 of the requested replacement, or "delete"
+  target: string; // Hash of the merged pair, or the operation name.
+  request?: string; // Caller input fingerprint, independent of fields inherited from the base.
   base: ProjectVersion | null;
+  orphanRevision?: string; // Hash of a lone sibling's listed URL and validator.
   snapshot?: Snapshot;
   contentUrl?: string;
 }
@@ -255,7 +284,7 @@ export function openProjectDocumentStore(
       try {
         text = decoder.decode(bytes);
       } catch {
-        throw fail("failed", "invalid-input");
+        throw fail("failed", rdf ? "description-invalid" : "invalid-input");
       }
       return { text, type, etag: validator(response.etag) };
     }
@@ -299,6 +328,13 @@ export function openProjectDocumentStore(
       };
     }
 
+    async function checkJournal(dir: ProjectDirectory, url?: string, held?: string) {
+      if (url !== held) {
+        const times = url === undefined ? undefined : await pendingTiming(dir, url);
+        throw new MediaFailure("conflict", "description-pending", undefined, times);
+      }
+    }
+
     async function load(
       dir: ProjectDirectory,
       key: string,
@@ -306,12 +342,12 @@ export function openProjectDocumentStore(
       heldIntent?: string,
     ) {
       const names = namesFor(key);
-      if (files.get(names.intent) !== heldIntent) throw fail("conflict", "description-pending");
+      await checkJournal(dir, files.get(names.intent), heldIntent);
       const { descriptionEtag, ...item } = await summary(dir, key, files);
       const json = await read(dir, item.contentUrl, false);
       const content = objectJson(json.text);
       const after = await dir.entries(Object.values(names));
-      if (after.get(names.intent) !== heldIntent) throw fail("conflict", "description-pending");
+      await checkJournal(dir, after.get(names.intent), heldIntent);
       if (after.get(names.rdf) !== item.descriptionUrl || after.get(names.json) !== item.contentUrl)
         throw conflict();
       const check = await storage.read(item.descriptionUrl, {
@@ -361,6 +397,9 @@ export function openProjectDocumentStore(
         snapshot = { rdf: saved.rdf, json: saved.json };
       }
       return {
+        ...timing(data),
+        orphanRevision: typeof data.orphanRevision === "string" ? data.orphanRevision : undefined,
+        request: typeof data.request === "string" ? data.request : undefined,
         nonce: data.nonce,
         prepared: data.prepared,
         target: data.target,
@@ -369,7 +408,7 @@ export function openProjectDocumentStore(
         contentUrl: typeof data.contentUrl === "string" ? data.contentUrl : undefined,
       };
     }
-    async function backupAllowed(dir: ProjectDirectory) {
+    async function rollbackAllowed(dir: ProjectDirectory) {
       try {
         await requireNotExposed(lib, dir.signal);
         await requireNotExposed(dir.parent, dir.signal);
@@ -384,6 +423,27 @@ export function openProjectDocumentStore(
       const record = await read(dir, url, false, JOURNAL_LIMIT);
       return { url, etag: record.etag, data: parseIntent(record.text) };
     }
+    async function pendingTiming(dir: ProjectDirectory, url: string) {
+      try {
+        return timing((await readIntent(dir, url)).data);
+      } catch (cause) {
+        if (!unreadableJournal(cause, dir.signal)) throw cause;
+        return {};
+      }
+    }
+
+    function unreadableJournal(cause: unknown, signal?: AbortSignal) {
+      return ["type-mismatch", "invalid-input", "no-validator", "payload-too-large"].includes(
+        toError(cause, signal).reason,
+      );
+    }
+
+    function encodeIntent(data: Intent) {
+      const body = JSON.stringify(data);
+      if (encoder.encode(body).length > JOURNAL_LIMIT) throw fail("too-large", "payload-too-large");
+      return body;
+    }
+
     async function intent(dir: ProjectDirectory, key: string) {
       const url = await dir.lookup(namesFor(key).intent);
       return url ? readIntent(dir, url) : undefined;
@@ -392,7 +452,7 @@ export function openProjectDocumentStore(
     // A fresh reservation must pass the preconditions *under* the lock. The separate prepared
     // phase lets a client resume after a crash without mistaking an unchecked reservation
     // for permission to adopt an occupied name or to overwrite either half of a newer pair.
-    async function acquire(
+    async function reserve(
       dir: ProjectDirectory,
       key: string,
       target: string,
@@ -403,48 +463,35 @@ export function openProjectDocumentStore(
       const names = namesFor(key);
       let lock = existing;
       if (!lock) {
+        const now = Date.now();
         const record: Intent = {
+          startedAt: now,
+          lastProgressAt: now,
           nonce: crypto.randomUUID(),
           prepared: false,
           target,
           base,
           contentUrl,
         };
-        const url = await dir.create(names.intent, JSON.stringify(record), {
+        const url = await dir.create(names.intent, encodeIntent(record), {
           contentType: JSON_TYPE,
         });
         lock = await readIntent(dir, url);
         if (lock.data.nonce !== record.nonce) throw conflict();
       }
-      if (lock.data.target !== target || !sameVersion(lock.data.base, base)) throw conflict();
-      // Delete stays available after exposure changes. Never copy a private payload
-      // into a new journal when the write gate would refuse that container.
-      const backup = target !== "delete" || (await backupAllowed(dir));
-      let snapshot = backup ? lock.data.snapshot : undefined;
-      if (!lock.data.prepared) {
-        try {
-          const files = await dir.entries(Object.values(names));
-          if (base) {
-            if (!files.has(names.rdf)) throw conflict();
-            const current = await load(dir, key, files, lock.url);
-            if (!sameVersion(current.document.version, base)) throw conflict();
-            if (backup)
-              snapshot = {
-                json: current.json,
-                rdf: await build(storage.root, current.document.description, storage.root),
-              };
-          } else if (files.has(names.json) || files.has(names.rdf)) throw conflict();
-        } catch (cause) {
-          await drop(dir, names.intent, lock.url, lock.etag);
-          throw cause;
-        }
-      }
-      return claim(dir, lock, { ...lock.data, snapshot });
+      if ((lock.data.request ?? lock.data.target) !== target || !sameVersion(lock.data.base, base))
+        throw conflict();
+      return lock;
     }
 
     async function claim(dir: ProjectDirectory, lock: { url: string; etag: string }, data: Intent) {
-      const next = { ...data, nonce: crypto.randomUUID(), prepared: true };
-      await replace(dir, lock.url, JSON.stringify(next), JSON_TYPE, lock.etag);
+      const next = {
+        ...data,
+        lastProgressAt: Date.now(),
+        nonce: crypto.randomUUID(),
+        prepared: true,
+      };
+      await replace(dir, lock.url, encodeIntent(next), JSON_TYPE, lock.etag);
       const prepared = await readIntent(dir, lock.url);
       if (!prepared.data.prepared || prepared.data.nonce !== next.nonce) throw conflict();
       return prepared;
@@ -521,7 +568,17 @@ export function openProjectDocumentStore(
 
     async function put(input: PutProjectDocument): Promise<ProjectSummary> {
       if (!input) throw fail("failed", "invalid-input");
-      const { localId, json, name, dateCreated, dateModified, schemaVersion, signal } = input;
+      const {
+        localId,
+        json,
+        name,
+        dateCreated,
+        dateModified,
+        schemaVersion,
+        creator,
+        additionalType,
+        signal,
+      } = input;
       if (typeof localId !== "string" || typeof json !== "string")
         throw fail("failed", "invalid-input");
       if (json.length > JSON_LIMIT || encoder.encode(json).length > JSON_LIMIT)
@@ -539,6 +596,8 @@ export function openProjectDocumentStore(
         dateModified: new Date(dateModified.getTime()),
         schemaVersion,
         encodingFormat: JSON_TYPE,
+        creator: creator ?? undefined,
+        additionalType: additionalType ?? undefined,
       };
       const base = input.ifMatch === undefined ? null : version(input.ifMatch);
       const key = await keyOf(storage.root, localId);
@@ -552,18 +611,55 @@ export function openProjectDocumentStore(
         if (cause instanceof MediaFailure && cause.error.kind === "too-large") throw cause;
         throw fail("failed", "invalid-input");
       }
-      const target = await hash(JSON.stringify([modelValues(normalized), json]));
+      // Omission and clearing have different retry semantics even when both serialize to no triple.
+      const inputHash = await pairHash(normalized, json, storage.root);
+      const request =
+        creator === null || additionalType === null
+          ? await hash(JSON.stringify([inputHash, creator === null, additionalType === null]))
+          : inputHash;
       const dir = await directory(true, base === null, signal);
       if (!dir) throw conflict();
       const pending = await intent(dir, key);
-      const lock = await acquire(dir, key, target, base, pending);
-      const previous = lock.data.snapshot && (await savedDescription(lock.data.snapshot));
-      const merged = {
-        ...previous,
-        ...normalized,
-        schemaVersion: normalized.schemaVersion,
-        hasPart: normalized.hasPart,
-      };
+      const reservation = await reserve(dir, key, request, base, pending);
+      const { data: journal } = reservation;
+      let snapshot = journal.snapshot;
+      let merged: ProjectDescription;
+      let target: string;
+      try {
+        let previous: ProjectDescription | undefined;
+        const files = await dir.entries(Object.values(names));
+        if (!journal.prepared) {
+          if (base) {
+            if (!files.has(names.rdf)) throw conflict();
+            const current = await load(dir, key, files, reservation.url);
+            if (!sameVersion(current.document.version, base)) throw conflict();
+            previous = current.document.description;
+            if (encoder.encode(current.json).length <= BACKUP_LIMIT) {
+              const backup = {
+                json: current.json,
+                rdf: await build(storage.root, previous, storage.root),
+              };
+              if (encoder.encode(JSON.stringify(backup)).length <= BACKUP_LIMIT) snapshot = backup;
+            }
+          } else if (files.has(names.json) || files.has(names.rdf)) throw conflict();
+        } else if (base) {
+          previous = snapshot
+            ? await savedDescription(snapshot)
+            : (await summary(dir, key, files)).description;
+        }
+        merged = {
+          ...normalized,
+          creator: creator === undefined ? previous?.creator : normalized.creator,
+          additionalType:
+            additionalType === undefined ? previous?.additionalType : normalized.additionalType,
+        };
+        target = await pairHash(merged, json, storage.root);
+        if (journal.request !== undefined && journal.target !== target) throw conflict();
+      } catch (cause) {
+        if (!journal.prepared) await drop(dir, names.intent, reservation.url, reservation.etag);
+        throw cause;
+      }
+      const lock = await claim(dir, reservation, { ...journal, request, target, snapshot });
       let content: Awaited<ReturnType<typeof writePart>> | undefined;
       let descriptionUrl: string;
       try {
@@ -625,43 +721,66 @@ export function openProjectDocumentStore(
       return description(storage.root, snapshot.rdf, "text/turtle", storage.root);
     }
 
+    function isOrphanIntent(data: Intent) {
+      return data.target === "orphan" || data.target === "orphan-rdf";
+    }
+
     async function removeOrphan(dir: ProjectDirectory, key: string, files: Map<string, string>) {
       const names = namesFor(key);
-      const url = files.get(names.json);
-      if (!url || files.has(names.rdf)) return;
-      // Reserve the name before removing a sole JSON file. Another create or recovery
-      // may have completed since the listing, including on an LWS with new bindings.
+      const rdf = files.has(names.rdf);
+      const url = files.get(rdf ? names.rdf : names.json);
+      if (!url) return;
+      const member = await observed(dir, url, rdf);
+      const now = Date.now();
       const record: Intent = {
-        target: "orphan",
+        startedAt: now,
+        lastProgressAt: now,
+        target: rdf ? "orphan-rdf" : "orphan",
+        orphanRevision: await hash(JSON.stringify([url, member.etag])),
         nonce: crypto.randomUUID(),
         prepared: true,
         base: null,
       };
-      const journal = await dir.create(names.intent, JSON.stringify(record), {
+      const journal = await dir.create(names.intent, encodeIntent(record), {
         contentType: JSON_TYPE,
       });
       const lock = await readIntent(dir, journal);
       if (lock.data.nonce !== record.nonce) throw conflict();
-      await cleanOrphan(dir, key, url, lock);
+      await cleanOrphan(dir, key, files, lock);
     }
 
     async function cleanOrphan(
       dir: ProjectDirectory,
       key: string,
-      url: string | undefined,
-      lock: { url: string; etag: string },
+      files: Map<string, string>,
+      lock: Lock,
     ) {
       const names = namesFor(key);
+      const rdf = lock.data.target === "orphan-rdf";
+      const name = rdf ? names.rdf : names.json;
+      const url = files.get(name);
       const current = await dir.entries(Object.values(names));
-      if (url && current.get(names.json) === url && !current.has(names.rdf)) {
-        const head = await storage.head(url, { signal: dir.signal, revalidate: true });
-        checkResource(dir, url, head);
-        await requireIntent(dir, lock);
-        await drop(dir, names.json, url, validator(head.etag));
+      if (url && current.get(name) === url && !current.has(rdf ? names.json : names.rdf)) {
+        const member = await observed(dir, url, rdf);
+        if (
+          lock.data.orphanRevision === undefined ||
+          lock.data.orphanRevision === (await hash(JSON.stringify([url, member.etag])))
+        )
+          await dropMember(dir, lock, name, member);
       }
       await drop(dir, names.intent, lock.url, lock.etag);
     }
 
+    function observed(
+      dir: ProjectDirectory,
+      url: string,
+      rdf: boolean,
+    ): Promise<{ url: string; etag: string }>;
+    function observed(
+      dir: ProjectDirectory,
+      url: string | undefined,
+      rdf: boolean,
+    ): Promise<{ url: string; etag: string } | undefined>;
     async function observed(dir: ProjectDirectory, url: string | undefined, rdf: boolean) {
       if (!url) return undefined;
       const response = rdf
@@ -679,7 +798,13 @@ export function openProjectDocumentStore(
       if (!dir) return;
       const files = await dir.entries(Object.values(names));
       const url = files.get(names.intent);
-      if (!url) return removeOrphan(dir, key, files);
+      if (!url) {
+        if (files.has(names.rdf)) {
+          if (!(await inspectForRecovery(load(dir, key, files), signal)))
+            throw fail("failed", "description-invalid");
+        } else await removeOrphan(dir, key, files);
+        return;
+      }
 
       // An unreadable reservation authorizes no data edits. Discard only that revision.
       const head = await storage.head(url, { signal, revalidate: true });
@@ -688,30 +813,20 @@ export function openProjectDocumentStore(
       try {
         pending = await readIntent(dir, url);
       } catch (cause) {
-        const { reason } = toError(cause, signal);
-        if (
-          !["type-mismatch", "invalid-input", "no-validator", "payload-too-large"].includes(reason)
-        )
-          throw cause;
+        if (!unreadableJournal(cause, signal)) throw cause;
         await drop(dir, names.intent, url, validator(head.etag));
         return;
       }
-      if (!pending.data.prepared) return drop(dir, names.intent, url, pending.etag);
-      // Validate a purported backup before using it to repair either file. An
-      // untrusted or older journal without a usable preimage can only be released.
-      let baseModel: ProjectDocumentData | undefined;
-      if (pending.data.snapshot) {
-        try {
-          baseModel = await savedDescription(pending.data.snapshot);
-        } catch {
-          return drop(dir, names.intent, url, pending.etag);
-        }
+      if (!pending.data.prepared) await drop(dir, names.intent, url, pending.etag);
+      else if (pending.data.target === "delete") await finishDelete(dir, key, pending, true);
+      else if (isOrphanIntent(pending.data)) {
+        const held = await claim(dir, pending, { ...pending.data, snapshot: undefined });
+        await cleanOrphan(dir, key, files, held);
+      } else {
+        const repair = await recoverPrepared(dir, key, pending, files);
+        return { ...timing(pending.data), ...repair };
       }
-      if (baseModel) {
-        await requireNotExposed(lib, signal);
-        await requireNotExposed(dir.parent, signal);
-      }
-      return recoverPrepared(dir, key, pending, baseModel);
+      return timing(pending.data);
     }
 
     async function inspectForRecovery<T>(
@@ -732,97 +847,113 @@ export function openProjectDocumentStore(
       }
     }
 
+    type Lock = Awaited<ReturnType<typeof readIntent>>;
+    type Member = Awaited<ReturnType<typeof observed>>;
+
+    async function guardMember(dir: ProjectDirectory, lock: Lock, name: string, member: Member) {
+      if ((await dir.lookup(name)) !== member?.url) throw conflict();
+      await requireIntent(dir, lock);
+    }
+
+    async function dropMember(dir: ProjectDirectory, lock: Lock, name: string, member: Member) {
+      if (member) {
+        await guardMember(dir, lock, name, member);
+        await drop(dir, name, member.url, member.etag);
+      }
+    }
+
     async function recoverPrepared(
       dir: ProjectDirectory,
       key: string,
-      pending: Awaited<ReturnType<typeof readIntent>>,
-      baseModel?: ProjectDocumentData,
+      pending: Lock,
+      files: Map<string, string>,
     ) {
       const names = namesFor(key);
-      let lock = await claim(dir, pending, pending.data);
-      const current = await dir.entries(Object.values(names));
-      // Pin the repair preconditions before inspecting the pair.
-      const json = await observed(dir, current.get(names.json), false);
-      const rdf = await observed(dir, current.get(names.rdf), true);
-
-      async function guardMember(name: string, member?: { url: string }) {
-        if ((await dir.lookup(name)) !== member?.url) throw conflict();
-        await requireIntent(dir, lock);
-      }
-      const pair =
-        json && rdf && (await inspectForRecovery(load(dir, key, current, lock.url), dir.signal));
-      // A rollback resumes only if its JSON reached the base but the RDF still
-      // needs restoring. Otherwise respect a valid pair left by another editor.
-      const needsRdf =
-        lock.data.target === "rollback" &&
-        pair &&
-        pair.json === lock.data.snapshot?.json &&
-        modelValues(pair.document.description) !==
-          modelValues({ ...baseModel, contentUrl: pair.document.contentUrl });
-      const consistent = pair && !needsRdf;
-      if (!consistent && !(lock.data.target === "delete" && !json && !rdf)) {
-        const snapshot = lock.data.snapshot;
-        if (baseModel && snapshot) {
-          // Persist the rollback decision: restoring JSON can temporarily make the
-          // damaged pair parse, even though its description still belongs to the update.
-          lock = await claim(dir, lock, { ...lock.data, target: "rollback" });
-          const data = baseModel;
-          await guardMember(names.json, json);
-          let contentUrl: string;
-          if (json) {
-            await replace(dir, json.url, snapshot.json, JSON_TYPE, json.etag);
-            contentUrl = json.url;
-          } else
-            contentUrl = await dir.create(names.json, snapshot.json, { contentType: JSON_TYPE });
-          await guardMember(names.rdf, rdf);
-          if (rdf) {
-            await replace(
-              dir,
-              rdf.url,
-              await build(rdf.url, data, contentUrl),
-              "text/turtle",
-              rdf.etag,
-            );
-          } else
-            await dir.create(names.rdf, (doc) => build(doc, data, contentUrl), {
-              contentType: "text/turtle",
-            });
-          const restored = await load(dir, key, await dir.entries(Object.values(names)), lock.url);
-          if (
-            restored.json !== snapshot.json ||
-            modelValues(restored.document.description) !== modelValues({ ...data, contentUrl })
-          )
-            throw fail("conflict", "verification-failed");
-        } else if (lock.data.target === "delete" && !json && rdf) {
-          // A delete in an exposed container saved no payload. Finish it only
-          // when the remaining description is still the revision and sibling
-          // the original delete validated. A forged or stale intent just expires.
-          const pointer = lock.data.contentUrl;
-          if (
-            validDeletePointer(dir, names.json, pointer) &&
-            rdf.etag === lock.data.base?.descriptionEtag
-          ) {
-            const remaining = await inspectForRecovery(
-              readDescription(dir, rdf.url, pointer),
-              dir.signal,
-            );
-            if (remaining?.descriptionEtag === rdf.etag) {
-              await guardMember(names.rdf, rdf);
-              await drop(dir, names.rdf, rdf.url, rdf.etag);
-            }
-          }
-        } else if (!lock.data.base) {
-          if (json) {
-            await guardMember(names.json, json);
-            await drop(dir, names.json, json.url, json.etag);
-          }
-          if (rdf) {
-            await guardMember(names.rdf, rdf);
-            await drop(dir, names.rdf, rdf.url, rdf.etag);
-          }
+      const { snapshot, base, target } = pending.data;
+      const release = () => drop(dir, names.intent, pending.url, pending.etag);
+      let baseModel: ProjectDescription | undefined;
+      if (snapshot) {
+        try {
+          baseModel = await savedDescription(snapshot);
+        } catch {
+          await release();
+          return { rollbackSkipped: true } as const;
         }
       }
-      await drop(dir, names.intent, lock.url, lock.etag);
+      // Observe both revisions before inspecting the pair. The claim and each repair use
+      // those validators, including when a resumed LWS rollback must rebind a missing file.
+      const json = await observed(dir, files.get(names.json), false);
+      const rdf = await observed(dir, files.get(names.rdf), true);
+      const pair =
+        json && rdf && (await inspectForRecovery(load(dir, key, files, pending.url), dir.signal));
+      if (pair) {
+        const actual = pair.document.description;
+        if (
+          sameVersion(pair.document.version, base) ||
+          (snapshot &&
+            pair.json === snapshot.json &&
+            modelValues(actual) ===
+              modelValues({ ...baseModel, contentUrl: pair.document.contentUrl }))
+        )
+          return release();
+        // Older update journals fingerprinted the caller's fields before merging these two.
+        // Their snapshot still identifies the inherited values required in the final model.
+        const legacy = pending.data.request === undefined && baseModel;
+        const matchesInherited =
+          !legacy ||
+          (actual.creator === legacy.creator && actual.additionalType === legacy.additionalType);
+        const expected = legacy
+          ? { ...actual, creator: undefined, additionalType: undefined }
+          : actual;
+        if (matchesInherited && (await pairHash(expected, pair.json, storage.root)) === target)
+          return release();
+      }
+
+      if (base) {
+        // Releasing a lock (including its private backup) needs no exposure probe.
+        // Only claim with the saved bytes once the gate permits republishing them.
+        if (!snapshot || !baseModel || !(await rollbackAllowed(dir))) {
+          await release();
+          return { rollbackSkipped: true } as const;
+        }
+        const lock = await claim(dir, pending, {
+          ...pending.data,
+          request: undefined,
+          target: "rollback",
+        });
+        await guardMember(dir, lock, names.json, json);
+        let contentUrl: string;
+        if (json) {
+          await replace(dir, json.url, snapshot.json, JSON_TYPE, json.etag);
+          contentUrl = json.url;
+        } else contentUrl = await dir.create(names.json, snapshot.json, { contentType: JSON_TYPE });
+        await guardMember(dir, lock, names.rdf, rdf);
+        const data = baseModel;
+        if (rdf) {
+          await replace(
+            dir,
+            rdf.url,
+            await build(rdf.url, data, contentUrl),
+            "text/turtle",
+            rdf.etag,
+          );
+        } else
+          await dir.create(names.rdf, (doc) => build(doc, data, contentUrl), {
+            contentType: "text/turtle",
+          });
+        const restored = await load(dir, key, await dir.entries(Object.values(names)), lock.url);
+        if (
+          restored.json !== snapshot.json ||
+          modelValues(restored.document.description) !== modelValues({ ...data, contentUrl })
+        )
+          throw fail("conflict", "verification-failed");
+        await drop(dir, names.intent, lock.url, lock.etag);
+      } else {
+        const lock = await claim(dir, pending, pending.data);
+        await dropMember(dir, lock, names.json, json);
+        await dropMember(dir, lock, names.rdf, rdf);
+        await drop(dir, names.intent, lock.url, lock.etag);
+      }
     }
 
     function validDeletePointer(dir: ProjectDirectory, name: string, url?: string): url is string {
@@ -831,6 +962,35 @@ export function openProjectDocumentStore(
         safeResource(storage.root, url) &&
         (storage.protocol !== "solid" || url === dir.parent + name)
       );
+    }
+
+    async function finishDelete(
+      dir: ProjectDirectory,
+      key: string,
+      pending: Lock,
+      recovering: boolean,
+    ) {
+      const names = namesFor(key);
+      const { base, contentUrl, prepared } = pending.data;
+      const files = await dir.entries(Object.values(names));
+      const json = await observed(dir, files.get(names.json), false);
+      const rdf = await observed(dir, files.get(names.rdf), true);
+      // A fresh reservation needs both preconditions. A prepared delete can resume
+      // with either member absent. A changed survivor never authorizes a delete.
+      if (
+        !validDeletePointer(dir, names.json, contentUrl) ||
+        (!prepared && (!json || !rdf)) ||
+        (json && (json.url !== contentUrl || json.etag !== base?.contentEtag)) ||
+        (rdf && rdf.etag !== base?.descriptionEtag)
+      ) {
+        if (recovering || !prepared) await drop(dir, names.intent, pending.url, pending.etag);
+        if (!recovering) throw conflict();
+        return;
+      }
+      const lock = await claim(dir, pending, { ...pending.data, snapshot: undefined });
+      await dropMember(dir, lock, names.json, json);
+      await dropMember(dir, lock, names.rdf, rdf);
+      await drop(dir, names.intent, lock.url, lock.etag);
     }
 
     async function remove(
@@ -846,50 +1006,30 @@ export function openProjectDocumentStore(
       const initial = await dir.entries(Object.values(names));
       const journal = initial.get(names.intent);
       const pending = journal ? await readIntent(dir, journal) : undefined;
-      if (pending?.data.target === "orphan" && !initial.has(names.rdf) && !base) {
-        const held = await claim(dir, pending, pending.data);
-        await cleanOrphan(dir, key, initial.get(names.json), held);
-        return;
-      }
-      let before: Pick<Intent, "target" | "base" | "contentUrl"> | undefined = pending?.data;
-      if (!before) {
-        if (!initial.has(names.rdf)) {
-          if (initial.has(names.json) && base) throw conflict();
-          await removeOrphan(dir, key, initial);
-          return;
+      if (pending) {
+        if (isOrphanIntent(pending.data) && !base) {
+          const held = await claim(dir, pending, { ...pending.data, snapshot: undefined });
+          return cleanOrphan(dir, key, initial, held);
         }
-        const { document: current } = await load(dir, key, initial);
-        before = {
-          target: "delete",
-          base: current.version,
-          contentUrl: current.contentUrl,
-        };
+        if (pending.data.target !== "delete" || (base && !sameVersion(base, pending.data.base)))
+          throw conflict();
+        if (!validDeletePointer(dir, names.json, pending.data.contentUrl))
+          throw fail("failed", "out-of-scope");
+        return finishDelete(dir, key, pending, false);
       }
-      if (before.target !== "delete" || !before.base || (base && !sameVersion(base, before.base)))
-        throw conflict();
-      if (!validDeletePointer(dir, names.json, before.contentUrl))
-        throw fail("failed", "out-of-scope");
-      const lock = await acquire(dir, key, "delete", before.base, pending, before.contentUrl);
-      const deletion = before.base;
-      const files = await dir.entries(Object.values(names));
-      const contentUrl = files.get(names.json);
-      const descriptionUrl = files.get(names.rdf);
-      if (contentUrl && (!descriptionUrl || contentUrl !== lock.data.contentUrl)) throw conflict();
-      if (descriptionUrl) {
-        const rdf = await read(dir, descriptionUrl, true);
-        if (rdf.etag !== deletion.descriptionEtag || !lock.data.contentUrl) throw conflict();
-        await description(descriptionUrl, rdf.text, rdf.type, lock.data.contentUrl);
-        if (contentUrl) {
-          const json = await read(dir, contentUrl, false);
-          if (json.etag !== deletion.contentEtag) throw conflict();
-          objectJson(json.text);
-          await requireIntent(dir, lock);
-          await drop(dir, names.json, contentUrl, json.etag);
-        }
-        await requireIntent(dir, lock);
-        await drop(dir, names.rdf, descriptionUrl, rdf.etag);
+      const jsonUrl = initial.get(names.json);
+      const rdfUrl = initial.get(names.rdf);
+      if (!jsonUrl || !rdfUrl) {
+        if (base && (jsonUrl || rdfUrl)) throw conflict();
+        return removeOrphan(dir, key, initial);
       }
-      await drop(dir, names.intent, lock.url, lock.etag);
+      // Delete the two listed siblings, never a URL obtained by parsing either body.
+      const json = await observed(dir, jsonUrl, false);
+      const rdf = await observed(dir, rdfUrl, true);
+      const current = { contentEtag: json.etag, descriptionEtag: rdf.etag };
+      if (base && !sameVersion(base, current)) throw conflict();
+      const lock = await reserve(dir, key, "delete", current, undefined, jsonUrl);
+      await finishDelete(dir, key, lock, false);
     }
 
     const recoverResult: ProjectDocumentStore["recover"] = (id, signal) =>
@@ -923,8 +1063,9 @@ export function openProjectDocumentStore(
                 items.push({ state: "damaged", key });
                 continue;
               }
-              if (files.has(namesFor(key).intent)) {
-                items.push({ state: "pending", key });
+              const journal = files.get(namesFor(key).intent);
+              if (journal) {
+                items.push({ state: "pending", key, ...(await pendingTiming(dir, journal)) });
                 continue;
               }
               try {
@@ -941,7 +1082,17 @@ export function openProjectDocumentStore(
                 });
               } catch (cause) {
                 const error = toError(cause, signal);
-                if (error.reason === "aborted" || error.kind === "offline") throw cause;
+                if (
+                  ![
+                    "description-invalid",
+                    "type-mismatch",
+                    "not-a-document",
+                    "out-of-scope",
+                    "bytes-too-large",
+                    "payload-too-large",
+                  ].includes(error.reason)
+                )
+                  throw cause;
                 items.push({ state: "damaged", key });
               }
             }
