@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 /** @jeswr/pod-media-store: a binary plus one RDF description in a Solid or LWS pod. */
 export type { MediaStoreError, MediaStoreErrorKind, MediaStoreReason, Result } from "./errors.js";
 export type { ExposureCheck, ExposureState, OwnerOnlyLike } from "./exposure.js";
@@ -20,6 +21,7 @@ export type {
   MediaLocation,
   MediaStore,
   MediaStoreOptions,
+  MonthShard,
   PendingDelete,
   PutInput,
   PutOutcome,
@@ -33,4 +35,5 @@ export type {
   SweepOptions,
   SweepSummary,
   WithdrawResult,
+  YearShard,
 } from "./types.js";

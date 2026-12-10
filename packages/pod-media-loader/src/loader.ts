@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import type { StorageClient } from "@jeswr/storage-client";
-import { imageDimensions } from "./dimensions.js";
+import { type AnimationState, imageAnimation, SNIFF_WINDOW } from "./animation.js";
+import { inspectImage } from "./dimensions.js";
 import {
   codeOfStorageError,
   fail,
@@ -47,7 +49,7 @@ export const DEFAULT_BUDGET_WAIT_MS = 30_000;
  */
 export const HEAD_BYPASS_LIMIT = 8;
 /** The sniffer is handed at most this many leading bytes (plus the full size). */
-export const SNIFF_WINDOW = 64 * 1024;
+export { SNIFF_WINDOW };
 
 /** Only passive media families, and nothing that can carry script or markup. */
 const ALLOWABLE = /^(?:image|audio|video|model)\/[a-z0-9][a-z0-9.+-]*$/;
@@ -124,6 +126,8 @@ export interface MediaHandle {
   readonly url: string;
   /** The SNIFFED type the `Blob` carries (`application/octet-stream` for inert fallbacks). */
   readonly contentType: string;
+  /** Animation evidence from the first 64 KiB of an admitted image. */
+  readonly animated?: AnimationState;
   readonly bytes: number;
   /** Give the hold back. Idempotent. */
   release(): void;
@@ -169,14 +173,18 @@ export interface MediaLoader {
   stats(): MediaLoaderStats;
 }
 
-interface CacheEntry {
+interface MediaFormat {
+  readonly contentType: string;
+  readonly animated?: AnimationState;
+  /** True for an inert fallback, served as application/octet-stream. */
+  readonly opaque: boolean;
+}
+
+interface CacheEntry extends MediaFormat {
   readonly key: string;
   readonly objectUrl: string;
-  readonly contentType: string;
   readonly size: number;
   readonly etag: string | null;
-  /** True for an inert fallback: an `application/octet-stream` blob, never shown as media. */
-  readonly opaque: boolean;
   refs: number;
   revoked: boolean;
 }
@@ -193,9 +201,7 @@ interface Flight {
   timedOut: boolean;
 }
 
-interface Downloaded extends ReadBody {
-  readonly contentType: string;
-  readonly opaque: boolean;
+interface Downloaded extends ReadBody, MediaFormat {
   readonly etag: string | null;
 }
 
@@ -331,6 +337,7 @@ export function createMediaLoader(options: MediaLoaderOptions): MediaLoader {
     return Object.freeze({
       url: entry.objectUrl,
       contentType: entry.contentType,
+      animated: entry.animated,
       bytes: entry.size,
       release(): void {
         if (released) return;
@@ -347,6 +354,7 @@ export function createMediaLoader(options: MediaLoaderOptions): MediaLoader {
       key,
       objectUrl: urls.createObjectURL(blob),
       contentType: d.contentType,
+      animated: d.animated,
       size: d.size,
       etag: d.etag,
       opaque: d.opaque,
@@ -567,25 +575,24 @@ export function createMediaLoader(options: MediaLoaderOptions): MediaLoader {
   // ---- reading ----
 
   /** The type decision, from magic bytes only. Inert callers never fail for type or pixels. */
-  function classify(
-    body: ReadBody,
-    inert: boolean,
-  ): { contentType: string; opaque: boolean } | MediaErrorCode {
-    const refuse = (
-      code: MediaErrorCode,
-    ): { contentType: string; opaque: boolean } | MediaErrorCode =>
+  function classify(body: ReadBody, inert: boolean): MediaFormat | MediaErrorCode {
+    const refuse = (code: MediaErrorCode): MediaFormat | MediaErrorCode =>
       inert ? { contentType: INERT_TYPE, opaque: true } : code;
-    const sniffed = sniff(prefixOf(body.chunks, SNIFF_WINDOW), body.size);
+    const head = prefixOf(body.chunks, SNIFF_WINDOW);
+    // An injected sniffer can modify its input. Keep the animation evidence from the downloaded bytes.
+    const sniffed = sniff(sniff === defaultSniff ? head : head.slice(), body.size);
     if (sniffed === undefined || !allowed.has(sniffed.contentType)) {
       return refuse("unsupported-type");
     }
     const { contentType } = sniffed;
     if (contentType.startsWith("image/")) {
-      const size = imageDimensions(contentType, chunksView(body.chunks));
-      if (size === undefined || size.width < 1 || size.height < 1) {
+      const image = inspectImage(contentType, chunksView(body.chunks));
+      if (image === undefined || image.dimensions.width < 1 || image.dimensions.height < 1) {
         return refuse("unsupported-type");
       }
-      if (size.width * size.height > maxPixels) return refuse("too-large");
+      if (image.dimensions.width * image.dimensions.height > maxPixels) return refuse("too-large");
+      const animated = image.animated ?? imageAnimation(contentType, head, body.size);
+      return { contentType, opaque: false, animated };
     }
     return { contentType, opaque: false };
   }

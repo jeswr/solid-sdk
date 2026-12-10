@@ -171,7 +171,21 @@ export interface SkipCounts {
   outOfScope: number;
 }
 
+/** A month container. Its URL distinguishes duplicate labels on LWS. */
+export interface MonthShard {
+  readonly key: string; // yyyy/mm
+  readonly url: string;
+}
+
+export interface YearShard {
+  readonly key: string; // yyyy
+  readonly url: string;
+  readonly months: readonly MonthShard[];
+}
+
 export interface ListOptions {
+  /** Limit the page to the month container URL returned by listShards(). */
+  shard?: string;
   /** Opaque cursor from a previous page. */
   cursor?: string;
   /** Items per page, 1 to 200. Default 50. */
@@ -315,6 +329,7 @@ export interface MediaStore<T, I> {
    */
   ensureLibrary(options?: { signal?: AbortSignal }): Promise<Result<LibraryStatus>>;
   put(input: PutInput<I>): Promise<Result<PutOutcome>>;
+  listShards(options?: { signal?: AbortSignal }): Promise<Result<readonly YearShard[]>>;
   list(options?: ListOptions): Promise<Result<ListPage<T>>>;
   get(descriptionUrl: string, signal?: AbortSignal): Promise<Result<MediaItem<T>>>;
   /**
