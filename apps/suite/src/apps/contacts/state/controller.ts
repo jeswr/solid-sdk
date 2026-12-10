@@ -45,13 +45,27 @@ import {
 import type { ContactsReadCache } from "./offline-cache";
 import {
   type ContactsOutbox,
+  changedSince,
   conflictingFields,
   contactOf,
   type OutboxEntry,
   patchOf,
+  type StoredFields,
   withMember,
 } from "./outbox";
 import { optionalDocument } from "./recovery";
+
+/**
+ * A delete queued on this device (offline, or behind other queued changes): `undo` takes it out
+ * of the queue before it is saved. Once saved, the trash's own token offers the undo.
+ */
+export interface QueuedDeleteToken {
+  queued: string;
+  person?: undefined;
+  labels?: undefined;
+  trash?: undefined;
+}
+export type ContactDeleteToken = DeleteToken | QueuedDeleteToken;
 
 export interface ContactsData {
   book: Snapshot<AddressBookData> | null;
@@ -134,7 +148,7 @@ const selectionKey = (selection: MergeSelection) =>
 
 // AUTHORED-BY Claude Opus 5.5
 export const OFFLINE_MESSAGE =
-  "You're offline. You can add, edit and label contacts; reconnect to make other changes.";
+  "You're offline. You can add, edit, label and delete contacts; reconnect to make other changes.";
 export const OUTBOX_MEMORY_MESSAGE =
   "This browser can't keep changes made offline. Keep this tab open until you're back online.";
 /** A change was refused because the visible contacts are the saved copy, not the pod. */
@@ -258,7 +272,7 @@ export class ContactsController {
     readonly webId: string,
     private onError: (message: string) => void,
     private intentStorage: () => IntentStorage = browserIntentStorage,
-    onDeleted: (token: DeleteToken) => void = () => {},
+    private onDeleted: (token: ContactDeleteToken) => void = () => {},
     private cache: ContactsReadCache | null = null,
     private outbox: ContactsOutbox | null = null,
   ) {
@@ -637,8 +651,18 @@ export class ContactsController {
       for (;;) {
         const entry = outbox.list().find((item) => !done.includes(item.id));
         if (!entry || !this.online || this.offline) return;
+        // A delete also writes the labels the contact is in.
         const documents =
-          entry.kind === "label" ? [entry.url, entry.label.replace(/#this$/, "")] : [entry.url];
+          entry.kind === "label"
+            ? [entry.url, entry.label.replace(/#this$/, "")]
+            : entry.kind === "delete"
+              ? [
+                  entry.url,
+                  ...this.baseline.groups
+                    .filter((group) => group.data.members?.includes(`${entry.url}#this`))
+                    .map((group) => group.url),
+                ]
+              : [entry.url];
         if (documents.some((url) => touched.has(url))) {
           if (await reload()) continue;
           return;
@@ -659,7 +683,9 @@ export class ContactsController {
             ? this.creation(contactOf(entry.data), entry.url)
             : entry.kind === "label"
               ? this.labelling(`${entry.url}#this`, entry.label, entry.add, true)
-              : this.replayedUpdate(entry);
+              : entry.kind === "delete"
+                ? this.deletion(`${entry.url}#this`, () => {}, entry.snapshot)
+                : this.replayedUpdate(entry);
         let dropped = false;
         this.replaying = entry.id;
         try {
@@ -715,7 +741,10 @@ export class ContactsController {
         this.forgetCreate(entry.url, verdict === "retry" || verdict === "invalid"),
       );
     // A concurrent refresh may no longer list the contact.
-    const name = this.baseline.people.find((p) => p.url === entry.url)?.data.name ?? "a contact";
+    const name =
+      entry.kind === "delete"
+        ? String(entry.snapshot.name)
+        : (this.baseline.people.find((p) => p.url === entry.url)?.data.name ?? "a contact");
     return new OfflineChangeConflict(name, reason);
   }
   /**
@@ -905,13 +934,44 @@ export class ContactsController {
   }
   /**
    * Move a contact to the app-managed trash: one journaled intent copies its full RDF and former
-   * labels into `.trash/`, then removes its memberships, index entry and document.
+   * labels into `.trash/`, then removes its memberships, index entry and document. Offline (or
+   * behind other queued changes) the delete is queued with the contact as shown, and the token
+   * takes it out of the queue.
    */
-  delete(id: string): Promise<DeleteToken> {
+  delete(id: string): Promise<ContactDeleteToken> {
+    if (this.queues()) {
+      let token: QueuedDeleteToken = { queued: "" };
+      return this.enqueue((outbox) => {
+        const url = id.replace(/#this$/, "");
+        const visible = this.current.data.people.find((p) => p.url === url);
+        if (!visible || `${url}#this` !== id) throw new Error("Contact no longer exists.");
+        const queued = outbox.queueDelete(url, visible.data);
+        token = { queued: queued.id };
+        return queued.kept;
+      }).then(() => {
+        this.onDeleted(token);
+        return token;
+      });
+    }
     let token: DeleteToken;
+    return this.mutate(
+      this.deletion(id, (done) => {
+        token = done;
+      }),
+    ).then(() => token);
+  }
+  /**
+   * The delete of `id`. A replayed one (`snapshot`: the contact as the user saw it) is skipped
+   * when the contact is already gone, and refused when it changed since.
+   */
+  private deletion(
+    id: string,
+    deleted: (token: DeleteToken) => void,
+    snapshot?: StoredFields,
+  ): Mutation {
     const name = `${crypto.randomUUID()}.ttl`;
     const deletedAt = new Date();
-    return this.mutate({
+    return {
       apply: (data) => {
         const person = data.people.find((p) => `${p.url}#this` === id);
         const labels = data.groups
@@ -939,6 +999,8 @@ export class ContactsController {
       },
       write: async (data) => {
         const book = this.book(data);
+        // Deleted elsewhere meanwhile: what the person asked for is done.
+        if (snapshot && !data.people.some((p) => `${p.url}#this` === id)) return;
         this.person(data, id);
         const intent = await this.perform(
           book.url,
@@ -946,6 +1008,8 @@ export class ContactsController {
           async () => {
             // This runs after all previously queued updates and reads the actual RDF to delete.
             const person = await this.model.loadContact(id);
+            if (snapshot && changedSince(snapshot, person.data).length)
+              throw new OfflineChangeConflict(person.data.name, "changed");
             const changes = await this.model.planDeleteContact(book, person);
             const labels = changes.slice(0, -2).map((change) => change.url);
             const url = new URL(name, trashContainer(book.url)).href;
@@ -962,16 +1026,31 @@ export class ContactsController {
             });
           },
         );
-        token = {
+        deleted({
           person: intent.person as DeleteToken["person"],
           labels: intent.labels,
           ...(intent.trash ? { trash: intent.trash.url } : {}),
-        };
+        });
       },
-    }).then(() => token);
+    };
+  }
+  /** A queued delete not yet being saved leaves the queue; otherwise it can't be undone here. */
+  private unqueueDelete(id: string) {
+    const outbox = this.outbox as ContactsOutbox;
+    if (!this.busy().includes(id) && outbox.list().some((entry) => entry.id === id)) {
+      outbox.remove(id);
+      this.publish(this.current.status, this.current.error);
+      return Promise.resolve();
+    }
+    const error = new Error(
+      "This delete can't be undone here any more. If the contact is in Trash, restore it from there.",
+    );
+    this.onError(error.message);
+    return Promise.reject(error);
   }
   /** Undo a delete: restore from the trash, or re-create a contact deleted before trash. */
-  async undo(token: DeleteToken) {
+  async undo(token: ContactDeleteToken) {
+    if ("queued" in token) return this.unqueueDelete(token.queued);
     if (token.trash) return this.restoreTrash(token.trash);
     return this.restore(
       await openDocument(token.person),

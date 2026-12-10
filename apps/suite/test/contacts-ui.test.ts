@@ -266,7 +266,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await act(async () => env.refresh());
     const notice = view.host.querySelector('[aria-label="Offline copy"]') as HTMLElement;
-    expect(notice.textContent).toContain("You can add, edit and label contacts");
+    expect(notice.textContent).toContain("You can add, edit, label and delete contacts");
     await act(async () => env.push("/contacts/new"));
     const form = () => document.querySelector(".con-form") as HTMLFormElement;
     await fill(form().querySelector('[name="name"]') as HTMLInputElement, "Offline Person");

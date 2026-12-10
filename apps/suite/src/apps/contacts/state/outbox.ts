@@ -7,8 +7,8 @@ import { applyContactPatch, type ContactPatch } from "./data";
 /**
  * Contacts' offline outbox: contacts added or edited while the pod cannot be reached, kept on
  * this device per WebID and storage and replayed in order by the controller once a load reaches
- * the pod again. Adding, editing and labelling contacts are queued; every other change still
- * needs a connection.
+ * the pod again. Adding, editing, labelling and deleting (moving to the trash) contacts are
+ * queued; every other change still needs a connection.
  *
  * An entry holds plain field values, never RDF: replay goes through the controller's normal
  * paths (the journaled create, the conditional update), so the pod's own data and ETags decide.
@@ -41,6 +41,11 @@ export type OutboxEntry = (
   | { id: string; kind: "update"; url: string; patch: StoredFields; base: StoredFields }
   /** Add the contact at `url` to the label `label` (a group ID), or remove it. */
   | { id: string; kind: "label"; url: string; label: string; add: boolean }
+  /**
+   * Move the contact at `url` to the trash. `snapshot` is the contact as the user saw it when
+   * deleting: a contact changed since (elsewhere) is not trashed, and the user is told.
+   */
+  | { id: string; kind: "delete"; url: string; snapshot: StoredFields }
 ) & { attempts?: number };
 export type OutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -77,6 +82,8 @@ function validEntry(value: unknown): value is OutboxEntry {
     return validFields(entry.data) && typeof (entry.data as StoredFields).name === "string";
   if (entry.kind === "label")
     return typeof entry.label === "string" && typeof entry.add === "boolean";
+  if (entry.kind === "delete")
+    return validFields(entry.snapshot) && typeof (entry.snapshot as StoredFields).name === "string";
   return entry.kind === "update" && validFields(entry.patch) && validFields(entry.base);
 }
 
@@ -131,6 +138,11 @@ export function conflictingFields(
   });
 }
 
+/** The fields of `current` that differ from a delete's `snapshot` (changed since it was queued). */
+export function changedSince(snapshot: StoredFields, current: ContactData): Field[] {
+  return FIELDS.filter((field) => comparable(current[field]) !== comparable(snapshot[field]));
+}
+
 /** The queue for one account and storage. Storage failures fall back to this tab's memory. */
 export class ContactsOutbox {
   private memory: OutboxEntry[] | null = null;
@@ -181,10 +193,12 @@ export class ContactsOutbox {
     const changes = stored(patch, fields);
     const queue = this.list();
     const target = queue.find(
-      (entry): entry is Exclude<OutboxEntry, { kind: "label" }> =>
-        entry.url === url && entry.kind !== "label" && !busy.includes(entry.id),
+      (entry): entry is Extract<OutboxEntry, { kind: "create" | "update" }> =>
+        entry.url === url &&
+        (entry.kind === "create" || entry.kind === "update") &&
+        !busy.includes(entry.id),
     );
-    const fold = (entry: Exclude<OutboxEntry, { kind: "label" }>): OutboxEntry => {
+    const fold = (entry: Extract<OutboxEntry, { kind: "create" | "update" }>): OutboxEntry => {
       if (entry.kind === "create")
         return { ...entry, data: storedContact(applyContactPatch(contactOf(entry.data), patch)) };
       // The first edit of a field keeps the value the user saw before it as its base.
@@ -217,6 +231,19 @@ export class ContactsOutbox {
       ...this.list().filter((entry) => !same(entry)),
       { id: crypto.randomUUID(), kind: "label", url, label, add },
     ]);
+  }
+  /**
+   * Queue moving `url` to the trash; `shown` is the contact as the user saw it. Earlier queued
+   * changes of the contact stay queued and are saved first, so the trash keeps them. Returns the
+   * entry's ID and whether storage kept it.
+   */
+  queueDelete(url: string, shown: ContactData): { id: string; kept: boolean } {
+    const id = crypto.randomUUID();
+    const kept = this.save([
+      ...this.list(),
+      { id, kind: "delete", url, snapshot: storedContact(shown) },
+    ]);
+    return { id, kept };
   }
   remove(...ids: string[]): boolean {
     return this.save(this.list().filter((entry) => !ids.includes(entry.id)));
@@ -263,6 +290,9 @@ export class ContactsOutbox {
         { url: entry.url, etag: null, dataset: new Store(), data: contactOf(entry.data) },
       ];
     }
+    const deleted = new Set(
+      entries.flatMap((entry) => (entry.kind === "delete" ? [entry.url] : [])),
+    );
     let groups = data.groups;
     for (const entry of entries) {
       if (entry.kind !== "label") continue;
@@ -275,6 +305,17 @@ export class ContactsOutbox {
             }
           : group,
       );
+    }
+    // A contact waiting to be trashed is in no list and no label.
+    if (deleted.size) {
+      people = people.filter((person) => !deleted.has(person.url));
+      const kept = (member: string) => !deleted.has(member.replace(/#this$/, ""));
+      groups = groups.map((group) => {
+        const members = group.data.members ?? [];
+        return members.every(kept)
+          ? group
+          : { ...group, data: { ...group.data, members: members.filter(kept) } };
+      });
     }
     return { ...data, people, groups };
   }

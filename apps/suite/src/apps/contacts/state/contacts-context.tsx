@@ -89,15 +89,20 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
       (message) => toast.error(message, { duration: Infinity }),
       browserIntentStorage,
       (token) =>
-        toast("Contact moved to Trash", {
-          duration: 8000,
-          action: {
-            label: "Undo",
-            onClick: () => {
-              void controller.undo(token).catch(() => {});
+        toast(
+          "queued" in token
+            ? "Contact will move to Trash once your changes are saved"
+            : "Contact moved to Trash",
+          {
+            duration: 8000,
+            action: {
+              label: "Undo",
+              onClick: () => {
+                void controller.undo(token).catch(() => {});
+              },
             },
           },
-        }),
+        ),
       cache,
       new ContactsOutbox(
         browserStorage(),
