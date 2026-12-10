@@ -68,6 +68,18 @@ manager's sessions are untouched). Success sets `suite.auth.legacy-purged.v1` in
 The app pod session (`lib/session/shell-pod-session.tsx`) sends through
 `fetchFor(account)` for its own account, never the provider's active-account `fetch`.
 
+## Extension sign-out when storage refuses the marker
+
+`ExtensionBackend.signOut` records each sign-out whose disconnect the extension has not
+confirmed in `localStorage` (`EXTENSION_SIGNED_OUT_KEY`), so no
+tab restores the account and the next sign-in asks for a new approval. When that write fails
+(storage blocked, or full while reads still work) the backend remembers the sign-out in memory
+instead: for the life of that tab the "extension still has access" notice still shows, restore
+returns nothing and the next sign-in asks for a new approval. An approval, a confirmed
+disconnect, or a later sign-out whose marker is stored ends the stand-in. Other tabs and a
+reload cannot be covered without storage: there the kept binding restores and signs in without
+a new approval. The notice names the side panel's "Revoke", which ends the binding everywhere.
+
 ## Sign-out cleanup
 
 `beforeSignOut` handlers run while the account's session is still live, through a fetch
