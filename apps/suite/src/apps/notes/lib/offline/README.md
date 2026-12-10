@@ -68,8 +68,10 @@ Queued notes are kept for their account only: they are stored under the WebID an
 other account lists or sends them, and they are added when that account signs in again.
 They are never kept silently: when the last account with that WebID signs out (or is
 forgotten because its session could not be restored), the shell says how many notes made
-offline are still on this device, in a notice that stays until closed and offers
-Discard, which deletes them. This matches the shell's rule that signing out never
+or changed offline are still waiting on this device, in a notice that stays until closed
+and offers Discard, which deletes them. When an account with one of those WebIDs signs in
+again, the notice is taken back (its notes will now be sent, so Discard must not delete
+them), and any other account's waiting notes get a notice of their own. This matches the shell's rule that signing out never
 discards unsent changes on its own, while leaving the choice to the person on a shared
 device.
 
@@ -100,5 +102,6 @@ stays until closed names the notes. Changes go through the normal write paths (m
 an open draft and carry pins and colours along; label changes merge with the labels in the
 pod). An unreachable pod stops the drain; within a note, the entry is rewritten after each
 change, so a later try continues from there. Other failures mark the entry, which the status
-line lists with Discard (Undo) and Try again. At sign-out the shell's count of notes made
-offline includes notes with waiting changes, and its Discard removes both.
+line lists with Discard (Undo) and Try again. At sign-out the shell's notice counts notes
+made offline and notes with waiting changes ("notes you made or changed offline"), and its
+Discard removes both.
