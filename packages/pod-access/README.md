@@ -716,7 +716,8 @@ no live service is needed. Run `pnpm run gate` after the package checks.
 their documented types (`Role`, `ResourceKind`, `AgentRef`,
 `RoleGrant`, `GrantSnapshot`, `RoleModes`, `RoleContext`, `RoleError`, `RolesOptions`,
 `GrantMutationOptions`, `SetGrantsOptions`, `SetGrantsResult`, `PrincipalModes`,
-`AccessModesSnapshot`, `RemoveCopiedGrantsOptions`, `RemoveCopiedGrantsResult`, `ShareDelivery`).
+`AccessModesSnapshot`, `RemoveCopiedGrantsOptions`, `RemoveCopiedGrantsResult`,
+`RemoveCopiedGrantsCursor`, `ShareDelivery`).
 For LWS it adds `readLwsGrants`, `setLwsGrants`, `listLwsRequests`, `decideLwsRequest`,
 `dismissLwsRequest`, `readLwsRequest`, `MAX_LWS_REQUESTS` and their types (`LwsRolesOptions`, `LwsGrantSnapshot`,
 `LwsSetGrantsOptions`, `LwsSetGrantsResult`, `LwsKeptGrant`, `LwsRequestListing`,
@@ -945,9 +946,12 @@ source ACL. `removeGrant([folder], agent)` changes only the folder's ACL, so the
 copies. After removing the folder role, call:
 
 ```ts
-const copies = await removeCopiedGrants(folderUrl, agent, { fetch: authFetch, webId });
-// copies.failed and copies.incomplete: not everything was cleared; try again.
-// copies.remaining: places where the agent still holds access of their own.
+let copies = await removeCopiedGrants(folderUrl, agent, { fetch: authFetch, webId });
+while (copies.status === 'more')
+  copies = await removeCopiedGrants(folderUrl, agent, { fetch: authFetch, webId, resumeFrom: copies.next });
+// Accumulate removed/remaining/failed/unchecked across the calls.
+// status 'done': everything reached; 'partial': some places failed or could not be checked.
+// remaining: places where the agent still holds (or may hold) access of their own.
 ```
 
 It lists the folder breadth first (`maxResources` default 1000, `maxDepth` default 16; listings
@@ -967,7 +971,24 @@ another principal's conditional rule (`acl:origin`) never blocks the sweep, whil
 rule naming the agent fails that place. Each
 change is re-read and saved with If-Match; races, unreadable places and refused documents go to
 `failed` and the walk continues. `incomplete` is set when a limit is hit, a listing has a
-member that cannot be used or does not describe the folder, so the result never claims a full sweep it did not make. A folder
+member that cannot be used or does not describe the folder, so the result never claims a full sweep it did not make.
+
+The walk is resumable and its final state is explicit (sst-2zug). Members are handled in URL
+order. When `maxResources` (per call) is reached, or a folder lies more than `maxDepth` levels
+below the first folder the call lists, the result carries `next`, a JSON-safe cursor (the folders
+still to list, each with what its members inherit for the agent and the last member handled, plus
+the access documents whose copies count as made inside the folder), and `status: 'more'`. Pass it
+back as `resumeFrom` with the same folder and agent to go on; the cursor is checked against the
+folder, the agent and `root` before any request and refused (`unsupported`) otherwise. A resumed
+call reports only the places it reaches (the folder's own access is reported by the first call).
+Folders whose listing could not be read, or not in full (a member `@jeswr/ldp-container`
+rejects, a listing that does not describe the folder), are listed in `unchecked`. When the walk
+is over, `status` is `done` if nothing failed and nothing was left unchecked, else `partial`:
+retrying will not get further, so the caller should say what was removed and which places must
+be finished by hand (in Permissions). A place whose own rule for the agent is conditional
+(`acl:origin`, say) is reported in `remaining` (its access cannot be told, never cleared), even
+after its copy was removed and saved, rather than in `failed`; copies below it are kept and
+reported as remaining too. A folder
 on ACP returns `model: "acp"` without walking: ACP never copies rules. It refuses the caller's
 own WebID (`owner-lockout`), agents other than a WebID and a non-folder URL (`unsupported`) and URLs outside `root` (`scope`).
 

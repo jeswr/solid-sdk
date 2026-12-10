@@ -333,7 +333,8 @@ plus the migrator's regression suite and the repository gate.
 The public `./roles` API is documented in README.md: role/mode mapping, neutral AgentRef and
 RoleGrant types, `grantsWithRoles`, `readGrants`, `setGrants`, `addGrant`, `removeGrant`,
 `removeCopiedGrants` (call it after removing a WAC folder role, or the agent keeps the rules
-copied into items inside it), and branded `RoleError` classification via
+copied into items inside it; resume with `resumeFrom: result.next` while `status === 'more'`, and
+treat `partial` (failed or `unchecked` places) as a final state to finish by hand, never a retry loop), and branded `RoleError` classification via
 `isRoleError`. Export helpers through `src/roles/index.ts` only; no mutable reader/error
 classes may escape. New public API changes must update this skill and README together.
 
