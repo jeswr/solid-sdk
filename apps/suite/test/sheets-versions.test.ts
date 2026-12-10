@@ -531,6 +531,21 @@ describe("workbook save hooks", () => {
     expect(h.calls.filter((c) => c.method === "GET" && c.url === h.root)).toHaveLength(1);
   });
 
+  it("keeps a save that captured a version when its background prune fails", async () => {
+    const h = await fixture();
+    h.calls.length = 0;
+    // The prune's listing of versions/ fails; the save has already returned by then.
+    h.setHook((c) =>
+      c.method === "GET" && c.url === h.root ? new Response(null, { status: 500 }) : undefined,
+    );
+    const saved = await h.service.save(h.book.container, snapshot("Saved"), h.book.version);
+    expect(h.calls.filter((c) => c.method === "PUT" && c.url.startsWith(h.root))).toHaveLength(2);
+    await settlePrune(h);
+    h.setHook(() => undefined);
+    expect(saved.metadata.title).toBeDefined();
+    expect(await h.history.list()).toHaveLength(1);
+  });
+
   it("never prunes the copy it just captured, even when a skewed clock makes it the oldest (pr564 F6)", async () => {
     const h = await fixture();
     for (let i = 0; i < 50; i++) {
