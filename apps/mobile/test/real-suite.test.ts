@@ -1,11 +1,15 @@
 // AUTHORED-BY Codex GPT-6
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { quoteAndroidShell } from "../e2e/checks.ts";
 import {
+  CLIENT_ID,
   checkPrivateRead,
   checkShare,
+  isCssClientDocumentRead,
   type LoginEvidence,
+  ORIGIN,
   REAL_SUITE_STEPS,
   redactLogcat,
   reportStatus,
@@ -13,6 +17,7 @@ import {
   SHARE_SENDER_AUTHORITY,
   senderIntent,
   sendIntent,
+  serverExitLabel,
 } from "../e2e/real-suite-checks.ts";
 
 const login: LoginEvidence = {
@@ -63,7 +68,13 @@ describe("real Android share intents and DOM observations", () => {
     const text = "quotes ' \" & $literal; `command`";
     const args = sendIntent(text);
     expect(args[args.indexOf("android.intent.extra.TEXT") + 1]).toBe(text);
-    expect(args.map(quoteAndroidShell).join(" ")).toContain(quoteAndroidShell(text));
+    // A POSIX shell (the device runs `adb shell` through one) splits the quoted command line back
+    // into exactly these arguments, with no expansion (sst-xwv4).
+    const parsed = execFileSync("sh", [
+      "-c",
+      `printf '%s\\0' ${args.map(quoteAndroidShell).join(" ")}`,
+    ]).toString("utf8");
+    expect(parsed.split("\0").slice(0, -1)).toEqual(args);
     expect(args).toContain("android.intent.action.SEND");
     expect(args).not.toContain("--eu");
   });
@@ -119,25 +130,117 @@ describe("real Android share intents and DOM observations", () => {
   });
 });
 
-test("diagnostics drop credentials, protocol URLs, callback codes and token lines", () => {
-  const privateLines = [
-    "dat=org.jeswr.suite:/oauth/callback?code=sensitive&state=state",
-    "loading https://localhost:8443/.oidc/auth?state=sensitive",
-    "Authorization: DPoP credential",
-    "refresh_token credential",
-    "password=credential",
-    "eyJheader.payload.signature",
-    "disposable-password",
-    "private@example.com",
-  ];
-  const redacted = redactLogcat(["AndroidRuntime: stack frame", ...privateLines].join("\n"), [
-    "disposable-password",
-    "private@example.com",
-  ]);
-  expect(redacted.split("\n")[0]).toBe("AndroidRuntime: stack frame");
-  expect(redacted.split("\n").slice(1)).toEqual(
-    privateLines.map(() => "[redacted sensitive log line]"),
-  );
+describe("logcat redaction (sst-hrfd)", () => {
+  test("drops lines that still name credentials or hold this run's secrets", () => {
+    const privateLines = [
+      "Authorization: DPoP credential",
+      "refresh_token credential",
+      "password=credential",
+      "eyJheader.payload.signature",
+      "disposable-password",
+      "private@example.com",
+      "bare code=abc outside a URL",
+    ];
+    const redacted = redactLogcat(["AndroidRuntime: stack frame", ...privateLines].join("\n"), [
+      "disposable-password",
+      "private@example.com",
+    ]);
+    expect(redacted.split("\n")[0]).toBe("AndroidRuntime: stack frame");
+    expect(redacted.split("\n").slice(1)).toEqual(
+      privateLines.map(() => "[redacted sensitive log line]"),
+    );
+  });
+  test("keeps URL lines but strips queries, fragments and userinfo", () => {
+    const input = [
+      "ActivityTaskManager: START dat=org.jeswr.suite:/oauth/callback?code=sensitive&state=state flg=0x1",
+      "chromium: loading https://127.0.0.1:8443/.oidc/auth?state=sensitive#frag done",
+      "Capacitor: navigating to https://localhost/drive/f/#private-fragment",
+      "WebView: https://user:pass@127.0.0.1:8443/x",
+      "Capacitor: plain https://localhost/drive/my",
+    ];
+    expect(redactLogcat(input.join("\n")).split("\n")).toEqual([
+      "ActivityTaskManager: START dat=org.jeswr.suite:/oauth/callback[query redacted] flg=0x1",
+      "chromium: loading https://127.0.0.1:8443/.oidc/auth[query redacted] done",
+      "Capacitor: navigating to https://localhost/drive/f/[query redacted]",
+      "WebView: https://127.0.0.1:8443/x",
+      "Capacitor: plain https://localhost/drive/my",
+    ]);
+  });
+  test("masks UUIDs instead of dropping their lines", () => {
+    const line =
+      "Capacitor/Console: read https://127.0.0.1:8443/mob07-0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b/mob07-private.txt";
+    expect(redactLogcat(line)).toBe(
+      "Capacitor/Console: read https://127.0.0.1:8443/mob07-[uuid]/mob07-private.txt",
+    );
+    expect(redactLogcat("pid 12 task 4B5A6978-0F1E-2D3C-8A9B-0C1D2E3F4A5B")).toBe(
+      "pid 12 task [uuid]",
+    );
+  });
+  test("a secret is matched before UUID masking hides it", () => {
+    const email = "mob07-0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b@example.com";
+    expect(redactLogcat(`login ${email}`, [email])).toBe("[redacted sensitive log line]");
+  });
+});
+
+describe("real-suite server evidence and lifecycle", () => {
+  test("only CSS's node-fetch user agent counts as a client document read (sst-vum9)", () => {
+    expect(isCssClientDocumentRead("node-fetch/1.0 (+https://github.com/bitinn/node-fetch)")).toBe(
+      true,
+    );
+    for (const agent of [
+      undefined,
+      "",
+      "node",
+      "undici",
+      "Mozilla/5.0 (Linux; Android 15; wv) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36",
+      ["node-fetch/1.0"],
+    ])
+      expect(isCssClientDocumentRead(agent)).toBe(false);
+  });
+  test("an unexpected server exit gets a fixed label with code or signal only (sst-agvy)", () => {
+    expect(serverExitLabel(1, null)).toBe("Pod server exited unexpectedly (code 1)");
+    expect(serverExitLabel(null, "SIGSEGV")).toBe("Pod server exited unexpectedly (SIGSEGV)");
+    expect(serverExitLabel(null, "not a signal\nsecret")).toBe(
+      "Pod server exited unexpectedly (unknown status)",
+    );
+  });
+  test("the constants match the client document path the suite serves", () => {
+    expect(CLIENT_ID).toBe(`${ORIGIN}/.well-known/solid-client-id-mobile.jsonld`);
+  });
+  test("the driver loads CSS only in --server mode (sst-xk0w)", () => {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    const driver = read("../e2e/android-real-suite.mjs");
+    // No static import of the server module: --collect-logcat must survive a CSS load failure.
+    expect(driver).not.toMatch(/^import[^;]*real-suite-server\.mjs/m);
+    expect(driver).toMatch(/await import\("\.\/real-suite-server\.mjs"\)/);
+    // The checks module the driver imports statically loads no server code.
+    const checks = read("../e2e/real-suite-checks.ts");
+    expect(checks).not.toMatch(/^import\b/m);
+    expect(checks).not.toMatch(/createRequire|require\(|import\(/);
+  });
+  test("the driver clears sign-in diagnostics between scenarios and removes the export (sst-32ta)", () => {
+    const driver = readFileSync(new URL("../e2e/android-real-suite.mjs", import.meta.url), "utf8");
+    const scenario = driver.slice(driver.indexOf("async function scenario("));
+    expect(scenario.slice(0, scenario.indexOf("try {"))).toContain(
+      "delete document.documentElement.dataset.signInFailure",
+    );
+    const build = driver.slice(driver.indexOf("async function buildScenario("));
+    const cleanup = build.slice(
+      build.indexOf("} finally {"),
+      build.indexOf("async function emulatorScenario"),
+    );
+    for (const path of [
+      '"apps/suite/www"',
+      '"www-bundled"',
+      '"android/app/src/main/assets/public"',
+    ])
+      expect(cleanup).toContain(path);
+  });
+  test("the driver surfaces a server exit in poll and scenario diagnostics (sst-agvy)", () => {
+    const driver = readFileSync(new URL("../e2e/android-real-suite.mjs", import.meta.url), "utf8");
+    expect(driver).toMatch(/if \(serverExit\) throw new Error\(serverExit\)/);
+    expect(driver).toMatch(/if \(!stoppingServer\) serverExit = serverExitLabel\(code, signal\)/);
+  });
 });
 
 describe("test-only share sender project", () => {
