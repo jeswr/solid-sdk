@@ -86,11 +86,11 @@ export function App() {
   );
 }
 
-// Discovery reads the public Type Index only; say so, and say when it could not be read.
+// Discovery reads the private and the public Type Index; say when neither could be read.
 const WHY_CONVENTIONAL: Record<NonNullable<MusicBase["reason"]>, string> = {
-  unregistered: "No mo:Track registration was found in your public Type Index",
-  unreadable: "Music could not read your public Type Index, so a registered library may be missing",
-  outside: "Your public Type Index registers mo:Track outside your pod, which Music does not open",
+  unregistered: "No mo:Track registration was found in your Type Index",
+  unreadable: "Music could not read your Type Index, so a registered library may be missing",
+  outside: "Your Type Index registers mo:Track outside your pod, which Music does not open",
 };
 
 function FallbackNote({ musicBase }: { musicBase: MusicBase | null }) {
