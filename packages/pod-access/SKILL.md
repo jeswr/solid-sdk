@@ -84,7 +84,8 @@ co-agents, co-selectors and other targets. Before filtering WAC rules, reject ma
 `acl:defaultForNew` with `unsupported` for listing/revocation, even without modern targets:
 the NSS translation reader recognizes these legacy inherited grants, but sharing has no trusted
 WAC dialect. Preserve unrelated legacy defaults. ACP revoke unlinks local controls, preserving shared
-definitions; multi-policy control revocation is unsupported. RevocationKey accepts grant ids,
+definitions; role edits sweep detached blank policies, matchers and controls whole, with every blank
+node only they reach, as WAC rule removal does; multi-policy control revocation is unsupported. RevocationKey accepts grant ids,
 agent/group IRIs, `{ public: true }` and `{ authenticated: true }`. Explicit selectors also
 revoke blank-node rules, which have no stable grant id. Validate and snapshot selector keys
 before storage operations; shared WAC targets still fail closed.
