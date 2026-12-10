@@ -6,7 +6,31 @@ import { CHAT_MESSAGE_TAG, chatOutboxNamespace, formerChatOutboxNamespace } from
 type ChatAccount = { webId: string; storageUrl: string };
 type ChatQueue = ReturnType<typeof createOutbox>;
 
-/** Run `work` on each of the account's Chat queues (today's and the former namespace). */
+/** The database solid-offline keeps a namespaced queue in (pinned by its namespace tests). */
+const queueDatabase = (namespace: string, webId: string) =>
+  `solid-offline-outbox:${namespace}:${encodeURIComponent(webId)}`;
+
+/**
+ * The names of the databases this origin has, or undefined where the browser cannot list them.
+ * Opening a queue creates its database: sign-out counts and discards unsent Chat text after the
+ * account's other data is purged, and must not leave an empty database named after its WebID.
+ */
+async function existingDatabases(
+  idb: IDBFactory | undefined,
+): Promise<Set<string | undefined> | undefined> {
+  const factory = idb ?? globalThis.indexedDB;
+  if (typeof factory?.databases !== "function") return undefined;
+  try {
+    return new Set((await factory.databases()).map(({ name }) => name));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Run `work` on each of the account's Chat queues (today's and the former namespace) that this
+ * device holds. A queue whose database does not exist holds nothing and is never created.
+ */
 async function eachQueue(
   account: ChatAccount,
   idb: IDBFactory | undefined,
@@ -16,8 +40,9 @@ async function eachQueue(
     chatOutboxNamespace(account.storageUrl),
     formerChatOutboxNamespace(account.storageUrl),
   ];
+  const existing = await existingDatabases(idb);
   for (const namespace of namespaces) {
-    if (!namespace) continue;
+    if (!namespace || existing?.has(queueDatabase(namespace, account.webId)) === false) continue;
     let outbox: ChatQueue | undefined;
     try {
       outbox = createOutbox({ webId: account.webId, namespace, ...(idb ? { idb } : {}) });

@@ -126,6 +126,28 @@ describe("discardUnsentChat (PR 601 F6, F14)", () => {
     await expect(discardUnsentChat({ webId, storageUrl })).resolves.toBeUndefined();
   });
 
+  it("never creates a queue's database to count or discard it (sign-out purge)", async () => {
+    stubLocalStorage();
+    const fresh = idb;
+    const account = { webId: other, storageUrl: "https://ALICE.example:443" };
+    expect(await countUnsentChat(account, fresh)).toBe(0);
+    await discardUnsentChat(account, fresh);
+    expect(await fresh.databases()).toEqual([]);
+  });
+
+  it("opens the queues when the browser cannot list its databases", async () => {
+    stubLocalStorage();
+    const fresh = idb;
+    const unlisted = Object.assign(Object.create(fresh), {
+      open: fresh.open.bind(fresh),
+      databases: () => Promise.reject(new DOMException("unsupported", "NotSupportedError")),
+    }) as IDBFactory;
+    await discardUnsentChat({ webId: other, storageUrl }, unlisted);
+    expect((await fresh.databases()).map(({ name }) => name)).toEqual([
+      `solid-offline-outbox:${chatOutboxNamespace(storageUrl)}:${encodeURIComponent(other)}`,
+    ]);
+  });
+
   it("never rejects when the queue cannot open, and closes it", async () => {
     stubLocalStorage();
     const broken = {

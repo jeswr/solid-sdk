@@ -516,12 +516,13 @@ export function AccountsProvider({
     // Unsent Chat text is kept for this WebID and storage and counted in the notice, which
     // offers Discard; no other account sends it unless one shares both (review M2, L1).
     const chatShared = current.current.accounts.some((item) => sameChat(item, account));
+    // The notice waits on IndexedDB; sign-out never waits on the notice.
+    void noticeNotes(shared ? [] : [account.webId], chatShared ? [] : [account]);
     try {
       const results = await Promise.allSettled([
         tasksCleanup,
         // The tray's reminder items name this account's tasks (review F7).
         clearReminderTray(id),
-        noticeNotes(shared ? [] : [account.webId], chatShared ? [] : [account]),
         shared ? undefined : purgeNativePodCache(account.webId),
         backend?.signOut(account),
       ]);
@@ -565,9 +566,10 @@ export function AccountsProvider({
     const chatAccounts = previous
       .map(({ account }) => account)
       .filter((account, index, all) => all.findIndex((item) => sameChat(item, account)) === index);
+    // The notice waits on IndexedDB; sign-out never waits on the notice.
+    void noticeNotes(webIds, chatAccounts);
     try {
       const results = await Promise.allSettled([
-        noticeNotes(webIds, chatAccounts),
         ...previous.flatMap(({ account, backend }, index) => [
           tasksCleanups[index],
           clearReminderTray(account.id),

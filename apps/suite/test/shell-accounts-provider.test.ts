@@ -1207,6 +1207,38 @@ it.each([
   expect(chat.discard.mock.calls).toEqual(removed.map((account) => [account, undefined, true]));
 });
 
+it.each([
+  ["signOut", [one]],
+  ["signOutAll", [one, two]],
+] as const)("finishes %s while Chat's unsent count is still pending, then shows the notice", async (action, removed) => {
+  // Counting Chat's queue waits on IndexedDB: sign-out and the cache purge never wait on it.
+  const releases: ((count: number) => void)[] = [];
+  chat.count.mockImplementation(
+    () =>
+      new Promise<number>((resolve) => {
+        releases.push(resolve);
+      }),
+  );
+  const backends = [backend(one), backend(two)];
+  await mount(h(AccountsProvider, { backends, children: h(Probe) }));
+  await act(() => accounts[action]());
+  for (const [index, account] of removed.entries()) {
+    expect(backends[index]?.signOut).toHaveBeenCalledWith(account);
+    expect(nativeCache.purge).toHaveBeenCalledWith(account.webId);
+  }
+  expect(notices.toast).not.toHaveBeenCalled();
+  expect(releases).toHaveLength(removed.length);
+  await act(async () => {
+    for (const release of releases) release(1);
+  });
+  const phrase = removed.length > 1 ? "2 unsent Chat messages are" : "1 unsent Chat message is";
+  const pronoun = removed.length > 1 ? "They" : "It";
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    `${phrase} still waiting on this device. ${pronoun} will be back in Chat when you sign in again.`,
+    expect.anything(),
+  );
+});
+
 it("counts one unsent Chat message alongside a note in one notice (review M2)", async () => {
   chat.count.mockResolvedValue(1);
   localStorage.setItem(notesQueueKey(one, "a"), "{}");
