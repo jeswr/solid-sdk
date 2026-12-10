@@ -38,10 +38,11 @@ vi.mock("../src/shell/lib/connectivity", async (original) => ({
   }),
 }));
 
-import { createLocalOutbox } from "../src/shell/lib/outbox";
+import { createLocalOutbox, type Outbox } from "../src/shell/lib/outbox";
 import {
   OfflineProvider,
   OutboxFactoryContext,
+  useOutbox,
   useRecentTitle,
 } from "../src/shell/sync/offline-provider";
 import { useSyncSnapshot } from "../src/shell/sync/online";
@@ -262,4 +263,56 @@ it("debounces connection announcements and suppresses short flaps", async () => 
   await connection("online");
   await tick(500);
   expect(status.textContent).toBe("Back online");
+});
+
+it("passes unreadable records and the last sync to the sheet, and binds discard (sst-07e9)", async () => {
+  const local = createLocalOutbox({
+    storage: null,
+    key: "test",
+    now: () => new Date(5000),
+    newId: () => "id",
+  });
+  let snapshot = local.getSnapshot();
+  const durable: Outbox = {
+    ...local,
+    getSnapshot: () => snapshot,
+    discardUnreadable: vi.fn(async () => {}),
+  };
+  let binding: ReturnType<typeof useOutbox> | undefined;
+  function Sheet() {
+    binding = useOutbox();
+    const sync = useSyncSnapshot();
+    return h("p", {
+      "data-testid": "sheet",
+      children: JSON.stringify({ unreadable: sync.unreadable, synced: sync.lastSyncedAt }),
+    });
+  }
+  const tree = (outbox: Outbox) =>
+    h(OutboxFactoryContext.Provider, {
+      value: () => outbox,
+      children: h(OfflineProvider, { children: h(Sheet) }),
+    });
+  const view = render(tree(durable));
+  expect(screen.getByTestId("sheet").textContent).toBe("{}");
+  snapshot = {
+    ...snapshot,
+    unreadable: [{ id: "invalid:1", conflict: true }],
+    lastSyncedAt: new Date(0),
+  };
+  view.rerender(tree({ ...durable }));
+  expect(JSON.parse(screen.getByTestId("sheet").textContent ?? "")).toEqual({
+    unreadable: [{ id: "invalid:1", conflict: true }],
+    synced: new Date(0).toISOString(),
+  });
+  await binding?.discard("invalid:1");
+  expect(durable.discardUnreadable).toHaveBeenCalledWith("invalid:1");
+  // The demo outbox has no unreadable records to discard; the other actions delegate.
+  view.rerender(tree(local));
+  await expect(binding?.discard("invalid:1")).resolves.toBeUndefined();
+  const resolve = vi.spyOn(local, "resolve");
+  expect(binding?.enqueue({ label: "Note", where: "/" })).toBe("id");
+  await binding?.retry("id");
+  await binding?.retryAll();
+  await binding?.resolve("c", "mine");
+  expect(resolve).toHaveBeenCalledWith("c", "mine");
 });

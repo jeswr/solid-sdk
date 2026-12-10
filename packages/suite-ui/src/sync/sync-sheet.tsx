@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
 import { useId, useRef } from "react";
@@ -28,6 +29,11 @@ export interface SyncSheetProps {
   onRetryAll: () => void;
   onRetry: (id: string) => void;
   onResolve: (conflictId: string) => void;
+  /**
+   * Asks to discard an unreadable record. The sheet only reports the choice: the caller
+   * confirms it and offers undo, because a discarded record cannot be recovered.
+   */
+  onDiscard?: (id: string) => void;
   locale?: string;
   /** A fixed clock is useful for server rendering and deterministic fixtures. */
   now?: Date;
@@ -39,9 +45,11 @@ export function SyncSheet({
   onRetryAll,
   onRetry,
   onResolve,
+  onDiscard,
   locale,
   now = new Date(),
 }: SyncSheetProps) {
+  const unreadable = snapshot.unreadable ?? [];
   const returnFocus = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const id = useId();
@@ -78,9 +86,9 @@ export function SyncSheet({
           // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable regions must be keyboard-reachable
           tabIndex={0}
         >
-          {snapshot.pending.length === 0 && snapshot.conflicts.length === 0 && (
-            <p role="status">Everything is saved</p>
-          )}
+          {snapshot.pending.length === 0 &&
+            snapshot.conflicts.length === 0 &&
+            unreadable.length === 0 && <p role="status">Everything is saved</p>}
           {snapshot.pending.length > 0 && (
             <section aria-labelledby={`${id}-waiting`}>
               <h3 id={`${id}-waiting`}>Waiting to sync</h3>
@@ -134,6 +142,35 @@ export function SyncSheet({
                     </Button>
                   </li>
                 ))}
+              </ul>
+            </section>
+          )}
+          {unreadable.length > 0 && (
+            <section aria-labelledby={`${id}-unreadable`}>
+              <h3 id={`${id}-unreadable`}>Can't be synced</h3>
+              <ul className="suite-sync-list">
+                {unreadable.map((record, index) => {
+                  const name = record.conflict ? "Unreadable conflict" : "Unreadable change";
+                  return (
+                    <li key={record.id}>
+                      <strong>{name}</strong>
+                      <p>
+                        {record.conflict
+                          ? "The details saved for this conflict can't be read, so it can't be resolved. Its file won't sync from this device until you discard it."
+                          : "The details saved for this change can't be read, so it can't be sent."}
+                      </p>
+                      {onDiscard && (
+                        <Button
+                          variant="outline"
+                          aria-label={`Discard ${name.toLowerCase()} ${index + 1} of ${unreadable.length}`}
+                          onClick={() => onDiscard(record.id)}
+                        >
+                          Discard
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

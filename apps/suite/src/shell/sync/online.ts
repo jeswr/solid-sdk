@@ -17,6 +17,7 @@ export function useSyncSnapshot(): SyncSnapshot {
       reconnecting: state === "reconnecting",
       pending: snapshot.pending,
       conflicts: snapshot.conflicts,
+      ...(snapshot.unreadable?.length ? { unreadable: snapshot.unreadable } : {}),
       ...(snapshot.lastSyncedAt ? { lastSyncedAt: snapshot.lastSyncedAt } : {}),
     }),
     [state, snapshot],

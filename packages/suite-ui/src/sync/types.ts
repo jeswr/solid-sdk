@@ -29,11 +29,22 @@ export interface SyncConflict {
   summary: string;
   changedAt: Date;
 }
+/**
+ * A saved record the outbox can neither show nor send, because its stored details are
+ * unreadable (solid-offline's quarantined records). Nothing about its content is known, so it
+ * carries only an ID and whether it was a conflict, which still holds its file until discarded.
+ */
+export interface UnreadableRecord {
+  id: string;
+  conflict: boolean;
+}
 export interface SyncSnapshot {
   online: boolean;
   reconnecting: boolean;
   pending: readonly OutboxItem[];
   conflicts: readonly SyncConflict[];
+  /** Records that can only be discarded; absent means none. */
+  unreadable?: readonly UnreadableRecord[];
   lastSyncedAt?: Date;
 }
 export type SyncStatusKind = "hidden" | "offline" | "reconnecting" | "waiting" | "conflict";
