@@ -18,6 +18,8 @@ describe("app-owned offline queues in the shell's sync status", () => {
     const clearA = reportAppQueue("a", [item("1"), item("2")]);
     reportAppQueue("b", [item("3")]);
     expect(appQueueItems().map((entry) => entry.id)).toEqual(["1", "2", "3"]);
+    // Marked as retried by their app, so the Sync sheet offers no Retry all for them alone.
+    expect(appQueueItems().every((entry) => entry.appQueued)).toBe(true);
     expect(listener).toHaveBeenCalledTimes(2);
     const before = appQueueItems();
     // The same list again changes nothing, and keeps the snapshot stable.
