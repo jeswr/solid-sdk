@@ -188,3 +188,42 @@ it("shows a SolidOS chat read-only, with no composer, reactions or replies", asy
   await click(buttons(view.host, "Add to my chats")[0] as Element);
   await vi.waitFor(() => expect(buttons(view.host, "Add to my chats")).toHaveLength(0));
 });
+
+it("lists SolidOS chats from the type index in the sidebar, once, until added to my chats", async () => {
+  setup();
+  const pod = mocks.session as ChatSession;
+  const turtle = { "content-type": "text/turtle" };
+  const put = (url: string, body: string) =>
+    pod.fetch(url, { method: "PUT", headers: turtle, body });
+  const chat = (name: string) => `${ROOT}${name}/`;
+  for (const name of ["old", "kept"])
+    await put(
+      `${chat(name)}index.ttl`,
+      `<#this> a <http://www.w3.org/ns/pim/meeting#LongChat>; <http://purl.org/dc/elements/1.1/title> "${name} chat".`,
+    );
+  await put(
+    `${ROOT}profile`,
+    `<#me> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${ROOT}settings/index.ttl>.`,
+  );
+  await put(
+    `${ROOT}settings/index.ttl`,
+    `<> a <http://www.w3.org/ns/solid/terms#TypeIndex>.
+${["old", "kept"]
+  .map(
+    (name) =>
+      `<#${name}> a <http://www.w3.org/ns/solid/terms#TypeRegistration>; <http://www.w3.org/ns/solid/terms#forClass> <http://www.w3.org/ns/pim/meeting#LongChat>; <http://www.w3.org/ns/solid/terms#instance> <${chat(name)}index.ttl#this>.`,
+  )
+  .join("\n")}`,
+  );
+  // One of them is already in the room list: it shows there, not twice.
+  await new ChatClient(pod.fetch, ROOT, ME).join(chat("kept"));
+  const view = await mount(h(ChatApp, { children: h("div") }));
+  const section = () =>
+    [...view.host.querySelectorAll(".chat-sidebar section")].find(
+      (node) => node.querySelector("h2")?.textContent === "Made in SolidOS",
+    );
+  await vi.waitFor(() => expect(section()?.textContent).toContain("old chat"));
+  expect(section()?.textContent).not.toContain("kept chat");
+  expect(view.host.querySelector(".chat-sidebar")?.textContent).toContain("kept chat");
+  expect(section()?.querySelector("a")?.getAttribute("href")).toMatch(/^\/chat\/r\//);
+});

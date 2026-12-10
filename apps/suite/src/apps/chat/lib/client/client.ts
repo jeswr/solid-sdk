@@ -77,6 +77,7 @@ import {
   readInvitations,
 } from "./invitations";
 import { PreferencesStore } from "./preferences-store";
+import { findSolidOsChats } from "./solidos";
 
 export interface Room {
   url: string;
@@ -283,6 +284,22 @@ export class ChatClient {
     );
     this.joinedCache = joined;
     return joined;
+  }
+  /**
+   * Chats SolidOS registered in the owner's type index (see `findSolidOsChats`), loaded four at
+   * a time. Read-only rooms: only registrations that read as a SolidOS chat are kept, and one
+   * that cannot be read is left out rather than failing the list.
+   */
+  async solidOsChats({ signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room[]> {
+    const fetch = abortableFetch(this.fetch, signal);
+    const urls = await findSolidOsChats(fetch, this.storageUrl, this.webId, signal);
+    const rooms = await mapConcurrent(
+      urls,
+      (url) => this.room(url, { signal }).catch(() => undefined),
+      4,
+    );
+    signal?.throwIfAborted();
+    return rooms.filter((room): room is Room => room?.solidOs === true);
   }
   async room(url: string, { signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room> {
     signal?.throwIfAborted();

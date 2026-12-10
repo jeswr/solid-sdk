@@ -291,6 +291,17 @@ export function useRooms() {
   }, [result.data, trackRooms]);
   return result;
 }
+/**
+ * Chats SolidOS registered in the owner's type index (read-only rooms). Read once per client,
+ * not on every change: discovery is optional, so a failure only leaves the list out.
+ */
+export function useSolidOsChats() {
+  const { client } = useChat();
+  return useAsync(
+    useCallback((signal: AbortSignal) => client.solidOsChats({ signal }), [client]),
+    false,
+  );
+}
 export function useRoom(url: string) {
   const { client } = useChat();
   return useAsync(useCallback(() => client.room(url), [client, url]));

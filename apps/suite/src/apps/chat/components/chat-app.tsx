@@ -21,7 +21,7 @@ import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
-import { classifyChatError, ownAttachment, type Room } from "../lib/client";
+import { classifyChatError, type JoinedRoom, ownAttachment, type Room } from "../lib/client";
 import { attachmentLabel, personLabel } from "../lib/text";
 import {
   ChatProvider,
@@ -29,6 +29,7 @@ import {
   useChat,
   useReadPreferences,
   useRooms,
+  useSolidOsChats,
   useUnread,
 } from "../state/chat-context";
 import { Invitations } from "./invitations";
@@ -136,6 +137,28 @@ export function ChatEmpty() {
     </div>
   );
 }
+/**
+ * Chats made in SolidOS elsewhere in the pod, found through its type index, that are not in the
+ * joined list. They open read-only. Nothing shows while loading or when discovery fails: it is
+ * optional, and the joined rooms carry their own states.
+ */
+function SolidOsChats({ joined }: { joined: readonly JoinedRoom[] | undefined }) {
+  const found = useSolidOsChats();
+  const known = new Set((joined ?? []).map((room) => room.url));
+  const rooms = (found.data ?? []).filter((room) => !known.has(room.url));
+  if (!rooms.length) return null;
+  return (
+    <section>
+      <h2>Made in SolidOS</h2>
+      <ul>
+        {rooms.map((room) => (
+          <SidebarRow key={room.url} room={room} count={0} />
+        ))}
+      </ul>
+      <p className="chat-hint">Read them here; reply in SolidOS.</p>
+    </section>
+  );
+}
 function Sidebar() {
   const rooms = useRooms();
   const unread = useUnread();
@@ -186,6 +209,7 @@ function Sidebar() {
           </>
         ),
       })}
+      <SolidOsChats joined={rooms.data} />
       {unread.status === "error" && rooms.data && rooms.data.length > 0 && (
         <p className="chat-hint">
           Unread counts unavailable.{" "}
