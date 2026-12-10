@@ -74,6 +74,7 @@ export function SheetVersionHistory({
   const [naming, setNaming] = useState(namingCurrent);
   const [name, setName] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const sequence = useRef(0);
   const live = useRef(true);
   const permission = useRef(readOnly);
@@ -107,6 +108,7 @@ export function SheetVersionHistory({
     setSelected(version);
     setPreview(undefined);
     setConfirm(false);
+    setConfirmDelete(false);
     setNaming(false);
     setError(undefined);
     setLoading(true);
@@ -190,7 +192,9 @@ export function SheetVersionHistory({
                 <Button
                   disabled={readOnly || busy || !preview}
                   onClick={() => {
-                    if (!permission.current) setConfirm(true);
+                    if (permission.current) return;
+                    setConfirm(true);
+                    setConfirmDelete(false);
                   }}
                 >
                   Restore this version
@@ -202,6 +206,7 @@ export function SheetVersionHistory({
                     setName(selected.name ?? "");
                     setNaming(true);
                     setConfirm(false);
+                    setConfirmDelete(false);
                   }}
                 >
                   Name this version
@@ -216,7 +221,47 @@ export function SheetVersionHistory({
                 >
                   Make a copy
                 </Button>
+                {history.remove && (
+                  <Button
+                    variant="outline"
+                    disabled={readOnly || busy}
+                    onClick={() => {
+                      if (permission.current) return;
+                      setConfirmDelete(true);
+                      setConfirm(false);
+                      setNaming(false);
+                    }}
+                  >
+                    Delete this version
+                  </Button>
+                )}
               </div>
+            )}
+            {confirmDelete && selected && !readOnly && (
+              <fieldset aria-label="Confirm delete">
+                <p>Delete this version? It can't be restored afterwards.</p>
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    if (permission.current) return;
+                    void run(async () => {
+                      await history.remove?.(selected);
+                      const entries = await history.list();
+                      if (!live.current) return;
+                      sequence.current++;
+                      setVersions(entries);
+                      setSelected(undefined);
+                      setPreview(undefined);
+                      setConfirmDelete(false);
+                    });
+                  }}
+                >
+                  Delete
+                </Button>
+                <Button variant="outline" disabled={busy} onClick={() => setConfirmDelete(false)}>
+                  Cancel
+                </Button>
+              </fieldset>
             )}
             {naming && !readOnly && (
               <form

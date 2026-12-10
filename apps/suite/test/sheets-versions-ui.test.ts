@@ -209,3 +209,64 @@ it("disposes a late preview mount and reports engine failure", async () => {
   await mount(h(VersionPreview, { snapshot: snapshot() }));
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't preview");
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("deletes a selected version after confirmation, and only for writers (pr564 F7)", async () => {
+  const f = fixture();
+  const remove = vi.fn(async (_version: SheetVersion) => {});
+  const history = { ...f.history, remove };
+  const ui = await mount(h(SheetVersionHistory, { ...f.props, history }));
+  await click(versionButton());
+  await click(button("Delete this version"));
+  expect(document.querySelector('[aria-label="Confirm delete"]')?.textContent).toContain(
+    "can't be restored",
+  );
+  await click(button("Cancel"));
+  expect(document.querySelector('[aria-label="Confirm delete"]')).toBeNull();
+  // A failure keeps the version listed and the confirmation open for a retry.
+  remove.mockRejectedValueOnce(new Error("Precondition failed"));
+  await click(button("Delete this version"));
+  await click(button("Delete"));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("still available");
+  f.history.list.mockResolvedValueOnce([]);
+  await click(button("Delete"));
+  expect(remove).toHaveBeenLastCalledWith(f.version);
+  expect(document.querySelector('[aria-label="Spreadsheet versions"] button')).toBeNull();
+  expect(document.querySelector('[aria-label="Confirm delete"]')).toBeNull();
+  expect(document.querySelector(".sht-version-actions")).toBeNull();
+  await ui.unmount();
+
+  const viewer = fixture(true);
+  const blocked = await mount(
+    h(SheetVersionHistory, { ...viewer.props, history: { ...viewer.history, remove } }),
+  );
+  await click(versionButton());
+  expect(button("Delete this version").disabled).toBe(true);
+  await blocked.unmount();
+
+  // Without a remove operation the action is not offered.
+  const plain = fixture();
+  const none = await mount(h(SheetVersionHistory, plain.props));
+  await click(versionButton());
+  expect(() => button("Delete this version")).toThrow("Missing button");
+  await none.unmount();
+});
+
+it("closes the delete confirmation when restore or naming is chosen, and on permission loss", async () => {
+  const f = fixture();
+  const history = { ...f.history, remove: vi.fn(async () => {}) };
+  const ui = await mount(h(SheetVersionHistory, { ...f.props, history }));
+  await click(versionButton());
+  await click(button("Delete this version"));
+  await click(button("Restore this version"));
+  expect(document.querySelector('[aria-label="Confirm delete"]')).toBeNull();
+  await click(button("Delete this version"));
+  expect(document.querySelector('[aria-label="Confirm restore"]')).toBeNull();
+  await click(button("Name this version"));
+  expect(document.querySelector('[aria-label="Confirm delete"]')).toBeNull();
+  await click(button("Delete this version"));
+  expect(document.querySelector("form")).toBeNull();
+  await ui.render(h(SheetVersionHistory, { ...f.props, history, readOnly: true }));
+  expect(document.querySelector('[aria-label="Confirm delete"]')).toBeNull();
+  await ui.unmount();
+});

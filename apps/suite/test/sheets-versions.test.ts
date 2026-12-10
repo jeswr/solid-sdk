@@ -281,6 +281,50 @@ describe("JSON spreadsheet versions", () => {
   });
 });
 
+// AUTHORED-BY Claude Opus 5.5
+describe("deleting a version (pr564 F7)", () => {
+  it("deletes the sidecar then the snapshot, both conditionally, and refuses a renamed one", async () => {
+    const h = await fixture();
+    await h.history.capture("Keep");
+    await h.history.capture("Drop");
+    const versions = await h.history.list();
+    const drop = required(versions.find((v) => v.name === "Drop"));
+    // A rename elsewhere changes the sidecar ETag: the listed one no longer matches.
+    await h.history.name(drop, "Renamed");
+    await expect(h.history.remove(drop)).rejects.toThrow("412");
+    const renamed = required((await h.history.list()).find((v) => v.name === "Renamed"));
+    h.calls.length = 0;
+    await h.history.remove(renamed);
+    const deletes = h.calls.filter((c) => c.method === "DELETE");
+    expect(deletes.map((c) => c.url)).toEqual([
+      renamed.url,
+      renamed.url.replace(".meta.json", ".json"),
+    ]);
+    expect(deletes.every((c) => c.headers.has("if-match"))).toBe(true);
+    expect((await h.history.list()).map((v) => v.name)).toEqual(["Keep"]);
+  });
+
+  it("refuses view-only histories, foreign URLs and versions without a strong ETag", async () => {
+    const h = await fixture();
+    await h.history.capture("One");
+    const version = required((await h.history.list())[0]);
+    const viewer = createVersionHistory({
+      fetch: h.fetch,
+      container: h.book.container,
+      readOnly: true,
+    });
+    await expect(viewer.remove(version)).rejects.toThrow("View-only");
+    await expect(
+      h.history.remove({ ...version, url: `${h.book.container}workbook.json` }),
+    ).rejects.toThrow("Invalid spreadsheet version URL");
+    await expect(h.history.remove({ ...version, etag: 'W/"weak"' })).rejects.toThrow("strong ETag");
+    h.setHook((call) => (call.method === "HEAD" ? new Response(null, { status: 200 }) : undefined));
+    await expect(h.history.remove(version)).rejects.toThrow("strong ETag");
+    h.setHook(() => undefined);
+    expect(h.calls.filter((c) => c.method === "DELETE")).toEqual([]);
+  });
+});
+
 describe("orphan snapshot sweep (pr564 F7)", () => {
   const Day = 24 * 60 * 60 * 1000;
   const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

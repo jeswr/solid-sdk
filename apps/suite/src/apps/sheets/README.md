@@ -323,7 +323,9 @@ keeps them.
 
 File > Version history opens a side panel (a dialog on phones) with independent read-only engine previews.
 Viewers can browse and copy into a new spreadsheet. Editors can name current or earlier
-versions and restore after confirmation. Restore flushes pending edits, captures the current
+versions, restore after confirmation, and delete a version (named ones are never cleaned
+up) after confirmation: its sidecar first against the listed ETag, so a rename elsewhere
+refuses the delete, then its snapshot against a fresh strong ETag. Restore flushes pending edits, captures the current
 stored workbook even inside the automatic interval, and uses the normal ETag-guarded save
 queue and conflict reload path, including comment anchors and charts. A failed restore safety
 snapshot aborts the workbook write. Public shared history uses the same anonymous, redirect-refusing
