@@ -352,9 +352,10 @@ export class MailClient {
     });
   }
   async label(iri: string, folderIri: string, on: boolean): Promise<void> {
-    if (this.rootOf(iri) !== this.rootOf(folderIri))
+    const root = this.rootOf(iri);
+    if (root !== this.rootOf(folderIri))
       throw new TypeError("Labels must belong to the same account");
-    await setLabel(this.store, iri, folderIri, on);
+    await setLabel(this.store, root, iri, folderIri, on);
   }
   /**
    * Saves a new draft (no `draft`) or rewrites the version the caller read (its ETag); returns
