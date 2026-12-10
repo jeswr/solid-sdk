@@ -13,6 +13,7 @@ import {
 import { checkOwnerOnly, createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
 import { ensurePrivateContainerAccess } from "@jeswr/pod-access/roles";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
+import { StorageError } from "@jeswr/storage-client";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { Container } from "@solid/object";
@@ -83,6 +84,25 @@ function assertInlineContexts(value: unknown, context = false): void {
       assertInlineContexts(entry, key === "@context" || key === "@import");
   }
 }
+/** The folders Health makes inside its own folder; nothing else is Health's own when unsealed. */
+const HEALTH_FOLDERS = [
+  "observations/",
+  "records/",
+  "conditions/",
+  "medications/",
+  "immunisations/",
+  "workouts/",
+  "diary/",
+] as const;
+/**
+ * What Health found when its folder is not confirmed owner-only. `repairable` means the folder
+ * has no access document of its own (it only inherits) and holds nothing, or only Health's own
+ * empty folders: the state a first run leaves when it made the folder and setup then failed.
+ */
+export type HealthFolderState =
+  | { state: "private" }
+  | { state: "repairable" }
+  | { state: "not-repairable"; reason: "own-policy" | "contents" | "unknown" };
 /** The suite's RDF parse cap: a Health document or GPX route is never buffered beyond it. */
 export const MAX_HEALTH_BODY_BYTES = 16 * 1024 * 1024;
 /** Explicit pod scope + injected authenticated fetch; never uses a global transport. */
@@ -225,15 +245,57 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
   }
   async function initialize() {
     await createContainer(base);
-    for (const path of [
-      "observations/",
-      "records/",
-      "conditions/",
-      "medications/",
-      "immunisations/",
-      "workouts/",
-    ])
-      await createContainer(path);
+    for (const path of HEALTH_FOLDERS.slice(0, 6)) await createContainer(path);
+  }
+  /**
+   * Why the Health folder failed its owner-only check, read fail closed. Only the Health folder
+   * itself is examined: its own folders inherit its policy once it is sealed, and every write
+   * still verifies its destination. Any uncertainty is `unknown`, never `repairable`.
+   */
+  async function inspectFolder(): Promise<HealthFolderState> {
+    try {
+      const storage = await openStorage();
+      if ((await checkOwnerOnly({ storage, url: base, ownerWebId: owner })).private)
+        return { state: "private" };
+      // A folder with an access document of its own was set up by someone: never rewritten.
+      const link = (await storage.head(base)).links.get("acl")?.[0]?.target;
+      if (link === undefined) return { state: "not-repairable", reason: "unknown" };
+      const policy = assertWithinPodScope(storage.root, new URL(link, base).href);
+      try {
+        await storage.head(policy);
+        return { state: "not-repairable", reason: "own-policy" };
+      } catch (error) {
+        if (!(error instanceof StorageError && error.code === "not-found")) throw error;
+      }
+      for (const child of await listing(base)) {
+        const name = child.slice(base.length);
+        if (!HEALTH_FOLDERS.some((folder) => folder === name) || (await listing(name)).length)
+          return { state: "not-repairable", reason: "contents" };
+      }
+      return { state: "repairable" };
+    } catch {
+      return { state: "not-repairable", reason: "unknown" };
+    }
+  }
+  /**
+   * Seals a Health folder left without an access document of its own (a first run made it and
+   * its owner-only setup failed before the tab closed). Call it only after the owner confirmed
+   * it. It inspects the folder again first and refuses anything but `repairable`, so a folder
+   * someone shared on purpose, or one holding data Health did not put there, is never rewritten.
+   * Resolves once the folder is confirmed owner-only; throws HealthPrivacyError otherwise.
+   */
+  async function sealFolder() {
+    if ((await inspectFolder()).state !== "repairable") throw new HealthPrivacyError(false, true);
+    // As for a folder this store just created: nothing of Health's is in it yet.
+    await refuseUnlessPrivate(
+      async () =>
+        (
+          await ensurePrivateContainerAccess(accessSession, base, {
+            created: true,
+            storage: await openStorage(),
+          })
+        ).private,
+    );
   }
   async function listing(path: string): Promise<string[]> {
     try {
@@ -362,6 +424,8 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     write,
     confirm,
     initialize,
+    inspectFolder,
+    sealFolder,
     addObservation,
     metric,
     saveRecord,

@@ -45,6 +45,18 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   `HealthIoError` with status 412; read errors retain `RdfFetchError` status. Missing list/shard
   documents are empty; other errors propagate. `write()` is the low-level conditional writer for
   existing paths and caller-batched documents; initialize containers before creating documents.
+- Unsealed Health folder: a first run that made `health/` and then failed its owner-only setup
+  (the tab closed before a retry) leaves a folder that later runs only verify, so it is refused
+  for good. `inspectFolder()` reads why the folder is not private, fail closed: `repairable`
+  only when the folder has no access document of its own (its ACL link HEADs 404) and lists
+  nothing, or only Health's own folders (`observations/` … `diary/`) that are themselves empty;
+  `own-policy` and `contents` are left as they are; any uncertainty is `unknown`.
+  `sealFolder()`, called only after the owner confirms in `FolderRepair`, inspects again and
+  then provisions owner-only grants as for a folder the store just created. It never touches a
+  folder with its own policy or with files, and sealing does not undo any reading that the
+  inherited policy allowed before. Only `health/` itself is examined: its folders inherit its
+  policy once sealed, and every write still verifies its destination. A file added between the
+  inspection and the ACL write ends up owner-only too.
 - Store operations: `addObservation(id, sample)`, `metric(kind, range)`,
   `saveRecord(id, input, precondition)`, `loadRecords(kind)`, `importGpx(id, xml)`,
   `loadWorkouts(connectorPaths?)`, `read(path)`, `write(path, document, precondition, options?)`,
