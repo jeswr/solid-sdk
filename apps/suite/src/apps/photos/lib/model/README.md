@@ -60,9 +60,12 @@ pixels and supplies dimensions. WebP EXIF fields are omitted, and thumbnail orie
 to 1.
 
 MP4, MOV and WebM share this upload path and use encoder dimensions with orientation 1.
-MP4/MOV capture dates, legacy QuickTime coordinates and movie duration come from `mp4.ts`;
-sidecars fill missing capture fields and the encoder fills missing duration. WebM uses sidecars
-and encoder metadata directly. The bounded BMFF walker supports ordinary, extended and to-end
+MP4/MOV capture dates, QuickTime `©xyz` coordinates (or, when there are none, a 3GPP `loci`
+box as FFmpeg writes) and movie duration come from `mp4.ts`; sidecars fill missing location and
+caption, and a sidecar capture time wins over the movie's `mvhd` time, which is often the
+encode time and is read as UTC (sst-7elv F10). The encoder fills missing duration; a video
+whose browser duration is unknown (MediaRecorder WebM) gets no duration and a first-frame
+thumbnail (F7). WebM uses sidecars and encoder metadata directly. The bounded BMFF walker supports ordinary, extended and to-end
 box sizes, both movie-header versions and the 1904 epoch, QuickTime and ISO `meta` layouts,
 and zero terminators inside containers only when followed entirely by zero padding. Nested
 size-0 boxes with nonzero bytes are ambiguous with terminators and are refused; top-level

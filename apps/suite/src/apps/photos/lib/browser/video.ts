@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import type { Dimensions, ThumbnailPlan } from "../model";
 
 function waitFor(video: HTMLVideoElement, event: string, signal: AbortSignal): Promise<void> {
@@ -79,9 +80,10 @@ export function videoDimensions(blob: Blob): Promise<Dimensions> {
 
 export function videoThumbnail(blob: Blob, plan: ThumbnailPlan): Promise<Blob> {
   return withVideo(blob, async (video, signal) => {
-    if (!Number.isFinite(video.duration) || video.duration < 0)
-      throw new Error("This video's duration is unavailable. Try another video.");
-    const time = Math.min(1, video.duration / 2);
+    // MediaRecorder WebM has no duration element and browsers report Infinity: such a video
+    // gets its first frame as the thumbnail and no schema:duration (sst-7elv F7).
+    const time =
+      Number.isFinite(video.duration) && video.duration > 0 ? Math.min(1, video.duration / 2) : 0;
     video.preload = "auto";
     if (time > 0) {
       const sought = waitFor(video, "seeked", signal);

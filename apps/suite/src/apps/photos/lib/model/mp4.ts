@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /** Bounded ISO BMFF metadata reader and in-place privacy rebuild. */
 export interface VideoMetadata {
   created?: string;
@@ -151,9 +152,32 @@ function location(bytes: Uint8Array, box: Box): VideoMetadata["location"] {
     : undefined;
 }
 
+/**
+ * The 3GPP `loci` box (3GPP TS 26.244), which FFmpeg's MP4 muxer writes for a location: a
+ * FullBox with a language, a null-terminated name (UTF-8, or UTF-16 after a byte order mark),
+ * a role byte, then longitude, latitude and altitude as signed 16.16 fixed-point degrees.
+ */
+function locationInformation(bytes: Uint8Array, box: Box): VideoMetadata["location"] {
+  let offset = box.payload + 6;
+  const utf16 = bytes[offset] === 0xfe && bytes[offset + 1] === 0xff;
+  for (let step = utf16 ? 2 : 1; ; offset += step) {
+    if (offset + step > box.end) return undefined;
+    if (bytes[offset] === 0 && (!utf16 || bytes[offset + 1] === 0)) break;
+  }
+  offset += utf16 ? 3 : 2;
+  if (offset + 8 > box.end) return undefined;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const long = view.getInt32(offset) / 65536;
+  const lat = view.getInt32(offset + 4) / 65536;
+  return Math.abs(lat) <= 90 && Math.abs(long) <= 180
+    ? { lat: lat || 0, long: long || 0 }
+    : undefined;
+}
+
 export function readVideoMetadata(input: Uint8Array | ArrayBuffer): VideoMetadata {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const result: VideoMetadata = {};
+  let located: VideoMetadata["location"];
   try {
     for (const box of boxes(bytes)) {
       if (box.type === "mvhd" && box.parent === "moov")
@@ -162,10 +186,13 @@ export function readVideoMetadata(input: Uint8Array | ArrayBuffer): VideoMetadat
         const point = location(bytes, box);
         if (point) result.location = point;
       }
+      // A QuickTime/ISO 6709 location wins; a 3GPP one is read when there is no other.
+      if (box.type === "loci") located ??= locationInformation(bytes, box);
     }
   } catch {
     return {};
   }
+  if (!result.location && located) result.location = located;
   return result;
 }
 
