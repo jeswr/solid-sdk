@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import type { RecurrenceRule as EditorRule } from "@jeswr/suite-ui/date-time/model";
 import { describe, expect, it } from "vitest";
 import {
@@ -89,6 +90,12 @@ describe("detail recurrence adapter", () => {
     { freq: "DAILY", interval: 1, count: 1, until: "2027-01-01" },
   ])("rejects unrepresentable/invalid editor patterns %j", (rule) => {
     expect(() => fromEditorRule(rule, due)).toThrow();
+  });
+  it.each<EditorRule>([
+    { freq: "MONTHLY", interval: 1, byDay: ["MO", "TU"], bySetPos: 2 } as EditorRule,
+    { freq: "MONTHLY", interval: 1, byDay: ["MO"], bySetPos: 3, byMonthDay: [4] } as EditorRule,
+  ])("reports an ordinal the model cannot hold as a RangeError (int10 533-5) %j", (rule) => {
+    expect(() => fromEditorRule(rule, due)).toThrow(RangeError);
   });
   it("validates model rules on read", () => {
     expect(() => toEditorRule({ frequency: "MONTHLY", byMonthDay: -1 })).toThrow();
