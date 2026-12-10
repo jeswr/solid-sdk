@@ -619,6 +619,77 @@ it("confirms only the images of the address finally published (sst-yavk)", async
   expect(confirmed.every((url) => url.startsWith(`${ROOT}docs/birds-2`))).toBe(true);
 });
 
+/** Answer 412 to the first create of `birds.ttl`, as when another document took the address. */
+function collideOnce(f: Awaited<ReturnType<typeof fixture>>, after?: () => void) {
+  let collided = false;
+  f.http.mockImplementation(async (url, init) => {
+    if (!collided && init?.method === "PUT" && String(url) === `${ROOT}docs/birds.ttl`) {
+      collided = true;
+      after?.();
+      return new Response(null, { status: 412 });
+    }
+    return f.pod.fetch(url, init);
+  });
+}
+const birdsOnly = (f: Awaited<ReturnType<typeof fixture>>) =>
+  reserved(f).filter(
+    (url) => url.startsWith(`${ROOT}docs/birds/`) || url === `${ROOT}docs/birds.ttl`,
+  );
+
+it("removes the folders and images of a complete reservation given up after a 412", async () => {
+  const f = await fixture();
+  collideOnce(f);
+  const document = await f.convert(note, "copy", f.dependencies);
+  expect(document.url).toBe(`${ROOT}docs/birds-2.ttl`);
+  expect(birdsOnly(f)).toEqual([]);
+  expect(f.images().every(([url]) => url.startsWith(`${ROOT}docs/birds-2/`))).toBe(true);
+  expect(f.images()).toHaveLength(2);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+});
+
+it("releases the given-up reservation when the next address fails before its images", async () => {
+  const f = await fixture();
+  let failNext = false;
+  collideOnce(f, () => {
+    failNext = true;
+  });
+  const collide = f.http.getMockImplementation();
+  f.http.mockImplementation(async (url, init) => {
+    if (failNext && init?.method === "PUT" && String(url) === `${ROOT}docs/birds-2/`)
+      throw new Error("Offline");
+    return collide?.(url, init) as Promise<Response>;
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Offline");
+  expect(birdsOnly(f)).toEqual([]);
+  expect(f.images()).toEqual([]);
+});
+
+it("keeps the given-up reservation's durable record while the pod cannot be reached", async () => {
+  const f = await fixture();
+  let unreachable = false;
+  collideOnce(f, () => {
+    unreachable = true;
+  });
+  const collide = f.http.getMockImplementation();
+  f.http.mockImplementation(async (url, init) => {
+    if (unreachable && init?.method === "HEAD" && String(url) === `${ROOT}docs/birds.ttl`)
+      throw new Error("Offline");
+    return collide?.(url, init) as Promise<Response>;
+  });
+  const document = await f.convert(note, "copy", f.dependencies);
+  expect(document.url).toBe(`${ROOT}docs/birds-2.ttl`);
+  const records = Object.values(ledger());
+  expect(records).toHaveLength(1);
+  expect(records[0]?.reservation).toBe(`${ROOT}docs/birds.ttl`);
+  expect(records[0]?.images).toHaveLength(2);
+  // A later session removes them.
+  fromClosedSession();
+  f.http.mockImplementation((...args) => f.pod.fetch(...args));
+  await sweep(f);
+  expect(birdsOnly(f)).toEqual([]);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+});
+
 // Review r2-A: a sweep keeps its record while the pod refuses for now, and a rollback always
 // deletes conditionally.
 it.each([

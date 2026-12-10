@@ -128,6 +128,12 @@ interface Conversion {
    * failed part-way). They belong to no reservation, so each run removes them at its end.
    */
   partial: Set<string>;
+  /**
+   * The complete reservation (its document URL) this copy last prepared images for. When the
+   * Docs store gives it up after a 412 on the document and moves to another address, its
+   * folders and images belong to nothing: `releaseReplaced` removes them.
+   */
+  reserved?: string | undefined;
   running?: boolean;
   abandoned?: boolean;
   /**
@@ -327,6 +333,38 @@ function writeLedger(
   }
 }
 
+/**
+ * Remove the folders and images of a complete reservation the Docs store gave up (a 412 on the
+ * document made it move to another address), once the copy holds another reservation or none.
+ * Its images are forgotten by the copy, and a separate durable record keeps the clean-up for a
+ * later session while the pod cannot be reached. A document published at that address meanwhile
+ * keeps everything (`removeLeftovers`).
+ */
+async function releaseReplaced(conversion: Conversion, fetchImpl: typeof fetch, podRoot: string) {
+  const replaced = conversion.reserved;
+  const current = conversion.document?.url ?? conversion.preparation?.reservation?.url;
+  if (!replaced || replaced === current) return;
+  delete conversion.reserved;
+  const { assets } = docContainerUrls(replaced);
+  const images = createdImages(conversion)
+    .filter(([src]) => src.startsWith(assets))
+    .map(([src, etag]): [string, string] => [src, etag]);
+  for (const [key] of [...conversion.uploads].filter(([, upload]) =>
+    String(upload.src).startsWith(assets),
+  ))
+    conversion.uploads.delete(key);
+  const { webId } = conversion.owner;
+  const id = crypto.randomUUID();
+  writeLedger(webId, podRoot, (ledger) => {
+    ledger[id] = { at: Date.now(), reservation: replaced, images, folders: [] };
+  });
+  record(conversion);
+  if (!(await removeLeftovers(replaced, images, fetchImpl, podRoot)))
+    writeLedger(webId, podRoot, (ledger) => {
+      delete ledger[id];
+    });
+}
+
 /** Write (or drop) this copy's durable record from what it currently holds in Docs. */
 function record(conversion: Conversion) {
   const reservation = conversion.document ? undefined : conversion.preparation?.reservation?.url;
@@ -466,11 +504,9 @@ export function createNoteDocsConverter() {
       const { assets } = docContainerUrls(document.url);
       const written = [
         [document.url, document.etag ?? undefined] as const,
-        ...[...uploads.values()].flatMap((upload) =>
-          upload.src?.startsWith(assets)
-            ? [[upload.src, upload.created ?? undefined] as const]
-            : [],
-        ),
+        ...[...uploads.values()]
+          .filter((upload) => String(upload.src).startsWith(assets))
+          .map((upload) => [upload.src as string, upload.created ?? undefined] as const),
       ];
       for (const [url, etag] of written)
         if (!(await confirmPrivateWrite(url, etag).catch(() => false))) {
@@ -492,6 +528,11 @@ export function createNoteDocsConverter() {
       const reserved = new URL("..", assets).href;
       for (const folder of conversion.partial)
         if (folder.startsWith(reserved)) conversion.partial.delete(folder);
+      if (!conversion.document) {
+        // A reservation given up after a 412 is released before this one fills.
+        await releaseReplaced(conversion, fetchImpl, podRoot);
+        conversion.reserved = conversion.preparation?.reservation?.url;
+      }
       record(conversion);
       // The verifier takes a prospective document URL, not a container: probe a child.
       await requireOwnerOnly(`${assets}${crypto.randomUUID()}`);
@@ -568,6 +609,7 @@ export function createNoteDocsConverter() {
           404
       ) {
         delete conversion.preparation;
+        delete conversion.reserved;
         uploads.clear();
         record(conversion);
       }
@@ -579,6 +621,8 @@ export function createNoteDocsConverter() {
         podRoot,
         webId,
       }).create(input, undefined, conversion.preparation);
+      // Published: its folders and images belong to the document now.
+      delete conversion.reserved;
       // A lost publication response may recover an older snapshot after the note was edited.
       if (
         conversion.document.data.body !== preparedBody ||
@@ -607,6 +651,7 @@ export function createNoteDocsConverter() {
     // Removed, or left deliberately (no longer ours): the record goes. Kept only if unreachable.
     if (!(await conversion.cleanup?.())) {
       delete conversion.preparation;
+      delete conversion.reserved;
       conversion.uploads.clear();
     }
     record(conversion);
@@ -649,6 +694,9 @@ export function createNoteDocsConverter() {
       throw error;
     } finally {
       current.running = false;
+      // A reservation given up after a 412, with no later one prepared (the next address
+      // failed before its images), is released here.
+      await releaseReplaced(current, fetchImpl, podRoot);
       const folders = [...current.partial];
       current.partial.clear();
       for (const folder of await removePartialFolders(folders, fetchImpl, podRoot))
