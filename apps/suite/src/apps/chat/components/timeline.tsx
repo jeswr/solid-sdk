@@ -42,6 +42,8 @@ import { MessageText } from "./message-text";
 type TimelineMessage = Message & {
   status?: "sending" | "failed" | undefined;
   unsaved?: true | undefined;
+  stale?: true | undefined;
+  queueId?: string | undefined;
 };
 const REACTION_EMOJI = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "👀"];
 function ReactionChoices({ react }: { react: (emoji: string) => void }) {
@@ -213,14 +215,27 @@ function MessageArticle({
         {message.status === "failed" && (
           <div className="chat-send-failure" role="status">
             <span>
-              {message.unsaved
-                ? "Couldn't send message. It wasn't saved for offline sending."
-                : "Couldn't send message."}
+              {message.stale
+                ? "Not sent: this message was written over a day ago, and the room may have changed since. Retry sends it to the room as it is now."
+                : message.unsaved
+                  ? "Couldn't send message. It wasn't saved for offline sending."
+                  : "Couldn't send message."}
             </span>
             <Button size="sm" variant="outline" onClick={() => retry(message.id)}>
               Retry
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => discard(message.id)}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                discard(message.id);
+                // Discard cannot stop a request another tab already has on the wire (#601 F11).
+                if (message.queueId)
+                  toast(
+                    "Message discarded. If another open tab was already sending it, it may still arrive.",
+                  );
+              }}
+            >
               Discard
             </Button>
           </div>

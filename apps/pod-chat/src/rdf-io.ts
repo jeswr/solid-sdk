@@ -106,9 +106,10 @@ export async function writeRdf(
  * child container's PUT never precedes its parent's (no spurious 409).
  *
  * @param fetchImpl - pod-auth's `auth.fetch` for authenticated writes; defaults to public global fetch.
+ * @returns `true` when this call created the container, `false` when it already existed.
  * @throws ResourceWriteError on any non-2xx that is not the conditional `412`.
  */
-export async function ensureContainer(url: string, fetchImpl?: typeof fetch): Promise<void> {
+export async function ensureContainer(url: string, fetchImpl?: typeof fetch): Promise<boolean> {
   const headers: Record<string, string> = {
     "content-type": "text/turtle",
     link: '<http://www.w3.org/ns/ldp#Container>; rel="type"',
@@ -118,7 +119,8 @@ export async function ensureContainer(url: string, fetchImpl?: typeof fetch): Pr
   const res = fetchImpl ? await fetchImpl(url, init) : await fetch(url, init);
   // 2xx = freshly created; 412 = the conditional create's "already exists". A 409
   // means the server could NOT create it (e.g. missing parent) → propagate it.
-  if (res.ok || res.status === 412) return;
+  if (res.ok) return true;
+  if (res.status === 412) return false;
   throw new ResourceWriteError(url, res.status);
 }
 

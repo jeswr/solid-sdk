@@ -1,16 +1,17 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
-import { describe, expect, it } from "vitest";
-import { OutOfScopeError } from "./errors.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NotOwnerOnlyError, OutOfScopeError } from "./errors.js";
 import {
   CHAT_SLUG,
   type ChatStore,
   createChatStore,
   MESSAGES_SLUG,
   nameFromUrl,
+  OWNER_ONLY_TTL_MS,
   ROOMS_SLUG,
   toSlug,
 } from "./store.js";
-import { mockFetch, normaliseHeaders } from "./test-helpers.js";
+import { mockFetch, normaliseHeaders, ownerOnlyRoles } from "./test-helpers.js";
 import { CHAT_ROOM_CLASS } from "./vocab.js";
 
 const WEBID = "https://alice.pod/profile/card#me";
@@ -21,6 +22,20 @@ const MESSAGES = "https://alice.pod/pod-chat/messages/";
 const ROOM = "https://alice.pod/pod-chat/rooms/general.ttl";
 const MSG = "https://alice.pod/pod-chat/messages/m1.ttl";
 const BOB = "https://bob.pod/profile/card#me";
+
+const roles = vi.hoisted(() => ({ ensurePrivateContainerAccess: vi.fn() }));
+vi.mock("@jeswr/pod-access/roles", () => roles);
+const storageClient = vi.hoisted(() => ({ createPodClient: vi.fn() }));
+vi.mock("@jeswr/storage-client", () => storageClient);
+const STORAGE = { id: "storage-client" };
+
+beforeEach(() => {
+  const ownerOnly = ownerOnlyRoles();
+  roles.ensurePrivateContainerAccess
+    .mockReset()
+    .mockImplementation(ownerOnly.ensurePrivateContainerAccess);
+  storageClient.createPodClient.mockReset().mockResolvedValue({ storage: STORAGE });
+});
 
 function store(fetchImpl?: typeof fetch): ChatStore {
   return createChatStore({ podRoot: POD, webId: WEBID, fetchImpl });
@@ -518,6 +533,143 @@ describe("ensureContainers", () => {
     }) as typeof fetch;
     await store(fetchImpl).ensureContainers();
     expect(seen).toEqual([CHAT, ROOMS, MESSAGES]);
+  });
+});
+
+describe("ensureContainers owner-only access (sst-plbj)", () => {
+  /** A pod whose container PUTs answer `status` per URL (201 = created, 412 = existed). */
+  function pod(statuses: Record<string, number>) {
+    const seen: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      seen.push(`${init?.method ?? "GET"} ${url}`);
+      return new Response(null, { status: statuses[url] ?? 412 });
+    }) as typeof fetch;
+    return { fetchImpl, seen };
+  }
+  const refused = {
+    private: false,
+    reasons: [{ subject: "public", modes: ["read"], reason: "non-owner" }],
+  };
+  const checked = () =>
+    roles.ensurePrivateContainerAccess.mock.calls.map((c) => [c[1], c[2].created]);
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("asks pod-access to seal a just-created pod-chat/, then verifies every container", async () => {
+    const { fetchImpl } = pod({ [CHAT]: 201, [ROOMS]: 201, [MESSAGES]: 201 });
+    await store(fetchImpl).ensureContainers();
+    expect(checked()).toEqual([
+      [CHAT, true],
+      [ROOMS, false],
+      [MESSAGES, false],
+    ]);
+    const [session, , options] = roles.ensurePrivateContainerAccess.mock.calls[0] ?? [];
+    expect(session).toEqual({ fetch: fetchImpl, storageUrl: POD, webId: WEBID, mode: "solid" });
+    expect(options.storage).toBe(STORAGE);
+    expect(storageClient.createPodClient).toHaveBeenCalledTimes(1);
+    expect(storageClient.createPodClient).toHaveBeenCalledWith({ fetch: fetchImpl, storage: POD });
+  });
+
+  it("only verifies (never seals) a pod-chat/ that already existed", async () => {
+    await store(pod({}).fetchImpl).ensureContainers();
+    expect(checked()).toEqual([
+      [CHAT, false],
+      [ROOMS, false],
+      [MESSAGES, false],
+    ]);
+  });
+
+  it("refuses an existing pod-chat/ that is not owner-only, before creating anything inside it", async () => {
+    roles.ensurePrivateContainerAccess.mockResolvedValue(refused);
+    const { fetchImpl, seen } = pod({});
+    const err = await store(fetchImpl)
+      .ensureContainers()
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(NotOwnerOnlyError);
+    expect(err.url).toBe(CHAT);
+    expect(seen).toEqual([`PUT ${CHAT}`]);
+  });
+
+  it("refuses a sub-container that is not owner-only", async () => {
+    roles.ensurePrivateContainerAccess.mockImplementation(async (_s: unknown, url: string) =>
+      url === MESSAGES ? refused : { private: true },
+    );
+    const err = await store(pod({}).fetchImpl)
+      .ensureContainers()
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(NotOwnerOnlyError);
+    expect(err.url).toBe(MESSAGES);
+  });
+
+  it("fails closed when the access check throws, keeping the cause", async () => {
+    const cause = new Error("unsupported");
+    roles.ensurePrivateContainerAccess.mockRejectedValue(cause);
+    const err = await store(pod({}).fetchImpl)
+      .ensureContainers()
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(NotOwnerOnlyError);
+    expect(err.cause).toBe(cause);
+  });
+
+  it("fails closed when the storage cannot be opened, and opens it again next time", async () => {
+    const cause = new Error("no-storage-link");
+    storageClient.createPodClient.mockRejectedValueOnce(cause);
+    const s = store(pod({}).fetchImpl);
+    const err = await s.ensureContainers().catch((e) => e);
+    expect(err).toBeInstanceOf(NotOwnerOnlyError);
+    expect(err.cause).toBe(cause);
+    expect(roles.ensurePrivateContainerAccess).not.toHaveBeenCalled();
+    await s.ensureContainers();
+    expect(storageClient.createPodClient).toHaveBeenCalledTimes(2);
+    expect(roles.ensurePrivateContainerAccess).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses to write a message when the container is not owner-only", async () => {
+    roles.ensurePrivateContainerAccess.mockResolvedValue(refused);
+    const { fetchImpl, seen } = pod({});
+    await expect(store(fetchImpl).postMessage({ content: "hi" } as never)).rejects.toBeInstanceOf(
+      NotOwnerOnlyError,
+    );
+    expect(seen.some((s) => s.startsWith(`PUT ${MESSAGES}`) && s !== `PUT ${MESSAGES}`)).toBe(
+      false,
+    );
+  });
+
+  it("retries after a failure and trusts a pass only for OWNER_ONLY_TTL_MS", async () => {
+    vi.useFakeTimers();
+    roles.ensurePrivateContainerAccess.mockRejectedValueOnce(new Error("offline"));
+    const s = store(pod({}).fetchImpl);
+    await expect(s.ensureContainers()).rejects.toBeInstanceOf(NotOwnerOnlyError);
+    await s.ensureContainers();
+    vi.advanceTimersByTime(OWNER_ONLY_TTL_MS - 1);
+    await s.ensureContainers();
+    expect(roles.ensurePrivateContainerAccess).toHaveBeenCalledTimes(4);
+    vi.advanceTimersByTime(1);
+    await s.ensureContainers();
+    expect(roles.ensurePrivateContainerAccess).toHaveBeenCalledTimes(7);
+    // The storage client is opened once and reused across checks.
+    expect(storageClient.createPodClient).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads access through the global fetch when no fetch is injected", async () => {
+    const original = globalThis.fetch;
+    const seen: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      seen.push(String(input));
+      return new Response(null, { status: 412 });
+    }) as typeof fetch;
+    try {
+      await store().ensureContainers();
+      const session = roles.ensurePrivateContainerAccess.mock.calls[0]?.[0];
+      await session.fetch(`${CHAT}.acl`, { method: "HEAD" });
+      expect(seen).toEqual([CHAT, ROOMS, MESSAGES, `${CHAT}.acl`]);
+      expect(storageClient.createPodClient.mock.calls[0]?.[0].fetch).toBe(session.fetch);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });
 

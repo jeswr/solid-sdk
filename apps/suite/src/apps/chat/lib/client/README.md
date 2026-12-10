@@ -27,7 +27,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   (including 5xx, 429, fetch errors and pod discovery) fails the row, which waits for Retry or
   Discard. The pod client is created once per connection. Without a working IndexedDB (no
   factory, a failed open, or a failed enqueue) rows are kept in memory and sent directly, with
-  the same Retry and Discard. Legacy localStorage queues are imported once (including failed
+  the same Retry and Discard; each also keeps a copy in the legacy localStorage envelope until
+  it is sent or discarded, so it survives Chat unmounting or a reload. A row for a room outside
+  the user's storage keeps no copy (it says it wasn't saved for offline sending), and the import
+  skips a copy whose row this tab is already sending directly. Legacy localStorage queues are imported once (including failed
   status); a rejected entry is skipped, and every processed per-room key, including empty,
   invalid or non-array ones, is removed. Successful and timeline-acknowledged entries are pruned
   from IndexedDB.
@@ -35,7 +38,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   replay across tabs; without them the SDK serializes within a realm, and the model's duplicate
   check and conditional day writes protect stable message identities during competing replays.
   Discard removes the queued intent across tabs. A request already in flight in another tab
-  may still post the message; discard does not retract a message from the room.
+  may still post the message (the Discard notice says so); discard does not retract a message
+  from the room. A message written more than a day ago (`STALE_INTENT_MS`) is never delivered
+  by itself: the room's members or access may have changed since, so its row fails with Retry,
+  and Retry in that tab is the confirmation that sends it to the room as it is now.
 - Messages expose `reactions` aggregated by distinct actor and emoji, with `reactedByMe`
   for the current WebID. `react(room, messageId, emoji)` reads the current day and toggles
   one Like on, or appends Undos for all matching active Likes by that WebID (re-reading the

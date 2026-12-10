@@ -51,3 +51,22 @@ export class OutOfScopeError extends PodChatError {
     this.name = "OutOfScopeError";
   }
 }
+
+/**
+ * A Pod-Chat container is not the owner's alone (or its access could not be
+ * read), so the store refuses to write chat data into it. A container this
+ * store just created is made owner-only first; one that already existed is
+ * only verified, never rewritten, so access someone set on purpose is kept.
+ */
+export class NotOwnerOnlyError extends PodChatError {
+  constructor(
+    readonly url: string,
+    options?: ErrorOptions,
+  ) {
+    super(
+      `Refusing to store chat data in ${url}: other people may be able to read or change it. Make the folder private to you, then try again.`,
+      options,
+    );
+    this.name = "NotOwnerOnlyError";
+  }
+}
