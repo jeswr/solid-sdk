@@ -294,16 +294,24 @@ export function createVersionHistory(options: {
      * Delete a version the way prune does (pr564 F7): its sidecar first, conditional on the
      * ETag the list showed, so a concurrent rename refuses the delete, then its snapshot,
      * conditional on a fresh strong ETag. A snapshot left behind by a failed second delete is
-     * unlisted and the orphan sweep removes it later.
+     * unlisted and the orphan sweep removes it later. A sidecar whose snapshot is already
+     * gone (404 or 410) is deleted on its own, so such a version can still be removed.
      */
     async remove(version: SheetVersion) {
       writable();
       const url = metadataUrl(version.url);
       const etag = validator(version.etag);
       const snapshotUrl = url.replace(".meta.json", ".json");
-      const snapshot = await request(snapshotUrl, { method: "HEAD" });
-      const snapshotEtag = validator(snapshot.headers.get("etag"));
+      let snapshotEtag: string | undefined;
+      try {
+        const snapshot = await request(snapshotUrl, { method: "HEAD" });
+        snapshotEtag = validator(snapshot.headers.get("etag"));
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        if (status !== 404 && status !== 410) throw error;
+      }
       await request(url, { method: "DELETE", headers: { "If-Match": etag } });
+      if (snapshotEtag === undefined) return;
       await request(snapshotUrl, { method: "DELETE", headers: { "If-Match": snapshotEtag } });
     },
     /** Capture the stored baseline before overwriting it, and acknowledge only accepted saves. */

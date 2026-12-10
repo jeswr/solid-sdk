@@ -304,6 +304,39 @@ describe("deleting a version (pr564 F7)", () => {
     expect((await h.history.list()).map((v) => v.name)).toEqual(["Keep"]);
   });
 
+  it.each([
+    404, 410,
+  ])("deletes just the sidecar when the snapshot is already gone (%i)", async (status) => {
+    const h = await fixture();
+    await h.history.capture("Keep");
+    await h.history.capture("Orphaned");
+    const orphaned = required((await h.history.list()).find((v) => v.name === "Orphaned"));
+    const snapshotUrl = orphaned.url.replace(".meta.json", ".json");
+    h.setHook((call) =>
+      call.method === "HEAD" && call.url === snapshotUrl
+        ? new Response(null, { status })
+        : undefined,
+    );
+    h.calls.length = 0;
+    await h.history.remove(orphaned);
+    h.setHook(() => undefined);
+    const deletes = h.calls.filter((c) => c.method === "DELETE");
+    expect(deletes.map((c) => c.url)).toEqual([orphaned.url]);
+    expect(deletes[0]?.headers.get("if-match")).toBe(orphaned.etag);
+    expect((await h.history.list()).map((v) => v.name)).toEqual(["Keep"]);
+  });
+
+  it("keeps the sidecar when the snapshot check fails for another reason", async () => {
+    const h = await fixture();
+    await h.history.capture("One");
+    const version = required((await h.history.list())[0]);
+    h.setHook((call) => (call.method === "HEAD" ? new Response(null, { status: 503 }) : undefined));
+    await expect(h.history.remove(version)).rejects.toThrow("503");
+    h.setHook(() => undefined);
+    expect(h.calls.filter((c) => c.method === "DELETE")).toEqual([]);
+    expect((await h.history.list()).map((v) => v.name)).toEqual(["One"]);
+  });
+
   it("refuses view-only histories, foreign URLs and versions without a strong ETag", async () => {
     const h = await fixture();
     await h.history.capture("One");
