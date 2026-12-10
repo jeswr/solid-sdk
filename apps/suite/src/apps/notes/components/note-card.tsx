@@ -15,6 +15,8 @@ import { ShareNote } from "./share-note";
 /** Spec: a card shows the first six lines; the grapheme cap bounds one very long line. */
 const EXCERPT_LINES = 6;
 const EXCERPT_GRAPHEMES = 400;
+const OFFLINE_SAVED =
+  "Saved on this device. The change will be made in your notes when you're back online.";
 
 import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
@@ -84,9 +86,7 @@ export function NoteCard({
     run(async () => {
       if (connection === "online") return move(note, action);
       offlineChanges.queue([note], { type: action });
-      toast.success(
-        "Saved on this device. The change will be made in your notes when you're back online.",
-      );
+      toast.success(OFFLINE_SAVED);
     });
   return (
     <article
@@ -226,7 +226,18 @@ export function NoteCard({
               <LabelPicker
                 disabled={busy || pending}
                 value={note.labels}
-                onChange={(labels) => run(() => mutations.save(note, { labels }))}
+                onChange={(labels) =>
+                  connection === "online"
+                    ? run(() => mutations.save(note, { labels }))
+                    : run(async () => {
+                        // Offline, each added or removed label waits on this device.
+                        for (const label of labels.filter((name) => !note.labels.includes(name)))
+                          offlineChanges.queue([note], { type: "addLabel", label });
+                        for (const label of note.labels.filter((name) => !labels.includes(name)))
+                          offlineChanges.queue([note], { type: "removeLabel", label });
+                        toast.success(OFFLINE_SAVED);
+                      })
+                }
               />
               <NoteDocsActions
                 disabled={busy || pending}

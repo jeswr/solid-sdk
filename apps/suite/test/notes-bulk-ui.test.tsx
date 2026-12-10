@@ -434,6 +434,25 @@ it("keeps a card's move made offline on the device instead of writing it", async
     type: "archive",
   });
   expect(mocks.toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Saved on this device/));
+  await click(button("Edit note labels", card));
+  await fill("New label", "Trip");
+  await click(
+    button("Add label", document.querySelector('[aria-label="Note labels"]') as HTMLElement),
+  );
+  expect(mocks.context.offlineChanges.queue).toHaveBeenLastCalledWith([saved("Beta")], {
+    type: "addLabel",
+    label: "Trip",
+  });
+  const tag = [
+    ...document.querySelectorAll<HTMLButtonElement>('[aria-label="Note labels"] button'),
+  ].find((element) => /Remove Work/i.test(element.getAttribute("aria-label") ?? ""));
+  expect(tag, "remove Work").toBeDefined();
+  await click(tag as HTMLButtonElement);
+  expect(mocks.context.offlineChanges.queue).toHaveBeenLastCalledWith([saved("Beta")], {
+    type: "removeLabel",
+    label: "Work",
+  });
+  expect(mocks.context.mutations.save).not.toHaveBeenCalled();
 });
 
 it("reports notes whose offline change this device couldn't keep, and never deletes forever offline", async () => {

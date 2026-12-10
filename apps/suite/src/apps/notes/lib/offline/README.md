@@ -75,7 +75,9 @@ device.
 
 Offline, the selection toolbar keeps archive, unarchive, Move to trash, Restore and label
 changes on this device instead of disabling them (`state/offline-changes.ts`); pin and colour
-were already device preferences, and Delete forever still needs a connection. Each note gets
+were already device preferences, and Delete forever still needs a connection. A card's Archive,
+Unarchive, Move to trash, Restore and label picker do the same (the note editor still needs a
+connection for its moves, since it saves the open draft first). Each note gets
 one entry (`suite.notes.change-queue.v1\0<webId>\0<id>`) holding the version (ETag) the person
 saw and the changes in the order they were made. Notes shows such notes at once as they will
 be (moved, relabelled) with a "Change waiting" chip; a note whose version differs from the
