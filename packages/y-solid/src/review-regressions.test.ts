@@ -359,6 +359,66 @@ describe("L4: auto mode expands the roomTemplate of the service features chose",
   });
 });
 
+describe("sst-am9b: the room template storage-capabilities validated", () => {
+  const featured = (storage: StorageClient, endpoint: string, roomTemplate: string) => ({
+    ...storage,
+    features: {
+      ...storage.features,
+      realtimeCollab: {
+        state: "available" as const,
+        evidence: "test",
+        detail: { endpoint, protocols: [Y_PROTOCOL_V1], roomTemplate },
+      },
+    },
+  });
+
+  it("checks the socket against the feature's roomTemplate without a description", async () => {
+    const { storage: plain, container } = await makeStorage();
+    const relay = newRelay();
+    const base = { fetch: relay.fetch, live: { WebSocket: relay.socketClass } };
+    const good = open({
+      storage: featured(plain, relay.endpoint, relay.roomTemplate),
+      container,
+      ...base,
+    });
+    await vi.waitFor(() => expect(good.status).toBe("connected"));
+    const errors: Error[] = [];
+    const bad = open({
+      storage: featured(plain, relay.endpoint, "wss://pod.example/.sync/elsewhere/{room}"),
+      container,
+      ...base,
+      // The feature's template wins over a description's for the same service.
+      description: {
+        services: [
+          {
+            type: [CRDT_SYNC_SERVICE],
+            endpoint: relay.endpoint,
+            conformsTo: [Y_PROTOCOL_V1],
+            extra: { roomTemplate: relay.roomTemplate },
+          },
+        ],
+      },
+    });
+    bad.on("error", (error) => errors.push(error));
+    await vi.waitFor(() => expect(bad.status).toBe("log"));
+    expect(errors.some((e) => /advertised room/.test(e.message))).toBe(true);
+  });
+
+  it("stays in log mode, with a reason, for an unusable live room template", async () => {
+    const { storage: plain, container } = await makeStorage();
+    const relay = newRelay();
+    const provider = open({
+      storage: withRealtime(plain, relay.endpoint),
+      container,
+      fetch: relay.fetch,
+      live: { WebSocket: relay.socketClass, roomTemplate: "https://pod.example/rooms/{room}" },
+    });
+    expect(provider.mode).toBe("log");
+    expect(provider.fallbackReason).toMatch(/roomTemplate must use wss:/);
+    await provider.whenSynced;
+  });
+});
+
 describe("L5: live clients keep watching the log", () => {
   it("ingests a log-mode writer's update while connected and forwards it to the relay", async () => {
     const { storage: plain, container } = await makeStorage();

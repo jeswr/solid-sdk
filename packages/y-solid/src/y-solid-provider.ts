@@ -51,6 +51,7 @@ import {
   MESSAGE_QUERY_AWARENESS,
   MESSAGE_SYNC,
   requestTicket,
+  roomTemplateProblem,
   type ServiceDescriptionLike,
   Y_PROTOCOL_V1,
   type YWebSocket,
@@ -375,8 +376,13 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       feature.state === "available" && feature.detail.protocols.includes(Y_PROTOCOL_V1);
     if (requested === "auto" && !advertised) return {};
     const endpoint = options.live?.endpoint ?? (advertised ? feature.detail.endpoint : undefined);
+    // The template of the service the feature chose: storage-capabilities validates and carries
+    // it (sst-am9b); a supplied description remains the fallback for older feature records.
     const roomTemplate =
       options.live?.roomTemplate ??
+      (advertised && endpoint === feature.detail.endpoint
+        ? feature.detail.roomTemplate
+        : undefined) ??
       (endpoint && options.description
         ? liveServiceFrom(options.description, endpoint)?.roomTemplate
         : undefined);
@@ -386,7 +392,9 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
         ? "no fetch for the sync ticket"
         : !this.socketCtor
           ? "no WebSocket implementation"
-          : undefined;
+          : roomTemplate === undefined
+            ? undefined
+            : roomTemplateProblem(roomTemplate, endpoint);
     if (missing) return { reason: missing };
     return {
       service: {

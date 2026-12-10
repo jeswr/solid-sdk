@@ -173,6 +173,59 @@ describe("deriveFeatures: one case per ADR-002 mapping row", () => {
     });
   });
 
+  test("realtimeCollab: carries only a single usable roomTemplate (sst-am9b)", () => {
+    const Y = `${SSD_NS}y-protocol-v1`;
+    const crdt = (
+      extra: Record<string, unknown> | undefined,
+      endpoint = `${SOLID_ROOT}.sync/tickets`,
+    ) =>
+      deriveFeatures(
+        solid(
+          [{ type: [SSD.CrdtSyncService], endpoint, conformsTo: [Y], extra } as ServiceEntry],
+          [],
+          {
+            root: new URL(endpoint).origin + "/",
+            id: new URL(endpoint).origin + "/",
+          },
+        ),
+      ).realtimeCollab;
+    const room = "wss://pod.example/.sync/rooms/{room}";
+    expect(crdt({ [`${SSD_NS}roomTemplate`]: room })).toEqual({
+      state: "available",
+      evidence: `solid-description:CrdtSyncService:${SOLID_ROOT}.sync/tickets`,
+      detail: { endpoint: `${SOLID_ROOT}.sync/tickets`, protocols: [Y], roomTemplate: room },
+    });
+    // Compact keys, repeats of one value and a loopback ws: relay for an http: loopback pod.
+    expect(crdt({ roomTemplate: [room, room] }).detail.roomTemplate).toBe(room);
+    expect(crdt({ "ssd:roomTemplate": room }).detail.roomTemplate).toBe(room);
+    expect(
+      crdt({ roomTemplate: "ws://localhost/rooms/{room}" }, "http://localhost/.sync/tickets").detail
+        .roomTemplate,
+    ).toBe("ws://localhost/rooms/{room}");
+    for (const [extra, endpoint] of [
+      [undefined, undefined],
+      [{}, undefined],
+      [{ roomTemplate: [room, "wss://pod.example/other/{room}"] }, undefined],
+      [{ roomTemplate: 42 }, undefined],
+      [{ roomTemplate: "wss://pod.example/.sync/rooms/" }, undefined],
+      [{ roomTemplate: "/.sync/rooms/{room}" }, undefined],
+      [{ roomTemplate: "https://pod.example/rooms/{room}" }, undefined],
+      [{ roomTemplate: "ws://pod.example/rooms/{room}" }, undefined],
+      [{ roomTemplate: "ws://localhost/rooms/{room}" }, undefined],
+      [{ roomTemplate: "ws://pod.example/rooms/{room}" }, "http://pod.example/t"],
+      [{ roomTemplate: "wss://relay.example/rooms/{room}" }, undefined],
+      [{ roomTemplate: "wss://user:pw@pod.example/rooms/{room}" }, undefined],
+      [{ roomTemplate: "wss://pod.example/rooms/{room}?x=1" }, undefined],
+      [{ roomTemplate: "wss://pod.example/rooms/{room}#f" }, undefined],
+      [{ roomTemplate: "wss://pod.example:99999/rooms/{room}" }, undefined],
+      [{ "urn:other#roomTemplate": room }, undefined],
+    ] as [Record<string, unknown> | undefined, string | undefined][]) {
+      const found = crdt(extra, endpoint);
+      expect(found.state, JSON.stringify(extra)).toBe("available");
+      expect(found.detail, JSON.stringify(extra)).not.toHaveProperty("roomTemplate");
+    }
+  });
+
   test("serverSearch: SparqlQueryService on Solid (ACQ) and LWS, else unknown", () => {
     const sparql = {
       type: [SSD.SparqlQueryService],

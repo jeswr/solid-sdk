@@ -90,9 +90,13 @@ provider.on("status", ({ status }) => console.log(status));
 **Modes.** `mode: "auto"` (default) goes live only when `storage.features.realtimeCollab` is
 available with the `y-protocol-v1` profile and a fetch and `WebSocket` are present. Otherwise it
 uses log mode, and sets `fallbackReason` when live was requested. `mode` is the effective mode.
-The room template comes from `live.roomTemplate`, or else from the `description` entry whose
-endpoint is the one `features` chose. Without either, the socket URL only has to be on the
-ticket endpoint's host.
+The room template comes from `live.roomTemplate`, else from `features.realtimeCollab.detail.roomTemplate`
+(storage-capabilities carries the chosen service's `ssd:roomTemplate` there once it validates
+it), else from the `description` entry whose endpoint is the one `features` chose. Without any,
+the socket URL only has to be on the ticket endpoint's host. A template without `{room}`, that
+does not expand to an absolute `wss:` URL (loopback `ws:` for an `http:` loopback endpoint), or
+that carries credentials or a fragment keeps the provider in log mode with that `fallbackReason`,
+and `requestTicket` refuses it before any credentialed request.
 
 **Log mode.**
 
