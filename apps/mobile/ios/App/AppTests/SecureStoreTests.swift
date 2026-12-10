@@ -1146,6 +1146,22 @@ final class SecureStoreTests: XCTestCase {
         XCTAssertEqual(try state().records.count, 1)
     }
 
+    // Per-grant keys rely on this (sst-zwes): a new grant's first write reads its own, still empty,
+    // key while other grants' keys are gated. Neither an absent nor a removed key may prompt.
+    func testReadingAnEmptyKeyNeverPromptsEvenBesideGatedRecords() throws {
+        _ = try set("grant-1", gated: true)
+        _ = try set("grant-old", gated: true)
+        try queue.sync { try store.remove(key: "grant-old") }
+        let accesses = keys.accesses
+        for key in ["grant-2", "grant-old"] {
+            let read = try get(key)
+            XCTAssertNil(read.value)
+        }
+        XCTAssertTrue(authenticator.sessions.isEmpty)
+        XCTAssertEqual(keys.accesses, accesses)
+        XCTAssertEqual(keys.unwraps, 0)
+    }
+
     func testEachReadHasAFreshSessionAndFinishingInvalidatesIt() throws {
         _ = try set(gated: true)
         for _ in 0..<2 {
