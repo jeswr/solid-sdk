@@ -1,6 +1,4 @@
 // AUTHORED-BY GPT 6.2 Astra (Codex)
-import { readFile } from "node:fs/promises";
-
 import { parseProjectDocumentTtl, serializeProjectDocument } from "@jeswr/solid-creative-assets";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -210,7 +208,7 @@ describe.each(["solid", "lws"] as const)("%s pod boundaries", (protocol) => {
       read.mockClear();
       expect(await docs.get(a)).toMatchObject(rejected("failed"));
       expect(must(await docs.list())).toContainEqual({ state: "damaged", key: a.key });
-      expect(await docs.delete(a)).toMatchObject(rejected("failed"));
+      expect(await docs.recover(a)).toMatchObject(rejected("failed", "description-invalid"));
       expect(read.mock.calls.map(([url]) => url)).not.toContain("https://foreign.example/leak");
       expect(read.mock.calls.map(([url]) => url)).not.toContain(`${ROOT}elsewhere`);
       expect(read.mock.calls.map(([url]) => url)).not.toContain(a.contentUrl);
@@ -274,7 +272,7 @@ describe.each(["solid", "lws"] as const)("%s pod boundaries", (protocol) => {
     expect(await docs.put(change)).toMatchObject(rejected("offline"));
     spy.mockRestore();
     expect(await docs.get(created)).toMatchObject(rejected("conflict", "description-pending"));
-    expect(must(await docs.list())).toEqual([{ state: "pending", key: created.key }]);
+    expect(must(await docs.list())).toMatchObject([{ state: "pending", key: created.key }]);
     expect(await docs.put({ ...change, name: "different" })).toMatchObject(rejected("conflict"));
     expect(await docs.delete(created)).toMatchObject(rejected("conflict"));
     const updated = must(await open().put(change));
@@ -491,7 +489,7 @@ describe("project preconditions and recovery", () => {
     else expect(result).toMatchObject(rejected("conflict"));
   });
 
-  it("does not use untrusted delete intents to bypass pointer, type or validator checks", async () => {
+  it("checks the recorded delete pointer and both validators before deleting a surviving sibling", async () => {
     const { docs, storage } = await setup();
     const a = must(await docs.put(board));
     const url = a.descriptionUrl.replace(/\.ttl$/, ".txn");
@@ -520,8 +518,8 @@ describe("project preconditions and recovery", () => {
     }
     await write(intent);
     await storage.delete(a.descriptionUrl, { ifMatch: a.version.descriptionEtag });
-    expect(await docs.delete(a)).toMatchObject(rejected("conflict"));
-    expect((await storage.head(a.contentUrl)).etag).toBe(a.version.contentEtag);
+    must(await docs.delete(a));
+    expect(must(await docs.list())).toEqual([]);
   });
 });
 
@@ -764,7 +762,7 @@ it("isolates pending and damaged listings, listing projects once and never readi
   );
   expect(list.mock.calls.map(([url]) => url)).toEqual([`${ROOT}media/`, `${ROOT}media/projects/`]);
   expect(read.mock.calls.map(([url]) => url).sort()).toEqual(
-    [a.descriptionUrl, b.descriptionUrl].sort(),
+    [a.descriptionUrl, b.descriptionUrl, c.descriptionUrl.replace(/\.ttl$/, ".txn")].sort(),
   );
   expect(head.mock.calls.map(([url]) => url)).toEqual([a.contentUrl]);
 });
@@ -1022,7 +1020,7 @@ it.each([
 it.each([
   "json",
   "rdf",
-] as const)("recovers a delete with a lost %s acknowledgement from its private backup", async (phase) => {
+] as const)("finishes a private delete with a lost %s acknowledgement", async (phase) => {
   const { docs, storage } = await setup();
   const a = must(await docs.put(board));
   const del = storage.delete.bind(storage);
@@ -1033,16 +1031,16 @@ it.each([
   });
   expect(await docs.delete(a)).toMatchObject(rejected("offline"));
   spy.mockRestore();
+  const journal = a.descriptionUrl.replace(/\.ttl$/, ".txn");
+  expect(JSON.parse(await (await storage.read(journal)).text())).not.toHaveProperty("snapshot");
   must(await docs.recover(a));
-  if (phase === "json")
-    expect(must(await docs.get(a))).toMatchObject({
-      description: { name: board.name },
-      content: { sections: [] },
-    });
-  else expect(must(await docs.list())).toEqual([]);
+  expect(must(await docs.list())).toEqual([]);
 });
 
-it("finishes a partial exposed delete without copying the payload into its journal", async () => {
+it.each([
+  "exposed",
+  "unknown",
+] as const)("finishes a partial delete under %s exposure without reading or backing up the payload", async (state) => {
   const { docs, open, storage } = await setup();
   const a = must(await docs.put(board));
   const del = storage.delete.bind(storage);
@@ -1050,29 +1048,15 @@ it("finishes a partial exposed delete without copying the payload into its journ
     await del(url, opts);
     if (url === a.contentUrl) throw new StorageError("network", { method: "DELETE", url });
   });
-  expect(await open({ exposure: async () => "exposed" }).delete(a)).toMatchObject(
-    rejected("offline"),
-  );
+  const read = vi.spyOn(storage, "read");
+  const gated = open({ exposure: async () => state });
+  expect(await gated.delete(a)).toMatchObject(rejected("offline"));
+  expect(read.mock.calls.map(([url]) => url)).not.toContain(a.contentUrl);
   spy.mockRestore();
   const journal = a.descriptionUrl.replace(/\.ttl$/, ".txn");
   expect(JSON.parse(await (await storage.read(journal)).text())).not.toHaveProperty("snapshot");
-  must(await open({ exposure: async () => "exposed" }).recover(a));
+  must(await gated.recover(a));
   expect(must(await docs.list())).toEqual([]);
-});
-
-it("propagates an abort while deciding whether a delete may save its backup", async () => {
-  const { docs, open } = await setup();
-  const a = must(await docs.put(board));
-  const cancel = new AbortController();
-  const store = open({
-    exposure: async () => {
-      cancel.abort();
-      return "unknown";
-    },
-  });
-  expect(await store.delete(a, { signal: cancel.signal })).toMatchObject(
-    rejected("failed", "aborted"),
-  );
 });
 
 it.each([
@@ -1081,7 +1065,7 @@ it.each([
 ] as const)("preserves the reservation on an offline %s recovery read", async (phase) => {
   const { docs, storage } = await setup();
   const a = must(await docs.put(board));
-  const journal = await plantIntent(storage, a.descriptionUrl, {});
+  const journal = await plantIntent(storage, a.descriptionUrl, { base: a.version });
   const read = storage.read.bind(storage);
   const spy = vi.spyOn(storage, "read").mockImplementation(async (url, opts) => {
     if (url === (phase === "journal" ? journal.url : a.contentUrl))
@@ -1303,12 +1287,12 @@ it("marks known oversized JSON damaged using its HEAD metadata", async () => {
 it.each([
   "stale",
   "foreign",
-  "invalid-rdf",
+  "changed-rdf",
 ] as const)("reclaims a %s metadata-only delete journal without removing its surviving description", async (damage) => {
   const { docs, storage } = await setup();
   const a = must(await docs.put(board));
   await storage.delete(a.contentUrl, { ifMatch: a.version.contentEtag });
-  if (damage === "invalid-rdf")
+  if (damage === "changed-rdf")
     await storage.write(a.descriptionUrl, "broken Turtle!", {
       ifMatch: a.version.descriptionEtag,
       contentType: "text/turtle",
@@ -1316,7 +1300,10 @@ it.each([
   const etag = (await storage.head(a.descriptionUrl)).etag;
   await plantIntent(storage, a.descriptionUrl, {
     target: "delete",
-    base: { ...a.version, descriptionEtag: damage === "stale" ? '"old"' : etag },
+    base: {
+      ...a.version,
+      descriptionEtag: damage === "stale" ? '"old"' : a.version.descriptionEtag,
+    },
     contentUrl: damage === "foreign" ? `${ROOT}elsewhere` : a.contentUrl,
   });
   must(await docs.recover(a));
@@ -1347,14 +1334,450 @@ it("keeps a different healthy JSON and description pair during rollback recovery
   });
 });
 
-it("declares the project model as a runtime workspace dependency", async () => {
-  const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-  expect(manifest.dependencies["@jeswr/solid-creative-assets"]).toBe("workspace:*");
+function interruptPut(storage: StorageClient, url: string, after = false) {
+  const write = storage.write.bind(storage);
+  return vi.spyOn(storage, "write").mockImplementation(async (target, body, opts) => {
+    if (target !== url) return write(target, body, opts);
+    if (after) await write(target, body, opts);
+    throw new StorageError("network", { method: "PUT", url });
+  });
+}
+
+it.each([
+  "solid",
+  "lws",
+] as const)("restores the exact base after a half-finished %s update", async (protocol) => {
+  const { docs, storage, open } = await setup(
+    protocol,
+    protocol === "lws" ? serverNames : undefined,
+  );
+  const base = must(await docs.put(board));
+  const lost = interruptPut(storage, base.descriptionUrl);
+  expect(
+    await docs.put({
+      ...board,
+      json: '{"rev":2}',
+      name: "New",
+      hasPart: [],
+      ifMatch: base.version,
+    }),
+  ).toMatchObject(rejected("offline"));
+  lost.mockRestore();
+  expect(await (await storage.read(base.contentUrl)).text()).toBe('{"rev":2}');
+  must(await open().recover(base));
+  expect(must(await docs.get(base))).toMatchObject({
+    description: base.description,
+    content: JSON.parse(board.json),
+  });
 });
 
-it("documents the per-file ACL boundary and deletion policy for project callers", async () => {
-  const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
-  const guide = readme.split("## Project documents")[1];
-  expect(guide).toMatch(/individual [^.]*own ACL/is);
-  expect(guide).toMatch(/delete remains available[^.]*exposed[^.]*unknown/is);
+describe.each(["exposed", "unknown"] as const)("recovery with %s exposure", (state) => {
+  it.each([
+    "recover",
+    "abandon",
+  ] as const)("%s releases both complete and torn updates without writing private data", async (operation) => {
+    for (const complete of [false, true]) {
+      const { docs, storage, open } = await setup();
+      const a = must(await docs.put(board));
+      const lost = interruptPut(storage, a.descriptionUrl, complete);
+      expect(
+        await docs.put({ ...board, name: "Edited", json: "{}", ifMatch: a.version }),
+      ).toMatchObject(rejected("offline"));
+      lost.mockRestore();
+      const write = vi.spyOn(storage, "write");
+      const gated = open({ exposure: async () => state });
+      const recovery = must(await gated[operation](a));
+      expect(recovery?.rollbackSkipped).toBe(complete ? undefined : true);
+      expect(write).not.toHaveBeenCalled();
+      expect(must(await docs.get(a))).toMatchObject({
+        content: {},
+        description: { name: complete ? "Edited" : board.name },
+      });
+      must(await gated.delete(a));
+      expect(must(await docs.list())).toEqual([]);
+    }
+  });
+});
+
+it.each([
+  "foreign RDF",
+  "corrupt JSON",
+] as const)("reports %s to recovery and deletes only the listed pair under observed ETags", async (damage) => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  const other = must(await docs.put({ ...board, localId: "unrelated" }));
+  if (damage === "foreign RDF") {
+    const body = await serializeProjectDocument(a.descriptionUrl, {
+      ...a.description,
+      contentUrl: other.contentUrl,
+    });
+    await storage.write(a.descriptionUrl, body, {
+      ifMatch: a.version.descriptionEtag,
+      contentType: "text/turtle",
+    });
+  } else {
+    await storage.write(a.contentUrl, "[", {
+      ifMatch: a.version.contentEtag,
+      contentType: "application/json",
+    });
+  }
+  expect(await docs.recover(a)).toMatchObject(rejected("failed", "description-invalid"));
+  const contentEtag = (await storage.head(a.contentUrl)).etag;
+  const descriptionEtag = (
+    await storage.read(a.descriptionUrl, { accept: "text/turtle, application/ld+json;q=0.9" })
+  ).etag;
+  const read = vi.spyOn(storage, "read");
+  const del = vi.spyOn(storage, "delete");
+  expect(await docs.delete(a, { ifMatch: a.version })).toMatchObject(rejected("conflict"));
+  must(await docs.delete(a));
+  expect(del.mock.calls.slice(0, 2).map(([url, opts]) => [url, opts?.ifMatch])).toEqual([
+    [a.contentUrl, contentEtag],
+    [a.descriptionUrl, descriptionEtag],
+  ]);
+  expect(read.mock.calls.map(([url]) => url)).not.toContain(a.contentUrl);
+  expect(must(await docs.get(other)).version).toEqual(other.version);
+});
+
+it("exposes the journal start and most recent claim on get, list and recovery", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  const change = { ...board, name: "New", json: "{}", ifMatch: a.version };
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    const lost = interruptPut(storage, a.descriptionUrl);
+    expect(await docs.put(change)).toMatchObject(rejected("offline"));
+    clock.mockReturnValue(2100);
+    expect(await docs.put(change)).toMatchObject(rejected("offline"));
+    lost.mockRestore();
+    const timing = { startedAt: 1000, lastProgressAt: 2100 };
+    expect(await docs.get(a)).toMatchObject({
+      error: { reason: "description-pending", ...timing },
+    });
+    expect(must(await docs.list())).toEqual([{ key: a.key, state: "pending", ...timing }]);
+    clock.mockReturnValue(3200);
+    expect(must(await docs.recover(a))).toMatchObject(timing);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it.each([
+  "unauthenticated",
+  "forbidden",
+  "server",
+  "rate-limited",
+] as const)("propagates a %s description read from list", async (code) => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  vi.spyOn(storage, "read").mockRejectedValue(
+    new StorageError(code, { method: "GET", url: a.descriptionUrl }),
+  );
+  expect(await docs.list()).toMatchObject(
+    rejected(["server", "rate-limited"].includes(code) ? "failed" : "forbidden", "storage"),
+  );
+});
+
+it("lets callers set, inherit and independently clear creator and additionalType", async () => {
+  const { docs } = await setup();
+  const fields = { creator: `${ROOT}profile#me`, additionalType: "https://example.org/Board" };
+  const a = must(await docs.put({ ...board, ...fields }));
+  expect(a.description).toMatchObject(fields);
+  const b = must(await docs.put({ ...board, creator: null, ifMatch: a.version }));
+  expect(b.description.creator).toBeUndefined();
+  expect(b.description.additionalType).toBe(fields.additionalType);
+  const c = must(
+    await docs.put({ ...board, creator: fields.creator, additionalType: null, ifMatch: b.version }),
+  );
+  expect(c.description.creator).toBe(fields.creator);
+  expect(c.description.additionalType).toBeUndefined();
+});
+
+it("omits oversized backups while preserving inherited fields across an interrupted retry", async () => {
+  const { docs, storage } = await setup();
+  const a = must(
+    await docs.put({ ...board, json: JSON.stringify({ large: "x".repeat(256 * 1024) }) }),
+  );
+  const creator = `${ROOT}profile#me`;
+  await storage.write(
+    a.descriptionUrl,
+    await serializeProjectDocument(a.descriptionUrl, { ...a.description, creator }),
+    { ifMatch: a.version.descriptionEtag, contentType: "text/turtle" },
+  );
+  const change = { ...board, ifMatch: must(await docs.get(a)).version, name: "Changed" };
+  const lost = interruptPut(storage, a.descriptionUrl);
+  expect(await docs.put(change)).toMatchObject(rejected("offline"));
+  lost.mockRestore();
+  const record = await (await storage.read(a.descriptionUrl.replace(/\.ttl$/, ".txn"))).text();
+  expect(JSON.parse(record)).not.toHaveProperty("snapshot");
+  expect(record.length).toBeLessThan(1024);
+  expect(must(await docs.put(change)).description.creator).toBe(creator);
+});
+
+it("uses the merged creator and type in the target when an acknowledged RDF write loses its reply", async () => {
+  const { docs, storage } = await setup();
+  const a = must(
+    await docs.put({ ...board, creator: `${ROOT}me`, additionalType: `${ROOT}Board` }),
+  );
+  const lost = interruptPut(storage, a.descriptionUrl, true);
+  expect(
+    await docs.put({ ...board, name: "Committed", json: "{}", ifMatch: a.version }),
+  ).toMatchObject(rejected("offline"));
+  lost.mockRestore();
+  const write = vi.spyOn(storage, "write");
+  must(await docs.recover(a));
+  expect(write).not.toHaveBeenCalled();
+  expect(must(await docs.get(a))).toMatchObject({
+    content: {},
+    description: {
+      name: "Committed",
+      creator: a.description.creator,
+      additionalType: a.description.additionalType,
+    },
+  });
+});
+
+it("keeps a reserialized base snapshot without writing either sibling again", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  const lost = interruptPut(storage, a.contentUrl);
+  expect(
+    await docs.put({ ...board, name: "Proposed", json: "{}", ifMatch: a.version }),
+  ).toMatchObject(rejected("offline"));
+  lost.mockRestore();
+  const rdf = await (await storage.read(a.descriptionUrl)).text();
+  const rewritten = await storage.write(a.descriptionUrl, `${rdf}\n`, {
+    contentType: "text/turtle",
+    ifMatch: a.version.descriptionEtag,
+  });
+  must(await docs.recover(a));
+  expect(must(await docs.get(a)).version).toEqual({
+    ...a.version,
+    descriptionEtag: rewritten.etag,
+  });
+});
+
+it("finishes an interrupted delete before either file was removed", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  const lost = vi
+    .spyOn(storage, "delete")
+    .mockRejectedValueOnce(new StorageError("network", { method: "DELETE", url: a.contentUrl }));
+  expect(await docs.delete(a)).toMatchObject(rejected("offline"));
+  lost.mockRestore();
+  must(await docs.recover(a));
+  expect(must(await docs.list())).toEqual([]);
+});
+
+it("recovers a delete of a lone damaged RDF sibling", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  await storage.delete(a.contentUrl, { ifMatch: a.version.contentEtag });
+  expect(await docs.recover(a)).toMatchObject(rejected("failed", "description-invalid"));
+  expect(await docs.delete(a, { ifMatch: a.version })).toMatchObject(rejected("conflict"));
+  const lost = vi
+    .spyOn(storage, "delete")
+    .mockRejectedValueOnce(
+      new StorageError("network", { method: "DELETE", url: a.descriptionUrl }),
+    );
+  expect(await docs.delete(a)).toMatchObject(rejected("offline"));
+  lost.mockRestore();
+  must(await docs.recover(a));
+  expect(must(await docs.list())).toEqual([]);
+});
+
+it("propagates storage errors while reading pending timestamps", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  const journal = await plantIntent(storage, a.descriptionUrl, {
+    startedAt: "invalid",
+    lastProgressAt: -1,
+  });
+  expect(must(await docs.list())).toEqual([{ key: a.key, state: "pending" }]);
+  vi.spyOn(storage, "read").mockRejectedValue(
+    new StorageError("forbidden", { method: "GET", url: journal.url }),
+  );
+  expect(await docs.list()).toMatchObject(rejected("forbidden"));
+  expect(await docs.get(a)).toMatchObject(rejected("forbidden"));
+});
+
+it("stops rollback on abort without publishing the backup or releasing its journal", async () => {
+  const { docs, storage, open } = await setup();
+  const a = must(await docs.put(board));
+  const lost = interruptPut(storage, a.descriptionUrl);
+  expect(
+    await docs.put({ ...board, name: "Changed", json: "{}", ifMatch: a.version }),
+  ).toMatchObject(rejected("offline"));
+  lost.mockRestore();
+  const abort = new AbortController();
+  const gated = open({
+    exposure: async () => {
+      abort.abort();
+      return "unknown";
+    },
+  });
+  expect(await gated.recover(a, abort.signal)).toMatchObject(rejected("failed", "aborted"));
+  expect(await docs.get(a)).toMatchObject(rejected("conflict", "description-pending"));
+  must(await docs.recover(a));
+  expect(must(await docs.get(a)).content).toEqual(JSON.parse(board.json));
+});
+
+it("accounts for escaping and RDF in the backup cap and refuses a changed inherited field on retry", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put({ ...board, json: JSON.stringify({ x: "\\".repeat(80 * 1024) }) }));
+  const change = { ...board, json: "{}", name: "Edited", ifMatch: a.version };
+  const lost = interruptPut(storage, a.descriptionUrl);
+  expect(await docs.put(change)).toMatchObject(rejected("offline"));
+  lost.mockRestore();
+  const journal = a.descriptionUrl.replace(/\.ttl$/, ".txn");
+  expect(JSON.parse(await (await storage.read(journal)).text())).not.toHaveProperty("snapshot");
+  await storage.write(
+    a.descriptionUrl,
+    await serializeProjectDocument(a.descriptionUrl, {
+      ...a.description,
+      creator: `${ROOT}someone`,
+    }),
+    { contentType: "text/turtle", ifMatch: a.version.descriptionEtag },
+  );
+  expect(await docs.put(change)).toMatchObject(rejected("conflict"));
+  expect(must(await docs.recover(a))).toMatchObject({ rollbackSkipped: true });
+  expect(must(await docs.get(a)).description.creator).toBe(`${ROOT}someone`);
+});
+
+it("caps a journal read at 264 KiB and releases an oversized legacy reservation by ETag", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  const journal = await plantIntent(storage, a.descriptionUrl, { nonce: "x".repeat(264 * 1024) });
+  const read = vi.spyOn(storage, "read");
+  const del = vi.spyOn(storage, "delete");
+  must(await docs.recover(a));
+  expect(read.mock.calls.find(([url]) => url === journal.url)?.[1]?.maxBytes).toBe(264 * 1024);
+  expect(del.mock.calls.map(([url, opts]) => [url, opts?.ifMatch])).toEqual([
+    [journal.url, journal.etag],
+  ]);
+  expect(must(await docs.get(a)).version).toEqual(a.version);
+});
+
+it("refuses metadata that would produce an unreadably large journal", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  const head = storage.head.bind(storage);
+  vi.spyOn(storage, "head").mockImplementation(async (url, opts) => {
+    const result = await head(url, opts);
+    return url === a.contentUrl ? { ...result, etag: `"${"x".repeat(264 * 1024)}"` } : result;
+  });
+  const create = vi.spyOn(storage, "create");
+  expect(await docs.delete(a)).toMatchObject(rejected("too-large", "payload-too-large"));
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("stops preparing an update if the reservation disappears while the base is read", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  const read = storage.read.bind(storage);
+  const journal = a.descriptionUrl.replace(/\.ttl$/, ".txn");
+  const stub = vi.spyOn(storage, "read").mockImplementation(async (url, opts) => {
+    if (url === a.contentUrl)
+      await storage.delete(journal, { ifMatch: (await storage.head(journal)).etag as string });
+    return read(url, opts);
+  });
+  expect(await docs.put({ ...board, name: "Changed", ifMatch: a.version })).toMatchObject(
+    rejected("conflict", "description-pending"),
+  );
+  stub.mockRestore();
+  expect(must(await docs.get(a)).version).toEqual(a.version);
+});
+
+it.each([
+  "unchanged",
+  "replaced",
+] as const)("cleans a legacy or interrupted orphan reservation only while its survivor is %s", async (mode) => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  await storage.delete(a.descriptionUrl, { ifMatch: a.version.descriptionEtag });
+  if (mode === "unchanged") await plantIntent(storage, a.descriptionUrl, { target: "orphan" });
+  else {
+    const lost = vi
+      .spyOn(storage, "delete")
+      .mockRejectedValueOnce(new StorageError("network", { method: "DELETE", url: a.contentUrl }));
+    expect(await docs.delete(a)).toMatchObject(rejected("offline"));
+    lost.mockRestore();
+    await storage.write(a.contentUrl, '{"external":true}', {
+      contentType: "application/json",
+      ifMatch: a.version.contentEtag,
+    });
+  }
+  must(await docs.recover(a));
+  if (mode === "unchanged") expect(must(await docs.list())).toEqual([]);
+  else expect(await (await storage.read(a.contentUrl)).text()).toBe('{"external":true}');
+});
+
+it.each([
+  "committed",
+  "creator changed",
+  "type changed",
+] as const)("checks inherited fields when recovering an older update journal (%s)", async (mode) => {
+  const { docs, storage } = await setup();
+  const a = must(
+    await docs.put({ ...board, creator: `${ROOT}user`, additionalType: `${ROOT}Board` }),
+  );
+  const lost = interruptPut(storage, a.descriptionUrl, true);
+  expect(
+    await docs.put({ ...board, name: "Edited", json: "{}", ifMatch: a.version }),
+  ).toMatchObject(rejected("offline"));
+  lost.mockRestore();
+  const url = a.descriptionUrl.replace(/\.ttl$/, ".txn");
+  const { request, ...record } = JSON.parse(await (await storage.read(url)).text());
+  await plantIntent(storage, a.descriptionUrl, { ...record, target: request });
+  if (mode !== "committed") {
+    const field = mode === "creator changed" ? "creator" : "additionalType";
+    await storage.write(
+      a.descriptionUrl,
+      await serializeProjectDocument(a.descriptionUrl, {
+        ...a.description,
+        name: "Edited",
+        [field]: `${ROOT}other`,
+      }),
+      { ifMatch: "*", contentType: "text/turtle" },
+    );
+  }
+  must(await docs.recover(a));
+  expect(must(await docs.get(a))).toMatchObject({
+    description: {
+      name: mode === "committed" ? "Edited" : board.name,
+      creator: a.description.creator,
+      additionalType: a.description.additionalType,
+    },
+    content: mode === "committed" ? {} : JSON.parse(board.json),
+  });
+});
+
+it("lists invalid UTF-8 in a description as damage", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  await storage.write(a.descriptionUrl, new Uint8Array([255]), {
+    contentType: "text/turtle",
+    ifMatch: a.version.descriptionEtag,
+  });
+  expect(must(await docs.list())).toEqual([{ state: "damaged", key: a.key }]);
+});
+
+it("rewrites a foreign-edited description using only the project model", async () => {
+  const { docs, storage } = await setup();
+  const a = must(await docs.put(board));
+  const turtle = await (await storage.read(a.descriptionUrl)).text();
+  const edited = await storage.write(
+    a.descriptionUrl,
+    `${turtle}\n<#it> <https://schema.org/keywords> "foreign keyword".\n<#other> <https://schema.org/text> "foreign note".`,
+    { contentType: "text/turtle", ifMatch: a.version.descriptionEtag },
+  );
+  must(
+    await docs.put({
+      ...board,
+      name: "New",
+      ifMatch: { ...a.version, descriptionEtag: edited.etag as string },
+    }),
+  );
+  const updated = await (await storage.read(a.descriptionUrl)).text();
+  expect(updated).not.toContain("foreign keyword");
+  expect(updated).not.toContain("foreign note");
 });

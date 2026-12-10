@@ -113,12 +113,17 @@ probe. The store owns Turtle serialization and parsing through the
   the storage root and ID. Validate members against that root and enforce the 2 MiB
   UTF-8 JSON limit. Resolve content only through the project’s own listed sibling.
 - Updates require both strong ETags. Merge caller-owned fields into the approved model,
-  retain other model fields and treat `hasPart` as a set. Verify parsed fields after writes.
+  preserve omitted `creator` and `additionalType`, clear them on explicit null and treat
+  `hasPart` as a set. Rebuild the model and verify parsed fields after writes.
 - Keep the conditional journal until both halves are committed. A caller can retry with
   identical inputs, or recover by ID or listed key. Reclaiming a journal checks its own
-  ETag. Validate backups through the model and condition every repair on observed revisions.
+  ETag. Compare the merged model and JSON with the target or base before releasing a
+  put journal. Limit escaped backups to 256 KiB and journal I/O to 264 KiB. Respect
+  the recorded start and last-progress times when deciding whether a writer has stopped.
+  Validate backups through the model and condition every repair on observed revisions.
 - List the directory once, reporting healthy, pending and damaged keys. Read summaries
   with a JSON HEAD. A full get checks the pair and revalidates the negotiated RDF.
 - Apply the write exposure policy on both containers for put and backup restoration. Delete stays
-  available on exposed or unknown containers, using a metadata-only journal there.
-  Delete JSON first, then RDF. LWS requires listed, bound children and conditional linkset updates.
+  available on exposed or unknown containers. Use a metadata-only journal for every delete.
+  Finish deletes whose surviving siblings match the base. Release a journal when the
+  gate refuses rollback. Delete JSON first, then RDF. LWS requires listed, bound children and conditional linkset updates.

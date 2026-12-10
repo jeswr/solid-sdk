@@ -488,23 +488,35 @@ layout still works with `get`, `recover` and `delete`.
   have a fragment such as `#it`. The store never fetches members.
 - Omit `ifMatch` for a create. For an update, pass both strong ETags from the last
   successful put or read. The store reads the approved model under those validators,
-  merges the edited fields and preserves other model fields, including `creator` and
-  `additionalType`. Its verification compares parsed values and the exact JSON text.
+  then replaces the description. ArtCraft owns the whole description. Omitting
+  `creator` or `additionalType` preserves that field, passing an IRI sets it, and
+  passing `null` clears it. Other triples, including foreign `schema:text`,
+  `schema:keywords` and statements about other subjects, are discarded on update.
+  Verification compares the parsed model and the exact JSON text.
   A read-back mismatch returns `conflict / verification-failed`.
 - `get(localId)` returns the parsed JSON object as `content`, the parsed `description`,
   both URLs, the hashed `key` and both validators. An active journal returns
-  `conflict / description-pending`.
+  `conflict / description-pending`. The error includes the journal’s `startedAt` and
+  `lastProgressAt` when available, in Unix milliseconds from the writer’s clock.
 - `list()` follows the listing pages once. An `ok` item has the key, both URLs, the
   description and the version. It gets the JSON validator by HEAD. A `pending` or
-  `damaged` item carries its key. Summaries reflect the listing observed during the
-  walk. Use `get` to validate and read the payload. Any listed `{ key }` works with
+  `damaged` item carries its key. Pending items also carry the journal timestamps
+  when available. Authentication, permission and transient storage errors fail the
+  listing. Summaries reflect the listing observed during the walk. Use `get` to validate and read the payload. Any listed `{ key }` works with
   `get`, `recover` and `delete`.
 - `delete(id, { ifMatch?, signal? })` deletes JSON first, then RDF. Omitting `ifMatch`
-  uses the observed version and also permits removing a lone JSON sibling. Deleting an
-  absent board succeeds. As with media removal, **delete remains available when either
+  uses the observed validators and also permits removing a lone sibling. Delete uses
+  a JSON HEAD and a negotiated RDF GET without parsing either body, so an out-of-profile
+  description or corrupt payload can still be removed. It only deletes this key’s
+  listed siblings. Deleting an absent board succeeds. As with media removal, **delete remains available when either
   container is exposed or its exposure is unknown**. Access control on the pod still applies.
 - `recover(id, signal?)` (also `abandon`) reclaims an interrupted operation without its
-  original input. Use it when the previous writer has stopped. Read the resulting version
+  original input. A successful recovery of a readable journal returns the timestamps
+  observed before recovery. With no readable journal it returns `undefined`.
+  `startedAt` records the reservation and `lastProgressAt` refreshes on each claim.
+  Legacy journals may omit these fields. A startup client such as BoardMirror can wait
+  until the last progress is older than its recovery threshold (for example, ten
+  debounce intervals) before interrupting another writer. Read the resulting version
   before submitting another edit. All operations return the media store’s `Result`.
 
 **Exposure and discovery.** Before a put or recovery that republishes a backup, the store
@@ -514,20 +526,28 @@ can have its own ACL granting broader access. On Solid the store registers the p
 container for `https://schema.org/CreativeWork` if the private type index lacks it.
 
 **Interruption and recovery.** A temporary `<key>.txn` reserves the pair. A writer prepares
-the reservation only after checking the preconditions and saves the previous approved model
-and JSON for rollback. The escaped backup can make the journal larger than either file, so
-the server’s per-request size limit also applies to journal writes. A delete in a container that fails the write gate records only its
-intent and validators. An identical put or delete can resume using its original inputs.
-Recovery uses conditional writes and deletes, including an ETag check on the journal.
+the reservation after checking the preconditions. It records a hash of the exact JSON
+and the merged model, including inherited fields. Updates save the prior JSON and
+model when their combined, JSON-escaped backup fits in **256 KiB of UTF-8**. Larger
+boards can still be updated up to the **2 MiB JSON** and **1 MiB description** limits.
+A journal read or write is limited to **264 KiB**. Deletes always use a metadata-only
+journal. An identical put or delete can resume using its original inputs.
 
-Recovery releases an unprepared reservation without changing either file. For a prepared
-operation it keeps the current pair if the JSON is an object and the model describes its own
-listed JSON sibling. Otherwise it restores the saved base, or removes the remnants of an
-incomplete create. A completed delete stays deleted. A partial delete with a metadata-only
-journal can finish under its recorded validators. Reclaiming an invalid or older journal
-with no usable backup leaves existing files in place. Recovery can also remove a lone JSON
-sibling after its journal has gone. Clients reading individual files directly can observe
-the interval between writes.
+Recovery releases an unprepared reservation without changing either file. For a
+prepared put, it keeps a pair matching the target or base and removes remnants of an
+incomplete create. For a torn update it restores the saved base if the write gate
+permits. When the backup is absent, unreadable or too large, or the gate refuses,
+recovery releases the journal and leaves the siblings as found. For a readable update
+journal, `rollbackSkipped: true` tells the caller that recovery could neither verify
+nor restore the pair. Retrying the original
+put before recovery can finish a large update that has no backup.
+
+Recovery finishes a prepared delete if each remaining sibling still has its recorded
+validator. A changed sibling causes recovery to release the journal and leave the
+survivors alone. All repairs check the journal ETag, current bindings and member
+validators. With no journal, recovery can remove a lone JSON sibling. An invalid
+pair or lone description returns `failed / description-invalid`. Clients reading
+individual files directly can observe the interval between writes.
 
 Solid named creates use `If-None-Match: *`. On LWS the server assigns identifiers on POST.
 The store binds logical names to those URLs with `If-Match` on the parent linkset and checks

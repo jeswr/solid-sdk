@@ -44,7 +44,13 @@ export type MediaStoreReason =
   | "storage"
   | "unexpected";
 
-export interface MediaStoreError {
+/** Unix milliseconds recorded by the journal writer. Older journals can omit these. */
+export interface JournalTiming {
+  readonly startedAt?: number;
+  readonly lastProgressAt?: number;
+}
+
+export interface MediaStoreError extends JournalTiming {
   readonly kind: MediaStoreErrorKind;
   readonly reason: MediaStoreReason;
   /**
@@ -61,12 +67,20 @@ export type Result<T> =
 /** Internal control-flow exception; converted to a `Result` at each public boundary. */
 export class MediaFailure extends Error {
   readonly error: MediaStoreError;
-  constructor(kind: MediaStoreErrorKind, reason: MediaStoreReason, orphans?: readonly string[]) {
+  constructor(
+    kind: MediaStoreErrorKind,
+    reason: MediaStoreReason,
+    orphans?: readonly string[],
+    timing?: JournalTiming,
+  ) {
     super(kind);
     this.name = "MediaFailure";
-    this.error = Object.freeze(
-      orphans === undefined ? { kind, reason } : { kind, reason, orphans },
-    );
+    this.error = Object.freeze({
+      kind,
+      reason,
+      ...(orphans === undefined ? {} : { orphans }),
+      ...timing,
+    });
   }
 }
 
