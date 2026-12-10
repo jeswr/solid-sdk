@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+// AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
 /**
  * Shared send half for carriages that POST one signed message to an operator-pinned HTTP
  * endpoint: A2A data parts and MCP tool calls. The wire binds the pinned endpoint and the
@@ -17,7 +18,7 @@ import type { CarriageProfile, ChannelBinding } from "./binding.js";
 import { accountId, assertGrant } from "./direct/shared.js";
 import { ChannelParseError, ProviderRejectedError } from "./errors.js";
 import { createOriginScopedFetch, type OriginFetchOptions } from "./origins.js";
-import { previewBytes, previewText, signedPayloadJson, withSignedMessage } from "./preview.js";
+import { previewBytes, signedMessage, signedPayloadJson, withDestination } from "./preview.js";
 import { sendAttempt } from "./provider/attempt.js";
 import type {
   AccountRef,
@@ -287,12 +288,11 @@ export function createCarriageSend(
         id?: unknown;
       };
       if (message.id !== id) throw new ChannelParseError(`${name} request ID differs`);
-      // The executor's preview rule: the signed message, then the human-text section. The
-      // destination goes there, so the owner approves where the message is carried.
-      return withSignedMessage(
-        previewText(`Carried over ${name} to the endpoint the operator pinned:\n${endpoint}`),
-        compactJws,
-        profile.maxBytes,
+      // The pinned endpoint first, so the owner approves where the message is carried, then
+      // the complete signed message the peer receives (the carriage has no human text).
+      return withDestination(
+        [[`${name} endpoint the operator pinned`, endpoint]],
+        signedMessage(compactJws, profile.maxBytes),
       );
     },
     async render(proposal, carriage, expected) {

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 1)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 2)
+// AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 3)
 import { type AnyMessage, canonicalJson, digestBytes } from "@jeswr/agent-model";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer uses bare builtins
@@ -19,7 +20,12 @@ import {
   type Wire,
 } from "../src/index.js";
 import { createMcpSend, MCP_REVISION, MCP_TOOL, MCP_WIRE_MEDIA_TYPE } from "../src/mcp/send.js";
-import { HUMAN_TEXT_HEADING, SIGNED_MESSAGE_HEADING, signedPayloadJson } from "../src/preview.js";
+import {
+  DESTINATION_HEADING,
+  HUMAN_TEXT_HEADING,
+  SIGNED_MESSAGE_HEADING,
+  signedPayloadJson,
+} from "../src/preview.js";
 import { RecordingTokenProvider } from "../src/testing.js";
 import { account, at, message, signed, verifyMessage } from "./fixtures/signed.js";
 
@@ -95,10 +101,15 @@ const result = (value: unknown = ack, id: unknown = message.id) => ({
   id,
   result: value,
 });
-/** The executor's preview rule (agent-executor approvalPreview): the signed message alone, or
- * followed by the human-text section. Any other layout is preview-mismatch at projection. */
-function executorAccepts(preview: string, compactJws: string) {
+/** The executor's preview rule (agent-executor approvalPreview): after an optional
+ * destination section, the signed message alone, or followed by the human-text section.
+ * Any other layout is preview-mismatch at projection. */
+function executorAccepts(wirePreview: string, compactJws: string) {
   const payload = signedPayloadJson(compactJws, A2A_DATA_PART.maxBytes);
+  const start = `${DESTINATION_HEADING}\n`;
+  const preview = wirePreview.startsWith(start)
+    ? wirePreview.slice(wirePreview.indexOf("\n\n", start.length) + 2)
+    : wirePreview;
   return (
     preview === payload ||
     preview.startsWith(`${SIGNED_MESSAGE_HEADING}\n${payload}\n\n${HUMAN_TEXT_HEADING}\n`)
@@ -157,8 +168,9 @@ describe("A2A send carriage", () => {
     expect(await send.validate(wire, proposal, expected)).toEqual({ ok: true });
     const preview = await send.preview(wire);
     expect(executorAccepts(preview, proposal.compactJws)).toBe(true);
-    expect(preview.endsWith(`over A2A to the endpoint the operator pinned:\n${endpoint}`)).toBe(
-      true,
+    // The pinned endpoint comes first, then exactly the signed message the peer receives.
+    expect(preview).toBe(
+      `${DESTINATION_HEADING}\nA2A endpoint the operator pinned: ${endpoint}\n\n${signedPayloadJson(proposal.compactJws, A2A_DATA_PART.maxBytes)}`,
     );
     await expect(send.render(proposal, DIRECT, expected)).rejects.toThrow(ChannelParseError);
     await expect(
@@ -691,8 +703,9 @@ describe("MCP send carriage", () => {
     expect(await send.validate(wire, proposal, expected)).toEqual({ ok: true });
     const preview = await send.preview(wire);
     expect(executorAccepts(preview, proposal.compactJws)).toBe(true);
-    expect(preview.endsWith(`over MCP to the endpoint the operator pinned:\n${endpoint}`)).toBe(
-      true,
+    // The pinned endpoint comes first, then exactly the signed message the peer receives.
+    expect(preview).toBe(
+      `${DESTINATION_HEADING}\nMCP endpoint the operator pinned: ${endpoint}\n\n${signedPayloadJson(proposal.compactJws, A2A_DATA_PART.maxBytes)}`,
     );
     const options = mcpIo(endpoint);
     expect(await send.transmit(wire, options)).toEqual({

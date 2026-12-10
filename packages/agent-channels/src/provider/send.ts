@@ -3,6 +3,7 @@
 // Shared send-only contracts for refusals and wire previews.
 export { ProviderRejectedError, SendNotDispatchedError } from "../errors.js";
 export {
+  DESTINATION_HEADING,
   HUMAN_TEXT_HEADING,
   MAX_PREVIEW_LENGTH,
   previewText,

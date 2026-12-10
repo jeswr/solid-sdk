@@ -203,7 +203,8 @@ refusal. The daemon rebuilds the exact approval preview from private copies of t
 release and the projected entry with `DaemonOptions.bindings`, refuses any other preview
 (CORE-OUT-7), throws when the entry's proposal differs from the released one in anything
 but the preview and terms digest, and refuses a Proposer declaration that a pre-opened
-gate cannot sign.
+gate cannot sign. Channel previews start with the destination the wire names
+(`Where it is sent:`); entries queued under an older preview refuse, never send.
 
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80f) -->
 Prose replies and memory writes. `OutboundMapping.reply` is the only way to send free
