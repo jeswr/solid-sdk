@@ -6,7 +6,7 @@ import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { type AccountSummary, currentBalanceOf } from "../lib/data/accounts";
 import type { BudgetFile } from "../lib/data/budget";
-import { loadCategories } from "../lib/data/categories";
+import { loadCategories, withCategoryLinks } from "../lib/data/categories";
 import { type MoneyClient, moneyRoot, storeOf } from "../lib/data/container";
 import { loadRules, RulesFileError } from "../lib/data/rules";
 import { categoryTree, latestBalance, MoneyIoError, type Transaction } from "../lib/model";
@@ -74,7 +74,9 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
   };
   for (const url of transactionUrls.filter((url) => /\/transactions\/\d{4}-\d{2}\.ttl$/.test(url)))
     await collect("transactions", url, async () => {
-      transactions.push(...(await required(url)).document.transactions());
+      const { document } = await required(url);
+      // Keep what an unreadable category link names, so usage counts still see the record.
+      transactions.push(...document.transactions().map((row) => withCategoryLinks(document, row)));
     });
   const accountDocuments: Awaited<ReturnType<typeof required>>[] = [];
   for (const url of accountUrls)
