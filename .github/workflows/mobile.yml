@@ -38,6 +38,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.scope.outputs.run }}
+      bundled: ${{ steps.scope.outputs.bundled }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,7 +49,20 @@ jobs:
         run: |
           if [ "$EVENT" != "pull_request" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "bundled=true" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          # The iOS bundled-origin security step (build-time CSP, capacitor://localhost, hostile
+          # device files) runs on a PR whenever the diff touches the iOS shell, the bundled config
+          # or CSP sources, or the step's own scripts; any git error also means it runs.
+          if ! git diff --quiet --no-renames HEAD^1 HEAD -- apps/mobile/ios \
+            apps/mobile/capacitor.config.ts apps/mobile/src/config.ts apps/mobile/src/www.ts \
+            apps/mobile/scripts/prepare-www.ts apps/mobile/e2e/ios-bundled.mjs \
+            apps/mobile/e2e/bundled-checks.ts apps/mobile/e2e/ios-e2e.mjs \
+            apps/suite/scripts/csp-hashes.mjs .github/workflows/mobile.yml; then
+            echo "bundled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "bundled=false" >> "$GITHUB_OUTPUT"
           fi
           # HEAD is the PR merge commit; its first parent is the base. Any difference under the
           # mobile paths, or any git error, means the native jobs run.
@@ -304,9 +318,10 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && !(needs.scope.result == 'success' && needs.scope.outputs.run == 'false') }}
     runs-on: macos-15
-    # The bundled step below adds a second cap sync and xcodebuild test, so it runs only on main
-    # pushes and manual dispatch; pull requests keep the shorter bound (sst-tp82).
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 75 }}
+    # The bundled step below adds a second cap sync and xcodebuild test; a pull request that
+    # does not touch its surface (scope output `bundled`) skips it and keeps the shorter bound
+    # (sst-tp82). A failed scope job runs it.
+    timeout-minutes: ${{ needs.scope.outputs.bundled == 'false' && 45 || 75 }}
     env:
       SUITE_URL: http://localhost:4173
       MOBILE_DEBUG: "1"
@@ -379,9 +394,10 @@ jobs:
       # MOB-P3c / MOB-07b: re-sync the Debug shell in bundled mode with a fixture export and probe
       # capacitor://localhost (startup features, build-time CSP, hostile device files). It runs even
       # when the remote fixture step failed (once a simulator was selected), so both verdicts reach
-      # the log. Main pushes and manual dispatch only: it costs ~8-15 macOS minutes (sst-tp82).
+      # the log. It costs ~8-15 macOS minutes, so pull requests run it only when the scope job
+      # finds the iOS/bundled surface changed (sst-tp82).
       - name: Exercise the bundled origin with hostile local files
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' && needs.scope.outputs.bundled != 'false' }}
         env:
           TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}
         run: node apps/mobile/e2e/ios-bundled.mjs
