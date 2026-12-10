@@ -34,7 +34,9 @@ credentials or embedded controls are allowed. Links open in a new tab with
 `noopener,noreferrer`, including links to other suite documents. Unsafe link targets on
 insert/update are refused; pasted rich text and stored snapshots with unsafe links become
 plain cell text before rendering. A cell containing any unsafe rich-text link is flattened
-as a unit, keeping its visible label. Workbook snapshots retain safe links through normal
+as a unit, keeping its visible label. A co-editor's unsafe link from the collaboration log
+is flattened the same way on this screen; reconcile compares the log with that flattened
+cell, so it is not rewritten on every remote change. Workbook snapshots retain safe links through normal
 save, reload and copy. CSV exports use link URL text instead of its label when the link
 covers the whole cell; a cell that mixes linked and unlinked text exports its visible text
 followed by the URLs in parentheses. CSV imports never
