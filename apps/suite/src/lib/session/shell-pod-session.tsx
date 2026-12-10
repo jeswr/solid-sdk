@@ -93,9 +93,17 @@ export function ShellPodSessionProvider({
   const session = useMemo<PodSession | undefined>(() => {
     if (!account) return undefined;
     const version = binding.current.version;
-    // A keepalive request is an app's teardown flush (a pending delete or save sent as it
-    // unmounts, say on a move to another app): like the page, it may outlive the app's provider,
-    // but never its account.
+    // Keepalive contract: `init.keepalive === true` means "this request may outlive the app's
+    // provider". It exists for teardown flushes (a pending delete or save sent as the app
+    // unmounts, say on a move to another app), but nothing enforces that: any caller may set it,
+    // and some do on ordinary saves (Docs marks every small PUT, Whiteboard every debounced
+    // save), so for those requests the mount fence below does not apply. Only the mount fence
+    // is lifted: the account fence (binding version, ready status, the active account and the
+    // live isActiveAccount check at this session version) still runs before and after the send,
+    // and credentials come from this account's own fetch, so a keepalive request never goes out
+    // as, or is accepted for, another account. After unmount the native cache is gone, so
+    // keepalive requests go straight to the network. Callers that must not run after unmount
+    // fence themselves (a stopped flag, say) rather than relying on this one.
     const usable = (keepalive = false) =>
       (mounted.current || keepalive) &&
       binding.current.version === version &&
