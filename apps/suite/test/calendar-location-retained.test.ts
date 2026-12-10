@@ -154,6 +154,76 @@ describe("retained location objects (sst-j7vy)", () => {
     expect(parseEvent(url, dataset)?.name).toBe("Planning");
   });
 
+  it("keeps a blank node shared or cyclic within the Place closure once, without looping", async () => {
+    const turtle = `${await serializeDataset(buildEvent(url, event))}
+<${url}#it> <${SCHEMA}location> _:place.
+_:place a <${SCHEMA}Place>; <${SCHEMA}containedInPlace> _:place;
+  <${SCHEMA}geo> _:geo; <${SCHEMA}hasMap> _:geo.
+_:geo <${SCHEMA}latitude> 51.5.
+`;
+    const previous = await deserializeDataset(turtle, url);
+    const edited = buildEvent(url, { ...event, name: "Planning v2" }, previous);
+    const place = places(edited);
+    const placeNode = [...edited.match(subject, location, null)][0]?.object;
+    expect(placeNode?.termType).toBe("BlankNode");
+    // The self-reference points at the copied node, not a new one.
+    expect(
+      [...edited.match(placeNode as never, namedNode(`${SCHEMA}containedInPlace`), null)].map(
+        (q) => q.object,
+      ),
+    ).toEqual([placeNode]);
+    // Both edges to the shared node reach the same copy, which carries its triple once.
+    const map = [...edited.match(placeNode as never, namedNode(`${SCHEMA}hasMap`), null)][0]
+      ?.object;
+    expect(map).toEqual(place.geo);
+    expect([...edited.match(map as never, null, null)]).toHaveLength(1);
+    expect(
+      isomorphic([...buildEvent(url, { ...event, name: "Planning v2" }, edited)], [...edited]),
+    ).toBe(true);
+  });
+
+  it("propagates a transport error from the re-read, before any PUT", async () => {
+    const pod = createDemoPod({ root, latency: 0 });
+    const puts: string[] = [];
+    let offline = false;
+    const io = calendarIO(async (input, init) => {
+      const method = init?.method ?? "GET";
+      if (method === "PUT") puts.push(String(input));
+      if (offline && method === "GET") throw new TypeError("network down");
+      return pod.fetch(input, init);
+    }, root);
+    const etag = await io.saveEvent(url, event, { create: true });
+    offline = true;
+    puts.length = 0;
+    await expect(
+      io.saveEvent(url, { ...event, name: "Offline" }, { etag: etag as string }),
+    ).rejects.toThrow("network down");
+    expect(puts).toEqual([]);
+  });
+
+  it("refuses an update whose re-read carries no ETag, as a conflict with no version", async () => {
+    const pod = createDemoPod({ root, latency: 0 });
+    const puts: string[] = [];
+    let strip = false;
+    const io = calendarIO(async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if ((init?.method ?? "GET") === "PUT") puts.push(String(input));
+      else if (strip && response.ok) {
+        const headers = new Headers(response.headers);
+        headers.delete("etag");
+        return new Response(response.body, { status: response.status, headers });
+      }
+      return response;
+    }, root);
+    const etag = await io.saveEvent(url, event, { create: true });
+    strip = true;
+    puts.length = 0;
+    await expect(
+      io.saveEvent(url, { ...event, name: "Moved" }, { etag: etag as string }),
+    ).rejects.toMatchObject({ status: 412, etag: null });
+    expect(puts).toEqual([]);
+  });
+
   it("refuses an update whose re-read returned another version, before any PUT", async () => {
     const pod = createDemoPod({ root, latency: 0 });
     const puts: string[] = [];
