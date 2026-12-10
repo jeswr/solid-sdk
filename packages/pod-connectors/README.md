@@ -2261,7 +2261,10 @@ The Spotify adapter imports saved tracks, playlists with ordered items, followed
 short/medium/long-term top tracks and artists, and recently-played history. The existing
 `music/top-tracks.ttl` remains the medium-term snapshot. Other top ranges use explicit
 range suffixes. Library collections replace snapshots; playback events merge by track id
-and played-at timestamp in `music/recently-played.ttl`.
+and played-at timestamp in `music/recently-played.ttl`. A play (`#play-<id>-<ms>`, its
+identifier and its `open.spotify.com` link) uses the same trimmed track id as the track it
+points at (`#track-<id>`); ids without surrounding white space, which is every id Spotify
+issues, give the IRIs they always gave.
 
 Spotify validates every page before importing its items and uses the shared 32 MiB JSON
 response cap and per-run budget (20,000 source requests, including rate-limit retries, and
