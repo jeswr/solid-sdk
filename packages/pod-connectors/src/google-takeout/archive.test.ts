@@ -6,6 +6,7 @@ import { strToU8, Zip, ZipPassThrough, zipSync } from "fflate";
 import { DataFactory } from "n3";
 import PostalMime from "postal-mime";
 import { describe, expect, it, vi } from "vitest";
+import { SYNTHETIC_RECORDS } from "../../test/takeout-records-fixture.js";
 import {
   type FileImportAdapter,
   type FileImportContext,
@@ -149,7 +150,7 @@ const allProducts = () => ({
     "Date,Step count,Distance (m),Calories (kcal),Heart Points,Move Minutes count\n2026-06-12,1000,750,100,12,10\n",
   "Takeout/Unknown/a.json": "{}",
   "Takeout/Unknown/b.json": "{}",
-  "Takeout/Location History/Records.json": "not JSON (never parsed)",
+  "Takeout/Location History/Records.json": SYNTHETIC_RECORDS,
   "Takeout/archive_browser.html": "ignored",
   "Takeout/Empty/": "",
 });
@@ -431,7 +432,7 @@ describe("Takeout shared reconciliation budget", () => {
 });
 
 describe("Takeout archive products", () => {
-  it("imports every supported product and reports unknown products and raw points", async () => {
+  it("imports every supported product, including raw location points, and reports unknown products", async () => {
     const file = zipFile(allProducts(), 17);
     const { pod, report } = await fileImport(googleTakeoutFileAdapter, file);
     expect(report.categories.sort()).toEqual([
@@ -443,11 +444,12 @@ describe("Takeout archive products", () => {
       "media",
       "mobility",
     ]);
-    expect(report.unsupported).toEqual([
-      "Location History: Records.json (raw points unsupported)",
-      "Unknown",
-    ]);
+    expect(report.unsupported).toEqual(["Unknown"]);
     expect(report.skipped).toBeUndefined();
+    // Records.json: the 09:00 stay coincides with the semantic visit above and is left to it.
+    const stays = pod.get(`${ROOT}location/takeout/Records/2026-06.ttl`);
+    expect(stays).toContain("stay-20260612T104000000Z");
+    expect(stays).not.toContain("stay-20260612T090000000Z");
     expect(file.text).not.toHaveBeenCalled();
     const binary = `${ROOT}drive/takeout/a~20file.ttl`;
     expect(pod.contentType(binary)).toBe("application/octet-stream");

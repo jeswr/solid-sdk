@@ -931,12 +931,65 @@ People mapping and SolidOS address-book index), owned files below `Drive/`, YouT
 history and `My Activity/**/MyActivity.json`, Semantic Location History place visits, and Fit
 daily CSV metrics. Fit retains the Apple Health/Fitbit `schema:ExerciseAction` daily-activity
 model with typed steps, distance, calories, heart-point and move-minute measurements. Raw
-`Records.json` points are unsupported. Unknown entries are grouped by product in
-`report.unsupported`; `archive_browser.html` and directory entries are ignored.
+`Records.json` points are imported as derived stays (below). Unknown entries are grouped by
+product in `report.unsupported`; `archive_browser.html` and directory entries are ignored.
+
+### Raw location points (`Records.json`)
+
+`Records.json` holds every raw Location History fix and can be hundreds of megabytes. The
+raw track is never stored: the file is reduced to **stays**, and each stay is written through
+the same `schema:Place` visit mapping as a Semantic Location History visit (type, latitude,
+longitude, `schema:startTime`, `schema:endTime`, plus the fixed `schema:description`
+"Stay derived from Location History raw points"; no name or address, and no new vocabulary).
+The data stays in the connector's private container, as all Takeout data does.
+
+The stay rule is fixed and deterministic (`src/google-takeout/records.ts`):
+
+1. A record is a usable point when it has numeric `latitudeE7`/`longitudeE7` within ±90°/±180°
+   and a time from 2000 to 2099, read from `timestamp` (strict ISO 8601 with an offset) or the
+   older `timestampMs`. Other records, non-object members and points earlier than the point
+   before them are skipped and counted in `report.skipped`.
+2. A usable point with `accuracy` above 100 m is dropped without being counted (it is a valid
+   record that cannot place the device within the radius). Missing accuracy is kept.
+3. A stay is a run of consecutive kept points, each within 150 m of the mean position of the
+   run so far and at most 60 minutes after the previous point.
+4. A run is written only when it spans at least 15 minutes.
+
+The radius exceeds the worst accepted fix error so a stationary phone does not split its own
+stay; the 60-minute gap stops a stay from covering a period with no data. A stay means "the
+device stayed within about 150 m for at least 15 minutes": it is not a named place and can be
+a long queue. Its position is the mean of the run rounded to 4 decimals (about 11 m).
+
+Stays live in `location/takeout/Records/<YYYY-MM>.ttl#stay-<start>`, where the month and
+`<start>` (`20260612T090000000Z`) are the UTC time of the stay's first point. That point does
+not move when a stay grows, so re-importing an export, or importing a later export that
+continues the history, addresses the same stays; the last stay of the earlier export keeps its
+id and receives its later end time. An export that begins later (history auto-delete) can cut
+its first stay short and give that one stay a new id.
+
+When the archive also contains Semantic Location History, the semantic visit wins:
+`Records.json` is read after every other entry, and a derived stay that overlaps an imported
+semantic visit in time (`stay.start < visit.end` and `visit.start < stay.end`) is not written.
+A month whose stays are all left out is still reconciled, so stays derived by an earlier
+import are removed once a later export supplies semantic visits for them. Visits imported
+only by an earlier run are not compared.
+
+Limits: the entry is streamed in 64 KiB pieces by a byte-level scanner with fixed state
+(64 nesting levels; a number longer than 64 bytes fails the file), so it is exempt from the
+64 MiB whole-entry cap and instead capped at 2 GiB inflated, inside the 16 GiB run cap. At
+most 10,000,000 records are read and at most the shared 100,000-row cap of stays kept; excess
+records and stays are counted as skipped. Stays are held until the entry's size and CRC have
+been verified, so truncated or invalid JSON imports nothing and counts as one skipped entry.
+Any skipped record makes the product incomplete: stays are added or updated, never pruned.
+Up to 1,000,000 semantic visits are retained for the comparison; beyond that `Records.json`
+is skipped and reported (`too many semantic visits to compare`). Only the first `Records.json`
+in an archive is read; another is reported as ignored. Out-of-range coordinates (including
+the unsigned wrap some old exports contain) are skipped, not repaired. A bare `Records.json`
+outside a ZIP is not accepted.
 
 Drive binaries live at `drive/takeout/<escaped path>` and metadata in the separate
 `drive/takeout-meta/<escaped path>.ttl` tree to avoid collisions with source filenames.
-Calendar, activity, location and Fit documents have deterministic paths per export entry;
+Calendar, activity, semantic location and Fit documents have deterministic paths per export entry;
 a later complete product snapshot replaces them, including removed optional fields.
 Any skipped/capped/corrupt/unparseable entry makes its product incomplete: successful
 entries only add/update records and preserve previous membership. Archive-wide inflation

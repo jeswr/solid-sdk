@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2 (Records.json stays)
 import { DataFactory, Store } from "n3";
 import type { FileImportContext, FileImportOutcome, ImportFile } from "../core/file-import.js";
 import type { NormalisedDoc } from "../core/types.js";
@@ -22,6 +23,13 @@ import { parseMyActivity, writeActivities } from "./file-adapter.js";
 import { mailHeaders, mailLabels, mboxSink, sha256 } from "./mbox.js";
 import { fitDocument, locationDocument } from "./products.js";
 import { readIcs, readVcards } from "./readers.js";
+import {
+  MAX_RAW_LOCATION_BYTES,
+  MAX_RAW_LOCATION_RECORDS,
+  MAX_SEMANTIC_VISITS,
+  recordsSink,
+  stayDocuments,
+} from "./records.js";
 import {
   cappedSink,
   type EntrySink,
@@ -227,6 +235,9 @@ export interface ArchiveOptions extends MailWriterOptions {
   inflationBudget?: InflationBudget;
   maxReconciliationSubjects?: number;
   maxReconciliationBytes?: number;
+  /** Lower the `Records.json` record and semantic-visit comparison caps (never raise them). */
+  maxRawLocationRecords?: number;
+  maxSemanticVisits?: number;
 }
 
 const MAX_RECONCILIATION_SUBJECTS = 1_000_000;
@@ -262,6 +273,24 @@ export async function importArchive(
     options.maxReconciliationBytes ?? MAX_RECONCILIATION_BYTES,
     MAX_RECONCILIATION_BYTES,
   );
+  const maxRawRecords = Math.min(
+    options.maxRawLocationRecords ?? MAX_RAW_LOCATION_RECORDS,
+    MAX_RAW_LOCATION_RECORDS,
+  );
+  const maxSemanticVisits = Math.min(
+    options.maxSemanticVisits ?? MAX_SEMANTIC_VISITS,
+    MAX_SEMANTIC_VISITS,
+  );
+  // Start/end pairs of the semantic visits imported from this archive. Records.json is read
+  // after every other entry so its derived stays can be compared with all of them.
+  const semanticVisits: number[] = [];
+  let semanticVisitsCapped = false;
+  let rawLocationRead = false;
+  const rawLocation = (entry: ZipEntry) => {
+    const path = entryPath(entry.name);
+    return path !== undefined && productFor(path) === "raw-location";
+  };
+  const ordered = [...entries.filter((e) => !rawLocation(e)), ...entries.filter(rawLocation)];
   const encoder = new TextEncoder();
   const retain = (
     product: Product,
@@ -371,11 +400,14 @@ export async function importArchive(
       inflationBudget: options.inflationBudget,
       limit(name) {
         const path = entryPath(name);
-        return path && productFor(path) === "mail"
+        const product = path && productFor(path);
+        return product === "mail"
           ? Number.MAX_SAFE_INTEGER
-          : path && productFor(path) === "drive"
+          : product === "drive"
             ? DEFAULT_MAX_BYTES
-            : MAX_ENTRY_BYTES;
+            : product === "raw-location"
+              ? MAX_RAW_LOCATION_BYTES
+              : MAX_ENTRY_BYTES;
       },
       async skip(name, reason) {
         const path = entryPath(name);
@@ -404,12 +436,39 @@ export async function importArchive(
           return discard;
         }
         const product = productFor(path);
-        if (product === "unsupported" || product === "raw-location") {
-          unsupportedEntry(
-            name,
-            product === "raw-location" ? "Records.json (raw points unsupported)" : undefined,
-          );
+        if (product === "unsupported") {
+          unsupportedEntry(name);
           return discard;
+        }
+        if (product === "raw-location") {
+          // Month documents are keyed by time alone, so only one raw file can own them.
+          if (rawLocationRead) {
+            unsupportedEntry(name, "Records.json (additional raw location file ignored)");
+            return discard;
+          }
+          rawLocationRead = true;
+          return recordsSink(
+            { maxStays: ctx.maxRows, maxRecords: maxRawRecords },
+            async (result) => {
+              // Truncated or invalid JSON, or a fixed scanner limit: nothing is imported.
+              if (!result) {
+                incomplete.add(product);
+                skipped++;
+                return;
+              }
+              skipped += result.skipped;
+              if (result.skipped) incomplete.add(product);
+              if (semanticVisitsCapped) {
+                // Without the full list of semantic visits a derived stay could duplicate one.
+                incomplete.add(product);
+                skipped++;
+                unsupportedEntry(name, "Records.json (too many semantic visits to compare)");
+                return;
+              }
+              for (const doc of stayDocuments(result.stays, semanticVisits, ctx))
+                await snapshot(doc, product);
+            },
+          );
         }
         if (product === "mail")
           return mboxSink(addMessage, () => {
@@ -498,13 +557,27 @@ export async function importArchive(
               `-takeout-${(await sha256(path)).slice(0, 32)}`,
               (doc) => snapshot(doc, product),
             );
-          } else {
+          } else if (product === "location") {
             let result: ReturnType<typeof locationDocument>;
             try {
-              result =
-                product === "location"
-                  ? locationDocument(text, `location/takeout/${safe}.ttl`, ctx)
-                  : fitDocument(text, `health/takeout/${safe}.ttl`, ctx);
+              result = locationDocument(text, `location/takeout/${safe}.ttl`, ctx);
+            } catch {
+              incomplete.add(product);
+              skipped++;
+              return;
+            }
+            skipped += result.skipped;
+            if (result.skipped) incomplete.add(product);
+            if (semanticVisits.length + result.intervals.length > maxSemanticVisits * 2) {
+              semanticVisitsCapped = true;
+              semanticVisits.length = 0;
+            } else if (!semanticVisitsCapped)
+              for (const time of result.intervals) semanticVisits.push(time);
+            await snapshot(result.doc, product);
+          } else {
+            let result: ReturnType<typeof fitDocument>;
+            try {
+              result = fitDocument(text, `health/takeout/${safe}.ttl`, ctx);
             } catch {
               incomplete.add(product);
               skipped++;
@@ -517,7 +590,7 @@ export async function importArchive(
         });
       },
     },
-    entries,
+    ordered,
   );
   for (const { doc, product, subjects } of snapshots.values()) {
     if (incomplete.has(product)) continue;

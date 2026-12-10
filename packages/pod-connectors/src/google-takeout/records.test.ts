@@ -1,0 +1,900 @@
+// AUTHORED-BY Claude Fable 5.2
+import { mkdtemp, open, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { strToU8, Zip, ZipPassThrough, zipSync } from "fflate";
+import { DataFactory, Store } from "n3";
+import { describe, expect, it, vi } from "vitest";
+import {
+  dwell,
+  legacyRecord,
+  place,
+  record,
+  recordsJson,
+  SYNTHETIC_DAY,
+  SYNTHETIC_RECORDS,
+} from "../../test/takeout-records-fixture.js";
+import type { FileImportAdapter, FileImportContext, ImportFile } from "../core/file-import.js";
+import { PROV } from "../core/provenance.js";
+import { fileImport } from "../core/testing.js";
+import type { NormalisedDoc } from "../core/types.js";
+import { SCHEMA } from "../core/vocab.js";
+import { importFile as nodeImportFile } from "../node/cli.js";
+import { type ArchiveOptions, importArchive } from "./dispatch.js";
+import { googleTakeoutFileAdapter } from "./file-adapter.js";
+import {
+  MAX_ACCURACY_METRES,
+  metresBetween,
+  type RecordsResult,
+  recordPoint,
+  recordsSink,
+  STAY_DESCRIPTION,
+  type Stay,
+  StayDeriver,
+  stayDocuments,
+} from "./records.js";
+import {
+  JsonArrayScanner,
+  type JsonMember,
+  MAX_CAPTURE_BYTES,
+  MAX_JSON_DEPTH,
+  RecordsJsonError,
+} from "./records-scanner.js";
+import { ZIP_PIECE_BYTES } from "./zip-reader.js";
+
+const RECORDS = "Takeout/Location History/Records.json";
+const SEMANTIC = "Takeout/Semantic Location History/2026/2026_JUNE.json";
+const KEYS = new Set(["latitudeE7", "longitudeE7", "timestamp", "timestampMs", "accuracy"]);
+
+function scan(text: string | Uint8Array, step = Number.POSITIVE_INFINITY) {
+  const members: (JsonMember | undefined)[] = [];
+  const scanner = new JsonArrayScanner("locations", KEYS, (member) => members.push(member));
+  const bytes = typeof text === "string" ? strToU8(text) : text;
+  for (let i = 0; i < bytes.length; i += step) scanner.push(bytes.subarray(i, i + step));
+  scanner.end();
+  return members;
+}
+
+describe("Records.json scanner", () => {
+  const document = `{
+    "meta": {"locations": [{"latitudeE7": 1}], "deep": [[{"a": null}], true, false, -1.5e+3]},
+    "note": "ignored \\"text\\" \\u00e9 \\\\",
+    "locations": [
+      {"latitudeE7": 10000000, "longitudeE7": -20000000, "timestamp": "2026-06-12T09:00:00Z",
+       "accuracy": 12, "source": "WIFI", "activity": [{"latitudeE7": 5, "x": {"timestamp": "no"}}]},
+      {"l\\u0061titudeE7": 1.5, "longitudeE7": 0, "timestampMs": "1781254800000", "accuracy": null},
+      7, "text", [1, {"latitudeE7": 2}], true, {},
+      {"latitudeE7": {"nested": 1}, "longitudeE7": [2], "timestamp": "${"9".repeat(MAX_CAPTURE_BYTES + 1)}"},
+      {"timestamp": "café", "${"k".repeat(MAX_CAPTURE_BYTES + 1)}": 1, "kéy": 2, "accuracy": false},
+      {"latitudeE7": 1, "latitudeE7": 2, "accuracy": "a\\nb", "longitudeE7": 0.0}
+    ],
+    "after": [1, 2, {"locations": 3}]
+  }`;
+  const expected = [
+    {
+      latitudeE7: 10000000,
+      longitudeE7: -20000000,
+      timestamp: "2026-06-12T09:00:00Z",
+      accuracy: 12,
+    },
+    { latitudeE7: 1.5, longitudeE7: 0, timestampMs: "1781254800000", accuracy: null },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {},
+    { latitudeE7: null, longitudeE7: null, timestamp: "" },
+    { timestamp: "", accuracy: false },
+    { latitudeE7: 2, accuracy: "a\nb", longitudeE7: 0 },
+  ];
+
+  it("reports allowlisted top-level scalar fields of each member and ignores everything else", () => {
+    expect(scan(document)).toEqual(expected);
+  });
+
+  it.each([1, 2, 3, 7, 64])("gives the same result for %i-byte pieces", (step) => {
+    expect(scan(document, step)).toEqual(expected);
+  });
+
+  it("accepts an empty array, repeated arrays and whitespace of every kind", () => {
+    expect(scan('{"locations":[]}')).toEqual([]);
+    expect(scan(' \t\r\n{ "locations" : [ ] , "locations" : [ { } ] } \n')).toEqual([{}]);
+  });
+
+  it.each([
+    ["", /Truncated/],
+    ['{"locations":[{"latitudeE7":1}', /Truncated/],
+    ['{"locations":[{"latitudeE7":1}]', /Truncated/],
+    ['{"locations":[1', /Truncated/],
+    ['{"locations":["abc', /Truncated/],
+    ['{"locations":[]} x', /Trailing/],
+    ['{"locations":[]}{}', /Trailing/],
+    ["[]", /not an object/],
+    ["1", /structure/],
+    ['"text"', /structure/],
+    ["}", /structure/],
+    ['{"other":[]}', /no record array/],
+    ['{"locations":5}', /no record array/],
+    ['{"locations":{"a":[]}}', /no record array/],
+    ['{"a":{"locations":[]}}', /no record array/],
+    ['{"locations":[}', /structure/],
+    ['{"locations":[1 2]}', /structure/],
+    ['{"locations":[1,]}', /structure/],
+    ['{"locations":[,1]}', /structure/],
+    ['{"locations":[{]}', /structure/],
+    ['{"locations":[{"a"}]}', /structure/],
+    ['{"locations":[{"a" 1}]}', /structure/],
+    ['{"locations":[{"a":1 "b":2}]}', /structure/],
+    ['{"locations":[{"a":1,}]}', /structure/],
+    ['{"locations":[{,}]}', /structure/],
+    ['{"locations":[{1:2}]}', /structure/],
+    ['{"locations":[{"a":1:2}]}', /Invalid JSON value/],
+    ['{"locations":[:]}', /structure/],
+    ['{"locations":[{"a"::1}]}', /structure/],
+    ['{"locations":[{"a":{}{}}]}', /structure/],
+    ['{"locations":[1]]}', /structure/],
+    ['{"locations":[x]}', /structure/],
+    ['{"locations":[+1]}', /structure/],
+    ['{"locations":[01]}', /Invalid JSON value/],
+    ['{"locations":[1.]}', /Invalid JSON value/],
+    ['{"locations":[tru]}', /Invalid JSON value/],
+    ['{"locations":[nul"l"]}', /Invalid JSON value/],
+    ['{"locations":[NaN]}', /structure/],
+    ['{"locations":[-Infinity]}', /Invalid JSON value/],
+    ['{"locations":["\\x"]}', /escape/],
+    ['{"locations":["\\u12g4"]}', /Unicode/],
+    ['{"locations":["a\nb"]}', /string character/],
+    [`{"locations":[${"1".repeat(MAX_CAPTURE_BYTES + 1)}]}`, /64-byte/],
+    [`{"locations":${"[".repeat(MAX_JSON_DEPTH)}`, /nested too deeply/],
+  ])("rejects %j", (text, message) => {
+    expect(() => scan(text)).toThrow(message);
+    expect(() => scan(text, 1)).toThrow(RecordsJsonError);
+  });
+
+  it("accepts the deepest allowed nesting and the longest allowed number", () => {
+    const depth = MAX_JSON_DEPTH - 1;
+    expect(scan(`{"locations":${"[".repeat(depth)}${"]".repeat(depth)}}`)).toEqual([undefined]);
+    const number = `1${"0".repeat(MAX_CAPTURE_BYTES - 1)}`;
+    expect(scan(`{"locations":[{"latitudeE7":${number}}]}`)).toEqual([{ latitudeE7: 1e63 }]);
+  });
+
+  it("never places export content in an error", () => {
+    try {
+      scan('{"locations":[{"secret-key":"secret-value" 1}]}');
+      expect.unreachable();
+    } catch (error) {
+      expect(String(error)).not.toMatch(/secret/);
+    }
+  });
+});
+
+describe("Records.json points", () => {
+  const good = { latitudeE7: 10000000, longitudeE7: 20000000, timestamp: "2026-06-12T09:00:00Z" };
+  const time = Date.parse("2026-06-12T09:00:00Z");
+
+  it("reads both timestamp forms", () => {
+    expect(recordPoint(good)).toEqual({ latitude: 1, longitude: 2, time, poor: false });
+    expect(recordPoint({ ...good, timestamp: "2026-06-12T11:00:00.123456+02:00" })?.time).toBe(
+      time + 123,
+    );
+    const { timestamp: _, ...bare } = good;
+    expect(recordPoint({ ...bare, timestampMs: String(time) })?.time).toBe(time);
+    expect(recordPoint({ ...bare, timestampMs: time })?.time).toBe(time);
+    // The ISO field wins when both are present, as in the semantic mapping.
+    expect(recordPoint({ ...good, timestampMs: String(time + 5) })?.time).toBe(time);
+  });
+
+  it("uses accuracy only to mark very poor fixes", () => {
+    expect(recordPoint({ ...good, accuracy: MAX_ACCURACY_METRES })?.poor).toBe(false);
+    expect(recordPoint({ ...good, accuracy: MAX_ACCURACY_METRES + 1 })?.poor).toBe(true);
+    expect(recordPoint({ ...good, accuracy: "900" })?.poor).toBe(false);
+    expect(recordPoint({ ...good, accuracy: null })?.poor).toBe(false);
+  });
+
+  it.each([
+    ["a non-object member", undefined],
+    ["no coordinates", { timestamp: good.timestamp }],
+    ["a missing longitude", { latitudeE7: 1, timestamp: good.timestamp }],
+    ["a string latitude", { ...good, latitudeE7: "10000000" }],
+    ["a null longitude", { ...good, longitudeE7: null }],
+    ["latitude out of range", { ...good, latitudeE7: 900000001 }],
+    ["longitude out of range", { ...good, longitudeE7: -1800000001 }],
+    ["a huge latitude", { ...good, latitudeE7: 1e308 }],
+    ["an infinite longitude", { ...good, longitudeE7: Number.POSITIVE_INFINITY }],
+    ["no time", { latitudeE7: 1, longitudeE7: 1 }],
+    ["a boolean time", { ...good, timestamp: true }],
+    ["a date without a time", { ...good, timestamp: "2026-06-12" }],
+    ["a time without an offset", { ...good, timestamp: "2026-06-12T09:00:00" }],
+    ["an impossible date", { ...good, timestamp: "2026-13-45T09:00:00Z" }],
+    ["an empty time", { ...good, timestamp: "" }],
+    ["a time before 2000", { ...good, timestamp: "1999-12-31T23:59:59Z" }],
+    ["a time after 2099", { ...good, timestamp: "2100-01-01T00:00:00Z" }],
+    ["non-digit milliseconds", { latitudeE7: 1, longitudeE7: 1, timestampMs: "12a" }],
+    ["huge milliseconds", { latitudeE7: 1, longitudeE7: 1, timestampMs: "9".repeat(16) }],
+    ["overlong milliseconds", { latitudeE7: 1, longitudeE7: 1, timestampMs: "1".repeat(17) }],
+    ["fractional milliseconds", { latitudeE7: 1, longitudeE7: 1, timestampMs: time + 0.5 }],
+    ["huge numeric milliseconds", { latitudeE7: 1, longitudeE7: 1, timestampMs: 1e300 }],
+  ])("rejects %s", (_name, member) => {
+    expect(recordPoint(member as JsonMember | undefined)).toBeUndefined();
+  });
+});
+
+const T0 = Date.parse("2026-06-12T09:00:00Z");
+const MINUTE = 60_000;
+
+function derive(points: readonly (readonly [lat: number, lng: number, minute: number])[]): Stay[] {
+  const deriver = new StayDeriver();
+  const stays: Stay[] = [];
+  for (const [lat, lng, minute] of points) {
+    const stay = deriver.add(lat, lng, T0 + minute * MINUTE);
+    if (stay) stays.push(stay);
+  }
+  const last = deriver.end();
+  if (last) stays.push(last);
+  expect(deriver.end()).toBeUndefined();
+  return stays;
+}
+
+describe("stay rule", () => {
+  it("measures distance on the sphere", () => {
+    expect(metresBetween(0, 0, 0, 1)).toBeCloseTo(111_195, -1);
+    expect(metresBetween(1, 2, 1, 2)).toBe(0);
+    expect(metresBetween(0, 0, 0, 180)).toBeCloseTo(Math.PI * 6_371_008.8, 0);
+  });
+
+  it("forms a stay from points within 150 m of the running centroid for at least 15 minutes", () => {
+    // 0.001° of latitude is about 111 m.
+    expect(
+      derive([
+        [1, 2, 0],
+        [1.001, 2, 10],
+        [1.0005, 2, 15],
+      ]),
+    ).toEqual([{ start: T0, end: T0 + 15 * MINUTE, latitude: 1.0005, longitude: 2 }]);
+  });
+
+  it("drops a run shorter than 15 minutes and one of a single point", () => {
+    expect(
+      derive([
+        [1, 2, 0],
+        [1, 2, 14],
+      ]),
+    ).toEqual([]);
+    expect(derive([[1, 2, 0]])).toEqual([]);
+    expect(derive([])).toEqual([]);
+  });
+
+  it("ends a stay at the first point beyond the radius and starts the next there", () => {
+    const stays = derive([
+      [1, 2, 0],
+      [1, 2, 20],
+      [1.002, 2, 25],
+      [1.002, 2, 45],
+      [1.1, 2, 50],
+    ]);
+    expect(stays).toEqual([
+      { start: T0, end: T0 + 20 * MINUTE, latitude: 1, longitude: 2 },
+      { start: T0 + 25 * MINUTE, end: T0 + 45 * MINUTE, latitude: 1.002, longitude: 2 },
+    ]);
+  });
+
+  it("does not bridge a gap of more than 60 minutes at the same place", () => {
+    const stays = derive([
+      [1, 2, 0],
+      [1, 2, 60],
+      [1, 2, 121],
+      [1, 2, 140],
+    ]);
+    expect(stays.map((stay) => [stay.start, stay.end])).toEqual([
+      [T0, T0 + 60 * MINUTE],
+      [T0 + 121 * MINUTE, T0 + 140 * MINUTE],
+    ]);
+  });
+
+  it("keeps one stay across the antimeridian and never writes -0", () => {
+    expect(
+      derive([
+        [-0.00001, 179.9999, 0],
+        [0, -179.9999, 10],
+        [-0.00001, 179.9999, 20],
+        [0, -179.9999, 30],
+      ]),
+    ).toEqual([{ start: T0, end: T0 + 30 * MINUTE, latitude: 0, longitude: -180 }]);
+    const [stay] = derive([
+      [-0.00001, -0.00001, 0],
+      [-0.00001, -0.00001, 15],
+    ]);
+    expect(Object.is(stay?.latitude, 0)).toBe(true);
+    expect(Object.is(stay?.longitude, 0)).toBe(true);
+  });
+});
+
+const resolve = (slug: string) => `https://pod.test/takeout/${slug}`;
+const subjects = (doc: NormalisedDoc) => [
+  ...new Set([...doc.dataset].map((quad) => quad.subject.value.replace(/^.*#/, "#"))),
+];
+
+describe("stay documents", () => {
+  const stay = (start: string, minutes: number): Stay => ({
+    start: Date.parse(start),
+    end: Date.parse(start) + minutes * MINUTE,
+    latitude: 1,
+    longitude: 2,
+  });
+  const stays = [
+    stay("2026-01-31T23:50:00Z", 30),
+    stay("2026-02-01T09:00:00Z", 30),
+    stay("2026-02-01T10:00:00Z", 30),
+    stay("2026-12-31T10:00:00.250Z", 30),
+  ];
+
+  it("writes one document per UTC month of the stay start, with time-derived ids", () => {
+    const docs = [...stayDocuments(stays, [], { resolve })];
+    expect(docs.map((doc) => doc.slug)).toEqual([
+      "location/takeout/Records/2026-01.ttl",
+      "location/takeout/Records/2026-02.ttl",
+      "location/takeout/Records/2026-12.ttl",
+    ]);
+    expect(docs.map(subjects)).toEqual([
+      ["#stay-20260131T235000000Z"],
+      ["#stay-20260201T090000000Z", "#stay-20260201T100000000Z"],
+      ["#stay-20261231T100000250Z"],
+    ]);
+    expect(docs.every((doc) => doc.category === "mobility")).toBe(true);
+    expect(docs.every((doc) => doc.forClass === `${SCHEMA}Place`)).toBe(true);
+    expect([...stayDocuments([], [], { resolve })]).toEqual([]);
+  });
+
+  it("leaves out a stay that overlaps a semantic visit, keeping the month's document", () => {
+    const at = (time: string) => Date.parse(time);
+    const visits = [
+      // Unsorted and overlapping one another on purpose.
+      at("2026-02-01T09:10:00Z"),
+      at("2026-02-01T09:20:00Z"),
+      at("2026-01-31T23:00:00Z"),
+      at("2026-01-31T23:55:00Z"),
+      at("2026-01-31T23:10:00Z"),
+      at("2026-02-01T00:05:00Z"),
+      // Touching endpoints do not overlap: this visit ends as the 10:00 stay starts.
+      at("2026-02-01T09:45:00Z"),
+      at("2026-02-01T10:00:00Z"),
+      // Entirely before every stay.
+      at("2025-01-01T00:00:00Z"),
+      at("2025-01-01T01:00:00Z"),
+    ];
+    const docs = [...stayDocuments(stays, visits, { resolve })];
+    expect(docs.map((doc) => doc.slug)).toHaveLength(3);
+    expect(docs.map(subjects)).toEqual([
+      [],
+      ["#stay-20260201T100000000Z"],
+      ["#stay-20261231T100000250Z"],
+    ]);
+    // A visit that begins exactly when a stay ends does not overlap it either.
+    const after = [at("2026-02-01T10:30:00Z"), at("2026-02-01T11:00:00Z")];
+    expect(subjects([...stayDocuments(stays, after, { resolve })][1] as NormalisedDoc)).toEqual([
+      "#stay-20260201T090000000Z",
+      "#stay-20260201T100000000Z",
+    ]);
+  });
+});
+
+async function sink(
+  text: string,
+  limits = { maxStays: 100, maxRecords: 1000 },
+  step = 97,
+): Promise<RecordsResult | undefined> {
+  let result: RecordsResult | undefined;
+  let calls = 0;
+  const entry = recordsSink(limits, async (value) => {
+    calls++;
+    result = value && { ...value, stays: [...value.stays] };
+  });
+  const bytes = strToU8(text);
+  for (let i = 0; i < bytes.length; i += step) await entry.push(bytes.subarray(i, i + step), false);
+  expect(calls).toBe(0);
+  await entry.push(new Uint8Array(), true);
+  expect(calls).toBe(1);
+  return result;
+}
+
+describe("Records.json sink", () => {
+  it("derives the fixture's two stays from both record shapes and stores no other point", async () => {
+    for (const shape of [record, legacyRecord]) {
+      const result = await sink(recordsJson(SYNTHETIC_DAY.map(shape)));
+      expect(result).toEqual({
+        skipped: 0,
+        stays: [
+          {
+            start: Date.parse("2026-06-12T09:00:00Z"),
+            end: Date.parse("2026-06-12T10:00:00Z"),
+            latitude: 1,
+            longitude: 2,
+          },
+          {
+            start: Date.parse("2026-06-12T10:40:00Z"),
+            end: Date.parse("2026-06-12T11:30:00Z"),
+            latitude: 1.05,
+            longitude: 2,
+          },
+        ],
+      });
+    }
+  });
+
+  it("drops very poor fixes without counting them, and counts unusable and out-of-order records", async () => {
+    const points = dwell(place(0), "2026-06-12T09:00:00Z", 30);
+    const result = await sink(
+      recordsJson([
+        record(points[0]!),
+        // A cell-tower fix 5 km away would otherwise end the stay.
+        record({ lat: 1.05, lng: 2, at: "2026-06-12T09:02:00Z", accuracy: 1500 }),
+        ...points.slice(1, 4).map(record),
+        { timestamp: "2026-06-12T09:16:00Z" },
+        "junk",
+        record({ ...place(0), at: "2026-06-12T08:00:00Z" }),
+        ...points.slice(4).map(record),
+      ]),
+    );
+    expect(result?.skipped).toBe(3);
+    expect(result?.stays).toEqual([
+      {
+        start: Date.parse("2026-06-12T09:00:00Z"),
+        end: Date.parse("2026-06-12T09:30:00Z"),
+        latitude: 1,
+        longitude: 2,
+      },
+    ]);
+  });
+
+  it("counts records and stays beyond their caps", async () => {
+    const day = SYNTHETIC_DAY.map(record);
+    const firstStay = dwell(place(0), "2026-06-12T09:00:00Z", 60).length;
+    const records = await sink(recordsJson(day), { maxStays: 100, maxRecords: firstStay + 1 });
+    expect(records?.stays).toHaveLength(1);
+    expect(records?.skipped).toBe(day.length - firstStay - 1);
+    const stays = await sink(recordsJson(day), { maxStays: 1, maxRecords: 1000 });
+    expect(stays?.stays).toHaveLength(1);
+    expect(stays?.skipped).toBe(1);
+    const none = await sink(recordsJson(day), { maxStays: 0, maxRecords: 1000 });
+    expect(none).toEqual({ stays: [], skipped: 2 });
+  });
+
+  it("reports failure, and nothing else, for invalid or truncated input", async () => {
+    expect(await sink(SYNTHETIC_RECORDS.slice(0, -1))).toBeUndefined();
+    expect(await sink(SYNTHETIC_RECORDS.slice(0, 200))).toBeUndefined();
+    expect(await sink(`${SYNTHETIC_RECORDS}]`)).toBeUndefined();
+    expect(await sink("[]")).toBeUndefined();
+    expect(await sink("")).toBeUndefined();
+  });
+});
+
+function zipFile(entries: Record<string, string>, step = 101): ImportFile {
+  return bytesFile(
+    zipSync(
+      Object.fromEntries(Object.entries(entries).map(([name, text]) => [name, strToU8(text)])),
+    ),
+    step,
+  );
+}
+function bytesFile(bytes: Uint8Array, step: number): ImportFile {
+  return {
+    name: "takeout.zip",
+    type: "application/zip",
+    size: bytes.length,
+    text: vi.fn(async () => {
+      throw new Error("Archive text() forbidden");
+    }),
+    slice: (start, end) => ({
+      stream: () => bytesFile(bytes.subarray(start, end), step).stream!(),
+    }),
+    stream() {
+      let offset = 0;
+      return new ReadableStream({
+        pull(controller) {
+          if (offset >= bytes.length) controller.close();
+          else {
+            controller.enqueue(bytes.subarray(offset, offset + step));
+            offset += step;
+          }
+        },
+      });
+    },
+  };
+}
+function limited(options: ArchiveOptions): FileImportAdapter {
+  return {
+    ...googleTakeoutFileAdapter,
+    importFile: (file, ctx) => importArchive(file, ctx, undefined, undefined, options),
+  };
+}
+const semanticJson = (visits: readonly { name: string; start: string; end: string }[]) =>
+  JSON.stringify({
+    timelineObjects: visits.map((visit) => ({
+      placeVisit: {
+        location: { name: visit.name, latitudeE7: 10000000, longitudeE7: 20000000 },
+        duration: { startTimestamp: visit.start, endTimestamp: visit.end },
+      },
+    })),
+  });
+
+const ROOT_MATCH = /integrations\/google-takeout\/location\/takeout\/Records\//;
+type Pod = Awaited<ReturnType<typeof fileImport>>["pod"];
+const stayUrls = (pod: Pod) => pod.urls().filter((url) => ROOT_MATCH.test(url));
+const stayIds = (pod: Pod) =>
+  stayUrls(pod).flatMap((url) => [
+    ...new Set(
+      [...pod.dataset(url)]
+        .map((quad) => quad.subject.value)
+        .filter((subject) => subject.includes("#stay-"))
+        .map((subject) => subject.replace(/^.*\/Records\//, "")),
+    ),
+  ]);
+const objects = (pod: Pod, url: string, subject: string, predicate: string) =>
+  [
+    ...pod
+      .dataset(url)
+      .match(DataFactory.namedNode(subject), DataFactory.namedNode(predicate), null),
+  ].map((quad) => quad.object.value);
+
+describe("Takeout Records.json import", () => {
+  it("writes derived stays as private schema:Place visits with provenance, and no raw track", async () => {
+    const { pod, report } = await fileImport(
+      googleTakeoutFileAdapter,
+      zipFile({ [RECORDS]: SYNTHETIC_RECORDS }),
+    );
+    expect(report.unsupported).toBeUndefined();
+    expect(report.skipped).toBeUndefined();
+    expect(report.categories).toEqual(["mobility"]);
+    const [url] = stayUrls(pod) as [string];
+    expect(stayUrls(pod)).toHaveLength(1);
+    expect(url.endsWith("location/takeout/Records/2026-06.ttl")).toBe(true);
+    expect(stayIds(pod)).toEqual([
+      "2026-06.ttl#stay-20260612T090000000Z",
+      "2026-06.ttl#stay-20260612T104000000Z",
+    ]);
+    const first = `${url}#stay-20260612T090000000Z`;
+    const value = (predicate: string) => objects(pod, url, first, predicate);
+    expect(value("http://www.w3.org/1999/02/22-rdf-syntax-ns#type")).toEqual([`${SCHEMA}Place`]);
+    expect(value(`${SCHEMA}latitude`).map(Number)).toEqual([1]);
+    expect(value(`${SCHEMA}longitude`).map(Number)).toEqual([2]);
+    expect(value(`${SCHEMA}startTime`).map(Date.parse)).toEqual([
+      Date.parse("2026-06-12T09:00:00Z"),
+    ]);
+    expect(value(`${SCHEMA}endTime`).map(Date.parse)).toEqual([Date.parse("2026-06-12T10:00:00Z")]);
+    expect(value(`${SCHEMA}description`)).toEqual([STAY_DESCRIPTION]);
+    expect(value(`${SCHEMA}name`)).toEqual([]);
+    expect(value(`${PROV}wasGeneratedBy`)).toHaveLength(1);
+    expect(value(`${PROV}wasDerivedFrom`)).toHaveLength(1);
+    // Two stays and nothing else: the journey points and the per-point jitter are not stored.
+    const coordinates = [...pod.dataset(url)].filter((quad) =>
+      /latitude|longitude/.test(quad.predicate.value),
+    );
+    expect(coordinates).toHaveLength(4);
+    expect(pod.get(url)).not.toMatch(/1\.012|1\.024|1\.036|1\.00002|WIFI|deviceTag/);
+    // No vocabulary beyond what the semantic visit mapping and provenance already write.
+    const predicates = new Set([...pod.dataset(url)].map((quad) => quad.predicate.value));
+    for (const predicate of predicates) expect(predicate).toMatch(/schema\.org|prov#|rdf-syntax/);
+  });
+
+  it("keeps identifiers across a re-import and a later, longer export", async () => {
+    const zip = (points: typeof SYNTHETIC_DAY) =>
+      zipFile({ [RECORDS]: recordsJson(points.map(record)) });
+    const { pod } = await fileImport(googleTakeoutFileAdapter, zip(SYNTHETIC_DAY));
+    const ids = stayIds(pod);
+    const [url] = stayUrls(pod) as [string];
+    const before = pod.get(url);
+    await fileImport(googleTakeoutFileAdapter, zip(SYNTHETIC_DAY), { pod });
+    expect(stayIds(pod)).toEqual(ids);
+    expect(
+      [...pod.dataset(url)].filter((quad) => !quad.predicate.value.startsWith(PROV)),
+    ).toHaveLength(12);
+    expect(before).toContain("stay-20260612T104000000Z");
+    // The later export continues the last stay and adds a new month.
+    const later = [
+      ...SYNTHETIC_DAY,
+      ...dwell(place(5), "2026-06-12T11:35:00Z", 25),
+      { lat: 1.2, lng: 2, at: "2026-06-12T12:30:00Z" },
+      ...dwell(place(9), "2026-07-01T08:00:00Z", 30),
+    ];
+    const { report } = await fileImport(googleTakeoutFileAdapter, zip(later), { pod });
+    expect(report.skipped).toBeUndefined();
+    expect(stayIds(pod)).toEqual([...ids, "2026-07.ttl#stay-20260701T080000000Z"]);
+    const second = `${url}#stay-20260612T104000000Z`;
+    expect(objects(pod, url, second, `${SCHEMA}endTime`).map(Date.parse)).toEqual([
+      Date.parse("2026-06-12T12:00:00Z"),
+    ]);
+  });
+
+  it("prefers a semantic visit over a derived stay for the same time, in either archive order", async () => {
+    const semantic = semanticJson([
+      { name: "Synthetic cafe", start: "2026-06-12T08:55:00Z", end: "2026-06-12T10:05:00Z" },
+    ]);
+    for (const entries of [
+      { [RECORDS]: SYNTHETIC_RECORDS, [SEMANTIC]: semantic },
+      { [SEMANTIC]: semantic, [RECORDS]: SYNTHETIC_RECORDS },
+    ]) {
+      const { pod, report } = await fileImport(googleTakeoutFileAdapter, zipFile(entries));
+      expect(report.skipped).toBeUndefined();
+      expect(report.unsupported).toBeUndefined();
+      expect(stayIds(pod)).toEqual(["2026-06.ttl#stay-20260612T104000000Z"]);
+      const visits = pod.urls().filter((url) => url.includes("Semantic~20Location~20History"));
+      expect(visits).toHaveLength(1);
+      expect(pod.get(visits[0] as string)).toContain("Synthetic cafe");
+    }
+  });
+
+  it("removes earlier derived stays once a later export supplies semantic visits for them", async () => {
+    const { pod } = await fileImport(
+      googleTakeoutFileAdapter,
+      zipFile({ [RECORDS]: SYNTHETIC_RECORDS }),
+    );
+    expect(stayIds(pod)).toHaveLength(2);
+    await fileImport(
+      googleTakeoutFileAdapter,
+      zipFile({
+        [RECORDS]: SYNTHETIC_RECORDS,
+        [SEMANTIC]: semanticJson([
+          { name: "Synthetic cafe", start: "2026-06-12T09:00:00Z", end: "2026-06-12T10:00:00Z" },
+        ]),
+      }),
+      { pod },
+    );
+    expect(stayIds(pod)).toEqual(["2026-06.ttl#stay-20260612T104000000Z"]);
+    await fileImport(
+      googleTakeoutFileAdapter,
+      zipFile({
+        [RECORDS]: SYNTHETIC_RECORDS,
+        [SEMANTIC]: semanticJson([
+          { name: "Synthetic cafe", start: "2026-06-12T09:00:00Z", end: "2026-06-12T10:00:00Z" },
+          { name: "Synthetic library", start: "2026-06-12T10:35:00Z", end: "2026-06-12T11:30:00Z" },
+        ]),
+      }),
+      { pod },
+    );
+    expect(stayUrls(pod)).toEqual([]);
+  });
+
+  it.each([
+    ["truncated JSON", SYNTHETIC_RECORDS.slice(0, -2)],
+    ["a root array", JSON.stringify(SYNTHETIC_DAY.map(record))],
+    ["deeply nested junk", `{"locations":[${"[".repeat(100)}`],
+    ["an oversized number", `{"locations":[{"latitudeE7":${"9".repeat(5000)}}]}`],
+    ["no locations array", '{"timelineObjects":[]}'],
+    ["text that is not JSON", "not JSON"],
+  ])("imports nothing from %s and keeps earlier stays", async (_name, content) => {
+    const { pod } = await fileImport(
+      googleTakeoutFileAdapter,
+      zipFile({ [RECORDS]: SYNTHETIC_RECORDS }),
+    );
+    const [url] = stayUrls(pod) as [string];
+    const before = pod.get(url);
+    const { report } = await fileImport(googleTakeoutFileAdapter, zipFile({ [RECORDS]: content }), {
+      pod,
+    });
+    expect(report.skipped).toBe(1);
+    expect(report.unsupported).toBeUndefined();
+    expect(pod.get(url)).toBe(before);
+  });
+
+  it("counts unusable records, imports the rest and does not prune", async () => {
+    const { pod } = await fileImport(
+      googleTakeoutFileAdapter,
+      zipFile({ [RECORDS]: SYNTHETIC_RECORDS }),
+    );
+    const hostile = [
+      '{"latitudeE7":1e400,"longitudeE7":2,"timestamp":"2026-06-12T09:00:00Z"}',
+      '{"latitudeE7":"10000000","longitudeE7":[],"timestamp":{}}',
+      '{"latitudeE7":99999999999999999999,"longitudeE7":-99999999999999999999,"timestampMs":"1"}',
+      "null",
+      "[[[[]]]]",
+      ...dwell(place(0), "2026-06-12T09:00:00Z", 60).map((point) => JSON.stringify(record(point))),
+    ];
+    const { report } = await fileImport(
+      googleTakeoutFileAdapter,
+      zipFile({ [RECORDS]: `{"locations":[${hostile.join(",")}]}` }),
+      { pod },
+    );
+    expect(report.skipped).toBe(5);
+    // The 10:40 stay is absent from this incomplete file and is kept.
+    expect(stayIds(pod)).toHaveLength(2);
+  });
+
+  it("applies the record cap and the shared row cap to stays", async () => {
+    const records = await fileImport(
+      limited({ maxRawLocationRecords: 13 }),
+      zipFile({ [RECORDS]: SYNTHETIC_RECORDS }),
+    );
+    expect(records.report.skipped).toBe(SYNTHETIC_DAY.length - 13);
+    expect(stayIds(records.pod)).toEqual(["2026-06.ttl#stay-20260612T090000000Z"]);
+    const raised = await fileImport(
+      limited({ maxRawLocationRecords: Number.MAX_SAFE_INTEGER, maxSemanticVisits: 1e12 }),
+      zipFile({ [RECORDS]: SYNTHETIC_RECORDS }),
+    );
+    expect(raised.report.skipped).toBeUndefined();
+    const docs = new Map<string, NormalisedDoc>();
+    const ctx = {
+      maxRows: 1,
+      resolve,
+      progress: vi.fn(),
+      skip: vi.fn(),
+      read: vi.fn(async (slug: string) => docs.get(slug)?.dataset),
+      remove: vi.fn(),
+      writeBinary: vi.fn(),
+      write: vi.fn(async (doc: NormalisedDoc) => {
+        docs.set(doc.slug, doc);
+        return { url: resolve(doc.slug), category: doc.category, forClass: doc.forClass };
+      }),
+    } as unknown as FileImportContext;
+    const report = await importArchive(zipFile({ [RECORDS]: SYNTHETIC_RECORDS }), ctx);
+    expect(report.skipped).toBe(1);
+    expect(subjects(docs.get("location/takeout/Records/2026-06.ttl") as NormalisedDoc)).toEqual([
+      "#stay-20260612T090000000Z",
+    ]);
+  });
+
+  it("skips Records.json, with a reason, when the semantic visits are too many to compare", async () => {
+    const visits = (month: string) =>
+      semanticJson([
+        { name: "A", start: `2026-${month}-01T09:00:00Z`, end: `2026-${month}-01T10:00:00Z` },
+        { name: "B", start: `2026-${month}-02T09:00:00Z`, end: `2026-${month}-02T10:00:00Z` },
+      ]);
+    const entries = {
+      [RECORDS]: SYNTHETIC_RECORDS,
+      "Takeout/Semantic Location History/2026/2026_MAY.json": visits("05"),
+      [SEMANTIC]: visits("06"),
+      "Takeout/Semantic Location History/2026/2026_JULY.json": visits("07"),
+    };
+    const { pod, report } = await fileImport(limited({ maxSemanticVisits: 3 }), zipFile(entries));
+    expect(report.unsupported).toEqual([
+      "Location History: Records.json (too many semantic visits to compare)",
+    ]);
+    expect(report.skipped).toBe(1);
+    expect(stayUrls(pod)).toEqual([]);
+    expect(pod.urls().filter((url) => url.includes("Semantic~20Location"))).toHaveLength(3);
+    const exact = await fileImport(limited({ maxSemanticVisits: 6 }), zipFile(entries));
+    expect(exact.report.unsupported).toBeUndefined();
+    expect(stayIds(exact.pod)).toHaveLength(2);
+  });
+
+  it("reads one Records.json and reports any other", async () => {
+    const other = recordsJson(dwell(place(3), "2026-08-01T09:00:00Z", 30).map(record));
+    const { pod, report } = await fileImport(
+      googleTakeoutFileAdapter,
+      zipFile({ [RECORDS]: SYNTHETIC_RECORDS, "Takeout/Timeline/Records.json": other }),
+    );
+    expect(report.unsupported).toEqual([
+      "Timeline: Records.json (additional raw location file ignored)",
+    ]);
+    expect(stayUrls(pod)).toHaveLength(1);
+    expect(stayIds(pod)).toHaveLength(2);
+  });
+
+  it("writes nothing to the console or progress beyond what other products do", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {}),
+    );
+    try {
+      await fileImport(googleTakeoutFileAdapter, zipFile({ [RECORDS]: SYNTHETIC_RECORDS }));
+      await fileImport(googleTakeoutFileAdapter, zipFile({ [RECORDS]: "not JSON" }));
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});
+
+describe("Records.json streaming bounds", () => {
+  it("imports a 160 MiB Records.json in linear time with bounded live memory", async () => {
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const live = () => {
+      collect();
+      const usage = process.memoryUsage();
+      return usage.heapUsed + usage.arrayBuffers;
+    };
+    const size = 160 * 1024 * 1024;
+    // One record a minute. Each hour: 40 minutes at one of seven places, then 20 moving.
+    const start = Date.parse("2020-01-01T00:00:00Z");
+    let minute = 0;
+    const block = () => {
+      const rows: string[] = [];
+      for (let i = 0; i < 400; i++, minute++) {
+        const inHour = minute % 60;
+        const hour = Math.floor(minute / 60);
+        const lat = inHour < 40 ? 1 + (hour % 7) * 0.01 : 3 + inHour * 0.01;
+        rows.push(
+          JSON.stringify({
+            latitudeE7: Math.round(lat * 1e7),
+            longitudeE7: 20000000,
+            accuracy: 15,
+            source: "WIFI",
+            deviceTag: 1234567890,
+            activity: [{ activity: [{ type: "STILL", confidence: 100 }], timestamp: "x" }],
+            timestamp: new Date(start + minute * 60_000).toISOString(),
+          }),
+        );
+      }
+      return rows.join(",");
+    };
+    let queued: Uint8Array[] = [];
+    const zip = new Zip((error, chunk) => {
+      if (error) throw error;
+      queued.push(chunk);
+    });
+    const entry = new ZipPassThrough(RECORDS);
+    zip.add(entry);
+    const directory = await mkdtemp(join(tmpdir(), "takeout-records-"));
+    const path = join(directory, "records.zip");
+    const handle = await open(path, "w");
+    let generated = 0;
+    try {
+      const write = async (text: string, final = false) => {
+        const bytes = strToU8(text);
+        generated += bytes.length;
+        entry.push(bytes, final);
+        for (const chunk of queued) await handle.write(chunk);
+        queued = [];
+      };
+      await write('{"locations":[');
+      while (generated < size) await write(`${minute ? "," : ""}${block()}`);
+      await write("]}", true);
+      zip.end();
+      for (const chunk of queued) await handle.write(chunk);
+      queued = [];
+    } finally {
+      await handle.close();
+    }
+    const hours = Math.floor(minute / 60);
+    let stays = 0;
+    let documents = 0;
+    let peak = 0;
+    let ranges = 0;
+    try {
+      const file = await nodeImportFile(path, googleTakeoutFileAdapter);
+      expect(file.size).toBeGreaterThan(size);
+      const slice = file.slice!;
+      const baseline = live();
+      const sampled: ImportFile = {
+        ...file,
+        slice(from, to) {
+          // Every 16 MiB of archive read, measure what is still reachable after a full GC.
+          if (++ranges % 256 === 0) peak = Math.max(peak, live() - baseline);
+          return slice(from, to);
+        },
+      };
+      const report = await importArchive(sampled, {
+        maxRows: 100_000,
+        resolve,
+        progress: () => {},
+        skip: () => {},
+        // The pod is outside the import's own memory: count what is written and keep nothing.
+        read: async () => new Store(),
+        remove: async () => {},
+        writeBinary: async () => {
+          throw new Error("unexpected binary write");
+        },
+        write: async (doc) => {
+          if (doc.writeMode === "merge") {
+            documents++;
+            stays += new Set([...doc.dataset].map((quad) => quad.subject.value)).size;
+          }
+          return { url: resolve(doc.slug), category: doc.category, forClass: doc.forClass };
+        },
+      });
+      expect(report).toEqual({});
+      peak = Math.max(peak, live() - baseline);
+    } finally {
+      await rm(directory, { recursive: true });
+    }
+    expect(ranges).toBeGreaterThan(size / ZIP_PIECE_BYTES);
+    // Each complete hour holds exactly one 39-minute stay; so does a last hour cut after
+    // its sixteenth minute.
+    expect(hours).toBeGreaterThan(10_000);
+    expect(stays).toBe(hours + (Math.min(minute % 60, 40) > 15 ? 1 : 0));
+    expect(documents).toBe(new Date(start + (minute - 1) * 60_000).getUTCMonth() + 1 + 12);
+    // 160 MiB in, at most 16 MiB reachable at any sample (about 15,000 stays are held).
+    expect(peak).toBeLessThan(16 * 1024 * 1024);
+  }, 120_000);
+});
