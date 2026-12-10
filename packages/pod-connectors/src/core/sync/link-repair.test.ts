@@ -342,6 +342,27 @@ describe("copies a repair refuses to choose between", () => {
       "state",
     ],
     [
+      "a live copy holding a pending delete, beside a plain copy",
+      (f) => [f.copy({ pendingDelete: true }), f.copy({ remoteVersion: "v2" })],
+      "state",
+    ],
+    [
+      // The runner reads any stored count, zero included, as a held delete.
+      "a live copy holding a held-delete count of zero",
+      (f) => [f.copy({ remoteVersion: "v2" }), f.copy({ deleteHeldRuns: 0 })],
+      "state",
+    ],
+    [
+      "a live copy holding a conflict already resolved",
+      (f) => [
+        f.copy(),
+        f.copy({
+          conflict: { snapshotUrl: snapshotUrl(f.pod), remoteVersion: "v2", resolution: "pod" },
+        }),
+      ],
+      "state",
+    ],
+    [
       "a live copy holding a move marker",
       (f) => [f.copy({ movedFrom: itemUrl(f.pod, "old") }), f.copy({ remoteVersion: "v2" })],
       "state",
@@ -375,6 +396,25 @@ describe("copies a repair refuses to choose between", () => {
     expect(recording.slugs).toEqual([]);
     expect(etags(f.pod)).toEqual(before);
     await expect(loaded(f.pod)).rejects.toThrow(MALFORMED);
+  });
+
+  it("does not read the resting delete flag of a pushed record as a pending delete", async () => {
+    // After every outbound push the runner stores `pendingDelete: false`: no delete is held.
+    const f = await chain();
+    const pushed = f.copy({ pendingDelete: false, lastSyncedHash: "h1" });
+    await f.copies(pushed, f.copy({ pendingDelete: false, remoteVersion: "v2" }), f.copy());
+    const report = await unloaded(f.pod).repair();
+    expect(report.refused).toEqual([]);
+    expect(report.repaired).toHaveLength(1);
+    expect(report.repaired[0]?.kept.link.pendingDelete).toBe(false);
+    expect((await loaded(f.pod)).byPodUrl(f.twice)?.pendingDelete).toBe(false);
+    // Beside a tombstone it is a plain live copy too: the tombstone is kept.
+    const g = await chain();
+    await g.copies(g.copy({ pendingDelete: false }), g.copy({ status: "pod-deleted" }));
+    expect(await unloaded(g.pod).repair()).toMatchObject({
+      repaired: [{ rule: "tombstone", kept: { document: g.slugs[1] } }],
+      refused: [],
+    });
   });
 
   it("keeps identical tombstones over a live copy, and repairs beside a refused link", async () => {
@@ -615,16 +655,17 @@ describe("ports.repairLinks", () => {
       runTwoWaySync(adapter, { account: "account", writeBack: true }, { ...ports, ...extra });
     platform.set("one", "remote-1");
     await run();
-    const url = pod.writer.resolve(await syncItemSlug("account/items", "remote-1"));
+    const itemSlug = await syncItemSlug("account/items", "remote-1");
+    const url = pod.writer.resolve(itemSlug);
     const links = await loaded(pod);
     const stored = links.byPodUrl(url) as SyncLink;
     const shard = await links.shardOf(url);
     /** Another host stores a second copy of the link in an overflow document. */
-    async function storeCopy(extra: Partial<SyncLink>) {
-      await storeDocument(pod, shardSlug(shard), [stored], 1);
-      await storeDocument(pod, shardSlug(shard, 1), [{ ...stored, ...extra }]);
+    async function storeCopy(extra: Partial<SyncLink>, first = stored) {
+      await storeDocument(pod, shardSlug(shard), [first], 1);
+      await storeDocument(pod, shardSlug(shard, 1), [{ ...first, ...extra }]);
     }
-    return { pod, platform, run, url, stored, storeCopy, slug: shardSlug(shard) };
+    return { pod, platform, run, url, itemSlug, stored, storeCopy, slug: shardSlug(shard) };
   }
 
   it("repairs before loading only when the run opts in, and reports what it kept", async () => {
@@ -663,6 +704,22 @@ describe("ports.repairLinks", () => {
     expect(f.platform.calls.apply).toBe(0);
     expect(report.conflicts).toBe(0);
     expect((await f.run()).linkRepair).toBeUndefined();
+  });
+
+  it("repairs a link the runner has pushed outbound", async () => {
+    const f = await synced();
+    await f.pod.put(f.itemSlug, "two");
+    await f.run(); // The pod edit is pushed outbound,
+    await f.run(); // and confirmed inbound.
+    const pushed = (await loaded(f.pod)).byPodUrl(f.url) as SyncLink;
+    expect(pushed.pendingDelete).toBe(false);
+    await f.storeCopy({ remoteVersion: "older" }, pushed);
+    const report = await f.run({ repairLinks: true });
+    expect(report.linkRepair?.refused).toEqual([]);
+    expect(report.linkRepair?.repaired).toMatchObject([{ podUrl: f.url }]);
+    expect((await loaded(f.pod)).size).toBe(1);
+    expect(f.platform.items.get("remote-1")?.name).toBe("two");
+    expect(f.pod.name(f.itemSlug)).toBe("two");
   });
 
   it("fails the run with every copy of a link it cannot reconcile", async () => {

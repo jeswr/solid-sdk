@@ -552,7 +552,7 @@ safe whichever copy is newer, and refuses otherwise:
 |---|---|
 | All identical | `identical`: the earliest document of the chain keeps it. |
 | Different `remoteId`, or differing copies without one | Refused, `identity`: choosing would re-point the pod resource to another provider item. |
-| A live copy carries a create intent, conflict, move marker, held or pending delete, trash or deletion time | Refused, `state`: dropping it would lose an intent or an owner decision. |
+| A live copy carries a create intent, a conflict (resolved or not), a move marker, a pending delete (`pendingDelete: true`), a held-delete count, or a trash or deletion time | Refused, `state`: dropping it would lose an intent or an owner decision. `pendingDelete: false`, which every outbound push stores, is not state. |
 | Same `remoteId`, one tombstone (`status` set) beside plain live copies | `tombstone`: the tombstone is kept. The runner never revives a tombstone, so the live copy is the stale one; a deleted item cannot come back from it. |
 | Same `remoteId`, tombstones that differ | Refused, `tombstones`. |
 | Same `remoteId`, plain live copies with different baselines | `unverified-baseline`: the earliest document's copy is kept whole and stored with `needsInbound`. The next run sends nothing outbound for it, fetches the item (`pendingRemoteIds()`), and re-derives the baseline from content hashes; if pod and provider differ it records a conflict under the connection's policy, with a snapshot. |

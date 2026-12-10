@@ -95,7 +95,7 @@ export type LinkRepairRule =
 export type LinkRepairRefusal =
   /** The copies name different provider identities, or differ without naming one. */
   | "identity"
-  /** A live copy carries a create intent, conflict, move marker or held delete. */
+  /** A live copy carries a create intent, conflict, move marker, or pending or held delete. */
   | "state"
   /** Two deletion tombstones differ. */
   | "tombstones";
@@ -135,17 +135,25 @@ export class LinkRepairRefusedError extends Error {
     this.name = "LinkRepairRefusedError";
   }
 }
-/** State a live record carries beyond its baseline; dropping it would lose a decision. */
+/**
+ * State a live record carries beyond its baseline; dropping it would lose a decision. Each
+ * field is read as the runner writes it: `pendingDelete` rests at `false` after every outbound
+ * push and only `true` holds a delete, while the runner reads any stored `deleteHeldRuns`,
+ * zero included, as a held delete. A conflict counts whatever its resolution: the record
+ * names its snapshot and the connection's health reports it.
+ */
 function carriesState(link: SyncLink): boolean {
-  return [
-    link.pendingCreate,
-    link.conflict,
-    link.movedFrom,
-    link.pendingDelete,
-    link.deleteHeldRuns,
-    link.trashUrl,
-    link.deletedAt,
-  ].some((value) => value !== undefined);
+  return (
+    link.pendingDelete === true ||
+    [
+      link.pendingCreate,
+      link.conflict,
+      link.movedFrom,
+      link.deleteHeldRuns,
+      link.trashUrl,
+      link.deletedAt,
+    ].some((value) => value !== undefined)
+  );
 }
 /**
  * Choose the surviving copy of one pod URL, or refuse. A pure function of the stored copies
