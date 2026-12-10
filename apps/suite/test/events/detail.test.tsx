@@ -267,3 +267,22 @@ it("requires confirmation to publish a saved private draft", async () => {
   await click(confirm);
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ publication: "published" }), []);
 });
+it("offers the organiser a Share again action for a published invitation only (sst-9j7g)", async () => {
+  const reshare = vi.fn().mockResolvedValue(true);
+  context.value = {
+    session: { mode: "solid", fetch: vi.fn(), webId: event.organizer },
+    controller: { repository: { invitees: vi.fn().mockResolvedValue([]) }, reshare },
+  };
+  const view = await mount(h(OrganiserDetail, { event, onBack: vi.fn() }));
+  const button = () =>
+    [...view.host.querySelectorAll("button")].find((b) => b.textContent === "Share again");
+  const shareAgain = button();
+  if (!shareAgain) throw new Error("Missing Share again");
+  await click(shareAgain);
+  expect(reshare).toHaveBeenCalledWith(event);
+  reshare.mockResolvedValueOnce(false);
+  await click(shareAgain);
+  expect(reshare).toHaveBeenCalledTimes(2);
+  await view.render(h(OrganiserDetail, { event: { ...event, publication: "draft" } }));
+  expect(button()).toBeUndefined();
+});

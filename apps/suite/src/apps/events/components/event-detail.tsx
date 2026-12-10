@@ -54,6 +54,7 @@ export function InvitationDetail({
   onEdit,
   invitees = [],
   onNotify,
+  onReshare,
 }: {
   event: Invitation;
   fetch: typeof globalThis.fetch;
@@ -64,6 +65,8 @@ export function InvitationDetail({
   onEdit?(): void;
   invitees?: InviteeData[];
   onNotify?: (() => void) | undefined;
+  /** Re-applies a published invitation's sharing, e.g. after a failed publication. */
+  onReshare?: (() => void) | undefined;
 }) {
   const [replies, setReplies] = useState<Reply[]>([]);
   const [invalid, setInvalid] = useState(0);
@@ -258,6 +261,15 @@ export function InvitationDetail({
                 {onNotify && (
                   <Button variant="outline" onClick={onNotify}>
                     Notify invited WebIDs
+                  </Button>
+                )}
+                {onReshare && (
+                  <Button
+                    variant="outline"
+                    onClick={onReshare}
+                    title="Apply this invitation's sharing again, for example after a failed publication"
+                  >
+                    Share again
                   </Button>
                 )}
                 {event.eventStatus !== EVENT_STATUS.cancelled && (
@@ -460,6 +472,15 @@ export function OrganiserDetail({ event, onBack }: { event: Invitation; onBack()
                     },
                     () => toast.error("Couldn't notify your guests"),
                   );
+              }
+            : undefined
+        }
+        onReshare={
+          event.publication === "published"
+            ? () => {
+                void controller.reshare(event).then((shared) => {
+                  if (shared) toast.success("Invitation shared again");
+                });
               }
             : undefined
         }

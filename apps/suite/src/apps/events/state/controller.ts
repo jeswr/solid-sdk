@@ -68,7 +68,7 @@ export class EventsController {
     ++this.generation;
     this.edits.set(token, { ...data, url, etag: existing?.etag ?? null });
     this.emit();
-    const task = this.queue.then(async () => {
+    this.enqueue(token, async () => {
       let result: Invitation;
       if (existing) {
         result = await this.repository.update(this.confirmed.get(url) ?? existing, data);
@@ -79,7 +79,26 @@ export class EventsController {
       if ("registrationWarning" in result && typeof result.registrationWarning === "string")
         this.onWarning(result.registrationWarning);
     });
-    this.queue = task
+    return url;
+  }
+  /** Share a published invitation again (e.g. after a publication left it with no audience).
+   * Queued behind any edit and judged by the repository from the stored invitation. */
+  reshare(existing: Invitation): Promise<boolean> {
+    const token = Symbol();
+    ++this.generation;
+    this.edits.set(token, this.confirmed.get(existing.url) ?? existing);
+    this.emit();
+    let shared = false;
+    this.enqueue(token, async () => {
+      const result = await this.repository.reshare(this.confirmed.get(existing.url) ?? existing);
+      this.confirmed.set(result.url, result);
+      shared = true;
+    });
+    return this.queue.then(() => shared);
+  }
+  private enqueue(token: symbol, work: () => Promise<void>) {
+    this.queue = this.queue
+      .then(work)
       .catch((error: unknown) => {
         this.onFailure(error);
       })
@@ -91,7 +110,6 @@ export class EventsController {
         }
         if (!this.edits.size) for (const listener of savesSettled) listener(this);
       });
-    return url;
   }
   settled() {
     return this.queue;
