@@ -92,11 +92,13 @@ available with the `y-protocol-v1` profile and a fetch and `WebSocket` are prese
 uses log mode, and sets `fallbackReason` when live was requested. `mode` is the effective mode.
 The room template comes from `live.roomTemplate`, else from `features.realtimeCollab.detail.roomTemplate`
 (storage-capabilities carries the chosen service's `ssd:roomTemplate` there once it validates
-it), else from the `description` entry whose endpoint is the one `features` chose. Without any,
-the socket URL only has to be on the ticket endpoint's host. A template without `{room}`, that
-does not expand to an absolute `wss:` URL (loopback `ws:` for an `http:` loopback endpoint), or
-that carries credentials or a fragment keeps the provider in log mode with that `fallbackReason`,
-and `requestTicket` refuses it before any credentialed request.
+it). For the endpoint `features` chose, a template the feature dropped is never taken back from
+`description`; the `description` entry is used only for another endpoint (`live.endpoint`).
+Without a template, the socket URL only has to be on the ticket endpoint's host. A template
+without `{room}`, that does not expand to an absolute `wss:` URL (loopback `ws:` for an `http:`
+loopback endpoint) on the ticket endpoint's host, or that carries credentials, a query or a
+fragment keeps the provider in log mode with that `fallbackReason`, and `requestTicket` refuses
+it before any credentialed request.
 
 **Log mode.**
 

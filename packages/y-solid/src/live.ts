@@ -93,7 +93,9 @@ export function expandRoom(template: string, container: string): string {
 /**
  * Why `template` cannot be the room of a relay reached through `endpoint`, or `undefined` when
  * it can: it needs a `{room}` variable and must expand to an absolute `wss:` URL (`ws:` only on
- * a loopback host for an `http:` loopback endpoint) without credentials or a fragment.
+ * a loopback host for an `http:` loopback endpoint) on the endpoint's host, without
+ * credentials, a query or a fragment. These are the checks storage-capabilities applies before
+ * it carries a template in `features.realtimeCollab.detail.roomTemplate`.
  */
 export function roomTemplateProblem(template: string, endpoint: string): string | undefined {
   if (!template.includes("{room}")) return "roomTemplate has no {room} variable";
@@ -111,6 +113,8 @@ export function roomTemplateProblem(template: string, endpoint: string): string 
     return `roomTemplate must use wss: (got ${room.protocol})`;
   if (room.username !== "" || room.password !== "" || room.hash !== "")
     return "roomTemplate carries credentials or a fragment";
+  if (room.search !== "") return "roomTemplate carries a query";
+  if (room.hostname !== service.hostname) return "roomTemplate is not on the sync service host";
   return undefined;
 }
 

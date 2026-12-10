@@ -134,6 +134,14 @@ describe("requestTicket", () => {
       ).message,
     ).toMatch(/must use wss:/);
     expect(calls).toBe(0);
+    // r4 M1: a room on another host, or with a query, fails before the credentialed request.
+    for (const roomTemplate of [
+      "wss://evil.example/.sync/rooms/{room}",
+      "wss://pod.example/.sync/rooms/{room}?x=1",
+    ]) {
+      await failure(ticket(counted, { endpoint: ENDPOINT, roomTemplate }));
+    }
+    expect(calls).toBe(0);
   });
 
   it("validates room templates (sst-am9b)", () => {
@@ -155,6 +163,15 @@ describe("requestTicket", () => {
     expect(roomTemplateProblem("wss://u@pod.example/r/{room}", ENDPOINT)).toMatch(/credentials/);
     expect(roomTemplateProblem("wss://u:p@pod.example/r/{room}", ENDPOINT)).toMatch(/credentials/);
     expect(roomTemplateProblem("wss://pod.example/r/{room}#f", ENDPOINT)).toMatch(/credentials/);
+    // r4 M1: the same host and query checks storage-capabilities applies.
+    expect(roomTemplateProblem("wss://evil.example/r/{room}", ENDPOINT)).toMatch(
+      /not on the sync service host/,
+    );
+    expect(roomTemplateProblem("wss://pod.example.evil/r/{room}", ENDPOINT)).toMatch(/host/);
+    expect(roomTemplateProblem("ws://localhost/r/{room}", "http://127.0.0.1/t")).toMatch(/host/);
+    expect(roomTemplateProblem("wss://pod.example/r?room={room}", ENDPOINT)).toMatch(/query/);
+    expect(roomTemplateProblem("wss://pod.example/r/{room}?", ENDPOINT)).toBeUndefined();
+    expect(roomTemplateProblem("wss://pod.example:8443/r/{room}", ENDPOINT)).toBeUndefined();
   });
 
   it("classifies HTTP failures", async () => {

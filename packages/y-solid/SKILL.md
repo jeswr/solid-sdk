@@ -30,7 +30,9 @@ directly from `@jeswr/guarded-fetch`; the existing public re-exports stay compat
 - Containment goes through `SolidLogStore.isMember` (syntax) plus, on LWS, the `up`-link check;
   notification objects only trigger a re-list.
 - Live: the ticket endpoint must share the container's origin; the socket URL must be `wss:`
-  (loopback `ws:` only for an `http:` loopback endpoint) and match the expanded `roomTemplate`.
+  (loopback `ws:` only for an `http:` loopback endpoint) and match the expanded `roomTemplate`,
+  which must be on the endpoint's host with no credentials, query or fragment. A template
+  storage-capabilities dropped is never taken back from `description`.
   Socket updates go through `applyUntrusted`. The relay acknowledges nothing: the baseline is
   the relay's own sync step 1 state vector (or the local state at socket open), never advanced
   by its step 2. On a drop, persist `encodeStateAsUpdate(doc, baseline)`. Reconnect backoff
