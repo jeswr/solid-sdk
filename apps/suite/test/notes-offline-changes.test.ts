@@ -18,10 +18,7 @@ import {
   restoreNoteChange,
   skippedChangesMessage,
 } from "../src/apps/notes/lib/offline/change-queue";
-import {
-  countQueuedCapturesFor,
-  discardQueuedCapturesFor,
-} from "../src/apps/notes/lib/offline/keys";
+import { countQueuedNotesFor, discardQueuedCapturesFor } from "../src/apps/notes/lib/offline/keys";
 import { PodUnreachableError } from "../src/apps/notes/lib/offline/snapshot";
 import "./drive-ui-dom";
 
@@ -386,9 +383,9 @@ it("tells the person which changes were not made and why", () => {
 it("counts and discards changes made offline with the account's offline notes", () => {
   queue({ type: "archive" });
   queue({ type: "trash" }, { url: "https://pod.example/notes/two.ttl" });
-  expect(countQueuedCapturesFor(WEBID)).toBe(2);
+  expect(countQueuedNotesFor(WEBID)).toEqual({ notes: 0, changes: 2 });
   discardQueuedCapturesFor(WEBID);
-  expect(countQueuedCapturesFor(WEBID)).toBe(0);
+  expect(countQueuedNotesFor(WEBID)).toEqual({ notes: 0, changes: 0 });
 });
 
 it("follows this device's own saves of a note, and still skips changes made elsewhere", async () => {

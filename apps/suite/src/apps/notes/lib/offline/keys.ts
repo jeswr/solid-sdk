@@ -63,15 +63,6 @@ export function countQueuedNotesFor(
   }
 }
 
-/**
- * How many notes this account made or changed offline that still wait on this device: new
- * notes, and notes with waiting moves or label changes. Never throws.
- */
-export function countQueuedCapturesFor(webId: string, storage?: KeyStorage): number {
-  const { notes, changes } = countQueuedNotesFor(webId, storage);
-  return notes + changes;
-}
-
 /** Delete every note and change this account made offline that still waits here. Never throws. */
 export function discardQueuedCapturesFor(webId: string, storage?: KeyStorage): void {
   removeUnder(`${CAPTURE_QUEUE_PREFIX}${webId}\u0000`, storage);
