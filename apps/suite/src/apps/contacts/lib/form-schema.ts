@@ -93,6 +93,20 @@ function addressList(initial: readonly AddressFormValues[] | undefined) {
     });
   });
 }
+/**
+ * A photo address must be https (or http on localhost). The contact's existing photo is
+ * accepted unchanged, even an http one another app wrote, so it never blocks an unrelated
+ * edit (review L7).
+ */
+function photoField(initial?: string) {
+  return z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === "" || value === initial || secureContactUrl(value),
+      "Enter an image address that starts with https://.",
+    );
+}
 const contactFormBase = z.object({
   name: z.string().trim().min(1, "Enter a full name."),
   organization: z.string().trim(),
@@ -123,19 +137,16 @@ const contactFormBase = z.object({
       (value) => value === "" || birthdayOrUndefined(value) === value,
       "Enter a real date, such as 1990-04-21.",
     ),
-  photo: z
-    .string()
-    .trim()
-    .refine(
-      (value) => value === "" || secureContactUrl(value),
-      "Enter an image address that starts with https://.",
-    ),
+  photo: photoField(),
   labels: z.array(z.string()),
   addresses: z.array(addressRow),
 });
-/** The form's schema; pass the contact's loaded addresses so unchanged ones skip the limits. */
-export function contactFormSchemaFor(initial?: readonly AddressFormValues[]) {
-  return contactFormBase.extend({ addresses: addressList(initial) });
+/**
+ * The form's schema; pass the contact's loaded addresses so unchanged ones skip the limits,
+ * and its loaded photo so an unchanged one is accepted.
+ */
+export function contactFormSchemaFor(initial?: readonly AddressFormValues[], photo?: string) {
+  return contactFormBase.extend({ addresses: addressList(initial), photo: photoField(photo) });
 }
 export const contactFormSchema = contactFormSchemaFor();
 export type ContactFormValues = z.infer<typeof contactFormSchema>;

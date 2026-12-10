@@ -93,7 +93,7 @@ function ContactDraft({
   ).current;
   const defaults = useRef(contactFormDefaults(person?.data, initialLabels)).current;
   // Unchanged addresses skip the limits, so contacts other apps wrote stay editable.
-  const schema = useRef(contactFormSchemaFor(defaults.addresses)).current;
+  const schema = useRef(contactFormSchemaFor(defaults.addresses, defaults.photo)).current;
   const form = useForm<ContactFormValues>({
     resolver: zodResolver(schema),
     defaultValues: defaults,

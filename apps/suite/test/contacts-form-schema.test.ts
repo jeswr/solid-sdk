@@ -128,6 +128,12 @@ describe("contact form validation and normalization", () => {
       "Enter an image address that starts with https://.",
     ]);
     expect(messages({ photo: "javascript:alert(1)" })).toHaveLength(1);
+    // An existing http photo is accepted while unchanged; a new http one is still refused (L7).
+    const loaded = contactFormDefaults({ name: "Mira", photo: "http://a.example/p.jpg" });
+    const schema = contactFormSchemaFor(loaded.addresses, loaded.photo);
+    expect(schema.safeParse({ ...loaded, note: "edited" }).success).toBe(true);
+    expect(schema.safeParse({ ...loaded, photo: "http://b.example/p.jpg" }).success).toBe(false);
+    expect(schema.safeParse({ ...loaded, photo: "" }).success).toBe(true);
   });
   it("edits postal addresses: defaults, trimming, blank street lines and empty rows", () => {
     const defaults = contactFormDefaults({
