@@ -17,6 +17,12 @@ const mocks = vi.hoisted(() => ({
   query: "",
   extra: {} as Record<string, string>,
   router: { replace: vi.fn(), push: vi.fn() },
+  /** Settings > Offline as the shell's preferences report it; undefined: no shell. */
+  preferences: undefined as undefined | { ready: boolean; preferences: { offline: boolean } },
+}));
+vi.mock("@/shell/settings/preferences", async (original) => ({
+  ...(await original<typeof import("../src/shell/settings/preferences")>()),
+  useOptionalPreferences: () => mocks.preferences,
 }));
 vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () =>
@@ -70,6 +76,7 @@ beforeEach(async () => {
   mocks.date = "2026-11-01";
   mocks.query = "";
   mocks.extra = {};
+  mocks.preferences = undefined;
   mocks.status = "ready";
   mocks.router.replace.mockReset();
   mocks.router.push.mockReset();
@@ -1722,6 +1729,71 @@ it("keeps the loaded calendar on screen when a refresh finds the pod unreachable
     Object.defineProperty(window.navigator, "onLine", { value: true, configurable: true });
   });
   await refresh();
+});
+it("shows the events saved on this device after an offline reload, then reloads from the pod", async () => {
+  const account = mocks.session as PodSession;
+  let down = false;
+  const reads: string[] = [];
+  mocks.session = {
+    ...account,
+    mode: "solid",
+    publicFetch: account.fetch,
+    fetch: async (input, init) => {
+      reads.push(String(input instanceof Request ? input.url : input));
+      if (down) throw new TypeError("Failed to fetch");
+      return account.fetch(input, init);
+    },
+  } as PodSession;
+  const key = `suite.calendar.cache.v1.${DEMO_WEBID}\u0000${DEMO_ROOT}`;
+  // While the settings load, nothing is written to the device yet.
+  mocks.preferences = { ready: false, preferences: { offline: true } };
+  const first = await mount(screen());
+  await settle();
+  const before = buttons(first.host, "Team stand-up").length;
+  expect(before).toBeGreaterThan(0);
+  expect(localStorage.getItem(key)).toBeNull();
+  mocks.preferences = { ready: true, preferences: { offline: true } };
+  await first.render(screen());
+  await settle();
+  expect(localStorage.getItem(key)).toContain("stand-up.ttl");
+  await first.unmount();
+  // Offline reload: the pod cannot be reached, so the saved copy is shown and labelled.
+  down = true;
+  Object.defineProperty(window.navigator, "onLine", { value: false, configurable: true });
+  onTestFinished(() => {
+    Object.defineProperty(window.navigator, "onLine", { value: true, configurable: true });
+  });
+  const second = await mount(screen());
+  await settle();
+  await settle();
+  expect(buttons(second.host, "Team stand-up")).toHaveLength(before);
+  expect(second.host.textContent).toContain("These are the events saved on this device");
+  // Back online: everything is read from the pod again and the note goes.
+  down = false;
+  reads.length = 0;
+  Object.defineProperty(window.navigator, "onLine", { value: true, configurable: true });
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  await settle();
+  await settle();
+  expect(reads.some((url) => url.endsWith("stand-up.ttl"))).toBe(true);
+  expect(second.host.textContent).not.toContain("These are the events saved on this device");
+  expect(buttons(second.host, "Team stand-up")).toHaveLength(before);
+  // Turning Settings > Offline off removes the copy.
+  mocks.preferences = { ready: true, preferences: { offline: false } };
+  await second.render(screen());
+  expect(localStorage.getItem(key)).toBeNull();
+});
+it("prints the visible range with its title", async () => {
+  const print = vi.spyOn(window, "print").mockImplementation(() => {});
+  onTestFinished(() => print.mockRestore());
+  mocks.path = "/calendar/month";
+  const mounted = await mount(screen("month"));
+  await settle();
+  expect(mounted.host.querySelector(".cal-print-title")?.textContent).toBe("November 2026");
+  await click(mounted.host.querySelector('[aria-label="Print this month"]') as HTMLElement);
+  expect(print).toHaveBeenCalledOnce();
 });
 it("hides a detached occurrence at once while its replacement write is still confirming", async () => {
   const account = mocks.session as PodSession;

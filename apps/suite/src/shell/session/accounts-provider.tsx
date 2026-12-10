@@ -8,6 +8,7 @@ import type { FetchForOptions } from "@jeswr/pod-auth";
 import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { clearCalendarCachesFor } from "@/apps/calendar/state/offline-cache";
 import { clearContactsCachesFor } from "@/apps/contacts/state/offline-cache";
 import {
   clearNotesCachesFor,
@@ -291,6 +292,7 @@ export function AccountsProvider({
         if (current.current.accounts.some((item) => item.webId === account.webId)) continue;
         void clearTasksCachesFor(account.webId);
         clearContactsCachesFor(account.webId);
+        clearCalendarCachesFor(account.webId);
         clearNotesCachesFor(account.webId);
         forgottenWebIds.add(account.webId);
         void purgeNativePodCache(account.webId).catch(() => {});
@@ -394,6 +396,7 @@ export function AccountsProvider({
     const tasksCleanup = shared ? undefined : clearTasksCachesFor(account.webId);
     if (!shared) {
       clearContactsCachesFor(account.webId);
+      clearCalendarCachesFor(account.webId);
       clearNotesCachesFor(account.webId);
       noticeQueuedNotes([account.webId]);
     }
@@ -434,7 +437,10 @@ export function AccountsProvider({
     }
     dispatch({ type: "clear" });
     const tasksCleanups = previous.map(({ account }) => clearTasksCachesFor(account.webId));
-    for (const { account } of previous) clearContactsCachesFor(account.webId);
+    for (const { account } of previous) {
+      clearContactsCachesFor(account.webId);
+      clearCalendarCachesFor(account.webId);
+    }
     const webIds = [...new Set(previous.map(({ account }) => account.webId))];
     for (const webId of webIds) clearNotesCachesFor(webId);
     noticeQueuedNotes(webIds);
