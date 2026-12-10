@@ -224,7 +224,8 @@ function button(host: ParentNode, text: string) {
 }
 
 describe("Contacts rendered behavior with the existing Drive DOM harness", () => {
-  it("recovers a failed pod load through the error state's Retry action", async () => {
+  it("shows the copy saved on this device when the pod can't be reached, and Try again returns to it", async () => {
+    // AUTHORED-BY Claude Opus 5.5
     const view = await setup();
     // ContactRoute captures the provider's refresh action when a child route is mounted.
     await act(async () => env.push("/contacts/import"));
@@ -235,17 +236,18 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       new TypeError("Failed to fetch", { cause: "private transport details" }),
     );
     await act(async () => env.refresh());
-    const alert = view.host.querySelector('.con-list [role="alert"]') as HTMLElement;
-    expect(alert.textContent).toContain("Can't reach your storage");
-    expect(alert.textContent).toContain("Check your connection and try again.");
-    expect(alert.textContent).not.toContain("private transport details");
-    expect(view.host.textContent).not.toContain("No contacts yet");
-    expect(view.host.textContent).not.toContain("Create your address book");
-    view.fetch.mockImplementation(workingFetch);
-    await click(button(alert, "Retry"));
-    await settle(() => expect(findRow(view.host, "Ada Fern")).not.toBeNull());
+    const notice = view.host.querySelector('[aria-label="Offline copy"]') as HTMLElement;
+    expect(notice.textContent).toContain(
+      "You're offline. These are the contacts saved on this device.",
+    );
+    expect(view.host.textContent).not.toContain("private transport details");
     expect(view.host.querySelector('.con-list [role="alert"]')).toBeNull();
+    expect(findRow(view.host, "Ada Fern")).not.toBeNull();
     expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("40 contacts");
+    view.fetch.mockImplementation(workingFetch);
+    await click(button(notice, "Try again"));
+    await settle(() => expect(view.host.querySelector('[aria-label="Offline copy"]')).toBeNull());
+    expect(findRow(view.host, "Ada Fern")).not.toBeNull();
     await view.unmount();
   });
 

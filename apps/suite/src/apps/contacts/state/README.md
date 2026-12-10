@@ -71,6 +71,26 @@ other properties (addresses, birthdays, other apps' RDF) and other subjects. `me
 latter, like migration's lossless check, and the review lists them before the merge. There is no
 Undo; the review asks for confirmation instead.
 
+## Offline
+
+`ContactsProvider` gives the controller a `ContactsReadCache` (`offline-cache.ts`) under the
+pod-scope guard. Every GET that reaches the pod is recorded (body, content type, ETag; bodies over
+the RDF byte limit are skipped, a 404 forgets the document), and a completed load that reached the
+pod saves them in localStorage (`suite.contacts.cache.v1.<WebID>\0<storage>`): a load with
+discovery replaces the copy, a reload after a change merges into it. A copy over 2M characters, or
+one storage refuses, is removed rather than kept partial. When a GET throws (offline), the saved
+document stands in; a load that used any saved document publishes `offline: true`. HTTP errors
+are never replaced. Settings > Offline ("Keep my recent items available offline") turns the copy
+off and deletes it; the shell removes an account's copies at sign-out like the Tasks cache.
+
+While `offline` is set, or the shell reports the device offline (`setOnline(false)`; "reconnecting"
+still tries), the controller writes nothing: every mutation and `migrate()` reject with
+`ContactsOfflineError` and report `OFFLINE_MESSAGE`, and a refresh checks the connection again.
+Contacts shows a notice with Try again, and refreshes when the shell's connection returns.
+Journaled operations that cannot reach the pod stay pending while the copy is shown and resume on
+the next load that reaches it; a recovery failure on a load that reached the pod still fails that
+load, as before. There is no offline outbox: changes are made online only (see the audit).
+
 ## Trash
 
 The app always uses its own trash: the suite session exposes no storage capability API yet, so

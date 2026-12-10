@@ -8,6 +8,7 @@ import type { FetchForOptions } from "@jeswr/pod-auth";
 import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { clearContactsCachesFor } from "@/apps/contacts/state/offline-cache";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
 import { clearAccountPreferences } from "../lib/account-storage";
@@ -259,6 +260,7 @@ export function AccountsProvider({
         // These caches are keyed by WebID: another account of the same person still uses them.
         if (current.current.accounts.some((item) => item.webId === account.webId)) continue;
         void clearTasksCachesFor(account.webId);
+        clearContactsCachesFor(account.webId);
         void purgeNativePodCache(account.webId).catch(() => {});
       }
     });
@@ -357,6 +359,7 @@ export function AccountsProvider({
     // These caches are keyed by WebID: another account of the same person still uses them.
     const shared = current.current.accounts.some((item) => item.webId === account.webId);
     const tasksCleanup = shared ? undefined : clearTasksCachesFor(account.webId);
+    if (!shared) clearContactsCachesFor(account.webId);
     try {
       const results = await Promise.allSettled([
         tasksCleanup,
@@ -394,6 +397,7 @@ export function AccountsProvider({
     }
     dispatch({ type: "clear" });
     const tasksCleanups = previous.map(({ account }) => clearTasksCachesFor(account.webId));
+    for (const { account } of previous) clearContactsCachesFor(account.webId);
     try {
       const results = await Promise.allSettled(
         previous.flatMap(({ account, backend }, index) => [

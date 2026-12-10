@@ -353,6 +353,17 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         <div className="con-save" role="status" aria-live="polite">
           {state.saving ? "Saving…" : ""}
         </div>
+        {state.offline && (
+          <section className="con-migration" aria-label="Offline copy">
+            <p>
+              You're offline. These are the contacts saved on this device. Changes can be made when
+              you reconnect.
+            </p>
+            <Button variant="outline" onClick={() => void state.retry()}>
+              Try again
+            </Button>
+          </section>
+        )}
         {(listRoute || ref || (formRoute && wide)) && (
           <>
             <div
