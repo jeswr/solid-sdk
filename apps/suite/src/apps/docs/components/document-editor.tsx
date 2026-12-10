@@ -507,7 +507,7 @@ function HydratedEditor({
   const actions = editor ? editorActions(editor, opens) : [];
   if (editor?.isActive("image"))
     actions.push({
-      label: "Alt text",
+      label: "Alt text and caption",
       icon: ImagePlus,
       keys: "",
       opensControl: true,
@@ -848,6 +848,7 @@ function HydratedEditor({
             editor={editor}
             runtime={runtime}
             file={image.file}
+            figure
             {...(image.transfer ? { transfer: image.transfer } : {})}
             close={() => setImage(null)}
           />
