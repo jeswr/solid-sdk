@@ -824,8 +824,70 @@ it("still counts a sent label change as made when the save itself added history 
   }
 });
 
+it("still counts a sent label change as made when the save dropped the oldest history at the budget", async () => {
+  const before = {
+    revisions: [revision("rev-1", "<p>Middle</p>"), revision("rev-0", "<p>Oldest</p>")],
+  };
+  // The save snapshots the current content and drops the oldest revision to stay in budget.
+  const kept = {
+    revisions: [
+      revision("rev-2", "<p>Body</p>", "2026-12-10T02:00:00Z"),
+      revision("rev-1", "<p>Middle</p>"),
+    ],
+  };
+  await lostLabelChange(before);
+  const apply = vi.fn(async (current: StoredNote) => ({ ...current, etag: '"v3"' }));
+  const landed = note({ ...kept, labels: ["Work", "Trip"], etag: '"v2"' });
+  expect(await drain(async () => landed, apply)).toMatchObject({ applied: 1, skipped: [] });
+  // A history that is not what was sent with its oldest entries dropped was changed elsewhere.
+  await lostLabelChange(before);
+  const other = note({
+    revisions: [revision("rev-0", "<p>Oldest</p>")],
+    labels: ["Work", "Trip"],
+    etag: '"v2"',
+  });
+  expect((await drain(async () => other, vi.fn())).skipped).toEqual([
+    { title: "One", reason: "changed" },
+  ]);
+});
+
+it("reads a sent fingerprint stored before format, trash date, reminder id and history were in it", async () => {
+  const legacy = (title: string) =>
+    JSON.stringify([title, "<p>Body</p>", ["Trip", "Work"], "active", null, null]);
+  for (const [title, outcome] of [
+    ["One", { applied: 1, skipped: [] }],
+    ["Renamed", { applied: 0, skipped: [{ title: "One", reason: "changed" }] }],
+  ] as const) {
+    await lostLabelChange();
+    const [entry] = listNoteChanges(localStorage, WEBID);
+    restoreNoteChange(localStorage, {
+      ...(entry as QueuedNoteChange),
+      sent: { etag: '"v1"', expected: legacy(title) },
+    });
+    const apply = vi.fn(async (current: StoredNote) => ({ ...current, etag: '"v3"' }));
+    const landed = note({
+      labels: ["Work", "Trip"],
+      etag: '"v2"',
+      revisions: [revision("rev-0", "<p>Older</p>")],
+    });
+    expect(await drain(async () => landed, apply)).toMatchObject(outcome);
+  }
+});
+
 it("treats an unreadable sent fingerprint as a change made elsewhere", async () => {
-  for (const expected of ["{", '{"a":1}', "[1]"]) {
+  const badHistory = JSON.stringify([
+    "One",
+    "<p>Body</p>",
+    "text/html",
+    ["Trip", "Work"],
+    "active",
+    null,
+    null,
+    null,
+    null,
+    0,
+  ]);
+  for (const expected of ["{", '{"a":1}', "[1]", badHistory]) {
     await lostLabelChange();
     const [entry] = listNoteChanges(localStorage, WEBID);
     restoreNoteChange(localStorage, {

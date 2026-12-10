@@ -303,18 +303,37 @@ function parseFingerprint(text: string): unknown {
   }
 }
 
-/** True when `note` reads exactly as the sent label change left it (`expected`). */
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Where the history sits in a fingerprint (its last part). */
+const HISTORY = 9;
+/**
+ * The parts a fingerprint stored before format, trash date, reminder id and history were added
+ * held (title, body, labels, location, previous place, reminder), by their place now.
+ */
+const LEGACY = [0, 1, 3, 4, 5, 7];
+
+/**
+ * True when `note` reads exactly as the sent label change left it (`expected`). Its history may
+ * have lost its oldest entries: a save of a note at the revision budget drops them.
+ */
 function readsAsSent(expected: string, note: StoredNote): boolean {
   const parts = parseFingerprint(expected);
   const actual = labelFingerprint(note);
-  return (
-    Array.isArray(parts) &&
-    parts.length === actual.length &&
-    actual.every(
-      (part, index) =>
-        parts[index] === ANY || JSON.stringify(parts[index]) === JSON.stringify(part),
-    )
-  );
+  if (!Array.isArray(parts)) return false;
+  if (parts.length === LEGACY.length)
+    return LEGACY.every((at, index) => same(parts[index], actual[at]));
+  if (parts.length !== actual.length) return false;
+  return actual.every((part, index) => {
+    if (parts[index] === ANY) return true;
+    if (index !== HISTORY) return same(parts[index], part);
+    const sent = parts[index];
+    const kept = part as unknown[];
+    return (
+      Array.isArray(sent) &&
+      kept.length <= sent.length &&
+      kept.every((item, at) => same(item, sent[at]))
+    );
+  });
 }
 
 /** Notes with waiting changes, marked, shown as they will be once the changes are made. */
