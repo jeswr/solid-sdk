@@ -213,6 +213,11 @@ export class ChatClient {
     readonly webId: string,
     private readonly publicFetch: typeof globalThis.fetch = globalThis.fetch,
     displayName?: string,
+    /**
+     * `notifyAgents`: whether invitations go to people's inboxes. Without it (in-browser demo
+     * pods have no reachable inboxes) nothing is sent and every invitee gets the invite link.
+     */
+    readonly notifyAgents = true,
   ) {
     this.fetch = createPodScopedFetch(roomContainer(storageUrl), {
       fetch: refuseRedirects(sessionFetch),
@@ -716,6 +721,7 @@ export class ChatClient {
   }
 
   private async invited(room: Room, signal?: AbortSignal): Promise<CreatedRoom> {
+    if (!this.notifyAgents) return { ...room, invitations: [] };
     return {
       ...room,
       invitations: await deliverInvitations(

@@ -31,6 +31,7 @@ import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import { useRouteParams } from "@/lib/route-params";
 import { AppHeading, useAppShell } from "@/shell/app-frame";
+import { RequiresOnline } from "@/shell/sync/requires-online";
 import type { Message } from "../lib/client";
 import { messageResource, roomContainer } from "../lib/model";
 import { threadRoots } from "../lib/timeline";
@@ -462,9 +463,11 @@ export function RoomView({
         {data.creator === session.webId &&
           data.memberContainers !== undefined &&
           !data.isDirect && (
-            <IconButton label="Add people" variant="ghost" onClick={() => setAdding(true)}>
-              <UserPlus size={18} aria-hidden="true" />
-            </IconButton>
+            <RequiresOnline>
+              <IconButton label="Add people" variant="ghost" onClick={() => setAdding(true)}>
+                <UserPlus size={18} aria-hidden="true" />
+              </IconButton>
+            </RequiresOnline>
           )}
         <IconButton label="Copy invite link" variant="ghost" onClick={copy}>
           <Copy size={18} aria-hidden="true" />

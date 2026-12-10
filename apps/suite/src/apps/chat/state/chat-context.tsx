@@ -37,6 +37,10 @@ export type ChatSession = PodSession extends infer S
 function publicFetchOf(session: ChatSession): typeof globalThis.fetch {
   return session.mode === "extension" ? session.publicFetch : globalThis.fetch;
 }
+/** `notifyAgents`: in-browser demo pods have no reachable inboxes, so invitations are links. */
+export function canNotify(session: Pick<ChatSession, "mode">): boolean {
+  return session.mode !== "demo";
+}
 export interface AsyncResult<T> {
   status: "loading" | "ready" | "error";
   data: T | undefined;
@@ -63,6 +67,7 @@ interface ChatContextValue {
 const Context = createContext<ChatContextValue | null>(null);
 export function ChatProvider({ session, children }: { session: ChatSession; children: ReactNode }) {
   const publicFetch = publicFetchOf(session);
+  const notify = canNotify(session);
   const client = useMemo(
     () =>
       new ChatClient(
@@ -71,8 +76,9 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
         session.webId,
         publicFetch,
         session.displayName,
+        notify,
       ),
-    [session.fetch, session.storageUrl, session.webId, publicFetch, session.displayName],
+    [session.fetch, session.storageUrl, session.webId, publicFetch, session.displayName, notify],
   );
   const [revision, setRevision] = useState(0);
   const local = useMemo(() => new ChatLocalState(session.webId), [session.webId]);

@@ -13,6 +13,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { type ReactNode, useState } from "react";
+import { RequiresOnline } from "@/shell/sync/requires-online";
 import type { Room } from "../lib/client";
 import { ChatModelError } from "../lib/model";
 import { useChatActions } from "../state/chat-context";
@@ -45,9 +46,11 @@ export function RemoveMember({
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
-        Remove
-      </Button>
+      <RequiresOnline>
+        <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
+          Remove
+        </Button>
+      </RequiresOnline>
       <AlertDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
         <AlertDialogContent>
           <AlertDialogHeader>
