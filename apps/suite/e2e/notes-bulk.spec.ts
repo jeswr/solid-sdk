@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures/notes";
 
 async function audit(page: Page) {
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
@@ -49,6 +50,9 @@ test("bulk selection archives and restores notes and the keyboard help pauses sh
   await toolbar.getByRole("button", { name: "Unarchive", exact: true }).click();
   await navigate(page, "Notes");
   await expect(card(page, "Bulk first")).toBeVisible();
+  await expect(card(page, "Bulk second")).toBeVisible();
+  // Shortcuts ignore x while the bulk move runs; the selection bar leaves once it has finished.
+  await expect(toolbar).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.keyboard.press("j");
   await expect(page.locator(".notes-card-body:focus")).toHaveCount(1);
