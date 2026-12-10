@@ -37,10 +37,11 @@ export function createLocalNotificationStore(
   const listeners = new Set<() => void>();
   let unavailable = !factory;
   let database: Promise<IDBDatabase> | undefined;
+  const name = `suite-notifications-${accountId}`;
   const open = () => {
     database ??= new Promise<IDBDatabase>((resolve, reject) => {
       if (!factory) throw new Error("Notification storage is unavailable");
-      const request = factory.open(`suite-notifications-${accountId}`, 1);
+      const request = factory.open(name, 1);
       request.onupgradeneeded = () => request.result.createObjectStore("events", { keyPath: "id" });
       request.onsuccess = () => {
         const db = request.result;
@@ -55,6 +56,19 @@ export function createLocalNotificationStore(
       request.onblocked = () => reject(new Error("Notification storage is busy"));
     });
     return database;
+  };
+  /**
+   * Forget the connection so the next use opens a fresh one, closing it first: a connection
+   * left open until garbage collection would block a later deleteDatabase ("Clear saved
+   * copies") that its versionchange handler does not reach.
+   */
+  const drop = async () => {
+    const previous = database;
+    database = undefined;
+    await previous?.then(
+      (db) => db.close(),
+      () => {},
+    );
   };
   const read = async () => {
     if (unavailable) return;
@@ -80,7 +94,7 @@ export function createLocalNotificationStore(
       if (strict && factory && unavailable) {
         // A retry gets a fresh attempt instead of inheriting an earlier failure.
         unavailable = false;
-        database = undefined;
+        await drop();
       }
       await read();
       if (strict && factory && unavailable) throw new Error("Notification storage is unavailable");
@@ -98,7 +112,7 @@ export function createLocalNotificationStore(
         } catch (error) {
           if (strict) {
             strict.revert();
-            database = undefined;
+            await drop();
             throw error;
           }
           unavailable = true;
@@ -160,11 +174,26 @@ export function createLocalNotificationStore(
       }),
     remove(match) {
       const operation = queue.then(async () => {
-        await read();
+        // A privacy deletion (sign-out) gets a fresh attempt instead of inheriting an earlier
+        // failure, which would leave the rows on disk.
+        if (factory && unavailable) {
+          unavailable = false;
+          await drop();
+        }
+        // Never create an account's database just to find it empty: where the browser lists its
+        // databases, one that is not there holds nothing to delete. Without the list, open it.
+        const stored =
+          !factory ||
+          database !== undefined ||
+          (await factory.databases?.().then(
+            (all) => all.some((entry) => entry.name === name),
+            () => true,
+          )) !== false;
+        if (stored) await read();
         const ids = [...memory.values()].filter(match).map((item) => item.id);
         if (!ids.length) return;
         for (const id of ids) memory.delete(id);
-        if (!unavailable) {
+        if (stored && !unavailable) {
           try {
             const db = await open();
             await new Promise<void>((resolve, reject) => {

@@ -28,7 +28,11 @@ import {
   type NoteFailure,
   type StoredNote,
 } from "../lib/model/store";
-import { type NoteChange, projectNoteChanges } from "../lib/offline/change-queue";
+import {
+  type NoteChange,
+  projectNoteChanges,
+  TooManyQueuedChangesError,
+} from "../lib/offline/change-queue";
 import { notesSnapshotKey } from "../lib/offline/snapshot";
 import { discoverNoteShares } from "../lib/sharing";
 import { getPendingDrafts } from "./draft-registry";
@@ -272,6 +276,8 @@ function useNotesValue(session: PodSession) {
   const attempt = (work: () => Promise<unknown>, message = "Couldn't update this note") => {
     void work().catch((error) => {
       if (error instanceof NoteMoveBlockedError) reportError(error);
+      // Trying again can't help until the waiting changes are saved.
+      else if (error instanceof TooManyQueuedChangesError) toast.error(error.message);
       else
         toast.error(message, { action: { label: "Retry", onClick: () => attempt(work, message) } });
     });

@@ -2,7 +2,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
 import { listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
-import { hasQueuedChange, listNoteChanges } from "../src/apps/notes/lib/offline/change-queue";
+import {
+  hasQueuedChange,
+  listNoteChanges,
+  TooManyQueuedChangesError,
+} from "../src/apps/notes/lib/offline/change-queue";
 import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -36,10 +40,18 @@ function fixture() {
   const pod = createDemoPod({ root: POD });
   let unreachable = false;
   let held: Promise<void> | undefined;
+  let loseReply = false;
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (unreachable) throw new TypeError("Failed to fetch");
     if (held && init?.method === "PUT") await held;
-    return pod.fetch(input, init);
+    const response = await pod.fetch(input, init);
+    if (loseReply && init?.method === "PUT") {
+      // The pod made the write; its answer never arrives.
+      loseReply = false;
+      unreachable = true;
+      throw new TypeError("Failed to fetch");
+    }
+    return response;
   });
   const session: PodSession = {
     mode: "demo",
@@ -62,6 +74,12 @@ function fixture() {
     },
     setUnreachable(next: boolean) {
       unreachable = next;
+    },
+    get unreachable() {
+      return unreachable;
+    },
+    loseNextReply() {
+      loseReply = true;
     },
     /** Hold every write until the returned function is called. */
     hold() {
@@ -272,4 +290,44 @@ it("shows an editor's offline move on its unsaved draft, then saves the draft an
   );
   await vi.waitFor(() => expect(listNoteChanges(localStorage, WEBID)).toEqual([]));
   expect(toasts.error).not.toHaveBeenCalled();
+});
+
+it("finishes changes after a label save whose answer was lost, with no changed-since notice", async () => {
+  const s = fixture();
+  await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Trip", body: "<p>Bags</p>" }, false, "default");
+  });
+  await vi.waitFor(() => expect(titled(s, "Trip")?.etag).toBeTruthy());
+  await goOffline();
+  const trip = titled(s, "Trip");
+  await act(async () => {
+    s.value.offlineChanges.queue([trip as never], { type: "addLabel", label: "Travel" });
+    s.value.offlineChanges.queue([trip as never], { type: "archive" });
+  });
+  s.loseNextReply();
+  await goOnline();
+  await vi.waitFor(() => expect(s.unreachable).toBe(true));
+  await vi.waitFor(() => expect(listNoteChanges(localStorage, WEBID)[0]?.sent).toBeDefined());
+  await goOffline();
+  s.setUnreachable(false);
+  await goOnline();
+  await vi.waitFor(() => expect(listNoteChanges(localStorage, WEBID)).toEqual([]));
+  await vi.waitFor(() =>
+    expect(s.value.archived.data?.map((note) => [note.title, note.labels])).toEqual([
+      ["Trip", ["Travel"]],
+    ]),
+  );
+  expect(toasts.error).not.toHaveBeenCalled();
+  expect(toasts.success).toHaveBeenCalledWith("Changes you made offline were saved to your notes");
+});
+
+it("says why a change can't be kept when a note has as many waiting as the device keeps", async () => {
+  const s = fixture();
+  await s.mount();
+  const error = new TooManyQueuedChangesError();
+  await act(async () => {
+    s.value.attempt(() => Promise.reject(error));
+  });
+  await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith(error.message));
 });

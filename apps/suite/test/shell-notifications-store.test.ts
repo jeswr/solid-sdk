@@ -202,3 +202,105 @@ it("removes events in memory when IndexedDB is unavailable", async () => {
   await store.remove((event) => event.id === item.id);
   expect(await store.list(new AbortController().signal)).toEqual([]);
 });
+
+async function fakeIndexedDb() {
+  const { createRequire } = await import("node:module");
+  return createRequire(new URL("../../../packages/solid-offline/package.json", import.meta.url))(
+    "fake-indexeddb",
+  ) as { IDBFactory: new () => IDBFactory };
+}
+
+it("never creates the database of an account that never had one when removing (review L2)", async () => {
+  const factory = new (await fakeIndexedDb()).IDBFactory();
+  const open = vi.spyOn(factory, "open");
+  const listener = vi.fn();
+  const store = createLocalNotificationStore("never-had-one", factory);
+  store.subscribe?.(listener);
+  await store.remove(() => true);
+  expect(open).not.toHaveBeenCalled();
+  expect((await factory.databases()).map(({ name }) => name)).toEqual([]);
+  expect(listener).not.toHaveBeenCalled();
+  // Events kept in memory only (storage failed earlier) are still removed, without a database.
+  const blocked = createLocalNotificationStore("memory-only", factory);
+  open.mockImplementationOnce(() => {
+    throw new Error("Storage blocked");
+  });
+  const item = demoNotifications()[0] as SuiteNotification;
+  await blocked.add(item);
+  blocked.subscribe?.(listener);
+  await blocked.remove((event) => event.id === item.id);
+  expect(listener).toHaveBeenCalledOnce();
+  expect((await factory.databases()).map(({ name }) => name)).toEqual([]);
+  expect(await blocked.list(new AbortController().signal)).toEqual([]);
+});
+
+it("retries storage an earlier failure marked unavailable, so removed rows leave the disk (review L2)", async () => {
+  const factory = new (await fakeIndexedDb()).IDBFactory();
+  const item = demoNotifications()[0] as SuiteNotification;
+  await createLocalNotificationStore("retry", factory).add(item);
+  const open = vi.spyOn(factory, "open").mockImplementationOnce(() => {
+    throw new Error("Storage busy");
+  });
+  const store = createLocalNotificationStore("retry", factory);
+  const signal = new AbortController().signal;
+  // The failed open leaves this store memory-only: it does not see the saved event.
+  expect(await store.list(signal)).toEqual([]);
+  await store.remove((event) => event.id === item.id);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(await createLocalNotificationStore("retry", factory).list(signal)).toEqual([]);
+});
+
+it("opens the database to remove when the browser cannot list databases (review L2)", async () => {
+  const factory = new (await fakeIndexedDb()).IDBFactory();
+  const item = demoNotifications()[0] as SuiteNotification;
+  const signal = new AbortController().signal;
+  for (const databases of [
+    () => Promise.reject(new Error("unsupported")),
+    undefined as unknown as IDBFactory["databases"],
+  ]) {
+    await createLocalNotificationStore("unlisted", factory).add(item);
+    const listing = vi.spyOn(factory, "databases").mockImplementation(databases);
+    await createLocalNotificationStore("unlisted", factory).remove(() => true);
+    listing.mockRestore();
+    expect(await createLocalNotificationStore("unlisted", factory).list(signal)).toEqual([]);
+  }
+});
+
+it("closes the connection an earlier failure left open before reopening to remove (review L8)", async () => {
+  const { createRequire } = await import("node:module");
+  const fake = createRequire(
+    new URL("../../../packages/solid-offline/package.json", import.meta.url),
+  )("fake-indexeddb") as { IDBFactory: new () => IDBFactory; IDBDatabase: typeof IDBDatabase };
+  const factory = new fake.IDBFactory();
+  const store = createLocalNotificationStore("stale", factory);
+  const [first, second] = demoNotifications() as [SuiteNotification, SuiteNotification];
+  await store.add(first);
+  // A failed write marks storage unavailable while its connection stays open.
+  const original = fake.IDBDatabase.prototype.transaction;
+  const transaction = vi
+    .spyOn(fake.IDBDatabase.prototype, "transaction")
+    .mockImplementation(function (this: IDBDatabase, ...args: Parameters<typeof original>) {
+      if (args[1] === "readwrite") throw new Error("quota");
+      return original.apply(this, args);
+    });
+  await store.add(second);
+  transaction.mockRestore();
+  const close = vi.spyOn(fake.IDBDatabase.prototype, "close");
+  const open = vi.spyOn(factory, "open");
+  await store.remove(() => true);
+  expect(close).toHaveBeenCalledOnce();
+  expect(close.mock.invocationCallOrder[0]).toBeLessThan(
+    open.mock.invocationCallOrder[0] as number,
+  );
+  close.mockRestore();
+  // Nothing else holds the database open: deleting it is not blocked.
+  const blocked = vi.fn();
+  await store.list(new AbortController().signal);
+  await new Promise<void>((resolve, reject) => {
+    const request = factory.deleteDatabase("suite-notifications-stale");
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+    request.onblocked = blocked;
+  });
+  expect(blocked).not.toHaveBeenCalled();
+});
