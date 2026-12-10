@@ -15,12 +15,25 @@ export interface DependentSharingOptions {
   target: string;
   /**
    * Files the target cannot be read without (embedded images, linked drawings). Whoever can read
-   * the target is given read access to each; revoking the target narrows each again. Containers,
-   * non-HTTP(S) URLs and the target itself are dropped: a folder grant would reach its members.
+   * the target is given read access to each; revoking the target narrows each again. Each is
+   * canonicalised; containers (a path ending in `/`), URLs with a query or fragment part or
+   * userinfo, non-HTTP(S) URLs, the target itself and anything outside the dependent scope are
+   * dropped: a folder grant would reach its members, and dependents are often parsed from
+   * content a co-editor can change, so they must not reach unrelated files of the owner.
    */
   dependents: readonly string[];
+  /**
+   * The storage root the target lives in. Dependents must be below it; without it they must be
+   * in the target's own folder or below.
+   */
+  storage?: string | undefined;
   /** Further checks on the target, for example that it is a direct child of the app's folders. */
   targetAllowed?: (url: string) => boolean;
+  /**
+   * Further checks on each canonical dependent, for example that it is in the app's media folder.
+   * A dependent it rejects, or that it throws on, is dropped.
+   */
+  dependentAllowed?: (url: string) => boolean;
   /** Capitalised name of the dependents in messages, e.g. "Image". Defaults to "Linked file". */
   noun?: string;
   /** The error thrown when a dependent's policy cannot be read before a grant. */
@@ -31,6 +44,43 @@ type Revoked = (state: SharingState) => boolean;
 const newSignal = () => new AbortController().signal;
 const listedRole = (role: ShareRole | null): role is "viewer" | "editor" =>
   role === "viewer" || role === "editor";
+
+/** The canonical form of an HTTP(S) URL, or undefined if it is not one. */
+function canonical(url: string): URL | undefined {
+  try {
+    const parsed = new URL(url);
+    return safeHttpIri(parsed.href) === parsed.href ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The canonical dependents of `options.target` that may be shared with it (review M3): files
+ * only, with no query, fragment or userinfo, inside the scope, and passing `dependentAllowed`.
+ * Anything that cannot be checked is dropped.
+ */
+function scopedDependents(options: DependentSharingOptions): string[] {
+  const target = canonical(options.target);
+  if (!target) return [];
+  const scope = canonical(options.storage ?? new URL(".", target).href);
+  if (!scope || scope.origin !== target.origin || !scope.href.endsWith("/")) return [];
+  if (!target.href.startsWith(scope.href)) return [];
+  const kept = new Set<string>();
+  for (const raw of options.dependents) {
+    const url = canonical(raw);
+    if (!url || url.username || url.password || /[?#]/.test(url.href)) continue;
+    const { href } = url;
+    if (href === target.href || href.endsWith("/") || !href.startsWith(scope.href)) continue;
+    try {
+      if (options.dependentAllowed && !options.dependentAllowed(href)) continue;
+    } catch {
+      continue;
+    }
+    kept.add(href);
+  }
+  return [...kept];
+}
 
 /**
  * Shares a file together with the files it depends on, through any per-resource adapter
@@ -60,12 +110,7 @@ export class DependentSharingAdapter implements SharingAdapter {
     private readonly options: DependentSharingOptions,
     private readonly access: SharingAdapter,
   ) {
-    const target = options.target;
-    this.dependents = Object.freeze(
-      [...new Set(options.dependents)].filter(
-        (url) => url !== target && !url.endsWith("/") && safeHttpIri(url) === url,
-      ),
-    );
+    this.dependents = Object.freeze(scopedDependents(options));
     this.noun = options.noun ?? "Linked file";
     this.unavailable = options.unavailable ?? "dependents-unavailable";
   }

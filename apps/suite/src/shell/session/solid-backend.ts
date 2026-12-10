@@ -241,6 +241,27 @@ export const lockedSignOut: SignOutNotice = {
 };
 
 /**
+ * Sign-out removed the account here, but pod-auth's logout met a stored grant of it (an older,
+ * superseded one, say) whose unlock was refused, and purged that grant without revoking it
+ * (review M1). The grant is gone from this device, so it cannot be unlocked and ended later.
+ */
+export const refusedSignOut: SignOutNotice = {
+  notice:
+    "You're signed out on this device, but Solid Suite couldn't end one or more of your sign-ins with your provider because unlocking was refused. They may stay active until they expire; you can end them in your provider's account settings.",
+  persistent: true,
+};
+
+/**
+ * Sign-out removed the account here, but a stored grant's token could not be read for a reason
+ * other than a refusal (a key invalidated by a biometric change, say), so the grant was purged
+ * without being revoked (review M2).
+ */
+export const unrevokedSignOut: SignOutNotice = {
+  notice:
+    "You're signed out on this device, but Solid Suite couldn't read one or more of your stored sign-ins to end them with your provider. They may stay active until they expire.",
+};
+
+/**
  * Any number of Solid accounts signed in at once, over pod-auth's account manager: each account
  * has its own pod-auth core, session scope, DPoP key and refresh lock. Every request names its
  * account explicitly (`manager.fetchFor(webId)`); nothing here follows a "current account", so a
@@ -262,6 +283,8 @@ export class SolidBackend implements SessionBackend {
   #nativeTokens: NativeRefreshTokenStore | undefined;
   /** Per WebID, the last grant whose read the user refused to unlock and nothing has read since. */
   readonly #locked = new Map<string, RefreshTokenGrant>();
+  /** Per WebID, how many token reads were refused and how many failed otherwise. */
+  readonly #readFailures = new Map<string, { refused: number; failed: number }>();
   /** The native refresh-token store as pod-auth sees it, once the manager exists. */
   #tokens: RefreshTokenStore | undefined;
   readonly #listeners = new Set<(accountId?: string) => void>();
@@ -308,11 +331,16 @@ export class SolidBackend implements SessionBackend {
           return token;
         } catch (error) {
           const refusal = unlockRefusal(error);
+          const failures = this.#failures(grant.webId);
           if (refusal) {
             this.#unlockRefusals += 1;
             this.#lastRefusal = refusal;
             this.#locked.set(grant.webId, grant);
+            failures.refused += 1;
+          } else {
+            failures.failed += 1;
           }
+          this.#readFailures.set(grant.webId, failures);
           throw error;
         }
       },
@@ -323,6 +351,11 @@ export class SolidBackend implements SessionBackend {
     };
     this.#tokens = watched;
     return watched;
+  }
+
+  /** A copy of the WebID's read-failure counts. */
+  #failures(webId: string): { refused: number; failed: number } {
+    return { refused: 0, failed: 0, ...this.#readFailures.get(webId) };
   }
 
   /**
@@ -831,13 +864,25 @@ export class SolidBackend implements SessionBackend {
         ? this.#accounts()
         : undefined);
     if (!manager) return undefined;
+    const { webId } = account;
+    // pod-auth's logout reads every stored grant of the WebID, superseded ones included, and
+    // purges one whose token it cannot read without revoking it (review M1, M2). Each read
+    // failure during a removal is noticed, so sign-out never reports a clean end over it.
+    let refused = false;
+    let unreadable = false;
     const remove = async () => {
+      const before = this.#failures(webId);
       try {
-        await manager.remove(account.webId);
+        await manager.remove(webId);
+        this.#locked.delete(webId);
         return true;
       } catch (error) {
         if (!(error instanceof UnknownAccountError)) throw error;
         return false;
+      } finally {
+        const after = this.#failures(webId);
+        refused ||= after.refused > before.refused;
+        unreadable ||= after.failed > before.failed;
       }
     };
     // sst-htgg: revoking a grant at the issuer needs its refresh token, and pod-auth purges a
@@ -856,6 +901,9 @@ export class SolidBackend implements SessionBackend {
       await remove();
     }
     // The restore above cannot bring the account back: its epoch advanced first.
+    if (refused) return refusedSignOut;
+    if (unreadable) return unrevokedSignOut;
+    return undefined;
   }
 
   /**
@@ -863,7 +911,8 @@ export class SolidBackend implements SessionBackend {
    * no such grant or the user unlocks it now (the adapter then keeps the token in memory, so
    * the revocation that follows reads it without a second prompt). Only a refused unlock
    * (`cancelled`, `background`, `lockout`) returns false. Any other storage failure lets
-   * sign-out go on: that token cannot be read, so it cannot be revoked from here either way.
+   * sign-out go on: that token cannot be read, so it cannot be revoked from here either way;
+   * if the removal's own read fails too, sign-out returns `unrevokedSignOut` (review M2).
    */
   async #unlockToSignOut(webId: string): Promise<boolean> {
     const grant = this.#locked.get(webId);

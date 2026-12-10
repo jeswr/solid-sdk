@@ -83,7 +83,7 @@ class FakeAccess implements SharingAdapter {
 function setup(options: Partial<ConstructorParameters<typeof DependentSharingAdapter>[0]> = {}) {
   const access = new FakeAccess();
   const adapter = new DependentSharingAdapter(
-    { target: TARGET, dependents: [IMAGE, DRAWING], ...options },
+    { target: TARGET, dependents: [IMAGE, DRAWING], storage: POD, ...options },
     access,
   );
   return { access, adapter };
@@ -118,6 +118,61 @@ describe("DependentSharingAdapter construction and load", () => {
     expect(Object.isFrozen(adapter.dependents)).toBe(true);
     expect(adapter.supportsCommenter).toBe(false);
     expect(adapter.supportsGeneralCommenter).toBe(false);
+  });
+
+  it("canonicalises dependents and drops query, fragment and userinfo forms (M3)", () => {
+    const { adapter } = setup({
+      dependents: [
+        `${POD}media/./x/../a.png`,
+        `${POD}media/a.png`,
+        `${POD}media/?x`,
+        `${POD}media/#x`,
+        `${POD}media/b.png?x`,
+        `${POD}media/b.png#x`,
+        `${POD}media/b.png?`,
+        `${POD}media/b.png#`,
+        `https://user:pw@pod.example/alice/media/b.png`,
+        `${POD}media/%2e%2e/`,
+        `${POD}decks/./talk.ttl`,
+        "HTTPS://POD.EXAMPLE/alice/drawings/b.svg",
+      ],
+    });
+    expect(adapter.dependents).toEqual([IMAGE, DRAWING]);
+  });
+
+  it("keeps dependents inside the storage, or the target's folder without one (M3)", () => {
+    const outside = [
+      "https://other.example/alice/media/a.png",
+      "https://pod.example/bob/private.ttl",
+      `${POD}../bob/private.ttl`,
+      `${POD}%2e%2e/bob/private.ttl`,
+    ];
+    expect(setup({ dependents: [...outside, IMAGE] }).adapter.dependents).toEqual([IMAGE]);
+    const local = `${POD}decks/media/a.png`;
+    const folder = setup({ storage: undefined, dependents: [IMAGE, DRAWING, local] });
+    expect(folder.adapter.dependents).toEqual([local]);
+  });
+
+  it("fails closed on an unusable target or storage (M3)", () => {
+    expect(setup({ target: "not a url" }).adapter.dependents).toEqual([]);
+    expect(setup({ storage: "https://other.example/" }).adapter.dependents).toEqual([]);
+    expect(setup({ storage: `${POD}media/` }).adapter.dependents).toEqual([]);
+    expect(setup({ storage: `${POD}decks` }).adapter.dependents).toEqual([]);
+    expect(setup({ storage: "not a url" }).adapter.dependents).toEqual([]);
+  });
+
+  it("applies the injected dependent check, dropping a dependent it rejects or throws on (M3)", () => {
+    const seen: string[] = [];
+    const { adapter } = setup({
+      dependents: [IMAGE, DRAWING, `${POD}media/c.png`],
+      dependentAllowed: (url) => {
+        seen.push(url);
+        if (url.endsWith("c.png")) throw new Error("boom");
+        return url.startsWith(`${POD}media/`);
+      },
+    });
+    expect(adapter.dependents).toEqual([IMAGE]);
+    expect(seen).toEqual([IMAGE, DRAWING, `${POD}media/c.png`]);
   });
 
   it("loads only the target, and only when the extra target check passes", async () => {

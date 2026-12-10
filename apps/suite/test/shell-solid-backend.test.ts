@@ -23,9 +23,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_ID_URL } from "../src/lib/urls";
 import {
   lockedSignOut,
+  refusedSignOut,
   SolidBackend,
   type SolidBackendOptions,
   signInDiagnostic,
+  unrevokedSignOut,
 } from "../src/shell/session/solid-backend";
 import { SignInError } from "../src/shell/session/types";
 
@@ -875,6 +877,78 @@ describe("native Solid shell over pod-auth", () => {
         );
         await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
         expect(h.manager.restoreAll).toHaveBeenCalledTimes(2);
+      });
+
+      /** Bob live, plus an older superseded grant of his that this run never read. */
+      async function twoGrants() {
+        vi.stubGlobal("window", {});
+        vi.stubGlobal("localStorage", { getItem: () => null });
+        nativeBindings.secureItems.clear();
+        const current = { ...grant, webId: bob.webId, grant: "d".repeat(64) };
+        const superseded = { ...grant, webId: bob.webId, grant: "e".repeat(64) };
+        const seed = storeOf(nativeHarness({ unlockEnabled: () => true }));
+        await seed.set(current, "bob-token");
+        await seed.set(superseded, "old-token");
+        const h = nativeHarness({ unlockEnabled: () => true });
+        h.manager.restoreAll.mockImplementation(async () => {
+          if (await h.config().refreshTokens?.get(current)) h.held.set(bob.webId, bob);
+          return [...h.held.values()];
+        });
+        await h.backend.restoreAll();
+        // pod-auth's logout reads every grant of the scope; one it cannot read is purged unrevoked.
+        const revoked: string[] = [];
+        h.manager.remove.mockImplementation(async (webId) => {
+          if (!h.held.delete(webId)) throw new UnknownAccountError(webId);
+          for (const each of [current, superseded]) {
+            const token = await h
+              .config()
+              .refreshTokens?.get(each)
+              .catch(() => null);
+            if (token) revoked.push(token);
+          }
+        });
+        return { h, revoked };
+      }
+
+      it("a refused unlock of a superseded grant during removal says it was not ended (M1)", async () => {
+        const { h, revoked } = await twoGrants();
+        nativeBindings.secureStore.get.mockRejectedValueOnce(
+          Object.assign(new Error("cancelled"), { code: "cancelled" }),
+        );
+        expect(await h.backend.signOut(bobAccount)).toBe(refusedSignOut);
+        expect(refusedSignOut.persistent).toBe(true);
+        expect(revoked).toEqual(["bob-token"]);
+        expect(h.held.has(bob.webId)).toBe(false);
+      });
+
+      it("an unreadable grant during removal is reported as not ended, without blocking (M2)", async () => {
+        const { h, revoked } = await twoGrants();
+        nativeBindings.secureStore.get.mockRejectedValueOnce(
+          Object.assign(new Error("failed"), { code: "failed" }),
+        );
+        expect(await h.backend.signOut(bobAccount)).toBe(unrevokedSignOut);
+        expect(unrevokedSignOut.persistent).toBeUndefined();
+        expect(revoked).toEqual(["bob-token"]);
+      });
+
+      it("a removal that reads every grant reports a clean sign-out", async () => {
+        const { h, revoked } = await twoGrants();
+        await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
+        expect(revoked).toEqual(["bob-token", "old-token"]);
+      });
+
+      it("a refusal recorded before sign-out does not count against the removal", async () => {
+        const { h } = await twoGrants();
+        // Another WebID's refusal, or an earlier one of Bob's, is outside the removal.
+        nativeBindings.secureStore.get.mockRejectedValueOnce(
+          Object.assign(new Error("cancelled"), { code: "cancelled" }),
+        );
+        await h
+          .config()
+          .refreshTokens?.get({ ...grant, webId: bob.webId, grant: "e".repeat(64) })
+          .catch(() => null);
+        // That refusal left a locked record: sign-out unlocks it first, then removes cleanly.
+        await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
       });
 
       it("a refusal during sign-out's own restore keeps the grant", async () => {
