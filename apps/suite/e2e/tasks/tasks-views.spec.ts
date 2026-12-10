@@ -316,7 +316,7 @@ test("scenario 8 keyboard: seven counted days and reschedule to Wednesday retain
     expect(bounds?.height).toBeGreaterThanOrEqual(44);
   }
   await expect(page.locator('.tsk-day-cell[data-day-key="2026-11-03"]')).toHaveAccessibleName(
-    "Tue 3 Nov, 1 task",
+    "Tue 3, 1 task, November",
   );
   const row = page.locator("[data-tsk-row]").filter({ hasText: "Evening errand" });
   await row.focus();
@@ -337,7 +337,7 @@ test("scenario 8 keyboard: seven counted days and reschedule to Wednesday retain
     .poll(async () => (await readTask(page, taskUrl)).dueDate?.toISOString())
     .toBe("2026-11-04T17:00:00.000Z");
   await expect(page.locator('.tsk-day-cell[data-day-key="2026-11-04"]')).toHaveAccessibleName(
-    "Wed 4 Nov, 1 task",
+    "Wed 4, 1 task, November",
   );
   await accessible(page);
 });
