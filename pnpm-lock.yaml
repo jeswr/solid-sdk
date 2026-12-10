@@ -527,6 +527,15 @@ importers:
       '@jeswr/pkg-memory':
         specifier: workspace:*
         version: link:../../packages/pkg-memory
+      '@jeswr/pod-connectors':
+        specifier: workspace:*
+        version: link:../../packages/pod-connectors
+      '@jeswr/solid-health-diary':
+        specifier: workspace:*
+        version: link:../../packages/solid-health-diary
+      '@jeswr/solid-listening':
+        specifier: workspace:*
+        version: link:../../packages/solid-listening
       '@playwright/test':
         specifier: ^1.49.0
         version: 1.61.1

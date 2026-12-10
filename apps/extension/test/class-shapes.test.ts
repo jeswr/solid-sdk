@@ -86,9 +86,9 @@ const musts = (shape: ClassShape): number =>
   shape.store.getQuads(shape.iri, `${SH}property`, null, null).length;
 
 /**
- * Members as the suite writes them (shapes taken from `@jeswr/solid-listening`
- * `buildScrobble` and `@jeswr/solid-health` `buildObservation` output, canonical namespace),
- * members that break one MUST each, and a member that carries the type and nothing else.
+ * Hand-written members that satisfy the shape, members that break one MUST each, and a
+ * member that carries the type and nothing else. They pin what the shape decides. That the
+ * suite's real writers satisfy it is pinned in class-shapes-writers.test.ts, which runs them.
  */
 const CASES: Record<
   string,
@@ -119,32 +119,6 @@ const CASES: Record<
     },
     typeOnly: '<#it> a media:PlaybackEvent .',
   },
-  [OBSERVATION]: {
-    conforming: [
-      `<#o> a health:Observation, health:ClinicalEntry; health:value 12.0; health:unitCode "1";
-         health:hasUnit <http://qudt.org/vocab/unit/NUM>; health:hasCode <#o-code>;
-         health:effectiveTime <#o-time>; health:patient <#subject> .
-       <#o-code> a health:CodeableConcept; core:value "55423-8" .
-       <#o-time> a time:Instant; time:inXSDDateTimeStamp "2026-06-01T00:00:00.000Z"^^xsd:dateTime .
-       <#subject> a core:Person .`,
-      // The sector MUSTs do not fix the node kind or datatype of these values.
-      `<#o> a health:Observation; health:value "72"^^xsd:double; health:hasCode [ core:value "8867-4" ];
-         health:effectiveTime "2026-06-01T00:00:00Z"^^xsd:dateTime; health:patient <${WEBID}> .`,
-    ],
-    violating: {
-      'no code':
-        '<#o> a health:Observation; health:value 1; health:effectiveTime <#t>; health:patient <#p> .',
-      'no patient':
-        '<#o> a health:Observation; health:value 1; health:effectiveTime <#t>; health:hasCode <#c> .',
-      'no value':
-        '<#o> a health:Observation; health:hasCode <#c>; health:effectiveTime <#t>; health:patient <#p> .',
-      'two values':
-        '<#o> a health:Observation; health:value 1, 2; health:hasCode <#c>; health:effectiveTime <#t>; health:patient <#p> .',
-      'no time':
-        '<#o> a health:Observation; health:value 1; health:hasCode <#c>; health:patient <#p> .',
-    },
-    typeOnly: '<#o> a health:Observation .',
-  },
 };
 
 describe('the generated file', () => {
@@ -163,7 +137,7 @@ describe('the generated file', () => {
     expect(generated.shapes.map((entry) => [entry.class, entry.shape])).toEqual(
       CLASS_SHAPE_SOURCES.map(({ classIri, shapeIri }) => [classIri, shapeIri]),
     );
-    expect(SHIPPED_SHAPE_CLASSES).toEqual([PLAYBACK, OBSERVATION]);
+    expect(SHIPPED_SHAPE_CLASSES).toEqual([PLAYBACK]);
     expect(Object.keys(CASES)).toEqual(SHIPPED_SHAPE_CLASSES);
     expect(new Set(SHIPPED_SHAPE_CLASSES).size).toBe(SHIPPED_SHAPE_CLASSES.length);
     for (const iri of SHIPPED_SHAPE_CLASSES) expect(iri.startsWith(NS)).toBe(true);
@@ -284,7 +258,7 @@ describe.each(
       expect(evidence(shape(), classIRI, member)).not.toBe('incomplete');
   });
 
-  it.each(cases.conforming)('accepts what the suite writes %#', (member) => {
+  it.each(cases.conforming)('accepts a member with every MUST %#', (member) => {
     expect(evidence(shape(), classIRI, member)).toBe('conforms');
     expect(evidence(undefined, classIRI, member)).toBe('conforms'); // Same as today.
   });
@@ -312,6 +286,8 @@ describe('classes without a shipped shape keep the type-only check', () => {
     'http://www.w3.org/2006/vcard/ns#Individual',
     // Legacy namespace: the sector files, and so the table, use https://jeswr.org/ns/.
     'https://w3id.org/jeswr/sectors/media#PlaybackEvent',
+    // Refused under rule 5: see class-shapes-writers.test.ts.
+    OBSERVATION,
     `${MEDIA}playbackevent`,
     `${PLAYBACK}/`,
     '',
