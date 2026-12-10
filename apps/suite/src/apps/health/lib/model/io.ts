@@ -248,9 +248,10 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     for (const path of HEALTH_FOLDERS.slice(0, 6)) await createContainer(path);
   }
   /**
-   * Why the Health folder failed its owner-only check, read fail closed. Only the Health folder
-   * itself is examined: its own folders inherit its policy once it is sealed, and every write
-   * still verifies its destination. Any uncertainty is `unknown`, never `repairable`.
+   * Why the Health folder failed its owner-only check, read fail closed. Only the Health folder's
+   * own access document is examined. Sealing does not reach a subfolder that has an access
+   * document of its own: an empty one with a wider policy stays wide, and every write into it is
+   * refused because each write still verifies its destination. Any uncertainty is `unknown`, never `repairable`.
    */
   async function inspectFolder(): Promise<HealthFolderState> {
     try {

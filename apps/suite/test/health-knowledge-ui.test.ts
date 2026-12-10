@@ -16,8 +16,8 @@ const session = vi.hoisted(() => ({
 }));
 vi.mock("../src/apps/health/state/health-context", () => ({ useHealth: () => ({ session }) }));
 const fixture = vi.hoisted(() => ({ small: false }));
-vi.mock("@jeswr/pkg-health/testing", async (original) => {
-  const actual = await original<typeof import("@jeswr/pkg-health/testing")>();
+vi.mock("@jeswr/pkg-health/demo", async (original) => {
+  const actual = await original<typeof import("@jeswr/pkg-health/demo")>();
   return {
     ...actual,
     exampleHealthKnowledge: (...args: Parameters<typeof actual.exampleHealthKnowledge>) =>

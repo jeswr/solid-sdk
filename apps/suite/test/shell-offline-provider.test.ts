@@ -265,7 +265,7 @@ it("debounces connection announcements and suppresses short flaps", async () => 
   expect(status.textContent).toBe("Back online");
 });
 
-it("passes unreadable records and the last sync to the sheet, and binds discard (sst-07e9)", async () => {
+it("passes unreadable records and the last sync to the sheet, (sst-07e9)", async () => {
   const local = createLocalOutbox({
     storage: null,
     key: "test",
@@ -304,11 +304,9 @@ it("passes unreadable records and the last sync to the sheet, and binds discard 
     unreadable: [{ id: "invalid:1", conflict: true }],
     synced: new Date(0).toISOString(),
   });
-  await binding?.discard("invalid:1");
-  expect(durable.discardUnreadable).toHaveBeenCalledWith("invalid:1");
-  // The demo outbox has no unreadable records to discard; the other actions delegate.
+  // Discards are scheduled through useDeferredDiscard (shell-deferred-discard.test.tsx).
+  expect(binding).not.toHaveProperty("discard");
   view.rerender(tree(local));
-  await expect(binding?.discard("invalid:1")).resolves.toBeUndefined();
   const resolve = vi.spyOn(local, "resolve");
   expect(binding?.enqueue({ label: "Note", where: "/" })).toBe("id");
   await binding?.retry("id");

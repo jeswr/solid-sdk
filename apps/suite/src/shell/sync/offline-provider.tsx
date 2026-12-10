@@ -9,11 +9,12 @@
  * routes). Components outside `OfflineProvider` (dev fixtures, tests) fall back to
  * `navigator.onLine`.
  */
-import { toast } from "@jeswr/suite-ui";
+import { toast, toastDurations } from "@jeswr/suite-ui";
 import { usePathname } from "next/navigation";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -104,6 +105,7 @@ export const OutboxFactoryContext = createContext<OutboxFactory | null>(null);
 
 interface OfflineContextValue {
   outbox: Outbox | null;
+  discards: DeferredDiscard;
 }
 const OfflineContext = createContext<OfflineContextValue | null>(null);
 
@@ -138,8 +140,6 @@ export interface OutboxBinding {
   retry(id: string): Promise<void>;
   retryAll(): Promise<void>;
   resolve(conflictId: string, choice: ConflictChoice): Promise<void>;
-  /** Delete one unreadable record from this device, sending nothing. */
-  discard(id: string): Promise<void>;
 }
 /** The active account's outbox; empty and inert outside the shell or while signed out. */
 export function useOutbox(): OutboxBinding {
@@ -158,8 +158,89 @@ export function useOutbox(): OutboxBinding {
     retry: async (id) => outbox?.retry(id),
     retryAll: async () => outbox?.retryAll(),
     resolve: async (id, choice) => outbox?.resolve(id, choice),
-    discard: async (id) => outbox?.discardUnreadable?.(id),
   };
+}
+
+export interface DeferredDiscard {
+  /** Unreadable records of the active outbox waiting out their Undo window. */
+  hidden: ReadonlySet<string>;
+  /** Hide one unreadable record and delete it from this outbox once the Undo window closes. */
+  schedule(id: string, conflict: boolean): void;
+}
+const NONE: ReadonlySet<string> = new Set();
+const INERT: DeferredDiscard = { hidden: NONE, schedule: () => {} };
+/** The active outbox's pending discards; inert outside the shell. */
+export function useDeferredDiscard(): DeferredDiscard {
+  return useContext(OfflineContext)?.discards ?? INERT;
+}
+
+interface Hidden {
+  outbox: Outbox | null;
+  ids: ReadonlySet<string>;
+}
+const NO_HIDDEN: Hidden = { outbox: null, ids: NONE };
+/**
+ * Discarding an unreadable record cannot be reversed once it reaches the outbox, so the record is
+ * hidden and deleted only after the Undo window. The provider owns this rather than a sheet, so
+ * every sheet and the status chip agree, and closing a sheet does not stop the delete. Each
+ * discard is bound to the outbox it was chosen in: switching account or leaving the suite inside
+ * the window cancels it and withdraws its toast, failing towards keeping data.
+ */
+function useDeferredDiscards(outbox: Outbox | null): DeferredDiscard {
+  const [state, setState] = useState(NO_HIDDEN);
+  const pending = useRef(new Map<string, { timer: number; toastId: string | number }>());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new outbox cancels the old one's discards.
+  useEffect(() => {
+    const scheduled = pending.current;
+    return () => {
+      for (const { timer, toastId } of scheduled.values()) {
+        window.clearTimeout(timer);
+        toast.dismiss(toastId);
+      }
+      scheduled.clear();
+      setState(NO_HIDDEN);
+    };
+  }, [outbox]);
+  const hidden = state.outbox === outbox ? state.ids : NONE;
+  // A hidden record cannot be asked for again, so each ID has at most one timer.
+  const schedule = useCallback(
+    (id: string, conflict: boolean) => {
+      if (!outbox) return;
+      const target = outbox;
+      const show = (visible: boolean) =>
+        setState((current) => {
+          if (current.outbox !== target)
+            return visible ? current : { outbox: target, ids: new Set([id]) };
+          const ids = new Set(current.ids);
+          if (visible) ids.delete(id);
+          else ids.add(id);
+          return { outbox: target, ids };
+        });
+      show(false);
+      let toastId: string | number = "";
+      const timer = window.setTimeout(() => {
+        pending.current.delete(id);
+        toast.dismiss(toastId);
+        void Promise.resolve()
+          .then(() => target.discardUnreadable?.(id))
+          .catch(() => toast.error("Couldn't discard this record. It is still on this device."))
+          .finally(() => show(true));
+      }, toastDurations.undo);
+      toastId = toast(conflict ? "Unreadable conflict discarded" : "Unreadable change discarded", {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            window.clearTimeout(timer);
+            pending.current.delete(id);
+            show(true);
+          },
+        },
+      });
+      pending.current.set(id, { timer, toastId });
+    },
+    [outbox],
+  );
+  return useMemo(() => ({ hidden, schedule }), [hidden, schedule]);
 }
 
 /** This tab's last suite page, and a page it opened under another account (never recorded). */
@@ -334,7 +415,8 @@ export function OfflineProvider({
     if (active.kind === "demo") return localOutboxFactory(accountId);
     return session?.adapter ?? null;
   }, [factory, accountId, active?.kind, session?.adapter]);
-  const value = useMemo(() => ({ outbox }), [outbox]);
+  const discards = useDeferredDiscards(outbox);
+  const value = useMemo(() => ({ outbox, discards }), [outbox, discards]);
   const pathname = usePathname();
   const [named, setNamed] = useState<NamedPage | null>(null);
   // A title named for an earlier path never labels the page now open.

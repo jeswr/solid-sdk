@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { exampleHealthKnowledge } from "@jeswr/pkg-health/testing";
+import { exampleHealthKnowledge } from "@jeswr/pkg-health/demo";
 import { NanopubStore } from "@jeswr/pkg-memory";
 import { createMemoryPodPort, exampleBuildOptions } from "@jeswr/pkg-memory/demo";
 

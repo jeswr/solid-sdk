@@ -54,8 +54,9 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   `sealFolder()`, called only after the owner confirms in `FolderRepair`, inspects again and
   then provisions owner-only grants as for a folder the store just created. It never touches a
   folder with its own policy or with files, and sealing does not undo any reading that the
-  inherited policy allowed before. Only `health/` itself is examined: its folders inherit its
-  policy once sealed, and every write still verifies its destination. A file added between the
+  inherited policy allowed before. Only `health/`'s own access document is examined: an empty
+  Health subfolder that has an access document of its own keeps it, so a wider policy there stays
+  wide after sealing, and writes into it are refused because every write verifies its destination. A file added between the
   inspection and the ACL write ends up owner-only too.
 - Store operations: `addObservation(id, sample)`, `metric(kind, range)`,
   `saveRecord(id, input, precondition)`, `loadRecords(kind)`, `importGpx(id, xml)`,

@@ -10,69 +10,12 @@ import {
   AlertDialogFooter,
   AlertDialogTitle,
   toast,
-  toastDurations,
 } from "@jeswr/suite-ui";
 /** The shell's SyncSheet and ConflictDialog, wired to the active account's outbox. */
-import {
-  ConflictDialog,
-  type SyncConflict,
-  SyncSheet,
-  type SyncSnapshot,
-} from "@jeswr/suite-ui/sync";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useOutbox } from "./offline-provider";
+import { ConflictDialog, type SyncConflict, SyncSheet } from "@jeswr/suite-ui/sync";
+import { useState } from "react";
+import { useDeferredDiscard, useOutbox } from "./offline-provider";
 import { useSyncSnapshot } from "./online";
-
-/**
- * Discarding an unreadable record cannot be reversed once it reaches the outbox, so the sheet
- * hides the record and waits out the Undo window before deleting it. A page that closes inside
- * the window keeps the record: it fails towards keeping data.
- */
-function useDeferredDiscard(discard: (id: string) => Promise<void>) {
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const latest = useRef(discard);
-  latest.current = discard;
-  useEffect(() => {
-    const pending = timers.current;
-    return () => {
-      for (const timer of pending.values()) clearTimeout(timer);
-      pending.clear();
-    };
-  }, []);
-  const show = (id: string, visible: boolean) =>
-    setHidden((current) => {
-      const next = new Set(current);
-      if (visible) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  // A hidden record cannot be asked for again, so each ID has at most one timer.
-  const schedule = (id: string, conflict: boolean) => {
-    show(id, false);
-    let toastId: string | number;
-    const timer = setTimeout(() => {
-      timers.current.delete(id);
-      toast.dismiss(toastId);
-      void latest
-        .current(id)
-        .catch(() => toast.error("Couldn't discard this record. It is still on this device."))
-        .finally(() => show(id, true));
-    }, toastDurations.undo);
-    timers.current.set(id, timer);
-    toastId = toast(conflict ? "Unreadable conflict discarded" : "Unreadable change discarded", {
-      action: {
-        label: "Undo",
-        onClick: () => {
-          clearTimeout(timer);
-          timers.current.delete(id);
-          show(id, true);
-        },
-      },
-    });
-  };
-  return { hidden, schedule };
-}
 
 export function ShellSyncSheet({
   open,
@@ -81,17 +24,13 @@ export function ShellSyncSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const synced = useSyncSnapshot();
+  // Records waiting out their discard Undo window are already left out (see useDeferredDiscard).
+  const snapshot = useSyncSnapshot();
   const outbox = useOutbox();
   const [conflict, setConflict] = useState<SyncConflict | null>(null);
   const [deciding, setDeciding] = useState(false);
   const [discarding, setDiscarding] = useState<{ id: string; conflict: boolean } | null>(null);
-  const { hidden, schedule } = useDeferredDiscard(outbox.discard);
-  const snapshot = useMemo((): SyncSnapshot => {
-    const { unreadable, ...rest } = synced;
-    const shown = unreadable?.filter((record) => !hidden.has(record.id)) ?? [];
-    return shown.length ? { ...rest, unreadable: shown } : rest;
-  }, [synced, hidden]);
+  const { schedule } = useDeferredDiscard();
   const failed = () => toast("Couldn't sync this change. It is still saved on this device.");
   return (
     <>

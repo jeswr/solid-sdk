@@ -25,8 +25,8 @@ const fixture = vi.hoisted(() => ({
     retry: vi.fn(async (_id: string) => {}),
     retryAll: vi.fn(async () => {}),
     resolve: vi.fn(async (_id: string, _choice: string) => {}),
-    discard: vi.fn(async (_id: string) => {}),
   },
+  schedule: vi.fn((_id: string, _conflict: boolean) => {}),
   toast: Object.assign(
     vi.fn((_message: string, _options?: unknown) => "toast"),
     {
@@ -35,7 +35,10 @@ const fixture = vi.hoisted(() => ({
     },
   ),
 }));
-vi.mock("../src/shell/sync/offline-provider", () => ({ useOutbox: () => fixture.outbox }));
+vi.mock("../src/shell/sync/offline-provider", () => ({
+  useOutbox: () => fixture.outbox,
+  useDeferredDiscard: () => ({ hidden: new Set(), schedule: fixture.schedule }),
+}));
 vi.mock("../src/shell/sync/online", () => ({ useSyncSnapshot: () => fixture.snapshot }));
 vi.mock("@jeswr/suite-ui/sync", () => ({
   SyncSheet: (props: SyncSheetProps) => {
@@ -62,8 +65,6 @@ const conflict = {
   summary: "Differs",
   changedAt: new Date(0),
 };
-type ToastOptions = { action: { label: string; onClick(): void } };
-const lastToast = () => fixture.toast.mock.lastCall as unknown as [string, ToastOptions];
 const settle = () => act(async () => {});
 
 beforeEach(() => {
@@ -78,16 +79,12 @@ beforeEach(() => {
   };
   for (const mock of [fixture.toast, fixture.toast.error, fixture.toast.dismiss]) mock.mockClear();
   for (const mock of Object.values(fixture.outbox)) mock.mockClear();
+  fixture.schedule.mockClear();
 });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
-
-function confirm(id: string) {
-  act(() => fixture.sheet.onDiscard?.(id));
-  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
-}
 
 it("wires retries, retry all and conflict resolution, toasting failures", async () => {
   render(<ShellSyncSheet open onOpenChange={vi.fn()} />);
@@ -129,62 +126,15 @@ it("confirms before discarding, and Keep it discards nothing", () => {
   act(() => fixture.sheet.onDiscard?.("invalid:2"));
   expect(screen.getByText("Discard this unreadable conflict?")).toBeTruthy();
   act(() => vi.advanceTimersByTime(60_000));
-  expect(fixture.outbox.discard).not.toHaveBeenCalled();
+  expect(fixture.schedule).not.toHaveBeenCalled();
 });
 
-it("hides a confirmed record, then discards it once the Undo window closes", async () => {
+it("hands a confirmed discard to the provider, which owns the Undo window", () => {
   render(<ShellSyncSheet open onOpenChange={vi.fn()} />);
-  confirm("invalid:2");
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(lastToast()[0]).toBe("Unreadable conflict discarded");
-  expect(lastToast()[1].action.label).toBe("Undo");
-  expect(fixture.sheet.snapshot.unreadable).toEqual([{ id: "invalid:1", conflict: false }]);
-  // A second request for the same record while it waits does nothing more.
   act(() => fixture.sheet.onDiscard?.("invalid:2"));
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
   expect(screen.queryByRole("alertdialog")).toBeNull();
-  confirm("invalid:1");
-  expect(lastToast()[0]).toBe("Unreadable change discarded");
-  expect(fixture.sheet.snapshot.unreadable).toBeUndefined();
-  expect(fixture.outbox.discard).not.toHaveBeenCalled();
-  act(() => vi.advanceTimersByTime(8000));
-  await settle();
-  expect(fixture.outbox.discard.mock.calls).toEqual([["invalid:2"], ["invalid:1"]]);
-  expect(fixture.toast.dismiss).toHaveBeenCalledWith("toast");
-  // The outbox's next snapshot drops them; until then they show again rather than vanish.
-  expect(fixture.sheet.snapshot.unreadable).toHaveLength(2);
-});
-
-it("Undo keeps the record and cancels the discard", () => {
-  render(<ShellSyncSheet open onOpenChange={vi.fn()} />);
-  confirm("invalid:1");
-  act(() => lastToast()[1].action.onClick());
-  expect(fixture.sheet.snapshot.unreadable).toHaveLength(2);
-  act(() => vi.advanceTimersByTime(60_000));
-  expect(fixture.outbox.discard).not.toHaveBeenCalled();
-});
-
-it("reports a failed discard and shows the record again", async () => {
-  fixture.outbox.discard.mockRejectedValueOnce(new Error("gone"));
-  render(<ShellSyncSheet open onOpenChange={vi.fn()} />);
-  confirm("invalid:1");
-  act(() => vi.advanceTimersByTime(8000));
-  await settle();
-  expect(fixture.toast.error).toHaveBeenCalledWith(
-    "Couldn't discard this record. It is still on this device.",
-  );
-  expect(fixture.sheet.snapshot.unreadable).toHaveLength(2);
-});
-
-it("keeps a record whose Undo window is still open when the sheet unmounts", () => {
-  const { unmount } = render(<ShellSyncSheet open onOpenChange={vi.fn()} />);
-  confirm("invalid:1");
-  unmount();
-  act(() => vi.advanceTimersByTime(60_000));
-  expect(fixture.outbox.discard).not.toHaveBeenCalled();
-});
-
-it("passes a snapshot without unreadable records through unchanged", () => {
-  fixture.snapshot = base;
-  render(<ShellSyncSheet open onOpenChange={vi.fn()} />);
-  expect(fixture.sheet.snapshot).toEqual(base);
+  expect(fixture.schedule).toHaveBeenCalledWith("invalid:2", true);
+  // The sheet lists the provider-filtered snapshot as it is.
+  expect(fixture.sheet.snapshot).toBe(fixture.snapshot);
 });

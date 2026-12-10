@@ -73,7 +73,7 @@ export function KnowledgeProvider({
   useEffect(() => {
     const request = ++generation.current;
     if (session.mode === "demo") {
-      // The sample is built with pkg-health's and pkg-memory's `/testing` fixtures over an
+      // The sample is built with pkg-health's and pkg-memory's `/demo` fixtures over an
       // in-memory port. Load it on demand so only demo sessions fetch that code (sst-21o7).
       void import("../lib/knowledge/demo")
         .then(({ createKnowledgeDemo }) => createKnowledgeDemo())
