@@ -9,7 +9,7 @@ consent, independently checked by the worker, controls which pages can use that 
 |---|---|
 | `storage` | Settings, recent-account display metadata, client IDs, transient PKCE parameters, and separate `solid:origin-grants` / `solid:formfill-grants` tables. Local storage is restricted to trusted extension contexts; page scripts and content scripts do not read grants directly. The origin table contains `{origin, profileId, scope: {pods, classes?}, createdAt, expiresAt?}`; class grants nest under their parent. Tokens and non-extractable DPoP keys remain in worker-owned profile IndexedDB. Legacy implicit grants do not authorize access. |
 | `identity` | Solid-OIDC authorization-code + PKCE through `chrome.identity.launchWebAuthFlow`. |
-| `sidePanel` | The persistent account surface; EXT-06 owns its grants-manager UI. |
+| `sidePanel` | The persistent account surface and its “Sites with access” grants manager. |
 | `contextMenus` | The toolbar's “Open Solid side panel” menu entry and the “Fill from pod” entry on editable controls. Form-fill clicks are routed only to the clicked tab and frame. |
 | `scripting` | Register the MAIN-world fetch-patch entry only for explicitly granted origins, with one exact `scheme://host:port/*` match per origin (including explicit default ports), no wildcard hosts or schemes, top frame only. Reconcile on worker wake, install/update, grant changes, and expiry. Remove the legacy `solid-main-world-inject` all-origins registration. |
 | `alarms` | Wake the worker at the earliest origin-grant expiry to unregister scripts and clear page capabilities. Alarms are a cleanup mechanism: every request independently checks expiry, even if the alarm is late. |
@@ -76,8 +76,9 @@ previous profile's targets.
 
 ## Settings page (`options_ui`)
 
-`options_ui` declares `options/options.html`, opened in a tab from the extension's entry
-on `chrome://extensions` or the toolbar icon's menu. It adds no permission, no host access
+`options_ui` declares `options/options.html`, opened in a tab from the **Settings** button on
+the popup and side panel (`chrome.runtime.openOptionsPage()`), the extension's entry on
+`chrome://extensions` or the toolbar icon's menu. It adds no permission, no host access
 and no web-accessible resource; the manifest has no `externally_connectable`, and the
 worker registers no external-message listener, so no web page or other extension can
 message it.
