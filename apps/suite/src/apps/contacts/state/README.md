@@ -78,8 +78,10 @@ writes are not atomic, so a failure between them leaves the index naming the con
 name (an online edit or a replayed offline one alike). Every load that reaches the pod (not the
 copy, and not while the shell reports offline) compares each index name with its contact
 document's and, when any differ, rewrites those names after the writes already queued
-(`ContactsModel.renameIndexEntries`, conditional on the index as read). The repair is quiet: a
-failure is retried by the next load that still finds the names differ.
+(`ContactsModel.renameIndexEntries`, conditional on the index as read). A document without a name
+(written by another app) never blanks its index name. The repair is quiet: a failure is retried by
+the next load that still finds the names differ, except a refusal (401/403, a read-only book),
+after which the controller stops asking.
 
 ## Offline
 
@@ -143,7 +145,9 @@ items with no Retry, and clears them when Contacts closes.
 
 A delete (moving to the trash) is queued with `snapshot`, the contact's fields as shown when it
 was deleted; the contact leaves every list and label at once. `delete` returns a
-`QueuedDeleteToken` whose undo takes the entry out of the queue while it is not being saved. On
+`QueuedDeleteToken` whose undo takes the entry out of the queue while it is not being saved; while
+it is being saved, undo waits for it, and once this controller has saved it, undo restores the
+contact from the trash (the replay keeps the trash token by entry id). On
 replay it is the normal journaled delete intent: a contact already gone is skipped quietly, and
 one whose freshly loaded fields differ from the snapshot was changed elsewhere and is not trashed
 (`OfflineChangeConflict`, "changed elsewhere"). Queued edits of the contact replay first, so the

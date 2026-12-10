@@ -1279,6 +1279,44 @@ describe("Contacts offline delete", () => {
     expect(pod.writes).toHaveLength(writes);
   });
 
+  it("undoes a queued delete from Trash once it is saved, or waits for one being saved", async () => {
+    const { controller, pod, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    const token = await controller.delete(ALICE_ID);
+    await reconnect();
+    expect(pod.files.has(ALICE)).toBe(false);
+    await controller.undo(token);
+    expect(pod.files.has(ALICE)).toBe(true);
+    expect(trashed(pod)).toEqual([]);
+    expect(person(controller, ALICE)?.name).toBe("Alice");
+    // The trash token is used once: a second undo of the queued token can't undo it again.
+    await expect(controller.undo(token)).rejects.toThrow("can't be undone here any more");
+
+    await goOffline();
+    const again = await controller.delete(ALICE_ID);
+    const fetch = pod.fetch;
+    let release = () => {};
+    let held = false;
+    pod.fetch = async (input, init) => {
+      if ((init?.method ?? "GET") !== "GET" && !held) {
+        held = true;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      return fetch(input, init);
+    };
+    const back = reconnect();
+    await vi.waitFor(() => expect(held).toBe(true));
+    const undone = controller.undo(again);
+    release();
+    await back;
+    await undone;
+    expect(pod.files.has(ALICE)).toBe(true);
+    expect(trashed(pod)).toEqual([]);
+    expect(errors).toHaveBeenCalledOnce();
+  });
+
   it("counts a queued delete, and discards it on request", async () => {
     const storage = new MemoryIntentStorage();
     const { controller, outbox, goOffline } = await outboxSetup(storage);

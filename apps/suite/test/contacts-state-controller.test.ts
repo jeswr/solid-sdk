@@ -629,6 +629,38 @@ describe("Contacts people index names", () => {
     await expect(controller.update(`${ALICE}#this`, { name: "Ally" })).rejects.toThrow();
     await vi.waitFor(() => expect(index(pod)).toContain("Ally"));
   });
+  it("never blanks an index name for a document without one", async () => {
+    const { controller, pod } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace(/vcard:fn "Alice"[;.]?/, ""));
+    const writes = pod.writes.length;
+    await controller.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pod.writes).toHaveLength(writes);
+    expect(index(pod)).toContain("Alice");
+  });
+  it.each([
+    401, 403,
+  ])("stops repairing an index the pod refuses (%s), but retries other failures", async (status) => {
+    const { controller, pod } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));
+    let tries = 0;
+    let answer = 503;
+    pod.fail = (url, method) => {
+      if (method !== "PUT" || url !== PEOPLE) return undefined;
+      tries++;
+      return new Response(null, { status: answer });
+    };
+    await controller.refresh();
+    await vi.waitFor(() => expect(tries).toBe(1));
+    answer = status;
+    await controller.refresh();
+    await vi.waitFor(() => expect(tries).toBe(2));
+    await controller.refresh();
+    await controller.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(tries).toBe(2);
+    expect(index(pod)).not.toContain("Renamed");
+  });
   it("never writes the index from the copy saved on this device", async () => {
     const { pod, controller } = await controllerSetup();
     pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));

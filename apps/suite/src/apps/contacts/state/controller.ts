@@ -259,6 +259,8 @@ export class ContactsController {
   private generation = 0;
   private refreshQueued = false;
   private tail: Promise<unknown> = Promise.resolve();
+  /** The people index refused a name repair (read-only book): later loads don't retry it. */
+  private indexRefused = false;
   private indexUrl: string;
   private bookUrl: string;
   private registrationPending = false;
@@ -421,7 +423,7 @@ export class ContactsController {
       if (load.deferred && !offline) throw load.deferred.error;
       if (!offline && recorded) this.cache?.persist(recorded, discovery);
       this.offline = offline;
-      if (load.stale && !offline && this.online) this.repairIndex(load.stale);
+      if (load.stale && !offline && this.online && !this.indexRefused) this.repairIndex(load.stale);
       return data;
     } finally {
       if (recorded) this.cache?.end(recorded);
@@ -455,7 +457,8 @@ export class ContactsController {
     const names = new Map<string, string>();
     people.data.forEach((entry, index) => {
       const name = (contacts[index] as Snapshot<ContactData>).data.name;
-      if (entry.name !== name) names.set(entry.id, name);
+      // A document without a name (written by another app) never blanks the index's name.
+      if (name && entry.name !== name) names.set(entry.id, name);
     });
     if (names.size) load.stale = { people, names };
     return {
@@ -549,13 +552,17 @@ export class ContactsController {
   }
   /**
    * Bring the people index's names in line with the contact documents, after the writes already
-   * queued. Best effort and quiet: a failure (offline, a 412, a read-only book) is tried again by
-   * the next load that finds the names still differ.
+   * queued. Best effort and quiet: a failure (offline, a 412) is tried again by the next load that
+   * finds the names still differ. A book that refuses the write (401/403: read-only) is not asked
+   * again by this controller.
    */
   private repairIndex({ people, names }: NonNullable<Load["stale"]>) {
     this.tail = this.tail
       .then(() => this.model.renameIndexEntries(people, names))
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (error instanceof ContactsWriteError && (error.status === 401 || error.status === 403))
+          this.indexRefused = true;
+      });
   }
   /** The initial restore requires an unoccupied document. Replays check the saved UID. */
   private async unoccupied(url: string) {
@@ -633,6 +640,8 @@ export class ContactsController {
   private flushing: Promise<void> | undefined;
   /** The queued entry being written now: later edits queue behind it instead of folding in. */
   private replaying: string | undefined;
+  /** Trash tokens of queued deletes this controller saved, by entry id: Undo restores them. */
+  private replayedDeletes = new Map<string, DeleteToken>();
   /** Entries this pass saved, shown from the queue until its reload removes them. */
   private replayed: string[] = [];
   /** Entries a new change must not fold into, because they are saved or being saved. */
@@ -714,7 +723,11 @@ export class ContactsController {
             : entry.kind === "label"
               ? this.labelling(`${entry.url}#this`, entry.label, entry.add, true)
               : entry.kind === "delete"
-                ? this.deletion(`${entry.url}#this`, () => {}, entry.snapshot)
+                ? this.deletion(
+                    `${entry.url}#this`,
+                    (token) => this.replayedDeletes.set(entry.id, token),
+                    entry.snapshot,
+                  )
                 : this.replayedUpdate(entry);
         let dropped = false;
         this.replaying = entry.id;
@@ -1079,8 +1092,15 @@ export class ContactsController {
     return Promise.reject(error);
   }
   /** Undo a delete: restore from the trash, or re-create a contact deleted before trash. */
-  async undo(token: ContactDeleteToken) {
-    if ("queued" in token) return this.unqueueDelete(token.queued);
+  async undo(token: ContactDeleteToken): Promise<void> {
+    if ("queued" in token) {
+      // Being saved now (queued behind other changes while online): wait for it, then undo it.
+      if (this.replaying === token.queued) await this.flushing;
+      const saved = this.replayedDeletes.get(token.queued);
+      if (!saved) return this.unqueueDelete(token.queued);
+      this.replayedDeletes.delete(token.queued);
+      return this.undo(saved);
+    }
     if (token.trash) return this.restoreTrash(token.trash);
     return this.restore(
       await openDocument(token.person),
