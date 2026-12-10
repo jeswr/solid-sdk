@@ -700,6 +700,40 @@ describe("Contacts people index names", () => {
     await vi.waitFor(() => expect(index(pod)).toContain("Renamed"));
     spy.mockRestore();
   });
+  it("checks for changes in progress and repairs under the journal's lock (r11 L2)", async () => {
+    const { controller, pod, storage } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));
+    // Another tab holds the journal while this load reads the contact, and journals a change.
+    const other = new IntentJournal(WEBID, BOOK, vi.fn(), () => storage);
+    const intent = { id: "other-tab", bookUrl: BOOK } as Intent;
+    let release = () => {};
+    let held: Promise<void> | undefined;
+    pod.fail = (url, method) => {
+      if (method !== "GET" || url !== ALICE || held) return undefined;
+      held = other.lock(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      return undefined;
+    };
+    const writes = pod.writes.length;
+    const refreshing = controller.refresh();
+    await vi.waitFor(() => expect(held).toBeDefined());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    other.put(intent);
+    release();
+    await held;
+    await refreshing;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pod.writes).toHaveLength(writes);
+    expect(index(pod)).not.toContain("Renamed");
+    pod.fail = undefined;
+    other.remove(intent);
+    await controller.refresh();
+    await vi.waitFor(() => expect(index(pod)).toContain("Renamed"));
+  });
   it("treats an edit as saved when its index write meets an index that already has the name", async () => {
     const { controller, pod, errors } = await controllerSetup();
     pod.fail = (url, method) => {

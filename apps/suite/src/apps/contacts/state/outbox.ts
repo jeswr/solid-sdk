@@ -150,6 +150,33 @@ export function changedSince(snapshot: StoredFields, current: ContactData): Fiel
   return FIELDS.filter((field) => comparable(current[field]) !== comparable(snapshot[field]));
 }
 
+/**
+ * A create or edit (`stored`) that another tab folded an edit into while `written` was being
+ * saved, as the edit still to save: the fields that differ from what was written, based on the
+ * written values. Label changes and deletes are never folded into, so never reach here.
+ */
+function rebased(entry: OutboxEntry, written: OutboxEntry): OutboxEntry {
+  if (entry.kind === "update") {
+    const { saved: _saved, attempts: _attempts, ...kept } = entry;
+    return { ...kept, base: { ...entry.base, ...(written as typeof entry).patch } };
+  }
+  const {
+    saved: _saved,
+    attempts: _attempts,
+    data,
+    ...kept
+  } = entry as Extract<OutboxEntry, { kind: "create" }>;
+  const after = patchOf(data);
+  const before = patchOf((written as typeof entry & { kind: "create" }).data);
+  const fields = FIELDS.filter((field) => comparable(after[field]) !== comparable(before[field]));
+  return {
+    ...kept,
+    kind: "update",
+    patch: stored(after, fields),
+    base: stored(before, [...new Set([...fields, "name" as const])]),
+  };
+}
+
 const now = () => new Date().toISOString();
 const VERBS = { create: "Add", update: "Edit", label: "Change labels of", delete: "Delete" };
 
@@ -263,11 +290,23 @@ export class ContactsOutbox {
   remove(...ids: string[]): boolean {
     return this.save(this.list().filter((entry) => !ids.includes(entry.id)));
   }
-  /** Mark `id` saved, for every tab: see `OutboxEntry`'s `saved`. */
-  markSaved(id: string): boolean {
-    return this.save(
-      this.list().map((entry) => (entry.id === id ? { ...entry, saved: true as const } : entry)),
-    );
+  /**
+   * Mark the change `written` saved, for every tab (see `OutboxEntry`'s `saved`), and return true.
+   * An edit in another tab may have folded into it while it was written (review r11 L1): then it
+   * stays queued as an edit of what is still unsaved, based on the values just written, and this
+   * returns false.
+   */
+  markSaved(written: OutboxEntry): boolean {
+    const queue = this.list();
+    const stored = queue.find((entry) => entry.id === written.id);
+    if (!stored || JSON.stringify(stored) === JSON.stringify(written)) {
+      this.save(
+        queue.map((entry) => (entry === stored ? { ...entry, saved: true as const } : entry)),
+      );
+      return true;
+    }
+    this.save(queue.map((entry) => (entry === stored ? rebased(stored, written) : entry)));
+    return false;
   }
   /** Count one more refused attempt to save `id`; returns the new count. */
   attempt(id: string): number {

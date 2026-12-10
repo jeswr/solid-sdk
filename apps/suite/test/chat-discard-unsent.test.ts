@@ -348,6 +348,14 @@ describe("discardUnsentChat (PR 601 F6, F14)", () => {
       outbox.close();
     });
 
+    it("gives one proxy per factory, so live queues share solid-offline's in-tab order (r11 L5)", () => {
+      const factory = liveQueueFactory(idb);
+      expect(factory).toBeDefined();
+      expect(liveQueueFactory(idb)).toBe(factory);
+      vi.stubGlobal("indexedDB", idb);
+      expect(liveQueueFactory()).toBe(factory);
+    });
+
     it("passes the factory's other members through, and needs a factory", async () => {
       const factory = liveQueueFactory(idb) as IDBFactory;
       expect(factory.cmp(1, 2)).toBe(-1);

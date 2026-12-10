@@ -2,6 +2,7 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
+import type { ContactData } from "../src/apps/contacts/lib/model";
 import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
 import {
   ContactsController,
@@ -12,6 +13,7 @@ import {
   type QueuedDeleteToken,
   REPLAYED_DELETE_TTL,
   replayFailure,
+  UNDO_STILL_SAVING,
   writeMessage,
 } from "../src/apps/contacts/state/controller";
 import { IntentConflictError } from "../src/apps/contacts/state/intents";
@@ -28,6 +30,7 @@ import {
   conflictingFields,
   contactOf,
   contactsOutboxKey,
+  type OutboxEntry,
   type OutboxStorage,
   type StoredFields,
 } from "../src/apps/contacts/state/outbox";
@@ -943,9 +946,10 @@ describe("Contacts outbox storage", () => {
     expect(outbox.attempt("2")).toBe(1);
     expect(outbox.list().map((entry) => entry.attempts)).toEqual([undefined, 1, 3, undefined]);
     // A change another tab saved is never folded into or replaced.
-    outbox.markSaved("4");
+    const entry = (id: string) => outbox.list().find((item) => item.id === id) as OutboxEntry;
+    expect(outbox.markSaved(entry("4"))).toBe(true);
     outbox.queueLabel("b", "g", true);
-    outbox.markSaved("2");
+    expect(outbox.markSaved(entry("2"))).toBe(true);
     outbox.queueUpdate("b", { note: "later" }, { name: "B" });
     expect(
       outbox.list().map((entry) => [entry.id.length > 1 ? "new" : entry.id, entry.saved]),
@@ -1444,6 +1448,19 @@ describe("Contacts queued delete across tabs", () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
+  it("tells Undo to restore from Trash when another tab's save takes too long (r11 L3)", async () => {
+    const { a, errors, gate, outbox, token, save, settled } = await twoTabs();
+    (a.controller as unknown as { entryLockWait: number }).entryLockWait = 20;
+    await save();
+    await expect(a.controller.undo(token)).rejects.toThrow(UNDO_STILL_SAVING);
+    expect(a.errors).toHaveBeenCalledExactlyOnceWith(UNDO_STILL_SAVING);
+    expect(outbox.list()).toHaveLength(1);
+    gate.release();
+    await settled();
+    expect(trashed(a.pod)).toHaveLength(1);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
   it("takes the delete out of the queue when the other tab kept it for later", async () => {
     const { a, errors, gate, outbox, token, save } = await twoTabs();
     await save();
@@ -1500,13 +1517,130 @@ describe("Contacts queued delete across tabs", () => {
     await controller.update(ALICE_ID, { note: "First" });
     // Another tab saved it and closed before reloading.
     pod.seed(ALICE, podText(pod, ALICE).replace("Met at Solid", "First"), '"8"');
-    outbox.markSaved(outbox.list()[0]?.id as string);
+    outbox.markSaved(outbox.list()[0] as OutboxEntry);
     await controller.update(ALICE_ID, { note: "Second" });
     expect(outbox.list()).toHaveLength(2);
     expect(outbox.list()[0]).toMatchObject({ saved: true, patch: { note: "First" } });
     await reconnect();
     expect(outbox.list()).toEqual([]);
     expect(person(controller, ALICE)?.note).toBe("Second");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("saves an edit another tab folds into a change while it is written (r11 L1)", async () => {
+    const storage = new MemoryIntentStorage();
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup(storage);
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "First" });
+    const other = new ContactsOutbox(storage, OUTBOX);
+    const update = controller.model.updateContact.bind(controller.model);
+    vi.spyOn(controller.model, "updateContact").mockImplementationOnce(async (...args) => {
+      // Another tab's edit folds into the change this tab is writing.
+      const shown = person(controller, ALICE) as ContactData;
+      other.queueUpdate(ALICE, { organization: "Acme", note: "Second" }, shown);
+      return update(...args);
+    });
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, ALICE)).toContain("Acme");
+    expect(podText(pod, ALICE)).toContain("Second");
+    expect(person(controller, ALICE)).toMatchObject({ organization: "Acme", note: "Second" });
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("saves an edit another tab folds into an add while it is written (r11 L1)", async () => {
+    const storage = new MemoryIntentStorage();
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup(storage);
+    await goOffline();
+    const url = (await controller.create({ name: "Offline Olly" })).replace(/#this$/, "");
+    const other = new ContactsOutbox(storage, OUTBOX);
+    const plan = controller.model.planContact.bind(controller.model);
+    vi.spyOn(controller.model, "planContact").mockImplementationOnce(async (...args) => {
+      other.queueUpdate(url, { note: "Folded" }, { name: "Offline Olly" });
+      return plan(...args);
+    });
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, url)).toContain("Folded");
+    expect(person(controller, url)).toMatchObject({ name: "Offline Olly", note: "Folded" });
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("keeps a folded change queued as an edit of what is still unsaved (r11 L1)", () => {
+    const outbox = new ContactsOutbox(new MemoryIntentStorage(), OUTBOX);
+    // A change no longer queued (a sign-out discard) has nothing left to save.
+    const gone: OutboxEntry = { id: "x", kind: "label", url: "a", label: "g", add: true };
+    expect(outbox.markSaved(gone)).toBe(true);
+    expect(outbox.list()).toEqual([]);
+    outbox.queueCreate("a", { name: "A", note: "n" });
+    const add = outbox.list()[0] as OutboxEntry;
+    // Other queued changes are left as they are.
+    outbox.queueLabel("b", "g", true);
+    const label = outbox.list()[1] as OutboxEntry;
+    outbox.queueUpdate("a", { name: "B", emails: ["mailto:b@example.org"] }, { name: "A" });
+    expect(outbox.markSaved(add)).toBe(false);
+    expect(outbox.list()).toEqual([
+      {
+        id: add.id,
+        kind: "update",
+        url: "a",
+        at: add.at,
+        patch: { name: "B", emails: ["mailto:b@example.org"] },
+        base: { name: "A", emails: null },
+      },
+      label,
+    ]);
+    // An edit's later fold keeps its fields, now based on what was written.
+    const edit = outbox.list()[0] as OutboxEntry;
+    outbox.attempt(edit.id);
+    const counted = outbox.list()[0] as OutboxEntry;
+    outbox.queueUpdate("a", { note: "m" }, { name: "B", note: "n" });
+    expect(outbox.markSaved(counted)).toBe(false);
+    expect(outbox.list()).toEqual([
+      {
+        id: add.id,
+        kind: "update",
+        url: "a",
+        at: add.at,
+        patch: { name: "B", emails: ["mailto:b@example.org"], note: "m" },
+        base: { name: "B", emails: ["mailto:b@example.org"], note: "n" },
+      },
+      label,
+    ]);
+    // Unchanged since it was written: marked saved.
+    expect(outbox.markSaved(outbox.list()[0] as OutboxEntry)).toBe(true);
+    expect(outbox.list()[0]?.saved).toBe(true);
+  });
+
+  it("stops a pass while another tab holds a change too long, and saves it later (r11 L3)", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Held" });
+    (controller as unknown as { entryLockWait: number }).entryLockWait = 20;
+    const id = (outbox.list()[0] as OutboxEntry).id;
+    let release = () => {};
+    let locked = () => {};
+    const holding = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const other = navigator.locks.request(`${OUTBOX}\u0000${id}`, async () => {
+      locked();
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    });
+    await holding;
+    await reconnect();
+    // Past the wait, the pass gives up on it and keeps it queued.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(controller.getSnapshot().saving).toBe(false);
+    expect(outbox.list()).toHaveLength(1);
+    expect(podText(pod, ALICE)).not.toContain("Held");
+    release();
+    await other;
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, ALICE)).toContain("Held");
     expect(errors).not.toHaveBeenCalled();
   });
 

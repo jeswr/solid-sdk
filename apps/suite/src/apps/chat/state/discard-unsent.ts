@@ -77,6 +77,9 @@ async function deleteIfEmpty(factory: IDBFactory, name: string): Promise<void> {
   });
 }
 
+/** The live proxy made for each factory, so that each factory has only one (review r11 L5). */
+const liveFactories = new WeakMap<IDBFactory, IDBFactory>();
+
 /**
  * The IndexedDB factory Chat's live queues open through (review r9 L7). solid-offline reads a
  * queue again when another tab announces a change, outside the queue's Web Lock and with an
@@ -85,11 +88,17 @@ async function deleteIfEmpty(factory: IDBFactory, name: string): Promise<void> {
  * `deleteIfEmpty` under the queue's lock: a write that created it holds the lock and leaves its
  * record behind, so that database stays; a read leaves nothing to keep. Other databases, and
  * every other member of the factory, are passed through. Undefined without IndexedDB.
+ *
+ * One factory gives one proxy, every time: solid-offline serialises a queue's writes within a
+ * tab per factory object, so every live queue, and the sign-out count and discard, open through
+ * the same proxy and share that in-tab order where Web Locks are missing (review r11 L5).
  */
 export function liveQueueFactory(
   factory: IDBFactory | undefined = globalThis.indexedDB,
 ): IDBFactory | undefined {
   if (!factory) return undefined;
+  const known = liveFactories.get(factory);
+  if (known) return known;
   const open = (name: string, version?: number) => {
     const request = version === undefined ? factory.open(name) : factory.open(name, version);
     if (!name.startsWith(DATABASE_PREFIX)) return request;
@@ -102,13 +111,15 @@ export function liveQueueFactory(
     });
     return request;
   };
-  return new Proxy(factory, {
+  const live = new Proxy(factory, {
     get(target, property) {
       if (property === "open") return open;
       const value = Reflect.get(target, property, target);
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
+  liveFactories.set(factory, live);
+  return live;
 }
 
 /** Whether a queued row is a Chat message this account wrote for this storage root. */
@@ -166,13 +177,19 @@ async function eachQueue(
 ): Promise<void> {
   const factory = idb ?? globalThis.indexedDB;
   const existing = await existingDatabases(factory);
+  // The live queues' own factory, so this shares their in-tab write order (review r11 L5).
+  const shared = liveQueueFactory(factory);
   for (const { namespace, whole } of queuesOf(account, existing)) {
     const name = queueDatabase(namespace, account.webId);
     if (existing?.has(name) === false) continue;
     let outbox: ChatQueue | undefined;
     let ours = whole;
     try {
-      outbox = createOutbox({ webId: account.webId, namespace, ...(idb ? { idb } : {}) });
+      outbox = createOutbox({
+        webId: account.webId,
+        namespace,
+        ...(shared ? { idb: shared } : {}),
+      });
       await outbox.ready;
       const queue = outbox;
       const chat = queue.pending().filter((item) => item.guard?.tag === CHAT_MESSAGE_TAG);
