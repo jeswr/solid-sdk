@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Codex GPT-6
 // Regression tests for the findings of the independent review of f59655f (F-01..F-21).
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { describe, expect, it } from "vitest";
@@ -8,6 +9,7 @@ import {
   harness,
   intercept,
   jpeg,
+  locateForWriter,
   must,
   png,
   putInput,
@@ -496,6 +498,8 @@ describe("F-06 and F-12: where a library may be, and what a hint may name", () =
     expect(must(await known.put(putInput()))).toEqual({
       ...first,
       existed: true,
+      descriptionStatus: "adopted",
+      binaryCreated: false,
       thumbnailMissing: false,
     });
   });
@@ -643,12 +647,31 @@ describe("F-13: LWS identifiers are opaque", () => {
     );
   });
 
-  it("M48: existed is false when the binary had to be created again", async () => {
-    const h = await harness("solid");
-    const first = must(await h.store.put(putInput()));
+  it.each([
+    ["https://writer.example/mirror", true],
+    ["https://writer.example/another-app", false],
+    [undefined, undefined],
+  ] as const)("restores the binary under an existing description attributed to %s", async (creator, expected) => {
+    const mirror = "https://writer.example/mirror";
+    const h = await harness("solid", { locate: locateForWriter(mirror) });
+    const first = must(await h.store.put(putInput({ description: { name: "original", creator } })));
+    expect(first.attributedToWriter).toBeUndefined();
+    const before = await etagOf(h.storage, first.descriptionUrl);
     await h.storage.delete(first.binaryUrl, { ifMatch: await etagOf(h.storage, first.binaryUrl) });
-    expect(must(await h.store.put(putInput()))).toEqual({ ...first, existed: false });
-    expect(must(await h.store.put(putInput()))).toEqual({ ...first, existed: true });
+    const input = putInput({ description: { name: "proposed", creator: mirror } });
+    const restored = must(await h.store.put(input));
+    expect(restored).toEqual({
+      ...first,
+      existed: true,
+      descriptionStatus: "adopted",
+      binaryCreated: true,
+      attributedToWriter: expected,
+    });
+    expect(await sha256Of(await (await h.storage.read(first.binaryUrl)).bytes())).toBe(
+      first.sha256,
+    );
+    expect(await etagOf(h.storage, first.descriptionUrl)).toBe(before);
+    expect(must(await h.store.put(input))).toEqual({ ...restored, binaryCreated: false });
   });
 
   it("the library listing counts what is not a shard", async () => {

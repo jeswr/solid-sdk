@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Codex GPT-6
 import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -21,7 +22,12 @@ describe.each(["solid", "lws"] as const)("put (%s)", (protocol) => {
     const result = await h.store.put(putInput({ thumbnail: { bytes: jpeg(1) } }));
     if (!result.ok) throw new Error(result.error.reason);
     const out = result.value;
-    expect(out.existed).toBe(false);
+    expect(out).toMatchObject({
+      existed: false,
+      descriptionStatus: "created",
+      binaryCreated: true,
+      attributedToWriter: undefined,
+    });
     expect(out.sha256).toMatch(/^[0-9a-f]{64}$/);
     const library = h.store.library as string;
     expect(library.startsWith(ROOT)).toBe(true);
@@ -395,7 +401,15 @@ describe.each(["solid", "lws"] as const)("put (%s)", (protocol) => {
     if (protocol === "solid") {
       const before = await allResources(h.storage);
       const again = await h.store.put(putInput());
-      expect(again).toEqual({ ok: true, value: { ...first.value, existed: true } });
+      expect(again).toEqual({
+        ok: true,
+        value: {
+          ...first.value,
+          existed: true,
+          descriptionStatus: "adopted",
+          binaryCreated: false,
+        },
+      });
       expect(await allResources(h.storage)).toEqual(before);
     }
   });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Codex GPT-6
 import { displayNameOf, type Entry } from "@jeswr/storage-client";
 import { isExactChildUrl, retryOnConflict } from "@jeswr/storage-client/helpers";
 import { decodeCursor, encodeCursor, type ListPosition } from "./cursor.js";
@@ -75,9 +76,13 @@ interface Document {
   modified: Date | null;
 }
 
-type Loaded<T> =
-  | { state: "ok"; item: MediaItem<T> }
-  | { state: "pending" | "unparseable" | "outOfScope"; item?: undefined };
+interface Located<T> {
+  state: "ok";
+  item: MediaItem<T>;
+  attributedToWriter: boolean | undefined;
+}
+
+type Loaded<T> = Located<T> | { state: "pending" | "unparseable" | "outOfScope"; item?: undefined };
 
 /** The caller's body (a Blob stays a Blob), its facts and what the sniffer said. */
 interface Prepared {
@@ -90,9 +95,21 @@ interface Prepared {
 
 interface Written {
   descriptionUrl: string;
+  descriptionStatus: NonNullable<PutOutcome["descriptionStatus"]>;
+  attributedToWriter: boolean | undefined;
   thumbnailUrl: string | undefined;
-  existed: boolean;
   thumbnailMissing: boolean;
+}
+
+function adoptedDescription<T>(loaded: Located<T>, wantsThumbnail: boolean): Written {
+  const { descriptionUrl, thumbnailUrl } = loaded.item;
+  return {
+    descriptionUrl,
+    descriptionStatus: "adopted",
+    attributedToWriter: loaded.attributedToWriter,
+    thumbnailUrl,
+    thumbnailMissing: wantsThumbnail && thumbnailUrl === undefined,
+  };
 }
 
 const present = (value: unknown): boolean => typeof value === "object" && value !== null;
@@ -515,13 +532,18 @@ export async function openMediaStore<T, I>(
     if (binaryUrl === undefined || (await shardOfMember(lib, binaryUrl, signal)) === undefined) {
       return { state: "outOfScope" };
     }
+    const { thumbnailUrl: linkedThumbnail, attributedToWriter } = where;
     const thumbnailUrl =
-      where.thumbnailUrl !== undefined &&
-      (await shardOfMember(lib, where.thumbnailUrl, signal)) !== undefined
-        ? where.thumbnailUrl
+      linkedThumbnail !== undefined &&
+      (await shardOfMember(lib, linkedThumbnail, signal)) !== undefined
+        ? linkedThumbnail
         : undefined;
     return {
       state: "ok",
+      attributedToWriter:
+        typeof attributedToWriter === "boolean" && linkedThumbnail === thumbnailUrl
+          ? attributedToWriter
+          : undefined,
       item: {
         descriptionUrl: url,
         value,
@@ -703,9 +725,7 @@ export async function openMediaStore<T, I>(
     url: string,
     binaryUrl: string,
     signal: AbortSignal | undefined,
-  ): Promise<
-    { state: "none" } | { state: "empty"; etag: string } | { state: "adopted"; item: MediaItem<T> }
-  > {
+  ): Promise<{ state: "none" } | { state: "empty"; etag: string } | Located<T>> {
     let doc: Document;
     try {
       doc = await readDocument(url, signal);
@@ -716,7 +736,7 @@ export async function openMediaStore<T, I>(
     const loaded = await interpret(lib, url, doc, signal);
     if (loaded.state === "ok") {
       if (loaded.item.binaryUrl !== binaryUrl) throw fail("conflict", "description-mismatch");
-      return { state: "adopted", item: loaded.item };
+      return loaded;
     }
     if (loaded.state !== "pending") throw fail("conflict", "description-mismatch");
     if (doc.etag === null) throw fail("failed", "no-validator");
@@ -744,14 +764,8 @@ export async function openMediaStore<T, I>(
     let thumbnailUrl: string | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       const found = await settle(lib, descriptionUrl, binaryUrl, signal);
-      if (found.state === "adopted") {
-        return {
-          descriptionUrl,
-          thumbnailUrl: found.item.thumbnailUrl,
-          existed: true,
-          thumbnailMissing:
-            prepared.thumbnail !== undefined && found.item.thumbnailUrl === undefined,
-        };
+      if (found.state === "ok") {
+        return adoptedDescription(found, prepared.thumbnail !== undefined);
       }
       if (built === undefined) {
         thumbnailUrl =
@@ -782,7 +796,13 @@ export async function openMediaStore<T, I>(
             signal,
           });
         }
-        return { descriptionUrl, thumbnailUrl, existed: false, thumbnailMissing: false };
+        return {
+          descriptionUrl,
+          descriptionStatus: found.state === "none" ? "created" : "filled-shell",
+          attributedToWriter: undefined,
+          thumbnailUrl,
+          thumbnailMissing: false,
+        };
       } catch (cause) {
         if (!isStorageCode(cause, ...NAME_TAKEN)) throw cause;
       }
@@ -825,7 +845,13 @@ export async function openMediaStore<T, I>(
       ifMatch: etag,
       signal,
     });
-    return { descriptionUrl: made.url, thumbnailUrl, existed: false, thumbnailMissing: false };
+    return {
+      descriptionUrl: made.url,
+      descriptionStatus: "created",
+      attributedToWriter: undefined,
+      thumbnailUrl,
+      thumbnailMissing: false,
+    };
   }
 
   /** Delete an empty document on the validator observed now; true if it is gone. */
@@ -883,10 +909,9 @@ export async function openMediaStore<T, I>(
     // The copy is in use again: a pending delete of it must not outlive this adoption.
     await journalled(() => journal.delete(descriptionUrl));
     return {
-      descriptionUrl,
+      ...adoptedDescription(loaded, wantsThumbnail),
       binaryUrl: loaded.item.binaryUrl,
-      thumbnailUrl: loaded.item.thumbnailUrl,
-      thumbnailMissing: wantsThumbnail && loaded.item.thumbnailUrl === undefined,
+      binaryCreated: false,
       sha256,
       existed: true,
     };
@@ -932,17 +957,17 @@ export async function openMediaStore<T, I>(
           signal,
           created,
         );
+        const binaryCreated = created.includes(binaryUrl);
         const written = lws
           ? await writeLws(shardUrl, input, prepared, binaryUrl, created, shell)
           : await writeSolid(lib, shardUrl, input, prepared, binaryUrl, created);
         remember(shardUrl, written.descriptionUrl, binaryUrl, written.thumbnailUrl);
         outcome = {
-          descriptionUrl: written.descriptionUrl,
+          ...written,
           binaryUrl,
-          thumbnailUrl: written.thumbnailUrl,
-          thumbnailMissing: written.thumbnailMissing,
+          binaryCreated,
           sha256,
-          existed: written.existed && !created.includes(binaryUrl),
+          existed: written.descriptionStatus !== "created",
         };
       } catch (cause) {
         // Nothing is deleted by guesswork: media are named by their content, so a retry adopts

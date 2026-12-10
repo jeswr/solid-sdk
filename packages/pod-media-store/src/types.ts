@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Codex GPT-6
 import type { TypeIndex } from "@jeswr/pod-type-index";
 import type { Features } from "@jeswr/storage-capabilities";
 import type { StorageClient } from "@jeswr/storage-client";
@@ -26,6 +27,8 @@ export interface BuildContext {
 export interface MediaLocation {
   readonly binaryUrl: string | undefined;
   readonly thumbnailUrl?: string | undefined;
+  /** Compare the parsed model's writer attribution with this writer. Omit when unknown. */
+  readonly attributedToWriter?: boolean | undefined;
 }
 
 export interface MediaStoreOptions<T, I> {
@@ -116,6 +119,7 @@ export interface PutInput<I> {
   signal?: AbortSignal;
 }
 
+/** The store supplies all provenance fields. Older producers of this result can omit them. */
 export interface PutOutcome {
   descriptionUrl: string;
   binaryUrl: string;
@@ -128,8 +132,14 @@ export interface PutOutcome {
   thumbnailMissing: boolean;
   /** Lowercase hex SHA-256 of the binary. */
   sha256: string;
-  /** True when the description and the binary were already there and verified. */
+  /** True when this call adopted a description or filled an existing empty shell. */
   existed: boolean;
+  /** What this call did at the description URL. Only "created" makes `existed` false. */
+  descriptionStatus?: "created" | "adopted" | "filled-shell";
+  /** True when this call created the main binary, including a repair under an adopted description. */
+  binaryCreated?: boolean;
+  /** The adopted description's attribution from `locate`, or undefined when unknown or inapplicable. */
+  attributedToWriter?: boolean | undefined;
 }
 
 export interface MediaItem<T> {

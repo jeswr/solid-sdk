@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 # @jeswr/pod-media-store
 
 **Experimental, AI-agent-generated. Security critical.** A generic, framework-free store for
@@ -118,6 +119,47 @@ the user that exact URL (and its `exposure`) before the first `put`. `put` still
    description is about to point at. What a failed put created and left is reported in `error.orphans`; the
    `sweepOrphans` maintenance call removes media no description references (below).
 
+### What a successful put created
+
+`existed` follows the **description**. A mirror can use `!existed` or
+`descriptionStatus === "created"` to record that this call created the description.
+`binaryCreated` reports whether this call created the main binary. The store supplies all three
+provenance fields on success. They are optional in `PutOutcome` so older fixtures and producers
+remain source-compatible.
+
+| Outcome of this call | `existed` | `descriptionStatus` | `binaryCreated` | `attributedToWriter` |
+| --- | --- | --- | --- | --- |
+| Created the pair | false | `created` | true | `undefined` |
+| Created the description over a verified existing binary | false | `created` | false | `undefined` |
+| Adopted a complete pair | true | `adopted` | false | From the stored description |
+| Restored the binary under another writer's description | true | `adopted` | true | false if identified |
+| Restored the binary under this writer's description | true | `adopted` | true | true if identified |
+| Filled an existing empty Solid shell using its ETag | true | `filled-shell` | Whether this call created the binary | `undefined` |
+
+Previously, restoring a missing binary returned `existed: false` for either writer. A repair now
+preserves the description and counts as adoption. The same flags apply when different puts win
+the binary and description creates. The losing description writer reports the winning document's
+attribution. On LWS, a new server-named pair counts as created, and a verified `findByHash` hit
+counts as adopted.
+
+The store delegates provenance to the model. If your model stores the writer IRI in
+`schema:creator`, the typed `@jeswr/solid-creative-assets` model can report it through `locate`.
+
+```ts
+locate: ({ asset, thumbnail }) => ({
+  binaryUrl: asset.contentUrl,
+  thumbnailUrl: thumbnail?.contentUrl,
+  attributedToWriter: asset.creator === undefined ? undefined : asset.creator === writerIri,
+}),
+```
+
+Use a configured writer identifier that the model actually records. Two apps using the same user
+WebID as creator cannot distinguish their writes by that value. Omit the flag for missing or
+ambiguous attribution. The store accepts only boolean answers from an adopted, parsed description
+with validated media links. A rejected thumbnail link leaves attribution unknown.
+Any pod writer can assert a creator. Even `attributedToWriter: true` grants no deletion authority,
+and a description created by this call can subsequently be shared by other records.
+
 **Thumbnails for items that already exist.** If the description already exists and does not link a thumbnail, the
 put adopts it and returns `thumbnailMissing: true` and `thumbnailUrl: undefined` (no thumbnail is uploaded in
 that case). Call `attachThumbnail(descriptionUrl, { bytes, mutate })` to store the image and link it through a
@@ -126,7 +168,8 @@ conditional edit; `mutate(current, thumbnailUrl)` returns the new description bo
 **LWS gap.** The server chooses names, so two puts of the same bytes make two pairs and the store cannot find
 the first by name. Inject `findByHash(sha256, signal) => { descriptionUrl } | undefined` to dedupe. A hit is
 used only if it is a member of the library, its binary hashes to the expected value and its description
-parses; a hit that is stale, foreign or from before the library exists is a miss, not a failure. The same
+parses. A missing description or a lookup outside the library counts as a miss. Once the store
+finds the description, an unreadable or missing binary fails verification and the put returns an error. The same
 bytes with `createdAt` in two different months are stored twice (one shard per month).
 
 ## Large bodies: memory and size limits

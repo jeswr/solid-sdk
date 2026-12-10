@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Codex GPT-6
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import type { StorageClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -15,12 +16,23 @@ export interface Model {
   id: string;
   name: string;
   binaryUrl: string;
+  creator?: string;
   thumbnailUrl?: string;
   other?: string;
 }
 export interface Input {
   name: string;
+  creator?: string;
 }
+
+/** Each app compares the stored model's creator with its own configured identifier. */
+export const locateForWriter =
+  (writer: string): MediaStoreOptions<Model, Input>["locate"] =>
+  (model) => ({
+    binaryUrl: model.binaryUrl,
+    thumbnailUrl: model.thumbnailUrl,
+    attributedToWriter: model.creator === undefined ? undefined : model.creator === writer,
+  });
 
 export const parseModel = async (url: string, body: string): Promise<Model | undefined> => {
   const json = JSON.parse(body) as Record<string, unknown>;
@@ -29,6 +41,7 @@ export const parseModel = async (url: string, body: string): Promise<Model | und
     id: url,
     name: json.name as string,
     binaryUrl: json.contentUrl as string,
+    ...(typeof json.creator === "string" ? { creator: json.creator } : {}),
     ...(json.thumbnailUrl === undefined ? {} : { thumbnailUrl: json.thumbnailUrl as string }),
     ...(json.other === undefined ? {} : { other: json.other as string }),
   };
@@ -45,6 +58,7 @@ export const buildModel: MediaStoreOptions<Model, Input>["build"] = async (
     "@id": `${url}#it`,
     "@type": "ex:Media",
     name: input.name,
+    creator: input.creator,
     contentUrl: binaryUrl,
     sha256: context.sha256,
     ...(context.thumbnailUrl === undefined ? {} : { thumbnailUrl: context.thumbnailUrl }),

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Codex GPT-6
 // Review findings S-03 to S-11 on the shared-copy change: the journal is never a reason for a put
 // to leave a complete pair behind, a half-finished delete survives a veto and a restart, the
 // sweep respects pending deletes and the copy lock, and the new calls fail with typed errors.
@@ -98,6 +99,35 @@ describe.each(["solid", "lws"] as const)("shared-copy hardening (%s)", (protocol
       expect(log.indexOf("journal.delete")).toBeLessThan(log.indexOf("create"));
       expect(log.indexOf("journal.delete")).toBeGreaterThanOrEqual(0);
     });
+
+    it.runIf(protocol === "solid")(
+      "a binary repair still requires withdrawal of the existing description's delete",
+      async () => {
+        const { h, out, journal } = await seeded(false);
+        await journal.put({
+          descriptionUrl: out.descriptionUrl,
+          binaryUrl: out.binaryUrl,
+          shardUrl: shardOf(h.store),
+        });
+        await h.storage.delete(out.binaryUrl, {
+          ifMatch: (await h.storage.head(out.binaryUrl)).etag as string,
+        });
+        const stuck = await h.reopen({ journal: brokenDelete(journal) });
+        expect(await stuck.put(putInput())).toEqual({
+          ok: false,
+          error: { kind: "failed", reason: "journal" },
+        });
+        expect(await allResources(h.storage)).toEqual(
+          expect.arrayContaining([out.descriptionUrl, out.binaryUrl]),
+        );
+        expect(await journal.list()).toHaveLength(1);
+        expect(must(await h.store.put(putInput()))).toMatchObject({
+          existed: true,
+          binaryCreated: false,
+        });
+        expect(await journal.list()).toHaveLength(0);
+      },
+    );
   });
 
   describe("a veto in the middle of an entry (S-04)", () => {

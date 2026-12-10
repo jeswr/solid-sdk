@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Codex GPT-6
 import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,6 +8,7 @@ import {
   harness,
   intercept,
   jpeg,
+  locateForWriter,
   must,
   png,
   putInput,
@@ -321,6 +323,8 @@ describe("two writers of the same bytes (Solid)", () => {
     if (!a.ok || !b.ok) return;
     expect(a.value.descriptionUrl).toBe(b.value.descriptionUrl);
     expect(a.value.binaryUrl).toBe(b.value.binaryUrl);
+    expect([a.value, b.value].filter((out) => !out.existed)).toHaveLength(1);
+    expect([a.value, b.value].filter((out) => out.binaryCreated)).toHaveLength(1);
     expect(await allResources(h.storage)).toHaveLength(2);
     expect((await h.store.get(a.value.descriptionUrl)).ok).toBe(true);
   });
@@ -351,16 +355,39 @@ describe("two writers of the same bytes (Solid)", () => {
     const winner = await h.reopen();
     let raced = false;
     const loser = await h.reopen({
+      locate: locateForWriter("https://writer.example/loser"),
       storage: intercept(h.storage, async (call) => {
         if (isDescriptionCreate(call) && !raced) {
           raced = true;
-          must(await winner.put(putInput({ description: { name: "winner" } })));
+          const won = must(
+            await winner.put(
+              putInput({
+                description: { name: "winner", creator: "https://writer.example/winner" },
+              }),
+            ),
+          );
+          expect(won).toMatchObject({
+            existed: false,
+            descriptionStatus: "created",
+            binaryCreated: false,
+          });
         }
       }),
     });
-    const result = must(await loser.put(putInput({ thumbnail: { bytes: jpeg(1) } })));
-    // The loser made the binary itself, so not everything "already existed".
-    expect(result.existed).toBe(false);
+    const result = must(
+      await loser.put(
+        putInput({
+          description: { name: "loser", creator: "https://writer.example/loser" },
+          thumbnail: { bytes: jpeg(1) },
+        }),
+      ),
+    );
+    expect(result).toMatchObject({
+      existed: true,
+      descriptionStatus: "adopted",
+      binaryCreated: true,
+      attributedToWriter: false,
+    });
     // The winner's description has no thumbnail, so the caller is told to attach one.
     expect(result.thumbnailUrl).toBeUndefined();
     expect(result.thumbnailMissing).toBe(true);
@@ -464,6 +491,53 @@ describe("hostile or half-finished resources at the content name (Solid)", () =>
     });
   });
 
+  it("refuses a description claiming this writer when parsing or binary validation fails", async () => {
+    const { h, shard, hash } = await seeded();
+    const writer = "https://writer.example/mirror";
+    const store = await h.reopen({ locate: locateForWriter(writer) });
+    for (const fields of [
+      { "@type": "ex:Other", contentUrl: `${shard}${hash}.png` },
+      { "@type": "ex:Media", contentUrl: `${shard}wrong.png` },
+    ]) {
+      const body = JSON.stringify({ ...fields, creator: writer });
+      const planted = await h.storage.create(shard, body, {
+        name: hash,
+        contentType: "application/ld+json",
+      });
+      expect(await store.put(putInput())).toMatchObject({
+        ok: false,
+        error: { kind: "conflict", reason: "description-mismatch" },
+      });
+      expect(await text(h.storage, planted.url)).toBe(body);
+      await h.storage.delete(planted.url, { ifMatch: planted.etag as string });
+    }
+  });
+
+  it("leaves attribution unknown for ambiguous creators, invalid callback values or an out-of-scope thumbnail", async () => {
+    const { h, shard, hash } = await seeded();
+    const writer = "https://writer.example/mirror";
+    const binaryUrl = `${shard}${hash}.png`;
+    const locate = locateForWriter(writer);
+    for (const [fields, accessor] of [
+      [{ creator: [writer, "https://writer.example/other"] }, locate],
+      [{ creator: writer, thumbnailUrl: "https://outside.example/thumb.jpg" }, locate],
+      [{ creator: writer }, () => ({ binaryUrl, attributedToWriter: "true" as never })],
+    ] as const) {
+      const planted = await h.storage.create(
+        shard,
+        JSON.stringify({ "@type": "ex:Media", contentUrl: binaryUrl, ...fields }),
+        { name: hash, contentType: "application/ld+json" },
+      );
+      const store = await h.reopen({ locate: accessor });
+      expect(must(await store.put(putInput()))).toMatchObject({
+        existed: true,
+        descriptionStatus: "adopted",
+        attributedToWriter: undefined,
+      });
+      await h.storage.delete(planted.url, { ifMatch: planted.etag as string });
+    }
+  });
+
   it("an empty shell at the description name is taken over on its own validator", async () => {
     const { h, shard, hash } = await seeded();
     const shell = await h.storage.create(shard, "", { name: hash, contentType: "text/turtle" });
@@ -475,7 +549,12 @@ describe("hostile or half-finished resources at the content name (Solid)", () =>
     });
     const result = must(await store.put(putInput()));
     expect(result.descriptionUrl).toBe(shell.url);
-    expect(result.existed).toBe(false);
+    expect(result).toMatchObject({
+      existed: true,
+      descriptionStatus: "filled-shell",
+      binaryCreated: true,
+      attributedToWriter: undefined,
+    });
     expect(writes).toEqual([shell.etag]);
     expect((await store.get(shell.url)).ok).toBe(true);
   });
@@ -518,6 +597,11 @@ describe("hostile or half-finished resources at the content name (Solid)", () =>
     });
     const result = must(await racing.put(putInput()));
     expect(result.descriptionUrl).toBe(shell.url);
+    expect(result).toMatchObject({
+      existed: true,
+      descriptionStatus: "adopted",
+      binaryCreated: true,
+    });
     expect(must(await h.store.get(shell.url)).value.name).toBe("rival");
   });
 
@@ -707,19 +791,41 @@ describe("server-chosen names (LWS)", () => {
     const dedupe = await harness(
       "lws",
       {
+        locate: locateForWriter("https://writer.example/dedupe"),
         findByHash: async (hash) =>
           index.has(hash) ? { descriptionUrl: index.get(hash) as string } : undefined,
       },
       serverNames,
     );
-    const first = must(await dedupe.store.put(putInput()));
+    const first = must(
+      await dedupe.store.put(
+        putInput({
+          description: { name: "original", creator: "https://writer.example/dedupe" },
+        }),
+      ),
+    );
     index.set(first.sha256, first.descriptionUrl);
     const second = await dedupe.store.put(putInput({ thumbnail: { bytes: jpeg(1) } }));
     expect(second).toEqual({
       ok: true,
-      value: { ...first, existed: true, thumbnailMissing: true },
+      value: {
+        ...first,
+        existed: true,
+        descriptionStatus: "adopted",
+        binaryCreated: false,
+        attributedToWriter: true,
+        thumbnailMissing: true,
+      },
     });
     expect(await allResources(dedupe.storage)).toHaveLength(2);
+    await dedupe.storage.delete(first.binaryUrl, {
+      ifMatch: (await dedupe.storage.head(first.binaryUrl)).etag as string,
+    });
+    expect(await dedupe.store.put(putInput())).toMatchObject({
+      ok: false,
+      error: { kind: "not-found" },
+    });
+    expect(await allResources(dedupe.storage)).toEqual([first.descriptionUrl]);
   });
 
   it("findByHash hits are verified, and a stale or foreign hit is a miss, not a failure", async () => {

@@ -3,6 +3,7 @@ name: pod-media-store
 description: Use when storing, listing, editing or deleting a binary plus its RDF description document in a Solid or LWS pod with @jeswr/pod-media-store, wiring its parse/build/locate callbacks, exposure check or delete journal, or maintaining this package.
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # @jeswr/pod-media-store
 
@@ -22,8 +23,18 @@ Rules that must survive any change:
   (age-gated, shard left alone when any description is unreadable) is the cleanup.
 - Every outcome is a `Result` with the closed error union. Messages, URLs with queries and credentials never
   appear in an error. An abort is `failed` / `aborted` and outranks other errors. No operation throws.
-- "Already exists" is success only after the existing bytes hash to the expected value and the existing
-  description parses and `locate`s that binary. Never overwrite what was found.
+- Verify an existing binary's SHA-256 before reusing it. Adopt a description only after it parses
+  and `locate`s the verified or newly uploaded binary. Preserve the adopted document.
+- For a successful `put`, `!existed` is equivalent to `descriptionStatus === "created"`.
+  Adopting a valid description gives `"adopted"`, including after losing the create race.
+  Filling a pre-existing empty Solid description on its ETag gives `"filled-shell"`. Both
+  report `existed: true`. `binaryCreated` records this call's main binary create independently.
+  A restored binary under either writer's description gives `"adopted"` and `binaryCreated: true`.
+  A verified `findByHash` hit gives `"adopted"` and `binaryCreated: false`.
+- `locate` may supply `attributedToWriter` from the parsed model's existing writer provenance.
+  Match an exact configured identifier. Return `undefined` for absent or ambiguous attribution.
+  Report attribution only for a validated, adopted description, including the winner of a race.
+  A creator claim cannot authorize deletion of a shared copy.
 - `remove` and `resumePending` delete the description first (conditional on its ETag, still locating the recorded
   binary), and media only after it is confirmed gone and not recreated. Media deletes are limited to the item's own
   shard, never a description-typed resource, never dot names, and on Solid only `<description name>[-thumb].<ext>`.
