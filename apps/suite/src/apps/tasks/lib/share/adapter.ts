@@ -470,15 +470,9 @@ export class TasksSharingAdapter implements SharingAdapter {
     if (!announce) throw new ShareError("unsupported");
     const wanted = new Set(webIds.filter((webId) => webId !== this.options.webId));
     if (!wanted.size) return;
-    const { people, title } = await this.enqueue(async () => {
-      const state = await this.readState(url, new AbortController().signal, "none");
-      const tracker = new TaskTracker(
-        `${url}#this`,
-        (await this.io.read(url)).dataset,
-        DataFactory,
-      );
-      return { people: state.people, title: tracker.title?.trim() || "a project" };
-    });
+    const { people, title } = await this.enqueue(() =>
+      this.readGrantees(url, new AbortController().signal),
+    );
     const granted = people.filter((person) => wanted.has(person.webId));
     const content = message?.trim().slice(0, SHARE_MESSAGE_LIMIT);
     const notify = (announce.notifier ?? createNotify)({
@@ -487,7 +481,7 @@ export class TasksSharingAdapter implements SharingAdapter {
     });
     let failed = granted.length < wanted.size;
     for (const person of granted) {
-      const role = person.role === "viewer" ? "viewer" : "editor";
+      const role = person.role;
       const result = await notify(person.webId, {
         ...shareNotification(this.options.trackerUrl, role),
         summary: `${announce.senderName || "Someone"} shared '${title}' with you as ${role}`,
@@ -497,6 +491,24 @@ export class TasksSharingAdapter implements SharingAdapter {
       if (!result.delivered) failed = true;
     }
     if (failed) throw new ShareError("network");
+  }
+  /**
+   * Who the project is shared with, for `notify`: a strictly read-only path. Unlike
+   * `readState` it never creates an access document or tightens the folder, so a
+   * notice can never change access, even on a project whose access was never set.
+   */
+  private async readGrantees(url: string, signal: AbortSignal) {
+    this.validate(url);
+    const document = await this.io.read(url);
+    const tracker = new TaskTracker(`${url}#this`, document.dataset, DataFactory);
+    if (!tracker.isTracker || tracker.stateStore !== this.options.folderUrl)
+      throw new ShareError("unsupported");
+    const title = tracker.title?.trim() || "a project";
+    const acl = await this.acl(url, signal);
+    // No access document: the project is shared with nobody, so there is nobody to tell.
+    if (!acl) return { people: [] as People, title };
+    this.state(url, acl);
+    return { people: (await this.tracker.load(url, signal)).people, title };
   }
   async setGeneral(): Promise<void> {
     throw new ShareError("unsupported");

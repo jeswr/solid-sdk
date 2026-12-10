@@ -199,4 +199,79 @@ describe("Tasks share notices", () => {
       false,
     );
   });
+
+  it("announces a co-owner as owner, not editor", async () => {
+    const f = await fixture();
+    await f.adapter.setPerson(f.project.url, carol, "viewer");
+    const acl = `${f.project.url}.acl`;
+    const current = await f.sessionFetch(acl);
+    // Another owner of the project, added by a different app (test fixture text).
+    const body = `${await current.text()}
+<#bob> a <http://www.w3.org/ns/auth/acl#Authorization>;
+  <http://www.w3.org/ns/auth/acl#accessTo> <${f.project.url}>;
+  <http://www.w3.org/ns/auth/acl#agent> <${bob}>;
+  <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>,
+    <http://www.w3.org/ns/auth/acl#Write>, <http://www.w3.org/ns/auth/acl#Control>.
+`;
+    const put = await f.sessionFetch(acl, {
+      method: "PUT",
+      headers: { "Content-Type": "text/turtle" },
+      body,
+    });
+    expect(put.ok).toBe(true);
+    await f.adapter.notify(f.project.url, [bob, carol]);
+    expect(f.sent.map(({ webId, activity }) => [webId, activity.summary])).toEqual([
+      [bob, "Alice shared 'Home' with you as owner"],
+      [carol, "Alice shared 'Home' with you as viewer"],
+    ]);
+  });
+
+  it("never writes: notifying only ever reads, even when the project has no access rules", async () => {
+    const f = await fixture();
+    await f.adapter.setPerson(f.project.url, bob, "editor");
+    const writes = () =>
+      f.sessionFetch.mock.calls.filter(
+        ([, init]) => !["GET", "HEAD"].includes(init?.method ?? "GET"),
+      );
+    f.sessionFetch.mockClear();
+    await f.adapter.notify(f.project.url, [bob]);
+    expect(writes()).toEqual([]);
+    expect(f.sent.map(({ webId }) => webId)).toEqual([bob]);
+    // With the tracker's and folder's access documents gone, the old path wrote an
+    // owner-only one. Notifying now finds nobody to tell and writes nothing.
+    const folderAcl = `${f.project.tracker.stateStore}.acl`;
+    f.intercept((url, init) =>
+      [`${f.project.url}.acl`, folderAcl].includes(url) && (init.method ?? "GET") === "GET"
+        ? new Response("", { status: 404 })
+        : undefined,
+    );
+    f.sessionFetch.mockClear();
+    await expect(f.adapter.notify(f.project.url, [bob])).rejects.toMatchObject({
+      code: "network",
+    });
+    expect(writes()).toEqual([]);
+    expect(f.sent).toHaveLength(1);
+    // Every request went to the user's own pod and was a read.
+    expect(f.sessionFetch.mock.calls.every(([input]) => String(input).startsWith(root))).toBe(true);
+  });
+
+  it("refuses a document that is not this project's tracker, without writing", async () => {
+    const f = await fixture();
+    await f.adapter.setPerson(f.project.url, bob, "editor");
+    f.intercept((url, init) =>
+      url === f.project.url && (init.method ?? "GET") === "GET"
+        ? new Response("", { headers: { "Content-Type": "text/turtle", ETag: '"x"' } })
+        : undefined,
+    );
+    f.sessionFetch.mockClear();
+    await expect(f.adapter.notify(f.project.url, [bob])).rejects.toMatchObject({
+      code: "unsupported",
+    });
+    expect(
+      f.sessionFetch.mock.calls.some(
+        ([, init]) => !["GET", "HEAD"].includes(init?.method ?? "GET"),
+      ),
+    ).toBe(false);
+    expect(f.sent).toEqual([]);
+  });
 });
