@@ -7,6 +7,7 @@ import {
   assignRole,
   extendCopiedAccess,
   grantPublicRead,
+  holdsAccess,
   listRoleAssignments,
   lowerCopiedAccess,
   PartialSharingError,
@@ -163,6 +164,26 @@ describe("sharing via @jeswr/pod-access/roles (WAC)", () => {
     // Write without Read is no role: omitted, never rounded up.
     expect(assignments.find((a) => a.subject === CAROL)).toBeUndefined();
     expect(pod.puts()).toHaveLength(0);
+  });
+
+  it("reports any access mode a person holds, even one no role names (sst-ea42)", async () => {
+    const pod = aclPod({
+      [ACL_URL]: aclWith(`
+<${ACL_URL}#bob> a acl:Authorization; acl:agent <${BOB}>; acl:accessTo <${RES}>; acl:mode acl:Read, acl:Write.
+<${ACL_URL}#carol> a acl:Authorization; acl:agent <${CAROL}>; acl:accessTo <${RES}>; acl:mode acl:Write.`),
+    });
+    expect(await holdsAccess(RES, OWNER, BOB, pod.impl)).toBe(true);
+    expect(await holdsAccess(RES, OWNER, CAROL, pod.impl)).toBe(true);
+    expect(await holdsAccess(RES, OWNER, DAVE, pod.impl)).toBe(false);
+    // On the tracker folder, for the folder or only for what its members inherit.
+    const tracker = aclPod({ [`${TRACKER}.acl`]: trackerAcl(BOB) });
+    expect(await holdsAccess(TRACKER, OWNER, BOB, tracker.impl)).toBe(true);
+    expect(await holdsAccess(TRACKER, OWNER, CAROL, tracker.impl)).toBe(false);
+    const membersOnly = aclPod({
+      [`${TRACKER}.acl`]: aclWith(`
+<${TRACKER}.acl#carol> a acl:Authorization; acl:agent <${CAROL}>; acl:default <${TRACKER}>; acl:mode acl:Read.`),
+    });
+    expect(await holdsAccess(TRACKER, OWNER, CAROL, membersOnly.impl)).toBe(true);
   });
 
   it("does not list access inherited from a parent folder", async () => {
