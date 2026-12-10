@@ -456,7 +456,10 @@ qualified maxima/disjointness, complex/alternative expression paths and unknown
 predicates remain rejected. Every merged source shape contributes its own invariant,
 source IRI, severity (default Violation) and message, in deterministic shape order.
 Fidelity independently re-reads the graph and checks those trees and fixed values
-exactly. The diet fixture pins model JSON bytes and compares its
+exactly. A property-level `sh:hasValue` that is not admissible (no `maxCount 1`, an
+ordered or `sh:node` field) is an `invalid-invariant` admission error reported next to
+every other admission diagnostic; a structural rejection of a logical graph still ends
+admission with that one error, since the nodes it would have owned are unknown. The diet fixture pins model JSON bytes and compares its
 safety cases with emitted SHACL validation.
 
 The runtime evaluates atoms with SHACL semantics over the raw data graph (not parsed

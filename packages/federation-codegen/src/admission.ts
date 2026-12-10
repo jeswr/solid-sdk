@@ -84,12 +84,21 @@ export function admit(
     violations.push({ code, severity, subject, message });
   try {
     orderedItemTargets(shapes, config);
-    invariants = shapeInvariants(shapes);
   } catch (error) {
     if (!(error instanceof AdmissionError)) throw error;
     violations.push(...error.violations);
     // The ordinary scalar admission pass assumes a validated item projection.
     // Return its closed diagnostic rather than mapping a rejected datatype.
+    return { ok: false, namespace, violations };
+  }
+  try {
+    // A property-level sh:hasValue rejection is collected, not thrown, so it cannot hide
+    // the rest of the scan (sst-mrmf). A structural rejection of the logical graph still
+    // ends admission: its consumed-node set would be incomplete.
+    invariants = shapeInvariants(shapes, violations);
+  } catch (error) {
+    if (!(error instanceof AdmissionError)) throw error;
+    violations.push(...error.violations);
     return { ok: false, namespace, violations };
   }
 
