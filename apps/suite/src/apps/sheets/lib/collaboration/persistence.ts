@@ -1,6 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
+import {
+  CorruptUpdateError,
+  SolidPersistence,
+  SolidStoreError,
+  SolidUpdateStore,
+} from "@jeswr/y-solid";
 import {
   clearLocalMirrors,
   hasUnconfirmedLocalState,
@@ -28,27 +33,25 @@ export async function clearWorkbookMirrors(webId: string, workbook: string) {
   }
 }
 
-const CORRUPT_UPDATE = "[y-solid] skipped a corrupt update";
-
 /**
  * Only refusals that will never succeed on retry: the size cap and 403. 404/410 never reach
- * here (y-solid returns null for them). 401, 408, 425, 429, other statuses, 5xx and network
- * errors are transient and must fail the open. @jeswr/y-solid exposes no typed error or
- * status for these failures, so this matches its message text and fails closed: an unknown
- * or reworded message is never skipped.
+ * here (y-solid returns null for them). 401, 408, 425, 429, other statuses, 5xx, redirects
+ * and network errors are transient (or not ours to skip) and must fail the open. Classified
+ * on y-solid's typed {@link SolidStoreError}; anything else fails closed.
  */
 function permanentReadFailure(error: unknown) {
-  const { message } = error as Error;
-  return /exceeds max size/.test(message) || /readUpdate .* failed: 403\b/.test(message);
+  if (!(error instanceof SolidStoreError) || error.operation !== "readUpdate") return false;
+  return error.reason === "too-large" || (error.reason === "status" && error.status === 403);
 }
 
-/**
- * A log listing refused with 401 or 403. Matched on y-solid's message text for the same
- * reason as permanentReadFailure; an unknown message is never treated as a refusal.
- */
+/** A log listing refused with 401 or 403; any other failure is never treated as a refusal. */
 function listingRefused(error: unknown) {
-  const { message } = error as Error;
-  return /\] list .* failed: 40[13]\b/.test(message);
+  return (
+    error instanceof SolidStoreError &&
+    error.operation === "list" &&
+    error.reason === "status" &&
+    (error.status === 401 || error.status === 403)
+  );
 }
 
 /** How long a positive currency check lets later appends skip re-reading workbook.json. */
@@ -164,7 +167,7 @@ export class WorkbookCollaboration {
     this.provider = new SolidPersistence({ doc: this.doc, store });
     this.provider.on("error", (error) => {
       // A corrupt member is skipped by y-solid; it is a warning, not an append failure.
-      if (error.message.startsWith(CORRUPT_UPDATE)) {
+      if (error instanceof CorruptUpdateError) {
         this.skipped(error);
         return;
       }
