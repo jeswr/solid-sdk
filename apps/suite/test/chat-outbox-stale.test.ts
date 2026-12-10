@@ -9,7 +9,7 @@ function later() {
   vi.spyOn(Date, "now").mockReturnValue(start + STALE_INTENT_MS + 60_000);
 }
 
-it("does not replay a queued message written over a day ago until the user retries it (#601 F7)", async () => {
+it("does not replay a queued message written over a day ago until the user retries it (PR 601 F7)", async () => {
   let online = false;
   const send = sender();
   const { queue, sdk } = box(send, () => online);

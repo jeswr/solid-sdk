@@ -227,7 +227,7 @@ it("filters palette actions, navigates on Enter and returns focus", async () => 
 });
 
 // AUTHORED-BY Claude Opus 5.5
-it("a combobox trigger suppresses single-key shortcuts but not Cmd/Ctrl ones (#620 F11)", () => {
+it("a combobox trigger suppresses single-key shortcuts but not Cmd/Ctrl ones (PR 620 F11)", () => {
   const single = vi.fn();
   const primary = vi.fn();
   function Harness() {

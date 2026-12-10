@@ -269,7 +269,7 @@ it("honours an encoded message reference by paging backwards and focusing the ro
   expect(document.activeElement).toBe(article);
   expect(article?.hasAttribute("data-highlighted")).toBe(true);
 });
-it("never offers a composer for a room in another pod, so no send can target it (#601 F15)", async () => {
+it("never offers a composer for a room in another pod, so no send can target it (PR 601 F15)", async () => {
   const pod = createDemoPod({ root: ROOT });
   const send = vi.spyOn(ChatClient.prototype, "send");
   const view = await mount(
@@ -652,7 +652,7 @@ it("says a failed message held only in memory was not saved for offline sending"
   expect(failure()).toBe("Couldn't send message. It wasn't saved for offline sending.");
   expect(view.host.querySelectorAll(".chat-send-failure button")).toHaveLength(2);
 });
-it("says an old queued message waits for Retry, and that a discarded queued one may still arrive (#601 F7, F11)", async () => {
+it("says an old queued message waits for Retry, and that a discarded queued one may still arrive (PR 601 F7, F11)", async () => {
   const { toast } = await import("@jeswr/suite-ui");
   const pod = createDemoPod({ root: ROOT });
   const discard = vi.fn();

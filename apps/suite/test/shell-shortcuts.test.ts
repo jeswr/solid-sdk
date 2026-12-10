@@ -61,7 +61,7 @@ describe("editable targets", () => {
   });
 });
 // AUTHORED-BY Claude Opus 5.5
-describe("shortcut layer targets (#620 F10)", () => {
+describe("shortcut layer targets (PR 620 F10)", () => {
   it("duck-types foreign elements and resolves text-node targets through their parent", () => {
     const layer = (selector: string) => (query: string) =>
       query.includes(selector) ? ({ querySelector: () => null } as unknown as Element) : null;
