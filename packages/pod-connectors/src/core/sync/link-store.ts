@@ -137,15 +137,51 @@ export interface LinkRepairReport {
   readonly refused: readonly LinkRepairRefused[];
 }
 export interface LinkRepairOptions {
-  /** Diagnose only: read every link document and report, writing none. */
+  /**
+   * Diagnose only: read the manifest and every link document and report. Nothing is written
+   * and `ensureOwnerOnly` is not called, so no ACL resource is created either.
+   */
   readonly dryRun?: boolean;
 }
-/** `ports.repairLinks` left pod URLs stored twice; `report.refused` lists every copy. */
+/**
+ * `ports.repairLinks` left pod URLs stored twice; `report.refused` lists every copy. The
+ * report is owner-only link data, so the property is not enumerable: `JSON.stringify(error)`
+ * and a logger that walks an error's own properties do not see its pod URLs and remote ids.
+ */
 export class LinkRepairRefusedError extends Error {
-  constructor(readonly report: LinkRepairReport) {
+  declare readonly report: LinkRepairReport;
+  constructor(report: LinkRepairReport) {
     super("Sync links need a manual repair.");
     this.name = "LinkRepairRefusedError";
+    Object.defineProperty(this, "report", { value: report });
   }
+}
+/** How far a repair got before one of its writes failed. Owner-only link data, like the report. */
+export interface LinkRepairInterruption {
+  /** What the repair set out to do, as a dry run reports it (`dryRun` is false). */
+  readonly report: LinkRepairReport;
+  /** Link documents (slugs) rewritten before the failure, in write order. */
+  readonly written: readonly string[];
+  /**
+   * Link documents not rewritten, in write order. The first is the one whose write failed:
+   * a failure after the request left may still have stored it. Running the repair again,
+   * or a dry run, shows what is left.
+   */
+  readonly unwritten: readonly string[];
+}
+const interruptions = new WeakMap<object, LinkRepairInterruption>();
+/**
+ * What a repair had already written when `error` stopped it, or undefined for any other
+ * error. `repair()` rethrows the failed write's own error unchanged (a host still sees a
+ * `ResourceWriteError` and its status) and keeps the progress beside it, not on it.
+ */
+export function interruptedLinkRepair(error: unknown): LinkRepairInterruption | undefined {
+  return typeof error === "object" && error !== null ? interruptions.get(error) : undefined;
+}
+/** @internal Keep a repair's progress retrievable from the error a caller rethrows in place of `from`. */
+export function carryLinkRepairInterruption(from: unknown, to: unknown): void {
+  const interruption = interruptedLinkRepair(from);
+  if (interruption && typeof to === "object" && to !== null) interruptions.set(to, interruption);
 }
 /**
  * State a live record carries beyond its baseline; dropping it would lose a decision. Each
@@ -188,8 +224,10 @@ function reconcile(
   const tombstones = copies.filter((copy) => copy.link.status);
   const tombstone = tombstones[0];
   if (tombstone) {
-    // Tombstones are durable (the runner never revives one), so a live copy is the stale one,
-    // and keeping the tombstone can only withhold a sync, never resurrect a deleted item.
+    // Tombstones are durable (the runner never revives one), so a live copy is the stale one
+    // and keeping the tombstone never resurrects a deleted item. It is not free of effect: a
+    // kept `remote-deleted` tombstone makes the next run finish that deletion (the pod
+    // resource moves to the trash), exactly as the same record stored once would.
     if (tombstones.some((copy) => fingerprint(copy.link) !== fingerprint(tombstone.link)))
       return { reason: "tombstones" };
     return { rule: "tombstone", kept: tombstone };
@@ -430,9 +468,10 @@ export function createLinkStore(
     }
     return subjects;
   }
-  async function readDoc(shard: number, index: number): Promise<StoredDoc> {
+  /** `protect` false (a dry-run repair) reads without `ensureOwnerOnly`, which may write an ACL. */
+  async function readDoc(shard: number, index: number, protect = true): Promise<StoredDoc> {
     const slug = docSlug(shard, index);
-    await writer.ensureOwnerOnly(slug);
+    if (protect) await writer.ensureOwnerOnly(slug);
     const stored = await writer.read(slug);
     const records = new Map<string, SyncLink>();
     if (!stored) return { records, overflowCount: 0 };
@@ -623,8 +662,8 @@ export function createLinkStore(
     overflow[shard] = next;
     return docSlug(shard, next);
   }
-  async function readManifest() {
-    await writer.ensureOwnerOnly(manifestSlug);
+  async function readManifest(protect = true) {
+    if (protect) await writer.ensureOwnerOnly(manifestSlug);
     const stored = await writer.read(manifestSlug);
     if (!stored) return undefined;
     const etag = strongEtag(stored.etag);
@@ -763,7 +802,9 @@ export function createLinkStore(
    * running it again converges. Documents are written in chain order, so the kept record
    * (marked `needsInbound`, its baseline cleared where the copies disagreed) is stored before
    * its other copies are dropped. A consistent store is
-   * read and left alone. No document is created and no record changes document.
+   * read and left alone. No document is created and no record changes document. A dry run
+   * only reads: it writes no document and does not call `ensureOwnerOnly`. When a write
+   * fails, its error is rethrown and `interruptedLinkRepair(error)` tells what was written.
    */
   async function repair(options: LinkRepairOptions = {}): Promise<LinkRepairReport> {
     if (loaded) throw new Error("Repair sync links before loading them.");
@@ -771,18 +812,18 @@ export function createLinkStore(
     const repaired: LinkRepairEntry[] = [];
     const refused: LinkRepairRefused[] = [];
     // Without a manifest there is no salt to verify placement with: load() decides that case.
-    const manifest = await readManifest();
+    const manifest = await readManifest(!dryRun);
     if (!manifest) return { dryRun, repaired, refused };
     await useSalt(manifest.salt);
     const writes: { shard: number; index: number; doc: StoredDoc; overflowCount: number }[] = [];
     let documents = 0;
     let total = 0;
     for (let shard = 0; shard < LINK_SHARDS; shard++) {
-      const first = await readDoc(shard, 0);
+      const first = await readDoc(shard, 0, !dryRun);
       documents += first.overflowCount + 1;
       if (documents > MAX_LINK_DOCUMENTS) throw new Error("Malformed or oversized sync links.");
       const chain = [first];
-      for (let i = 1; i <= first.overflowCount; i++) chain.push(await readDoc(shard, i));
+      for (let i = 1; i <= first.overflowCount; i++) chain.push(await readDoc(shard, i, !dryRun));
       const stored = new Map<string, LinkRepairCopy[]>();
       const twice = new Set<string>();
       for (const [i, doc] of chain.entries())
@@ -828,10 +869,23 @@ export function createLinkStore(
         });
     }
     // Every chain has been read and validated: a malformed store threw before any write.
-    if (!dryRun)
-      for (const write of writes)
+    const report = { dryRun, repaired, refused };
+    if (dryRun) return report;
+    for (const [done, write] of writes.entries())
+      try {
         await writeDoc(write.shard, write.index, write.doc, write.overflowCount);
-    return { dryRun, repaired, refused };
+      } catch (error) {
+        // The write's own error is rethrown; how far the repair got is kept beside it.
+        const slugs = writes.map((item) => docSlug(item.shard, item.index));
+        if (typeof error === "object" && error !== null)
+          interruptions.set(error, {
+            report,
+            written: slugs.slice(0, done),
+            unwritten: slugs.slice(done),
+          });
+        throw error;
+      }
+    return report;
   }
   async function put(link: SyncLink, opts: { replacing?: string } = {}): Promise<void> {
     ensureLoaded();

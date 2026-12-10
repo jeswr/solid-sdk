@@ -4,6 +4,8 @@
  * write keep refusing that state; `repair()` keeps one stored copy by a fixed rule or refuses,
  * writes conditionally, and reports every copy it kept, dropped or left alone.
  */
+
+import { inspect } from "node:util";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { ResourceWriteError } from "../../pod/resource.js";
@@ -11,7 +13,9 @@ import type { NormalisedDoc, WriteConditions } from "../types.js";
 import { createFakeTwoWayAdapter, createMemorySyncPod, fakeSyncName } from "./fake-platform.js";
 import { sha256, syncItemSlug } from "./hash.js";
 import {
+  carryLinkRepairInterruption,
   createLinkStore,
+  interruptedLinkRepair,
   LinkRepairRefusedError,
   type LinkRepairReport,
   MAX_LINK_DOCUMENTS,
@@ -202,6 +206,36 @@ describe("repairing a link stored twice by overlapping hosts", () => {
     expect(again.slugs).toEqual([]);
     expect(etags(pod)).toEqual(settled);
   }, 30_000); // ~130 full-document writes.
+
+  it("diagnoses through a writer that can only read", async () => {
+    const f = await chain();
+    await f.copies(f.copy(), f.copy({ lastSyncedHash: "h2" }));
+    const refuse = () => {
+      throw new Error("A dry run must not write.");
+    };
+    // `ensureOwnerOnly` may create an ACL resource on a real pod: a dry run never calls it.
+    const readOnly: SyncPodWriter = {
+      ...f.pod.writer,
+      write: refuse,
+      remove: refuse,
+      ensureOwnerOnly: refuse,
+      registerType: refuse,
+    };
+    const before = etags(f.pod);
+    const protectedBefore = [...f.pod.protectedUrls];
+    const diagnosis = await unloaded(f.pod, readOnly).repair({ dryRun: true });
+    expect(diagnosis).toMatchObject({ dryRun: true, repaired: [{ rule: "cleared-baseline" }] });
+    expect(etags(f.pod)).toEqual(before);
+    expect([...f.pod.protectedUrls]).toEqual(protectedBefore);
+    // Without a manifest it has nothing to verify placement with, and still writes nothing.
+    const empty = createMemorySyncPod();
+    expect(
+      await unloaded(empty, { ...empty.writer, ensureOwnerOnly: refuse }).repair({ dryRun: true }),
+    ).toEqual({ dryRun: true, repaired: [], refused: [] });
+    // The repair itself protects every document it reads, as load() does.
+    await expect(unloaded(f.pod, readOnly).repair()).rejects.toThrow("A dry run must not write.");
+    expect(await unloaded(f.pod).repair()).toEqual({ ...diagnosis, dryRun: false });
+  });
 
   it("leaves a consistent store, a missing manifest and a loaded store alone", async () => {
     const empty = createMemorySyncPod();
@@ -570,6 +604,52 @@ describe("a concurrent writer during a repair", () => {
     });
   });
 
+  it("tells what an interrupted repair had already written", async () => {
+    const f = await chain();
+    await f.copies(f.copy({ remoteVersion: "v2" }), f.copy(), f.copy({ remoteVersion: "v3" }));
+    const plan = await unloaded(f.pod).repair({ dryRun: true });
+    const crashing = watched(f.pod, (_, count) => (count === 2 ? 500 : undefined));
+    const failure = await unloaded(f.pod, crashing.writer)
+      .repair()
+      .catch((error: unknown) => error);
+    // The failed write's own error, unchanged, with the progress kept beside it.
+    expect(failure).toBeInstanceOf(ResourceWriteError);
+    expect(failure).toMatchObject({ status: 500 });
+    expect(interruptedLinkRepair(failure)).toEqual({
+      report: { ...plan, dryRun: false },
+      written: [f.slugs[0]],
+      unwritten: [f.slugs[1], f.slugs[2]],
+    });
+    expect(storedRecords(f.pod, f.slugs[0]).get(f.twice)?.needsInbound).toBe(true);
+    expect(storedRecords(f.pod, f.slugs[2]).has(f.twice)).toBe(true);
+    // Owner-only link data is not a property of the error.
+    expect(Object.keys(failure as object)).not.toContain("report");
+    expect(inspect(failure, { depth: Infinity, showHidden: true })).not.toContain(f.twice);
+    // A failure before the first write reports nothing written.
+    const g = await chain();
+    await g.copies(g.copy(), g.copy());
+    const refusing = watched(g.pod, () => 403);
+    const early = await unloaded(g.pod, refusing.writer)
+      .repair()
+      .catch((error: unknown) => error);
+    expect(interruptedLinkRepair(early)).toMatchObject({ written: [], unwritten: [g.slugs[1]] });
+    // A port that throws a primitive has nothing to keep the progress beside.
+    const primitive: SyncPodWriter = {
+      ...g.pod.writer,
+      write: () => Promise.reject("refused"),
+    };
+    await expect(unloaded(g.pod, primitive).repair()).rejects.toBe("refused");
+    for (const other of [undefined, null, "refused", new Error("unrelated")])
+      expect(interruptedLinkRepair(other)).toBeUndefined();
+    // The runner hands the progress on to the error it rethrows, when that is an object.
+    const reason = new Error("stopped");
+    carryLinkRepairInterruption(early, "stopped");
+    carryLinkRepairInterruption(new Error("unrelated"), reason);
+    expect(interruptedLinkRepair(reason)).toBeUndefined();
+    carryLinkRepairInterruption(early, reason);
+    expect(interruptedLinkRepair(reason)).toBe(interruptedLinkRepair(early));
+  });
+
   it("fails when the kept record's document changed since it was read", async () => {
     const f = await chain();
     await f.copies(f.copy({ remoteVersion: "v2" }), f.copy());
@@ -798,8 +878,14 @@ describe("ports.repairLinks", () => {
         copies: [{ link: { remoteId: "remote-1" } }, { link: { remoteId: "remote-2" } }],
       },
     ]);
-    // Owner-only link data stays on the report, out of the message a host may log.
+    // Owner-only link data stays on the report, out of the message a host may log and out
+    // of the error's enumerable properties, which serialisers and loggers walk.
     expect(message).not.toContain(f.url);
+    expect(Object.keys(failure as object)).not.toContain("report");
+    expect(JSON.stringify(failure)).not.toContain(f.url);
+    expect(JSON.stringify(failure)).not.toContain("remote-2");
+    expect(inspect(failure, { depth: Infinity })).not.toContain(f.url);
+    expect(String(failure)).not.toContain(f.url);
     await expect(f.run()).rejects.toThrow(MALFORMED);
   });
   /**
@@ -935,5 +1021,36 @@ describe("ports.repairLinks", () => {
     const trash = f.pod.documents.get(link.trashUrl as string);
     expect(fakeSyncName({ url: f.url, dataset: trash?.dataset as Store })).toBe("edited");
     expect(f.platform.calls.apply).toBe(0);
+  });
+  it("keeps an interrupted repair's progress on the error the run fails with", async () => {
+    for (const abort of [false, true]) {
+      const f = await synced();
+      await f.storeCopy({ remoteVersion: "other", lastSyncedHash: "other" });
+      const controller = new AbortController();
+      const reason = new Error("Stopped by the host.");
+      const write = f.pod.writer.write;
+      let linkWrites = 0;
+      // The first link document is stored; the second write fails (or the host aborts).
+      f.pod.writer.write = async (doc, conditions) => {
+        if (!doc.slug.includes("/links/")) return write(doc, conditions);
+        if (++linkWrites === 1) return write(doc, conditions);
+        if (abort) controller.abort(reason);
+        throw new ResourceWriteError(f.pod.writer.resolve(doc.slug), 503);
+      };
+      const failure = await f
+        .run({ repairLinks: true, signal: controller.signal })
+        .catch((error: unknown) => error);
+      f.pod.writer.write = write;
+      if (abort) expect(failure).toBe(reason);
+      else expect(failure).toMatchObject({ status: 503 });
+      expect(interruptedLinkRepair(failure)).toMatchObject({
+        report: { repaired: [{ podUrl: f.url, rule: "cleared-baseline" }] },
+        written: [f.slug],
+        unwritten: [f.slug.replace(".ttl", "-1.ttl")],
+      });
+      // Running it again finishes the repair.
+      expect((await f.run({ repairLinks: true })).linkRepair?.repaired).toHaveLength(1);
+      expect((await loaded(f.pod)).size).toBe(1);
+    }
   });
 });

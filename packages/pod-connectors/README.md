@@ -530,7 +530,7 @@ writes keep refusing that state. The first recourse is the explicit repair, not 
 `<account>/links/` (which loses every baseline, intent and conflict record):
 
 ```ts
-// Diagnose (reads only; no link document is written):
+// Diagnose (reads only: no document is written and `ensureOwnerOnly` is not called):
 const report = await createLinkStore(podWriter, account).repair({ dryRun: true });
 // Repair as part of one run, through the run's destination-verified writer:
 const { linkRepair } = await runTwoWaySync(adapter, connection, { ...ports, repairLinks: true });
@@ -557,7 +557,7 @@ baselines keep none:
 | All identical | `identical`: the earliest document of the chain keeps it. |
 | Different `remoteId`, or differing copies without one | Refused, `identity`: choosing would re-point the pod resource to another provider item. |
 | A live copy carries a create intent, a conflict (resolved or not), a move marker, a pending delete (`pendingDelete: true`), a held-delete count, or a trash or deletion time | Refused, `state`: dropping it would lose an intent or an owner decision. `pendingDelete: false`, which every outbound push stores, is not state. |
-| Same `remoteId`, one tombstone (`status` set) beside plain live copies | `tombstone`: the tombstone is kept. The runner never revives a tombstone, so the live copy is the stale one; a deleted item cannot come back from it. |
+| Same `remoteId`, one tombstone (`status` set) beside plain live copies | `tombstone`: the tombstone is kept. The runner never revives a tombstone, so the live copy is the stale one; a deleted item cannot come back from it. Keeping it has an effect: a kept `remote-deleted` tombstone (a provider deletion that had not finished) makes the next run move the pod resource to `<account>/trash/` and remove it, as that record stored once would. A kept `trashed` or `pod-deleted` tombstone leaves the pod resource alone; later activity on it becomes a manual conflict. |
 | Same `remoteId`, tombstones that differ | Refused, `tombstones`. |
 | Same `remoteId`, plain live copies that all carry the same `lastSyncedHash` (they differ in `remoteVersion` or `podEtag` only) | `unverified-baseline`: the earliest document's copy is kept whole and stored with `needsInbound`. The baseline every copy agrees on is the last one written, whichever copy is newer. The next run fetches the item (`pendingRemoteIds()`) before it sends anything outbound for it. |
 | Same `remoteId`, plain live copies whose `lastSyncedHash` differ or are absent | `cleared-baseline`: the earliest document's copy is kept without `lastSyncedHash` and `podEtag`, and stored with `needsInbound`. No copy's baseline is trusted. The next run fetches the item and compares pod and provider directly: equal content becomes the baseline and nothing is written; different content is a conflict under the connection's policy, recorded on the link with a snapshot of the side that does not win, before either side is written. An edit made on one side only since the last sync is therefore reported as a conflict instead of being synced silently. |
@@ -571,8 +571,15 @@ malformation throws and nothing is written. Each changed document is rewritten o
 `If-Match` on the validator it was read with: a concurrent writer fails the repair with a 412
 and its write stands. Documents are written in chain order, so the kept record (marked, its
 baseline cleared where the copies disagreed) is stored before the other copy is dropped; an interrupted repair is resumed by running it again, and a
-repair of a consistent store reads and writes nothing. A run with `repairLinks` that leaves a
-refused URL fails with `LinkRepairRefusedError` (its `report.refused` holds the copies);
+repair of a consistent store reads every document and writes none. A dry run never calls
+`ensureOwnerOnly` (which may create an ACL resource); the repair itself calls it for each
+document it reads, as `load()` does. When a write fails partway, `repair()` (and a run with
+`repairLinks`) rethrows that write's own error, or the abort reason, and
+`interruptedLinkRepair(error)` returns the planned report with the documents already
+`written` and those still `unwritten` (the first of which is the failed write, which may
+have been stored). A run with `repairLinks` that leaves a
+refused URL fails with `LinkRepairRefusedError` (its `report.refused` holds the copies; the
+property is not enumerable, so `JSON.stringify(error)` and default logging omit it);
 reconcile those by hand, deleting one copy's record, or as a last resort delete the links
 container. A link removed outright by one host (no tombstone) while another host's stale copy
 remains is stored once, which no rule can tell from a link the other host created: it is

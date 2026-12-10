@@ -38,6 +38,7 @@ import {
 } from "./hash.js";
 import {
   accountKey,
+  carryLinkRepairInterruption,
   checkedText,
   createLinkStore,
   DuplicateSyncIdentityError,
@@ -1616,6 +1617,9 @@ export async function runTwoWaySync<Op>(
       ...session.state(),
       sync: failedHealth ? healthCounts(failedHealth) : ports.state?.sync,
     });
-    throw signal?.aborted ? signal.reason : error;
+    const failure = signal?.aborted ? signal.reason : error;
+    // An interrupted link repair stays retrievable from the error the caller receives.
+    carryLinkRepairInterruption(error, failure);
+    throw failure;
   }
 }

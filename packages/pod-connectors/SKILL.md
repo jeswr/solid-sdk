@@ -149,7 +149,7 @@ propagates no pod deletes: links are held as pending deletes and a second held r
 manual conflict. A missing manifest beside existing shards is `LinkManifestLostError`, never a
 new salt. Unsupported ACL discovery, absent
 strong validators (per item), incomplete listings and malformed links fail closed (a pod URL stored in two documents of one shard chain is
-malformed for `load()` and for a write that finds it in both documents; the only recourse is the explicit `links.repair()` / `ports.repairLinks`, README "Repairing a link stored twice": never weaken its refusals, merge fields of two copies, or make it implicit); sub-containers and non-RDF members are
+malformed for `load()` and for a write that finds it in both documents; the only recourse is the explicit `links.repair()` / `ports.repairLinks`, README "Repairing a link stored twice": never weaken its refusals, merge fields of two copies, keep a baseline its copies disagree on, or make it implicit; its dry run must stay read-only); sub-containers and non-RDF members are
 skipped. Link shards: 64 HMAC-salted base shards of 128 records with overflow documents, a 50,000-link hard cap
 that skips (never throws), and tombstone GC after 30 days. Sync terms come from `CONNECTOR_SYNC` in `@jeswr/suite-vocab`.
 Canonical hashing is exact and complexity-capped, including blank nodes. Keep loser snapshots
