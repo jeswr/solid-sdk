@@ -27,6 +27,7 @@ import {
   BOOK,
   FRIENDS,
   INDEX,
+  listContainers,
   MemoryIntentStorage,
   type MemoryPod,
   PEOPLE,
@@ -38,33 +39,8 @@ import {
 
 const WEBID = `${ROOT}profile/card#me`;
 const TRASH = `${ROOT}contacts/.trash/`;
-const LDP = "http://www.w3.org/ns/ldp#";
 const DAY = 24 * 60 * 60 * 1000;
 const { namedNode, quad } = DataFactory;
-
-/** Serve LDP containment for container GETs, as a Solid server would. */
-function listContainers(pod: MemoryPod) {
-  const files = pod.fetch;
-  pod.fetch = async (input, init) => {
-    const url = String(input);
-    if ((init?.method ?? "GET") === "GET" && url.endsWith("/") && !pod.fail?.(url, "GET")) {
-      const members = new Set<string>();
-      for (const file of pod.files.keys()) {
-        if (!file.startsWith(url) || file === url) continue;
-        const rest = file.slice(url.length);
-        members.add(url + (rest.includes("/") ? rest.slice(0, rest.indexOf("/") + 1) : rest));
-      }
-      if (!members.size) return files(input, init);
-      const body = await serialize(
-        [...members].map((member) =>
-          quad(namedNode(url), namedNode(`${LDP}contains`), namedNode(member)),
-        ),
-      );
-      return new Response(body, { headers: { "content-type": "text/turtle", etag: '"c"' } });
-    }
-    return files(input, init);
-  };
-}
 
 async function harness() {
   const { pod } = await setup();

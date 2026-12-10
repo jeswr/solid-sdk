@@ -39,6 +39,7 @@ export type StoredFields = Partial<Record<Field, unknown>>;
 /**
  * `attempts`: how many times the pod refused it with an error that may pass (a 5xx, 429…).
  * `at`: when it was queued (ISO 8601), for the shell's sync status.
+ * `saved`: a tab saved it and will remove it after reloading; no tab writes or unqueues it again.
  */
 export type OutboxEntry = (
   | { id: string; kind: "create"; url: string; data: StoredFields }
@@ -50,7 +51,7 @@ export type OutboxEntry = (
    * deleting: a contact changed since (elsewhere) is not trashed, and the user is told.
    */
   | { id: string; kind: "delete"; url: string; snapshot: StoredFields }
-) & { attempts?: number; at?: string };
+) & { attempts?: number; at?: string; saved?: true };
 export type OutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const ADDRESS_KEYS = ["street", "locality", "region", "postalCode", "country"] as const;
@@ -83,6 +84,7 @@ function validEntry(value: unknown): value is OutboxEntry {
   if (typeof entry.id !== "string" || typeof entry.url !== "string") return false;
   if (entry.attempts !== undefined && !Number.isSafeInteger(entry.attempts)) return false;
   if (entry.at !== undefined && typeof entry.at !== "string") return false;
+  if (entry.saved !== undefined && entry.saved !== true) return false;
   if (entry.kind === "create")
     return validFields(entry.data) && typeof (entry.data as StoredFields).name === "string";
   if (entry.kind === "label")
@@ -190,8 +192,8 @@ export class ContactsOutbox {
   }
   /**
    * Queue an edit of `url`, whose data as the user saw it was `shown`. It folds into the contact's
-   * queued entry unless that entry is `busy` (being written, or already saved): then it queues
-   * behind it.
+   * queued entry unless that entry is `busy` (being written, or already saved) or `saved` by any
+   * tab: then it queues behind it.
    */
   queueUpdate(
     url: string,
@@ -206,6 +208,7 @@ export class ContactsOutbox {
       (entry): entry is Extract<OutboxEntry, { kind: "create" | "update" }> =>
         entry.url === url &&
         (entry.kind === "create" || entry.kind === "update") &&
+        !entry.saved &&
         !busy.includes(entry.id),
     );
     const fold = (entry: Extract<OutboxEntry, { kind: "create" | "update" }>): OutboxEntry => {
@@ -237,6 +240,7 @@ export class ContactsOutbox {
       entry.kind === "label" &&
       entry.url === url &&
       entry.label === label &&
+      !entry.saved &&
       !busy.includes(entry.id);
     return this.save([
       ...this.list().filter((entry) => !same(entry)),
@@ -258,6 +262,12 @@ export class ContactsOutbox {
   }
   remove(...ids: string[]): boolean {
     return this.save(this.list().filter((entry) => !ids.includes(entry.id)));
+  }
+  /** Mark `id` saved, for every tab: see `OutboxEntry`'s `saved`. */
+  markSaved(id: string): boolean {
+    return this.save(
+      this.list().map((entry) => (entry.id === id ? { ...entry, saved: true as const } : entry)),
+    );
   }
   /** Count one more refused attempt to save `id`; returns the new count. */
   attempt(id: string): number {

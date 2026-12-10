@@ -80,8 +80,11 @@ copy, and not while the shell reports offline) compares each index name with its
 document's and, when any differ, rewrites those names after the writes already queued
 (`ContactsModel.renameIndexEntries`, conditional on the index as read). A document without a name
 (written by another app) never blanks its index name. The repair is quiet: a failure is retried by
-the next load that still finds the names differ, except a refusal (401/403, a read-only book),
-after which the controller stops asking.
+the next load that still finds the names differ, except a 403 (a read-only book), after which the
+controller stops asking (a 401 may be an expired session, so it is retried). While any tab has a
+journaled change of the book in progress the repair waits for a later load, so it never lands
+between that change's contact write and its index write. An edit whose index write meets a newer
+index (412) that already names the contact as the edit does has fully landed, and is not reported.
 
 ## Offline
 
@@ -145,9 +148,16 @@ items with no Retry, and clears them when Contacts closes.
 
 A delete (moving to the trash) is queued with `snapshot`, the contact's fields as shown when it
 was deleted; the contact leaves every list and label at once. `delete` returns a
-`QueuedDeleteToken` whose undo takes the entry out of the queue while it is not being saved; while
-it is being saved, undo waits for it, and once this controller has saved it, undo restores the
-contact from the trash (the replay keeps the trash token by entry id). On
+`QueuedDeleteToken` (entry id and contact URL) whose undo takes the entry out of the queue while it
+is not being saved; while it is being saved, undo waits for it, and once this controller has saved
+it, undo restores the contact from the trash (the replay keeps the trash token by entry id, for
+`REPLAYED_DELETE_TTL`). Tabs coordinate through one Web Lock per queued entry (`withEntryLock`):
+a tab saves an entry, or takes it out of the queue, only while holding it, and marks a saved entry
+`saved` before letting go, so no other tab writes or unqueues it again. An undo that finds another
+tab saving the delete waits for it; once saved anywhere, undo restores the contact from the trash
+found by its original URL. A delete that was not saved (it conflicted, or the contact is still
+there) leaves nothing to undo, and undo says nothing more; a contact gone from both the book and
+the trash is reported as not undoable. On
 replay it is the normal journaled delete intent: a contact already gone is skipped quietly, and
 one whose freshly loaded fields differ from the snapshot was changed elsewhere and is not trashed
 (`OfflineChangeConflict`, "changed elsewhere"). Queued edits of the contact replay first, so the

@@ -61,6 +61,8 @@ import { optionalDocument } from "./recovery";
  */
 export interface QueuedDeleteToken {
   queued: string;
+  /** The contact's document: once the delete is saved (by any tab), Undo finds it in Trash. */
+  url: string;
   person?: undefined;
   labels?: undefined;
   trash?: undefined;
@@ -188,6 +190,23 @@ export class OfflineChangeConflict extends Error {
  * of the queue.
  */
 export const MAX_REPLAY_ATTEMPTS = 5;
+/** How long a saved queued delete's trash token is kept for Undo (its toast shows for 8 s). */
+export const REPLAYED_DELETE_TTL = 60_000;
+/**
+ * Run `work` holding the lock on one queued change (`name`), shared by every tab, so no two tabs
+ * save the same change at once, or one saves it while another takes it out of the queue. With
+ * `ifAvailable`, resolves `null` without running `work` when another tab holds it. Where the
+ * browser has no Web Locks, `work` runs straight away.
+ */
+export function withEntryLock<T>(
+  name: string,
+  ifAvailable: boolean,
+  work: () => T | Promise<T>,
+): Promise<T | null> {
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return Promise.resolve().then(work);
+  return locks.request(name, { ifAvailable }, (lock) => (lock ? work() : null));
+}
 /** A replayed change kept for a later attempt; the queue banner, not a toast, says so. */
 class KeptForLater extends Error {
   constructor(cause: unknown) {
@@ -259,7 +278,7 @@ export class ContactsController {
   private generation = 0;
   private refreshQueued = false;
   private tail: Promise<unknown> = Promise.resolve();
-  /** The people index refused a name repair (read-only book): later loads don't retry it. */
+  /** The people index refused a name repair (403: read-only book): later loads don't retry it. */
   private indexRefused = false;
   private indexUrl: string;
   private bookUrl: string;
@@ -553,15 +572,21 @@ export class ContactsController {
   /**
    * Bring the people index's names in line with the contact documents, after the writes already
    * queued. Best effort and quiet: a failure (offline, a 412) is tried again by the next load that
-   * finds the names still differ. A book that refuses the write (401/403: read-only) is not asked
-   * again by this controller.
+   * finds the names still differ. A book that refuses the write (403: read-only) is not asked
+   * again by this controller; a 401 (perhaps a session that expired) is.
+   *
+   * While any tab has a journaled change of this book in progress (its contact written, its index
+   * not yet), the repair waits for a later load: writing the index now would make that change's
+   * own index write fail as "changed elsewhere".
    */
   private repairIndex({ people, names }: NonNullable<Load["stale"]>) {
     this.tail = this.tail
-      .then(() => this.model.renameIndexEntries(people, names))
+      .then(() => {
+        if (this.journal(this.bookUrl).list().length) return;
+        return this.model.renameIndexEntries(people, names);
+      })
       .catch((error: unknown) => {
-        if (error instanceof ContactsWriteError && (error.status === 401 || error.status === 403))
-          this.indexRefused = true;
+        if (error instanceof ContactsWriteError && error.status === 403) this.indexRefused = true;
       });
   }
   /** The initial restore requires an unoccupied document. Replays check the saved UID. */
@@ -640,8 +665,17 @@ export class ContactsController {
   private flushing: Promise<void> | undefined;
   /** The queued entry being written now: later edits queue behind it instead of folding in. */
   private replaying: string | undefined;
-  /** Trash tokens of queued deletes this controller saved, by entry id: Undo restores them. */
-  private replayedDeletes = new Map<string, DeleteToken>();
+  /**
+   * Trash tokens of queued deletes this controller saved, by entry id: Undo restores them. Kept
+   * while an Undo can still ask for one (`REPLAYED_DELETE_TTL`), so the map does not grow.
+   */
+  private replayedDeletes = new Map<string, { token: DeleteToken; at: number }>();
+  private replayedDelete(id: string, token: DeleteToken) {
+    const now = Date.now();
+    for (const [key, { at }] of this.replayedDeletes)
+      if (now - at > REPLAYED_DELETE_TTL) this.replayedDeletes.delete(key);
+    this.replayedDeletes.set(id, { token, at: now });
+  }
   /** Entries this pass saved, shown from the queue until its reload removes them. */
   private replayed: string[] = [];
   /** Entries a new change must not fold into, because they are saved or being saved. */
@@ -690,6 +724,11 @@ export class ContactsController {
       for (;;) {
         const entry = outbox.list().find((item) => !done.includes(item.id));
         if (!entry || !this.online || this.offline) return;
+        // Saved by another tab that has not reloaded yet: this pass's reload removes it.
+        if (entry.saved) {
+          done.push(entry.id);
+          continue;
+        }
         // A delete also writes the labels the contact is in.
         const documents =
           entry.kind === "label"
@@ -725,29 +764,42 @@ export class ContactsController {
               : entry.kind === "delete"
                 ? this.deletion(
                     `${entry.url}#this`,
-                    (token) => this.replayedDeletes.set(entry.id, token),
+                    (token) => this.replayedDelete(entry.id, token),
                     entry.snapshot,
                   )
                 : this.replayedUpdate(entry);
         let dropped = false;
         this.replaying = entry.id;
         try {
-          await this.mutate(
-            {
-              apply: replayed.apply,
-              write: async (data) => {
-                const failures = this.networkFailures;
-                try {
-                  await replayed.write(data);
-                } catch (error) {
-                  const reported = this.replayError(entry, error, this.networkFailures > failures);
-                  dropped = !(reported instanceof KeptForLater);
-                  throw reported;
-                }
+          // Another tab may be saving this change: wait for it. Taken out of the queue, or saved,
+          // meanwhile (by another tab): nothing left to do.
+          const present = () => outbox.list().some((item) => item.id === entry.id && !item.saved);
+          const saved = await withEntryLock(this.entryLock(entry.id), false, async () => {
+            if (!present()) return false;
+            await this.mutate(
+              {
+                apply: replayed.apply,
+                write: async (data) => {
+                  const failures = this.networkFailures;
+                  try {
+                    await replayed.write(data);
+                  } catch (error) {
+                    const reported = this.replayError(
+                      entry,
+                      error,
+                      this.networkFailures > failures,
+                    );
+                    dropped = !(reported instanceof KeptForLater);
+                    throw reported;
+                  }
+                },
               },
-            },
-            false,
-          );
+              false,
+            );
+            outbox.markSaved(entry.id);
+            return true;
+          });
+          if (!saved) continue;
           done.push(entry.id);
           for (const url of documents) touched.add(url);
         } catch {
@@ -983,13 +1035,13 @@ export class ContactsController {
    */
   delete(id: string): Promise<ContactDeleteToken> {
     if (this.queues()) {
-      let token: QueuedDeleteToken = { queued: "" };
+      let token: QueuedDeleteToken = { queued: "", url: "" };
       return this.enqueue((outbox) => {
         const url = id.replace(/#this$/, "");
         const visible = this.current.data.people.find((p) => p.url === url);
         if (!visible || `${url}#this` !== id) throw new Error("Contact no longer exists.");
         const queued = outbox.queueDelete(url, visible.data);
-        token = { queued: queued.id };
+        token = { queued: queued.id, url };
         return queued.kept;
       }).then(() => {
         this.onDeleted(token);
@@ -1077,30 +1129,58 @@ export class ContactsController {
       },
     };
   }
-  /** A queued delete not yet being saved leaves the queue; otherwise it can't be undone here. */
-  private unqueueDelete(id: string) {
+  /** The lock on one queued change, shared by this account's tabs. */
+  private entryLock(id: string) {
+    return `${(this.outbox as ContactsOutbox).key}\u0000${id}`;
+  }
+  /**
+   * Take a queued delete out of the queue unless it is being saved (here, or in another tab:
+   * `null`) or was saved. Returns whether it was taken out.
+   */
+  private unqueueDelete(id: string): Promise<boolean | null> {
     const outbox = this.outbox as ContactsOutbox;
-    if (!this.busy().includes(id) && outbox.list().some((entry) => entry.id === id)) {
+    return withEntryLock(this.entryLock(id), true, () => {
+      const queued = outbox.list().some((entry) => entry.id === id && !entry.saved);
+      if (this.busy().includes(id) || !queued) return false;
       outbox.remove(id);
       this.publish(this.current.status, this.current.error);
-      return Promise.resolve();
+      return true;
+    });
+  }
+  /**
+   * Undo a delete queued on this device. Before it is saved it just leaves the queue. Once saved
+   * (by this tab or another), the contact is restored from Trash. A delete that was not saved
+   * (it conflicted, or the contact was already gone) left nothing to undo.
+   */
+  private async undoQueued({ queued: id, url }: QueuedDeleteToken): Promise<void> {
+    // Being saved now in this tab (queued behind other changes while online): wait for it.
+    if (this.replaying === id) await this.flushing;
+    const saved = this.replayedDeletes.get(id);
+    if (saved) {
+      this.replayedDeletes.delete(id);
+      return this.undo(saved.token);
     }
+    let unqueued = await this.unqueueDelete(id);
+    // Another tab is saving it: wait for that, then look again (it may have kept it for later).
+    if (unqueued === null) {
+      await withEntryLock(this.entryLock(id), false, () => {});
+      unqueued = await this.unqueueDelete(id);
+    }
+    if (unqueued) return;
+    // Saved or dropped, perhaps by another tab: the pod says which.
+    await this.mutate({ apply: (data) => data, write: async () => {} });
+    const item = this.baseline.trash.find((entry) => entry.data.original === url);
+    if (item) return this.restoreTrash(item.url);
+    if (this.baseline.people.some((person) => person.url === url)) return;
     const error = new Error(
-      "This delete can't be undone here any more. If the contact is in Trash, restore it from there.",
+      "This delete can't be undone: the contact is no longer in your contacts or in Trash.",
     );
     this.onError(error.message);
-    return Promise.reject(error);
+    throw error;
   }
   /** Undo a delete: restore from the trash, or re-create a contact deleted before trash. */
   async undo(token: ContactDeleteToken): Promise<void> {
-    if ("queued" in token) {
-      // Being saved now (queued behind other changes while online): wait for it, then undo it.
-      if (this.replaying === token.queued) await this.flushing;
-      const saved = this.replayedDeletes.get(token.queued);
-      if (!saved) return this.unqueueDelete(token.queued);
-      this.replayedDeletes.delete(token.queued);
-      return this.undo(saved);
-    }
+    if ("queued" in token) return this.undoQueued(token);
     if (token.trash) return this.restoreTrash(token.trash);
     return this.restore(
       await openDocument(token.person),
