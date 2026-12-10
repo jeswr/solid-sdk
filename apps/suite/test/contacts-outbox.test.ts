@@ -658,9 +658,68 @@ describe("Contacts outbox replay failures", () => {
       expect(storage.length).toBe(1);
       setup.pod.fetch = fetch;
       setup.controller.discardQueued();
-      expect(storage.length).toBe(0);
-      expect(setup.errors).not.toHaveBeenCalled();
+      // The failed write's response may have been lost after the pod applied it (PR 866 F2a):
+      // the record stays, and the next load finds no document and forgets it.
+      expect(setup.errors).toHaveBeenCalledWith(
+        "“Dropped Dot” may still be added: part of it was saved before you discarded it.",
+      );
+      expect(storage.length).toBe(1);
       expect(names(await reload(setup.pod))).not.toContain("Dropped Dot");
+      expect(storage.length).toBe(0);
+    });
+
+    it("finishes a discarded add whose person write landed before its response was lost (PR 866 F2a)", async () => {
+      storage.values.clear();
+      const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
+      await setup.goOffline();
+      const id = await setup.controller.create({ name: "Landed Lou" });
+      const person = id.replace(/#this$/, "");
+      const fetch = setup.pod.fetch;
+      setup.pod.fetch = async (input, init) => {
+        const method = init?.method ?? "GET";
+        if (method === "GET") return fetch(input, init);
+        // The person document is written, then the connection drops before the answer.
+        if (String(input) === person) await fetch(input, init);
+        throw offlineError();
+      };
+      await setup.reconnect();
+      expect(setup.outbox.list()).toHaveLength(1);
+      expect(podText(setup.pod, person)).toContain("Landed Lou");
+      setup.pod.fetch = fetch;
+      setup.controller.discardQueued();
+      expect(setup.errors).toHaveBeenCalledWith(
+        "“Landed Lou” may still be added: part of it was saved before you discarded it.",
+      );
+      expect(names(await reload(setup.pod))).toContain("Landed Lou");
+      expect(storage.length).toBe(0);
+    });
+
+    it("says a dropped add may still be saved when its person write landed but kept failing (PR 866 F2a)", async () => {
+      storage.values.clear();
+      const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
+      await setup.goOffline();
+      const id = await setup.controller.create({ name: "Lost Len" });
+      const person = id.replace(/#this$/, "");
+      const fetch = setup.pod.fetch;
+      // Four earlier tries already failed; this one is the last before the add is dropped.
+      const [entry] = setup.outbox.list();
+      for (let attempt = 1; attempt < MAX_REPLAY_ATTEMPTS; attempt++)
+        setup.outbox.attempt(entry?.id as string);
+      setup.pod.fetch = async (input, init) => {
+        if (String(input) !== person || (init?.method ?? "GET") !== "PUT")
+          return fetch(input, init);
+        // The write lands, but the answer is a gateway's 503.
+        await fetch(input, init);
+        return new Response(null, { status: 503 });
+      };
+      await setup.reconnect();
+      await vi.waitFor(() => expect(setup.outbox.list()).toEqual([]));
+      expect(setup.errors).toHaveBeenCalledWith(
+        "Your offline change to “Lost Len” may still be saved: part of it was saved before it stopped, because your storage kept refusing it.",
+      );
+      setup.pod.fetch = fetch;
+      expect(names(await reload(setup.pod))).toContain("Lost Len");
+      expect(storage.length).toBe(0);
     });
 
     it("warns when a discarded add was partly saved already", async () => {
