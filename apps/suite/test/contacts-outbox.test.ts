@@ -17,6 +17,7 @@ import {
   ContactsReadCache,
   contactsCacheKey,
   countQueuedContactChanges,
+  discardQueuedContactChangesFor,
 } from "../src/apps/contacts/state/offline-cache";
 import {
   CONTACTS_OUTBOX_PREFIX,
@@ -807,6 +808,17 @@ describe("Contacts outbox storage", () => {
     expect(countQueuedContactChanges(WEBID, storage)).toBe(0);
     // Without a storage argument it uses the browser's, which this environment lacks.
     expect(countQueuedContactChanges(WEBID)).toBe(0);
+  });
+
+  it("discards an account's queued changes across its storages, and never throws", () => {
+    const storage = new MemoryIntentStorage();
+    storage.setItem(contactsOutboxKey(WEBID, ROOT), "[1]");
+    storage.setItem(contactsOutboxKey(WEBID, "https://other.example/"), "[2]");
+    storage.setItem(contactsOutboxKey(`${WEBID}x`, ROOT), "[3]");
+    discardQueuedContactChangesFor(WEBID, storage);
+    expect([...storage.values.keys()]).toEqual([contactsOutboxKey(`${WEBID}x`, ROOT)]);
+    // Without a storage argument it uses the browser's, which this environment lacks.
+    expect(() => discardQueuedContactChangesFor(WEBID)).not.toThrow();
   });
 
   it("names its conflicts for the user", () => {

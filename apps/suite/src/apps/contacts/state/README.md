@@ -111,7 +111,10 @@ changes over the pod's (or the copy's) data, and `queued` counts them for the "w
 device" line. Edits of one contact fold into one entry; an edit of a contact added offline folds
 into its add; a label change replaces an earlier queued change of the same label and contact.
 Sign-out and Settings > Offline "Clear saved copies" keep the queue: it is unsent
-work, and replays when the same account signs in again.
+work, and replays when the same account signs in again. Because it holds contact details, the
+sign-out notice counts it (alongside Notes' waiting changes) and offers Discard, which removes
+every `suite.contacts.outbox.v1.<WebID>\0*` key (`discardQueuedContactChangesFor`); the Clear
+confirmation counts it too.
 
 After a load that reached the pod (and when the shell's connection returns with changes queued),
 the controller replays the queue one entry at a time through the normal write queue: an add is
