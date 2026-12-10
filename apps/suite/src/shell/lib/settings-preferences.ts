@@ -77,7 +77,9 @@ export const preferencesSchema = z.object({
 });
 export type Preferences = z.output<typeof preferencesSchema>;
 export const defaultPreferences: Preferences = preferencesSchema.parse({});
-export const preferencesKey = (accountId: string) => `suite.prefs.v1.${accountId}`;
+/** Each account's preferences live at this prefix plus its id; the language boot script reads it. */
+export const PREFERENCES_KEY_PREFIX = "suite.prefs.v1.";
+export const preferencesKey = (accountId: string) => `${PREFERENCES_KEY_PREFIX}${accountId}`;
 
 /** Malformed fields fall back independently, preserving valid preferences. */
 export function parsePreferences(raw: string | null): Preferences {

@@ -287,7 +287,10 @@
 }
 @media (max-width: 767px) {
   .wb-editor {
-    height: calc(100dvh - 80px);
+    /* Fill main exactly: the phone top bar, main's block padding and the bottom tab-bar row
+       (56px plus the safe area) all sit outside it. */
+    --wb-phone-chrome: calc(var(--topbar-h-mobile) + 2 * var(--space-4) + 56px);
+    height: calc(100dvh - var(--wb-phone-chrome) - env(safe-area-inset-bottom));
     min-height: 680px;
   }
   .wb-editor-head {

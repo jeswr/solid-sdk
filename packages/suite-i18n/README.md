@@ -58,9 +58,11 @@ In a pnpm workspace use `workspace:*` in both; elsewhere dedupe the package.
 
 Device-level choice: `readDeviceLocale()` and `writeDeviceLocale(locale | "")` keep the last
 explicit choice in `localStorage` (`DEVICE_LOCALE_KEY`, `suite.locale.v1`; failures are
-swallowed), for use before an account's preferences load. `localeBootScript()` returns a
-constant inline script that sets `<html lang dir>` from that choice or browser languages
-before hydration; a build that hashes inline scripts into its CSP covers it unchanged.
+swallowed), for use before an account's preferences load. `localeBootScript(key?, account?)`
+returns a constant inline script that sets `<html lang dir>` before hydration. Given the app's
+`{ accountsKey, preferencesKeyPrefix }`, a persisted active account decides with its own stored
+`locale` (anything unsupported follows the browser); otherwise the device choice applies, then
+browser languages. A build that hashes inline scripts into its CSP covers it unchanged.
 
 For another catalog, `createI18nReact({ english, catalogs, warn? })` returns an independently
 typed `I18nProvider`, `useT`, `useLocale` and `useFormatters`. Providers are controlled: own

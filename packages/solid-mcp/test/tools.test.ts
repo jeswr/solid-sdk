@@ -300,6 +300,9 @@ describe("tool registry over a fetch-free portable pod", () => {
     expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, pod.webId, index]);
     expect(pod.list).not.toHaveBeenCalled();
     pod.read.mockClear();
+    // Past the discovery cache window, so the second search discovers again on its budget.
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
     expect(await search(pod, "needle", { maxResources: 4 })).toEqual([
       { url: note, name: "note", snippet: "literal: portable needle" },
     ]);
@@ -309,6 +312,7 @@ describe("tool registry over a fetch-free portable pod", () => {
       accept: "text/turtle, application/ld+json;q=0.9",
     });
     expect(pod.list).toHaveBeenCalledWith(ROOT);
+    vi.restoreAllMocks();
   });
 
   it("bounds portable fetch output and refuses remote JSON-LD and off-pod response URLs", async () => {

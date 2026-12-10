@@ -788,9 +788,12 @@ until it can.
 When the owner's profile itself cannot be read, there is no private Type Index to consult
 (`context_read` and search seeding cannot reach one either) and nothing is withheld beyond the
 reserved `agent/context/` path. `search` runs this first, on its own resource budget and
-deadline; when the budget runs out first, the search returns no hits. Each generic read repeats
-these reads (profile, preferences, index); they are not cached across calls. Listings still
-name the document; they never return its text.
+deadline; when the budget runs out first, the search returns no hits. A completed discovery is
+reused by the same pod source (one server session) for `CONTEXT_DISCOVERY_TTL_MS` (10 s); any
+write or delete through this server, or a context registration, discards it at once, and a
+registration another client makes is honoured at the latest when the window ends. A refusal and
+an unreadable profile are never cached, so those calls read again every time and still fail
+closed. Listings still name the document; they never return its text.
 
 The fetch port's HEAD throws on malformed, ambiguous or unsupported access-control links;
 a port that returns instead sets `PodHeadResult.aclError`. Shared-context trust checks

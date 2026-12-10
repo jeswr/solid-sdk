@@ -191,7 +191,10 @@ self-asserted and unsigned: nothing verifies them, so an imported nanopub can cl
 agent (including the owner) and project as `definitely`. A `SelfReportedExplicit`
 nanopub attributed to any agent other than the owner (for example an assistant export
 labelling its own facts) is that agent's claim, not a self-report, so it projects as
-at most `might` until the owner confirms it with a correction. Only `definitely`
+at most `might` until the owner confirms it with a correction. This cap is not a trust
+boundary: a `SelfReportedExplicit` nanopub with no `prov:wasAttributedTo` (as the bundled
+sample data has), and any agent's claim labelled `Documented`, still project as
+`definitely`. Whether to cap those too is open (sst-v7ga.3). Only `definitely`
 facts get the timeline tone `active`; `might` and `mentioned` stay `neutral`. pkg-memory's existing RDFlib parity policy still excludes
 `xsd:double` and `xsd:dateTimeStamp`: tolerant import counts/skips these as unsupported
 datatypes, while the projector can read them in an existing `Nanopublications` value.

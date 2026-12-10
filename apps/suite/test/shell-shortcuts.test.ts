@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createSequenceMatcher,
   isEditableTarget,
+  isShortcutLayerTarget,
   parseKeys,
   type ShortcutEvent,
 } from "../src/shell/lib/shortcuts";
@@ -57,6 +58,22 @@ describe("editable targets", () => {
     );
     closest.mockReturnValue(null);
     expect(isEditableTarget(element)).toBe(false);
+  });
+});
+// AUTHORED-BY Claude Opus 5.5
+describe("shortcut layer targets (#620 F10)", () => {
+  it("duck-types foreign elements and resolves text-node targets through their parent", () => {
+    const layer = (selector: string) => (query: string) =>
+      query.includes(selector) ? ({ querySelector: () => null } as unknown as Element) : null;
+    // An element from another window fails `instanceof Element` but still has closest().
+    const inMenu = { closest: vi.fn(layer("menu")) } as unknown as EventTarget;
+    expect(isShortcutLayerTarget(inMenu)).toBe(true);
+    const inDialog = { closest: vi.fn(layer("dialog")) } as unknown as EventTarget;
+    expect(isShortcutLayerTarget(inDialog)).toBe(true);
+    expect(isShortcutLayerTarget({ parentElement: inMenu } as unknown as EventTarget)).toBe(true);
+    const outside = { closest: vi.fn(() => null) } as unknown as EventTarget;
+    expect(isShortcutLayerTarget(outside)).toBe(false);
+    expect(isShortcutLayerTarget({ parentElement: null } as unknown as EventTarget)).toBe(false);
   });
 });
 describe("sequence matcher", () => {

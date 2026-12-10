@@ -20,7 +20,7 @@ import {
 } from "../src/context-tools.js";
 import { fetchDocument } from "../src/fetch.js";
 import { MemoryNode } from "../src/memory-context.js";
-import { PodOutput } from "../src/output.js";
+import { CONTEXT_DISCOVERY_TTL_MS, PodOutput } from "../src/output.js";
 import { PERSONAL_DATA_DENIED } from "../src/personal-data.js";
 import { readRdf, readResource, search } from "../src/pod.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
@@ -1723,15 +1723,127 @@ describe("generic reads withhold a context strict discovery refuses (sst-ofi, fa
     expect(hits).toContain(Sibling);
     expect(hits).not.toContain(OTHER_CONTEXT);
     expect(hits).not.toContain(Second);
-    // An in-pod pointer that cannot be read still refuses every generic read.
-    port.read = async (url, opts) => {
+    // An in-pod pointer that cannot be read still refuses every generic read (a new session,
+    // so the completed discovery above is not reused).
+    const failing: PodPort = { ...port };
+    failing.read = async (url, opts) => {
       if (url === INDEX) throw new Error("failed to read: HTTP 500 Internal Server Error");
       if (url === externalOwner)
         return { body: encode(serializeBoundedTurtle(profile)), contentType: "text/turtle" };
       if (!url.startsWith(ROOT)) throw new Error("pod-scope violation: outside the pod root");
       return read(url, opts);
     };
-    await expect(readResource(port, Unrelated)).rejects.toThrow(PERSONAL_DATA_DENIED);
+    await expect(readResource(failing, Unrelated)).rejects.toThrow(PERSONAL_DATA_DENIED);
+  });
+
+  describe("discovery cache (cache context-withholding discovery)", () => {
+    const indexReads = (pod: PodPort) => {
+      const read = pod.read;
+      const urls: string[] = [];
+      pod.read = async (url, opts) => {
+        urls.push(url);
+        return read(url, opts);
+      };
+      return () => urls.filter((url) => url === INDEX).length;
+    };
+    const at = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(ms);
+
+    it("reuses a completed discovery for one session within the window", async () => {
+      const pod = await fixture(registration());
+      const reads = indexReads(pod);
+      at(1_000_000);
+      await expect(readResource(pod, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      expect(await readResource(pod, Unrelated)).toHaveProperty("text");
+      await expect(fetchDocument(pod, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      expect((await search(pod, "notes/")).map((hit) => hit.url)).not.toContain(OTHER_CONTEXT);
+      // Search seeding reads the index itself; discovery read it once for all four calls.
+      const once = reads();
+      expect(once).toBe(2);
+      // Another session over the same pod discovers on its own.
+      await expect(readResource({ ...pod }, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      expect(reads()).toBe(once + 1);
+      at(1_000_000 + CONTEXT_DISCOVERY_TTL_MS);
+      await expect(readResource(pod, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      expect(reads()).toBe(once + 2);
+      // A clock that moves backwards never extends a cached list.
+      at(0);
+      await expect(readResource(pod, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      expect(reads()).toBe(once + 3);
+      vi.restoreAllMocks();
+    });
+
+    it("honours a new registration at the end of the window, or at once after a write here", async () => {
+      const pod = await fixture(new Store());
+      at(2_000_000);
+      expect(await readResource(pod, OTHER_CONTEXT)).toMatchObject({ text: MARKDOWN });
+      // Another client registers the document as the shared context.
+      const store = registration();
+      link(store, `${INDEX}#notes`, RDF_TYPE, `${SOLID}TypeRegistration`);
+      link(store, `${INDEX}#notes`, `${SOLID}forClass`, "https://schema.org/DigitalDocument");
+      for (const target of [Sibling, Second])
+        link(store, `${INDEX}#notes`, `${SOLID}instance`, target);
+      await seedRdf(pod, INDEX, store);
+      expect(await readResource(pod, OTHER_CONTEXT)).toMatchObject({ text: MARKDOWN });
+      at(2_000_000 + CONTEXT_DISCOVERY_TTL_MS);
+      await expect(readResource(pod, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      // Removing it again is seen at once after any write through this server.
+      await seedRdf(pod, INDEX, new Store());
+      await expect(readResource(pod, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      await new PodOutput(pod, true).write(`${ROOT}docs/new.md`, encode("new\n"), "text/markdown", {
+        ifNoneMatch: "*",
+      });
+      expect(await readResource(pod, OTHER_CONTEXT)).toMatchObject({ text: MARKDOWN });
+      vi.restoreAllMocks();
+    });
+
+    it("does not cache a discovery a write overtook", async () => {
+      const pod = await fixture(registration());
+      const read = pod.read;
+      let writeDuringDiscovery = true;
+      pod.read = async (url, opts) => {
+        if (url === INDEX && writeDuringDiscovery) {
+          writeDuringDiscovery = false;
+          await new PodOutput(pod, true).write(
+            `${ROOT}docs/race.md`,
+            encode("x"),
+            "text/markdown",
+            {
+              ifNoneMatch: "*",
+            },
+          );
+        }
+        return read(url, opts);
+      };
+      const reads = indexReads(pod);
+      await expect(readResource(pod, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      await expect(readResource(pod, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      expect(reads()).toBe(2);
+    });
+
+    it("never caches a refusal or an unreadable profile", async () => {
+      const pod = await fixture(registration());
+      const read = pod.read;
+      let failing: string | undefined = INDEX;
+      pod.read = async (url, opts) => {
+        if (url === failing) throw new Error("failed to read: HTTP 500 Internal Server Error");
+        return read(url, opts);
+      };
+      await expect(readResource(pod, Unrelated)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      failing = undefined;
+      expect(await readResource(pod, Unrelated)).toHaveProperty("text");
+      const other = await fixture(registration());
+      const otherRead = other.read;
+      let profileDown = true;
+      other.read = async (url, opts) => {
+        if (profileDown && url === PROFILE) throw new Error("HTTP 500");
+        return otherRead(url, opts);
+      };
+      // Without a readable profile nothing beyond the reserved path is withheld, but that
+      // answer is not reused once the profile is back.
+      expect(await readResource(other, OTHER_CONTEXT)).toMatchObject({ text: MARKDOWN });
+      profileDown = false;
+      await expect(readResource(other, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+    });
   });
 
   it("withholds nothing extra when the linked index or the profile does not exist", async () => {

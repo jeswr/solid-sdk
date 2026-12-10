@@ -161,7 +161,7 @@ export async function readResource(source: PodSource, url: string): Promise<Read
     const target = requirePodScopedUrl({ podRoot: pod.root }, url);
     const output = new PodOutput(pod);
     const read = await output.read(target);
-    await withholdRegisteredContext(pod, [target, read.url]);
+    await withholdRegisteredContext(pod, [target, read.url], source);
     const { body, contentType: rawContentType, etag } = await output.representation(target, read);
     const contentType = (rawContentType.split(";").shift() ?? "").trim().toLowerCase();
     const result: ReadResult = {
@@ -189,7 +189,7 @@ export async function readRdf(source: PodSource, url: string): Promise<ReadRdfRe
     const read = await output.read(target, {
       accept: `${RDF_ACCEPT}, application/lws+json;q=0.8`,
     });
-    await withholdRegisteredContext(pod, [target, read.url]);
+    await withholdRegisteredContext(pod, [target, read.url], source);
     let dataset = await output.containerRdf(target, read);
     let etag: string | undefined;
     if (!dataset) {
@@ -465,7 +465,7 @@ export async function search(
         // Discover first, on the same budget and deadline: when discovery cannot finish,
         // the crawl that follows has no budget left to find (and disclose) the context.
         try {
-          contexts = await registeredContextUrls(asPodPort(bounded));
+          contexts = await registeredContextUrls(asPodPort(bounded), source);
         } catch (error) {
           // A spent budget ends the search with nothing crawled; otherwise the registered
           // context cannot be identified, so the search refuses rather than risk a hit.
