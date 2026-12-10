@@ -193,3 +193,15 @@ test("a second time zone from settings adds its own column of hours to the week"
   await open(page, "/calendar/week?d=2026-10-26");
   await expect(page.locator(".cal-hour-gutter > span").nth(12)).toHaveText("08:0012:00");
 });
+
+test("the suite Settings sidebar links to Calendar settings", async ({ page }) => {
+  await page.goto("/settings/account");
+  if ((page.viewportSize()?.width ?? 1280) < 1024)
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+  const sidebar = page
+    .getByRole("navigation", { name: "Settings sections", exact: true })
+    .filter({ visible: true });
+  await sidebar.getByRole("link", { name: "Calendar", exact: true }).click();
+  await expect(page).toHaveURL(/\/calendar\/settings$/);
+  await expect(page.getByRole("region", { name: "Calendar settings", exact: true })).toBeVisible();
+});

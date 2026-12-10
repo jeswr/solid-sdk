@@ -299,7 +299,7 @@ for (const [section, title] of [
     const sidebar = page
       .getByRole("navigation", { name: "Settings sections", exact: true })
       .filter({ visible: true });
-    await expect(sidebar.getByRole("link")).toHaveCount(11);
+    await expect(sidebar.getByRole("link")).toHaveCount(12);
     await expect(sidebar.getByRole("link", { name: title, exact: true })).toHaveAttribute(
       "aria-current",
       "page",
