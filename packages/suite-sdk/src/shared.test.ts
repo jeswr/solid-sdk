@@ -17,6 +17,8 @@ import {
   readSharedInbox,
   removeSharedItem,
   SHARED_CLOCK_SKEW_MS,
+  SHARED_NAME_MAX_LENGTH,
+  SHARED_ROLE_MAX_LENGTH,
   type SharedItem,
   sharedAccountKey,
   sharedHiddenAt,
@@ -90,6 +92,35 @@ describe("classification", () => {
       expect(isSuiteDocsDocument(target, "https://bob.example/")).toBe(false);
     expect(isSuiteDocsDocument(url, "bad")).toBe(false);
   });
+});
+
+it("strips control and bidi characters from sender text and caps its length (sst-5hfh)", () => {
+  const base = { url: "https://alice.example/inbox/1", type: "Announce", object: url };
+  const [spoofed] = sharedItemsFromInbox([
+    {
+      ...base,
+      content: "Invoice\u202Efdp.exe\u2066 \u200Bfinal\u0007\nversion",
+      summary: "Shared with you as \u202EEditor\u202C",
+    },
+  ]);
+  expect(spoofed?.name).toBe("Invoicefdp.exe final version");
+  expect(spoofed?.role).toBe("Editor");
+  const [invisible] = sharedItemsFromInbox([
+    { ...base, content: "\u202E\u200B\u2066\u0000 ", summary: "Shared with you as \u202E\u200F" },
+  ]);
+  expect(invisible?.name).toBe("plan.ttl");
+  expect(invisible).not.toHaveProperty("role");
+  const [long] = sharedItemsFromInbox([
+    { ...base, content: "x".repeat(5000), summary: `Shared with you as ${"r".repeat(500)}` },
+  ]);
+  expect(Array.from(long?.name ?? "")).toHaveLength(SHARED_NAME_MAX_LENGTH);
+  expect(long?.name.endsWith("\u2026")).toBe(true);
+  expect(Array.from(long?.role ?? "")).toHaveLength(SHARED_ROLE_MAX_LENGTH);
+  const exact = "y".repeat(SHARED_NAME_MAX_LENGTH);
+  expect(
+    sharedItemsFromInbox([{ ...base, summary: "Shared with you as Viewer", content: exact }])[0]
+      ?.name,
+  ).toBe(exact);
 });
 
 it("projects only share announcements, tolerating missing metadata and untrusted URLs", () => {

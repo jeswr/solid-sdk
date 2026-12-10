@@ -323,6 +323,33 @@ export async function readSharedInbox(options: ReadSharedInboxOptions): Promise<
   }
 }
 
+/** Longest sender-supplied share title kept; longer titles are cut and end in an ellipsis. */
+export const SHARED_NAME_MAX_LENGTH = 120;
+/** Longest sender-supplied role kept; longer roles are cut and end in an ellipsis. */
+export const SHARED_ROLE_MAX_LENGTH = 40;
+
+// C0/C1 controls, bidi embeddings/overrides/isolates and marks, zero-width and other invisible
+// format characters, line/paragraph separators, and the BOM.
+const UNSAFE_SENDER_CHARACTERS =
+  /[\p{Cc}\u061C\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]/gu;
+
+/**
+ * Sender-controlled notification text made safe to show: invisible, control and bidi characters
+ * removed, whitespace collapsed, and the result capped at `max` code points. Returns `undefined`
+ * when nothing printable remains, so the caller falls back to a URL-derived name.
+ */
+function senderText(value: string | undefined, max: number): string | undefined {
+  const text = value?.replace(/\s+/gu, " ").replace(UNSAFE_SENDER_CHARACTERS, "").trim();
+  if (!text) return undefined;
+  const points = Array.from(text);
+  return points.length <= max
+    ? text
+    : `${points
+        .slice(0, max - 1)
+        .join("")
+        .trimEnd()}\u2026`;
+}
+
 /**
  * Only the suite share Announce shape; assignments, mentions and invitations stay separate.
  * Resources inside `storageUrl` (the user's own pod) are never "shared with me". A `published`
@@ -345,12 +372,17 @@ export function sharedItemsFromInbox(
         !isPublicHttpsUrl(notification.object)
       )
         return [];
-      const role = notification.summary?.slice("Shared with you as ".length).trim();
+      const role = senderText(
+        notification.summary?.slice("Shared with you as ".length),
+        SHARED_ROLE_MAX_LENGTH,
+      );
       const published = Date.parse(notification.published ?? "");
       return [
         {
           url: notification.object,
-          name: notification.content?.trim() || sharedItemName(notification.object),
+          name:
+            senderText(notification.content, SHARED_NAME_MAX_LENGTH) ||
+            sharedItemName(notification.object),
           ...classifySharedItem({ url: notification.object }),
           ...(notification.actor
             ? {
