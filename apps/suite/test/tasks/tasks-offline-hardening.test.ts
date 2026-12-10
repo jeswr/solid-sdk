@@ -1,14 +1,18 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 import { expect, it } from "vitest";
+import { ModelError } from "../../src/apps/tasks/lib/model/errors";
 import { serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { createTask } from "../../src/apps/tasks/lib/model/task";
 import {
   clearTasksCache,
+  failureMessage,
+  OfflineRefusal,
   purgeStaleTasksCaches,
   TASKS_REPLAY,
   TasksOffline,
 } from "../../src/apps/tasks/state/offline";
+import { replayStateOnly } from "../../src/apps/tasks/state/offline-cache-key";
 import { storage, webId } from "./pod";
 import { setupOffline as setup } from "./tasks-offline-fixtures";
 
@@ -74,12 +78,63 @@ it("clears one account's cache, and stale accounts' caches, without Tasks mounte
       return values.size;
     },
     key: (index: number) => [...values.keys()][index] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
     removeItem: (key: string) => void values.delete(key),
   };
   purgeStaleTasksCaches([webId], store);
   expect([...values.keys()]).toEqual([cacheKey, "unrelated"]);
   clearTasksCache(webId, storage, store);
   expect([...values.keys()]).toEqual(["unrelated"]);
+});
+
+it("keeps only the replay state of queued changes when an account's cache is purged (sst-3j3j)", () => {
+  const bob = "https://other.test/bob#me";
+  const bobKey = `suite.tasks.cache.v1.${bob}\u0000https://other.test/`;
+  const record = (owner: string, extra: object) =>
+    JSON.stringify({ webId: owner, documents: { "https://other.test/a.ttl": {} }, ...extra });
+  const values = new Map<string, string>([
+    [bobKey, record(bob, { validators: { "a\u0000local": '"1"' }, applied: ["q1"] })],
+    [`${bobKey}\u0000archives`, "[]"],
+    [`suite.tasks.cache.v1.${bob}\u0000https://other.test/two/`, record(bob, {})],
+    [`suite.tasks.cache.v1.${bob}\u0000https://other.test/three/`, "not json"],
+  ]);
+  const store = {
+    get length() {
+      return values.size;
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
+  };
+  purgeStaleTasksCaches([webId], store);
+  expect([...values.keys()]).toEqual([bobKey]);
+  expect(JSON.parse(values.get(bobKey) ?? "")).toEqual({
+    webId: bob,
+    documents: {},
+    validators: { "a\u0000local": '"1"' },
+    applied: ["q1"],
+  });
+  // Purging again leaves the kept state as it is.
+  purgeStaleTasksCaches([webId], store);
+  expect([...values.keys()]).toEqual([bobKey]);
+  expect(replayStateOnly(JSON.stringify({ webId: bob, validators: null, applied: ["x"] }))).toBe(
+    JSON.stringify({ webId: bob, documents: {}, validators: {}, applied: ["x"] }),
+  );
+  expect(replayStateOnly(JSON.stringify({ validators: { a: "b" } }))).toBeUndefined();
+  expect(replayStateOnly(null)).toBeUndefined();
+});
+
+it("an offline refusal reads as itself, not as a transport failure (sst-3j3j)", () => {
+  const refusal = new OfflineRefusal("Reconnect to change this project's nesting or saved views");
+  expect(failureMessage(new ModelError(0, "https://pod.test/x", null, { cause: refusal }))).toBe(
+    refusal.message,
+  );
+  expect(failureMessage(new ModelError(0, "https://pod.test/x"))).toBe(
+    "Tasks resource request failed (0).",
+  );
+  expect(failureMessage("nope")).toBe("Couldn't save your changes");
 });
 
 it("does not cache a document over the per-document cap and passes it through", async () => {
@@ -196,4 +251,20 @@ it("never queues an edit to a shared project in another pod (sst-l9od, int10 591
     }),
   ).rejects.toMatchObject({ cause: { message: expect.stringContaining("Reconnect to edit") } });
   expect(f.outbox.pending()).toEqual([]);
+});
+
+it("a cleared session keeps the replay state its queued changes need (sst-3j3j)", async () => {
+  const f = await setup();
+  const url = `${storage}tasks/x.ttl`;
+  f.offline.confirm(url, '"tasks-offline-1"', '"7"');
+  f.offline.markApplied("entry-1");
+  f.offline.clear();
+  await expect(f.offline.fetch(url)).rejects.toThrow("no longer active");
+  const next = new TasksOffline(f.offlineOptions);
+  expect(next.baseEtag(url, '"tasks-offline-1"')).toBe('"7"');
+  expect(next.wasApplied("entry-1")).toBe(true);
+  // Nothing to keep: the record goes.
+  const empty = await setup();
+  empty.offline.clear();
+  expect(empty.offlineOptions.storage.getItem(cacheKey)).toBeNull();
 });

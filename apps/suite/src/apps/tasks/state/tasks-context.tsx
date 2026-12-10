@@ -22,7 +22,7 @@ import { ensurePrivateIndexAccess, ensurePrivateTasksAccess, supportsTasksSharin
 import { pendingDeletes } from "./actions";
 import { archiveJournal, archiveJournalKey, localStorageOrUndefined } from "./archive-journal";
 import { completionVisuals } from "./completion-visuals";
-import { OfflineTaskStore } from "./offline";
+import { failureMessage, OfflineTaskStore } from "./offline";
 import { TasksConflicts, useTasksOffline } from "./offline-session";
 import {
   setPreferencesIdentity,
@@ -56,9 +56,7 @@ function useTasksValue(session: PodSession) {
         toast.error(
           classifyError(error) === "conflict"
             ? "Changed elsewhere — refreshed"
-            : error instanceof Error
-              ? error.message
-              : "Couldn't save your changes",
+            : failureMessage(error),
           { action: { label: "Retry", onClick: retry } },
         );
       },

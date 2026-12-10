@@ -13,7 +13,7 @@ import type { TaskStore } from "../lib/model/store";
 import { createTask, TaskItem, taskDetails, validateTask } from "../lib/model/task";
 import { TaskTracker } from "../lib/model/tracker";
 import { archiveJournalKey } from "./archive-journal";
-import { CACHE_PREFIX, cacheKey } from "./offline-cache-key";
+import { CACHE_PREFIX, cacheKey, purgeCacheKey, replayStateOnly } from "./offline-cache-key";
 
 export const TASKS_REPLAY = "tasks.intent.v1";
 export const DEPENDENCY_MESSAGE = "An earlier Tasks change must sync first";
@@ -38,7 +38,9 @@ export function clearTasksCache(
 /** Remove cached Tasks documents of every account that is no longer signed in. */
 export function purgeStaleTasksCaches(
   knownWebIds: Iterable<string>,
-  storage: Pick<Storage, "key" | "length" | "removeItem"> | undefined = safeStorage(),
+  storage:
+    | Pick<Storage, "key" | "length" | "getItem" | "setItem" | "removeItem">
+    | undefined = safeStorage(),
 ) {
   if (!storage) return;
   const known = new Set(knownWebIds);
@@ -49,7 +51,7 @@ export function purgeStaleTasksCaches(
       if (!key?.startsWith(CACHE_PREFIX)) continue;
       if (!known.has(key.slice(CACHE_PREFIX.length).split("\u0000")[0] ?? "")) stale.push(key);
     }
-    for (const key of stale) storage.removeItem(key);
+    for (const key of stale) purgeCacheKey(storage, key);
   } catch {
     /* Unavailable storage. */
   }
@@ -101,6 +103,22 @@ const intentSchema = z.object({
   revision: z.string(),
 });
 type Saved = z.infer<typeof savedSchema>;
+/**
+ * A write Tasks refuses to queue while offline. Its message is for the person: the model's
+ * transport wraps it as a network ModelError, and `failureMessage` unwraps it again.
+ */
+export class OfflineRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OfflineRefusal";
+  }
+}
+/** The text of a failed change's toast (sst-3j3j: never the generic transport text for a refusal). */
+export function failureMessage(error: unknown): string {
+  if (error instanceof ModelError && error.cause instanceof OfflineRefusal)
+    return error.cause.message;
+  return error instanceof Error ? error.message : "Couldn't save your changes";
+}
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const networkError = (error: unknown) => error instanceof TypeError;
 const conflictError = (url: string, etag: string | null = null) =>
@@ -225,15 +243,25 @@ export class TasksOffline {
       /* Read caching is best effort; writes are durable in the shell outbox. */
     }
   }
+  /**
+   * Drop the cached documents. The replay state of queued changes stays in storage: the shell
+   * keeps them across a switch or sign-out, and their replay needs it (sst-3j3j).
+   */
   clear() {
     this.cleared = true;
     this.documents.clear();
     this.versions.clear();
-    this.validators.clear();
-    this.applied.clear();
     this.changes.clear();
     try {
-      this.options.storage?.removeItem(this.key);
+      const kept = replayStateOnly(
+        JSON.stringify({
+          webId: this.options.webId,
+          validators: Object.fromEntries(this.validators),
+          applied: [...this.applied].slice(-APPLIED_LIMIT),
+        }),
+      );
+      if (kept === undefined) this.options.storage?.removeItem(this.key);
+      else this.options.storage?.setItem(this.key, kept);
     } catch {
       /* Unavailable storage. */
     }
@@ -391,7 +419,7 @@ export class TasksOffline {
     if (!this.ownStorage(url)) {
       // A move whose earlier step queued must not run this step ahead of it.
       if (this.options.online() && !this.scope?.length) return this.options.fetch(input, init);
-      throw new Error("Reconnect to edit a project shared from another pod");
+      throw new OfflineRefusal("Reconnect to edit a project shared from another pod");
     }
     const after = method === "PUT" ? String(init?.body ?? "") : null;
     const dataset =
@@ -429,7 +457,7 @@ export class TasksOffline {
         from.isTracker &&
         (!equal(from.parent, tracker.parent) || !equal(from.savedViews, tracker.savedViews))
       )
-        throw new Error("Reconnect to change this project's nesting or saved views");
+        throw new OfflineRefusal("Reconnect to change this project's nesting or saved views");
     }
     const intent = {
       url,
@@ -767,7 +795,7 @@ export class OfflineTaskStore extends IssuesTaskStore {
   }
   /** A half-queued delete replays task DELETEs after the UI rolled back; refuse before any write. */
   override async deleteProject(...args: Parameters<TaskStore["deleteProject"]>) {
-    if (!this.online()) throw new Error("Reconnect to delete this project");
+    if (!this.online()) throw new OfflineRefusal("Reconnect to delete this project");
     return super.deleteProject(...args);
   }
   override async bootstrapInbox() {
