@@ -1139,7 +1139,11 @@ instructions, a DOCTYPE or attribute values is neither a time nor the end of the
 `<time>` under any other element (a stray `<trkpt>`, `<extensions>`) is never used, and a
 header with a mismatched end tag, markup that never ends, or one nesting more than 32
 elements (`MAX_GPX_HEADER_DEPTH`, which keeps the scan's memory constant), gives no time. A
-look-alike element (`<trkö>`) neither ends the header nor supplies its time.
+look-alike element (`<trkö>`) neither ends the header nor supplies its time. The time's own
+text is read as a track point's is: its end tag may hold white space (`</time >`), comments
+and processing instructions inside it are dropped, and a CDATA section there is its text
+(`<time><![CDATA[2020-02-02T00:00:00Z]]></time>`). An empty time, or one holding an element or
+a bare `<`, gives no time.
 
 Tracks are read from the same markup, in place (`src/garmin/gpx.ts`: one scanner shared with
 the header, one pass, no rewritten copy of the file): a `<trk>` or `<trkpt>` written inside a

@@ -385,8 +385,9 @@ describe("garmin GPX with sparse tracks", () => {
     expect(gpxHeaderTime(`<gpx><time a="1"> 2021&#45;03-04 </time>`)).toBe("2021-03-04");
     expect(gpxHeaderTime(`<time>${time}</time>`)).toBe(time);
     expect(gpxHeaderTime(`<metadata><time>${time}</time>`)).toBe(time);
-    // Markup inside the element, or no end tag at all.
-    expect(gpxHeaderTime(`<gpx><time>${time}<!-- c --></time>`)).toBeUndefined();
+    // A comment inside the element is dropped (it used to hide the time).
+    expect(gpxHeaderTime(`<gpx><time>${time}<!-- c --></time>`)).toBe(time);
+    // An element inside it, or no end tag at all.
     expect(gpxHeaderTime(`<gpx><time><b>${time}</b></time>`)).toBeUndefined();
     expect(gpxHeaderTime(`</time><gpx><time>${time}`)).toBeUndefined();
     // An end tag that closes nothing, or the wrong element.

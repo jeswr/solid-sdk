@@ -46,6 +46,32 @@ const track = (name: string, lat = 1) =>
 const bare = { type: undefined, distance: undefined };
 const at10 = { ...bare, start: "2020-01-01T10:00:00.000Z" };
 
+describe("garmin GPX header time is read like a point time", () => {
+  it.each([
+    ["white space in the end tag", "<time>2020-02-02T00:00:00Z</time >"],
+    ["a CDATA section", "<time><![CDATA[2020-02-02T00:00:00Z]]></time>"],
+    ["a trailing comment", "<time>2020-02-02T00:00:00Z<!-- c --></time>"],
+  ])("starts an untimed track at a header time with %s", async (_name, time) => {
+    const result = await read(
+      `<gpx><metadata>${time}</metadata><trk><name>R</name><trkseg><trkpt lat="1" lon="1"/><trkpt lat="2" lon="2"/></trkseg></trk></gpx>`,
+    );
+    expect(result).toEqual({
+      activities: [
+        { name: "R", type: undefined, start: "2020-02-02T00:00:00.000Z", distance: "157.23 km" },
+      ],
+      ...clean,
+    });
+  });
+  it("leaves the track without a start when the time is only in a comment", async () => {
+    const result = await read(
+      `<gpx><metadata><time><!-- 2020-02-02T00:00:00Z --></time></metadata><trk><name>R</name><trkseg><trkpt lat="1" lon="1"/><trkpt lat="2" lon="2"/></trkseg></trk></gpx>`,
+    );
+    expect(result.activities).toEqual([
+      { name: "R", type: undefined, start: undefined, distance: "157.23 km" },
+    ]);
+  });
+});
+
 describe("garmin GPX element names are compared whole", () => {
   it("does not read an extension element whose name starts like <trk> as a track", async () => {
     // Well formed, and read this way before the reader knew about comments: one activity.

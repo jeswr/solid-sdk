@@ -232,6 +232,43 @@ describe("gpxHeaderTime on the shared scanner", () => {
   it("takes no time from a header with an unfinished tag", () => {
     expect(gpxHeaderTime(`<gpx><link <time>${time}</time>`)).toBeUndefined();
   });
+  it("reads a time whose end tag holds white space", () => {
+    expect(gpxHeaderTime(`<gpx><metadata><time>${time}</time ></metadata>`)).toBe(time);
+    expect(gpxHeaderTime(`<gpx><time\n>\n ${time} </time\r\n\t></gpx>`)).toBe(time);
+    expect(gpxHeaderTime(`<g:gpx><g:metadata><g:time >${time}</g:time ></g:metadata>`)).toBe(time);
+  });
+  it("reads a time given as CDATA, or cut by comments and processing instructions", () => {
+    expect(gpxHeaderTime(`<gpx><metadata><time><![CDATA[${time}]]></time>`)).toBe(time);
+    expect(gpxHeaderTime(`<gpx><time> <![CDATA[2021-03-04]]>T05:06:07Z\n</time>`)).toBe(time);
+    expect(gpxHeaderTime(`<gpx><metadata><time>${time}<!-- c --></time>`)).toBe(time);
+    expect(gpxHeaderTime(`<gpx><time><!-- a -->2021-03-04<?p x?>T05:06:07Z</time>`)).toBe(time);
+    // References are decoded in text and stay literal in CDATA.
+    expect(gpxHeaderTime("<gpx><time>&#50;021<![CDATA[&#50;]]></time>")).toBe("2021&#50;");
+    // More pieces than one batch holds.
+    expect(gpxHeaderTime(`<gpx><time>${"1<!---->".repeat(2500)}</time>`)).toBe("1".repeat(2500));
+  });
+  it("never takes the time from hidden content", () => {
+    expect(gpxHeaderTime("<gpx><time><!-- 1999-01-01T00:00:00Z --></time>")).toBeUndefined();
+    expect(gpxHeaderTime("<gpx><time><?t 1999-01-01T00:00:00Z ?></time>")).toBeUndefined();
+    expect(gpxHeaderTime(`<gpx><time><!-- 1999 -->${time}<?t 1999 ?></time>`)).toBe(time);
+    expect(gpxHeaderTime(`<gpx><time a="1999-01-01T00:00:00Z">${time}</time>`)).toBe(time);
+    // A time closed only inside a comment, CDATA section or attribute value is not closed.
+    expect(gpxHeaderTime(`<gpx><time>${time}<!-- </time> -->`)).toBeUndefined();
+    expect(gpxHeaderTime(`<gpx><time>${time}<![CDATA[</time>]]>`)).toBeUndefined();
+    expect(gpxHeaderTime(`<gpx><time><![CDATA[${time}]]`)).toBeUndefined();
+    expect(gpxHeaderTime(`<gpx><time>${time}<!-- never ends </time>`)).toBeUndefined();
+    // An empty time, and one that holds an element or a stray "<", give nothing.
+    expect(gpxHeaderTime("<gpx><time> <!-- c --> </time>")).toBeUndefined();
+    expect(gpxHeaderTime("<gpx><time><![CDATA[]]></time>")).toBeUndefined();
+    expect(gpxHeaderTime(`<gpx><time><b>${time}</b></time>`)).toBeUndefined();
+    expect(gpxHeaderTime(`<gpx><time>${time}<b/></time>`)).toBeUndefined();
+    expect(gpxHeaderTime(`<gpx><time>${time} < 5</time>`)).toBeUndefined();
+    expect(gpxHeaderTime(`<gpx><time>${time}</tim></time>`)).toBeUndefined();
+    expect(gpxHeaderTime(`<gpx><time>${time}`)).toBeUndefined();
+    // The end tag is the start tag's own name, prefix included.
+    expect(gpxHeaderTime(`<g:gpx><g:time>${time}</time >`)).toBeUndefined();
+    expect(gpxHeaderTime(`<g:gpx><time>${time}</g:time>`)).toBeUndefined();
+  });
 });
 
 describe("readGpxTracks", () => {

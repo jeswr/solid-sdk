@@ -211,7 +211,9 @@ export const MAX_GPX_HEADER_DEPTH = 32;
 /**
  * The file's own time: the text of the first `<time>` that is a child of `<gpx>` (GPX 1.0) or
  * of `<metadata>` (GPX 1.1) and comes before the first track, waypoint or route. `undefined`
- * when there is none, or when that element holds markup.
+ * when there is none, or when that element is empty or holds an element. Comments and
+ * processing instructions inside it are dropped, a CDATA section there is text, and its end
+ * tag may hold white space (`</time >`), as for a track point's time.
  *
  * The header is read as markup, in one pass. Comments, CDATA sections, processing
  * instructions, declarations (DOCTYPE) and quoted attribute values are skipped, so text inside
@@ -242,14 +244,31 @@ export function gpxHeaderTime(xml: string): string | undefined {
       if (scan.selfClosing) continue;
       // Only a short path can match: never join a deep (hostile) one.
       if (scan.name === "time" && path.length <= 2 && HEADER_TIME_PARENTS.has(path.join("/"))) {
-        const end = xml.indexOf("<", scan.end);
-        if (end < 0 || !xml.startsWith(`</${scan.raw}>`, end)) return undefined;
-        return decodeXmlEntities(xml.slice(scan.end, end)).trim();
+        return headerTimeText(scan, kind);
       }
       if (open.length >= MAX_GPX_HEADER_DEPTH) return undefined;
       open.push(scan.raw);
       path.push(scan.name);
     }
+  }
+}
+
+/**
+ * The text of the header `<time>` whose start tag the scanner is at: what a track point's time
+ * gets (`GpxLeaf`), with the end tag required. Comments and processing instructions in it are
+ * dropped, a CDATA section is its literal text, and its end tag is the start tag's own name
+ * (white space before the `>` allowed). `undefined` when the element is empty, holds an
+ * element or a stray `<`, is closed by another name, or never ends.
+ */
+function headerTimeText(scan: GpxScanner, start: GpxTokenKind): string | undefined {
+  const raw = scan.raw;
+  const leaf = new GpxLeaf("time");
+  leaf.feed(scan, start);
+  for (;;) {
+    const kind = scan.next();
+    if (kind === GpxToken.Close && scan.raw === raw) return leaf.close(scan.xml, scan.start);
+    if (kind !== GpxToken.Hidden && kind !== GpxToken.Cdata) return undefined;
+    leaf.feed(scan, kind);
   }
 }
 
