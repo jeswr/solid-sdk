@@ -111,13 +111,14 @@ but the 34-byte STREAMINFO block (tags and pictures live in other blocks); other
 Retained leaf boxes keep only the bytes their own fields define; trailing bytes are zero-filled.
 Trimmed exactly: `ftyp` and `styp` (to a whole number of 4-byte brands), `mvhd`, `tkhd`, `mdhd`
 (versions 0 and 1), `mehd`, `tfdt`, `vmhd`, `smhd`, `mfhd`, `mfro`, `stts`, `ctts`, `stss`,
-`stps`, `elst` and `sidx` (lengths from their own counts). Their lengths are checked: a box
+`stps`, `elst`, `sidx`, `cslg` (versions 0 and 1) and `tfra` (entry sizes from its own
+length fields), and `colr` (`nclx` 11 bytes, `nclc` 10, an ICC `prof`/`rICC` profile to the size
+it declares; other colour kinds stay whole) (sst-vp5y). Their lengths are checked: a box
 shorter than its fields is refused. Already exact elsewhere: `stsc`, `stsz`/`stz2`, `stco`/`co64`,
 `trex`, `tfhd`, `trun`, `hdlr` (name zeroed), `dref` entries and visual compressor names.
-Still kept whole (opaque, not trimmed): `colr` (an ICC profile may carry free text), `esds`
-beyond its object type, `avcC`/`hvcC`/`av1C`/`dvcC`/`vpcC`, `dOps`, `alac`, `dac3`/`dec3`,
-`btrt`, `pasp`, `clap`, `fiel`, `gama`, `chan`, `mdcv`, `clli`, `sgpd`, `sbgp`, `trep`, `tfra`,
-`cslg`, `sdtp`, `stsh`, `subs`, `saiz`, `saio`, `nmhd`, `gmin`, `gmhd`/`tmcd` children, the brand
+Still kept whole (opaque, not trimmed): the ICC profile inside `colr` (its tags may carry free
+text), `esds` beyond its single DecoderConfigDescriptor's object type (a second one refuses), `avcC`/`hvcC`/`av1C`/`dvcC`/`vpcC`, `dOps`, `alac`, `dac3`/`dec3`,
+`btrt`, `pasp`, `clap`, `fiel`, `gama`, `chan`, `mdcv`, `clli`, `sgpd`, `sbgp`, `trep`, `sdtp`, `stsh`, `subs`, `saiz`, `saio`, `nmhd`, `gmin`, `gmhd`/`tmcd` children, the brand
 list of `ftyp`/`styp`, 12 bytes of `hdlr`, and the 4-byte vendor field of visual entries.
 
 The codec bitstreams of retained audio/video samples are not inspected: embedded metadata such
