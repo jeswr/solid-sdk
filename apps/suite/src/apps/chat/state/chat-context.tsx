@@ -432,6 +432,13 @@ export function useChatActions() {
           invalidate();
         }
       },
+      async deleteAttachment(url: string, file: string) {
+        try {
+          await client.deleteAttachment(url, file);
+        } finally {
+          invalidate();
+        }
+      },
       async leave(url: string) {
         await client.leave(url);
         invalidate();

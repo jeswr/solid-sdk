@@ -23,6 +23,7 @@ import {
   ChatModelError,
   countUnread,
   createRoom as createModelRoom,
+  deleteAttachment as deleteModelAttachment,
   deleteOwnMessage,
   httpIri,
   isStrongEtag,
@@ -142,6 +143,11 @@ function displayMessage(message: ChatMessage): Message {
     edited: !deleted && message.updated !== undefined,
     reactions: [],
   };
+}
+/** Whether a file in the room's Files list is one `webId` attached (and so may delete). */
+export function ownAttachment(room: Room, webId: string, file: string): boolean {
+  const own = room.memberContainers?.find((member) => member.owner === webId);
+  return !!own && file.startsWith(own.url) && !file.slice(own.url.length).includes("/");
 }
 function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>): Room {
   return {
@@ -988,6 +994,11 @@ export class ChatClient {
   async attach(room: string, file: Blob & { name: string }): Promise<string> {
     assertWithinPodScope(this.storageUrl, roomContainer(room));
     return uploadAttachment(this.fetch, room, this.webId, file);
+  }
+  /** Delete a file this account attached to the room (see `ownAttachment`). */
+  async deleteAttachment(room: string, url: string): Promise<void> {
+    assertWithinPodScope(this.storageUrl, roomContainer(room));
+    await deleteModelAttachment(this.fetch, room, this.webId, url);
   }
   async files(room: string) {
     return (await loadRoomFiles(this.fetch, room, { reader: this.webId, map: this.readMap })).files;

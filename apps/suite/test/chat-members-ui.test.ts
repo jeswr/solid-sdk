@@ -114,3 +114,28 @@ it("keeps the room marked for an access check when removal can't be confirmed", 
   );
   await act(() => undefined);
 });
+
+it("deletes the reader's own attachment from the Files list after confirmation", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Team", members: [BOB] });
+  const file = Object.assign(new Blob(["x"], { type: "text/plain" }), { name: "plan.pdf" });
+  const mine = await client.attach(room.url, file);
+  const { pane } = await details(room.url);
+  await vi.waitFor(() => expect(pane().textContent).toContain("plan.pdf"));
+  const { toast } = await import("@jeswr/suite-ui");
+  const error = vi.spyOn(toast, "error");
+  const failing = vi
+    .spyOn(ChatClient.prototype, "deleteAttachment")
+    .mockRejectedValueOnce(new Error("offline"));
+  await click(buttons(pane(), "Delete")[0] as Element);
+  expect(dialog()?.textContent).toContain("Delete plan.pdf?");
+  await click(buttons(dialog() as HTMLElement, "Delete")[0] as Element);
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(error).toHaveBeenCalledWith("Couldn't delete the file. Try again.");
+  expect(pane().textContent).toContain("plan.pdf");
+  failing.mockRestore();
+  await click(buttons(pane(), "Delete")[0] as Element);
+  await click(buttons(dialog() as HTMLElement, "Delete")[0] as Element);
+  await vi.waitFor(() => expect(pane().textContent).toContain("No files in this room."));
+  expect(await client.files(room.url)).not.toContain(mine);
+});

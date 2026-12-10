@@ -21,7 +21,7 @@ import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
-import { classifyChatError, type Room } from "../lib/client";
+import { classifyChatError, ownAttachment, type Room } from "../lib/client";
 import {
   ChatProvider,
   useAsync,
@@ -31,7 +31,7 @@ import {
   useUnread,
 } from "../state/chat-context";
 import { Invitations } from "./invitations";
-import { canRemoveMember, RemoveMember } from "./members";
+import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
 import { ChatSearchField } from "./search-field";
 import { ChatShortcuts } from "./shortcuts";
 
@@ -224,6 +224,9 @@ function Details({ url }: { url: string }) {
               <Link href={`/drive/p/${encodeRef(file)}`}>
                 {new URL(file).pathname.split("/").at(-1) || "File"}
               </Link>
+              {room.data && ownAttachment(room.data, session.webId, file) && (
+                <DeleteFile room={room.data} file={file} />
+              )}
             </li>
           ))}
         </ul>

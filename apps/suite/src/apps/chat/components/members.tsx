@@ -16,6 +16,7 @@ import { type ReactNode, useState } from "react";
 import { RequiresOnline } from "@/shell/sync/requires-online";
 import type { Room } from "../lib/client";
 import { ChatModelError } from "../lib/model";
+import { attachmentLabel } from "../lib/text";
 import { useChatActions } from "../state/chat-context";
 
 /** Whether `actor` may take `member` off the room's list: its creator, in a named v2 room. */
@@ -28,9 +29,69 @@ export function canRemoveMember(room: Room, actor: string, member: string): bool
   );
 }
 
+/** A details-pane action that needs a connection and a confirmation before it runs. */
+function ConfirmAction({
+  label,
+  title,
+  description,
+  busyLabel,
+  run,
+  done,
+  failed,
+}: {
+  label: string;
+  title: ReactNode;
+  description: string;
+  busyLabel: string;
+  run: () => Promise<unknown>;
+  done: string;
+  failed: (error: unknown) => string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <RequiresOnline>
+        <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
+          {label}
+        </Button>
+      </RequiresOnline>
+      <AlertDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{title}</AlertDialogTitle>
+            <AlertDialogDescription>{description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy}
+              onClick={(event) => {
+                event.preventDefault();
+                setBusy(true);
+                void run()
+                  .then(
+                    () => toast.success(done),
+                    (error: unknown) => toast.error(failed(error)),
+                  )
+                  .finally(() => {
+                    setBusy(false);
+                    setOpen(false);
+                  });
+              }}
+            >
+              {busy ? busyLabel : label}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
 /**
- * The creator's Remove control for one member, with a confirmation. The person loses access to
- * the room; what they already posted stays in its history.
+ * The creator's Remove control for one member. The person loses access to the room; what they
+ * already posted stays in its history.
  */
 export function RemoveMember({
   room,
@@ -42,55 +103,35 @@ export function RemoveMember({
   name: ReactNode;
 }) {
   const actions = useChatActions();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   return (
-    <>
-      <RequiresOnline>
-        <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
-          Remove
-        </Button>
-      </RequiresOnline>
-      <AlertDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove {name} from this room?</AlertDialogTitle>
-            <AlertDialogDescription>
-              They will no longer be able to read or post here. Messages they already sent stay in
-              the conversation.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy}
-              onClick={(event) => {
-                event.preventDefault();
-                setBusy(true);
-                void actions
-                  .removeMembers(room.url, [webId])
-                  .then(
-                    () => {
-                      toast.success("Removed from this room");
-                      setOpen(false);
-                    },
-                    (failure: unknown) => {
-                      setOpen(false);
-                      toast.error(
-                        failure instanceof ChatModelError && failure.code === "access-unverified"
-                          ? "Removed from the member list, but couldn't confirm their access was removed. Check access from Add people."
-                          : "Couldn't remove this person. Try again.",
-                      );
-                    },
-                  )
-                  .finally(() => setBusy(false));
-              }}
-            >
-              {busy ? "Removing…" : "Remove"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+    <ConfirmAction
+      label="Remove"
+      busyLabel="Removing…"
+      title={<>Remove {name} from this room?</>}
+      description="They will no longer be able to read or post here. Messages they already sent stay in the conversation."
+      run={() => actions.removeMembers(room.url, [webId])}
+      done="Removed from this room"
+      failed={(failure) =>
+        failure instanceof ChatModelError && failure.code === "access-unverified"
+          ? "Removed from the member list, but couldn't confirm their access was removed. Check access from Add people."
+          : "Couldn't remove this person. Try again."
+      }
+    />
+  );
+}
+
+/** Delete a file the reader attached. Messages that linked to it keep a link that no longer opens. */
+export function DeleteFile({ room, file }: { room: Room; file: string }) {
+  const actions = useChatActions();
+  return (
+    <ConfirmAction
+      label="Delete"
+      busyLabel="Deleting…"
+      title={`Delete ${attachmentLabel(file)}?`}
+      description="Everyone in this room loses the file. Messages that link to it will show a link that no longer opens. This can't be undone."
+      run={() => actions.deleteAttachment(room.url, file)}
+      done="File deleted"
+      failed={() => "Couldn't delete the file. Try again."}
+    />
   );
 }

@@ -278,6 +278,38 @@ export async function uploadAttachment(
   );
   return url;
 }
+/**
+ * Delete a file the actor attached in a member-container (v2) room: only a file directly in their
+ * own member container, never chat data, an ACL or a folder. Messages that link to it keep the
+ * link. A file that is already gone counts as deleted.
+ */
+export async function deleteAttachment(
+  fetch: typeof globalThis.fetch,
+  room: string,
+  actor: string,
+  url: string,
+): Promise<void> {
+  const base = roomContainer(room);
+  const layout = await roomLayout(fetch, room);
+  // A v1 room's files share one container, with no record of who attached which.
+  if (layout?.memberContainers === undefined) throw new ChatModelError("invalid-input");
+  const container = ownContainer(room, layout, actor);
+  const target = new URL(url);
+  const name = url.slice(container.length);
+  if (
+    target.href !== url ||
+    target.search ||
+    target.hash ||
+    !url.startsWith(container) ||
+    // Names Chat gives uploads only: one segment, no escapes, never chat data or an ACL.
+    attachmentName(name) !== name
+  )
+    throw new ChatModelError("invalid-input");
+  const response = await scoped(fetch, base)(assertWithinPodScope(container, url), {
+    method: "DELETE",
+  });
+  if (response.status !== 404) checked(response);
+}
 async function ensureDayParents(fetch: typeof globalThis.fetch, base: string, url: string) {
   const month = new URL("./", url).href;
   await ensureContainer(fetch, base, new URL("../", month).href);
