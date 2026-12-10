@@ -225,3 +225,21 @@ it("knows the device is offline from the shell or the browser", () => {
   vi.stubGlobal("navigator", undefined);
   expect(deviceOffline("online")).toBe(false);
 });
+
+it("drops the least recently read events over the cap, never the calendar list or current window", async () => {
+  const storage = new MemoryStorage();
+  // Four of these fit in the copy beside the calendar list; five do not.
+  const body = "x".repeat(500_000);
+  const fetch = vi.fn(async (input: RequestInfo | URL) =>
+    String(input) === WORK ? new Response("list") : new Response(body),
+  );
+  const cache = new CalendarReadCache({ webId: WEBID, storageUrl: ROOT, fetch }, storage, {
+    enabled: true,
+    offline: () => true,
+  });
+  const event = (month: number) => `${ROOT}calendar/work/${month}.ttl`;
+  await cache.track((account) => account.fetch(WORK), "calendars");
+  for (const month of [1, 2, 3, 4, 5])
+    await cache.track((account) => account.fetch(event(month)), "window");
+  expect(saved(storage)).toEqual([WORK, event(2), event(3), event(4), event(5)]);
+});

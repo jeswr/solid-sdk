@@ -21,6 +21,9 @@ describe("shell toast region", () => {
   ])("defers to the app's own toaster on %s", (path) => expect(ownsToaster(path)).toBe(true));
   it.each([
     "/calendar",
+    // Notes has no toast region of its own: the shell's persists when the route leaves /notes.
+    "/notes",
+    "/notes/search",
     "/photosynth",
     "/settings",
     "/taskslist",

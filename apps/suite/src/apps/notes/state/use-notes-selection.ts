@@ -13,6 +13,7 @@ import {
   notesBulkActions,
 } from "../lib/bulk";
 import type { StoredNote } from "../lib/model/store";
+import { queueErrorMessage } from "../lib/offline/change-queue";
 import { useNotesContext } from "./notes-context";
 
 type BulkFailure = {
@@ -191,6 +192,10 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
     if (failed)
       toast.error(bulkFailureMessage(failed.failed.length, failed.total, failed.action), {
         id: failureToast,
+        // Notes with as many changes waiting as this device keeps say so.
+        description: failed.failed
+          .map(({ error }) => queueErrorMessage(error, ""))
+          .find((message) => message !== ""),
         duration: Infinity,
         action: { label: "Retry", onClick: () => retry(failed) },
       });

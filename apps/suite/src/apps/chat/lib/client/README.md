@@ -40,7 +40,12 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   (`countUnsentChat`), with a Discard action (`discardUnsentChat`). The queue is per WebID and
   storage and is left out while another account on both still signs in; drafts and legacy copies
   are per WebID, so they are counted once, and only when no account of that WebID remains.
-  Resetting the demo pod deletes the demo account's unsent text outright.
+  Resetting the demo pod deletes the demo account's unsent text outright. A discard also
+  reaches queues under older spellings of the storage root (only their rows for this root),
+  deletes each queue's database once it is empty (under the queue's Web Lock, so never with a
+  row another tab just queued; without Web Locks the empty database stays), and runs under the
+  one-time move's lock, so a move in another tab cannot write back a row it read before the
+  discard. A former-namespace row whose body reads as missing is dropped by the move.
   A resend reporting `ChatModelError("duplicate")` confirms delivery. Web Locks serialize
   replay across tabs; without them the SDK serializes within a realm, and the model's duplicate
   check and conditional day writes protect stable message identities during competing replays.

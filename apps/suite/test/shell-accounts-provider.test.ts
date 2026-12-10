@@ -1386,3 +1386,27 @@ it("retires reminders on screen at each session change and clears the tray at si
   await act(() => accounts.signOutAll());
   expect(reminders.clearTray).toHaveBeenCalledExactlyOnceWith(two.id);
 });
+
+it.each([
+  "signOut",
+  "signOutAll",
+] as const)("reports a failed sign-out notice at %s instead of leaving it unhandled (review L1)", async (action) => {
+  const failure = new Error("count failed");
+  chat.count.mockRejectedValue(failure);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await mount(
+      h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }),
+    );
+    await act(() => accounts[action]());
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        "Couldn't check for unsent changes after sign-out:",
+        failure,
+      ),
+    );
+    expect(notices.toast).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
+});

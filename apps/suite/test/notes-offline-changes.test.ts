@@ -5,18 +5,22 @@ import { NoteConflictError, NoteMoveBlockedError } from "../src/apps/notes/lib/m
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import {
   CHANGE_QUEUE_PREFIX,
+  coalesceNoteChanges,
   drainNoteChanges,
   hasQueuedChange,
   listNoteChanges,
+  MAX_QUEUED_CHANGES,
   type NoteChange,
   projectNoteChanges,
   QUEUEABLE_CHANGES,
   type QueuedNoteChange,
+  queueErrorMessage,
   queueNoteChange,
   rebaseNoteChanges,
   removeNoteChange,
   restoreNoteChange,
   skippedChangesMessage,
+  TooManyQueuedChangesError,
 } from "../src/apps/notes/lib/offline/change-queue";
 import { countQueuedNotesFor, discardQueuedCapturesFor } from "../src/apps/notes/lib/offline/keys";
 import { PodUnreachableError } from "../src/apps/notes/lib/offline/snapshot";
@@ -49,7 +53,7 @@ const queue = (
     change,
     now: new Date(at),
     id: `change-${(++ids).toString().padStart(4, "0")}`,
-  });
+  }) as QueuedNoteChange; // Undefined only when changes cancel out, as tests below check.
 
 beforeEach(() => {
   localStorage.clear();
@@ -351,14 +355,18 @@ it("keeps an entry's earlier state when storage refuses a rewrite", async () => 
   const setItem = vi.spyOn(proto(), "setItem");
   const apply = vi.fn(async (current: StoredNote, change: NoteChange) => {
     if (change.type === "archive") throw new PodUnreachableError(new TypeError("offline"));
-    setItem.mockImplementationOnce(() => {
+    // Storage refuses every later write: the progress and the next change's sent mark.
+    setItem.mockImplementation(() => {
       throw new Error("full");
     });
     return { ...current, etag: '"v2"' };
   });
   await drain(async () => note(), apply);
   setItem.mockRestore();
-  expect(listNoteChanges(localStorage, WEBID)[0]).toMatchObject({ etag: '"v1"' });
+  expect(listNoteChanges(localStorage, WEBID)[0]).toMatchObject({
+    etag: '"v1"',
+    sent: { etag: '"v1"' },
+  });
 });
 
 it("tells the person which changes were not made and why", () => {
@@ -437,5 +445,163 @@ it("tries once more when this device's own save lands between the read and the c
   });
   expect((await drain(async () => note(), gone)).skipped).toEqual([
     { title: "One", reason: "changed" },
+  ]);
+});
+
+const label = (name: string, type: "addLabel" | "removeLabel" = "addLabel"): NoteChange => ({
+  type,
+  label: name,
+});
+
+it("coalesces changes to the same label and moves that undo each other", () => {
+  expect(
+    coalesceNoteChanges([
+      label("Trip"),
+      { type: "archive" },
+      label("Home"),
+      label("Trip", "removeLabel"),
+      { type: "unarchive" },
+      { type: "trash" },
+      { type: "restore" },
+      { type: "archive" },
+      label("Home", "removeLabel"),
+    ]),
+  ).toEqual([label("Trip", "removeLabel"), { type: "archive" }, label("Home", "removeLabel")]);
+  // A move and its inverse in either order; a move after a different one stays.
+  expect(coalesceNoteChanges([{ type: "unarchive" }, { type: "archive" }])).toEqual([]);
+  expect(coalesceNoteChanges([{ type: "restore" }, { type: "trash" }])).toEqual([]);
+  expect(coalesceNoteChanges([{ type: "archive" }, { type: "trash" }])).toEqual([
+    { type: "archive" },
+    { type: "trash" },
+  ]);
+});
+
+it("keeps at most the cap of changes per note, saying so, and nothing for changes that cancel", () => {
+  const names = Array.from({ length: MAX_QUEUED_CHANGES }, (_, index) => `L${index}`);
+  queue(names.slice(0, 30).map((name) => label(name)));
+  // Changing a label already waiting replaces its change instead of adding one.
+  for (let round = 0; round < 3; round++) queue(names.slice(0, 30).map((name) => label(name)));
+  queue(names.slice(30).map((name) => label(name)));
+  expect(listNoteChanges(localStorage, WEBID)[0]?.changes).toHaveLength(MAX_QUEUED_CHANGES);
+  let refused: unknown;
+  try {
+    queue([label("One more"), label("And another")]);
+  } catch (error) {
+    refused = error;
+  }
+  expect(refused).toBeInstanceOf(TooManyQueuedChangesError);
+  expect(queueErrorMessage(refused, "fallback")).toBe(
+    `This note already has ${MAX_QUEUED_CHANGES} changes waiting on this device. Go online to save them, then try again.`,
+  );
+  expect(queueErrorMessage(new Error("full"), "fallback")).toBe("fallback");
+  // What was waiting is kept as it was; a list that fits after coalescing is still taken.
+  expect(listNoteChanges(localStorage, WEBID)[0]?.changes).toHaveLength(MAX_QUEUED_CHANGES);
+  queue(label("L0", "removeLabel"));
+  expect(listNoteChanges(localStorage, WEBID)[0]?.changes.at(-1)).toEqual(
+    label("L0", "removeLabel"),
+  );
+
+  localStorage.clear();
+  expect(queue({ type: "archive" }, { url: URL2 })).toMatchObject({
+    changes: [{ type: "archive" }],
+  });
+  expect(queue({ type: "unarchive" }, { url: URL2 })).toBeUndefined();
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
+  expect(queue([{ type: "trash" }, { type: "restore" }], { url: URL2 })).toBeUndefined();
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
+});
+
+const URL2 = "https://pod.example/notes/two.ttl";
+const lost = () => {
+  throw new PodUnreachableError(new TypeError("offline"));
+};
+
+it("counts a sent label change as made when its answer was lost and the note reads as it left it", async () => {
+  queue(label("Trip"));
+  queue({ type: "archive" });
+  // The pod makes the label change, but its answer never arrives.
+  const first = await drain(
+    async () => note(),
+    vi.fn(async () => lost()),
+  );
+  expect(first.stopped).toBe(true);
+  expect(listNoteChanges(localStorage, WEBID)[0]).toMatchObject({
+    sent: { etag: '"v1"', expected: expect.any(String) },
+  });
+  const apply = vi.fn(async (current: StoredNote) => ({ ...current, etag: '"v3"' }));
+  const landed = note({ labels: ["Work", "Trip"], etag: '"v2"' });
+  const result = await drain(async () => landed, apply);
+  expect(result).toMatchObject({ applied: 1, skipped: [] });
+  expect(apply).toHaveBeenCalledExactlyOnceWith(landed, { type: "archive" });
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
+
+  // The only change: nothing more to make.
+  queue(label("Trip"));
+  await drain(
+    async () => note(),
+    vi.fn(async () => lost()),
+  );
+  const none = vi.fn();
+  expect(await drain(async () => landed, none)).toMatchObject({ applied: 1, skipped: [] });
+  expect(none).not.toHaveBeenCalled();
+});
+
+it("still says a note was changed elsewhere when it reads otherwise than the sent change left it", async () => {
+  queue(label("Trip"));
+  queue({ type: "archive" });
+  await drain(
+    async () => note(),
+    vi.fn(async () => lost()),
+  );
+  const apply = vi.fn();
+  const edited = note({ labels: ["Work", "Trip"], body: "<p>Edited elsewhere</p>", etag: '"v2"' });
+  expect((await drain(async () => edited, apply)).skipped).toEqual([
+    { title: "One", reason: "changed" },
+  ]);
+  expect(apply).not.toHaveBeenCalled();
+  // A sent mark from an older version means nothing on this one.
+  queue({ type: "archive" }, { etag: '"v2"' });
+  await drain(
+    async () => note({ etag: '"v2"' }),
+    vi.fn(async () => lost()),
+  );
+  rebaseNoteChanges(localStorage, WEBID, URL1, '"v2"', '"v3"');
+  expect((await drain(async () => note({ etag: '"v4"' }), apply)).skipped).toEqual([
+    { title: "One", reason: "changed" },
+  ]);
+});
+
+it("keeps a sent change first when more changes are queued behind it", async () => {
+  queue(label("Trip"));
+  await drain(
+    async () => note(),
+    vi.fn(async () => lost()),
+  );
+  queue([label("Trip", "removeLabel"), { type: "archive" }, { type: "unarchive" }]);
+  expect(listNoteChanges(localStorage, WEBID)[0]?.changes).toEqual([
+    label("Trip"),
+    label("Trip", "removeLabel"),
+  ]);
+});
+
+it("reports a note gone after a sent move as possibly moved by it, not as moved elsewhere", async () => {
+  queue({ type: "archive" });
+  await drain(
+    async () => note(),
+    vi.fn(async () => lost()),
+  );
+  const result = await drain(async () => undefined, vi.fn());
+  expect(result.skipped).toEqual([{ title: "One", reason: "unconfirmed" }]);
+  expect(skippedChangesMessage(result.skipped)).toBe(
+    "A change you made offline wasn't made because the note was already moved or deleted, perhaps by this change (your pod's answer was lost): One. Review and try again.",
+  );
+  // A note gone before its label change was sent is still reported as gone.
+  queue(label("Trip"));
+  await drain(
+    async () => note(),
+    vi.fn(async () => lost()),
+  );
+  expect((await drain(async () => undefined, vi.fn())).skipped).toEqual([
+    { title: "One", reason: "gone" },
   ]);
 });

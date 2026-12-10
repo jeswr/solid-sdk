@@ -3,6 +3,7 @@ import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createOutbox, type Outbox } from "@jeswr/suite-sdk/offline";
 import { describe, expect, it, vi } from "vitest";
 import { messageSubject } from "../src/apps/chat/lib/model";
+import { countUnsentChat, discardUnsentChat } from "../src/apps/chat/state/discard-unsent";
 import {
   canonicalStorage,
   chatOutboxNamespace,
@@ -175,29 +176,84 @@ describe("one queue per storage root, however it is spelled (D8)", () => {
     expect(queue.snapshot().map((row) => row.status)).toEqual([undefined, undefined]);
   });
 
-  it("keeps a former row whose body cannot be read, or is missing, for the next mount (L4)", async () => {
+  it("keeps a former row whose body cannot be read for the next mount (L4)", async () => {
     await queueFormer("unreadable");
-    for (const failure of ["reject", "missing"] as const) {
-      const { queue, close } = current(
-        sender(),
-        () => false,
-        () => {
-          const outbox = createOutbox({ webId, idb, namespace: formerName() });
-          if (failure === "reject")
-            vi.spyOn(outbox, "localBody").mockRejectedValue(new DOMException("x", "UnknownError"));
-          else vi.spyOn(outbox, "localBody").mockResolvedValue(null);
-          return outbox;
-        },
-      );
-      await queue.ready;
-      expect(queue.snapshot()).toEqual([]);
-      close();
-      expect((await openFormer()).pending()).toHaveLength(1);
-    }
-    // Read normally, it moves over.
-    const { queue } = current();
+    const { queue, close } = current(
+      sender(),
+      () => false,
+      () => {
+        const outbox = createOutbox({ webId, idb, namespace: formerName() });
+        vi.spyOn(outbox, "localBody").mockRejectedValue(new DOMException("x", "UnknownError"));
+        return outbox;
+      },
+    );
     await queue.ready;
-    expect(queue.snapshot().map((row) => row.draft)).toEqual(["unreadable"]);
+    expect(queue.snapshot()).toEqual([]);
+    close();
+    expect((await openFormer()).pending()).toHaveLength(1);
+    // Read normally, it moves over.
+    const next = current();
+    await next.queue.ready;
+    expect(next.queue.snapshot().map((row) => row.draft)).toEqual(["unreadable"]);
+  });
+
+  it("drops a former row whose body was read and is missing, so it is not kept forever (PR 872 F4)", async () => {
+    await queueFormer("bodiless");
+    await queueFormer("whole");
+    const { queue } = current(
+      sender(),
+      () => false,
+      () => {
+        const outbox = createOutbox({ webId, idb, namespace: formerName() });
+        const read = outbox.localBody.bind(outbox);
+        // The first row's record has no body; the read itself succeeds.
+        let first = true;
+        vi.spyOn(outbox, "localBody").mockImplementation(async (id) => {
+          if (!first) return read(id);
+          first = false;
+          return null;
+        });
+        return outbox;
+      },
+    );
+    await queue.ready;
+    expect(queue.snapshot().map((row) => row.draft)).toEqual(["whole"]);
+    // Gone from the former queue, so it is neither retried on mount nor counted at sign-out.
+    expect((await openFormer()).pending()).toEqual([]);
+    expect(await countUnsentChat({ webId, storageUrl: spelled }, idb, false)).toBe(1);
+  });
+
+  it("a discard waits for a move in progress, so the row it read cannot come back (r8 L3)", async () => {
+    await queueFormer("racing");
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reading = () => {};
+    const read = new Promise<void>((resolve) => {
+      reading = resolve;
+    });
+    // Another tab's Chat is mid-move: it has read the former row and not yet queued it here.
+    const { queue } = current(sender(), undefined, () => {
+      const outbox = createOutbox({ webId, idb, namespace: formerName() });
+      const real = outbox.localBody.bind(outbox);
+      vi.spyOn(outbox, "localBody").mockImplementation(async (id) => {
+        const body = await real(id);
+        reading();
+        await gate;
+        return body;
+      });
+      return outbox;
+    });
+    await read;
+    const discarding = discardUnsentChat({ webId, storageUrl: spelled }, idb, false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await Promise.all([queue.ready, discarding]);
+    // Without the move's lock the discard would empty both queues first, and the move would
+    // then write the row it read into today's queue.
+    expect(await countUnsentChat({ webId, storageUrl: spelled }, idb, false)).toBe(0);
+    await vi.waitFor(() => expect(queue.snapshot()).toEqual([]));
   });
 
   it("accepts an intent whose root is spelled differently from this session's", async () => {

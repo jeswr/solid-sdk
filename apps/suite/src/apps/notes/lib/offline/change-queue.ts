@@ -28,6 +28,54 @@ export const QUEUEABLE_CHANGES: readonly NoteChangeType[] = [
   "removeLabel",
 ];
 
+/** The most changes one note keeps waiting on this device, after coalescing. */
+export const MAX_QUEUED_CHANGES = 50;
+
+/** A note already has as many changes waiting as this device keeps for one note. */
+export class TooManyQueuedChangesError extends Error {
+  constructor() {
+    super(
+      `This note already has ${MAX_QUEUED_CHANGES} changes waiting on this device. Go online to save them, then try again.`,
+    );
+    this.name = "TooManyQueuedChangesError";
+  }
+}
+
+/** The message to show when keeping a change failed: the cap's own, else `fallback`. */
+export const queueErrorMessage = (error: unknown, fallback: string) =>
+  error instanceof TooManyQueuedChangesError ? error.message : fallback;
+
+const INVERSE: Partial<Record<NoteChangeType, NoteChangeType>> = {
+  archive: "unarchive",
+  unarchive: "archive",
+  trash: "restore",
+  restore: "trash",
+};
+
+/**
+ * The fewest changes with the same effect, in the same order: a label change replaces an earlier
+ * change to the same label, and a move followed by its inverse (archive then unarchive, trash
+ * then restore, either way round, with only label changes between) is dropped, since the note
+ * ends where it started. Label changes never depend on where the note is, so neither changes the
+ * outcome of the rest.
+ */
+export function coalesceNoteChanges(changes: readonly NoteChange[]): NoteChange[] {
+  const kept: NoteChange[] = [];
+  for (const change of changes) {
+    if (change.type === "addLabel" || change.type === "removeLabel") {
+      const earlier = kept.findIndex((item) => "label" in item && item.label === change.label);
+      if (earlier >= 0) kept.splice(earlier, 1);
+      kept.push(change);
+      continue;
+    }
+    const lastMove = kept.findLastIndex((item) => !("label" in item));
+    if (lastMove >= 0 && INVERSE[kept[lastMove]?.type as NoteChangeType] === change.type)
+      kept.splice(lastMove, 1);
+    else kept.push(change);
+  }
+  return kept;
+}
+
 /** One note's waiting changes, made on the version of the note the person saw. */
 const entrySchema = z.object({
   version: z.literal(1),
@@ -37,9 +85,14 @@ const entrySchema = z.object({
   /** The version the changes were made on; a note changed since is never touched. */
   etag: z.string(),
   title: z.string(),
-  changes: z.array(changeSchema).min(1).max(50),
+  changes: z.array(changeSchema).min(1).max(MAX_QUEUED_CHANGES),
   queuedAt: z.string(),
   error: z.string().optional(),
+  /**
+   * The first change was sent to the pod on version `etag` and no answer has been recorded yet.
+   * `expected` is the note as it reads once that label change is made (`labelFingerprint`).
+   */
+  sent: z.object({ etag: z.string(), expected: z.string().optional() }).optional(),
 });
 export type QueuedNoteChange = z.infer<typeof entrySchema>;
 
@@ -80,7 +133,9 @@ export function listNoteChanges(storage: QueueStorage, webId: string): QueuedNot
 /**
  * Keep a change to a note on this device. A note that already has waiting changes made on the
  * same version gets this one added after them, so the changes are made in the order the person
- * made them. Throws when storage refuses it, even after `makeRoom`.
+ * made them, coalesced (`coalesceNoteChanges`); changes that cancel out leave nothing waiting
+ * (undefined). Throws `TooManyQueuedChangesError` past `MAX_QUEUED_CHANGES`, keeping what was
+ * already waiting, and throws when storage refuses it, even after `makeRoom`.
  */
 export function queueNoteChange(
   storage: QueueStorage,
@@ -93,15 +148,27 @@ export function queueNoteChange(
     id: string;
     makeRoom?: () => void;
   },
-): QueuedNoteChange {
+): QueuedNoteChange | undefined {
   const { webId, note } = options;
-  const changes = ([] as NoteChange[]).concat(options.change);
   if (note.etag === null) throw new Error("This note can't be changed until it is in your pod");
   const existing = listNoteChanges(storage, webId).find(
     (entry) => entry.url === note.url && entry.etag === note.etag && entry.error === undefined,
   );
+  const added = [options.change].flat();
+  // A change already sent to the pod stays first, as sent, whatever follows it.
+  const changes = existing?.sent
+    ? [
+        existing.changes[0] as NoteChange,
+        ...coalesceNoteChanges([...existing.changes.slice(1), ...added]),
+      ]
+    : coalesceNoteChanges([...(existing?.changes ?? []), ...added]);
+  if (changes.length > MAX_QUEUED_CHANGES) throw new TooManyQueuedChangesError();
+  if (!changes.length) {
+    if (existing) removeNoteChange(storage, existing);
+    return undefined;
+  }
   const entry: QueuedNoteChange = existing
-    ? { ...existing, changes: [...existing.changes, ...changes] }
+    ? { ...existing, changes }
     : {
         version: 1,
         id: options.id,
@@ -182,6 +249,21 @@ function applyChange(note: StoredNote, change: NoteChange): StoredNote {
   }
 }
 
+/**
+ * What a label change leaves of a note that only it changed: everything a save from elsewhere
+ * could touch (title, body, labels, location, reminder), but not its new version or date.
+ */
+function labelFingerprint(note: StoredNote): string {
+  return JSON.stringify([
+    note.title,
+    note.body,
+    [...note.labels].sort(),
+    note.location,
+    note.previous ?? null,
+    note.reminder ?? null,
+  ]);
+}
+
 /** Notes with waiting changes, marked, shown as they will be once the changes are made. */
 export function projectNoteChanges(
   notes: readonly StoredNote[],
@@ -201,7 +283,7 @@ export function projectNoteChanges(
 export const hasQueuedChange = (note: StoredNote) =>
   (note as StoredNote & { queuedChange?: boolean }).queuedChange === true;
 
-export type SkipReason = "changed" | "gone" | "shared";
+export type SkipReason = "changed" | "gone" | "shared" | "unconfirmed";
 export interface ChangeDrainResult {
   applied: number;
   failed: number;
@@ -217,6 +299,13 @@ const FAILED = "This change couldn't be made in your pod.";
  * deleted since the person changed it here, its changes are dropped and reported, never
  * forced. An unreachable pod stops the drain; progress within a note is kept, so a later try
  * picks up after the last change that was made.
+ *
+ * A change whose answer was lost (the pod made it, then could not be reached) would otherwise
+ * look like a change made elsewhere. Each change is marked as sent before it is made. On the
+ * next try, a note on another version that reads exactly as the sent label change leaves it
+ * (`labelFingerprint`) counts that change as made and goes on with the rest. A sent move moves
+ * the note to another address, which this queue cannot find: a note gone after a sent move is
+ * reported as "unconfirmed" (the move may have been made), never as moved or deleted elsewhere.
  */
 export async function drainNoteChanges(options: {
   storage: QueueStorage;
@@ -242,22 +331,42 @@ export async function drainNoteChanges(options: {
         return undefined;
       throw error;
     });
-    if (!note) return "gone" as const;
+    const sent = current.entry.sent?.etag === current.entry.etag ? current.entry.sent : undefined;
+    if (!note)
+      return sent && !("label" in (current.entry.changes[0] as NoteChange))
+        ? ("unconfirmed" as const)
+        : ("gone" as const);
     if (note.etag !== current.entry.etag) {
       // An edit saved from this device meanwhile may have moved the entry onto this version.
       const rebased = stored(current.entry.id);
-      if (rebased?.etag !== note.etag) return "changed" as const;
-      current.entry = { ...rebased, error: undefined };
+      if (rebased?.etag === note.etag) current.entry = { ...rebased, error: undefined };
+      else if (
+        sent?.expected !== undefined &&
+        sent.expected === labelFingerprint(note) &&
+        note.etag !== null
+      ) {
+        // The sent label change was made; only its answer was lost.
+        const rest = current.entry.changes.slice(1);
+        current.entry = { ...current.entry, etag: note.etag, changes: rest, sent: undefined };
+        if (rest.length) rewrite(storage, current.entry);
+      } else return "changed" as const;
     }
     while (current.entry.changes.length) {
       // Discarded (here or in another tab) part-way: make no more of its changes.
       if (!isQueued(storage, current.entry)) return "discarded" as const;
-      note = await options.apply(note, current.entry.changes[0] as NoteChange);
+      const change = current.entry.changes[0] as NoteChange;
+      if (note.etag !== null) {
+        const expected =
+          "label" in change ? labelFingerprint(applyChange(note, change)) : undefined;
+        current.entry = { ...current.entry, sent: { etag: note.etag, expected } };
+        rewrite(storage, current.entry);
+      }
+      note = await options.apply(note, change);
       const rest = current.entry.changes.slice(1);
       current.entry =
         rest.length && note.etag !== null
-          ? { ...current.entry, url: note.url, etag: note.etag, changes: rest }
-          : { ...current.entry, changes: rest };
+          ? { ...current.entry, url: note.url, etag: note.etag, changes: rest, sent: undefined }
+          : { ...current.entry, changes: rest, sent: undefined };
       if (rest.length && note.etag !== null) rewrite(storage, current.entry);
     }
     return "applied" as const;
@@ -303,6 +412,7 @@ const REASONS: Record<SkipReason, string> = {
   changed: "changed in your pod since",
   gone: "moved or deleted in your pod since",
   shared: "shared, and shared notes can't be moved",
+  unconfirmed: "already moved or deleted, perhaps by this change (your pod's answer was lost)",
 };
 
 /** What to tell the person about changes made offline that were not made. */

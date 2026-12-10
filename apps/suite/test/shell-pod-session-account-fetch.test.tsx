@@ -91,3 +91,66 @@ it("binds the app session to its account's own fetch and ends it on a switch", a
     `bob ${bob.storageUrl}x`,
   ]);
 });
+
+it("lets a keepalive teardown request outlive the app's provider, never its account", async () => {
+  localStorage.clear();
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: alice.id, accounts: [alice, bob] }),
+  );
+  const sent: string[] = [];
+  const backend: SessionBackend = {
+    kind: "solid",
+    restore: async () => alice,
+    restoreAll: async () => [alice, bob],
+    signIn: async () => alice,
+    signOut: async () => {},
+    onExpired: () => () => {},
+    fetchFor: (account: SuiteAccount) => async (input: RequestInfo | URL) => {
+      sent.push(`${account.id} ${String(input)}`);
+      return new Response(account.id);
+    },
+  };
+  let accounts!: ReturnType<typeof useAccounts>;
+  let session: PodSession | undefined;
+  function Probe() {
+    const state = usePodSessionState();
+    session = state.status === "ready" ? state.session : undefined;
+    return null;
+  }
+  // The app's provider unmounts (a move to another app) while the shell's accounts stay.
+  function Bridge({ app }: { app: boolean }) {
+    accounts = useAccounts();
+    return app ? (
+      <ShellPodSessionProvider accounts={accounts}>
+        <Probe />
+      </ShellPodSessionProvider>
+    ) : null;
+  }
+  const view = await mount(
+    <AccountsProvider backends={[backend]}>
+      <Bridge app />
+    </AccountsProvider>,
+  );
+  const asAlice = session;
+  if (!asAlice) throw new Error("Alice's session did not open");
+  expect(asAlice.active?.()).toBe(true);
+  await view.render(
+    <AccountsProvider backends={[backend]}>
+      <Bridge app={false} />
+    </AccountsProvider>,
+  );
+  expect(asAlice.active?.()).toBe(false);
+  await expect(asAlice.fetch(`${alice.storageUrl}poll`)).rejects.toThrow("Sign in to continue");
+  const flushed = await asAlice.fetch(`${alice.storageUrl}task`, {
+    method: "DELETE",
+    keepalive: true,
+  });
+  expect(await flushed.text()).toBe("alice");
+  // A switch still ends it: a keepalive request never goes out once Alice is not active.
+  await act(() => accounts.switchTo(bob.id));
+  await expect(
+    asAlice.fetch(`${alice.storageUrl}late`, { method: "DELETE", keepalive: true }),
+  ).rejects.toThrow("Sign in to continue");
+  expect(sent).toEqual([`alice ${alice.storageUrl}task`]);
+});
