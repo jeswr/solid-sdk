@@ -34,8 +34,13 @@ timeout) are verified owner-only with `checkOwnerOnly`, verify-only and never re
 the record is read as `"unverified"` with no `origin`, whatever trust it states, because anyone
 with Write or Append there could have planted it. A document in a sub-folder of `reservations/`
 is judged by its own container and is never `origin: "manual"`; the `trips/` folder, which holds
-trips, never confers trust on a booking. A later successful verification restores trust and
-clears the folder from `store.sharedFolders`. `load()` verifies `reservations/` once whether or
+trips, never confers trust on a booking. A later successful verification clears the folder from
+`store.sharedFolders` and trusts new versions, but a document version the store read while it
+or its folder was unverified stays untrusted for that store's lifetime (anyone could have
+written it then); a later session, which has no record of the shared window, judges it afresh.
+Only a definite sharing finding (`TripsPrivacyError` reason `shared`) adds `reservations/` to
+`sharedFolders`; a transport error while verifying distrusts its bookings for that load but
+keeps the last verified state. `load()` verifies `reservations/` once whether or
 not it holds a document, so `sharedFolders` follows a folder shared (or made private) after
 opening even while it is empty. `scan()` reads and verifies up to four documents at a time
 inside its 30 s budget, making the same requests as a serial pass (each container is still
