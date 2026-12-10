@@ -82,7 +82,8 @@ document's and, when any differ, rewrites those names after the writes already q
 (written by another app) never blanks its index name. The repair is quiet: a failure is retried by
 the next load that still finds the names differ, except a 403 (a read-only book), after which the
 controller stops asking (a 401 may be an expired session, so it is retried). While any tab has a
-journaled change of the book in progress the repair waits for a later load, so it never lands
+journaled change of the book in progress the repair waits for a later load (the check and the write
+hold the journal's lock, so no tab journals a change between them), so it never lands
 between that change's contact write and its index write. An edit whose index write meets a newer
 index (412) that already names the contact as the edit does has fully landed, and is not reported.
 
@@ -153,7 +154,12 @@ is not being saved; while it is being saved, undo waits for it, and once this co
 it, undo restores the contact from the trash (the replay keeps the trash token by entry id, for
 `REPLAYED_DELETE_TTL`). Tabs coordinate through one Web Lock per queued entry (`withEntryLock`):
 a tab saves an entry, or takes it out of the queue, only while holding it, and marks a saved entry
-`saved` before letting go, so no other tab writes or unqueues it again. An undo that finds another
+`saved` before letting go, so no other tab writes or unqueues it again. The saving tab reads the
+entry again once it holds the lock, and marks it saved only if it is still what was written: an edit
+another tab folded into it meanwhile keeps it queued, as an edit of the newer fields based on the
+values just written, saved after a reload. No tab waits longer than `ENTRY_LOCK_WAIT` (30 s) for
+another tab's lock: a replay pass stops and keeps the change, and an undo says the contact is still
+being moved to Trash and can be restored from there. An undo that finds another
 tab saving the delete waits for it; once saved anywhere, undo restores the contact from the trash
 found by its original URL. A delete that was not saved (it conflicted, or the contact is still
 there) leaves nothing to undo, and undo says nothing more; a contact gone from both the book and

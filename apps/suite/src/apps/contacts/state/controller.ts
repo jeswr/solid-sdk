@@ -192,20 +192,56 @@ export class OfflineChangeConflict extends Error {
 export const MAX_REPLAY_ATTEMPTS = 5;
 /** How long a saved queued delete's trash token is kept for Undo (its toast shows for 8 s). */
 export const REPLAYED_DELETE_TTL = 60_000;
+/** Undo of a delete that another tab is still saving, past `ENTRY_LOCK_WAIT`. */
+export const UNDO_STILL_SAVING =
+  "This contact is still being moved to Trash in another tab. If it doesn't come back, restore it from Trash.";
+/**
+ * How long a tab waits for another tab to finish with a queued change before giving up on it
+ * (review r11 L3): that tab's write may hang, and it holds the lock until it settles.
+ */
+export const ENTRY_LOCK_WAIT = 30_000;
+/** Another tab held a queued change's lock for longer than `ENTRY_LOCK_WAIT`. */
+export class EntryLockTimeout extends Error {
+  constructor() {
+    super("Another tab is still saving this change.");
+    this.name = "EntryLockTimeout";
+  }
+}
 /**
  * Run `work` holding the lock on one queued change (`name`), shared by every tab, so no two tabs
  * save the same change at once, or one saves it while another takes it out of the queue. With
- * `ifAvailable`, resolves `null` without running `work` when another tab holds it. Where the
- * browser has no Web Locks, `work` runs straight away.
+ * `ifAvailable`, resolves `null` without running `work` when another tab holds it. Otherwise it
+ * waits at most `wait` ms for the lock, then rejects with `EntryLockTimeout` and never runs
+ * `work`. Where the browser has no Web Locks, `work` runs straight away.
  */
 export function withEntryLock<T>(
   name: string,
   ifAvailable: boolean,
   work: () => T | Promise<T>,
+  wait = ENTRY_LOCK_WAIT,
 ): Promise<T | null> {
   const locks = globalThis.navigator?.locks;
   if (!locks) return Promise.resolve().then(work);
-  return locks.request(name, { ifAvailable }, (lock) => (lock ? work() : null));
+  if (ifAvailable) return locks.request(name, { ifAvailable }, (lock) => (lock ? work() : null));
+  const abort = new AbortController();
+  let expired = false;
+  return new Promise<T | null>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      expired = true;
+      abort.abort();
+      reject(new EntryLockTimeout());
+    }, wait);
+    locks
+      .request(name, { signal: abort.signal }, () => {
+        clearTimeout(timer);
+        // Granted after giving up (a lock that ignores the signal): leave the change alone.
+        return expired ? null : work();
+      })
+      .then(resolve, (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+  });
 }
 /** A replayed change kept for a later attempt; the queue banner, not a toast, says so. */
 class KeptForLater extends Error {
@@ -577,14 +613,19 @@ export class ContactsController {
    *
    * While any tab has a journaled change of this book in progress (its contact written, its index
    * not yet), the repair waits for a later load: writing the index now would make that change's
-   * own index write fail as "changed elsewhere".
+   * own index write fail as "changed elsewhere". The check and the write hold the journal's lock.
    */
   private repairIndex({ people, names }: NonNullable<Load["stale"]>) {
+    const journal = this.journal(this.bookUrl);
     this.tail = this.tail
-      .then(() => {
-        if (this.journal(this.bookUrl).list().length) return;
-        return this.model.renameIndexEntries(people, names);
-      })
+      // Checked and written under the journal's lock, so no tab journals a change in between
+      // (review r11 L2).
+      .then(() =>
+        journal.lock(async () => {
+          if (journal.list().length) return;
+          await this.model.renameIndexEntries(people, names);
+        }),
+      )
       .catch((error: unknown) => {
         if (error instanceof ContactsWriteError && error.status === 403) this.indexRefused = true;
       });
@@ -669,6 +710,8 @@ export class ContactsController {
    * Trash tokens of queued deletes this controller saved, by entry id: Undo restores them. Kept
    * while an Undo can still ask for one (`REPLAYED_DELETE_TTL`), so the map does not grow.
    */
+  /** How long to wait for another tab's hold on a queued change (`ENTRY_LOCK_WAIT`). */
+  private entryLockWait = ENTRY_LOCK_WAIT;
   private replayedDeletes = new Map<string, { token: DeleteToken; at: number }>();
   private replayedDelete(id: string, token: DeleteToken) {
     const now = Date.now();
@@ -756,53 +799,50 @@ export class ContactsController {
           this.publish(this.current.status, this.current.error);
           continue;
         }
-        const replayed =
-          entry.kind === "create"
-            ? this.creation(contactOf(entry.data), entry.url)
-            : entry.kind === "label"
-              ? this.labelling(`${entry.url}#this`, entry.label, entry.add, true)
-              : entry.kind === "delete"
-                ? this.deletion(
-                    `${entry.url}#this`,
-                    (token) => this.replayedDelete(entry.id, token),
-                    entry.snapshot,
-                  )
-                : this.replayedUpdate(entry);
         let dropped = false;
         this.replaying = entry.id;
         try {
           // Another tab may be saving this change: wait for it. Taken out of the queue, or saved,
-          // meanwhile (by another tab): nothing left to do.
-          const present = () => outbox.list().some((item) => item.id === entry.id && !item.saved);
-          const saved = await withEntryLock(this.entryLock(entry.id), false, async () => {
-            if (!present()) return false;
-            await this.mutate(
-              {
-                apply: replayed.apply,
-                write: async (data) => {
-                  const failures = this.networkFailures;
-                  try {
-                    await replayed.write(data);
-                  } catch (error) {
-                    const reported = this.replayError(
-                      entry,
-                      error,
-                      this.networkFailures > failures,
-                    );
-                    dropped = !(reported instanceof KeptForLater);
-                    throw reported;
-                  }
+          // meanwhile (by another tab): nothing left to do. Read again under the lock: another
+          // tab's edit may have folded into it meanwhile (review r11 L1).
+          const saved = await withEntryLock(
+            this.entryLock(entry.id),
+            false,
+            async () => {
+              const stored = outbox.list().find((item) => item.id === entry.id && !item.saved);
+              if (!stored) return "skipped";
+              const replayed = this.replayWrite(stored);
+              await this.mutate(
+                {
+                  apply: replayed.apply,
+                  write: async (data) => {
+                    const failures = this.networkFailures;
+                    try {
+                      await replayed.write(data);
+                    } catch (error) {
+                      const reported = this.replayError(
+                        stored,
+                        error,
+                        this.networkFailures > failures,
+                      );
+                      dropped = !(reported instanceof KeptForLater);
+                      throw reported;
+                    }
+                  },
                 },
-              },
-              false,
-            );
-            outbox.markSaved(entry.id);
-            return true;
-          });
-          if (!saved) continue;
-          done.push(entry.id);
+                false,
+              );
+              // An edit folded into it during the write stays queued, to be saved after a reload.
+              return outbox.markSaved(stored) ? "saved" : "folded";
+            },
+            this.entryLockWait,
+          );
+          if (saved === "skipped") continue;
+          if (saved === "saved") done.push(entry.id);
           for (const url of documents) touched.add(url);
-        } catch {
+        } catch (error) {
+          // Another tab is still saving it: keep it, and stop this pass (review r11 L3).
+          if (error instanceof EntryLockTimeout) return;
           // A failed write reloaded the address book (`mutate`), so the changes saved so far
           // show from it. A change kept for later, or refused before writing, stops the pass.
           if (dropped) outbox.remove(entry.id);
@@ -815,6 +855,19 @@ export class ContactsController {
     } finally {
       if (done.length) await reload();
     }
+  }
+  /** The write that saves a queued change through the normal paths. */
+  private replayWrite(entry: OutboxEntry): Mutation {
+    if (entry.kind === "create") return this.creation(contactOf(entry.data), entry.url);
+    if (entry.kind === "label")
+      return this.labelling(`${entry.url}#this`, entry.label, entry.add, true);
+    if (entry.kind === "delete")
+      return this.deletion(
+        `${entry.url}#this`,
+        (token) => this.replayedDelete(entry.id, token),
+        entry.snapshot,
+      );
+    return this.replayedUpdate(entry);
   }
   /** What a failed replay reports: a conflict (the change is dropped), or `KeptForLater`. */
   private replayError(entry: OutboxEntry, error: unknown, network: boolean): Error {
@@ -1162,8 +1215,15 @@ export class ContactsController {
     }
     let unqueued = await this.unqueueDelete(id);
     // Another tab is saving it: wait for that, then look again (it may have kept it for later).
+    // A tab whose write hangs is not waited on for ever (review r11 L3).
     if (unqueued === null) {
-      await withEntryLock(this.entryLock(id), false, () => {});
+      try {
+        await withEntryLock(this.entryLock(id), false, () => {}, this.entryLockWait);
+      } catch (cause) {
+        const error = new Error(UNDO_STILL_SAVING, { cause });
+        this.onError(error.message);
+        throw error;
+      }
       unqueued = await this.unqueueDelete(id);
     }
     if (unqueued) return;
