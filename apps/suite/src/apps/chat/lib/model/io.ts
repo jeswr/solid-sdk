@@ -20,7 +20,9 @@ import {
   memberContainer,
   memberDocument,
   ownContainer,
+  readableContainers,
   readRoomLayout,
+  unlistMembers,
 } from "./layout";
 import { aclLink } from "./links";
 import {
@@ -387,7 +389,7 @@ export async function loadMessages(
 ) {
   const page = dayPage(room, before, since, days);
   const [layout] = await map([room], (url) => roomLayout(fetch, url));
-  const containers = layout?.memberContainers;
+  const containers = layout && readableContainers(layout);
   const urls: (string | { url: string; owner: string })[] =
     containers === undefined
       ? page.urls
@@ -472,7 +474,7 @@ export async function reactionDocument(
 ): Promise<ReactionRead> {
   const targetUrl = messageResource(room, subject);
   const layout = await roomLayout(fetch, room);
-  const containers = layout?.memberContainers;
+  const containers = layout && readableContainers(layout);
   const member = containers?.find((member) => targetUrl.startsWith(member.url));
   if (containers !== undefined && !member) throw new ChatModelError("missing-message");
   const targetState = await optionalCondition(fetch, room, targetUrl);
@@ -538,19 +540,18 @@ async function mutate(
 ): Promise<ChatDocument> {
   const url = messageResource(room, subject);
   const layout = await roomLayout(fetch, room);
-  if (layout?.memberContainers !== undefined) {
+  // The creator moderates any message of the room's history, a former member's included.
+  const containers = layout && readableContainers(layout);
+  if (layout && containers !== undefined) {
     if (moderate) {
-      if (
-        layout.creator !== actor ||
-        !layout.memberContainers.some((member) => url.startsWith(member.url))
-      )
+      if (layout.creator !== actor || !containers.some((member) => url.startsWith(member.url)))
         throw new ChatModelError("not-author");
     } else if (!url.startsWith(ownContainer(room, layout, actor)))
       throw new ChatModelError("not-author");
   } else if (moderate) throw new ChatModelError("not-author");
   const document = await loadChat(fetch, roomContainer(room), url);
   const condition = { ifMatch: strongEtag(document.etag) };
-  const member = layout?.memberContainers?.find((member) => url.startsWith(member.url));
+  const member = containers?.find((member) => url.startsWith(member.url));
   const dataset = change(
     member ? memberDocument(document.dataset, url, member.owner).dataset : document.dataset,
   );
@@ -858,6 +859,57 @@ export async function repairRoomAccess(
   if (layout.creator !== actor) throw new ChatModelError("not-author");
   if (!(await reconcile(fetch, base, container, actor, new Map()))) throw unverified();
   return loadChat(fetch, base, roomIndex(container));
+}
+/**
+ * Take people off a member-container (v2) room the actor created. The member list changes first,
+ * conditional on the version read (a concurrent change reruns it, three attempts), so no add or
+ * recheck that starts afterwards can grant them anything again. Then access is brought to the
+ * list as in `addRoomMembers`: the people removed lose Read on the room and on every member
+ * folder, and Write on their own folder. That folder stays described, so what they posted while
+ * members remains readable history. Only the rules Chat owns change; other rules stay.
+ *
+ * When access cannot be confirmed afterwards (or the member-list write failed in a way that
+ * leaves its outcome unknown and the recheck fails too), the call rejects with
+ * `access-unverified`: they may still read the room until `repairRoomAccess` confirms.
+ */
+export async function removeRoomMembers(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  room: string,
+  actor: string,
+  people: readonly string[],
+): Promise<{ document: ChatDocument; removed: string[] }> {
+  if (people.length > MAX_PEOPLE_PER_ADD) throw new ChatModelError("too-many");
+  const unwanted = [...new Set(people.map(httpIri))];
+  // The creator holds Control through the owner rule; Chat never takes it off the list.
+  if (unwanted.includes(actor)) throw new ChatModelError("invalid-input");
+  const base = roomContainer(storage);
+  const container = assertWithinPodScope(base, roomContainer(room));
+  for (let attempt = 1; ; attempt++) {
+    const index = await loadChat(fetch, base, roomIndex(container));
+    const layout = await readRoomLayout(container, index.dataset);
+    if (!layout || layout.memberContainers === undefined || layout.name === "")
+      throw new ChatModelError("invalid-input");
+    if (layout.creator !== actor) throw new ChatModelError("not-author");
+    const removed = unwanted.filter((person) => layout.members.includes(person));
+    if (!removed.length) return { document: index, removed };
+    const ifMatch = strongEtag(index.etag);
+    const granted: Granted = new Map();
+    for (const person of removed) granted.set(await memberContainer(container, person), person);
+    const dataset = new Store([...index.dataset]);
+    unlistMembers(dataset, container, removed);
+    let etag: string | null;
+    try {
+      etag = await saveChat(fetch, base, index.url, dataset, { ifMatch });
+    } catch (error) {
+      if (error instanceof ChatIoError && error.status === 412 && attempt < ADD_ATTEMPTS) continue;
+      // The write may have landed: access follows whatever the list is now.
+      if (!(await reconcile(fetch, base, container, actor, granted))) throw unverified(error);
+      throw error;
+    }
+    if (!(await reconcile(fetch, base, container, actor, granted))) throw unverified();
+    return { document: { url: index.url, dataset, etag }, removed };
+  }
 }
 async function addOnce(
   fetch: typeof globalThis.fetch,

@@ -1,0 +1,116 @@
+// AUTHORED-BY Claude Opus 5.5
+import { afterEach, expect, it, vi } from "vitest";
+import { ChatClient } from "../src/apps/chat/lib/client";
+import { ChatModelError } from "../src/apps/chat/lib/model";
+import type { ChatSession } from "../src/apps/chat/state/chat-context";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { act, click, h, key, mount } from "./drive-ui-dom";
+
+const mocks = vi.hoisted(() => ({ session: undefined as ChatSession | undefined }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/chat",
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+}));
+vi.mock(
+  "@/components/interim-shell/suite-frame",
+  async () => import("../src/components/interim-shell/suite-frame"),
+);
+vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
+vi.mock("@/lib/session/pod-session", () => ({
+  PodSessionProvider: ({ children }: { children: React.ReactNode }) => children,
+  usePodSessionState: () => ({ status: "ready", session: mocks.session }),
+}));
+
+import { ChatApp } from "../src/apps/chat/components/chat-app";
+import { canRemoveMember } from "../src/apps/chat/components/members";
+import { RoomView } from "../src/apps/chat/components/room";
+
+const ROOT = "https://alice.example/";
+const ME = `${ROOT}profile#me`;
+const BOB = "https://bob.example/#me";
+const CAROL = "https://carol.example/#me";
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+function setup() {
+  const pod = createDemoPod({ root: ROOT });
+  mocks.session = {
+    mode: "demo",
+    fetch: pod.fetch,
+    storageUrl: ROOT,
+    webId: ME,
+    displayName: "Alice",
+    reset: async () => {},
+  };
+  return new ChatClient(pod.fetch, ROOT, ME);
+}
+async function details(url: string) {
+  const view = await mount(h(ChatApp, { children: h(RoomView, { url }) }));
+  await key(view.host.querySelector("main") as HTMLElement, "]");
+  const pane = () => view.host.querySelector(".chat-details") as HTMLElement;
+  await vi.waitFor(() => expect(pane().textContent).toContain(BOB));
+  return { view, pane };
+}
+const buttons = (root: ParentNode, name: string) =>
+  [...root.querySelectorAll("button")].filter((button) => button.textContent === name);
+const dialog = () => document.querySelector('[role="alertdialog"]') as HTMLElement | null;
+
+it("offers Remove only to the creator, for other people, in a named room", () => {
+  const room = {
+    url: `${ROOT}chat/rooms/a/`,
+    name: "A",
+    members: [ME, BOB],
+    creator: ME,
+    created: undefined,
+    memberContainers: [],
+    isDirect: false,
+  };
+  expect(canRemoveMember(room, ME, BOB)).toBe(true);
+  expect(canRemoveMember(room, ME, ME)).toBe(false);
+  expect(canRemoveMember(room, BOB, ME)).toBe(false);
+  expect(canRemoveMember({ ...room, isDirect: true }, ME, BOB)).toBe(false);
+  const { memberContainers: _, ...v1 } = room;
+  expect(canRemoveMember(v1, ME, BOB)).toBe(false);
+});
+
+it("removes a member after confirmation, and keeps them listed when cancelled", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Team", members: [BOB, CAROL] });
+  const { pane } = await details(room.url);
+  // One Remove per other member; none for the creator.
+  expect(buttons(pane(), "Remove")).toHaveLength(2);
+  const bobItem = [...pane().querySelectorAll("li")].find((li) => li.textContent?.includes(BOB));
+  await click(buttons(bobItem as HTMLElement, "Remove")[0] as Element);
+  expect(dialog()?.textContent).toContain("Messages they already sent stay");
+  await click(buttons(dialog() as HTMLElement, "Cancel")[0] as Element);
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(pane().textContent).toContain(BOB);
+  await click(buttons(bobItem as HTMLElement, "Remove")[0] as Element);
+  await click(buttons(dialog() as HTMLElement, "Remove")[0] as Element);
+  await vi.waitFor(() => expect(pane().textContent).not.toContain(BOB));
+  expect(dialog()).toBeNull();
+  expect(pane().textContent).toContain(CAROL);
+  expect((await client.room(room.url)).members).toEqual([ME, CAROL].sort());
+});
+
+it("keeps the room marked for an access check when removal can't be confirmed", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Team", members: [BOB] });
+  const spy = vi
+    .spyOn(ChatClient.prototype, "removeMembers")
+    .mockRejectedValueOnce(new ChatModelError("access-unverified"))
+    .mockRejectedValueOnce(new Error("offline"));
+  const { view, pane } = await details(room.url);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await click(buttons(pane(), "Remove")[0] as Element);
+    await click(buttons(dialog() as HTMLElement, "Remove")[0] as Element);
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+  }
+  expect(spy).toHaveBeenCalledTimes(2);
+  // The unconfirmed removal leaves the Check access prompt in place, even after a later failure.
+  await vi.waitFor(() =>
+    expect(view.host.textContent).toContain("Couldn't confirm who has access to this room."),
+  );
+  await act(() => undefined);
+});

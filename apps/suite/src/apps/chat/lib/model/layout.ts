@@ -47,6 +47,21 @@ export async function listMembers(
     descriptor.refs(`${NS.SIOC}space_of`).add(url);
   }
 }
+/**
+ * Takes people off the room's member list (every predicate `readRoom` reads members from). Their
+ * member container stays described, so the messages they posted while a member remain part of
+ * the room's history; `readRoomLayout` reports it under `formerContainers`, never as writable.
+ */
+export function unlistMembers(dataset: Store, room: string, people: readonly string[]): void {
+  const descriptor = new ChatNode(`${roomIndex(room)}#it`, dataset, DataFactory);
+  for (const person of new Set(people.map(httpIri)))
+    for (const predicate of [
+      `${NS.VCARD}hasMember`,
+      `${NS.AS}attributedTo`,
+      `${NS.POD_CHAT}participant`,
+    ])
+      descriptor.refs(predicate).delete(person);
+}
 /** Hash validation is asynchronous; the legacy synchronous readRoom remains available. */
 export async function readRoomLayout(
   room: string,
@@ -71,6 +86,7 @@ export async function readRoomLayout(
   )
     return result;
   result.memberContainers = [];
+  const former: MemberContainer[] = [];
   const members = new Set(readRefs(dataset, result.id, `${NS.VCARD}hasMember`));
   if (result.creator) members.add(result.creator);
   for (const url of listed) {
@@ -83,15 +99,22 @@ export async function readRoomLayout(
       continue;
     const owner = owners[0] as string;
     if (
-      !members.has(owner) ||
       url !== (await memberContainer(room, owner)) ||
       !readRefs(dataset, url, RDF_TYPE).includes(`${NS.SIOC}Container`) ||
       !readRefs(dataset, url, `${NS.SIOC}has_space`).includes(result.id)
     )
       continue;
-    result.memberContainers.push({ url, owner });
+    // A container whose owner is no longer listed holds history only: read, never written.
+    (members.has(owner) ? result.memberContainers : former).push({ url, owner });
   }
+  if (former.length) result.formerContainers = former;
   return result;
+}
+/** Every container whose messages belong to the room's history: members' and former members'. */
+export function readableContainers(layout: ChatRoom): MemberContainer[] | undefined {
+  return (
+    layout.memberContainers && [...layout.memberContainers, ...(layout.formerContainers ?? [])]
+  );
 }
 export function ownContainer(room: string, layout: ChatRoom | undefined, actor: string): string {
   if (layout?.memberContainers === undefined) return roomContainer(room);

@@ -21,6 +21,11 @@ export interface MemberContainer {
 export interface ChatRoom {
   /** Undefined is v1; even an empty validated list denotes v2 (fail closed). */
   memberContainers?: MemberContainer[];
+  /**
+   * v2 only: containers of people taken off the member list. Their past messages stay readable;
+   * nobody is given Write on them, and they never count as a member's own container.
+   */
+  formerContainers?: MemberContainer[];
   id: string;
   name: string;
   creator: string | undefined;

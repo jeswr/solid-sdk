@@ -42,6 +42,7 @@ import {
   readRoomLayout,
   removeJoinedRoom,
   removeMessage,
+  removeRoomMembers as removeModelRoomMembers,
   repairRoomAccess as repairModelRoomAccess,
   roomContainer,
   saveJoinedRoom,
@@ -752,6 +753,23 @@ export class ChatClient {
         ? (await this.invited({ ...room, members: [this.webId, ...added] }, signal)).invitations
         : [],
     };
+  }
+  /**
+   * Take people off a room this account created. They lose access; what they posted stays.
+   * Rejects with `access-unverified` when their access could not be confirmed as removed.
+   */
+  async removeMembers(url: string, people: readonly string[]): Promise<Room> {
+    const { document } = await removeModelRoomMembers(
+      this.fetch,
+      this.storageUrl,
+      url,
+      this.webId,
+      people,
+    );
+    return roomResult(
+      url,
+      (await readRoomLayout(url, document.dataset)) as NonNullable<ReturnType<typeof readRoom>>,
+    );
   }
   /**
    * Recheck who can reach a room this account created against its member list, and fix any ACL
