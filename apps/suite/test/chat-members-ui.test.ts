@@ -139,3 +139,29 @@ it("deletes the reader's own attachment from the Files list after confirmation",
   await vi.waitFor(() => expect(pane().textContent).toContain("No files in this room."));
   expect(await client.files(room.url)).not.toContain(mine);
 });
+
+it("shows a SolidOS chat read-only, with no composer, reactions or replies", async () => {
+  setup();
+  const pod = mocks.session as ChatSession;
+  const chat = `${ROOT}public/chat/`;
+  const turtle = { "content-type": "text/turtle" };
+  const today = new Date().toISOString().slice(0, 10).replaceAll("-", "/");
+  await pod.fetch(`${chat}index.ttl`, {
+    method: "PUT",
+    headers: turtle,
+    body: `<#this> a <http://www.w3.org/ns/pim/meeting#LongChat>; <http://purl.org/dc/elements/1.1/title> "Old chat"; <http://purl.org/dc/elements/1.1/author> <${ME}>.`,
+  });
+  await pod.fetch(`${chat}${today}/chat.ttl`, {
+    method: "PUT",
+    headers: turtle,
+    body: `<../../../index.ttl#this> <http://www.w3.org/2005/01/wf/flow#message> <#Msg1>.
+<#Msg1> <http://rdfs.org/sioc/ns#content> "From SolidOS"; <http://purl.org/dc/terms/created> "${new Date().toISOString()}"; <http://xmlns.com/foaf/0.1/maker> <${ME}>.`,
+  });
+  const view = await mount(h(ChatApp, { children: h(RoomView, { url: chat }) }));
+  await vi.waitFor(() => expect(view.host.textContent).toContain("From SolidOS"));
+  expect(view.host.textContent).toContain("This chat was made in SolidOS.");
+  expect(view.host.querySelector('textarea[placeholder="Write a message…"]')).toBeNull();
+  expect(view.host.querySelector('button[aria-label="Add reaction"]')).toBeNull();
+  await click(buttons(view.host, "Add to my chats")[0] as Element);
+  await vi.waitFor(() => expect(buttons(view.host, "Add to my chats")).toHaveLength(0));
+});

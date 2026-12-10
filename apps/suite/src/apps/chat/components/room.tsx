@@ -400,8 +400,9 @@ export function RoomView({
   const data = room.data;
   const canModerate = data.memberContainers !== undefined && data.creator === session.webId;
   const canRewrite =
-    data.creator === session.webId ||
-    !!data.memberContainers?.some((member) => member.owner === session.webId);
+    !data.solidOs &&
+    (data.creator === session.webId ||
+      !!data.memberContainers?.some((member) => member.owner === session.webId));
   const list = messages.data?.messages ?? [];
   // A delivered send stays in the outbox until the timeline rereads it; the shortcut must reach
   // it meanwhile. Reread messages win, so a later edit or delete is never shadowed.
@@ -555,6 +556,7 @@ export function RoomView({
           hasOlder={!!messages.data.next}
           canRewrite={canRewrite}
           canModerate={canModerate}
+          readOnly={!!data.solidOs}
           onRendered={setRenderedAt}
           loadOlder={messages.loadOlder}
           onEdit={setEditing}
@@ -562,7 +564,7 @@ export function RoomView({
           onTask={setTask}
           retry={send.retry}
           discard={send.discard}
-          onThread={(root) => router.push(roomHref(url, root))}
+          onThread={data.solidOs ? undefined : (root) => router.push(roomHref(url, root))}
           lastRead={isJoined ? openedRead : undefined}
         />
       )}
@@ -571,6 +573,26 @@ export function RoomView({
       )}
       {joined.status === "error" && !joined.data ? (
         <ChatFailure error={joined.error} retry={joined.retry} />
+      ) : data.solidOs ? (
+        <div className="chat-join">
+          <p>
+            This chat was made in SolidOS. You can read it here; to post in it, open it in SolidOS.
+          </p>
+          {!isJoined && (
+            <Button
+              disabled={busy || joined.status !== "ready"}
+              onClick={() => {
+                setBusy(true);
+                void actions
+                  .join(url)
+                  .catch(() => toast.error("Couldn't add this chat to your list"))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {busy ? "Adding…" : "Add to my chats"}
+            </Button>
+          )}
+        </div>
       ) : !isJoined || !member ? (
         <div className="chat-join">
           <p>
@@ -682,11 +704,13 @@ export function RoomView({
         canRewrite={canRewrite}
         canModerate={canModerate}
         disabledReason={
-          !isJoined || !member
-            ? "Join this room to reply."
-            : messages.status === "error"
-              ? "Messages couldn't be loaded. Retry to send a message."
-              : undefined
+          data.solidOs
+            ? "Chat shows this SolidOS chat read-only."
+            : !isJoined || !member
+              ? "Join this room to reply."
+              : messages.status === "error"
+                ? "Messages couldn't be loaded. Retry to send a message."
+                : undefined
         }
         send={send.send}
         attach={attach}

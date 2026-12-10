@@ -34,7 +34,7 @@ import {
   tombstoneMessage,
   turnIntoTask,
 } from "./messages";
-import { dayPage, dayUrl, joinedRoomsUrl, roomContainer, roomIndex } from "./paths";
+import { dayPage, dayUrl, joinedRoomsUrl, roomContainer, roomIndex, solidOsDay } from "./paths";
 import { ChatNode, NS, serializeChat } from "./rdf";
 import {
   appendReaction,
@@ -424,7 +424,9 @@ export async function loadMessages(
   const containers = layout && readableContainers(layout);
   const urls: (string | { url: string; owner: string })[] =
     containers === undefined
-      ? page.urls
+      ? layout?.solidOs
+        ? page.urls.map(solidOsDay)
+        : page.urls
       : page.urls.flatMap((url) =>
           containers.map((member) => ({
             url: `${member.url}${url.slice(roomContainer(room).length)}`,

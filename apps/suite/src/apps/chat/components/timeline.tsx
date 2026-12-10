@@ -77,6 +77,7 @@ function MessageArticle({
   discard,
   canRewrite,
   canModerate = false,
+  readOnly = false,
   highlighted,
   thread,
   onThread,
@@ -93,6 +94,8 @@ function MessageArticle({
   discard: (id: string) => void;
   canRewrite: boolean;
   canModerate?: boolean;
+  /** A room Chat only reads (a SolidOS chat): no reactions. */
+  readOnly?: boolean;
   highlighted: boolean;
   /** The replies to this message, shown in the main timeline only. */
   thread?: ThreadSummary | undefined;
@@ -200,8 +203,8 @@ function MessageArticle({
                 className="chat-reaction"
                 aria-pressed={reactedByMe}
                 aria-label={`${emoji} ${count} ${count === 1 ? "reaction" : "reactions"}${reactedByMe ? ", including you" : ""}`}
-                aria-disabled={reacting || undefined}
-                onClick={() => react(emoji)}
+                aria-disabled={reacting || readOnly || undefined}
+                onClick={() => !readOnly && react(emoji)}
               >
                 <span aria-hidden="true">{emoji}</span> {count}
               </Button>
@@ -228,26 +231,28 @@ function MessageArticle({
       </div>
       {!message.deleted && !message.status && (
         <div className="chat-message-tools">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton
-                ref={addReaction}
-                label="Add reaction"
-                size="icon-sm"
-                variant="ghost"
-                disabled={reacting}
+          {!readOnly && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton
+                  ref={addReaction}
+                  label="Add reaction"
+                  size="icon-sm"
+                  variant="ghost"
+                  disabled={reacting}
+                >
+                  <SmilePlus size={18} aria-hidden="true" />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="chat-reaction-picker"
+                aria-label="Add reaction"
               >
-                <SmilePlus size={18} aria-hidden="true" />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="chat-reaction-picker"
-              aria-label="Add reaction"
-            >
-              <ReactionChoices react={react} />
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <ReactionChoices react={react} />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton
@@ -260,17 +265,19 @@ function MessageArticle({
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="chat-message-actions">
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger disabled={reacting}>Add reaction</DropdownMenuSubTrigger>
-                <DropdownMenuPortal>
-                  <DropdownMenuSubContent
-                    className="chat-reaction-picker"
-                    aria-label="Add reaction"
-                  >
-                    <ReactionChoices react={react} />
-                  </DropdownMenuSubContent>
-                </DropdownMenuPortal>
-              </DropdownMenuSub>
+              {!readOnly && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger disabled={reacting}>Add reaction</DropdownMenuSubTrigger>
+                  <DropdownMenuPortal>
+                    <DropdownMenuSubContent
+                      className="chat-reaction-picker"
+                      aria-label="Add reaction"
+                    >
+                      <ReactionChoices react={react} />
+                    </DropdownMenuSubContent>
+                  </DropdownMenuPortal>
+                </DropdownMenuSub>
+              )}
               {message.author === session.webId && canRewrite && (
                 <>
                   <DropdownMenuItem onSelect={() => onEdit(message)}>Edit</DropdownMenuItem>
@@ -284,7 +291,9 @@ function MessageArticle({
               )}
               {!canRewrite && (
                 <DropdownMenuLabel className="chat-hint">
-                  Editing needs write access to this room
+                  {readOnly
+                    ? "Chat shows this SolidOS chat read-only"
+                    : "Editing needs write access to this room"}
                 </DropdownMenuLabel>
               )}
               {onThread && (
@@ -328,6 +337,7 @@ export function Timeline({
   discard,
   canRewrite,
   canModerate = false,
+  readOnly = false,
   onRendered,
   thread,
   onThread,
@@ -348,6 +358,8 @@ export function Timeline({
   discard: (id: string) => void;
   canRewrite: boolean;
   canModerate?: boolean;
+  /** A room Chat only reads (a SolidOS chat): no reactions, edits or replies. */
+  readOnly?: boolean;
   onRendered?: (at: number) => void;
   /** Show only this thread (its root, then its replies) instead of the room's main timeline. */
   thread?: string | undefined;
@@ -671,6 +683,7 @@ export function Timeline({
               discard={discard}
               canRewrite={canRewrite}
               canModerate={canModerate}
+              readOnly={readOnly}
               thread={summaries?.get(message.id)}
               onThread={thread === undefined ? onThread : undefined}
             />

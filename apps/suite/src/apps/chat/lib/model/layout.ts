@@ -117,6 +117,7 @@ export function readableContainers(layout: ChatRoom): MemberContainer[] | undefi
   );
 }
 export function ownContainer(room: string, layout: ChatRoom | undefined, actor: string): string {
+  if (layout?.solidOs) throw new ChatModelError("read-only");
   if (layout?.memberContainers === undefined) return roomContainer(room);
   const own = layout.memberContainers.find((member) => member.owner === actor);
   if (!own) throw new ChatModelError("not-author");

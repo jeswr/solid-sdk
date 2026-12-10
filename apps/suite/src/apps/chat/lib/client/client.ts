@@ -85,6 +85,8 @@ export interface Room {
   creator: string | undefined;
   created: string | undefined;
   memberContainers?: MemberContainer[];
+  /** A chat SolidOS made: Chat shows it but does not post, react or edit in it. */
+  solidOs?: true;
   isDirect: boolean;
   lastActivity?: Date;
 }
@@ -157,6 +159,7 @@ function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>)
     creator: room.creator,
     created: room.created,
     ...(room.memberContainers !== undefined ? { memberContainers: room.memberContainers } : {}),
+    ...(room.solidOs ? { solidOs: true as const } : {}),
     isDirect: room.members.length === 2 && (room.name === "" || room.name.startsWith("dm:")),
   };
 }
