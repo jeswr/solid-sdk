@@ -37,6 +37,10 @@ export type ChatSession = PodSession extends infer S
 function publicFetchOf(session: ChatSession): typeof globalThis.fetch {
   return session.mode === "extension" ? session.publicFetch : globalThis.fetch;
 }
+/** `notifyAgents`: in-browser demo pods have no reachable inboxes, so invitations are links. */
+export function canNotify(session: Pick<ChatSession, "mode">): boolean {
+  return session.mode !== "demo";
+}
 export interface AsyncResult<T> {
   status: "loading" | "ready" | "error";
   data: T | undefined;
@@ -63,6 +67,7 @@ interface ChatContextValue {
 const Context = createContext<ChatContextValue | null>(null);
 export function ChatProvider({ session, children }: { session: ChatSession; children: ReactNode }) {
   const publicFetch = publicFetchOf(session);
+  const notify = canNotify(session);
   const client = useMemo(
     () =>
       new ChatClient(
@@ -71,8 +76,9 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
         session.webId,
         publicFetch,
         session.displayName,
+        notify,
       ),
-    [session.fetch, session.storageUrl, session.webId, publicFetch, session.displayName],
+    [session.fetch, session.storageUrl, session.webId, publicFetch, session.displayName, notify],
   );
   const [revision, setRevision] = useState(0);
   const local = useMemo(() => new ChatLocalState(session.webId), [session.webId]);
@@ -377,8 +383,30 @@ export function useAccessUnchecked(url: string): boolean {
 }
 export function useChatActions() {
   const { client, local, invalidate } = useChat();
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    /**
+     * A change to who is in a room. The room is marked before the first write and kept marked
+     * until the outcome is known to be confirmed, so a cancelled dialog or a tab that closes
+     * part-way still leaves a prompt to check access.
+     */
+    async function membership<T>(url: string, change: () => Promise<T>): Promise<T> {
+      const marked = local.accessUnchecked(url);
+      local.setAccessUnchecked(url, true);
+      let confirmed = !marked;
+      try {
+        return await change();
+      } catch (error) {
+        if (error instanceof ChatModelError && error.code === "access-unverified")
+          confirmed = false;
+        throw error;
+      } finally {
+        // A room already marked stays marked: only a recheck that confirms clears it.
+        if (confirmed) local.setAccessUnchecked(url, false);
+        // Also after a failure: the member list on the pod may have changed.
+        invalidate();
+      }
+    }
+    return {
       status: "ready" as const,
       data: client,
       error: undefined,
@@ -390,31 +418,23 @@ export function useChatActions() {
         );
         invalidate();
       },
-      async addMembers(url: string, people: readonly string[]) {
-        // Marked before the first write and kept until the outcome is known to be confirmed, so
-        // a cancelled dialog or a tab that closes part-way still leaves a prompt to check access.
-        const marked = local.accessUnchecked(url);
-        local.setAccessUnchecked(url, true);
-        let confirmed = !marked;
-        try {
-          return await client.addMembers(url, people);
-        } catch (error) {
-          if (error instanceof ChatModelError && error.code === "access-unverified")
-            confirmed = false;
-          throw error;
-        } finally {
-          // A room already marked stays marked: only a recheck that confirms clears it.
-          if (confirmed) local.setAccessUnchecked(url, false);
-          // Also after a failure: the member list on the pod may have changed.
-          invalidate();
-        }
-      },
+      addMembers: (url: string, people: readonly string[]) =>
+        membership(url, () => client.addMembers(url, people)),
+      removeMembers: (url: string, people: readonly string[]) =>
+        membership(url, () => client.removeMembers(url, people)),
       async repairAccess(url: string) {
         local.setAccessUnchecked(url, true);
         try {
           const room = await client.repairAccess(url);
           local.setAccessUnchecked(url, false);
           return room;
+        } finally {
+          invalidate();
+        }
+      },
+      async deleteAttachment(url: string, file: string) {
+        try {
+          await client.deleteAttachment(url, file);
         } finally {
           invalidate();
         }
@@ -447,7 +467,6 @@ export function useChatActions() {
         await client.preferences.markRead(url, at);
         invalidate();
       },
-    }),
-    [client, local, invalidate],
-  );
+    };
+  }, [client, local, invalidate]);
 }

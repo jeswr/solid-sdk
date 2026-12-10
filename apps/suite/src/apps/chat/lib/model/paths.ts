@@ -31,6 +31,11 @@ export function dayKey(at: Date): string {
 export function dayUrl(room: string, at: Date): string {
   return `${roomContainer(room)}${dayKey(at)}.ttl`;
 }
+/** SolidOS keeps a day in `yyyy/mm/dd/chat.ttl` where Chat uses `yyyy/mm/dd.ttl`. */
+export function solidOsDay(dayUrl: string): string {
+  if (!/\/\d{4}\/\d{2}\/\d{2}\.ttl$/.test(dayUrl)) throw new ChatModelError("invalid-input");
+  return `${dayUrl.slice(0, -".ttl".length)}/chat.ttl`;
+}
 export function messageSubject(room: string, at: Date, id: string): string {
   return `${dayUrl(room, at)}#${segment(id)}`;
 }

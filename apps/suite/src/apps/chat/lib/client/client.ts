@@ -23,6 +23,7 @@ import {
   ChatModelError,
   countUnread,
   createRoom as createModelRoom,
+  deleteAttachment as deleteModelAttachment,
   deleteOwnMessage,
   httpIri,
   isStrongEtag,
@@ -42,6 +43,7 @@ import {
   readRoomLayout,
   removeJoinedRoom,
   removeMessage,
+  removeRoomMembers as removeModelRoomMembers,
   repairRoomAccess as repairModelRoomAccess,
   roomContainer,
   saveJoinedRoom,
@@ -83,6 +85,8 @@ export interface Room {
   creator: string | undefined;
   created: string | undefined;
   memberContainers?: MemberContainer[];
+  /** A chat SolidOS made: Chat shows it but does not post, react or edit in it. */
+  solidOs?: true;
   isDirect: boolean;
   lastActivity?: Date;
 }
@@ -142,6 +146,11 @@ function displayMessage(message: ChatMessage): Message {
     reactions: [],
   };
 }
+/** Whether a file in the room's Files list is one `webId` attached (and so may delete). */
+export function ownAttachment(room: Room, webId: string, file: string): boolean {
+  const own = room.memberContainers?.find((member) => member.owner === webId);
+  return !!own && file.startsWith(own.url) && !file.slice(own.url.length).includes("/");
+}
 function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>): Room {
   return {
     url: roomContainer(url),
@@ -150,6 +159,7 @@ function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>)
     creator: room.creator,
     created: room.created,
     ...(room.memberContainers !== undefined ? { memberContainers: room.memberContainers } : {}),
+    ...(room.solidOs ? { solidOs: true as const } : {}),
     isDirect: room.members.length === 2 && (room.name === "" || room.name.startsWith("dm:")),
   };
 }
@@ -212,6 +222,11 @@ export class ChatClient {
     readonly webId: string,
     private readonly publicFetch: typeof globalThis.fetch = globalThis.fetch,
     displayName?: string,
+    /**
+     * `notifyAgents`: whether invitations go to people's inboxes. Without it (in-browser demo
+     * pods have no reachable inboxes) nothing is sent and every invitee gets the invite link.
+     */
+    readonly notifyAgents = true,
   ) {
     this.fetch = createPodScopedFetch(roomContainer(storageUrl), {
       fetch: refuseRedirects(sessionFetch),
@@ -715,6 +730,7 @@ export class ChatClient {
   }
 
   private async invited(room: Room, signal?: AbortSignal): Promise<CreatedRoom> {
+    if (!this.notifyAgents) return { ...room, invitations: [] };
     return {
       ...room,
       invitations: await deliverInvitations(
@@ -752,6 +768,23 @@ export class ChatClient {
         ? (await this.invited({ ...room, members: [this.webId, ...added] }, signal)).invitations
         : [],
     };
+  }
+  /**
+   * Take people off a room this account created. They lose access; what they posted stays.
+   * Rejects with `access-unverified` when their access could not be confirmed as removed.
+   */
+  async removeMembers(url: string, people: readonly string[]): Promise<Room> {
+    const { document } = await removeModelRoomMembers(
+      this.fetch,
+      this.storageUrl,
+      url,
+      this.webId,
+      people,
+    );
+    return roomResult(
+      url,
+      (await readRoomLayout(url, document.dataset)) as NonNullable<ReturnType<typeof readRoom>>,
+    );
   }
   /**
    * Recheck who can reach a room this account created against its member list, and fix any ACL
@@ -964,6 +997,11 @@ export class ChatClient {
   async attach(room: string, file: Blob & { name: string }): Promise<string> {
     assertWithinPodScope(this.storageUrl, roomContainer(room));
     return uploadAttachment(this.fetch, room, this.webId, file);
+  }
+  /** Delete a file this account attached to the room (see `ownAttachment`). */
+  async deleteAttachment(room: string, url: string): Promise<void> {
+    assertWithinPodScope(this.storageUrl, roomContainer(room));
+    await deleteModelAttachment(this.fetch, room, this.webId, url);
   }
   async files(room: string) {
     return (await loadRoomFiles(this.fetch, room, { reader: this.webId, map: this.readMap })).files;

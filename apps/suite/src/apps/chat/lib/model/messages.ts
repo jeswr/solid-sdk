@@ -58,7 +58,17 @@ export function readMessages(dataset: DatasetCore): ChatMessage[] {
   }
   // Named graphs must not override a default-graph message's fields.
   const graph = new Store([...dataset.match(null, null, null, DataFactory.defaultGraph())]);
+  // SolidOS links each message from its chat (`<#this> wf:message <#Msg…>`) without a type.
+  // The interop reader needs a note type, so the in-memory copy gets one where it lacks any.
+  for (const q of graph.match(null, DataFactory.namedNode(`${NS.WF}message`)))
+    if (q.object.termType === "NamedNode") {
+      const note = new ChatNode(q.object.value, graph, DataFactory);
+      if (!note.types.size) note.types.add(`${NS.SIOC}Note`);
+      subjects.add(q.object.value);
+    }
   for (const id of subjects) {
+    // A SolidOS edit is a new message that replaces the old one (dct:isReplacedBy): show it only.
+    if (readRefs(graph, id, `${NS.DCT}isReplacedBy`).length) continue;
     const types = readRefs(graph, id, RDF_TYPE);
     if (isReactionEvent(graph, id, types)) continue;
     const tombstone = types.includes(`${NS.AS}Tombstone`);

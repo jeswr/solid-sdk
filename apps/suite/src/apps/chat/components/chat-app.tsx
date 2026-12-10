@@ -21,7 +21,7 @@ import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
-import { classifyChatError, type Room } from "../lib/client";
+import { classifyChatError, ownAttachment, type Room } from "../lib/client";
 import {
   ChatProvider,
   useAsync,
@@ -31,6 +31,7 @@ import {
   useUnread,
 } from "../state/chat-context";
 import { Invitations } from "./invitations";
+import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
 import { ChatSearchField } from "./search-field";
 import { ChatShortcuts } from "./shortcuts";
 
@@ -177,7 +178,7 @@ function Sidebar() {
   );
 }
 function Details({ url }: { url: string }) {
-  const { client, setDetails } = useChat();
+  const { client, setDetails, session } = useChat();
   const inShell = useAppShell();
   const room = useAsync(useCallback(() => client.room(url), [client, url]));
   const files = useAsync(useCallback(() => client.files(url), [client, url]));
@@ -204,6 +205,9 @@ function Details({ url }: { url: string }) {
               <a href={webId} target="_blank" rel="noopener noreferrer nofollow">
                 {webId}
               </a>
+              {room.data && canRemoveMember(room.data, session.webId, webId) && (
+                <RemoveMember room={room.data} webId={webId} name={<PersonName webId={webId} />} />
+              )}
             </li>
           ))}
         </ul>
@@ -220,6 +224,9 @@ function Details({ url }: { url: string }) {
               <Link href={`/drive/p/${encodeRef(file)}`}>
                 {new URL(file).pathname.split("/").at(-1) || "File"}
               </Link>
+              {room.data && ownAttachment(room.data, session.webId, file) && (
+                <DeleteFile room={room.data} file={file} />
+              )}
             </li>
           ))}
         </ul>

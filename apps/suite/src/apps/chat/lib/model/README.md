@@ -143,3 +143,15 @@ Every subject with `acl:mode` counts, typed `acl:Authorization` or not.
 
 The SIOC member-container accessors remain in `layout.ts` until they move to the
 generated model under sst-m3nr.
+
+## Removing people, deleting attachments, SolidOS chats (lane 9 round 3)
+
+`removeRoomMembers` (v2, creator only, never the creator, never a DM) unlists people first under
+If-Match (rerun on 412), then runs the same access recheck as `addRoomMembers`, so the removed
+lose Read everywhere and Write on their folder; an unconfirmed recheck rejects with
+`access-unverified`. Their folder stays described: `readRoomLayout` returns it in
+`formerContainers`, which only read paths use (`readableContainers`: messages, reactions,
+files, creator moderation). `deleteAttachment` deletes only a Chat-named file directly in the
+actor's own v2 member folder. A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in
+`yyyy/mm/dd/chat.ttl`, untyped `wf:message` links, `dct:isReplacedBy` edits) reads as a
+`solidOs` room; every write path refuses it with `read-only`.
