@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, it, vi } from "vitest";
+import type { SuiteNotification } from "../src/shell/lib/notifications-model";
 import {
   createDemoNotificationSource,
   demoNotifications,
@@ -8,6 +9,7 @@ import {
   addLocalNotification,
   createLocalNotificationStore,
   localNotificationSource,
+  removeLocalNotifications,
 } from "../src/shell/notifications/local-store";
 
 it("falls back to isolated memory with dates, dedupe, subscriptions, read writes and cancellation", async () => {
@@ -150,4 +152,53 @@ it("F3: markUnread rejects when IndexedDB cannot open, while markRead stays memo
   await store.markRead!([item.id]);
   await expect(store.markUnread!([item.id])).rejects.toThrow("unavailable");
   expect((await store.list(new AbortController().signal))[0]?.read).toBe(true);
+});
+
+it("removes the selected events from memory and IndexedDB, and never rejects (review F7)", async () => {
+  const { createRequire } = await import("node:module");
+  const fake = createRequire(
+    new URL("../../../packages/solid-offline/package.json", import.meta.url),
+  )("fake-indexeddb") as { IDBFactory: new () => IDBFactory; IDBDatabase: typeof IDBDatabase };
+  const factory = new fake.IDBFactory();
+  const store = createLocalNotificationStore("removal", factory);
+  const [first, second] = demoNotifications() as [SuiteNotification, SuiteNotification];
+  await store.add(first);
+  await store.add(second);
+  const listener = vi.fn();
+  store.subscribe?.(listener);
+  // Nothing selected: nothing written, nobody told.
+  await store.remove(() => false);
+  expect(listener).not.toHaveBeenCalled();
+  await store.remove((item) => item.id === first.id);
+  expect(listener).toHaveBeenCalledOnce();
+  const signal = new AbortController().signal;
+  expect((await store.list(signal)).map(({ id }) => id)).toEqual([second.id]);
+  const reopened = createLocalNotificationStore("removal", factory);
+  expect((await reopened.list(signal)).map(({ id }) => id)).toEqual([second.id]);
+  // A failed delete still removes the event from memory and resolves.
+  const original = fake.IDBDatabase.prototype.transaction;
+  const transaction = vi
+    .spyOn(fake.IDBDatabase.prototype, "transaction")
+    .mockImplementation(function (this: IDBDatabase, ...args: Parameters<typeof original>) {
+      if (args[1] === "readwrite") throw new Error("quota");
+      return original.apply(this, args);
+    });
+  await expect(reopened.remove(() => true)).resolves.toBeUndefined();
+  transaction.mockRestore();
+  expect(await reopened.list(signal)).toEqual([]);
+  // A throwing selector is contained too.
+  await expect(
+    store.remove(() => {
+      throw new Error("bad selector");
+    }),
+  ).resolves.toBeUndefined();
+});
+
+it("removes events in memory when IndexedDB is unavailable", async () => {
+  const store = createLocalNotificationStore("removal-memory", undefined);
+  const item = demoNotifications()[0] as SuiteNotification;
+  await store.add(item);
+  await removeLocalNotifications("removal-shared", () => true);
+  await store.remove((event) => event.id === item.id);
+  expect(await store.list(new AbortController().signal)).toEqual([]);
 });

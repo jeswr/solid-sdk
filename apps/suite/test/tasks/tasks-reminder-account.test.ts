@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2-Astra
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -42,8 +43,8 @@ it("hashes with SHA-256", async () => {
   const { createHash } = await import("node:crypto");
   const account = createHash("sha256").update("").digest("hex");
   const expected = createHash("sha256").update("\nabc").digest("hex");
-  expect(Object.keys(JSON.parse(localStorage.getItem("tasks.firedReminders.v2") ?? "{}"))).toEqual([
-    `${account}:${expected}`,
+  expect(Object.keys(localStorage)).toEqual([
+    `tasks.firedReminders.v2.claim.${account}:${expected}`,
   ]);
 });
 it("sign-out clears that account's claims from the localStorage fallback (sst-1wq3)", async () => {
@@ -56,13 +57,47 @@ it("sign-out clears that account's claims from the localStorage fallback (sst-1w
   clearTasksCachesFor(alice);
   await vi.waitFor(() =>
     expect(
-      Object.keys(JSON.parse(localStorage.getItem("tasks.firedReminders.v2") ?? "{}")),
+      Object.keys(localStorage).filter((name) => name.startsWith("tasks.firedReminders.v2.claim.")),
     ).toHaveLength(1),
   );
   const fresh = await load();
   expect(await fresh.firedReminderStore(alice).claim(key)).toBe(true);
   expect(await fresh.firedReminderStore(bob).claim(key)).toBe(false);
 });
+it("serializes sign-out with a competing fallback writer", async () => {
+  const {
+    clearFiredRemindersFor,
+    accountFiredPrefix,
+    createLocalStorageFiredStore,
+    SCOPED_LOCAL_KEY,
+  } = await import("../../src/apps/tasks/lib/reminders/fired-store");
+  const values = localStorage;
+  values.clear();
+  const keyA = `${accountFiredPrefix(alice)}a`;
+  const keyB = `${accountFiredPrefix(bob)}b`;
+  values.setItem(SCOPED_LOCAL_KEY, JSON.stringify({ [keyA]: Date.now() }));
+  vi.stubGlobal("navigator", {});
+  const other = createLocalStorageFiredStore(values, SCOPED_LOCAL_KEY);
+  const read = Storage.prototype.getItem;
+  let competing: Promise<boolean> | undefined;
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name) {
+    const value = read.call(this, name);
+    if (name === SCOPED_LOCAL_KEY && !competing) {
+      vi.restoreAllMocks();
+      competing = other.claim(keyB);
+    }
+    return value;
+  });
+  try {
+    await clearFiredRemindersFor(alice, { storage: values });
+    expect(await competing).toBe(true);
+    expect(await other.keys?.()).toEqual([keyB]);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("sign-out cleanup bound (sst-1wq3)", () => {
   it("settles once the IndexedDB claims are cleared", async () => {
     localStorage.clear();

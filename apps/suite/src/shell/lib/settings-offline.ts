@@ -22,6 +22,8 @@ export interface KeptChanges {
   noteChanges: number;
   /** Contacts changes made offline. */
   contacts: number;
+  /** Chat messages never sent (counted only by the sign-out notice; review M2). */
+  chat?: number;
 }
 /**
  * What the given accounts changed offline that still waits on this device: notes made offline,
@@ -46,7 +48,7 @@ export function countKeptChanges(
 const listed = (parts: readonly string[]) =>
   parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ");
 /** What is waiting, as a phrase ("1 note you made offline and changes to 2 notes"), or "". */
-export function keptChangesPhrase({ notes, noteChanges, contacts }: KeptChanges) {
+export function keptChangesPhrase({ notes, noteChanges, contacts, chat = 0 }: KeptChanges) {
   return listed([
     ...(notes ? [notes === 1 ? "1 note you made offline" : `${notes} notes you made offline`] : []),
     ...(noteChanges
@@ -55,11 +57,12 @@ export function keptChangesPhrase({ notes, noteChanges, contacts }: KeptChanges)
     ...(contacts
       ? [contacts === 1 ? "1 change to your contacts" : `${contacts} changes to your contacts`]
       : []),
+    ...(chat ? [chat === 1 ? "1 unsent Chat message" : `${chat} unsent Chat messages`] : []),
   ]);
 }
-/** Whether the phrase takes "is": one note or one Contacts change, and nothing else. */
-export const keptIsSingular = ({ notes, noteChanges, contacts }: KeptChanges) =>
-  noteChanges === 0 && notes + contacts === 1;
+/** Whether the phrase takes "is": one note, Contacts change or Chat message, and nothing else. */
+export const keptIsSingular = ({ notes, noteChanges, contacts, chat = 0 }: KeptChanges) =>
+  noteChanges === 0 && notes + contacts + chat === 1;
 
 /** The confirmation's sentence about kept offline changes, or "" when there are none. */
 export function keptChangesMessage(kept: KeptChanges) {

@@ -112,7 +112,14 @@ export function createPodNotificationSource({
           let key = notification.url;
           if (notificationKind(notification) === "invitation" && notification.object) {
             try {
-              key = invitationRoom(notification.object, storageUrl);
+              // Sender, summary and body are poster claims: only Offers that read the same
+              // collapse, so a forged newer Offer for a room never replaces another (#600 F14).
+              key = JSON.stringify([
+                invitationRoom(notification.object, storageUrl),
+                notification.actor ?? "",
+                notification.summary?.trim() ?? "",
+                notification.content?.trim() ?? "",
+              ]);
             } catch {
               // Keep malformed notifications in the tray without an actionable room link.
             }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2-Astra
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -12,6 +13,8 @@ import type {
   ReminderSource,
 } from "../../src/apps/tasks/lib/reminders/runner";
 import type { TaskView } from "../../src/apps/tasks/lib/views/types";
+import { encodeRef } from "../../src/lib/refs";
+import type { AccountsContextValue } from "../../src/shell/session/accounts-provider";
 
 const { toast } = vi.hoisted(() => ({ toast: Object.assign(vi.fn(), { dismiss: vi.fn() }) }));
 vi.mock("@jeswr/suite-ui", () => ({ toast }));
@@ -161,6 +164,19 @@ describe("fired reminder store", () => {
     expect(await bare.firedReminderStore().claim("locked")).toBe(false);
     expect(await bare.firedReminderStore().claim("bare")).toBe(true);
   });
+  it("builds one durable store per tab and scopes each account's claims within it", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    const remove = vi.spyOn(Storage.prototype, "removeItem");
+    const { firedReminderStore } = await load();
+    const alice = firedReminderStore("alice");
+    const bob = firedReminderStore("bob");
+    expect(bob).not.toBe(alice);
+    // The legacy record is dropped once, when the tab's durable store is first built.
+    expect(remove).toHaveBeenCalledOnce();
+    expect(await alice.claim("same")).toBe(true);
+    expect(await bob.claim("same")).toBe(true);
+    expect(await alice.claim("same")).toBe(false);
+  });
   it("is shared per tab and falls back to memory without IndexedDB", async () => {
     vi.stubGlobal("indexedDB", undefined);
     const { firedReminderStore } = await load();
@@ -243,7 +259,8 @@ describe("reminder delivery", () => {
     expect(registration.showNotification).toHaveBeenCalledExactlyOnceWith("Call mum", {
       body: "Due today 10:00",
       tag: event.tag,
-      data: { taskUrl: url },
+      navigate: `/tasks/inbox?task=${encodeRef(url)}`,
+      data: { taskUrl: url, href: `/tasks/inbox?task=${encodeRef(url)}` },
     });
     expect(warn).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledExactlyOnceWith("Reminder: Call mum", reminderToast);
@@ -458,6 +475,427 @@ describe("useReminderScheduler", () => {
     await act(async () => root.render(createElement(Probe, { webId: "https://b.example/#me" })));
     expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(event.tag);
   });
+  it("keeps the same account's reminder toasts when its scheduler restarts for a new source", async () => {
+    vi.useFakeTimers({ now });
+    toast.dismiss.mockClear();
+    const { useReminderScheduler } = await load();
+    const store = createMemoryFiredStore();
+    function Probe({ source, webId }: { source: Source; webId: string }) {
+      useReminderScheduler(source, vi.fn(), store, webId);
+      return null;
+    }
+    const first = new Source(snapshot([{ offset: "-PT1H" }]));
+    await act(async () => root.render(createElement(Probe, { source: first, webId: "alice" })));
+    await flush();
+    expect(toast).toHaveBeenCalledOnce();
+    // A new cache for the same account restarts the effect: the toast it showed stays.
+    const second = new Source(snapshot([{ offset: "-PT1H" }]));
+    await act(async () => root.render(createElement(Probe, { source: second, webId: "alice" })));
+    await flush();
+    expect(toast.dismiss).not.toHaveBeenCalled();
+    // The restarted scheduler inherited the toast, so switching account still retires it.
+    await act(async () => root.render(createElement(Probe, { source: second, webId: "bob" })));
+    expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(event.tag);
+  });
+  it("reads the account from the source and routes its tray item to that shell account", async () => {
+    vi.useFakeTimers({ now });
+    const { AccountsContext } = await import("../../src/shell/session/accounts-context");
+    const { localNotificationSource } = await import("../../src/shell/notifications/local-store");
+    const { useReminderScheduler } = await import("../../src/apps/tasks/state/reminders");
+    const source = Object.assign(new Source(snapshot([{ offset: "-PT1H" }])), {
+      webId: "carol",
+    });
+    const store = createMemoryFiredStore();
+    function Page() {
+      useReminderScheduler(source, vi.fn(), store);
+      return null;
+    }
+    const active = {
+      id: "shell-carol",
+      webId: "carol",
+      kind: "demo",
+      name: "Carol",
+      storageUrl: project,
+    } as const;
+    // Like the provider, the check reads the live session version, not a render snapshot.
+    let live = 1;
+    const shell = {
+      active,
+      accounts: [active],
+      status: "ready",
+      sessionVersion: live,
+      isActiveAccount: (id: string, version?: number) => id === active.id && version === live,
+    } as unknown as AccountsContextValue;
+    await act(async () =>
+      root.render(createElement(AccountsContext.Provider, { value: shell }, createElement(Page))),
+    );
+    await flush();
+    const signal = new AbortController().signal;
+    expect(await localNotificationSource("shell-carol").list(signal)).toEqual([
+      expect.objectContaining({ title: "Call mum", href: `/tasks/inbox?task=${encodeRef(url)}` }),
+    ]);
+    expect(toast).toHaveBeenCalledOnce();
+    // A new session for the same account (sessionVersion bump) retires the old session's toast.
+    toast.dismiss.mockClear();
+    live = 2;
+    const bumped = { ...shell, sessionVersion: live };
+    await act(async () =>
+      root.render(createElement(AccountsContext.Provider, { value: bumped }, createElement(Page))),
+    );
+    expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(event.tag);
+  });
+  it("delivers nothing while the shell's active account is not the Tasks account", async () => {
+    vi.useFakeTimers({ now });
+    const { AccountsContext } = await import("../../src/shell/session/accounts-context");
+    const { localNotificationSource } = await import("../../src/shell/notifications/local-store");
+    const { useReminderScheduler } = await import("../../src/apps/tasks/state/reminders");
+    const source = new Source(snapshot([{ offset: "-PT1H" }]));
+    const store = createMemoryFiredStore();
+    function Page() {
+      useReminderScheduler(source, vi.fn(), store, "dave");
+      return null;
+    }
+    const active = {
+      id: "shell-erin",
+      webId: "erin",
+      kind: "demo",
+      name: "Erin",
+      storageUrl: project,
+    } as const;
+    const shell = {
+      active,
+      accounts: [active],
+      status: "ready",
+      isActiveAccount: () => true,
+    } as unknown as AccountsContextValue;
+    await act(async () =>
+      root.render(createElement(AccountsContext.Provider, { value: shell }, createElement(Page))),
+    );
+    await flush(5 * 60_000);
+    expect(toast).not.toHaveBeenCalled();
+    const signal = new AbortController().signal;
+    expect(await localNotificationSource("shell-erin").list(signal)).toEqual([]);
+    // Nothing was recorded, so the reminder is still due once the right account is active.
+    expect(await store.keys?.()).toEqual([]);
+  });
+  it.each([
+    true,
+    false,
+  ])("recovers an interrupted delivery after a full reload (Web Locks: %s)", async (locked) => {
+    vi.useFakeTimers({ now });
+    vi.stubGlobal("indexedDB", undefined);
+    vi.stubGlobal(
+      "navigator",
+      locked ? { locks: { request: (_: string, run: () => Promise<unknown>) => run() } } : {},
+    );
+    const data = snapshot([{ offset: "-PT1H" }]);
+    const source = new Source({
+      ...data,
+      views: data.views.map((view) => ({ ...view, created: now })),
+    });
+    async function mountFreshPage() {
+      const { useReminderScheduler } = await load();
+      function Page() {
+        useReminderScheduler(source, vi.fn(), undefined, "alice");
+        return null;
+      }
+      await act(async () => root.render(createElement(Page)));
+      await flush();
+    }
+    // The tab disappears during its first notification. Its JS state never settles.
+    vi.stubGlobal("Notification", ThrowingNotification);
+    const showNotification = vi.fn(() => new Promise(() => {}));
+    stubServiceWorker({ showNotification });
+    await mountFreshPage();
+    expect(showNotification).toHaveBeenCalledOnce();
+    expect(toast).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    root = createRoot(host);
+    vi.stubGlobal("Notification", undefined);
+    await mountFreshPage();
+    await flush(5 * 60_000);
+    expect(toast).toHaveBeenCalledExactlyOnceWith("Reminder: Call mum", reminderToast);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mountFreshPage();
+    await flush(5 * 60_000);
+    expect(toast).toHaveBeenCalledOnce();
+  });
+
+  it("adds a due reminder to the active shell account's tray with a task link", async () => {
+    vi.useFakeTimers({ now });
+    const { AccountsContext } = await import("../../src/shell/session/accounts-context");
+    const { localNotificationSource } = await import("../../src/shell/notifications/local-store");
+    const { useReminderScheduler } = await import("../../src/apps/tasks/state/reminders");
+    const source = new Source(snapshot([{ offset: "-PT1H" }]));
+    const store = createMemoryFiredStore();
+    function Page() {
+      useReminderScheduler(source, vi.fn(), store, "alice");
+      return null;
+    }
+    const active = {
+      id: "shell-alice",
+      webId: "alice",
+      kind: "demo",
+      name: "Alice",
+      storageUrl: project,
+    } as const;
+    let live = true;
+    const shell: AccountsContextValue = {
+      active,
+      accounts: [active],
+      status: "ready",
+      isActiveAccount: (id) => live && id === active.id,
+      fetch,
+      signIn: vi.fn(),
+      signInWith: vi.fn(),
+      signInDemo: vi.fn(),
+      add: vi.fn(),
+      switchTo: vi.fn(),
+      signOut: vi.fn(),
+      signOutAll: vi.fn(),
+      reauth: vi.fn(),
+      backendKinds: ["demo"],
+    };
+    await act(async () =>
+      root.render(createElement(AccountsContext.Provider, { value: shell }, createElement(Page))),
+    );
+    await flush(5 * 60_000);
+    const signal = new AbortController().signal;
+    expect(await localNotificationSource("shell-alice").list(signal)).toEqual([
+      expect.objectContaining({
+        kind: "task",
+        title: "Call mum",
+        body: event.body,
+        read: false,
+        createdAt: now,
+        href: `/tasks/inbox?task=${encodeRef(url)}`,
+      }),
+    ]);
+    expect(await localNotificationSource("alice").list(signal)).toEqual([]);
+    // The live shell can switch before React commits the new account. An in-flight
+    // claim must not append another item or toast for the retired session.
+    source.set(snapshot([{ offset: "-PT2H" }]));
+    vi.spyOn(store, "claim").mockImplementationOnce(async () => {
+      live = false;
+      return true;
+    });
+    await flush(5 * 60_000);
+    expect(await localNotificationSource("shell-alice").list(signal)).toHaveLength(1);
+    expect(toast).toHaveBeenCalledOnce();
+  });
+
+  it("closes the old account's desktop reminder and retires its click handler", async () => {
+    vi.useFakeTimers({ now });
+    vi.stubGlobal("Notification", FakeNotification);
+    FakeNotification.permission = "granted";
+    const { useReminderScheduler } = await load();
+    const source = new Source(snapshot([{ offset: "-PT1H" }]));
+    const store = createMemoryFiredStore();
+    const open = vi.fn();
+    function Page({ account }: { account: string }) {
+      useReminderScheduler(source, open, store, account);
+      return null;
+    }
+    await act(async () => root.render(createElement(Page, { account: "alice" })));
+    await flush();
+    const notification = FakeNotification.instances[0];
+    if (!notification) throw new Error("Expected an OS reminder");
+    const click = notification.onclick;
+    await act(async () => root.render(createElement(Page, { account: "bob" })));
+    expect(notification.close).toHaveBeenCalledOnce();
+    await act(async () => root.render(createElement(Page, { account: "alice" })));
+    action().onClick();
+    click?.();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("closes a late worker notification on account switch without showing a stale toast", async () => {
+    vi.useFakeTimers({ now });
+    vi.stubGlobal("Notification", ThrowingNotification);
+    let finish!: () => void;
+    const showNotification = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const close = vi.fn();
+    const registration = {
+      showNotification,
+      getNotifications: vi.fn(async (filter?: { tag: string }) =>
+        filter ? [{ tag: filter.tag, close }] : [],
+      ),
+    };
+    stubServiceWorker(registration);
+    const { useReminderScheduler } = await load();
+    const source = new Source(snapshot([{ offset: "-PT1H" }]));
+    const store = createMemoryFiredStore();
+    function Page({ account }: { account: string }) {
+      useReminderScheduler(source, vi.fn(), store, account);
+      return null;
+    }
+    await act(async () => root.render(createElement(Page, { account: "alice" })));
+    await flush();
+    expect(showNotification).toHaveBeenCalledOnce();
+    await act(async () => root.render(createElement(Page, { account: "bob" })));
+    finish();
+    await flush();
+    expect(close).toHaveBeenCalledOnce();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("skips a late worker lookup after unmount and reports a failed worker listing", async () => {
+    vi.useFakeTimers({ now });
+    vi.stubGlobal("Notification", ThrowingNotification);
+    const failure = new Error("listing blocked");
+    const showNotification = vi.fn();
+    const registration = {
+      showNotification,
+      getNotifications: vi.fn(async () => {
+        throw failure;
+      }),
+    };
+    let finish!: (value: typeof registration) => void;
+    const getRegistration = vi
+      .fn()
+      .mockResolvedValueOnce(registration)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { controller: {}, getRegistration },
+    });
+    const { useReminderScheduler } = await load();
+    const source = new Source(snapshot([{ offset: "-PT1H" }]));
+    function Page() {
+      useReminderScheduler(source, vi.fn(), undefined, "alice");
+      return null;
+    }
+    await act(async () => root.render(createElement(Page)));
+    await flush();
+    expect(warn).toHaveBeenCalledWith("Tasks reminders:", failure);
+    await act(async () => root.render(null));
+    finish(registration);
+    await flush();
+    expect(showNotification).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      "Tasks reminders:",
+      expect.objectContaining({ message: "Reminder account changed during delivery." }),
+    );
+  });
+
+  it("closes retired Tasks notifications left in the worker across a reload, keeping other notifications", async () => {
+    vi.useFakeTimers({ now });
+    const { accountFiredPrefix } = await import("../../src/apps/tasks/lib/reminders/fired-store");
+    const notices = ["alice", "bob"].map((account) => ({
+      tag: `tasks-reminder:${accountFiredPrefix(account)}${event.tag}`,
+      close: vi.fn(),
+    }));
+    const legacy = { tag: event.tag, data: { taskUrl: url }, close: vi.fn() };
+    notices.push({ tag: "calendar", close: vi.fn() }, legacy);
+    const registration = {
+      getNotifications: vi.fn(async () => notices),
+      showNotification: vi.fn(),
+    };
+    stubServiceWorker(registration);
+    const { useReminderScheduler } = await load();
+    const source = new Source(snapshot([]));
+    function Page() {
+      useReminderScheduler(source, vi.fn(), undefined, "bob");
+      return null;
+    }
+    await act(async () => root.render(createElement(Page)));
+    await flush();
+    expect(notices.map((item) => item.close.mock.calls.length)).toEqual([1, 0, 0, 1]);
+    // Leaving Tasks keeps bob's own notification (review F6).
+    await act(async () => root.render(null));
+    expect(notices.map((item) => item.close.mock.calls.length)).toEqual([1, 0, 0, 1]);
+    // The worker no longer lists it, so only the handle adopted at mount can close it when
+    // Tasks starts for another account and retires bob's reminders.
+    registration.getNotifications.mockResolvedValue([]);
+    toast.dismiss.mockClear();
+    function Carol() {
+      useReminderScheduler(source, vi.fn(), undefined, "carol");
+      return null;
+    }
+    await act(async () => root.render(createElement(Carol)));
+    await flush();
+    expect(notices.map((item) => item.close.mock.calls.length)).toEqual([1, 1, 0, 1]);
+    expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(event.tag);
+  });
+
+  it("keeps reminders on screen when Tasks unmounts, and retires them when the account changes (review F6)", async () => {
+    vi.useFakeTimers({ now });
+    vi.stubGlobal("Notification", FakeNotification);
+    FakeNotification.permission = "granted";
+    const { useReminderScheduler } = await load();
+    const { retireReminderSurfaces } = await import("../../src/apps/tasks/state/reminder-surfaces");
+    const { AccountsContext } = await import("../../src/shell/session/accounts-context");
+    const source = new Source(snapshot([{ offset: "-PT1H" }]));
+    const store = createMemoryFiredStore();
+    function Page() {
+      useReminderScheduler(source, vi.fn(), store, "alice");
+      return null;
+    }
+    const active = {
+      id: "shell-alice",
+      webId: "alice",
+      kind: "demo",
+      name: "Alice",
+      storageUrl: project,
+    } as const;
+    let live = true;
+    const shell = {
+      active,
+      accounts: [active],
+      status: "ready",
+      isActiveAccount: (id: string) => live && id === active.id,
+    } as unknown as AccountsContextValue;
+    await act(async () =>
+      root.render(createElement(AccountsContext.Provider, { value: shell }, createElement(Page))),
+    );
+    await flush();
+    expect(toast).toHaveBeenCalledOnce();
+    toast.dismiss.mockClear();
+    // Leaving Tasks for another app of the same account keeps them.
+    await act(async () => root.render(null));
+    await flush();
+    retireReminderSurfaces();
+    expect(FakeNotification.instances[0]?.close).not.toHaveBeenCalled();
+    expect(toast.dismiss).not.toHaveBeenCalled();
+    // The shell switches account: the provider retires them, once.
+    live = false;
+    retireReminderSurfaces();
+    retireReminderSurfaces();
+    expect(FakeNotification.instances[0]?.close).toHaveBeenCalledOnce();
+    expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(event.tag);
+  });
+
+  it("deletes only the account's reminder items from its tray (review F7)", async () => {
+    const { addLocalNotification, localNotificationSource } = await import(
+      "../../src/shell/notifications/local-store"
+    );
+    const { clearReminderTray } = await import("../../src/apps/tasks/state/reminder-surfaces");
+    const item = { kind: "task", title: "Call mum", createdAt: now, read: false } as const;
+    await addLocalNotification("shell-f7", { ...item, id: "tasks-reminder:abc:one" });
+    await addLocalNotification("shell-f7", { ...item, id: "legacy-warning" });
+    await addLocalNotification("shell-other", { ...item, id: "tasks-reminder:def:two" });
+    await clearReminderTray("shell-f7");
+    const signal = new AbortController().signal;
+    expect((await localNotificationSource("shell-f7").list(signal)).map(({ id }) => id)).toEqual([
+      "legacy-warning",
+    ]);
+    expect((await localNotificationSource("shell-other").list(signal)).map(({ id }) => id)).toEqual(
+      ["tasks-reminder:def:two"],
+    );
+  });
+
   it("reports tick errors without delivering", async () => {
     const { useReminderScheduler } = await load();
     const source = new Source(snapshot([{ offset: "P1M" }]));

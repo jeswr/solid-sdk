@@ -9,10 +9,11 @@
  * and notifications are released only after the commit is durable.
  */
 
+import { discardUnsentChat } from "../../apps/chat/state/discard-unsent";
 import { FRIENDS_ROOT } from "./constants";
 import { migrateDemoHealthPrivacy } from "./migrate-health";
 import { createDemoPod, type DemoPod, type DemoPodSnapshot } from "./pod";
-import { buildDemoSeed, DEMO_ROOT } from "./seed";
+import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "./seed";
 
 const DB_NAME = "solid-suite-demo";
 const STORE = "pods";
@@ -287,6 +288,8 @@ export function getDemoPod(): Promise<DemoPod> {
 export async function resetDemoPod(): Promise<void> {
   dispose?.();
   dispose = undefined;
+  // Queued Chat messages would replay into the fresh pod, or fail there (#601 F14).
+  await discardUnsentChat({ webId: DEMO_WEBID, storageUrl: DEMO_ROOT });
   const db = await openDb();
   if (db) {
     await new Promise<void>((resolve, reject) => {

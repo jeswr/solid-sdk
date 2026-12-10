@@ -7,6 +7,7 @@ import { DataFactory, Parser, Store } from "n3";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   addressBookSubject,
+  birthdayOrUndefined,
   buildAddressBook,
   buildGroup,
   buildGroupsIndex,
@@ -27,7 +28,7 @@ import {
   serializePerson,
 } from "./contacts.js";
 import { addressBookShapeTtl } from "./shape.js";
-import { dc, dct, VCARD_ORGANIZATION_NAME, vcard } from "./vocab.js";
+import { dc, dct, VCARD_BDAY, VCARD_HAS_PHOTO, VCARD_ORGANIZATION_NAME, vcard } from "./vocab.js";
 
 const BOOK = "http://localhost:3000/alice/contacts/index.ttl";
 const BOOK_SUBJECT = `${BOOK}#this`;
@@ -174,6 +175,133 @@ describe("buildPerson / parsePerson round-trip", () => {
     const parsed = parsePerson(PERSON, store);
     expect(parsed?.webId).toBeUndefined();
     expect(parsed?.inAddressBook).toBeUndefined();
+  });
+});
+
+describe("birthday (vcard:bday) and photo (vcard:hasPhoto) — sst-4b1z", () => {
+  const objects = (store: Store, predicate: string) =>
+    store
+      .getQuads(
+        DataFactory.namedNode(personSubject(PERSON)),
+        DataFactory.namedNode(predicate),
+        null,
+        null,
+      )
+      .map((q) => q.object);
+
+  it("round-trips a birthday as one xsd:date literal and a photo as one IRI", () => {
+    const store = buildPerson(PERSON, {
+      name: "Dated",
+      birthday: "1990-02-28",
+      photo: "https://img.example/dated.jpg",
+    });
+    const [bday] = objects(store, VCARD_BDAY);
+    expect(bday?.termType).toBe("Literal");
+    expect(bday?.value).toBe("1990-02-28");
+    expect((bday as { datatype?: Term }).datatype?.value).toBe(
+      "http://www.w3.org/2001/XMLSchema#date",
+    );
+    const [photo] = objects(store, VCARD_HAS_PHOTO);
+    expect(photo?.termType).toBe("NamedNode");
+    const parsed = parsePerson(PERSON, store);
+    expect(parsed?.birthday).toBe("1990-02-28");
+    expect(parsed?.photo).toBe("https://img.example/dated.jpg");
+  });
+
+  it("drops an impossible birthday and a non-http(s) photo when building (untrusted input)", () => {
+    const store = buildPerson(PERSON, {
+      name: "Bad",
+      birthday: "1990-02-30",
+      photo: "javascript:alert(1)",
+    });
+    expect(objects(store, VCARD_BDAY)).toHaveLength(0);
+    expect(objects(store, VCARD_HAS_PHOTO)).toHaveLength(0);
+    const parsed = parsePerson(PERSON, store);
+    expect(parsed?.birthday).toBeUndefined();
+    expect(parsed?.photo).toBeUndefined();
+  });
+
+  it("reads other producers' dates and ignores values that are not a date or an http(s) IRI", async () => {
+    const read = async (bday: string, photo: string) => {
+      const ttl = `
+        @prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+        @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+        <#this> a vcard:Individual ; vcard:fn "X" ; vcard:bday ${bday} ; vcard:hasPhoto ${photo} .
+      `;
+      return parsePerson(PERSON, await parseRdf(ttl, "text/turtle", { baseIRI: PERSON }));
+    };
+    expect(
+      await read('"1985-07-04T00:00:00Z"^^xsd:dateTime', "<http://img.example/a.png>"),
+    ).toMatchObject({
+      birthday: "1985-07-04",
+      photo: "http://img.example/a.png",
+    });
+    const odd = await read('"--07-04"', '"https://img.example/literal.png"');
+    expect(odd?.birthday).toBeUndefined();
+    expect(odd?.photo).toBeUndefined();
+    expect((await read('"1985-13-01"', "<data:image/png;base64,AAAA>"))?.photo).toBeUndefined();
+  });
+
+  it("replaces and clears through the setters, and refuses bad values", () => {
+    const store = buildPerson(PERSON, {
+      name: "Edit",
+      birthday: "2000-01-01",
+      photo: "https://a.example/1",
+    });
+    const contact = new Contact(personSubject(PERSON), store, DataFactory);
+    contact.birthday = "2000-12-31";
+    contact.photo = "https://a.example/2";
+    expect(objects(store, VCARD_BDAY).map((o) => o.value)).toEqual(["2000-12-31"]);
+    expect(objects(store, VCARD_HAS_PHOTO).map((o) => o.value)).toEqual(["https://a.example/2"]);
+    expect(() => {
+      contact.birthday = "31/12/2000";
+    }).toThrow(TypeError);
+    expect(() => {
+      contact.birthday = "2000-12-31T10:00:00Z";
+    }).toThrow(TypeError);
+    expect(() => {
+      contact.photo = "ftp://a.example/3";
+    }).toThrow(TypeError);
+    contact.birthday = undefined;
+    contact.photo = undefined;
+    expect(objects(store, VCARD_BDAY)).toHaveLength(0);
+    expect(objects(store, VCARD_HAS_PHOTO)).toHaveLength(0);
+  });
+
+  it("birthdayOrUndefined accepts only real calendar dates", () => {
+    expect(birthdayOrUndefined("2024-02-29")).toBe("2024-02-29");
+    expect(birthdayOrUndefined("2023-02-29")).toBeUndefined();
+    expect(birthdayOrUndefined("2024-02-29T23:00:00+05:00")).toBe("2024-02-29");
+    expect(birthdayOrUndefined("2024-02-29x")).toBeUndefined();
+    // An xsd:date may carry a timezone (review M1).
+    expect(birthdayOrUndefined("2024-02-29Z")).toBe("2024-02-29");
+    expect(birthdayOrUndefined("2024-02-29+01:00")).toBe("2024-02-29");
+    expect(birthdayOrUndefined("2024-02-29-05:30")).toBe("2024-02-29");
+    expect(birthdayOrUndefined("2024-02-29+1:00")).toBeUndefined();
+    expect(birthdayOrUndefined("2024-02-29Zx")).toBeUndefined();
+    expect(birthdayOrUndefined("--02-29")).toBeUndefined();
+    expect(birthdayOrUndefined(undefined)).toBeUndefined();
+  });
+
+  it("a built birthday and photo conform to the shape; a literal photo is a Violation", async () => {
+    const report = await validate(
+      buildPerson(PERSON, {
+        name: "Shaped",
+        birthday: "1970-01-01",
+        photo: "https://img.example/s.png",
+      }),
+    );
+    expect(report.conforms).toBe(true);
+    const ttl = `
+      @prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+      <#this> a vcard:Individual ; vcard:fn "Literal photo" ; vcard:hasPhoto "https://img.example/x.png" .
+    `;
+    const bad = await validateTtl(ttl, PERSON);
+    expect(
+      bad.results.some(
+        (r) => String(r.path).endsWith("hasPhoto>") && String(r.severity).endsWith("Violation"),
+      ),
+    ).toBe(true);
   });
 });
 
