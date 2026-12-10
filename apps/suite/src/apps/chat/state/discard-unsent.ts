@@ -77,6 +77,40 @@ async function deleteIfEmpty(factory: IDBFactory, name: string): Promise<void> {
   });
 }
 
+/**
+ * The IndexedDB factory Chat's live queues open through (review r9 L7). solid-offline reads a
+ * queue again when another tab announces a change, outside the queue's Web Lock and with an
+ * upgrade handler, so after a Discard deleted an emptied queue, that read would create its
+ * database again, empty. Every open that creates a queue's database is therefore followed by
+ * `deleteIfEmpty` under the queue's lock: a write that created it holds the lock and leaves its
+ * record behind, so that database stays; a read leaves nothing to keep. Other databases, and
+ * every other member of the factory, are passed through. Undefined without IndexedDB.
+ */
+export function liveQueueFactory(
+  factory: IDBFactory | undefined = globalThis.indexedDB,
+): IDBFactory | undefined {
+  if (!factory) return undefined;
+  const open = (name: string, version?: number) => {
+    const request = version === undefined ? factory.open(name) : factory.open(name, version);
+    if (!name.startsWith(DATABASE_PREFIX)) return request;
+    let created = false;
+    request.addEventListener("upgradeneeded", (event) => {
+      created = event.oldVersion === 0;
+    });
+    request.addEventListener("success", () => {
+      if (created) void deleteIfEmpty(factory, name).catch(() => undefined);
+    });
+    return request;
+  };
+  return new Proxy(factory, {
+    get(target, property) {
+      if (property === "open") return open;
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 /** Whether a queued row is a Chat message this account wrote for this storage root. */
 async function writtenFor(account: ChatAccount, outbox: ChatQueue, item: OutboxItem) {
   try {
