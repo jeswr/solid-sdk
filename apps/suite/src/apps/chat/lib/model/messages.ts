@@ -44,21 +44,57 @@ function isReactionEvent(graph: DatasetCore, id: string, types: string[]): boole
   );
 }
 
+/** The most versions after a SolidOS message that are followed to find its newest one. */
+export const MAX_SOLIDOS_VERSIONS = 50;
+
 /**
- * A SolidOS edit is a new message R with `<id> dct:isReplacedBy R`. Anyone who can append to the
- * document can write that triple, so it is honoured only when R is in the same document, has the
- * same `foaf:maker` as `id`, and points back with `R dct:replaces <id>`.
+ * The versions that replace a SolidOS message, oldest first. solid-ui's
+ * `ChatChannel.updateMessage` writes an edit as a new, unlinked message R in the original's
+ * document, with `mostRecentVersion(old) dct:isReplacedBy R`; a delete is the same with
+ * `R schema:dateDeleted`. No `dct:replaces` is written. Anyone who can append to the document can
+ * write `dct:isReplacedBy`, and SolidOS authorship cannot be verified, so a step is followed only
+ * to a version in the same document with the same `foaf:maker`. The chain is bounded and stops at
+ * a loop.
  */
-function isSolidOsEdit(graph: DatasetCore, id: string): boolean {
+function solidOsVersions(graph: DatasetCore, id: string): string[] {
+  const versions: string[] = [];
   const maker = readRefs(graph, id, `${NS.FOAF}maker`)[0];
-  if (maker === undefined) return false;
+  if (maker === undefined) return versions;
   const doc = id.split("#")[0];
-  return readRefs(graph, id, `${NS.DCT}isReplacedBy`).some(
-    (next) =>
-      next.split("#")[0] === doc &&
-      readRefs(graph, next, `${NS.FOAF}maker`)[0] === maker &&
-      readRefs(graph, next, `${NS.DCT}replaces`).includes(id),
-  );
+  const seen = new Set([id]);
+  let current = id;
+  while (versions.length < MAX_SOLIDOS_VERSIONS) {
+    const next = readRefs(graph, current, `${NS.DCT}isReplacedBy`).find(
+      (version) =>
+        !seen.has(version) &&
+        version.split("#")[0] === doc &&
+        readRefs(graph, version, `${NS.FOAF}maker`)[0] === maker,
+    );
+    if (next === undefined) break;
+    versions.push(next);
+    seen.add(next);
+    current = next;
+  }
+  return versions;
+}
+
+/**
+ * Each SolidOS message that starts an edit chain, with the versions that replace it. A message
+ * that is a later version of another one is shown only through that chain. A message reached
+ * only through a loop is shown as written.
+ */
+function solidOsChains(graph: DatasetCore, subjects: Set<string>): Map<string, string[]> {
+  const chains = new Map<string, string[]>();
+  for (const id of subjects) chains.set(id, solidOsVersions(graph, id));
+  const later = new Set([...chains.values()].flat());
+  const replaced = new Set<string>();
+  for (const [id, versions] of chains)
+    if (!later.has(id)) for (const version of versions) replaced.add(version);
+  for (const [id, versions] of chains) {
+    if (replaced.has(id)) chains.delete(id);
+    else if (later.has(id)) versions.length = 0;
+  }
+  return chains;
 }
 
 export interface ReadMessagesOptions {
@@ -91,9 +127,10 @@ export function readMessages(
       if (!note.types.size) note.types.add(`${NS.SIOC}Note`);
       subjects.add(q.object.value);
     }
-  for (const id of subjects) {
-    // A SolidOS edit is a new message that replaces the old one: show the new one only.
-    if (solidOs && isSolidOsEdit(graph, id)) continue;
+  // A SolidOS edit is a new message that replaces the old one: the newest version is shown in
+  // place of the original. Other rooms never honour `dct:isReplacedBy`.
+  const chains = solidOs ? solidOsChains(graph, subjects) : undefined;
+  for (const id of chains?.keys() ?? subjects) {
     const types = readRefs(graph, id, RDF_TYPE);
     if (isReactionEvent(graph, id, types)) continue;
     const tombstone = types.includes(`${NS.AS}Tombstone`);
@@ -115,9 +152,20 @@ export function readMessages(
         : (as2ToCanonical(graph, id) ?? longChatToCanonical(graph, id));
     }
     if (!message) continue;
-    const deletedAt = readDate(graph, id, `${NS.SCHEMA}dateDeleted`);
+    const newest = chains?.get(id)?.at(-1);
+    if (newest !== undefined) {
+      // Only the newest version says whether the message is deleted: a later version that is
+      // not deleted revokes a delete, as in solid-ui.
+      delete message.deletedAt;
+      message.content = new LongChatMessageDoc(newest, graph, DataFactory).content ?? "";
+    }
+    const deletedAt = readDate(graph, newest ?? id, `${NS.SCHEMA}dateDeleted`);
     if (deletedAt !== undefined) message.deletedAt = deletedAt;
-    result.push({ ...message, id, tombstone, updated: readDate(graph, id, `${NS.AS}updated`) });
+    const updated =
+      newest === undefined
+        ? readDate(graph, id, `${NS.AS}updated`)
+        : readDate(graph, newest, `${NS.DCT}created`);
+    result.push({ ...message, id, tombstone, updated });
   }
   return result.sort(
     (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),

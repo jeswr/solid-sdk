@@ -159,7 +159,13 @@ former member's folder (review L2). A removed person's live notification channel
 Solid Notifications) may keep delivering change events on servers that check access only when
 it is opened (review L5): that is the pod server's to enforce, not the app's. A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in
 `yyyy/mm/dd/chat.ttl`, untyped `wf:message` links, `dct:isReplacedBy` edits) reads as a
-`solidOs` room; every write path refuses it with `read-only`. `readMessages(dataset, { solidOs })`
-hides a replaced message only in a SolidOS chat, and only when the replacement is in the same
-document, has the same `foaf:maker` and links back with `dct:replaces`; anyone who can append
-could otherwise hide someone else's message. Other rooms ignore `dct:isReplacedBy`.
+`solidOs` room; every write path refuses it with `read-only`. solid-ui writes an edit as a new
+message R in the original's document, not linked by `wf:message`, with
+`mostRecentVersion(old) dct:isReplacedBy R`; a delete is the same with `R schema:dateDeleted`
+(no `dct:replaces` is written). `readMessages(dataset, { solidOs })` follows that chain (at most
+`MAX_SOLIDOS_VERSIONS` steps, stopping at a loop) and shows the newest version's text and deletion
+in place of the original. A step is followed only to a version in the same document with the same
+`foaf:maker`, so a naive attempt to hide someone else's message fails, and a message that claims to
+be replaced by someone's message cannot hide it. SolidOS authorship cannot be verified, though:
+anyone who can append to a SolidOS chat can write a `foaf:maker` naming someone else. Other rooms
+ignore `dct:isReplacedBy`.
