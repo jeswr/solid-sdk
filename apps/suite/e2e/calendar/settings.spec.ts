@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 import { expect, type Page, test } from "@playwright/test";
-import { eventEditor, prepareCalendar } from "./fixtures";
+import { accessible, eventEditor, prepareCalendar } from "./fixtures";
 
 // Calendar settings, the tasks strip and event time zones (sst-aupj).
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -163,4 +163,19 @@ test("an event saved in another time zone shows at the viewer's time with its ow
   ).toBeVisible();
   await page.reload();
   await expect(chip).toBeVisible();
+});
+
+test("a second time zone from settings adds its own column of hours to the week", async ({
+  page,
+}) => {
+  await open(page, "/calendar/week?d=2026-11-03");
+  await expect(page.locator(".cal-two-zones")).toHaveCount(0);
+  const section = await settings(page);
+  await section.getByLabel("Second time zone", { exact: true }).selectOption("America/New_York");
+  await open(page, "/calendar/week?d=2026-11-03");
+  await expect(page.locator(".cal-two-zones")).toHaveText("GMT-5GMT");
+  await expect(page.locator(".cal-hour-gutter > span").nth(15)).toHaveText("10:0015:00");
+  await page.reload();
+  await expect(page.locator(".cal-hour-gutter > span").nth(15)).toHaveText("10:0015:00");
+  await accessible(page);
 });

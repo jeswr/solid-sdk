@@ -26,6 +26,8 @@ import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
 import { columnAt, dayDistance, PX_PER_MINUTE, pointerMinutes } from "../state/drag";
 import { layoutMonth, monthBarLabel, monthRangeLabel } from "../state/month-layout";
+import { secondZoneHours, useSecondZone, zoneShortName } from "../state/second-zone";
+import { localZone } from "../state/time-zone";
 import {
   addDays,
   addMonths,
@@ -591,7 +593,10 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
   const scroll = useRef<HTMLDivElement>(null);
   const scrolled = useRef(false);
   const grid = useRef<HTMLDivElement>(null);
-  const { focusRequest } = useCalendarState();
+  const { focusRequest, session } = useCalendarState();
+  const [secondZone] = useSecondZone(session.webId);
+  const secondHours = secondZoneHours(range.from, secondZone);
+  const gutter = secondHours ? 96 : 48;
   const drag = useEventDrag();
   const ghost = drag?.active && drag.active.surface !== "month" ? drag.active : undefined;
   const ghostSegments =
@@ -697,6 +702,7 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
     <div
       ref={scroll}
       className={`cal-time-scroll cal-time-${view}`}
+      style={{ "--cal-gutter": `${gutter}px` } as CSSProperties}
       onFocusCapture={(event) => {
         if ((event.target as HTMLElement).closest("button.cal-event")) setEventMode(true);
       }}
@@ -704,14 +710,21 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setEventMode(false);
       }}
     >
-      <div className="cal-time-content" style={{ minWidth: count * 88 + 48 }}>
+      <div className="cal-time-content" style={{ minWidth: count * 88 + gutter }}>
         <div
           className="cal-time-header"
-          style={{ gridTemplateColumns: `48px repeat(${count}, minmax(88px, 1fr))` }}
+          style={{ gridTemplateColumns: `${gutter}px repeat(${count}, minmax(88px, 1fr))` }}
         >
-          <span className="cal-zone" title={Intl.DateTimeFormat().resolvedOptions().timeZone}>
-            Time
-          </span>
+          {secondHours ? (
+            <span className="cal-zone cal-two-zones">
+              <span title={secondZone}>{zoneShortName(secondZone, localDate(range.from))}</span>
+              <span title={localZone()}>{zoneShortName(localZone(), localDate(range.from))}</span>
+            </span>
+          ) : (
+            <span className="cal-zone" title={localZone()}>
+              Time
+            </span>
+          )}
           {days.map((day) => (
             <Link
               key={day}
@@ -774,7 +787,15 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
           <div className="cal-hour-gutter" aria-hidden="true">
             {Array.from({ length: 24 }, (_, hour) => (
               <span key={String(hour)} style={{ top: hour * 48 }}>
-                {String(hour).padStart(2, "0")}:00
+                {secondHours && (
+                  <span className="cal-second-hour">
+                    {secondHours[hour]?.time}
+                    {secondHours[hour]?.dayOffset ? (
+                      <sup>{secondHours[hour].dayOffset > 0 ? "+1" : "−1"}</sup>
+                    ) : null}
+                  </span>
+                )}
+                <span>{String(hour).padStart(2, "0")}:00</span>
               </span>
             ))}
           </div>

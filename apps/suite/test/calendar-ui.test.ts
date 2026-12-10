@@ -2617,3 +2617,25 @@ it("refuses a typed time that the event zone's clock change skips", async () => 
   );
   expect(editor.querySelector('[role="alert"]')?.textContent).toBe(SKIPPED_TIME);
 });
+it("switches views with the segmented control and shows a second time zone column", async () => {
+  localStorage.setItem(`suite:calendar:second-zone:${DEMO_WEBID}`, "America/New_York");
+  const mounted = await mount(screen());
+  await settle();
+  const group = mounted.host.querySelector('[role="radiogroup"][aria-label="Calendar view"]');
+  const radios = [...(group?.querySelectorAll<HTMLElement>('[role="radio"]') ?? [])];
+  expect(radios.map((radio) => radio.textContent)).toEqual(["Month", "Week", "Day", "Agenda"]);
+  expect(radios[1]?.getAttribute("aria-checked")).toBe("true");
+  await click(radios[0] as HTMLElement);
+  expect(mocks.router.push).toHaveBeenLastCalledWith("/calendar/month?d=2026-11-01");
+  const zones = mounted.host.querySelector(".cal-two-zones");
+  expect(zones?.textContent).toBe("GMT-4GMT");
+  const hours = [...mounted.host.querySelectorAll(".cal-hour-gutter > span")];
+  expect(hours[0]?.textContent).toBe("20:00−100:00");
+  expect(hours[15]?.textContent).toBe("11:0015:00");
+  expect(
+    (mounted.host.querySelector(".cal-time-scroll") as HTMLElement).style.getPropertyValue(
+      "--cal-gutter",
+    ),
+  ).toBe("96px");
+  await mounted.unmount();
+});
