@@ -2,9 +2,11 @@
 import { z } from "zod";
 import { NoteColour } from "../model/prefs";
 import type { StoredNote } from "../model/store";
+import { CAPTURE_QUEUE_PREFIX } from "./keys";
 import { noteDraftSchema } from "./stored-note";
 
-export const CAPTURE_QUEUE_PREFIX = "suite.notes.capture-queue.v1\u0000";
+export { CAPTURE_QUEUE_PREFIX };
+
 /** Pending cards of queued captures use this prefix; they cannot be opened or changed. */
 export const QUEUED_NOTE_PREFIX = "pending-offline-";
 
@@ -28,13 +30,26 @@ export type CaptureInput = QueuedCapture["input"];
 /** One key per capture, so tabs adding captures at once never overwrite each other. */
 const entryKey = (webId: string, id: string) => `${CAPTURE_QUEUE_PREFIX}${webId}\u0000${id}`;
 
-/** Keep a capture on this device until it can be created in the pod. Throws if storage fails. */
+/**
+ * Keep a capture on this device until it can be created in the pod. When storage refuses it
+ * (usually full), `makeRoom` may drop something expendable before one more try. Throws if
+ * storage still fails.
+ */
 export function enqueueCapture(
   storage: QueueStorage,
   capture: Omit<QueuedCapture, "version" | "error" | "stops">,
+  makeRoom?: () => void,
 ): QueuedCapture {
   const entry = entrySchema.parse({ ...capture, version: 1 });
-  storage.setItem(entryKey(entry.webId, entry.id), JSON.stringify(entry));
+  const key = entryKey(entry.webId, entry.id);
+  const text = JSON.stringify(entry);
+  try {
+    storage.setItem(key, text);
+  } catch (error) {
+    if (!makeRoom) throw error;
+    makeRoom();
+    storage.setItem(key, text);
+  }
   return entry;
 }
 

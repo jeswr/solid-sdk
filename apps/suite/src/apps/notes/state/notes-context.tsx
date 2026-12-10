@@ -68,7 +68,9 @@ function useNotesValue(session: PodSession) {
     const note = await mutations.create(input, key);
     updatePrefs((prefs) => ({
       ...prefs,
-      pinned: pinned ? [...prefs.pinned, note.url] : prefs.pinned,
+      // Two tabs may adopt the same capture; pin it once.
+      pinned:
+        pinned && !prefs.pinned.includes(note.url) ? [...prefs.pinned, note.url] : prefs.pinned,
       colours: { ...prefs.colours, [note.url]: value },
     }));
     return note;
@@ -99,8 +101,10 @@ function useNotesValue(session: PodSession) {
     void pending.retry();
     return unsubscribe;
   }, [pending, store, refresh]);
+  // A capture already in the pod shows once, even before its queue entry is gone.
+  const sent = new Set(active.data?.map((note) => note.instanceId));
   const projected = mutations.project([
-    ...offline.queuedNotes,
+    ...offline.queuedNotes.filter((_note, index) => !sent.has(offline.queued[index]?.id)),
     ...(active.data ?? []),
     ...(archived.data ?? []),
     ...(trashed.data ?? []),
@@ -277,6 +281,7 @@ function useNotesValue(session: PodSession) {
     offline: {
       fromDevice: offline.fromDevice,
       queued: offline.queued,
+      sending: offline.sending,
       retry: offline.retryQueued,
       discard: offline.discardQueued,
     },

@@ -94,15 +94,20 @@ export interface DeviceCapture {
   error?: string | undefined;
 }
 
-/** What Notes is showing or keeping on this device while the pod can't be reached. */
+/**
+ * What Notes is showing or keeping on this device while the pod can't be reached. Waiting and
+ * failed captures can be sent again; nothing can be retried or discarded while sending.
+ */
 export function NotesDeviceStatus({
   savedAt,
   queued,
+  sending = false,
   onRetry,
   onDiscard,
 }: {
   savedAt?: string | undefined;
   queued: readonly DeviceCapture[];
+  sending?: boolean;
   onRetry: () => void;
   onDiscard: (capture: DeviceCapture) => void;
 }) {
@@ -137,6 +142,7 @@ export function NotesDeviceStatus({
                 <Button
                   size="sm"
                   variant="ghost"
+                  disabled={sending}
                   onClick={() => onDiscard(capture)}
                   aria-label={`Discard ${capture.input.title || "Untitled note"}`}
                 >
@@ -145,10 +151,17 @@ export function NotesDeviceStatus({
               </li>
             ))}
           </ul>
-          <Button size="sm" variant="outline" disabled={connection !== "online"} onClick={onRetry}>
-            Try again
-          </Button>
         </>
+      )}
+      {queued.length > 0 && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={connection !== "online" || sending}
+          onClick={onRetry}
+        >
+          {sending ? "Adding…" : "Try again"}
+        </Button>
       )}
     </div>
   );

@@ -162,6 +162,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
       <NotesDeviceStatus
         savedAt={offline.fromDevice}
         queued={offline.queued}
+        sending={offline.sending}
         onRetry={() => void offline.retry()}
         onDiscard={(capture) => {
           const entry = offline.queued.find((item) => item.id === capture.id);

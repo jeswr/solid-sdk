@@ -8,33 +8,65 @@ Notes provider.
 
 ## Device copy (`snapshot.ts`)
 
+Settings > Offline ("Keep my recent items available offline") decides whether there is a
+device copy at all. When it is off, no copy is written or read and the account's copy is
+removed; until the account's settings have loaded nothing new is written.
+
 After every load in which all three folders (notes, archive, Trash) were read, the
 500 most recent notes (by modified, then created date) are written to
 `suite.notes.offline.v1\0<webId>\0<pod>`, without revision history and bounded to
 2,000,000 characters of JSON: older notes are dropped first. A full or unavailable
 storage removes the old copy instead of leaving it stale.
 
-A folder that fails to load shows the device copy only when the pod could not be
-reached: the browser reports offline, `fetch` rejected with a `TypeError`, or a read
-failed with an `RdfFetchError` carrying such a cause and no status or code. HTTP,
-permission, session, abort and parse failures keep the error state. Notes in a stored
-copy outside the account's pod are ignored. A status line says when the copy was
-saved, and Notes reloads the folders on reconnect. Copies of accounts that are no
-longer signed in are removed when Notes opens. Version history needs a connection.
+A folder that fails to load shows the device copy only when the pod gave no answer.
+The store wraps its fetch so that the `TypeError` fetch rejects with becomes a
+`PodUnreachableError`; `isNetworkFailure` accepts only that error, bare or as the cause
+of an `RdfFetchError` with no status or code. The connection state is not consulted, so
+HTTP, permission, session, abort and parse failures keep the error state even while
+reconnecting, and a `TypeError` from a bug is never taken for a lost answer. Notes in a
+stored copy outside the account's pod are ignored. A status line says when the copy was
+saved, and Notes reloads the folders on reconnect. Version history needs a connection.
+
+The shell removes an account's copies when the last account with that WebID signs out
+(`keys.ts`, `clearNotesCachesFor`). Notes also drops copies of accounts that are no longer
+signed in when it opens, once the account list has loaded.
 
 ## Notes created offline (`capture-queue.ts`)
 
 `create` (quick capture, Make a copy) first tries the pod. When the pod can't be
 reached, the note is kept under one key per note
 (`suite.notes.capture-queue.v1\0<webId>\0<id>`), so tabs never overwrite each
-other, and appears as a disabled "Saved on this device" card. Storage failure throws,
-so the capture bar keeps its text.
+other, and appears as a disabled "Saved on this device" card. When storage is full the
+account's device copy is removed and the capture tried once more (the copy can be read
+again from the pod; the capture can't). Storage failure after that throws, so the
+capture bar keeps its text.
 
-Queued notes are created oldest first on reconnect and whenever the folders load
-again. `NotesStore.createOnce` names the note `<slug>-<first 12 hex of the id>.ttl`
-and writes it with `If-None-Match: *`; when that name exists and holds the same
-title, body and labels (an earlier attempt whose answer was lost, or another tab),
-that note is adopted, otherwise the next free name is used. An unreachable pod stops
-the drain; any other failure marks the note, which then waits for Try again or
-Discard (with Undo) in the status line. Queued notes are kept across sign-out, like
-unsaved drafts, and image clean-up treats them as drafts.
+Queued notes are created oldest first on reconnect, after every load in which the pod
+answered, when the person presses Try again (offered for waiting and failed notes), and,
+when a create got no answer although the device is online, again after 2 s, backing off
+to one minute. One tab sends at a time (`navigator.locks`, where available).
+`NotesStore.createOnce` names the note `<slug>-<first 12 hex of the id>.ttl`, records the
+capture id as the note's `dct:identifier` (the document's instance id, kept across edits
+and moves) and writes it with `If-None-Match: *`. When that name, or a suffixed name
+after it, holds the note with this identity (an earlier attempt whose answer was lost,
+or another tab), that note is adopted even if it was edited since; any other resource
+moves on to the next suffix. A note already in the pod is shown once, even before its
+queue entry is removed.
+
+An unreachable pod stops the drain; after five drains in a row with no answer for the
+same note, it is marked failed so it can't hold later notes back. Any other failure
+marks the note, which then waits for Try again or Discard (with Undo) in the status line.
+Discard is disabled while notes are being sent, and the drain re-checks each entry
+before sending it, so a discarded note is never created. Image clean-up treats queued
+notes as drafts.
+
+### At sign-out
+
+Queued notes are kept for their account only: they are stored under the WebID and no
+other account lists or sends them, and they are added when that account signs in again.
+They are never kept silently: when the last account with that WebID signs out (or is
+forgotten because its session could not be restored), the shell says how many notes made
+offline are still on this device, in a notice that stays until closed and offers
+Discard, which deletes them. This matches the shell's rule that signing out never
+discards unsent changes on its own, while leaving the choice to the person on a shared
+device.

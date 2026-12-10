@@ -13,6 +13,12 @@ import {
   removeQueuedCapture,
 } from "../src/apps/notes/lib/offline/capture-queue";
 import {
+  CAPTURE_QUEUE_PREFIX,
+  clearNotesCachesFor,
+  countQueuedCapturesFor,
+  discardQueuedCapturesFor,
+} from "../src/apps/notes/lib/offline/keys";
+import {
   isNetworkFailure,
   markUnreachable,
   NOTES_SNAPSHOT_LIMIT,
@@ -416,5 +422,87 @@ describe("capture queue", () => {
     expect(isQueuedNote(card)).toBe(true);
     expect(isQueuedNote({ ...card, etag: '"1"' })).toBe(false);
     expect(isQueuedNote(note(1))).toBe(false);
+  });
+});
+
+describe("sign-out clean-up", () => {
+  const queueKey = (webId: string, id: string) => `${CAPTURE_QUEUE_PREFIX}${webId}\u0000${id}`;
+  const other = "https://other.example/profile/card#me";
+
+  it("removes one account's device copies on every pod and counts or discards its captures", () => {
+    localStorage.setItem(notesSnapshotKey(WEBID, POD), "{}");
+    localStorage.setItem(notesSnapshotKey(WEBID, "https://second.example/"), "{}");
+    localStorage.setItem(notesSnapshotKey(other, POD), "{}");
+    // A WebID that merely starts with this one is another account.
+    localStorage.setItem(notesSnapshotKey(`${WEBID}x`, POD), "{}");
+    localStorage.setItem(queueKey(WEBID, "a"), "{}");
+    localStorage.setItem(queueKey(WEBID, "b"), "{}");
+    localStorage.setItem(queueKey(other, "c"), "{}");
+    // The shell passes no storage: the browser's own is used.
+    vi.stubGlobal("localStorage", localStorage);
+    clearNotesCachesFor(WEBID);
+    expect(localStorage.getItem(notesSnapshotKey(WEBID, POD))).toBeNull();
+    expect(localStorage.getItem(notesSnapshotKey(WEBID, "https://second.example/"))).toBeNull();
+    expect(localStorage.getItem(notesSnapshotKey(other, POD))).toBe("{}");
+    expect(localStorage.getItem(notesSnapshotKey(`${WEBID}x`, POD))).toBe("{}");
+    expect(countQueuedCapturesFor(WEBID)).toBe(2);
+    expect(countQueuedCapturesFor(other, localStorage)).toBe(1);
+    discardQueuedCapturesFor(WEBID);
+    expect(countQueuedCapturesFor(WEBID)).toBe(0);
+    expect(localStorage.getItem(queueKey(other, "c"))).toBe("{}");
+    vi.unstubAllGlobals();
+  });
+
+  it("never throws when storage is blocked or missing", () => {
+    const blocked = {
+      length: 1,
+      key: () => {
+        throw new Error("blocked");
+      },
+      removeItem: vi.fn(),
+    };
+    expect(() => clearNotesCachesFor(WEBID, blocked)).not.toThrow();
+    expect(countQueuedCapturesFor(WEBID, blocked)).toBe(0);
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get: () => {
+        throw new Error("SecurityError");
+      },
+    });
+    try {
+      expect(() => discardQueuedCapturesFor(WEBID)).not.toThrow();
+      expect(countQueuedCapturesFor(WEBID)).toBe(0);
+    } finally {
+      Reflect.deleteProperty(globalThis, "localStorage");
+    }
+  });
+
+  it("makes room for a capture once, and only when asked to", () => {
+    const entry = {
+      id: "aaaaaaaa-1",
+      webId: WEBID,
+      input: { title: "Keep", body: "", labels: [] },
+      pinned: false,
+      colour: "default" as const,
+      queuedAt: "2026",
+    };
+    let full = true;
+    const storage = {
+      length: 0,
+      key: () => null,
+      getItem: () => null,
+      removeItem: vi.fn(),
+      setItem: vi.fn(() => {
+        if (full) throw new Error("QuotaExceededError");
+      }),
+    };
+    expect(() => enqueueCapture(storage, entry)).toThrow("QuotaExceededError");
+    const makeRoom = vi.fn(() => {
+      full = false;
+    });
+    expect(enqueueCapture(storage, entry, makeRoom).id).toBe(entry.id);
+    expect(makeRoom).toHaveBeenCalledOnce();
+    full = true;
+    expect(() => enqueueCapture(storage, entry, () => {})).toThrow("QuotaExceededError");
   });
 });

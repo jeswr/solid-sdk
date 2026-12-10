@@ -2,13 +2,15 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { z } from "zod";
 import type { StoredNote } from "../model/store";
+import { NOTES_SNAPSHOT_PREFIX } from "./keys";
 import { storedNoteSchema } from "./stored-note";
+
+export { NOTES_SNAPSHOT_PREFIX };
 
 /** The spec's bound: the most recent notes kept for reading without a connection. */
 export const NOTES_SNAPSHOT_LIMIT = 500;
 /** Device storage is shared with every app, so the copy is also bounded in size. */
 export const NOTES_SNAPSHOT_BYTES = 2_000_000;
-export const NOTES_SNAPSHOT_PREFIX = "suite.notes.offline.v1\u0000";
 
 type SnapshotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export interface NotesSnapshot {
