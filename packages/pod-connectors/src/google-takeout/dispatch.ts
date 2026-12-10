@@ -24,11 +24,13 @@ import { mailHeaders, mailLabels, mboxSink, sha256 } from "./mbox.js";
 import { fitDocument, locationDocument } from "./products.js";
 import { readIcs, readVcards } from "./readers.js";
 import {
+  adoptStoredEdges,
   MAX_RAW_LOCATION_BYTES,
   MAX_RAW_LOCATION_RECORDS,
   MAX_SEMANTIC_VISITS,
   recordsSink,
   stayDocuments,
+  staysToKeep,
 } from "./records.js";
 import {
   cappedSink,
@@ -259,7 +261,13 @@ export async function importArchive(
   const incomplete = new Set<Product>();
   const snapshots = new Map<
     string,
-    { doc: NormalisedDoc; product: Product; subjects: Set<string> }
+    {
+      doc: NormalisedDoc;
+      product: Product;
+      subjects: Set<string>;
+      /** `Records.json` only: the time its points cover. */
+      window?: readonly [number, number];
+    }
   >();
   const cappedProducts = new Set<Product>();
   const retained = new Map<Product, { subjects: number; bytes: number }>();
@@ -328,7 +336,11 @@ export async function importArchive(
     retainedBytes += bytes;
     return true;
   };
-  const snapshot = async (doc: NormalisedDoc, product: Product) => {
+  const snapshot = async (
+    doc: NormalisedDoc,
+    product: Product,
+    window?: readonly [number, number],
+  ) => {
     if (!incomplete.has(product)) {
       const subjects = new Set<string>();
       for (const quad of doc.dataset) {
@@ -341,7 +353,12 @@ export async function importArchive(
         subjects.add(identifier);
       }
       if (!incomplete.has(product))
-        snapshots.set(doc.slug, { doc: { ...doc, dataset: new Store() }, product, subjects });
+        snapshots.set(doc.slug, {
+          doc: { ...doc, dataset: new Store() },
+          product,
+          subjects,
+          window,
+        });
     }
     if (doc.dataset.size) await ctx.write({ ...doc, writeMode: "merge" });
   };
@@ -465,8 +482,10 @@ export async function importArchive(
                 unsupportedEntry(name, "Records.json (too many semantic visits to compare)");
                 return;
               }
-              for (const doc of stayDocuments(result.stays, semanticVisits, ctx))
-                await snapshot(doc, product);
+              // Edge stays continue the stored stays they fall inside (read before any write).
+              const stays = await adoptStoredEdges(result, ctx, ctx.read);
+              for (const doc of stayDocuments(stays, semanticVisits, ctx))
+                await snapshot(doc, product, result.window);
             },
           );
         }
@@ -592,16 +611,25 @@ export async function importArchive(
     },
     ordered,
   );
-  for (const { doc, product, subjects } of snapshots.values()) {
+  for (const { doc, product, subjects, window } of snapshots.values()) {
     if (incomplete.has(product)) continue;
     const existing = await ctx.read(doc.slug);
-    if (!subjects.size) {
+    // Records.json speaks only for the time its points cover: a stored stay that starts
+    // before the first point or ends after the last is kept whether this file has it or not.
+    const keep =
+      window && existing
+        ? new Set([
+            ...subjects,
+            ...staysToKeep(existing, ctx.resolve(doc.slug), window).map((s) => `NamedNode:${s}`),
+          ])
+        : subjects;
+    if (!keep.size) {
       if (existing) await ctx.remove(doc.slug);
     } else {
       if (!existing) throw new Error("Takeout snapshot disappeared before reconciliation.");
       const dataset = new Store();
       for (const quad of existing)
-        if (subjects.has(`${quad.subject.termType}:${quad.subject.value}`)) dataset.add(quad);
+        if (keep.has(`${quad.subject.termType}:${quad.subject.value}`)) dataset.add(quad);
       await ctx.write({ ...doc, dataset });
     }
   }

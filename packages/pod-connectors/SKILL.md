@@ -409,7 +409,7 @@ Reuse `calendarEvents`, `personDocument`/`writeContactIndex`, Gmail's shared sys
 `DriveMetadata`/`binaryType` and `createMailWriter`; do not fork their mapping/layouts.
 Escape every path segment with mail `pathId`, reject empty/dot/traversal/absolute paths,
 and keep Drive metadata in a separate tree from copied source files. Raw Records.json becomes derived stays
-(README "Raw location points"; never store the track); list unknown products on the report. Fit uses the existing ExerciseAction
+(README "Raw location points"; never store the track or device; derive per device; prune only stays wholly inside the file's first-to-last point window); list unknown products on the report. Fit uses the existing ExerciseAction
 activity model with typed daily metrics. Synthetic fixtures only, including a generated
 >50 MiB stream and 100% branch coverage for reader/dispatch modules.
 

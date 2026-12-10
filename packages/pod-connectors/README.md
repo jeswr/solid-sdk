@@ -960,8 +960,14 @@ The stay rule is fixed and deterministic (`src/google-takeout/records.ts`):
 
 1. A record is a usable point when it has numeric `latitudeE7`/`longitudeE7` within ±90°/±180°
    and a time from 2000 to 2099, read from `timestamp` (strict ISO 8601 with an offset) or the
-   older `timestampMs`. Other records, non-object members and points earlier than the point
-   before them are skipped and counted in `report.skipped`.
+   older `timestampMs`. A time that is not a real calendar time (`2026-02-30`, `T24:00:00`) is
+   not usable. Other records and non-object members are skipped and counted in
+   `report.skipped`. Points are grouped by device (`deviceTag`, else `deviceId`, else one
+   unnamed device) and each device is reduced on its own, so two devices on one account
+   reporting in turn keep their stays. Within a device the points must be in time order: one
+   point is held back, so a single record out of order (one wrong clock reading, early or
+   late) is skipped and counted by itself. Two or more consecutive records with a wrong later
+   time are not recognised: the records after them are skipped and counted.
 2. A usable point with `accuracy` above 100 m is dropped without being counted (it is a valid
    record that cannot place the device within the radius). Missing accuracy is kept.
 3. A stay is a run of consecutive kept points, each within 150 m of the mean position of the
@@ -977,21 +983,46 @@ Stays live in `location/takeout/Records/<YYYY-MM>.ttl#stay-<start>`, where the m
 `<start>` (`20260612T090000000Z`) are the UTC time of the stay's first point. That point does
 not move when a stay grows, so re-importing an export, or importing a later export that
 continues the history, addresses the same stays; the last stay of the earlier export keeps its
-id and receives its later end time. An export that begins later (history auto-delete) can cut
-its first stay short and give that one stay a new id.
+id and receives its later end time. Ids carry no device: when stays of two devices start in
+the same millisecond the longer one is kept and the other is counted as skipped. The device
+itself is never stored.
+
+A file speaks only for the time from its first to its last accepted point (its window), and
+each import is fitted to what the pod already holds:
+
+- **Pruning.** A stored stay is removed only when it lies wholly inside the window and this
+  file did not derive it. A stay that starts before the first point or ends after the last
+  one is kept. So a later export that starts mid-month (history auto-delete moves the start
+  every day) keeps that month's earlier stays, and an older, shorter export imported after a
+  newer one keeps the later stays. A stored `#stay-` subject that cannot be read as a stay is
+  never removed.
+- **Start of the file.** An export that begins inside a stored stay would derive a shorter
+  stay with a new id. Instead the stay continues the stored one (same id and position, the
+  later end) when the stored stay starts earlier, covers the new start, lies within 150 m and
+  is in the same or the previous month document. A stored stay that started more than one
+  month document earlier is not found: both stays are then kept.
+- **End of the file.** A stay still open at the last point keeps the stored end and position
+  when the stored stay of the same id ends later, so an older export does not shorten it.
+- Only month documents in which this file has a stay are reconciled. A stored stay inside
+  the window, in a month where the file has no stay at all, is left in place.
 
 When the archive also contains Semantic Location History, the semantic visit wins:
 `Records.json` is read after every other entry, and a derived stay that overlaps an imported
 semantic visit in time (`stay.start < visit.end` and `visit.start < stay.end`) is not written.
 A month whose stays are all left out is still reconciled, so stays derived by an earlier
-import are removed once a later export supplies semantic visits for them. Visits imported
-only by an earlier run are not compared.
+import are removed once a later export supplies semantic visits for them. Only the semantic
+visits of the archive being imported are compared. A visit stored by an earlier run is not
+read, so importing an archive that has `Records.json` but no Semantic Location History for a
+period already imported as visits writes a derived stay beside the stored visit for the same
+hours: a duplicate, told apart by the fixed description and the missing name. Importing an
+archive that contains both removes it again.
 
 Limits: the entry is streamed in 64 KiB pieces by a byte-level scanner with fixed state
 (64 nesting levels; a number longer than 64 bytes fails the file), so it is exempt from the
 64 MiB whole-entry cap and instead capped at 2 GiB inflated, inside the 16 GiB run cap. At
-most 10,000,000 records are read and at most the shared 100,000-row cap of stays kept; excess
-records and stays are counted as skipped. Stays are held until the entry's size and CRC have
+most 10,000,000 records are read, at most 64 devices are told apart and at most the shared
+100,000-row cap of stays kept; excess records, the records of further devices and excess stays
+are counted as skipped. Stays are held until the entry's size and CRC have
 been verified, so truncated or invalid JSON imports nothing and counts as one skipped entry.
 Any skipped record makes the product incomplete: stays are added or updated, never pruned.
 Up to 1,000,000 semantic visits are retained for the comparison; beyond that `Records.json`
