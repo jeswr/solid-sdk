@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { FormFillData } from '../background/core/formfill-data';
 import { FIELD_CATEGORIES, type FieldCategory, type FieldKind } from '../content/formfill/detect';
-import { countryCode, countryDisplayName } from './formfill-values';
+import { addressLines, countryCode, countryDisplayName, telephoneParts } from './formfill-values';
 
 export interface FormFillField {
   readonly field: FieldKind;
@@ -17,10 +17,13 @@ export const FIELD_LABELS: Record<FieldKind, string> = {
   'family-name': 'Last name',
   email: 'Email',
   tel: 'Phone',
+  'tel-country-code': 'Phone country code',
+  'tel-national': 'Phone (national)',
   organization: 'Organization',
   'street-address': 'Street address',
   'address-line1': 'Address line 1',
   'address-line2': 'Address line 2',
+  'address-line3': 'Address line 3',
   'address-level1': 'State or region',
   'address-level2': 'City',
   'postal-code': 'Postal code',
@@ -50,16 +53,21 @@ export function formFillValues(
   fields: readonly FormFillField[],
 ): FormFillValue[] {
   const { contact: c, address: a } = data;
+  const telephone = telephoneParts(c.tel);
+  const [line1, line2, line3] = addressLines(a.streetAddress, a.extendedAddress);
   const values: Record<FieldKind, string | null> = {
     name: c.name,
     'given-name': c.givenName,
     'family-name': c.familyName,
     email: c.email,
     tel: c.tel,
+    'tel-country-code': telephone.countryCode,
+    'tel-national': telephone.national,
     organization: c.organization,
     'street-address': a.streetAddress,
-    'address-line1': a.streetAddress,
-    'address-line2': a.extendedAddress,
+    'address-line1': line1,
+    'address-line2': line2,
+    'address-line3': line3,
     'address-level1': a.region,
     'address-level2': a.locality,
     'postal-code': a.postalCode,

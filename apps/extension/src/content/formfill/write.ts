@@ -31,8 +31,8 @@ export function writeValue(
     element.tagName === 'INPUT' && ['email', 'tel'].includes((element as HTMLInputElement).type)
       ? (element as HTMLInputElement).type
       : detectField(element)?.field;
-  if (kind === 'email' || kind === 'tel') {
-    const validated = communicationValue(value, kind);
+  if (kind === 'email' || kind === 'tel' || kind?.startsWith('tel-')) {
+    const validated = communicationValue(value, kind === 'email' ? 'email' : 'tel');
     if (validated === null) return false;
     value = validated;
   }

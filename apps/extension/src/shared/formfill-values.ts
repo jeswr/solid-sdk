@@ -111,3 +111,71 @@ export function countryDisplayName(value: string): string {
   const code = /^[a-z]{2}$/.test(alias) ? countryCode(alias) : null;
   return code ? regionName(code)! : value.trim();
 }
+
+// ITU-T E.164 country calling codes are prefix-free: +1 and +7 have one digit, the codes
+// below two, and every other assigned code three, within the listed two-digit zones.
+const TWO_DIGIT_CALLING_CODES = new Set(
+  '20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98'.split(
+    ' ',
+  ),
+);
+const THREE_DIGIT_CALLING_ZONES = new Set(
+  '21 22 23 24 25 26 29 35 37 38 42 50 59 67 68 69 80 85 87 88 96 97 99'.split(' '),
+);
+
+export interface TelephoneParts {
+  /** `tel-country-code`: "+" and the calling code, when the stored number states one. */
+  readonly countryCode: string | null;
+  /** `tel-national`: the number as dialled inside its country, when that is certain. */
+  readonly national: string | null;
+}
+
+/**
+ * Split a stored telephone number only as far as it can be done without a numbering plan.
+ * A number stored without "+" or "00" is already national. An international number gives
+ * its calling code; its national form is derived for +1 alone, where no trunk prefix is
+ * added. Elsewhere that prefix varies by country (0 in most, 8 in some, none in others), so
+ * no national form is offered. Area code, local part and extension are never derived.
+ */
+export function telephoneParts(value: string | null): TelephoneParts {
+  const none: TelephoneParts = { countryCode: null, national: null };
+  const tel = value?.trim() ?? '';
+  const digits = tel.replace(/\D/g, '');
+  if (!digits) return none;
+  if (!tel.startsWith('+')) return digits.startsWith('00') ? none : { ...none, national: tel };
+  const zone = digits.slice(0, 2);
+  const length =
+    digits[0] === '1' || digits[0] === '7'
+      ? 1
+      : TWO_DIGIT_CALLING_CODES.has(zone)
+        ? 2
+        : THREE_DIGIT_CALLING_ZONES.has(zone)
+          ? 3
+          : 0;
+  if (!length || digits.length <= length) return none;
+  const code = digits.slice(0, length);
+  // Find where the calling code ends in the number as written, keeping its punctuation.
+  let end = 0;
+  for (let seen = 0; seen < length; end++) if (/\d/.test(tel[end])) seen++;
+  const rest = tel.slice(end).replace(/^[\s.)-]+/, '');
+  return { countryCode: `+${code}`, national: code === '1' ? rest : null };
+}
+
+/**
+ * Lines for `address-line1`..`address-line3`. A single-line street keeps the long-standing
+ * mapping (street, then the extended address, no third line). A street stored on several
+ * lines gives its first line, then the extended address and remaining lines in order;
+ * whatever is left after line 2 shares line 3, so nothing is dropped.
+ */
+export function addressLines(
+  street: string | null,
+  extended: string | null,
+): [string | null, string | null, string | null] {
+  const lines = (street ?? '')
+    .split(/\r\n?|\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [street, extended, null];
+  const rest = [extended, ...lines.slice(1)].filter((line): line is string => Boolean(line));
+  return [lines[0], rest[0], rest.slice(1).join(', ') || null];
+}

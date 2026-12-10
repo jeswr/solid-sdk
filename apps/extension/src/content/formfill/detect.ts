@@ -6,10 +6,13 @@ export const FIELD_CATEGORIES = {
   'family-name': 'contact',
   email: 'contact',
   tel: 'contact',
+  'tel-country-code': 'contact',
+  'tel-national': 'contact',
   organization: 'contact',
   'street-address': 'address',
   'address-line1': 'address',
   'address-line2': 'address',
+  'address-line3': 'address',
   'address-level1': 'address',
   'address-level2': 'address',
   'postal-code': 'address',
@@ -152,7 +155,9 @@ function fromAutocomplete(tokens: string[]): FieldKind | 'unsupported' | null {
 }
 
 // WHATWG autofill field names. An explicit but unsupported field (tel-extension,
-// organization-title, address-level3, ...) must not fall through to label heuristics.
+// organization-title, address-level3, additional-name, ...) must not fall through to label
+// heuristics. A name joins FIELD_CATEGORIES only when the pod data read today can supply it
+// exactly and it fits an existing consent category.
 const AUTOFILL_FIELD_NAMES = new Set([
   'name',
   'honorific-prefix',
@@ -215,6 +220,7 @@ const HEURISTICS: readonly [FieldKind, RegExp][] = [
   ['family-name', /\b(last|family)\s*name\b|\bsurname\b/],
   ['email', /\be\s*mail\b/],
   ['tel', /\b(tel|telephone|phone|mobile)\b/],
+  ['address-line3', /\baddress\s*(line\s*)?3\b/],
   ['address-line2', /\b(address\s*(line\s*)?2|apartment|apt|suite|unit|extended address)\b/],
   ['address-line1', /\b(address\s*(line\s*)?1|street and house number)\b/],
   ['postal-code', /\b(post\s*code|postal\s*code|zip\s*(code)?)\b/],

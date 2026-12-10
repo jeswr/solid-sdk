@@ -172,6 +172,32 @@ export const forms: readonly FormFixture[] = [
     },
   },
   {
+    name: 'split telephone and three-line address',
+    html: `<form><input id="cc" autocomplete="tel-country-code"><input id="nat" autocomplete="mobile tel-national">
+      <input id="ext" autocomplete="tel-extension" name="phone">
+      <input id="l1" autocomplete="shipping address-line1"><input id="l2" autocomplete="shipping address-line2">
+      <input id="l3" autocomplete="section-a shipping address-line3">
+      <input id="district" autocomplete="address-level3" name="city">
+      <input id="middle" autocomplete="additional-name" name="first_name">
+      <input id="title" autocomplete="honorific-prefix" name="name"></form>`,
+    confidence: 'autocomplete',
+    expected: {
+      cc: 'tel-country-code',
+      nat: 'tel-national',
+      l1: 'address-line1',
+      l2: 'address-line2',
+      l3: 'address-line3',
+    },
+  },
+  {
+    name: 'three labelled address lines',
+    html: `<form><label for="a1">Address line 1</label><input id="a1">
+      <label for="a2">Address line 2</label><input id="a2">
+      <label for="a3">Address line 3</label><input id="a3" name="address3"></form>`,
+    confidence: 'heuristic',
+    expected: { a1: 'address-line1', a2: 'address-line2', a3: 'address-line3' },
+  },
+  {
     name: 'placeholder-only contact form',
     html: `<form><input id="p1" placeholder="Full name"><input id="p2" placeholder="Email">
       <input id="p3" placeholder="Mobile number"><input id="p4" placeholder="Organisation">
