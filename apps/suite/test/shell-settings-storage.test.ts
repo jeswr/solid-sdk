@@ -1,7 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it, vi } from "vitest";
+import { CONTACTS_CACHE_PREFIX } from "../src/apps/contacts/state/offline-cache";
+import { CAPTURE_QUEUE_PREFIX, NOTES_SNAPSHOT_PREFIX } from "../src/apps/notes/lib/offline/keys";
+import { CACHE_PREFIX as TASKS_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
 import { diagnostics } from "../src/shell/lib/settings-diagnostics";
-import { clearSavedCopies } from "../src/shell/lib/settings-offline";
+import { clearSavedCopies, countKeptNotes } from "../src/shell/lib/settings-offline";
 import { defaultPreferences } from "../src/shell/lib/settings-preferences";
 
 describe("clearing saved copies", () => {
@@ -20,6 +23,42 @@ describe("clearing saved copies", () => {
     };
     await clearSavedCopies({ storage });
     expect([...entries.keys()]).toEqual(["suite.outbox.v1.one"]);
+  });
+  it("clears Tasks, Contacts and Notes copies of the signed-in accounts and keeps unsent notes", async () => {
+    const alice = "https://alice.example/profile#me";
+    const bob = "https://bob.example/profile#me";
+    const kept = [
+      `${TASKS_PREFIX}${bob}\u0000https://bob.example/`,
+      `${CONTACTS_CACHE_PREFIX}${bob}\u0000https://bob.example/`,
+      `${NOTES_SNAPSHOT_PREFIX}${bob}\u0000https://bob.example/`,
+      `${CAPTURE_QUEUE_PREFIX}${alice}\u0000one`,
+      `${CAPTURE_QUEUE_PREFIX}${alice}\u0000two`,
+      "tasks.firedReminders.v2",
+      "suite.outbox.v1.alice",
+    ];
+    const entries = new Map<string, string>(
+      [
+        ...kept,
+        `${TASKS_PREFIX}${alice}\u0000https://alice.example/`,
+        `${CONTACTS_CACHE_PREFIX}${alice}\u0000https://alice.example/`,
+        `${NOTES_SNAPSHOT_PREFIX}${alice}\u0000https://alice.example/`,
+      ].map((key) => [key, "{}"]),
+    );
+    const storage = {
+      get length() {
+        return entries.size;
+      },
+      key: (index: number) => [...entries.keys()][index] ?? null,
+      removeItem: (key: string) => entries.delete(key),
+    };
+    expect(countKeptNotes([alice, alice, bob], storage)).toBe(2);
+    expect(countKeptNotes([], storage)).toBe(0);
+    // The same WebID twice (two accounts of one person) is cleared once.
+    await clearSavedCopies({ storage, webIds: [alice, alice] });
+    expect([...entries.keys()]).toEqual(kept);
+    // Without storage, no account copy is touched.
+    await clearSavedCopies({ webIds: [bob] });
+    expect([...entries.keys()]).toEqual(kept);
   });
   it("deletes suite copies and preserves unrelated caches, demo originals and sessions", async () => {
     const cacheStorage = {
