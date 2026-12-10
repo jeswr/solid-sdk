@@ -33,7 +33,14 @@ function setup(props: Partial<Parameters<typeof TemplateGallery>[0]> = {}) {
     choose,
     close,
     ...render(
-      <TemplateGallery open onOpenChange={close} items={items} onChoose={choose} {...props} />,
+      <TemplateGallery
+        open
+        onOpenChange={close}
+        items={items}
+        onChoose={choose}
+        allowPreviewImage={(url) => url.startsWith("https://example.org/")}
+        {...props}
+      />,
     ),
   };
 }
@@ -118,6 +125,15 @@ describe("template gallery", () => {
       rules: { "color-contrast": { enabled: false } },
     });
     expect(result.violations).toEqual([]);
+  });
+  // AUTHORED-BY Claude Opus 5.5 (test below)
+  it("never auto-loads a preview image the caller does not allow (sst-lxmv)", () => {
+    const { unmount } = setup({ allowPreviewImage: undefined });
+    expect(document.querySelector("img")).toBeNull();
+    unmount();
+    setup({ allowPreviewImage: (url) => url.startsWith("https://pod.example/") });
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getByRole("button", { name: "Use Journal entry" })).toBeTruthy();
   });
   it("renders no dialog while closed and handles an empty list", async () => {
     const { rerender } = setup({ open: false });
