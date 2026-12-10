@@ -19,12 +19,18 @@ import { fileURLToPath } from "node:url";
  * exclusions in step with the heavy shards' filters. */
 export const SHARDS = [
   // The Suite's 1,078 test files ran 21 minutes on one runner; three runners each take a
-  // third and the suite-coverage job merges their coverage.
+  // third (balanced by measured duration, apps/suite/vitest.sequencer.ts) and the
+  // suite-coverage job merges their coverage. Its tests need only its dependencies' builds
+  // (apps/suite/turbo.json), so the test rows skip the build step (`only: "test"`) and
+  // `suite-build` runs the Next build and typecheck once, beside them, instead of each
+  // test row spending five minutes on them first.
   ...[1, 2, 3].map((index) => ({
     name: `suite-${index}`,
     filter: ["--filter=@jeswr/app-suite"],
     suiteShard: `${index}/3`,
+    only: "test",
   })),
+  { name: "suite-build", filter: ["--filter=@jeswr/app-suite"], only: "build" },
   // agent-reference: six runners. Only the first few regenerate the traces, and the test
   // files that read them run there (packages/agent-reference/scripts/test-shards.mjs);
   // six shards plan about a quarter less work on the longest one than four.
@@ -66,16 +72,18 @@ export const NATIVE_ROOT_FILES = [
   "turbo.json",
 ];
 
-/** The matrix rows for shards with tasks; root shards always run. */
+/** The matrix rows for shards with tasks; root shards always run. `only` limits a row to
+ * the workflow's build-and-typecheck step ("build") or its test step ("test"). */
 export function plannedShards(shards, taskCounts) {
   return shards
     .filter((shard) => shard.root || (taskCounts.get(shard.name) ?? 1) > 0)
-    .map(({ name, filter, root, shard, suiteShard }) => ({
+    .map(({ name, filter, root, shard, suiteShard, only }) => ({
       name,
       filter: filter.join(" "),
       ...(root ? { root: true } : {}),
       ...(shard ? { shard } : {}),
       ...(suiteShard ? { suiteShard } : {}),
+      ...(only ? { only } : {}),
     }));
 }
 
