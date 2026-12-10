@@ -623,3 +623,92 @@ test("an extra-origin handle never starts interaction for a storage context with
   expect((await auth.fetch(other + "doc")).status).toBe(200);
   expect(ui.getCode).toHaveBeenCalledOnce();
 });
+
+// AUTHORED-BY Claude Opus 5.5
+// Review int3 A-8: every server of the issuer is refused, not just two exact endpoint paths.
+test.each([
+  "token/",
+  "Token",
+  "%74oken",
+  "/token",
+  "token;x",
+  "anything",
+  "",
+])("an admitted issuer origin refuses every path, including %j", async (suffix) => {
+  const f = fixture();
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, {
+    extraResourceOrigins: [new URL(f.op.issuer).origin],
+  });
+  const before = f.transport.mock.calls.length;
+  await expect(scoped(f.op.issuer + suffix)).rejects.toThrow("OIDC credential endpoints");
+  expect(f.transport).toHaveBeenCalledTimes(before);
+});
+
+test.each([
+  "revocation_endpoint",
+  "introspection_endpoint",
+  "pushed_authorization_request_endpoint",
+  "userinfo_endpoint",
+  "end_session_endpoint",
+  "jwks_uri",
+])("a relay that hosts the issuer's %s is refused entirely", async (name) => {
+  const f = fixture();
+  f.transport.mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const response = await f.op.fetch(request);
+    if (request.url === `${f.op.issuer}.well-known/openid-configuration`)
+      return Response.json({ ...(await response.json()), [name]: `${relay}./elsewhere` });
+    return response;
+  });
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  await expect(scoped(path)).rejects.toThrow("OIDC credential endpoints");
+  expect(authenticated(f.op.requests, path)).toHaveLength(0);
+});
+
+test("unparseable or non-string advertised endpoints do not refuse a relay", async () => {
+  const f = fixture();
+  f.transport.mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const response = await f.op.fetch(request);
+    if (request.url === `${f.op.issuer}.well-known/openid-configuration`)
+      return Response.json({
+        ...(await response.json()),
+        revocation_endpoint: "not a url",
+        userinfo_endpoint: 7,
+        service_documentation: `${relay}/docs`,
+      });
+    return response;
+  });
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  expect((await scoped(path)).status).toBe(200);
+});
+
+// Review int3 A-9: extra-origin challenges are not pod challenges.
+test("an extra-origin 401 does not emit the application challenge event", async () => {
+  const f = fixture();
+  await f.auth.login();
+  const challenged: (string | undefined)[] = [];
+  f.auth.on("challenge", (event) => challenged.push(event.url));
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  expect((await scoped(path)).status).toBe(200);
+  expect(authenticated(f.op.requests, path)).toHaveLength(1);
+  expect(challenged).toEqual([]);
+  expect((await scoped(f.op.root + "private")).status).toBe(200);
+  expect(challenged).toEqual([f.op.root + "private"]);
+});
+
+// Review int3 A-10: a selector may name the session's subject.
+test("a selector's subject must match the session's", async () => {
+  const f = fixture();
+  await f.auth.login();
+  const { subject } = (await f.auth.identity())!;
+  expect((await f.auth.fetchFor({ ...f.account, subject })(f.op.root + "private")).status).toBe(
+    200,
+  );
+  expect(() => f.auth.fetchFor({ ...f.account, subject: `${subject}-other` })).toThrow(
+    "unavailable",
+  );
+});

@@ -794,6 +794,7 @@ export function createProviders(
     provider: TokenProvider,
     protocol: "solid-oidc" | "lws",
     solid = false,
+    announce = true,
   ): TokenProvider => ({
     fence,
     matches: async (request, challenge) => {
@@ -808,7 +809,7 @@ export function createProviders(
       )
         return false;
       if (!(await provider.matches(request, challenge))) return false;
-      hooks.challenge(request.url);
+      if (announce) hooks.challenge(request.url);
       return true;
     },
     upgrade: async (request, challenge, upgradeOptions) => {
@@ -943,8 +944,10 @@ export function createProviders(
         providers: [
           {
             fence,
-            // Reuse the normal Solid-only matcher (including exchange rejection and observation).
-            matches: observe(provider, "solid-oidc", true).matches,
+            // Reuse the normal Solid-only matcher (including exchange rejection), but without the
+            // application `challenge` event: extra origins are not pods, and listeners written
+            // for pod challenges (session UI, storage learning) must not see relay URLs.
+            matches: observe(provider, "solid-oidc", true, false).matches,
             upgrade: async (request, challenge) => {
               assertSession();
               // Inspect claims without starting a flow, then recheck after any refresh.
@@ -974,15 +977,22 @@ export function createProviders(
         );
         assertSession();
         const destination = new URL(request.url);
-        // Credential endpoints are protocol-only, even when explicitly admitting their origin.
-        // Ignore query/fragment so an endpoint cannot be reclassified by adding a parameter.
+        // The issuer's servers are protocol-only, even when an application admits their origin:
+        // refuse the whole server of the issuer and of every advertised endpoint, since a server
+        // may route other spellings of an endpoint path (`/token/`, `/%74oken`, `/token;x`) to it.
+        // Compare hosts without a DNS trailing dot: "issuer.example." is the same server.
         if (
-          [metadata.token_endpoint, metadata.registration_endpoint].some((endpoint) => {
-            if (typeof endpoint !== "string") return false;
-            const url = new URL(endpoint);
-            // Compare hosts without a DNS trailing dot: "issuer.example." is the same server.
-            return sameServer(url, destination) && url.pathname === destination.pathname;
-          })
+          [
+            metadata.issuer,
+            ...Object.entries(metadata)
+              .filter(([name]) => /(_endpoint|_uri)$/.test(name))
+              .map(([, value]) => value),
+          ].some(
+            (endpoint) =>
+              typeof endpoint === "string" &&
+              URL.canParse(endpoint) &&
+              sameServer(new URL(endpoint), destination),
+          )
         )
           throw new Error("OIDC credential endpoints cannot be extra resources");
         return await scoped.fetch(

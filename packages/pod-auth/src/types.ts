@@ -256,12 +256,18 @@ export interface LoginOptions {
 export interface FetchAccount {
   webId: string | null;
   issuer: string;
+  /**
+   * The session's subject (`Identity.subject`). Optional, but give it for a selector whose
+   * `webId` is null: without it, any WebID-less session at `issuer` matches.
+   */
+  subject?: string;
 }
 
 export interface FetchForOptions {
   /**
    * Explicit canonical HTTPS origins (no wildcards), trusted by the application rather than pod data.
-   * OIDC token/registration endpoints are excluded even on admitted origins.
+   * The issuer's own server and the servers of all its advertised endpoints are refused even
+   * when admitted.
    */
   extraResourceOrigins?: readonly string[];
 }

@@ -98,9 +98,12 @@ root stays a storage with its own grant.
 returns an account-bound fetch for explicitly trusted resource servers such as the mobile push
 relay. Configure these origins in the application build; never take them from a pod document or
 challenge. Each must be a canonical HTTPS origin, without a trailing slash, credentials, path,
-query, fragment or wildcard host. The account must already be signed in. Token and registration
-endpoints advertised by its OIDC issuer are excluded, including endpoints on other origins and
-requests with query parameters. Extra resources reuse its existing
+query, fragment or wildcard host. The account must already be signed in. The OIDC issuer's own
+server and the server of every endpoint it advertises (`*_endpoint`, `*_uri`, compared by scheme,
+host without a DNS trailing dot, and port) are refused as extra resources, whatever the path. A
+401 from an extra origin does not emit the application `challenge` event. The selector may also
+carry the session's `subject`, which must then match; give it when `webId` is null. Extra
+resources reuse its existing
 Solid-OIDC access token, DPoP key and refresh rotation, refuse redirects and omit cookies; they
 never start sign-in or perform LWS/UMA exchange. No tokens are returned to the application.
 Ordinary pod URLs retain their usual provider routing, but non-interactively, as
