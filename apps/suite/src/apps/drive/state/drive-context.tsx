@@ -44,6 +44,7 @@ import { useAccessConfirmation } from "./access-confirmation";
 import { useDriveReplay } from "./outbox";
 import { type DrivePreferences, useDrivePreferences } from "./prefs";
 import { type UploadQueue, useUploadQueue } from "./uploads";
+import { keepVersionBeforeReplace } from "./versions";
 
 export interface DriveContextValue {
   readonly session: PodSession;
@@ -268,10 +269,15 @@ export function DriveProvider({
     };
   }, [client, session, rootAttempt, provision]);
 
+  const keepVersion = useCallback(
+    (url: string) => keepVersionBeforeReplace({ client, driveRoot, session }, url),
+    [client, driveRoot, session],
+  );
   const uploads = useUploadQueue(
     client,
     invalidate,
     JSON.stringify([session.storageUrl, session.webId]),
+    keepVersion,
   );
 
   const value = useMemo<DriveContextValue>(
