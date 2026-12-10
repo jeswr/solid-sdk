@@ -46,7 +46,7 @@ describe("AccountControl", () => {
     render(<AccountControl onSignOut={onSignOut} signOutLabel="Leave account" />);
     expect(screen.getByRole("button", { name: "Account menu" })).toBeInTheDocument();
     act(() => {
-      (window as unknown as { solid: unknown }).solid = { webId: null };
+      (window as unknown as { solid: unknown }).solid = { login: async () => {} };
       window.dispatchEvent(new CustomEvent("solid-extension:ready"));
     });
     expect(screen.queryByRole("button", { name: "Account menu" })).toBeNull();
