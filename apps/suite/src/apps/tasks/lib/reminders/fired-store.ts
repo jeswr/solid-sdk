@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2-Astra
 import { computeFireTimes, type Reminder } from "../model/reminders";
 
 export interface LegacyReminderClaim {
@@ -10,6 +11,12 @@ export interface LegacyReminderClaim {
 export interface FiredReminderStore {
   /** Atomically record a new fire key; true only for the caller that claims it first. */
   claim(key: string, legacy?: LegacyReminderClaim): Promise<boolean>;
+  /** Deliver under an exclusive reservation, recording the URL and move keys after success. */
+  deliver?(
+    keys: readonly string[],
+    send: () => Promise<boolean>,
+    active?: () => boolean,
+  ): Promise<boolean>;
   /** Claims to merge into a recovered primary store before it accepts new claims. */
   keys?(): Promise<string[]>;
   /** Called once per scheduler tick, outside the individual claim transactions. */
@@ -146,16 +153,80 @@ export const accountFiredPrefix = (webId: string) => `${digest(webId)}:`;
 export function createAccountFiredStore(
   inner: FiredReminderStore,
   account: () => string,
+  locks?: FiredStoreLocks,
 ): FiredReminderStore {
-  const bare = (key: string) => digest(`${account()}\n${key}`);
-  return {
+  const hashKey = (webId: string, key: string) => digest(`${webId}\n${key}`);
+  const scoped: FiredReminderStore = {
     async claim(key) {
-      const previous = bare(key);
+      const webId = account();
+      const previous = hashKey(webId, key);
       if (await inner.has?.(previous)) return false;
-      return inner.claim(`${accountFiredPrefix(account())}${previous}`);
+      return inner.claim(accountFiredPrefix(webId) + previous);
     },
     ...(inner.prune ? { prune: () => inner.prune?.() as Promise<void> } : {}),
   };
+  const has = inner.has?.bind(inner);
+  if (!has) return scoped;
+  scoped.deliver = async (keys, send, active) => {
+    const webId = account();
+    const scope = accountFiredPrefix(webId);
+    const hashes = keys.map((key) => hashKey(webId, key));
+    const alreadyDelivered = async () => {
+      const missing: string[] = [];
+      for (const hash of hashes) {
+        if (!(await has(hash)) && !(await has(scope + hash))) missing.push(hash);
+      }
+      if (missing.length === hashes.length) return false;
+      // Record the new URL when the move identity already has a receipt.
+      for (const hash of missing) await inner.claim(scope + hash);
+      return true;
+    };
+    const finish = async () => {
+      if ((await alreadyDelivered()) || !(await send())) return false;
+      for (const hash of hashes) await inner.claim(scope + hash);
+      return true;
+    };
+    // Use a different name from the fallback record lock acquired inside finish.
+    if (locks) return locks.request(`tasks.reminder-delivery.${scope}`, finish);
+    if (await alreadyDelivered()) return false;
+    const reserve = async (slot: number) => {
+      for (const hash of hashes) {
+        if (!(await inner.claim(scope + digest(`attempt:${slot}:${hash}`)))) return false;
+      }
+      return true;
+    };
+    return withDeliveryReservation(reserve, finish, active);
+  };
+  return scoped;
+}
+
+/** Reserve adjacent wall-clock minutes when Web Locks are unavailable. A live sender
+ * renews ahead of the boundary. Stopping or reloading lets the next tick recover.
+ */
+async function withDeliveryReservation(
+  reserve: (slot: number) => Promise<boolean>,
+  finish: () => Promise<boolean>,
+  active?: () => boolean,
+): Promise<boolean> {
+  const minute = () => Math.floor(Date.now() / 60_000);
+  let through = minute() + 1;
+  if (!(await reserve(through - 1)) || !(await reserve(through))) return false;
+  const stop = () => clearInterval(timer);
+  const timer = setInterval(() => {
+    if (active && !active()) return stop();
+    const next = minute() + 1;
+    if (next > through) {
+      through = next;
+      void reserve(next).then((won) => {
+        if (!won) stop();
+      }, stop);
+    }
+  }, 30_000);
+  try {
+    return await finish();
+  } finally {
+    stop();
+  }
 }
 
 /**
@@ -165,21 +236,24 @@ export function createAccountFiredStore(
 export async function clearFiredRemindersFor(
   webId: string,
   options: {
-    storage?: Pick<Storage, "getItem" | "setItem"> | undefined;
+    storage?: LocalRecordStorage | undefined;
     indexedDB?: IDBFactory | undefined;
   } = {},
 ): Promise<void> {
   const prefix = accountFiredPrefix(webId);
   try {
     const storage = options.storage;
-    const raw = storage?.getItem(SCOPED_LOCAL_KEY);
-    if (storage && raw) {
-      const value: unknown = JSON.parse(raw);
-      if (value && typeof value === "object") {
-        const kept = Object.entries(value).filter(([key]) => !key.startsWith(prefix));
-        storage.setItem(SCOPED_LOCAL_KEY, JSON.stringify(Object.fromEntries(kept)));
-      }
-    }
+    if (storage)
+      await editLocalRecord(storage, SCOPED_LOCAL_KEY, browserFiredLocks(), () => {
+        for (const name of Object.keys(storage)) {
+          if (name.startsWith(`${SCOPED_LOCAL_KEY}.claim.${prefix}`)) storage.removeItem(name);
+        }
+        const value: unknown = JSON.parse(storage.getItem(SCOPED_LOCAL_KEY) ?? "null");
+        if (value && typeof value === "object") {
+          const kept = Object.entries(value).filter(([key]) => !key.startsWith(prefix));
+          storage.setItem(SCOPED_LOCAL_KEY, JSON.stringify(Object.fromEntries(kept)));
+        }
+      });
   } catch {
     /* Unavailable or corrupt storage. */
   }
@@ -242,18 +316,56 @@ export interface FiredStoreLocks {
   request<T>(name: string, callback: () => Promise<T>): Promise<T>;
 }
 
+export function browserFiredLocks(): FiredStoreLocks | undefined {
+  const locks = globalThis.navigator?.locks;
+  return locks && { request: (name, callback) => locks.request(name, callback) as never };
+}
+
+type LocalRecordStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** Serialize the short synchronous read/modify/write on browsers without Web Locks.
+ * Each writer announces itself in its own slot before checking for other live writers.
+ * On contention it withdraws and retries. A crashed writer's slot expires.
+ */
+async function editLocalRecord<T>(
+  storage: LocalRecordStorage,
+  name: string,
+  locks: FiredStoreLocks | undefined,
+  change: () => T,
+): Promise<T> {
+  if (locks) return locks.request(`${name}.lock`, async () => change());
+  const prefix = `${name}.writer.`;
+  for (;;) {
+    const ticket = prefix + crypto.getRandomValues(new Uint32Array(4)).join("-");
+    const now = Date.now();
+    storage.setItem(ticket, String(now + 5_000));
+    try {
+      let busy = false;
+      for (const other of Object.keys(storage)) {
+        if (!other.startsWith(prefix) || other === ticket) continue;
+        if (Number(storage.getItem(other)) > now) busy = true;
+        else storage.removeItem(other);
+      }
+      if (!busy) return change();
+    } finally {
+      storage.removeItem(ticket);
+    }
+    // Jitter the back-off so two tabs that collided do not retry in lockstep.
+    await new Promise<void>((resolve) => setTimeout(resolve, 25 + Math.random() * 25));
+  }
+}
+
 /**
  * Reload-safe fallback. IndexedDB remains the cross-tab atomic authority when available.
- * The record is one JSON value, so each read-modify-write runs under a Web Lock where the
- * browser has one: without it, two tabs writing together can drop each other's keys
- * (int10 584-5).
+ * Each new claim has its own record. Claims, retention and sign-out share a short write lock.
  */
 export function createLocalStorageFiredStore(
   storage: Storage,
   localKey = LOCAL_KEY,
   locks?: FiredStoreLocks,
 ): FiredReminderStore {
-  function read(): Map<string, number> {
+  const prefix = `${localKey}.claim.`;
+  function readGroup(): Map<string, number> {
     const value: unknown = JSON.parse(storage.getItem(localKey) ?? "{}");
     return new Map(
       Object.entries(value && typeof value === "object" ? value : {}).filter(
@@ -262,31 +374,52 @@ export function createLocalStorageFiredStore(
       ),
     );
   }
-  function write(keys: Map<string, number>) {
-    storage.setItem(localKey, JSON.stringify(Object.fromEntries(keys)));
+  function claimTime(key: string): number {
+    const raw = storage.getItem(prefix + key);
+    const at = raw?.trim() ? Number(raw) : Number.NaN;
+    return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
   }
-  const exclusive = async <T>(change: () => T): Promise<T> =>
-    locks ? locks.request(`${localKey}.lock`, async () => change()) : change();
+  function individualClaims(): [string, number][] {
+    return Object.keys(storage)
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => name.slice(prefix.length))
+      .map((key) => [key, claimTime(key)]);
+  }
   return {
     async keys() {
-      return [...read().keys()];
+      return [
+        ...new Set([
+          ...readGroup().keys(),
+          ...individualClaims()
+            .filter(([, at]) => Number.isFinite(at))
+            .map(([key]) => key),
+        ]),
+      ];
     },
     async has(key) {
-      return read().has(key);
+      return Number.isFinite(claimTime(key)) || readGroup().has(key);
     },
     claim: (key, legacy) =>
-      exclusive(() => {
-        const keys = read();
-        if (keys.has(key) || legacyClaimed(keys, legacy)) return false;
-        keys.set(key, Date.now());
-        write(keys);
+      editLocalRecord(storage, localKey, locks, () => {
+        const group = readGroup();
+        if (group.has(key) || Number.isFinite(claimTime(key))) return false;
+        if (legacy && legacyClaimed(new Map([...group, ...individualClaims()]), legacy))
+          return false;
+        // Never replace another writer's claims, even if a suspended tab resumes after
+        // its writer slot expires. Older grouped records remain authoritative.
+        storage.setItem(prefix + key, String(Date.now()));
         return true;
       }),
     prune: () =>
-      exclusive(() => {
-        const keys = read();
-        for (const [key, at] of keys) if (at < Date.now() - RETENTION) keys.delete(key);
-        write(keys);
+      editLocalRecord(storage, localKey, locks, () => {
+        const cutoff = Date.now() - RETENTION;
+        for (const [key, at] of individualClaims()) {
+          if (at < cutoff) storage.removeItem(prefix + key);
+        }
+        const group = readGroup();
+        const kept = [...group].filter(([, at]) => at >= cutoff);
+        if (kept.length < group.size)
+          storage.setItem(localKey, JSON.stringify(Object.fromEntries(kept)));
       }),
   };
 }

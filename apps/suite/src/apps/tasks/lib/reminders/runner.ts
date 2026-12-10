@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2-Astra
 import { formatDue } from "../format/due";
 import type { StoredTask } from "../model/store";
 import type { TaskView } from "../views/types";
@@ -8,6 +9,7 @@ import {
   isLegacyReminderKey,
 } from "./fired-store";
 import {
+  type CollectedReminder,
   collectDueReminders,
   type DueReminder,
   type ReminderTask,
@@ -107,60 +109,78 @@ export async function runReminderTick(
   options: ReminderTickOptions = {},
 ): Promise<ReminderRun> {
   const { tasks, errors } = reminderTasks(snapshot);
-  let due: DueReminder[] = [];
+  let due: CollectedReminder[] = [];
   try {
-    const result = await collectDueReminders(tasks, now, store, WINDOW, options.active);
+    const result = await collectDueReminders(
+      tasks,
+      now,
+      store,
+      WINDOW,
+      options.active,
+      store.deliver,
+    );
     due = result.due;
     errors.push(...result.errors);
   } catch (error) {
     errors.push(error);
   }
   const byUrl = new Map(tasks.map((task) => [task.url, task]));
-  const events: ReminderEvent[] = [
-    ...(options.retry ?? []).filter((event) => {
-      const task = byUrl.get(event.taskUrl);
-      if (!task || event.fireTime > now || event.fireTime.getTime() <= now.getTime() - WINDOW)
-        return false;
-      return task.reminders.some((reminder) => {
-        try {
-          return reminderFireTimes(task, reminder).some(
-            (time) =>
-              time.at.getTime() === event.fireTime.getTime() &&
-              (!event.schedules || event.schedules.includes(reminderSchedule(task, reminder))),
-          );
-        } catch {
+  // The durable store retries from the current snapshot. Only eager, claim-only stores
+  // need the in-memory list of events they could not finish.
+  const retry = store.deliver ? [] : (options.retry ?? []);
+  const events = [
+    ...retry
+      .filter((event) => {
+        const task = byUrl.get(event.taskUrl);
+        if (!task || event.fireTime > now || event.fireTime.getTime() <= now.getTime() - WINDOW)
           return false;
-        }
-      });
+        return task.reminders.some((reminder) => {
+          try {
+            return reminderFireTimes(task, reminder).some(
+              (time) =>
+                time.at.getTime() === event.fireTime.getTime() &&
+                (!event.schedules || event.schedules.includes(reminderSchedule(task, reminder))),
+            );
+          } catch {
+            return false;
+          }
+        });
+      })
+      .map((event) => ({ event, dispatch: undefined })),
+    ...due.map(({ dispatch, ...reminder }) => {
+      const event = {
+        ...reminder,
+        tag: `${reminder.taskUrl}@${reminder.fireTime.toISOString()}`,
+        body: reminderBody(byUrl.get(reminder.taskUrl) as ReminderTask, now),
+        schedules: (byUrl.get(reminder.taskUrl) as ReminderTask).reminders.flatMap((trigger) => {
+          const task = byUrl.get(reminder.taskUrl) as ReminderTask;
+          try {
+            return reminderFireTimes(task, trigger).some(
+              (time) => time.at.getTime() === reminder.fireTime.getTime(),
+            )
+              ? [reminderSchedule(task, trigger)]
+              : [];
+          } catch {
+            return [];
+          }
+        }),
+      };
+      return { event, dispatch };
     }),
-    ...due.map((reminder) => ({
-      ...reminder,
-      tag: `${reminder.taskUrl}@${reminder.fireTime.toISOString()}`,
-      body: reminderBody(byUrl.get(reminder.taskUrl) as ReminderTask, now),
-      schedules: (byUrl.get(reminder.taskUrl) as ReminderTask).reminders.flatMap((trigger) => {
-        const task = byUrl.get(reminder.taskUrl) as ReminderTask;
-        try {
-          return reminderFireTimes(task, trigger).some(
-            (time) => time.at.getTime() === reminder.fireTime.getTime(),
-          )
-            ? [reminderSchedule(task, trigger)]
-            : [];
-        } catch {
-          return [];
-        }
-      }),
-    })),
   ];
   const delivered: ReminderEvent[] = [];
   const undelivered: ReminderEvent[] = [];
-  for (const event of events) {
-    if (options.active && !options.active()) {
-      undelivered.push(event);
-      continue;
-    }
-    try {
+  for (const { event, dispatch } of events) {
+    const send = async () => {
+      if (options.active && !options.active()) {
+        undelivered.push(event);
+        return false;
+      }
       await notify(event);
-      delivered.push(event);
+      return true;
+    };
+    try {
+      if (await (dispatch ? dispatch(send) : send())) delivered.push(event);
     } catch (error) {
       errors.push(error);
       undelivered.push(event);
@@ -303,6 +323,11 @@ export function startReminderScheduler(options: ReminderSchedulerOptions): Remin
         retry,
         active: () => !stopped,
       });
+      if (store.deliver) {
+        // A fresh scan retries an interrupted delivery, including after a full page reload.
+        if (result.errors.length) options.onError?.(result.errors);
+        return result;
+      }
       const sent = deliveredTags.get(store) ?? new Map<string, number>();
       deliveredTags.set(store, sent);
       for (const event of result.delivered) sent.set(event.tag, event.fireTime.getTime());
