@@ -566,11 +566,29 @@ A repaired link stays `needsInbound` until a run fetches its item. A run whose f
 fails (the adapter calls `sync.fail`, or the item's upsert throws) has verified nothing, so
 it writes nothing to the provider for that link: no outbound update, no move, and, when the
 pod resource is missing, no provider delete and no pending or held delete on the link, even
-with `propagateDeletes`. While such a link's pod resource is missing or unreadable, a pod
-resource with no link is not created at the provider either (it may be the renamed resource;
-it is reported as `deferred` and retried). The inbound failure is reported as usual, and the
-first run whose fetch works decides. This holds for every `needsInbound` link, including one
-awaiting the echo of an ordinary push.
+with `propagateDeletes`. (With `writeBack: false` nothing can reach the provider, so the
+missing resource is flagged `pendingDelete` as on any link, without a held-delete count.)
+The inbound failure is reported as usual, and the first run whose fetch works decides. This
+holds for every `needsInbound` link, including one awaiting the echo of an ordinary push.
+
+**The create hold.** While such a link keeps a baseline (`lastSyncedHash`) and its pod
+resource is missing or unreadable, a pod resource with no link is not created at the provider
+when it could be that link's renamed resource: its mapped content hash equals the link's
+`lastSyncedHash`, or it refers to the link's URL (as a subject, or as the object of a PROV
+link). These are the two pairings move detection makes, so the run that verifies the link
+turns the pair into a move instead of a second provider item. The held resource is reported
+as `deferred`, with a `skippedItems` entry `{ direction: "outbound", podUrl, reason:
+"deferred" }`, beside the link's inbound failure, and is retried every run. Every other new
+resource is created as usual, and a link without a baseline (`cleared-baseline`) holds
+nothing: its rename cannot be recognised, so the renamed resource becomes a new provider item.
+The hold is per resource and has no run limit. It ends when:
+
+- the link's fetch works (the adapter delivers the item named by `pendingRemoteIds()`): the
+  held resource is paired as a move, or created when the link turns out not to match;
+- a readable resource exists again at the link's pod URL (the held resource is then created
+  as a new item);
+- the held resource is edited so that it no longer carries the link's content or refers to
+  its URL, or is removed.
 
 What the owner should expect from a `cleared-baseline` link once its item is fetched:
 

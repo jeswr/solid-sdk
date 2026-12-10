@@ -1001,8 +1001,9 @@ export async function runTwoWaySync<Op>(
         skip({ direction: "outbound", podUrl: url, reason: "unlinked-import" });
         return;
       }
-      // It may be the renamed resource of a link move detection could not pair this run.
-      if (holdCreates) {
+      // It may be the renamed resource of a link move detection could not pair this run:
+      // it carries a held link's baseline content, or refers to a held link's URL.
+      if (holdsCreate(localHash, stored.dataset)) {
         skip({ direction: "outbound", podUrl: url, reason: "deferred" });
         return;
       }
@@ -1084,10 +1085,19 @@ export async function runTwoWaySync<Op>(
   /** A move candidate this run could not be paired unambiguously: hold pod deletes. */
   let ambiguousMove = false;
   /**
-   * A link still awaiting inbound verification has no (readable) pod resource: an unlinked
-   * resource may be its rename, so no new provider item is created this run.
+   * Links still awaiting inbound verification that keep a baseline and have no (readable) pod
+   * resource, by pod URL. Once verified, move detection can pair such a link with an unlinked
+   * resource, so that resource is not created at the provider this run.
    */
-  let holdCreates = false;
+  const heldLinks = new Map<string, SyncLink>();
+  /**
+   * Whether an unlinked resource is a possible rename of a held link, by the two pairings
+   * `detectMoves` makes: the link's mapped hash, or a reference to the link's URL. Any other
+   * resource could never be paired, so it is created as usual.
+   */
+  const holdsCreate = (digest: string, dataset: DatasetCore) =>
+    [...heldLinks.values()].some((link) => link.lastSyncedHash === digest) ||
+    referencedLinks(dataset, heldLinks).size > 0;
   /** The pod document (no fragment) a named term refers to. */
   const documentOf = (term: Term) =>
     term.termType === "NamedNode" ? term.value.replace(/#.*$/, "") : undefined;
@@ -1462,24 +1472,24 @@ export async function runTwoWaySync<Op>(
     for (const url of listing.keys()) await tombstoneActivity(url);
     if (settings.writeBack) {
       // Move detection and the delete pass both leave a link alone while its inbound
-      // verification is outstanding (its fetch failed this run). If its pod resource is gone,
-      // an unlinked resource is deferred instead of created: the run that verifies the link
-      // can still pair the two as a move.
+      // verification is outstanding (its fetch failed this run). If its pod resource is gone
+      // and it keeps a baseline, an unlinked resource move detection could pair with it (same
+      // mapped hash, or a reference to its URL) is deferred instead of created: the run that
+      // verifies the link can still pair the two as a move. A link without a baseline is
+      // never paired, so it holds nothing; no other unlinked resource is held.
       // Each such link has a recorded inbound failure, or the run has already thrown.
-      let unverified = 0;
-      let present = 0;
       for (const link of links.all()) {
-        if (!link.needsInbound || link.status || !link.remoteId) continue;
-        unverified++;
+        if (!link.needsInbound || link.status || !link.remoteId || !link.lastSyncedHash) continue;
+        let present = false;
         await isolate(
           { direction: "outbound", podUrl: link.podUrl },
           { value: "read-failed" },
           async () => {
-            present += Number(!!(await current(link.podUrl)));
+            present = !!(await current(link.podUrl));
           },
         );
+        if (!present) heldLinks.set(link.podUrl, link); // Unreadable counts as gone.
       }
-      holdCreates = present < unverified; // An unreadable resource counts as gone.
       for (const [url, etag] of listing) {
         const link = links.byPodUrl(url);
         // Skip only when both validators are known and equal (and nothing else is pending).
@@ -1526,6 +1536,13 @@ export async function runTwoWaySync<Op>(
         // Still awaiting inbound verification (its fetch failed this run, which is recorded):
         // the provider's state is unknown, so the missing pod resource is neither propagated
         // nor counted towards a held delete. The run that verifies the link decides.
+        if (link.needsInbound && !settings.writeBack) {
+          // Nothing reaches the provider without write-back: the missing resource is flagged
+          // for the owner as on any link, with no held-delete count.
+          stage.value = "write-failed";
+          if (!link.pendingDelete) await links.put({ ...link, pendingDelete: true });
+          return;
+        }
         if (link.needsInbound) return;
         stage.value = "write-failed";
         const manual = link.conflict?.resolution === "manual";
