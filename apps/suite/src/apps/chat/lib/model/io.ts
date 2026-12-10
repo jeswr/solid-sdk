@@ -903,6 +903,8 @@ export async function repairRoomAccess(
  * folder, and Write on their own folder. That folder stays described, so what they posted while
  * members remains readable history. Only the rules Chat owns change; other rules stay.
  *
+ * When the member-list write fails with an unknown outcome, access is rechecked and the list read
+ * again: if it no longer names them, the write landed and the call succeeds.
  * When access cannot be confirmed afterwards (or the member-list write failed in a way that
  * leaves its outcome unknown and the recheck fails too), the call rejects with
  * `access-unverified`: they may still read the room until `repairRoomAccess` confirms.
@@ -940,7 +942,12 @@ export async function removeRoomMembers(
       if (error instanceof ChatIoError && error.status === 412 && attempt < ADD_ATTEMPTS) continue;
       // The write may have landed: access follows whatever the list is now.
       if (!(await reconcile(fetch, base, container, actor, granted))) throw unverified(error);
-      throw error;
+      // Access is confirmed for the list as it is now. If that list no longer names them, the
+      // write landed and the removal is done; otherwise it did not, and the failure stands.
+      const now = await loadChat(fetch, base, index.url).catch(() => undefined);
+      const listed = now && (await readRoomLayout(container, now.dataset))?.members;
+      if (!now || !listed || removed.some((person) => listed.includes(person))) throw error;
+      return { document: now, removed };
     }
     if (!(await reconcile(fetch, base, container, actor, granted))) throw unverified();
     return { document: { url: index.url, dataset, etag }, removed };

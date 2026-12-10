@@ -281,10 +281,42 @@ it("rechecks access when the member-list write fails with an unknown outcome", a
       ? new Response(null, { status: 502 })
       : response;
   };
-  await expect(removeRoomMembers(lossy, ROOT, ROOM, ALICE, [BOB])).rejects.toMatchObject({
+  // The list no longer names Bob, so the removal is reported as done.
+  expect((await removeRoomMembers(lossy, ROOT, ROOM, ALICE, [BOB])).removed).toEqual([BOB]);
+  expect((await pod.as(BOB)(roomIndex(ROOM))).status).toBe(403);
+  // A write that did not land still fails, and Carol keeps her access.
+  pod.fail((url, method) =>
+    method === "PUT" && url === roomIndex(ROOM) ? new Response(null, { status: 502 }) : undefined,
+  );
+  await expect(removeRoomMembers(alice, ROOT, ROOM, ALICE, [CAROL])).rejects.toMatchObject({
     status: 502,
   });
-  expect((await pod.as(BOB)(roomIndex(ROOM))).status).toBe(403);
+  expect((await pod.as(CAROL)(roomIndex(ROOM))).status).toBe(200);
+  pod.fail(undefined);
+  // When the list can't be read again after the recheck, the failure stands too.
+  for (const reread of [
+    () => new Response(null, { status: 500 }),
+    () =>
+      new Response("<#x> a <https://example.org/Other>.", {
+        headers: { "content-type": "text/turtle" },
+      }),
+  ]) {
+    let indexReads = -1;
+    const unread: typeof fetch = async (target, init) => {
+      const url = String(target);
+      if (url === roomIndex(ROOM) && init?.method === "PUT") {
+        indexReads = 0;
+        return new Response(null, { status: 502 });
+      }
+      // The recheck reads the list twice; the third read is the one after it.
+      if (url === roomIndex(ROOM) && (init?.method ?? "GET") === "GET" && indexReads >= 0)
+        if (++indexReads === 3) return reread();
+      return alice(target, init);
+    };
+    await expect(removeRoomMembers(unread, ROOT, ROOM, ALICE, [CAROL])).rejects.toMatchObject({
+      status: 502,
+    });
+  }
   // When that recheck fails too, the outcome is reported as unconfirmed, with the cause.
   const pod2 = await setup();
   pod2.fail((url, method) =>
