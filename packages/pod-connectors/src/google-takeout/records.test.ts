@@ -15,6 +15,7 @@ import {
   recordsJson,
   SYNTHETIC_DAY,
   SYNTHETIC_RECORDS,
+  type SyntheticPoint,
 } from "../../test/takeout-records-fixture.js";
 import type { FileImportAdapter, FileImportContext, ImportFile } from "../core/file-import.js";
 import { requiresPrivateDestination } from "../core/pod-writer-policy.js";
@@ -1180,6 +1181,39 @@ describe("Takeout Records.json import", () => {
       const again = await fileImport(googleTakeoutFileAdapter, file(), { pod });
       expect(again.report.skipped).toBeUndefined();
       expect(again.report.unsupported).toBeUndefined();
+      expect(stayIds(pod)).toEqual(ids);
+      expect(stored(pod)).toEqual(before);
+    }
+  });
+
+  it("re-imports a two-device file whose stays at one place start a minute apart", async () => {
+    // Device 2 reports once at 07:59 and then from 08:10; device 1's first record is a poor fix at
+    // 08:00, then it dwells from 08:01. Device 1's points open the window, and device 2's stay,
+    // stored by the first import, began before it: it is this file's own and is not continued.
+    const tagged = (tag: number, points: SyntheticPoint[]) =>
+      points.map((point) => ({ ...record(point), deviceTag: tag }));
+    const file = () =>
+      inTimeOrder([
+        ...tagged(2, [
+          { ...place(0), at: "2026-02-10T07:59:00Z" },
+          ...dwell(place(0), "2026-02-10T08:10:00Z", 120),
+          ...dwell(place(7), "2026-02-10T13:00:30Z", 60),
+        ]),
+        ...tagged(1, [
+          { ...place(0), at: "2026-02-10T08:00:00Z", accuracy: 500 },
+          ...dwell(place(0), "2026-02-10T08:01:00Z", 240, 1),
+          ...dwell(place(6), "2026-02-10T13:00:00Z", 60),
+        ]),
+      ]);
+    const { pod, report } = await fileImport(googleTakeoutFileAdapter, file());
+    expect(report.skipped).toBeUndefined();
+    const ids = stayIds(pod);
+    expect(ids).toContain("2026-02.ttl#stay-20260210T075900000Z");
+    expect(ids).toContain("2026-02.ttl#stay-20260210T080100000Z");
+    const before = stored(pod);
+    for (let round = 0; round < 2; round++) {
+      const again = await fileImport(googleTakeoutFileAdapter, file(), { pod });
+      expect(again.report.skipped).toBeUndefined();
       expect(stayIds(pod)).toEqual(ids);
       expect(stored(pod)).toEqual(before);
     }

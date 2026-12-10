@@ -685,10 +685,19 @@ it.each([
   document.querySelector('form')!.removeAttribute('data-off');
   await settle();
   expect(icons()).toBe(0);
+  // A burst of these events shares one scan, a frame later.
+  const timers = vi.spyOn(dom.window, 'setTimeout');
+  for (let index = 0; index < 50; index++) document.body.dispatchEvent(new dom.window.Event(type));
+  expect(timers).toHaveBeenCalledTimes(1);
+  expect(icons()).toBe(0);
+  await vi.waitFor(() => expect(icons()).toBe(1));
+  // A scan still queued when the script is torn down never runs.
+  document.querySelector('[data-solid-formfill]')!.remove();
   document.body.dispatchEvent(new dom.window.Event(type));
-  expect(icons()).toBe(1);
   cleanup();
   expect(icons()).toBe(0);
   document.body.dispatchEvent(new dom.window.Event(type));
+  await new Promise((resolve) => setTimeout(resolve, 60));
   expect(icons()).toBe(0);
+  timers.mockRestore();
 });

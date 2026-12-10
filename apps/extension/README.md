@@ -475,8 +475,10 @@ above it) is not detected and is filled; the preview still names every kind of v
 before anything is written. Colours are not judged either (text and borders in the
 background colour, `filter: contrast(0)`, a heavy `blur()`), nor is a parent frame of
 another origin, which cannot be read. Scans follow DOM mutations and input events, so a
-page that shows a field to every scan and hides it before every paint, through a
-stylesheet alone, is not caught.
+page that shows a field to every scan and hides it before every paint without a DOM
+mutation is not caught: a stylesheet alone can do it, and so can a page script that
+switches a stylesheet off and on around each frame. The fixed field list narrows the
+reveal-while-reading trick; it does not close it.
 
 A text input marked `autocomplete="country"` receives the ISO 3166-1 alpha-2 code (for
 example `GB`), as the HTML standard defines that token, or nothing when the stored country

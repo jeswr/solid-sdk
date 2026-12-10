@@ -484,6 +484,8 @@ export async function adoptStoredEdges(
     }
     return stays;
   };
+  // A stored stay this file derives itself belongs to one of its devices: a head never continues it.
+  const own = new Set(result.stays.map((stay) => stay.start));
   const adopted: Stay[] = [];
   for (const stay of result.stays) {
     let next = stay;
@@ -495,6 +497,7 @@ export async function adoptStoredEdges(
         .filter(
           (old) =>
             old.start < result.window[0] &&
+            !own.has(old.start) &&
             old.start < stay.start &&
             old.end >= stay.start &&
             metresBetween(old.latitude, old.longitude, stay.latitude, stay.longitude) <=

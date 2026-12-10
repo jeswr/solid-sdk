@@ -319,21 +319,32 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   // what else can change what is shown without a mutation: a click or a change (a
   // stylesheet keyed on `:checked`), the end of a transition or animation (a panel that
   // fades in), and `content-visibility: auto` content being rendered.
+  // A page can end hundreds of transitions in one frame, so these share one scan a frame
+  // later instead of running one each. A later scan only makes a field fillable later.
   const rescanOn = [
-    'focusin',
     'click',
     'change',
     'transitionend',
     'animationend',
     'contentvisibilityautostatechange',
   ];
-  for (const type of rescanOn) call(document, 'addEventListener', type, scan, true);
+  let queued: number | undefined;
+  const scanSoon = (): void => {
+    queued ??= view.setTimeout(() => {
+      queued = undefined;
+      scan();
+    }, 16);
+  };
+  call(document, 'addEventListener', 'focusin', scan, true);
+  for (const type of rescanOn) call(document, 'addEventListener', type, scanSoon, true);
   scan();
   return () => {
     observer.disconnect();
+    view.clearTimeout(queued);
+    call(document, 'removeEventListener', 'focusin', scan, true);
     call(document, 'removeEventListener', 'contextmenu', rememberTarget as EventListener, true);
     call(document, 'removeEventListener', 'pointerdown', rememberPress, true);
-    for (const type of rescanOn) call(document, 'removeEventListener', type, scan, true);
+    for (const type of rescanOn) call(document, 'removeEventListener', type, scanSoon, true);
     chrome.runtime.onMessage.removeListener(receive);
     for (const { host } of icons.values()) host.remove();
   };
