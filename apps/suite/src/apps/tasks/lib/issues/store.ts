@@ -9,7 +9,7 @@ import { type StoredProject, type StoredTask, type StoreOptions, TaskStore } fro
 import { createTask, type TaskDetails, type TaskItem, validateTask } from "../model/task";
 import type { TaskTracker } from "../model/tracker";
 import { TypeIndex } from "../model/type-index";
-import { allowsWrite, discoverIssues, inside, isIssueMember } from "./discovery";
+import { allowsWrite, discoverIssues, inside, isIssueMember, storageRoots } from "./discovery";
 import { IssueItem, IssuesTracker, isIssuesProject, syncIssueState } from "./model";
 
 /** Compatibility at the I/O boundary; TasksCache still owns queues, rollback and conflict toasts. */
@@ -110,8 +110,18 @@ export class IssuesTaskStore extends TaskStore {
           this.config.storage,
           this.config.webId,
         ).locations(`${NS.WF}Tracker`);
+        // Every storage the profile names, as discovery uses (int10 581-F13); the read is the
+        // profile the index lookup has just read.
+        const roots = registrations.length
+          ? storageRoots(
+              this.config.webId,
+              (await this.issuesIO.read(documentUrl(this.config.webId))).dataset,
+              this.config.storage,
+            )
+          : [];
         for (const registration of registrations) {
-          if (!inside(documentUrl(registration.location), this.config.storage)) continue;
+          const location = documentUrl(registration.location);
+          if (!roots.some((root) => inside(location, root))) continue;
           if (registration.kind === "instance") urls.add(documentUrl(registration.location));
           else {
             try {

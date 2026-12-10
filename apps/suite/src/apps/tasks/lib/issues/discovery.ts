@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { wacUserAllow } from "@jeswr/storage-client";
+import type { DatasetCore } from "@rdfjs/types";
 import { Agent } from "@solid/object";
 import type { RdfIO } from "../model/io";
 import { DataFactory, documentUrl, NS, node, requireHttp } from "../model/rdf";
@@ -42,6 +44,13 @@ export function isIssueMember(url: string, container: string): boolean {
   const child = new URL(url).pathname.slice(scope.length);
   return child.endsWith(".ttl") && child.length > 4 && !child.includes("/");
 }
+/** The storage roots of an agent: the given one plus every `pim:storage` of its profile. */
+export function storageRoots(webId: string, profile: DatasetCore, storage?: string): string[] {
+  const roots = new Set(storage ? [storage] : []);
+  for (const root of new Agent(webId, profile, DataFactory).storageUrls)
+    roots.add(requireHttp(root));
+  return [...roots];
+}
 /** Public registrations plus the conventional fallback, with no profile/index writes. */
 export async function discoverIssues(
   webId: string,
@@ -52,8 +61,7 @@ export async function discoverIssues(
   const roots = new Set(storage ? [storage] : []);
   try {
     const { dataset } = await io.read(documentUrl(webId));
-    for (const root of new Agent(webId, dataset, DataFactory).storageUrls)
-      roots.add(requireHttp(root));
+    for (const root of storageRoots(webId, dataset)) roots.add(root);
     const indexUrl = node(webId, dataset).iri(`${NS.SOLID}publicTypeIndex`);
     if (indexUrl && [...roots].some((root) => inside(documentUrl(indexUrl), root))) {
       const index = await io.read(indexUrl);
