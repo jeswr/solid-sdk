@@ -1207,7 +1207,10 @@ look-alike element (`<trkö>`) neither ends the header nor supplies its time. Th
 text is read as a track point's is: its end tag may hold white space (`</time >`), comments
 and processing instructions inside it are dropped, and a CDATA section there is its text
 (`<time><![CDATA[2020-02-02T00:00:00Z]]></time>`). An empty time, or one holding an element or
-a bare `<`, gives no time.
+a bare `<`, gives no time. Earlier versions read none of those three forms, so a file whose
+header time uses one now gives its untimed tracks a start, and with it a different stored
+activity IRI (the fragment is derived from name, type and start) than an import made before:
+re-importing such a file writes the activity under the new IRI beside the old one.
 
 Tracks are read from the same markup, in place (`src/garmin/gpx.ts`: one scanner shared with
 the header, one pass, no rewritten copy of the file): a `<trk>` or `<trkpt>` written inside a

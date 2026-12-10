@@ -224,9 +224,10 @@ export type AttrFilter = Pick<ReadonlySet<string>, "has">;
  * Every `name="value"` and `name='value'` in `chunk` (the last of a repeated name wins), with
  * entity-decoded values. Text that is not an attribute is stepped over. With `only`, just the
  * attributes of those names are kept (and decoded): a caller that needs two attributes does
- * not pay for a map of every attribute a hostile tag carries. Every caller in this package
- * passes `only`; without it the map has one entry per distinct name in the chunk, so pass a
- * bounded chunk.
+ * not pay for a map of every attribute a hostile tag carries. The adapters that call this
+ * directly (Apple Health, GPX, Pocket) pass `only`; `extractElements` and `extractBlocks` in
+ * this file do not, and return every attribute of each start tag they match. Without `only`
+ * the map has one entry per distinct name in the chunk, so pass a bounded chunk.
  *
  * Linear in the chunk. A name that no quoted value follows is passed in one step, because no
  * attribute can start inside it: every later start in the same name reaches the same failure.
