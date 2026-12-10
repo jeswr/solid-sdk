@@ -333,10 +333,13 @@ it uses the current time. Failures print one fixed message with no paths or diag
 Fictional demo
 
 ```ts
-import { exampleHealthKnowledge } from "@jeswr/pkg-health/testing";
+import { exampleHealthKnowledge } from "@jeswr/pkg-health/demo";
 const demo = await exampleHealthKnowledge({ now: "2026-11-01T12:00:00Z" });
 const view = projectHealthFacts(demo, { owner: "https://example.org/people/avery#me" });
 ```
+
+Shipped demo code imports it from `@jeswr/pkg-health/demo`; `@jeswr/pkg-health/testing`
+re-exports the same function for consumer tests.
 
 Returns `Promise<Nanopublications>` built exclusively through the public batch/fact
 builders and generated build APIs. The default now is the fixed timestamp above.

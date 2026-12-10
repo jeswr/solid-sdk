@@ -6,6 +6,7 @@ import {
 } from "@jeswr/pkg-memory";
 import { DataFactory as df, Store } from "n3";
 import { expect, it, vi } from "vitest";
+import { exampleHealthKnowledge as demoHealthKnowledge } from "../src/demo.js";
 import { entities } from "../src/generated/model.js";
 import {
   classifyBodySystem,
@@ -293,6 +294,9 @@ it("imports complete good envelopes and reports only aggregate sanitized skip re
   await expect(importHealthExport("Fictional invalid input", { owner })).rejects.toMatchObject({
     code: "read-failed",
   });
+});
+it("serves the same fictional sample from the demo and testing entry points", () => {
+  expect(exampleHealthKnowledge).toBe(demoHealthKnowledge);
 });
 it("builds a deterministic fictional story through the public testing export", async () => {
   const value = await exampleHealthKnowledge();

@@ -70,8 +70,8 @@ names here. An unreadable provenance record degrades only its own facts: they st
 the view with `provenanceUnavailable: true` and envelope-only provenance (no sources,
 agent label, message times or speakers); never fail the whole projection for it. Message timestamps/speakers are optional and unavailable for direct
 non-message evidence. Keep quotes attached to their own nanopub, even when assertions
-are shared. Use only fictional example.org fixtures. `@jeswr/pkg-health/testing` exports
-`exampleHealthKnowledge({ now? })`, a fixed-clock fictional Avery story built solely
+are shared. Use only fictional example.org fixtures. `@jeswr/pkg-health/demo` exports
+`exampleHealthKnowledge({ now? })` (re-exported by `/testing` for tests), a fixed-clock fictional Avery story built solely
 with batch/fact/generated builders. Do not add hand-written quads or Turtle to it.
 Its qualitative observation builds are omitted for the documented generator union
 gap. Preserve per-projection assertion and provenance graph caches; do not introduce
