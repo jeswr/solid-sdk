@@ -509,7 +509,7 @@ describe("workbook save hooks", () => {
       h.service.save(h.book.container, snapshot("Failed"), h.book.version),
     ).rejects.toMatchObject({ status: 503 });
     expect(h.calls.filter((c) => c.method === "PUT" && c.url.startsWith(h.root))).toHaveLength(2);
-    expect(h.calls.some((c) => c.url === h.root)).toBe(false);
+    expect(h.calls.some((c) => c.method === "GET" && c.url === h.root)).toBe(false);
 
     h.calls.length = 0;
     h.setHook(() => undefined);
@@ -625,7 +625,7 @@ describe("workbook save hooks", () => {
     const saved = await h.service.save(h.book.container, current, h.book.version);
     h.setHook(() => undefined);
     expect((await h.storage.loadSnapshot(h.book.container)).value).toEqual(current);
-    expect(h.calls.some((c) => c.url === h.root)).toBe(false);
+    expect(h.calls.some((c) => c.method === "GET" && c.url === h.root)).toBe(false);
 
     h.calls.length = 0;
     const history = required(h.service.versions?.(h.book.container));

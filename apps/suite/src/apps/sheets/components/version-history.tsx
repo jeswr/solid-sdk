@@ -127,8 +127,15 @@ export function SheetVersionHistory({
     setError(undefined);
     try {
       await work();
-    } catch {
-      if (live.current) setError("Couldn't complete this action. Your version is still available.");
+    } catch (error) {
+      if (!live.current) return;
+      // Version history wider than the workbook (pr564 F4) explains itself; matched by name so
+      // this dialog does not load the access checker.
+      setError(
+        error instanceof Error && error.name === "VersionAccessError"
+          ? error.message
+          : "Couldn't complete this action. Your version is still available.",
+      );
     } finally {
       if (live.current) setBusy(false);
     }

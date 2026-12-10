@@ -75,6 +75,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         author: options.webId,
         now,
         readOnly: !own,
+        verifyAccess: own,
       });
       histories.set(container, history);
     }

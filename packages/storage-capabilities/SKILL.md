@@ -199,7 +199,7 @@ the state: `<source>:<TypeLocalName>[:<endpoint>]`, `<source>:absent:<TypeLocalN
 | Feature | Meaning for an app |
 |---|---|
 | `liveUpdates` | `detail.channels` in preference order `websocket`, `sse`, `webhook` (LWS only, needs the SDK relay), `legacy-ws` (NSS `Updates-Via`). Solid webhook/LDN-only storages are `unavailable`. |
-| `realtimeCollab` | A `ssd:CrdtSyncService` conforming to `ssd:y-protocol-v1`. `detail.endpoint` is the ticket endpoint. |
+| `realtimeCollab` | A `ssd:CrdtSyncService` conforming to `ssd:y-protocol-v1`. `detail.endpoint` is the ticket endpoint; `detail.roomTemplate` is that service's `ssd:roomTemplate` only when exactly one value expands `{room}` to a `wss:` URL (loopback `ws:` for an `http:` loopback endpoint) on the endpoint's host without credentials, query or fragment; otherwise it is omitted. |
 | `serverSearch` | `ssd:SparqlQueryService` endpoint with the ACQ profile; the root ACQ predicate implies it. |
 | `typeIndex` | `mode: 'server'` (LWS, both TypeIndex and TypeSearch services) or `'client'` (Solid profile type indexes). |
 | `accessRequests` / `accessGrants` | LWS services on either protocol (legacy `ssd:` aliases still read). At least one listed profile must be `lws:AccessProfile`. |

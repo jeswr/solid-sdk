@@ -7,6 +7,7 @@ import {
   liveServiceFrom,
   MAX_TICKET_BYTES,
   requestTicket,
+  roomTemplateProblem,
   Y_PROTOCOL_V1,
 } from "./live.js";
 
@@ -119,6 +120,41 @@ describe("requestTicket", () => {
     await failure(ticket(respond({ url: "https://pod.example/x" }), { endpoint: ENDPOINT }));
     await failure(ticket(respond({ url: "::" })));
     await failure(ticket(ok, { endpoint: ENDPOINT, roomTemplate: "no-variable" }));
+    // sst-am9b: an unusable template fails before any credentialed request.
+    let calls = 0;
+    const counted: typeof fetch = async (...args) => {
+      calls++;
+      return ok(...args);
+    };
+    expect(
+      (
+        await failure(
+          ticket(counted, { endpoint: ENDPOINT, roomTemplate: "ws://pod.example/{room}" }),
+        )
+      ).message,
+    ).toMatch(/must use wss:/);
+    expect(calls).toBe(0);
+  });
+
+  it("validates room templates (sst-am9b)", () => {
+    expect(roomTemplateProblem(TEMPLATE, ENDPOINT)).toBeUndefined();
+    expect(
+      roomTemplateProblem("ws://localhost:9/r/{room}", "http://localhost:9/t"),
+    ).toBeUndefined();
+    expect(roomTemplateProblem("ws://127.0.0.1/r/{room}", "http://127.0.0.1/t")).toBeUndefined();
+    expect(roomTemplateProblem("wss://pod.example/r/", ENDPOINT)).toMatch(/no \{room\}/);
+    expect(roomTemplateProblem("/r/{room}", ENDPOINT)).toMatch(/not an absolute URL/);
+    expect(roomTemplateProblem("wss://pod.example/r/{room}", "not a url")).toMatch(
+      /not an absolute URL/,
+    );
+    expect(roomTemplateProblem("https://pod.example/r/{room}", ENDPOINT)).toMatch(/wss:/);
+    expect(roomTemplateProblem("ws://localhost/r/{room}", ENDPOINT)).toMatch(/wss:/);
+    expect(roomTemplateProblem("ws://pod.example/r/{room}", "http://pod.example/t")).toMatch(
+      /wss:/,
+    );
+    expect(roomTemplateProblem("wss://u@pod.example/r/{room}", ENDPOINT)).toMatch(/credentials/);
+    expect(roomTemplateProblem("wss://u:p@pod.example/r/{room}", ENDPOINT)).toMatch(/credentials/);
+    expect(roomTemplateProblem("wss://pod.example/r/{room}#f", ENDPOINT)).toMatch(/credentials/);
   });
 
   it("classifies HTTP failures", async () => {

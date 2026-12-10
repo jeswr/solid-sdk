@@ -90,6 +90,30 @@ export function expandRoom(template: string, container: string): string {
   return template.split("{room}").join(encodeURIComponent(container));
 }
 
+/**
+ * Why `template` cannot be the room of a relay reached through `endpoint`, or `undefined` when
+ * it can: it needs a `{room}` variable and must expand to an absolute `wss:` URL (`ws:` only on
+ * a loopback host for an `http:` loopback endpoint) without credentials or a fragment.
+ */
+export function roomTemplateProblem(template: string, endpoint: string): string | undefined {
+  if (!template.includes("{room}")) return "roomTemplate has no {room} variable";
+  let room: URL;
+  let service: URL;
+  try {
+    room = new URL(expandRoom(template, endpoint));
+    service = new URL(endpoint);
+  } catch {
+    return "expanded roomTemplate is not an absolute URL";
+  }
+  const loopback =
+    room.protocol === "ws:" && service.protocol === "http:" && isLoopback(room.hostname);
+  if (room.protocol !== "wss:" && !loopback)
+    return `roomTemplate must use wss: (got ${room.protocol})`;
+  if (room.username !== "" || room.password !== "" || room.hash !== "")
+    return "roomTemplate carries credentials or a fragment";
+  return undefined;
+}
+
 function checkSocketUrl(socket: URL, endpoint: URL, room: URL | undefined): void {
   const secure = socket.protocol === "wss:";
   const loopback =
@@ -174,10 +198,15 @@ export async function requestTicket(options: {
   if (endpoint.protocol !== "https:" && !isLoopback(endpoint.hostname)) {
     throw new LiveError("[y-solid] sync ticket endpoint must use https:", { retry: false });
   }
+  const problem =
+    service.roomTemplate === undefined
+      ? undefined
+      : roomTemplateProblem(service.roomTemplate, endpoint.href);
+  if (problem) throw new LiveError(`[y-solid] ${problem}`, { retry: false });
   const room =
     service.roomTemplate === undefined
       ? undefined
-      : parse(expandRoom(service.roomTemplate, container), "expanded roomTemplate");
+      : new URL(expandRoom(service.roomTemplate, container));
   let response: Response;
   try {
     response = await options.fetch(endpoint.href, {
