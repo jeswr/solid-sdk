@@ -200,24 +200,23 @@ describe("garmin GPX with sparse tracks", () => {
     ["an unterminated tag", (trk: string) => `<link href="${trk.replace(/"/g, "'")}`],
     ["an unterminated declaration", (trk: string) => `<!DOCTYPE gpx [ ${trk}`],
     ["an unterminated processing instruction", (trk: string) => `<?note ${trk}`],
-  ])("does not read a track written inside %s", async (_name, hide) => {
+  ])("does not read a track written inside %s", async (name, hide) => {
     const hidden = hide(timedAs("trk"));
     const ends = /-->|\]\]>|\?>|\/>|<\/link>|x:trk>$/.test(hidden);
+    // A track inside an attribute value is not read either, and is reported: no well-formed
+    // file has a "<" there, so it is what a mispaired quote leaves behind.
+    const noted = name.endsWith("attribute value");
+    const report = noted ? cutShort : { skipped: undefined, unsupported: undefined };
     // Before the real track, and (for markup that ends) after it. Markup that never ends is
     // reported: a clean report means the whole file was read.
     expect(await partial(`${untimed}${hidden}`)).toEqual({
       starts: [["Untimed", undefined]],
       written: 1,
-      ...(ends ? { skipped: undefined, unsupported: undefined } : cutShort),
+      ...(ends ? report : cutShort),
     });
     expect(await partial(`${hidden}${untimed}`)).toEqual(
       ends
-        ? {
-            starts: [["Untimed", undefined]],
-            written: 1,
-            skipped: undefined,
-            unsupported: undefined,
-          }
+        ? { starts: [["Untimed", undefined]], written: 1, ...report }
         : { starts: [], written: 0, ...cutShort },
     );
   });

@@ -211,6 +211,49 @@ describe("GpxScanner", () => {
   });
 });
 
+describe("GpxScanner.swallowed", () => {
+  const swallowed = (xml: string) => {
+    const scan = new GpxScanner(xml);
+    for (;;) {
+      const kind = scan.next();
+      if (kind === GpxToken.End || kind === GpxToken.Broken) return scan.swallowed;
+    }
+  };
+  it("is set by a track or point start or end inside a quoted value", () => {
+    for (const value of [
+      "<trk>",
+      "<trk ",
+      "<trk/>",
+      "<trkpt\n",
+      "</trk>",
+      "</trkpt\t>",
+      "a < b <trk>",
+    ])
+      for (const quote of ['"', "'"]) {
+        expect(swallowed(`<gpx><a b=${quote}${value}${quote}/></gpx>`)).toBe(true);
+        expect(swallowed(`<gpx></a b=${quote}${value}${quote}></gpx>`)).toBe(true);
+      }
+    expect(swallowed(`<g:gpx><a b="<g:trk>"/>`)).toBe(true);
+    expect(swallowed(`<g:gpx><a b="</g:trkpt>"/>`)).toBe(true);
+    expect(swallowed(`<g:gpx><a b="<trk>"/>`)).toBe(true);
+    expect(swallowed(`<g:gpx b="<g:trk>">`)).toBe(true);
+    // It stays set, and later values are not looked at again.
+    expect(swallowed(`<gpx><a b="<trk>"/><a b="x" c="<name>"/>`)).toBe(true);
+  });
+  it("is not set by any other value, or outside a value", () => {
+    for (const value of ["", "a<b", "<", "</", "<trkö>", "<trks>", "<trkp>", "<trkpts>", "<x:trk>"])
+      expect(swallowed(`<gpx><a b="${value}" c='${value}'/></gpx>`)).toBe(false);
+    for (const value of ["<trk", "<trkpt", "</trk", "<g:trk"])
+      expect(swallowed(`<gpx><a b="${value}"/></gpx>`)).toBe(false);
+    expect(swallowed(`<gpx><a b="<g:trk>"/>`)).toBe(false);
+    expect(swallowed(`<x:doc><a b="<x:trk>"/>`)).toBe(false);
+    expect(swallowed(`<g:gpx b="<x:trk>">`)).toBe(false);
+    expect(swallowed(`<gpx><trk><trkpt lat="1" lon='1'/></trk><!-- "<trk>" --></gpx>`)).toBe(false);
+    // A value whose quote never closes is unfinished markup, not a swallowed track.
+    expect(swallowed(`<gpx><a b="<trk>`)).toBe(false);
+  });
+});
+
 describe("gpxHeaderTime on the shared scanner", () => {
   const time = "2021-03-04T05:06:07Z";
   it("reads past a look-alike element instead of ending the header at it", () => {
@@ -352,8 +395,6 @@ describe("readGpxTracks", () => {
       `<![CDATA[${real}]]>`,
       `<?p ${real} ?>`,
       `<!DOCTYPE gpx [ <!ENTITY t '${real}'> <?p ]> ${real} ?> ]>`,
-      `<link href='${real}'/>`,
-      `<link href="${real.replaceAll('"', "'")}"></link>`,
     ]) {
       expect(whole(`${hidden}<gpx>${real}</gpx>`)).toEqual([
         { name: "Real", type: undefined, points: [["1", "1", undefined]] },
@@ -363,6 +404,30 @@ describe("readGpxTracks", () => {
         { name: "Outer", type: undefined, points: [["2", "1", undefined]] },
       ]);
     }
+    // A track in an attribute value is hidden like the others, and the result says that a
+    // value held one: no well-formed file has a "<" there.
+    for (const hidden of [
+      `<link href='${real}'/>`,
+      `<link href="${real.replaceAll('"', "'")}"></link>`,
+    ]) {
+      expect(read(`${hidden}<gpx>${real}</gpx>`)).toEqual({
+        tracks: [{ name: "Real", type: undefined, points: [["1", "1", undefined]] }],
+        complete: false,
+      });
+      expect(read(`<trk>${hidden}<name>Outer</name>${pt(2)}</trk>`)).toEqual({
+        tracks: [{ name: "Outer", type: undefined, points: [["2", "1", undefined]] }],
+        complete: false,
+      });
+    }
+  });
+
+  it("says when a quoted value held a track, also when the track cap ends the reading", () => {
+    const tracks = `<trk>${pt(1)}</trk>`.repeat(MAX_GPX_TRACKS);
+    expect(read(`<gpx><x y'><trk>${pt(9)}</trk><z a='>'/>${tracks}<trk>`).complete).toBe(false);
+    expect(read(`<gpx>${tracks}<x y'><trk>${pt(9)}</trk><z a='>'/>`).complete).toBe(true);
+    expect(read(`<gpx><x y'><trk>${pt(9)}</trk><z a='>'/>${tracks}`).tracks).toHaveLength(
+      MAX_GPX_TRACKS,
+    );
   });
 
   it("reads white space inside tags, which the block reader could not", () => {

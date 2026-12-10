@@ -167,6 +167,134 @@ describe("garmin GPX cut short by markup that never ends", () => {
     });
   });
 
+  it("reports a stray quote that pairs with a later one and swallows a track", async () => {
+    // The apostrophe in <x> pairs with the one in <z>: H1 sits inside an "attribute value".
+    // It is still not read, the tracks around it are, and the report no longer looks clean.
+    expect(
+      await read(`<gpx>${track("A")}<x y'>${track("H1")}<z a='>'/>${track("B")}</gpx>`),
+    ).toEqual({
+      activities: [
+        { name: "A", ...at10 },
+        { name: "B", ...at10 },
+      ],
+      ...cutShort,
+    });
+    // The same with nothing else to import: the note, not the wrong-file error.
+    expect(await read(`<gpx><x y"/>${track("H1")}<z a=">"/></gpx>`)).toEqual({
+      activities: [],
+      ...cutShort,
+    });
+    // Under a prefixed root, with or without the prefix on the swallowed track.
+    for (const hidden of ["<g:trk><g:name>H</g:name></g:trk>", track("H")])
+      expect(await read(`<g:gpx><x y'>${hidden}<z a='>'/>${track("B")}</g:gpx>`)).toEqual({
+        activities: [{ name: "B", ...at10 }],
+        ...cutShort,
+      });
+  });
+
+  it("reports swallowed track points and a swallowed end of a track", async () => {
+    const point = (lat: number) => `<trkpt lat="${lat}" lon="1"/>`;
+    expect(
+      await read(
+        `<gpx><trk><name>T</name><trkseg>${point(1)}<x y'/>${point(5)}<z a='>'/>${point(2)}</trkseg></trk></gpx>`,
+      ),
+    ).toEqual({
+      activities: [{ name: "T", type: undefined, start: undefined, distance: "111.19 km" }],
+      ...cutShort,
+    });
+    // Only the end of A is swallowed: B's points are read into A, and the report says so.
+    const merged = await read(
+      `<gpx><trk><name>A</name><trkseg>${point(1)}</trkseg><x y'></trk><z a='>'/><trk><name>B</name><trkseg>${point(2)}</trkseg></trk></gpx>`,
+    );
+    expect(merged).toEqual({
+      activities: [{ name: "A", type: undefined, start: undefined, distance: "111.19 km" }],
+      ...cutShort,
+    });
+  });
+
+  it("reports a single-quoted export whose root tag lost a quote", async () => {
+    const result = await read(
+      `<gpx creator='App version='1.1'>\n<trk><name>R</name><trkseg>\n<trkpt lat='1' lon='1'></trkpt>\n<trkpt lat='2' lon='2'></trkpt>\n</trkseg></trk></gpx>`,
+    );
+    expect(result).toEqual({ activities: [], ...cutShort });
+  });
+
+  it("adds no note for a < in an attribute value that starts no track or point", async () => {
+    for (const value of [
+      "a<b",
+      "<",
+      "<trkö>",
+      "<trks>",
+      "<trkp>",
+      "<trkpts>",
+      "<name>N</name>",
+      "<x:trk>",
+      "< trk>",
+      "<Trk>",
+      "</trkseg>",
+      "<trk",
+      "<trkpt",
+      "</trk",
+    ])
+      expect(await read(`<gpx><link href="${value}" text='${value}'/>${track("A")}</gpx>`)).toEqual(
+        {
+          activities: [{ name: "A", ...at10 }],
+          ...clean,
+        },
+      );
+    // A track start in text, a comment or CDATA is not in an attribute value.
+    expect(
+      await read(
+        `<gpx><!-- " ${track("H")} " --><desc><![CDATA[ ' ${track("H")} ' ]]></desc>${track("A")}</gpx>`,
+      ),
+    ).toEqual({ activities: [{ name: "A", ...at10 }], ...clean });
+  });
+
+  it("notes every form of a track or point start held by an attribute value", async () => {
+    for (const value of [
+      "<trk>",
+      "<trk a=1>",
+      "<trk/>",
+      "<trk\n>",
+      "<trkpt\t",
+      "</trk>",
+      "</trkpt >",
+    ])
+      for (const quote of ['"', "'"])
+        expect(
+          await read(`<gpx><link href=${quote}x ${value} y${quote}/>${track("A")}</gpx>`),
+        ).toEqual({ activities: [{ name: "A", ...at10 }], ...cutShort });
+    for (const value of ["<g:trk>", "<trk>", "</g:trkpt>"])
+      expect(await read(`<g:gpx><link href="${value}"/>${track("A")}</g:gpx>`)).toEqual({
+        activities: [{ name: "A", ...at10 }],
+        ...cutShort,
+      });
+    // The root tag's own attributes are checked with the prefix that tag binds.
+    expect(await read(`<g:gpx a="<g:trk>">${track("A")}</g:gpx>`)).toEqual({
+      activities: [{ name: "A", ...at10 }],
+      ...cutShort,
+    });
+    expect(await read(`<g:gpx a="<x:trk>">${track("A")}</g:gpx>`)).toEqual({
+      activities: [{ name: "A", ...at10 }],
+      ...clean,
+    });
+  });
+
+  it("checks attribute values in linear time", { timeout: 60_000 }, async () => {
+    // Two million quoted values with no "<" after them for megabytes: one search, not one each.
+    const text = `<gpx>${track("A")}<x${' a="b"'.repeat(2_000_000)}>${"t".repeat(4_000_000)}</x>${track("B")}<y${" a='<q>'".repeat(500_000)}/></gpx>`;
+    const started = performance.now();
+    const result = await read(text);
+    expect(result).toEqual({
+      activities: [
+        { name: "A", ...at10 },
+        { name: "B", ...at10 },
+      ],
+      ...clean,
+    });
+    expect(performance.now() - started).toBeLessThan(30_000);
+  });
+
   it("still refuses a file with no track and no unfinished markup", async () => {
     await expect(read("<gpx><wpt lat='1' lon='1'/></gpx>")).rejects.toThrow(
       /No importable records/,

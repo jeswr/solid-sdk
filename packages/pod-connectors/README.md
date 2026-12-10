@@ -1148,7 +1148,8 @@ a bare `<`, gives no time.
 Tracks are read from the same markup, in place (`src/garmin/gpx.ts`: one scanner shared with
 the header, one pass, no rewritten copy of the file): a `<trk>` or `<trkpt>` written inside a
 comment, CDATA section, processing instruction, DOCTYPE (its internal subset scanned with its
-quotes, comments and processing instructions) or attribute value is not a track, comments
+quotes, comments and processing instructions) or attribute value is not a track (one in an
+attribute value is also reported, see below), comments
 inside a `<name>`, `<type>` or `<time>` are dropped and CDATA there is kept as text. Element
 names are compared whole: `<trkö>`, `<nameé>` and `<timeß>` are extension elements, never
 `<trk>`, `<name>` or `<time>`. A file whose root binds the GPX namespace to a prefix
@@ -1185,7 +1186,15 @@ points read so far), and the report carries `skipped: 1` and the `unsupported` n
 `Garmin unterminated-GPX-markup: 1 skipped.` (`GPX_UNTERMINATED_NOTE`) instead of a clean
 success; with nothing importable before it the report holds only that note, not the
 wrong-file error. This follows the adapter's ZIP path, which skips a corrupt entry, keeps
-the rest and counts it in `unsupported`. A file that simply stops between two elements, with
+the rest and counts it in `unsupported`. The same note is given when a quoted attribute value
+holds the start or end of a track or track point (`<trk>`, `</trkpt>`, with the root's
+prefix or none): XML allows no `<` in an attribute value, so no well-formed file has one,
+and in practice it is a stray quote inside a tag that paired with a later quote and took the
+elements between them for a value (`<x y'>…<trk>…</trk>…<z a='>'/>`). Those elements are
+not read, as before, and the rest of the file is read exactly as before; only the report
+changes, from a clean success to `skipped: 1` with the note. A `<` in an attribute value
+that starts no track or point (`href="a<b"`) adds no note. The check looks at each `<` of a
+value once (`GpxScanner.swallowed`). A file that simply stops between two elements, with
 every tag complete, still imports without a note, as before. TCX is still read by the
 comment-blind block reader (`core/mini-xml.ts`), whose start-tag and attribute scans are now
 linear and whose reference decoding runs in bounded memory.
