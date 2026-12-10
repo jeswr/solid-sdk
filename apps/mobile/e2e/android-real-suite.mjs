@@ -18,6 +18,7 @@ import {
   checkPlatformFeatures,
   checkRefusedShares,
   checkStagedShare,
+  cspViolationSource,
   hostileFiles,
   NOT_FOUND_PATHS,
   nativeFileUrl,
@@ -26,8 +27,11 @@ import {
 } from "./bundled-checks.ts";
 import { parseDevtoolsSockets, quoteAndroidShell } from "./checks.ts";
 import {
+  CLIENT_ID,
   checkPrivateRead,
   checkShare,
+  ORIGIN,
+  PRIVATE_BODY,
   redactLogcat,
   refusedStreamIntent,
   reportStatus,
@@ -35,8 +39,8 @@ import {
   SHARE_SENDER_AUTHORITY,
   senderIntent,
   sendIntent,
+  serverExitLabel,
 } from "./real-suite-checks.ts";
-import { CLIENT_ID, ORIGIN, PRIVATE_BODY } from "./real-suite-server.mjs";
 
 const execute = promisify(execFile);
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -77,9 +81,8 @@ const CSP_RECORDER = `(() => {
   const inserted = [];
   Object.defineProperty(window, "__mob07bCspDetail", { value: { detail, inserted } });
   document.addEventListener("securitypolicyviolation", (event) => {
-    // blockedURI is a URL or a keyword ("inline", "eval", "wasm-eval").
-    let source = String(event.blockedURI || "inline");
-    try { source = new URL(event.blockedURI).origin; } catch {}
+    // A URL's origin or an allowlisted keyword; any other text becomes "other" (sst-8586).
+    const source = (${cspViolationSource.toString()})(event.blockedURI);
     seen.push(event.effectiveDirective + " " + source);
     // Where it happened, for diagnostics only: paths (no query) and a line number.
     let file = "";
@@ -102,6 +105,8 @@ const INTAKE = `(window.Capacitor?.Plugins?.SuiteShareIntake ?? window.Capacitor
 const PENDING = `(async () => (await ${INTAKE}.getPending()).batches)()`;
 // The latest fixed poll label. Labels are source literals, so they are safe to print in CI logs.
 let lastWait = "";
+// Set when the pod server child exits without being asked to (sst-agvy). A fixed label.
+let serverExit = "";
 
 /** Every non-empty `failures` array in the report, keyed by its path (e.g. hostileFiles.native). */
 function checkFailures(value, path = "", out = {}) {
@@ -123,6 +128,8 @@ async function poll(label, probe, timeout = 30000) {
   lastWait = label;
   const end = Date.now() + timeout;
   while (Date.now() < end) {
+    // A crashed pod server cannot answer: report it now, not as a timeout of this poll.
+    if (serverExit) throw new Error(serverExit);
     try {
       const value = await probe();
       if (value) return value;
@@ -314,6 +321,7 @@ async function trustedRun(tlsDir) {
     ],
   };
   let server;
+  let stoppingServer = false;
   let serial;
   let emulatorVerified = false;
   let app;
@@ -348,14 +356,21 @@ async function trustedRun(tlsDir) {
     const entry = { name, status: "running" };
     report.steps.push(entry);
     console.log(`MOB-07: ${name}`);
+    // A failure recorded by an earlier scenario must not be reported again by this one (sst-32ta).
+    await app
+      ?.evaluate("delete document.documentElement.dataset.signInFailure, true")
+      .catch(() => {});
     try {
       entry.evidence = await run();
       entry.status = "passed";
     } catch {
       entry.status = "failed";
       // Only fixed labels enter diagnostics. Subprocess/CDP errors can contain passwords/codes.
-      entry.error = `Scenario failed or timed out: ${name}`;
+      entry.error = serverExit
+        ? `${serverExit} during: ${name}`
+        : `Scenario failed or timed out: ${name}`;
       entry.lastWait = lastWait;
+      if (serverExit) console.log(`MOB-07: ${serverExit}`);
       entry.pages = await pageDiagnostics();
       // CI artifacts are not always reachable, so print the same fixed-label summary.
       // Verdict failures are fixed labels plus CSP directive/origin pairs: safe to print.
@@ -487,8 +502,10 @@ async function trustedRun(tlsDir) {
           reject(new Error("CSS seed failed"));
         }
       });
-      server.once("exit", () => {
+      // Stays registered after "ready": a later crash is surfaced by poll() and scenario().
+      server.once("exit", (code, signal) => {
         clearTimeout(timer);
+        if (!stoppingServer) serverExit = serverExitLabel(code, signal);
         reject(new Error("CSS exited"));
       });
     });
@@ -587,6 +604,14 @@ async function trustedRun(tlsDir) {
         separateDebugApk: true,
       };
     } finally {
+      // The export was built with sign-in diagnostics on; never leave it for a later build or
+      // `cap sync` to pick up (sst-32ta). Both copies are generated and gitignored.
+      for (const generated of [
+        join(root, "apps/suite/www"),
+        join(mobile, "www-bundled"),
+        join(mobile, "android/app/src/main/assets/public"),
+      ])
+        await rm(generated, { recursive: true, force: true });
       for (const [file, bytes] of snapshots) {
         if (bytes === null) await rm(join(mobile, file), { force: true });
         else await writeFile(join(mobile, file), bytes);
@@ -1263,6 +1288,7 @@ async function trustedRun(tlsDir) {
       }
     }
     if (server && server.exitCode === null) {
+      stoppingServer = true;
       server.kill("SIGTERM");
       await Promise.race([new Promise((resolve) => server.once("exit", resolve)), delay(10000)]);
       if (server.exitCode === null) server.kill("SIGKILL");
