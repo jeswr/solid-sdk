@@ -29,7 +29,10 @@ import {
   isNativeApp,
   isUnlockRefused,
   MOBILE_REDIRECT_URI,
+  type SecureStore,
   type SecureStorePlugin,
+  type UnlockRefusal,
+  unlockRefusal,
 } from "@jeswr/suite-native";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
@@ -169,7 +172,8 @@ function signInFailure(error: unknown): SignInError {
   // pod-auth refused to publish over a sign-in another tab committed after this one was decided.
   if (error instanceof OwnershipChangedError) return new SignInError("session-elsewhere");
   // The stored session survives a refused unlock (MOB-P4 S12); signing in again retries it.
-  if (isUnlockRefused(error)) return new SignInError("cancelled");
+  const refusal = unlockRefusal(error);
+  if (refusal) return refusedUnlock(refusal);
   if (
     error instanceof Error &&
     ["AbortError", "CodeRequestCancelledError", "UserCancelledError"].includes(error.name)
@@ -177,6 +181,14 @@ function signInFailure(error: unknown): SignInError {
     return new SignInError("cancelled");
   recordSignInDiagnostic(error);
   return new SignInError("failed");
+}
+
+/**
+ * A refused unlock as a sign-in failure (sst-nmgf): a platform lockout asks the user to unlock
+ * the device itself; a cancelled or backgrounded prompt is a cancelled sign-in.
+ */
+function refusedUnlock(refusal: UnlockRefusal): SignInError {
+  return new SignInError(refusal === "lockout" ? "locked-out" : "cancelled");
 }
 
 /** An account this tab accepted. Replaced, never mutated, when the account signs in again. */
@@ -240,6 +252,10 @@ export class SolidBackend implements SessionBackend {
   readonly #native: boolean;
   /** Count of refresh-token reads the user refused to unlock (MOB-P4 S12). */
   #unlockRefusals = 0;
+  /** How the latest refused unlock was refused. */
+  #lastRefusal: UnlockRefusal = "cancelled";
+  /** The native secure store under the refresh-token adapter, to dismiss a pending unlock. */
+  #secureStore: SecureStore | undefined;
   /** Per WebID, the last grant whose read the user refused to unlock and nothing has read since. */
   readonly #locked = new Map<string, RefreshTokenGrant>();
   /** The native refresh-token store as pod-auth sees it, once the manager exists. */
@@ -287,8 +303,10 @@ export class SolidBackend implements SessionBackend {
           this.#locked.delete(grant.webId);
           return token;
         } catch (error) {
-          if (isUnlockRefused(error)) {
+          const refusal = unlockRefusal(error);
+          if (refusal) {
             this.#unlockRefusals += 1;
+            this.#lastRefusal = refusal;
             this.#locked.set(grant.webId, grant);
           }
           throw error;
@@ -305,19 +323,34 @@ export class SolidBackend implements SessionBackend {
 
   /**
    * MOB-P4 S12: before a new login for a WebID whose stored grant stayed locked, ask to unlock
-   * it again. Only a successful read lets the login go on: a refusal cancels, so a refused
-   * unlock never leads to a login over that grant. Any other storage failure reports the store
-   * as unavailable once and forgets the record, so the next attempt can sign in.
+   * it again. Only a successful read lets the login go on: a refusal cancels (a lockout says
+   * so), so a refused unlock never leads to a login over that grant. Any other storage failure
+   * reports the store as unavailable once and forgets the record, so the next attempt can sign
+   * in. Cancelling the attempt dismisses the prompt (sst-nmgf): pod-auth's token seam carries
+   * no signal, so the native store's own cancel ends the pending read.
    */
-  async #unlock(webId: string): Promise<void> {
+  async #unlock(webId: string, signal: AbortSignal): Promise<void> {
     const grant = this.#locked.get(webId);
     if (!grant || !this.#tokens) return;
+    const store = this.#secureStore;
+    let stop = () => {};
+    const aborted = new Promise<never>((_resolve, reject) => {
+      stop = () => {
+        reject(new SignInError("cancelled"));
+        void store?.cancel().catch(() => undefined);
+      };
+      signal.addEventListener("abort", stop, { once: true });
+    });
     try {
-      await this.#tokens.get(grant);
+      await Promise.race([this.#tokens.get(grant), aborted]);
     } catch (error) {
-      if (isUnlockRefused(error)) throw new SignInError("cancelled");
+      if (error instanceof SignInError) throw error;
+      const refusal = unlockRefusal(error);
+      if (refusal) throw refusedUnlock(refusal);
       this.#locked.delete(webId);
       throw new SignInError("unavailable");
+    } finally {
+      signal.removeEventListener("abort", stop);
     }
   }
 
@@ -350,11 +383,11 @@ export class SolidBackend implements SessionBackend {
         ? {
             refreshTokens: this.#watchUnlock(
               createRefreshTokenStore(
-                createSecureStore(
+                (this.#secureStore = createSecureStore(
                   lazySecureStorePlugin(
                     this.#options.loadSecureStorePlugin ?? loadSecureStorePlugin,
                   ),
-                ),
+                )),
                 { unlock: this.#options.unlockEnabled ?? nativeUnlockEnabled },
               ),
             ),
@@ -693,7 +726,7 @@ export class SolidBackend implements SessionBackend {
       // as a count. Refusing unlock cancels the sign-in and keeps the stored grant for a later
       // unlock, instead of replacing it with a new login.
       const refused = () => {
-        if (this.#unlockRefusals !== refusals) throw new SignInError("cancelled");
+        if (this.#unlockRefusals !== refusals) throw refusedUnlock(this.#lastRefusal);
       };
       refused();
       let target: Awaited<ReturnType<typeof resolveLoginTarget>>;
@@ -722,7 +755,7 @@ export class SolidBackend implements SessionBackend {
         // #revive cannot restore one core while another is live (pod-auth's manager restores
         // every core at once), so an account whose unlock was refused earlier asks again here.
         // Even once unlocked, it then needs a new login, which replaces its stored grant.
-        await this.#unlock(target.webId);
+        await this.#unlock(target.webId, attempt.signal);
         attempt.signal.throwIfAborted();
       }
       // A provider-address sign-in is an explicit new login: it may land in an account whose

@@ -173,6 +173,8 @@ export const en = {
       "session-elsewhere":
         "A remembered Solid session is still active in this browser. Sign in with that account's WebID, or sign out of it in the tab that uses it.",
       "in-progress": "A sign-in is already in progress.",
+      "locked-out":
+        "Too many unlock attempts. Unlock your device with its passcode, then try again.",
       "invalid-identity": "This account needs a WebID and one pod storage to use Solid Suite.",
       failed: "We couldn't sign you in. Please try again.",
     },

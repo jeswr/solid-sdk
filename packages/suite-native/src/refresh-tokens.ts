@@ -28,17 +28,30 @@ export interface RefreshTokenStoreOptions {
 /** The cleared-for-unlock codes: the user stays signed out and may unlock later (MOB-P4 S12). */
 const UNLOCK_CODES: ReadonlySet<string> = new Set(["cancelled", "background", "lockout"]);
 
+/** A refused unlock's code: the user stays signed out and may unlock later (MOB-P4 S12). */
+export type UnlockRefusal = "cancelled" | "background" | "lockout";
+
+/**
+ * The refused-unlock code of a failure (or of the failure it wraps, as pod-auth's storage errors
+ * do): `cancelled`, `background` or `lockout`, else undefined. `lockout` means the platform
+ * stopped offering biometrics after too many attempts: tell the user to unlock the device itself.
+ */
+export function unlockRefusal(error: unknown): UnlockRefusal | undefined {
+  for (let current = error, depth = 0; depth < 3; depth++) {
+    if (current instanceof SecureStoreError)
+      return UNLOCK_CODES.has(current.code) ? (current.code as UnlockRefusal) : undefined;
+    if (!(current instanceof Error)) return undefined;
+    current = current.cause;
+  }
+  return undefined;
+}
+
 /**
  * Whether a failure (or the failure it wraps, as pod-auth's storage errors do) is a refused
  * unlock: `cancelled`, `background` or `lockout`. Offer Unlock; never sign the user out for it.
  */
 export function isUnlockRefused(error: unknown): boolean {
-  for (let current = error, depth = 0; depth < 3; depth++) {
-    if (current instanceof SecureStoreError) return UNLOCK_CODES.has(current.code);
-    if (!(current instanceof Error)) return false;
-    current = current.cause;
-  }
-  return false;
+  return unlockRefusal(error) !== undefined;
 }
 
 const GRANT = /^[0-9a-f]{64}$/;

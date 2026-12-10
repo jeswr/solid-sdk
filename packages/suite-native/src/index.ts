@@ -53,6 +53,8 @@ export {
   type RefreshTokenStore,
   type RefreshTokenStoreOptions,
   refreshTokenGrantKey,
+  type UnlockRefusal,
+  unlockRefusal,
 } from "./refresh-tokens.js";
 export {
   createSecureStore,

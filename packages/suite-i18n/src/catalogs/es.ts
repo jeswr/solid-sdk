@@ -179,6 +179,8 @@ export const es = {
       "session-elsewhere":
         "Todavía hay una sesión de Solid recordada activa en este navegador. Inicia sesión con el WebID de esa cuenta o cierra la sesión en la pestaña que la usa.",
       "in-progress": "Ya hay un inicio de sesión en curso.",
+      "locked-out":
+        "Demasiados intentos de desbloqueo. Desbloquea el dispositivo con su código y vuelve a intentarlo.",
       "invalid-identity":
         "Esta cuenta necesita un WebID y un almacenamiento de pod para usar Solid Suite.",
       failed: "No pudimos iniciar sesión. Inténtalo de nuevo.",

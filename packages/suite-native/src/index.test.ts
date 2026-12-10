@@ -46,6 +46,7 @@ test("the root entry point exposes the runtime API without importing Capacitor",
     "share",
     "shareFiles",
     "stageFile",
+    "unlockRefusal",
     "validatePredecessorOrigins",
     "validateShareBatch",
   ]);

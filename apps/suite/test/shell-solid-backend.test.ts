@@ -543,8 +543,9 @@ describe("native Solid shell over pod-auth", () => {
       nativeBindings.secureStore.get.mockRejectedValueOnce(
         Object.assign(new Error(code), { code }),
       );
+      // A platform lockout says so (sst-nmgf); the others are a cancelled sign-in.
       await expect(h.backend.signIn({ webId: alice.webId })).rejects.toMatchObject({
-        code: "cancelled",
+        code: code === "lockout" ? "locked-out" : "cancelled",
       });
       expect(h.manager.add).not.toHaveBeenCalled();
       expect(h.manager.remove).not.toHaveBeenCalled();
@@ -583,7 +584,7 @@ describe("native Solid shell over pod-auth", () => {
         Object.assign(new Error("lockout"), { code: "lockout" }),
       );
       await expect(h.backend.signIn({ webId: bob.webId })).rejects.toMatchObject({
-        code: "cancelled",
+        code: "locked-out",
       });
       expect(h.manager.add).not.toHaveBeenCalled();
       // Alice's live core is not restored again behind her back.
@@ -624,6 +625,61 @@ describe("native Solid shell over pod-auth", () => {
         },
       };
     }
+
+    it("cancelling a sign-in dismisses its repeated unlock prompt (sst-nmgf)", async () => {
+      const h = await lockedBob().start();
+      const prompting = deferred<void>();
+      // The native read never answers on its own: only the store's cancel ends it.
+      let dismiss = () => {};
+      nativeBindings.secureStore.get.mockImplementationOnce(() => {
+        prompting.resolve();
+        return new Promise((_resolve, reject) => {
+          dismiss = () => reject(Object.assign(new Error("cancelled"), { code: "cancelled" }));
+        });
+      });
+      nativeBindings.secureStore.cancel.mockClear();
+      nativeBindings.secureStore.cancel.mockImplementationOnce(async () => {
+        dismiss();
+        return {};
+      });
+      const cancel = new AbortController();
+      const signingIn = h.backend.signIn({ webId: bob.webId }, { signal: cancel.signal });
+      await prompting.promise;
+      cancel.abort();
+      await expect(signingIn).rejects.toMatchObject({ code: "cancelled" });
+      expect(nativeBindings.secureStore.cancel).toHaveBeenCalledOnce();
+      expect(h.manager.add).not.toHaveBeenCalled();
+      // The grant stays locked: the next attempt asks again.
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("cancelled"), { code: "cancelled" }),
+      );
+      await expect(h.backend.signIn({ webId: bob.webId })).rejects.toMatchObject({
+        code: "cancelled",
+      });
+      expect(h.manager.add).not.toHaveBeenCalled();
+    });
+
+    it("a lockout during the start-up restore of a sign-in says so", async () => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", { getItem: () => null });
+      nativeBindings.secureItems.clear();
+      await storeOf(nativeHarness({ unlockEnabled: () => true })).set(grant, "refresh-token");
+      const h = nativeHarness({ unlockEnabled: () => true });
+      h.manager.restoreAll.mockImplementation(async () => {
+        await h
+          .config()
+          .refreshTokens?.get(grant)
+          .catch(() => null);
+        return [];
+      });
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("lockout"), { code: "lockout" }),
+      );
+      await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toMatchObject({
+        code: "locked-out",
+      });
+      expect(h.manager.add).not.toHaveBeenCalled();
+    });
 
     it("a storage failure on the repeated unlock reports unavailable once, then signs in", async () => {
       const h = await lockedBob().start();
