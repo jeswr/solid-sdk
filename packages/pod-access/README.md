@@ -107,6 +107,27 @@ refusal ends the clean-up quietly (the verdict stays `false`). The first contain
 be removed ends it as well, since its parents are then not empty. Clean-up is best effort and
 never changes the verdict; a rejection (abort, guard refusal, failed create) removes nothing.
 
+**Audience comparison for shared documents.** `checkAudienceWithin({ storage, source,
+destination, ownerWebId, acpDialect?, signal? })` resolves `{ within: true }` when everyone the
+destination's access lets in (other than the exact owner) already has at least the same modes on
+the source, else `{ within: false, reason: 'wider' | 'undecided' }`. It is the library side of
+copying a document shared with specific people into a folder that is not owner-only (Notes'
+Copy to Docs): owner-only destinations stay the simple case, and a destination whose audience is a
+subset of the note's reaches nobody new. Both audiences are read as `checkOwnerOnly` reads
+access (the effective WAC ACL with inheritance, or every ACP ancestor's member policies, and a
+container's member defaults), on the model `storage.features` names with a trusted `acpDialect`,
+or per URL as detected (`acpDialect: 'detect'`). It is conservative both ways: the source counts
+only unconditional single-principal grants (public, authenticated agents, a WebID, a group IRI)
+without exclusions, and any source denial makes it `undecided`; every destination grant counts,
+and a destination clause is covered when one of its principals is (an app- or client-restricted
+grant to a person the source admits is within). Public covers everyone, authenticated agents
+cover any WebID or group, and groups match only the same group IRI (membership is never read).
+Whatever the owner-only check would refuse (a missing `WAC-Allow`, unrepresentable or unreadable
+documents, an undecided model) is `undecided`. Like the owner-only check it is a read-time
+comparison, not a lock: compare again after the write (for example with the written document as
+`destination`) and treat anything but `within: true` as a refusal. Only an aborted `signal`
+rejects; no identifiers or policy text are returned.
+
 **Pre-set access of a missing document.** A server may hold a document's ACL (or ACR) before
 the document exists, and it governs the document from the moment it is written. By default the
 verifiers check only the container for a missing document, so only the after-write confirmation

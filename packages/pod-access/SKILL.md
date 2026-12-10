@@ -51,6 +51,10 @@ created, deepest first (listing-bound If-Match, guard asked first, best effort; 
 `checkPresetAccess: true` (or root `checkPresetAccess(...)`) also refuses a missing document whose
 access document, named by the container's own suffix, already exists and is not owner-only; it only
 adds refusals, and after-write confirmation stays the check of record.
+Root `checkAudienceWithin({ storage, source, destination, ownerWebId, acpDialect?, signal? })` is the
+audience comparison for shared documents: `within: true` only when every non-owner the destination
+admits already has those modes on the source (source: unconditional single principals only, any
+denial `undecided`; destination counted in full). Keep both directions conservative.
 It returns an async boolean verifier, lazily opens the selected storage, and may create
 empty parents at exact URLs before checking each parent and an existing target's own policy.
 For a session guard, use the verifier's `beforeWrite(url, guard)` variant. It checks
