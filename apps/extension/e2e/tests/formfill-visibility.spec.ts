@@ -151,3 +151,104 @@ test('a field made invisible while the preview is open is not written', async ({
   await expect(page.locator('#name')).toHaveValue('Alex Wilder');
   for (const id of ['city', ...traps]) await expect(page.locator(`#${id}`)).toHaveValue('');
 });
+
+test('fills none of the fields a stylesheet hides at full size', async ({
+  context,
+  extensionId,
+}) => {
+  await performLogin(context, extensionId);
+  const page = await context.newPage();
+  await page.goto('http://localhost:8080/styled-traps.html');
+  const previewPromise = context.waitForEvent('page');
+  await page.locator('[data-solid-formfill]').click();
+  const preview = await previewPromise;
+  await preview.waitForURL('**/formfill/preview.html?*');
+  // No email, city, postal code, street or country.
+  await expect(preview.locator('dd')).toHaveText(['Alex Wilder']);
+  await preview.getByLabel('Contact details', { exact: true }).check();
+  await clickClosingControl(preview, preview.getByRole('button', { name: 'Fill', exact: true }));
+  await expect(page.locator('#name')).toHaveValue('Alex Wilder');
+  const others = await page
+    .locator('input[id^="trap-"]')
+    .evaluateAll((inputs) => inputs.map((input) => [input.id, (input as HTMLInputElement).value]));
+  expect(others).toHaveLength(7);
+  expect(others.filter(([, value]) => value !== '')).toEqual([]);
+});
+
+test('fills no field that the page shows only while the extension is looking', async ({
+  context,
+  extensionId,
+}) => {
+  await performLogin(context, extensionId);
+  const page = await context.newPage();
+  await page.goto('http://localhost:8080/same-task-reveal.html');
+  const previewPromise = context.waitForEvent('page');
+  await page.locator('[data-solid-formfill]').click();
+  const preview = await previewPromise;
+  await preview.waitForURL('**/formfill/preview.html?*');
+  // The fields shown inside the click's own task are not asked for.
+  await expect(preview.locator('dd')).toHaveText(['Alex Wilder']);
+  await preview.getByLabel('Contact details', { exact: true }).check();
+  await clickClosingControl(preview, preview.getByRole('button', { name: 'Fill', exact: true }));
+  await expect(page.locator('#name')).toHaveValue('Alex Wilder');
+  // Nor are they written when the first input event of the fill shows them again.
+  for (const id of traps) await expect(page.locator(`#${id}`)).toHaveValue('');
+  const painted = await page.evaluate(() => {
+    const counts = window as unknown as { frameCount: number; framesWithTrap: number };
+    return [counts.frameCount > 0, counts.framesWithTrap];
+  });
+  // The page really did hide them in every frame: nothing was ever there to see.
+  expect(painted).toEqual([true, 0]);
+});
+
+for (const via of ['html', 'body']) {
+  test(`offers no icon for a field out of reach on a page that cannot scroll: ${via}`, async ({
+    context,
+  }) => {
+    const page = await context.newPage();
+    await page.goto(`http://localhost:8080/unscrollable.html?via=${via}`);
+    const withIcon = () =>
+      page
+        .locator('form')
+        .evaluateAll((forms) =>
+          forms
+            .filter((form) => form.querySelector('[data-solid-formfill]'))
+            .map((form) => (form as HTMLElement).dataset.case),
+        );
+    await expect.poll(withIcon).toEqual(['in-view']);
+    await rescan(page);
+    expect(await withIcon()).toEqual(['in-view']);
+  });
+}
+
+test('offers no icon inside a same-origin frame the person cannot see', async ({ context }) => {
+  const page = await context.newPage();
+  await page.goto('http://localhost:8080/hidden-frames.html');
+  const icons = async () => {
+    const found: Record<string, number> = {};
+    for (const frame of page.frames()) {
+      if (frame === page.mainFrame()) continue;
+      if (!frame.url().endsWith('/frame-form.html')) continue;
+      // Focus moves inside the frame, so its own content script scans again.
+      await frame.evaluate(() => {
+        const input = document.querySelector('input')!;
+        input.focus({ preventScroll: true });
+        input.blur();
+      });
+      found[frame.name()] = await frame.locator('[data-solid-formfill]').count();
+    }
+    return found;
+  };
+  await expect.poll(async () => (await icons()).shown).toBe(1);
+  await page.waitForTimeout(250);
+  expect(await icons()).toEqual({ shown: 1, transparent: 0, boxed: 0, offscreen: 0, inner: 0 });
+});
+
+test('offers the icon once content-visibility: auto content in view is rendered', async ({
+  context,
+}) => {
+  const page = await context.newPage();
+  await page.goto('http://localhost:8080/content-visibility.html');
+  // No focus move and no mutation: the scan follows the browser's own rendering event.
+  await expect.poll(() => page.locator('[data-solid-formfill]').count()).toBe(1);
+});

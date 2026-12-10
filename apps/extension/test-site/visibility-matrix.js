@@ -43,6 +43,44 @@ const hidden = {
     field('position:absolute'),
   ),
   'content-visibility': wrap('content-visibility:hidden'),
+  // Chromium serialises this as `opacity(1e-07)`.
+  'filter-opacity-exponent': wrap('filter:opacity(0.0000001)'),
+  'filter-opacity-exponent-field': field('filter:blur(0) opacity(0.0000001)'),
+  'filter-url': `<svg width="0" height="0" style="position:absolute"><filter id="flood"><feFlood flood-opacity="0"/></filter></svg>${wrap('filter:url(#flood)')}`,
+  'backface-field': field('transform:rotateY(180deg);backface-visibility:hidden'),
+  'backface-wrapper': wrap('transform:rotateY(180deg);backface-visibility:hidden'),
+  'backface-rotate-property': wrap('rotate:y 180deg;backface-visibility:hidden'),
+  'backface-under-turned-ancestor': wrap(
+    'transform:rotateY(180deg);transform-style:preserve-3d',
+    wrap('backface-visibility:hidden'),
+  ),
+  'translate-zero-box': wrap(
+    'translate:0 .001px;overflow:hidden;width:0;height:0',
+    field('position:absolute'),
+  ),
+  'rotate-zero-box': wrap(
+    'rotate:0.001deg;overflow:hidden;width:0;height:0',
+    field('position:absolute'),
+  ),
+  'scale-zero-box': wrap(
+    'scale:1.0001;overflow:hidden;width:0;height:0',
+    field('position:absolute'),
+  ),
+  'preserve-3d-zero-box': wrap(
+    'transform-style:preserve-3d;overflow:hidden;width:0;height:0',
+    field('position:absolute'),
+  ),
+  'will-change-translate-zero-box': wrap(
+    'will-change:translate;overflow:hidden;width:0;height:0',
+    field('position:absolute'),
+  ),
+  'content-visibility-auto-zero-box': wrap('content-visibility:auto;width:0;height:0'),
+  'svg-zero-size': `<svg width="0" height="0"><foreignObject width="300" height="40">${F}</foreignObject></svg>`,
+  'svg-zero-size-positioned': `<svg width="0" height="0"><foreignObject width="300" height="40">${field('position:absolute')}</foreignObject></svg>`,
+  'mask-image': wrap('mask-image:linear-gradient(transparent,transparent)'),
+  'mask-image-field': field('mask-image:linear-gradient(transparent,transparent)'),
+  'webkit-mask-image': wrap('-webkit-mask-image:linear-gradient(transparent,transparent)'),
+  'mask-svg': `<svg width="0" height="0" style="position:absolute"><mask id="none"></mask></svg>${wrap('mask:url(#none)')}`,
 };
 
 const visible = {
@@ -79,6 +117,16 @@ const visible = {
   'clip-path-none-cut': wrap('clip-path:inset(0)'),
   'scaled-down': wrap('transform:scale(0.8);transform-origin:left'),
   'inline-wrapper': `<span style="overflow:hidden">${F}</span>`,
+  'filter-harmless': wrap(
+    'filter:blur(0.2px) drop-shadow(1px 1px 2px rgba(0,0,0,.5)) opacity(.9)',
+  ),
+  // The old rendering hack: a flat transform, so no back face can show.
+  'backface-flat-transform': wrap('backface-visibility:hidden;transform:translateZ(0)'),
+  'backface-flat-rotate': wrap('backface-visibility:hidden;rotate:2deg'),
+  'turned-with-both-faces': wrap('width:260px;transform:perspective(800px) rotateY(20deg)'),
+  'svg-sized': `<svg width="320" height="40"><foreignObject width="320" height="40">${F}</foreignObject></svg>`,
+  'translate-card': wrap('translate:2px 0;overflow:hidden;padding:4px'),
+  'mask-none': wrap('mask-image:none'),
 };
 
 // A control named after a built-in property shadows it on its form. Inside an inert
