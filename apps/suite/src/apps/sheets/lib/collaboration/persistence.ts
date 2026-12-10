@@ -87,8 +87,13 @@ export class WorkbookCollaboration {
   private unverified: string[] = [];
   private readonly appending = new Set<Promise<unknown>>();
   private verifyTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Members this client read (and so integrated), by URL: the only ones it may fold. */
+  /**
+   * Members this client has APPLIED to its doc, by URL: the only ones it may fold. y-solid
+   * reads every new member of a sync before it applies any of them, so a member read but
+   * not yet applied waits in {@link readPending} until its load or sync has integrated it.
+   */
   private readonly readMembers = new Set<string>();
+  private readonly readPending = new Set<string>();
   /** Set when a listed member was gone by the time it was read (compacted elsewhere). */
   private vanished = false;
   private compaction: Promise<void> | undefined;
@@ -144,7 +149,7 @@ export class WorkbookCollaboration {
         // y-solid answers null for 404/410: a member listed and then deleted. Compaction
         // writes its merged member before deleting, so another listing will find it.
         if (update === null) this.vanished = true;
-        else this.readMembers.add(url);
+        else this.readPending.add(url);
         return update;
       } catch (error) {
         if (!permanentReadFailure(error)) throw error;
@@ -257,23 +262,51 @@ export class WorkbookCollaboration {
     }
   }
 
+  /**
+   * Record the members read since the last pull as applied, unless an integration (or any
+   * other) failure was reported meanwhile: y-solid then keeps them for a retry, and a
+   * member that may not be in the doc must never be folded.
+   */
+  private promoteReads(failureVersion: number) {
+    if (this.failureVersion === failureVersion)
+      for (const url of this.readPending) this.readMembers.add(url);
+    this.readPending.clear();
+  }
+
+  /**
+   * One y-solid sync. Only load() (before compaction can start) and the serial `syncing`
+   * chain call it, so two pulls never overlap and the pending reads are this pull's own.
+   */
+  private async pull() {
+    const failureVersion = this.failureVersion;
+    this.readPending.clear();
+    await this.provider.sync();
+    this.promoteReads(failureVersion);
+  }
+
   /** Read the log again when a listed member vanished during the last read (once). */
   private async rereadIfVanished() {
     if (!this.vanished) return;
     this.vanished = false;
-    await this.provider.sync();
+    await this.pull();
   }
 
   async open(snapshot: Snapshot) {
     await this.load(snapshot);
     const folded = [...this.readMembers].filter((url) => url !== this.seedUrl).length;
-    if (!this.readOnly && folded >= WorkbookCollaboration.compactAfter)
-      this.compaction = this.compact().catch(() => {});
+    if (!this.readOnly && folded >= WorkbookCollaboration.compactAfter) {
+      // Compaction heads the sync chain (nothing has queued on it before open), so no sync
+      // can read a member that compaction then counts as merged before it is applied.
+      const compaction = this.syncing.then(() => this.compact());
+      this.syncing = compaction;
+      this.compaction = compaction.catch(() => {});
+    }
   }
 
   private async load(snapshot: Snapshot) {
     try {
       await this.provider.whenSynced;
+      this.promoteReads(0);
       if (this.failure) throw this.failure;
       // A compaction elsewhere deleted members between this client's listing and its
       // reads: without the merged member the doc may lack cells, or even every sheet.
@@ -308,7 +341,7 @@ export class WorkbookCollaboration {
           const winner = await this.provider.store.readUpdate(seedUrl);
           if (!winner) throw error;
         }
-        await this.provider.sync();
+        await this.pull();
         if (this.failure) throw this.failure;
         if (!sheetStates(this.doc).size)
           throw this.skipCause ?? new Error("Couldn't load spreadsheet collaboration");
@@ -327,12 +360,13 @@ export class WorkbookCollaboration {
   }
 
   /**
-   * Fold every member this client has read into one merged member, written before the
+   * Fold every member this client has applied into one merged member, written before the
    * folded ones are deleted, so a long-lived workbook opens with a handful of GETs rather
    * than one per edit (sst-kenb). The canonical seed stays: it arbitrates empty-log opens,
    * and an opener that lists before and reads after the deletes still finds a sheet state
-   * (and re-reads the log for the merged member). Members this client could not read or
-   * integrate are never folded, so it never deletes what it has not merged.
+   * (and re-reads the log for the merged member). It runs in the `syncing` chain and folds
+   * only {@link readMembers}, which holds a member once its load or sync has applied it:
+   * a member that was only read, or could not be read or integrated, is never deleted.
    */
   private async compact() {
     await this.provider.flush();
@@ -344,8 +378,8 @@ export class WorkbookCollaboration {
     const folded = [...this.readMembers].filter((url) => url !== this.seedUrl);
     if (Y.encodeStateAsUpdate(this.doc).byteLength > COMPACT_MAX_BYTES) return;
     // Write the merged member through the provider so it joins the provider's known
-    // members and the next sync does not download it again (sst-797f). The full state is
-    // a superset of every folded member, and only members read here are deleted after it.
+    // members and the next sync does not download it again (sst-797f). Every folded member
+    // is already in the doc, so the full state is a superset of each one deleted after it.
     const { url } = await this.provider.persistFullState();
     for (const member of folded) await this.provider.store.deleteUpdate(member);
     for (const member of folded) this.readMembers.delete(member);
@@ -434,7 +468,7 @@ export class WorkbookCollaboration {
         // elsewhere before reading from, or flushing into, the retired log.
         await this.checkCurrent();
         if (this.stopped) return;
-        await this.provider.sync();
+        await this.pull();
         await this.rereadIfVanished();
         // A prior native replay may have failed after Yjs accepted its update.
         // Reconcile that live state again even when the log has no new members.

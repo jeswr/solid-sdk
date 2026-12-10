@@ -148,3 +148,65 @@ it("does not download the merged member it just wrote (sst-797f)", async () => {
   expect(text(compactor)).toContain("Edit 8");
   await compactor.destroy();
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("never folds a co-editor's member that a running sync has read but not yet applied", async () => {
+  const { log, members, pod, book, setHook, open, fetch } = await longLog();
+  const writer = new WorkbookCollaboration(log, fetch, false);
+  // Hold compaction at its first await so a sync can start beside it.
+  const flush = writer.provider.flush.bind(writer.provider);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  writer.provider.flush = async () => {
+    await gate;
+    return flush();
+  };
+  await writer.open(book.snapshot);
+  const compaction = (writer as unknown as { compaction: Promise<void> }).compaction;
+  expect(compaction).toBeDefined();
+  // A co-editor appends two members: the first reads fast, the second slowly.
+  WorkbookCollaboration.compactAfter = Number.POSITIVE_INFINITY;
+  const coEditor = await open();
+  const before = new Set(await members());
+  edit(coEditor, "Co-editor fast");
+  await coEditor.flush();
+  edit(coEditor, "Co-editor slow");
+  await coEditor.flush();
+  await coEditor.destroy();
+  const fresh = (await members()).filter((url) => !before.has(url));
+  expect(fresh).toHaveLength(2);
+  let fastRead = () => {};
+  const fastDone = new Promise<void>((resolve) => {
+    fastRead = resolve;
+  });
+  setHook(async (call) => {
+    if (call.method !== "GET") return undefined;
+    if (call.url === fresh[0]) {
+      const response = await pod.fetch(call.url, call.init);
+      fastRead();
+      return response;
+    }
+    if (call.url === fresh[1]) await compaction;
+    return undefined;
+  });
+  const syncing = writer.sync();
+  // Old behaviour: the fast member is read before compaction resumes. Now the sync waits
+  // behind compaction, so release it after a short wait instead.
+  await Promise.race([fastDone, new Promise((resolve) => setTimeout(resolve, 200))]);
+  // Let the store record the fast read before compaction resumes.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  release();
+  await syncing;
+  await compaction;
+  await writer.destroy();
+  setHook(() => undefined);
+  const reader = await open(true);
+  expect(text(reader)).toContain("Co-editor slow");
+  await reader.destroy();
+  // The fast member's edit was overwritten by the slow one; its member must survive or be
+  // folded into a merged member that holds the slow edit too.
+  const remaining = await members();
+  expect(remaining.includes(fresh[0] as string) || remaining.length === 2).toBe(true);
+});
