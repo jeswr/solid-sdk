@@ -655,6 +655,58 @@ it("releases the backend's session when a sign-in is discarded, unless an accoun
   expect(accounts.accounts).toEqual([one, two]);
 });
 
+it("keeps a completed sign-in when a later sign-in failed, and lets a later one that is still waiting win", async () => {
+  const three: SuiteAccount = { ...one, id: "three", webId: "https://example.org/three#me" };
+  const solid = { ...backend(one), discard: vi.fn() };
+  const extension = { ...backend(two), discard: vi.fn() };
+  extension.restore = async () => null as never;
+  let finish!: (account: SuiteAccount) => void;
+  const windowOpen = () =>
+    new Promise<SuiteAccount>((resolve) => {
+      finish = resolve;
+    });
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: one.id, accounts: [one] }));
+  await mount(h(AccountsProvider, { backends: [solid, extension], children: h(Probe) }));
+
+  // The Solid sign-in window is open. The person presses the extension button and declines
+  // there, and presses a demo button this deployment has no backend for: neither later
+  // sign-in gave them an account, so the Solid sign-in they then complete is kept.
+  solid.signIn = vi.fn(windowOpen);
+  const completed = accounts.signIn({ issuer: "https://example.org/" });
+  extension.signIn = vi.fn(async () => {
+    throw new Error("declined");
+  });
+  await expect(accounts.signInWith("extension", { webId: "" })).rejects.toThrow("declined");
+  await expect(accounts.signInDemo()).rejects.toMatchObject({ code: "unavailable" });
+  await act(async () => {
+    finish(three);
+    expect(await completed).toEqual(three);
+  });
+  expect(solid.discard).not.toHaveBeenCalled();
+  expect(accounts.accounts).toEqual([one, three]);
+  expect(accounts.active?.id).toBe(three.id);
+
+  // Intended, not a defect: a later sign-in that is still waiting when the earlier one
+  // completes wins, because it is the last thing the person asked for. The earlier sign-in is
+  // discarded (the backend revokes it) and the later one is kept when it completes.
+  const four: SuiteAccount = { ...one, id: "four", webId: "https://example.org/four#me" };
+  solid.signIn = vi.fn(windowOpen);
+  const earlier = accounts.signIn({ issuer: "https://example.org/" });
+  const finishEarlier = finish;
+  extension.signIn = vi.fn(windowOpen);
+  const later = accounts.signInWith("extension", { webId: "" });
+  finishEarlier(four);
+  await expect(earlier).rejects.toThrow("The account changed while signing in");
+  expect(solid.discard).toHaveBeenCalledExactlyOnceWith(four);
+  await act(async () => {
+    finish(two);
+    expect(await later).toEqual(two);
+  });
+  expect(extension.discard).not.toHaveBeenCalled();
+  expect(accounts.accounts).toEqual([one, three, two]);
+  expect(accounts.active?.id).toBe(two.id);
+});
+
 it("keeps an extension sign-in that completes after a switch, and releases nothing", async () => {
   const other: SuiteAccount = { ...one, id: "other", webId: "https://example.org/other#me" };
   const solid = backend(one);

@@ -40,7 +40,9 @@ Lifecycle:
   rebuilt on its next request. Any other sign-in adds an account in a fresh scope; a failed or cancelled attempt
   leaves the other accounts alone. Switching accounts while the window is open does not discard
   the sign-in: the backend has already committed the session, so the shell records it and makes
-  it active. A sign-out or a newer sign-in during the attempt still discards it, and the
+  it active. A sign-out during the attempt still discards it, and so does a newer sign-in that
+  is still waiting or has completed (the last thing the person did wins); a newer sign-in that
+  failed or was cancelled discards nothing. The
   backend's `discard` then removes that account's scope from pod-auth, so a reload does not
   restore an account the shell never listed. A sign-in of the same WebID while that removal is
   still queued authorizes again instead of reviving the discarded grant. The removal is queued
