@@ -26,11 +26,10 @@ import {
   NoteMoveUncertainError,
 } from "../lib/model/errors";
 import {
-  carryPreferences,
   forgetPreferences,
-  hasPreferences,
+  lendPreferences,
   type NoteColour,
-  rekeyPreferences,
+  settlePreferences,
   togglePinned,
 } from "../lib/model/prefs";
 import {
@@ -257,40 +256,42 @@ function useNotesValue(session: PodSession) {
     // writer before moving its URL, so it cannot recreate the old source later.
     const saved = await pending.flush(note, (...args) => store.save(...args));
     // The pin and colour wait where the move puts the note before it starts, so a page that
-    // goes away before the move finishes keeps them. A destination with its own, or a name
-    // another listed note already has (the move then takes a suffixed name), is left alone.
+    // goes away before the move finishes keeps them. They are lent only to a name no note has:
+    // every list is loaded and none has a note there (a taken name gets a suffixed one). What
+    // such a name has is left over from a move that never finished, and is replaced.
     const target = store.destinationOf(saved, action);
-    const taken = [...(active.data ?? []), ...(archived.data ?? []), ...(trashed.data ?? [])].some(
-      (item) => item.url === target,
-    );
-    let lent = false;
-    if (target && !taken)
-      updatePrefs((value) => {
-        lent = !hasPreferences(value, target);
-        return lent ? carryPreferences(value, note.url, target) : value;
-      });
+    const lists = [active.data, archived.data, trashed.data];
+    const lent =
+      target !== undefined &&
+      lists.every((list) => list !== undefined && !list.some((item) => item.url === target))
+        ? target
+        : undefined;
+    if (lent) updatePrefs((value) => lendPreferences(value, note.url, lent));
     let moved: StoredNote;
     try {
       moved = await mutations[action](saved);
     } catch (error) {
-      // Nothing moved, unless the move can't be confirmed or its new copy couldn't be removed
-      // (a copy remains at the destination then, and keeps what was lent).
-      if (
-        lent &&
-        !(error instanceof NoteMoveUncertainError || error instanceof NoteMoveCleanupError)
-      )
-        updatePrefs((value) => forgetPreferences(value, target as string));
+      // Nothing moved, unless the move can't be confirmed or its new copy couldn't be removed:
+      // that copy remains, wherever the move put it, and keeps what was lent.
+      const copy =
+        error instanceof NoteMoveUncertainError
+          ? error.destination
+          : error instanceof NoteMoveCleanupError
+            ? error.copy
+            : undefined;
+      if (lent)
+        updatePrefs((value) =>
+          copy === undefined
+            ? forgetPreferences(value, lent)
+            : settlePreferences(value, lent, copy),
+        );
       throw error;
     }
     // What was lent is rebuilt from the source's current pin and colour, so a change made during
-    // the move (an unpin, a cleared colour) is kept; a taken name sent the note elsewhere, and
-    // the name's owner gets back what it had (nothing).
+    // the move (an unpin, a cleared colour) is kept; a name taken meanwhile sent the note
+    // elsewhere, and the name gets back what it had (nothing).
     updatePrefs((value) =>
-      rekeyPreferences(
-        lent ? forgetPreferences(value, target as string) : value,
-        note.url,
-        moved.url,
-      ),
+      settlePreferences(lent ? forgetPreferences(value, lent) : value, note.url, moved.url),
     );
     return moved;
   };

@@ -71,11 +71,6 @@ export function rekeyPreferences(
   };
 }
 
-/** True when the note at `url` has a pin or a colour of its own. */
-export function hasPreferences(prefs: NotesPreferences, url: string): boolean {
-  return prefs.pinned.includes(url) || Object.hasOwn(prefs.colours, url);
-}
-
 /**
  * Give `to` the pin and colour of `from`, which keeps them: a move records them where it puts the
  * note before it starts, so a page that goes away before the move finishes keeps them.
@@ -92,6 +87,30 @@ export function carryPreferences(
       ? [...prefs.pinned, to]
       : prefs.pinned;
   return { ...prefs, pinned, colours };
+}
+
+/**
+ * Lend `from`'s pin and colour to `to`, a name no note has, before a move puts the note there.
+ * What `to` had is left over from a move that never finished, so it is replaced, not kept.
+ */
+export function lendPreferences(
+  prefs: NotesPreferences,
+  from: string,
+  to: string,
+): NotesPreferences {
+  return carryPreferences(forgetPreferences(prefs, to), from, to);
+}
+
+/**
+ * Move `from`'s pin and colour to `to`, where a move put the note. A move only takes a free
+ * name, so what `to` had is left over from one that never finished and is replaced.
+ */
+export function settlePreferences(
+  prefs: NotesPreferences,
+  from: string,
+  to: string,
+): NotesPreferences {
+  return from === to ? prefs : rekeyPreferences(forgetPreferences(prefs, to), from, to);
 }
 
 /** Drop the pin and colour of the note at `url`. */

@@ -9,6 +9,7 @@ import {
   mapContacts,
   writeMessage,
 } from "../src/apps/contacts/state/controller";
+import { type Intent, IntentJournal } from "../src/apps/contacts/state/journal";
 import {
   ALICE,
   BOOK,
@@ -638,9 +639,7 @@ describe("Contacts people index names", () => {
     expect(pod.writes).toHaveLength(writes);
     expect(index(pod)).toContain("Alice");
   });
-  it.each([
-    401, 403,
-  ])("stops repairing an index the pod refuses (%s), but retries other failures", async (status) => {
+  it("stops repairing an index the pod forbids (403), but retries other failures", async () => {
     const { controller, pod } = await controllerSetup();
     pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));
     let tries = 0;
@@ -652,7 +651,7 @@ describe("Contacts people index names", () => {
     };
     await controller.refresh();
     await vi.waitFor(() => expect(tries).toBe(1));
-    answer = status;
+    answer = 403;
     await controller.refresh();
     await vi.waitFor(() => expect(tries).toBe(2));
     await controller.refresh();
@@ -660,6 +659,83 @@ describe("Contacts people index names", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(tries).toBe(2);
     expect(index(pod)).not.toContain("Renamed");
+  });
+  it("keeps repairing after a 401, which may be a session that expired", async () => {
+    const { controller, pod } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));
+    let tries = 0;
+    pod.fail = (url, method) => {
+      if (method !== "PUT" || url !== PEOPLE) return undefined;
+      tries++;
+      return new Response(null, { status: 401 });
+    };
+    await controller.refresh();
+    await vi.waitFor(() => expect(tries).toBe(1));
+    pod.fail = undefined;
+    await controller.refresh();
+    await vi.waitFor(() => expect(index(pod)).toContain("Renamed"));
+  });
+  it("waits while any tab has a contacts change in progress, then repairs", async () => {
+    const { controller, pod } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));
+    // Another tab journals a change while this load reads the contact.
+    let pending = false;
+    const list = IntentJournal.prototype.list;
+    const spy = vi.spyOn(IntentJournal.prototype, "list").mockImplementation(function (
+      this: IntentJournal,
+    ) {
+      return pending ? [{ id: "other-tab" } as Intent] : list.call(this);
+    });
+    pod.fail = (url, method) => {
+      if (method === "GET" && url === ALICE) pending = true;
+      return undefined;
+    };
+    const writes = pod.writes.length;
+    await controller.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pod.writes).toHaveLength(writes);
+    pod.fail = undefined;
+    pending = false;
+    await controller.refresh();
+    await vi.waitFor(() => expect(index(pod)).toContain("Renamed"));
+    spy.mockRestore();
+  });
+  it("treats an edit as saved when its index write meets an index that already has the name", async () => {
+    const { controller, pod, errors } = await controllerSetup();
+    pod.fail = (url, method) => {
+      if (method !== "PUT" || url !== PEOPLE) return undefined;
+      pod.fail = undefined;
+      // A name repair (or another tab) wrote the same name in between.
+      pod.seed(PEOPLE, index(pod).replace('"Alice"', '"Alicia"'), '"repaired"');
+      return new Response(null, { status: 412 });
+    };
+    await controller.update(`${ALICE}#this`, { name: "Alicia" });
+    expect(errors).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().data.people[0]?.data.name).toBe("Alicia");
+  });
+  it.each([
+    ["another name", () => new Response(null, { status: 412 }), true],
+    ["an unreadable index", () => new Response(null, { status: 412 }), false],
+    [
+      "no answer",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+      true,
+    ],
+  ] as const)("still reports an edit whose index write failed with %s", async (_, answer, readable) => {
+    const { controller, pod, errors } = await controllerSetup();
+    let put = false;
+    pod.fail = (url, method) => {
+      if (url !== PEOPLE) return undefined;
+      if (method === "PUT") {
+        put = true;
+        return answer();
+      }
+      return put && !readable ? new Response(null, { status: 500 }) : undefined;
+    };
+    await expect(controller.update(`${ALICE}#this`, { name: "Alicia" })).rejects.toThrow();
+    expect(errors).toHaveBeenCalledOnce();
   });
   it("never writes the index from the copy saved on this device", async () => {
     const { pod, controller } = await controllerSetup();

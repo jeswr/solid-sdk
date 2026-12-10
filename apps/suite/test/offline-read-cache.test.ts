@@ -303,7 +303,8 @@ describe("OfflineReadCache eviction", () => {
 
   it("keeps only the pinned documents when storage refuses the copy, else none", async () => {
     class SmallStorage extends MemoryStorage {
-      limit = 200;
+      // Two documents with their protection markers fit; three do not.
+      limit = 250;
       override setItem(key: string, value: string) {
         if (value.length > this.limit) throw new DOMException("Full", "QuotaExceededError");
         super.setItem(key, value);
@@ -360,6 +361,88 @@ describe("OfflineReadCache eviction", () => {
     );
     // "f" is neither pinned nor dropped: this is not the pinned-only copy.
     expect(names(storage)).toEqual(["list", "f", "g"]);
+  });
+
+  it("keeps each group's newest load protected after a reload", async () => {
+    const storage = new MemoryStorage();
+    const first = new OfflineReadCache(storage, KEY, options);
+    await load(first, "calendars", "list");
+    await load(first, "window", "a");
+    await load(first, "window", "b", "c", "d");
+    // The protection is saved with the documents it covers.
+    const stored = saved(storage) as [string, { pinned?: string[] }][];
+    expect(stored.map(([, doc]) => doc.pinned)).toEqual([
+      ["calendars"],
+      undefined,
+      ["window"],
+      ["window"],
+      ["window"],
+    ]);
+    // A new session: "list" is the oldest document but still its group's newest load.
+    const second = new OfflineReadCache(storage, KEY, options);
+    await load(second, "window", "e");
+    expect(names(storage)).toEqual(["list", "b", "c", "d", "e"]);
+    // A group that saves again replaces its restored protection: "b" is no longer kept.
+    await load(second, "window", "a");
+    expect(names(storage)).toEqual(["list", "c", "d", "e", "a"]);
+    // The marker is not part of the served document.
+    const down = async () => Promise.reject(new TypeError("Failed to fetch"));
+    const served = await second.wrap(down)(url("list"));
+    expect(await served.text()).toBe("list");
+  });
+
+  it("ignores a malformed protection marker", async () => {
+    const storage = new MemoryStorage();
+    const doc = { body: "l", etag: null, type: "text/turtle" };
+    storage.setItem(
+      KEY,
+      JSON.stringify([
+        [url("list"), { ...doc, pinned: [7, "calendars"] }],
+        [url("a"), { ...doc, pinned: "window" }],
+      ]),
+    );
+    const cache = new OfflineReadCache(storage, KEY, options);
+    await load(cache, "window", "b");
+    const stored = saved(storage) as [string, { pinned?: string[] }][];
+    expect(stored.map(([, entry]) => entry.pinned)).toEqual([["calendars"], undefined, ["window"]]);
+  });
+
+  it("counts a document served offline as read again, and protects it", async () => {
+    const storage = new MemoryStorage();
+    const first = new OfflineReadCache(storage, KEY, options);
+    await load(first, "calendars", "list");
+    await load(first, "window", "a", "b", "c");
+    await load(first, "window", "d");
+    // A new session, offline: the window load is answered from the copy and saves.
+    const second = new OfflineReadCache(storage, KEY, options);
+    const down = async () => Promise.reject(new TypeError("Failed to fetch"));
+    const recorded = second.begin("window");
+    expect(await (await second.wrap(down)(url("a"))).text()).toBe(big);
+    second.persist(recorded, false);
+    expect(second.hits).toBe(1);
+    expect(names(storage)).toEqual(["list", "b", "c", "d", "a"]);
+    const stored = saved(storage) as [string, { pinned?: string[] }][];
+    expect(stored.at(-1)?.[1].pinned).toEqual(["window"]);
+    // Back online, a new window: "b" is the least recently read, not "a".
+    await load(second, "window", "e");
+    expect(names(storage)).toEqual(["list", "c", "d", "a", "e"]);
+  });
+
+  it("without eviction (Contacts), an offline read changes neither order nor protection", async () => {
+    const storage = new MemoryStorage();
+    const small = pod({ [url("a")]: "a", [url("b")]: "b" });
+    const cache = new OfflineReadCache(storage, KEY, { offline: () => true });
+    const recorded = cache.begin();
+    await cache.wrap(small.fetch)(url("a"));
+    await cache.wrap(small.fetch)(url("b"));
+    cache.persist(recorded, true);
+    const before = storage.getItem(KEY);
+    const down = async () => Promise.reject(new TypeError("Failed to fetch"));
+    const offline = cache.begin();
+    expect(await (await cache.wrap(down)(url("a"))).text()).toBe("a");
+    cache.persist(offline, false);
+    expect(storage.getItem(KEY)).toBe(before);
+    expect(before).not.toContain("pinned");
   });
 
   it("without eviction (Contacts), an over-large merged copy is not kept at all", async () => {
