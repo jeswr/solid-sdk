@@ -110,7 +110,13 @@ is made) is not made. A change in flight is marked as sent and stays first whate
 queued behind it. A sent label change whose answer was lost counts as made only when the
 note reads exactly as that change leaves it: title, body, format, labels, place, trash date,
 reminder and history (apart from a snapshot of the current content, which the save itself
-may add). Other failures mark the entry, which the status
+may add, and the oldest entries, only when that snapshot takes the history past its count or
+byte budget). A change made on a card that still shows the version the drain started from
+joins the entry being made (the entry remembers that version as `base`), instead of starting
+an entry that would read as changed elsewhere. When the pod gives no new version after a
+change, the rest is rewritten on the last version recorded, so the change made never waits
+again; if a change queued meanwhile replaced or cancelled one already made before that could
+be recorded, the entry is marked failed instead of guessing what is left. Other failures mark the entry, which the status
 line lists with Discard (Undo) and Try again. At sign-out the shell's notice counts notes
 made offline and notes with waiting changes apart ("1 note you made offline and changes to 2
 notes"), alongside queued Contacts changes, and its Discard removes them all.

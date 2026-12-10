@@ -465,7 +465,9 @@ export class NotesStore {
       try {
         await this.remove(moved.url, moved.etag);
       } catch (cleanup) {
-        throw new NoteMoveCleanupError([error, cleanup], { cause: error });
+        throw new NoteMoveCleanupError(moved.url, [error, cleanup], {
+          cause: error,
+        });
       }
       throw error;
     }
