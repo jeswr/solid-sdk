@@ -252,6 +252,42 @@ it("deletes a selected version after confirmation, and only for writers (pr564 F
   await none.unmount();
 });
 
+it("says a deleted version is deleted when only the refresh after it fails", async () => {
+  const f = fixture();
+  const kept: SheetVersion = {
+    ...f.version,
+    url: "https://pod.example/book/versions/two.meta.json",
+  };
+  f.history.list.mockResolvedValueOnce([f.version, kept]);
+  const history = { ...f.history, remove: vi.fn(async (_version: SheetVersion) => {}) };
+  const ui = await mount(h(SheetVersionHistory, { ...f.props, history }));
+  await click(versionButton());
+  f.history.list.mockRejectedValueOnce(new Error("Offline"));
+  await click(button("Delete this version"));
+  await click(button("Delete"));
+  const alert = document.querySelector('[role="alert"]')?.textContent;
+  expect(alert).toContain("Version deleted");
+  expect(alert).not.toContain("still available");
+  // The deleted entry is gone locally; the other stays listed.
+  expect(document.querySelectorAll('[aria-label="Spreadsheet versions"] button')).toHaveLength(1);
+  expect(document.querySelector('[aria-label="Confirm delete"]')).toBeNull();
+  await ui.unmount();
+});
+
+it("stops quietly when the dialog closes while the list refreshes after a delete", async () => {
+  const f = fixture();
+  const history = { ...f.history, remove: vi.fn(async (_version: SheetVersion) => {}) };
+  const ui = await mount(h(SheetVersionHistory, { ...f.props, history }));
+  await click(versionButton());
+  const refresh = deferred<SheetVersion[]>();
+  f.history.list.mockReturnValueOnce(refresh.promise);
+  await click(button("Delete this version"));
+  await click(button("Delete"));
+  await ui.unmount();
+  await act(() => refresh.resolve([]));
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
 it("closes the delete confirmation when restore or naming is chosen, and on permission loss", async () => {
   const f = fixture();
   const history = { ...f.history, remove: vi.fn(async () => {}) };

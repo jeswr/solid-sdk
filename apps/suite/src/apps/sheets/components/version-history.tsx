@@ -246,13 +246,22 @@ export function SheetVersionHistory({
                     if (permission.current) return;
                     void run(async () => {
                       await history.remove?.(selected);
-                      const entries = await history.list();
-                      if (!live.current) return;
+                      // The version is gone: drop it before re-listing, so a failed refresh
+                      // never shows it again or says it is still available.
                       sequence.current++;
-                      setVersions(entries);
+                      setVersions((current) =>
+                        current.filter((entry) => entry.url !== selected.url),
+                      );
                       setSelected(undefined);
                       setPreview(undefined);
                       setConfirmDelete(false);
+                      const entries = await history.list().catch(() => undefined);
+                      if (!live.current) return;
+                      if (entries) setVersions(entries);
+                      else
+                        setError(
+                          "Version deleted, but the list couldn't refresh. Close and reopen version history.",
+                        );
                     });
                   }}
                 >
