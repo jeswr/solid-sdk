@@ -421,9 +421,18 @@ export class ChatOutbox {
       await former.ready;
       for (const item of former.pending()) {
         if (item.guard?.tag !== TAG) continue;
+        // A read that fails, or finds no body, may pass: the row stays for the next mount.
+        // Only a body that was read and is not a chat intent is dropped (review L4).
+        let body: Uint8Array | null;
+        try {
+          body = await former.localBody(item.id);
+        } catch {
+          continue;
+        }
+        if (body === null) continue;
         let intent: Outgoing;
         try {
-          intent = this.decode(await former.localBody(item.id), item.url);
+          intent = this.decode(body, item.url);
         } catch {
           await former.discard(item.id);
           continue;

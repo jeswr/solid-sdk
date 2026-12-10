@@ -175,6 +175,31 @@ describe("one queue per storage root, however it is spelled (D8)", () => {
     expect(queue.snapshot().map((row) => row.status)).toEqual([undefined, undefined]);
   });
 
+  it("keeps a former row whose body cannot be read, or is missing, for the next mount (L4)", async () => {
+    await queueFormer("unreadable");
+    for (const failure of ["reject", "missing"] as const) {
+      const { queue, close } = current(
+        sender(),
+        () => false,
+        () => {
+          const outbox = createOutbox({ webId, idb, namespace: formerName() });
+          if (failure === "reject")
+            vi.spyOn(outbox, "localBody").mockRejectedValue(new DOMException("x", "UnknownError"));
+          else vi.spyOn(outbox, "localBody").mockResolvedValue(null);
+          return outbox;
+        },
+      );
+      await queue.ready;
+      expect(queue.snapshot()).toEqual([]);
+      close();
+      expect((await openFormer()).pending()).toHaveLength(1);
+    }
+    // Read normally, it moves over.
+    const { queue } = current();
+    await queue.ready;
+    expect(queue.snapshot().map((row) => row.draft)).toEqual(["unreadable"]);
+  });
+
   it("accepts an intent whose root is spelled differently from this session's", async () => {
     // Stored by a session that spelled the root canonically, read by one that does not.
     const first = box(undefined, () => false, webId, { storageUrl: canonical });
