@@ -124,6 +124,8 @@ function SharingBody({ resourceUrl }: { resourceUrl: string }) {
     );
   }
 
+  if (access.readOnly) return <ReadOnlyAccess access={access} ownerWebId={ownerWebId} />;
+
   return (
     <SharingEditor
       access={access}
@@ -316,6 +318,54 @@ function SharingEditor({
         Access that matches none of these levels (for example add-only access) is
         listed as Custom access. It can be removed here but not edited.
       </p>
+    </div>
+  );
+}
+
+/**
+ * A folder whose own access differs between the folder and its contents: its raw access is
+ * listed in plain words with nothing to change, so it is never hidden (int10 630 P-7).
+ */
+function ReadOnlyAccess({ access, ownerWebId }: { access: ResourceAccess; ownerWebId: string }) {
+  const list = (label: string, entries: readonly CustomAccessEntry[]) => (
+    <section className="flex flex-col gap-2 border-t border-border p-4" aria-label={label}>
+      <h3 className="px-1 text-sm font-medium text-muted-foreground">{label}</h3>
+      {entries.length === 0 ? (
+        <p className="px-1 text-sm text-muted-foreground">Nobody else.</p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {entries.map((entry) => {
+            const who = entry.subject.id || subjectLabel(entry.subject);
+            return (
+              <li
+                key={`${entry.subject.kind}:${entry.subject.id}`}
+                className="flex items-center gap-3 rounded-xl border border-border bg-card p-3"
+              >
+                <UserCircle className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium" title={entry.subject.id || undefined}>
+                    {who}
+                    {entry.subject.kind === "agent" && entry.subject.id === ownerWebId ? (
+                      <span className="ml-1 text-muted-foreground">(you)</span>
+                    ) : null}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{describeCustomModes(entry.modes)}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <p role="status" className="p-4 text-sm text-muted-foreground">
+        This folder&apos;s access is set differently for the folder and for what&apos;s inside it,
+        so it&apos;s shown here but can&apos;t be changed from this panel.
+      </p>
+      {list("This folder", access.custom)}
+      {list("What's inside", access.contents ?? [])}
     </div>
   );
 }
