@@ -16,6 +16,7 @@
     "test": "pnpm run test:unit && pnpm run test:e2e",
     "test:unit": "pnpm -w exec vitest run --root apps/notification-relay",
     "test:e2e": "pnpm -w exec vitest run --root apps/notification-relay --config test/e2e/vitest.config.ts",
+    "test:redis-live": "RELAY_REQUIRE_LIVE_REDIS=1 pnpm -w exec vitest run --root apps/notification-relay --coverage.enabled=false src/redis-live.test.ts",
     "start": "node dist/src/server.js"
   },
   "dependencies": {
