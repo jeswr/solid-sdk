@@ -2,6 +2,7 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { beforeEach, expect, it, vi } from "vitest";
 import { NoteConflictError, NoteMoveBlockedError } from "../src/apps/notes/lib/model/errors";
+import { NOTE_REVISION_BYTES, NOTE_REVISION_LIMIT } from "../src/apps/notes/lib/model/note";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import {
   CHANGE_QUEUE_PREFIX,
@@ -724,11 +725,12 @@ it("never makes a change twice after a version it could not record", async () =>
     // The first answer has no version, so its progress can't be recorded.
     if (applied.length === 1) return { ...current, etag: null };
     if (applied.length === 2) {
-      expect(listNoteChanges(localStorage, WEBID)[0]?.changes).toEqual([
-        label("A"),
-        label("B"),
-        label("C"),
-      ]);
+      // What is left waits on the last version recorded, without the change just made (r10 L10).
+      expect(listNoteChanges(localStorage, WEBID)[0]).toMatchObject({
+        etag: '"v1"',
+        changes: [label("B"), label("C")],
+      });
+      expect(listNoteChanges(localStorage, WEBID)[0]?.sent).toBeUndefined();
       return { ...current, etag: '"v3"' };
     }
     expect(listNoteChanges(localStorage, WEBID)[0]).toMatchObject({
@@ -825,8 +827,10 @@ it("still counts a sent label change as made when the save itself added history 
 });
 
 it("still counts a sent label change as made when the save dropped the oldest history at the budget", async () => {
+  // The oldest revision is large: with a new snapshot, the history goes past the byte budget.
+  const large = `<p>${"x".repeat(NOTE_REVISION_BYTES)}</p>`;
   const before = {
-    revisions: [revision("rev-1", "<p>Middle</p>"), revision("rev-0", "<p>Oldest</p>")],
+    revisions: [revision("rev-1", "<p>Middle</p>"), revision("rev-0", large)],
   };
   // The save snapshots the current content and drops the oldest revision to stay in budget.
   const kept = {
@@ -842,7 +846,7 @@ it("still counts a sent label change as made when the save dropped the oldest hi
   // A history that is not what was sent with its oldest entries dropped was changed elsewhere.
   await lostLabelChange(before);
   const other = note({
-    revisions: [revision("rev-0", "<p>Oldest</p>")],
+    revisions: [revision("rev-0", large)],
     labels: ["Work", "Trip"],
     etag: '"v2"',
   });
@@ -931,4 +935,140 @@ it("keeps progress in memory when storage refuses it after a lost answer was con
   setItem.mockRestore();
   // Only the archive was made: the confirmed label change is not made again.
   expect(apply).toHaveBeenCalledExactlyOnceWith(landed, { type: "archive" });
+});
+
+// pr874 N4: only a save at the revision budget may leave a shorter history.
+it("accepts a shorter history only when the save had to drop its oldest entries", async () => {
+  const history = Array.from({ length: NOTE_REVISION_LIMIT }, (_, at) => {
+    // An imported entry may have no title of its own; the note's counts for it.
+    const { title, ...untitled } = revision(`rev-${at}`, `<p>Old ${at}</p>`);
+    return at === 1 ? untitled : { ...untitled, title };
+  });
+  const snapshot = revision("snap", "<p>Body</p>", "2026-12-10T02:00:00Z");
+  const landed = (revisions: StoredNote["revisions"]) =>
+    note({ revisions, labels: ["Work", "Trip"], etag: '"v2"' });
+  const apply = vi.fn(async (current: StoredNote) => ({ ...current, etag: '"v3"' }));
+  // A full history drops its oldest entry when the save adds a snapshot.
+  await lostLabelChange({ revisions: history });
+  expect(await drain(async () => landed([snapshot, ...history.slice(0, -1)]), apply)).toMatchObject(
+    { applied: 1, skipped: [] },
+  );
+  // Emptied, or trimmed well inside the budget: changed elsewhere.
+  for (const revisions of [[], history.slice(0, 5)]) {
+    await lostLabelChange({ revisions: history });
+    expect((await drain(async () => landed(revisions), vi.fn())).skipped).toEqual([
+      { title: "One", reason: "changed" },
+    ]);
+  }
+  // A fingerprint stored before sizes were in it: entries match without them, and only a full
+  // history counts as cut by the save.
+  for (const [revisions, outcome] of [
+    [history, { applied: 1 }],
+    [[snapshot, ...history.slice(0, -1)], { applied: 1 }],
+    [history.slice(0, 5), { applied: 0 }],
+  ] as const) {
+    await lostLabelChange({ revisions: history });
+    const [entry] = listNoteChanges(localStorage, WEBID) as [QueuedNoteChange];
+    const parts = JSON.parse(entry.sent?.expected as string);
+    parts[9] = parts[9].map((item: unknown[]) => item.slice(0, 3));
+    restoreNoteChange(localStorage, {
+      ...entry,
+      sent: { etag: '"v1"', expected: JSON.stringify(parts) },
+    });
+    expect(await drain(async () => landed([...revisions]), apply)).toMatchObject(outcome);
+  }
+  // History entries that aren't entries at all never match.
+  for (const [sent, revisions] of [
+    [[0], []],
+    [[0], [history[0]]],
+  ] as const) {
+    await lostLabelChange();
+    const [entry] = listNoteChanges(localStorage, WEBID) as [QueuedNoteChange];
+    const parts = JSON.parse(entry.sent?.expected as string);
+    parts[9] = sent;
+    restoreNoteChange(localStorage, {
+      ...entry,
+      sent: { etag: '"v1"', expected: JSON.stringify(parts) },
+    });
+    expect((await drain(async () => landed([...revisions]), vi.fn())).skipped).toEqual([
+      { title: "One", reason: "changed" },
+    ]);
+  }
+});
+
+// r10 L10: a pod that gives no new version, and a change queued meanwhile in another tab.
+it("never skips the wrong change when the pod gives no new version and another tab queues one", async () => {
+  queue([label("A"), label("B")]);
+  const applied: string[] = [];
+  const apply = vi.fn(async (current: StoredNote, change: NoteChange) => {
+    applied.push(`${change.type}:${"label" in change ? change.label : ""}`);
+    // Another tab, still showing the first version, takes back the label already added.
+    if (applied.length === 2) queue(label("A", "removeLabel"));
+    return { ...current, etag: null };
+  });
+  expect(await drain(async () => note(), apply)).toMatchObject({ applied: 1, failed: 0 });
+  expect(applied).toEqual(["addLabel:A", "addLabel:B", "removeLabel:A"]);
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
+  // A change replaced while it was made, before its progress was recorded: what is left can't
+  // be worked out, so the entry is kept, marked failed, and nothing more is made.
+  queue([label("A"), label("B")]);
+  const tangled = vi.fn(async (current: StoredNote, change: NoteChange) => {
+    if ("label" in change && change.label === "B") queue(label("B", "removeLabel"));
+    return { ...current, etag: null };
+  });
+  expect(await drain(async () => note(), tangled)).toMatchObject({ applied: 0, failed: 1 });
+  expect(tangled).toHaveBeenCalledTimes(2);
+  expect(listNoteChanges(localStorage, WEBID)[0]).toMatchObject({
+    changes: [label("B", "removeLabel")],
+    error: expect.any(String),
+  });
+});
+
+// Round 7 follow-up: a card that still shows the version the drain started from.
+it("adds a change made on the version a drain started from to the entry it is making", async () => {
+  queue([label("A"), { type: "archive" }]);
+  const moved = "https://pod.example/notes/archive/one.ttl";
+  const apply = vi.fn(async (current: StoredNote, change: NoteChange) => {
+    if (change.type === "archive") {
+      // The card still shows the first version: the change joins the entry and is shown on it.
+      queue(label("C"));
+      const entries = listNoteChanges(localStorage, WEBID);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]?.base).toEqual({ url: URL1, etag: '"v1"' });
+      expect(hasQueuedChange(projectNoteChanges([note()], entries)[0] as StoredNote)).toBe(true);
+      return { ...current, url: moved, location: "archived" as const, etag: '"v3"' };
+    }
+    return { ...current, etag: current.etag === '"v1"' ? '"v2"' : '"v4"' };
+  });
+  expect(await drain(async () => note(), apply)).toMatchObject({ applied: 1, skipped: [] });
+  expect(apply.mock.calls.map(([, change]) => change)).toEqual([
+    label("A"),
+    { type: "archive" },
+    label("C"),
+  ]);
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
+});
+
+it("makes nothing more when what is left was cancelled before progress could be recorded", async () => {
+  queue([label("A"), { type: "archive" }]);
+  const original = proto().setItem;
+  let refused = false;
+  const setItem = vi.spyOn(proto(), "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (!refused && value.includes("v2")) {
+      refused = true;
+      // Another tab, on the first version, takes the archive back as this write is refused.
+      queue({ type: "unarchive" });
+      throw new Error("full");
+    }
+    original.call(this, key, value);
+  });
+  const apply = vi.fn(async (current: StoredNote) => ({ ...current, etag: '"v2"' }));
+  expect(await drain(async () => note(), apply)).toMatchObject({ applied: 1, failed: 0 });
+  setItem.mockRestore();
+  expect(apply).toHaveBeenCalledOnce();
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
 });
