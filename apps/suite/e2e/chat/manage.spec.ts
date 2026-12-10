@@ -40,7 +40,9 @@ test("the room's creator removes a person, who is then no longer a member", asyn
   const name = await bob.locator("strong").innerText();
   await bob.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
   const confirm = page.getByRole("alertdialog");
-  await expect(confirm).toContainText("Messages and files they already shared stay in the room.");
+  await expect(confirm).toContainText(
+    "Messages and files they already shared stay in the room; you can delete their files from the Files list.",
+  );
   await confirm.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(confirm).toBeHidden();
   await expect(page.getByText("Removed from this room", { exact: true })).toBeVisible();
@@ -74,6 +76,8 @@ test("a person deletes a file they attached from the Files list", async ({ page 
 test("a chat made in SolidOS elsewhere in the pod is listed from the type index and opens read-only", async ({
   page,
 }) => {
+  // The fixture is published once the demo pod has opened, after the first render.
+  await page.waitForFunction(() => !!window.__suiteDemoPod);
   await page.evaluate(async () => {
     const pod = window.__suiteDemoPod;
     if (!pod) throw new Error("Demo pod fixture is unavailable");
