@@ -48,6 +48,10 @@ describe("compileShape: one shape of a larger graph (pr549 F12)", () => {
     ["sh:targetSubjectsOf ex:name", true],
     ["sh:targetObjectsOf ex:zip", true],
     ["sh:targetNode ex:anything", true],
+    // SHACL-AF custom/SPARQL targets and sh:targetWhere can select what the form writes.
+    ['sh:target [ a sh:SPARQLTarget; sh:select "SELECT ?this WHERE { ?this ?p ?o }" ]', true],
+    ["sh:target ex:CustomTarget", true],
+    ["sh:targetWhere [ sh:path ex:name ]", true],
     ["sh:targetClass ex:Elsewhere", false],
     ["sh:targetSubjectsOf ex:elsewhere", false],
   ])("treats an outside shape with %s as competing: %s", (target, competing) => {

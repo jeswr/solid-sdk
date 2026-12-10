@@ -114,6 +114,10 @@ export function compileShape(shapes: DatasetCore, shapeIri: string): FormModel {
   scan("targetObjectsOf", named(paths));
   // The form's subjects are chosen by the caller, so any outside sh:targetNode may name one.
   scan("targetNode", () => true);
+  // SHACL-AF custom/SPARQL targets and sh:targetWhere can select anything; compileForm's
+  // closed admission rejects them, so an outside shape carrying one fails closed too.
+  scan("target", () => true);
+  scan("targetWhere", () => true);
   // An outside shape that is itself a written class targets that class implicitly.
   for (const type of written) {
     const node = DataFactory.namedNode(type);
