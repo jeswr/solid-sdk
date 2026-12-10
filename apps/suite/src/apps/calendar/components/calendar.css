@@ -741,7 +741,8 @@
   min-width: 140px;
   flex: 1;
 }
-.cal-sync-status {
+.cal-sync-status,
+.cal-offline-notice {
   padding: 4px 16px;
   font-size: 0.875rem;
 }
@@ -940,7 +941,8 @@
     margin: 12mm;
   }
   .cal-toolbar,
-  .cal-sync-status {
+  .cal-sync-status,
+  .cal-offline-notice {
     display: none;
   }
   .cal-print-title {

@@ -394,7 +394,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
         </p>
       )}
       {offlineCopy && (
-        <p className="cal-sync-status" role="status">
+        <p className="cal-offline-notice" role="status">
           You're offline. These are the events saved on this device; they update when you're back
           online.
         </p>
