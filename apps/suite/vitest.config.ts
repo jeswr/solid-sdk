@@ -163,6 +163,7 @@ export default defineConfig({
         "src/apps/notes/state/pending-drafts.ts",
         "src/apps/notes/components/notes-states.tsx",
         "src/lib/order/**/*.ts",
+        "src/lib/offline/**/*.ts",
         "src/apps/tasks/lib/lists/**/*.ts",
         "src/apps/tasks/lib/tree/**/*.ts",
         "src/apps/tasks/lib/projects/**/*.ts",

@@ -50,8 +50,10 @@ describe("vCard preview and export", () => {
       organization: "Acme; Team",
       note: "Hello",
       phones: ["tel:+12025550124"],
+      birthday: "2000-01-01",
     });
-    expect(rows[1]?.warnings).toHaveLength(2);
+    // The typed email and phone; the birthday is now saved (sst-4b1z).
+    expect(rows[1]?.warnings).toHaveLength(1);
     expect(rows[2]?.duplicates).toEqual(["New"]);
   });
   it("handles optional fields, invalid field warnings, malformed envelopes and empty files", () => {
@@ -66,12 +68,37 @@ describe("vCard preview and export", () => {
     expect(() => previewVcards("BEGIN:VCARD", [])).toThrow();
   });
   it.each([
-    "BDAY:20000101\r\n",
-    "PHOTO:https://example.org/photo.jpg\r\n",
+    "BDAY:--0101\r\n",
+    "BDAY:20000230\r\n",
+    "PHOTO:http://example.org/photo.jpg\r\n",
     "TITLE:Captain\r\n",
     "CATEGORIES:Friends\r\n",
   ])("warns about unrepresentable source fields: %s", (fields) => {
     expect(previewVcards(card("Person", fields), [])[0]?.warnings).toHaveLength(1);
+  });
+  it("keeps a full-date birthday and an https photo, and exports them as vCard 4 (sst-4b1z)", () => {
+    const [basic, extended, timed] = previewVcards(
+      card("Basic", "BDAY:19900421\r\nPHOTO:https://example.org/p.jpg\r\n") +
+        card("Extended", "BDAY;VALUE=date:1990-04-21\r\n") +
+        card("Timed", "BDAY:19900421T103000Z\r\n"),
+      [],
+    );
+    expect(basic).toMatchObject({
+      include: true,
+      warnings: [],
+      data: { birthday: "1990-04-21", photo: "https://example.org/p.jpg" },
+    });
+    expect(extended?.data.birthday).toBe("1990-04-21");
+    expect(timed?.data.birthday).toBe("1990-04-21");
+    const text = exportContacts([
+      { name: "Dated", birthday: "1990-04-21", photo: "https://example.org/p.jpg" },
+    ]);
+    expect(text).toContain("BDAY:19900421\r\n");
+    expect(text).toContain("PHOTO;VALUE=URI:https://example.org/p.jpg\r\n");
+    expect(parseVCards(text)[0]).toMatchObject({
+      bday: "19900421",
+      photo: "https://example.org/p.jpg",
+    });
   });
   it("warns about typed phones and retains multiple exported URLs", () => {
     expect(

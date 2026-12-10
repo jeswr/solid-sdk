@@ -2,8 +2,9 @@
 import {
   type CacheLoad,
   type CacheStorage,
-  ContactsReadCache,
-} from "@/apps/contacts/state/offline-cache";
+  OfflineReadCache,
+  removeSavedEntries,
+} from "@/lib/offline/read-cache";
 import type { CalendarAccount } from "./repository";
 
 /**
@@ -11,9 +12,10 @@ import type { CalendarAccount } from "./repository";
  *
  * Every load already reads the whole calendar list and every event document of the visible
  * calendars, so the copy is the documents those reads returned: each GET body, content type and
- * ETag, kept in localStorage per WebID and storage. It reuses Contacts' read cache, so the rules
- * are the same: a saved document stands in only when fetch itself fails with a network
- * `TypeError` while the device is known to be offline. Session and permission errors, and HTTP
+ * ETag, kept in localStorage per WebID and storage. It uses the shared read cache
+ * (`@/lib/offline/read-cache`), as Contacts does, so the rules are the same: a saved document
+ * stands in only when fetch itself fails with a network `TypeError` while the device is known
+ * to be offline. Session and permission errors, and HTTP
  * errors, pass through unchanged; writes never read the copy. Settings > Offline turns it off
  * (which removes it) and the shell removes it at sign-out with `clearCalendarCachesFor`.
  */
@@ -26,16 +28,7 @@ export function clearCalendarCachesFor(
   webId: string,
   storage?: Pick<Storage, "key" | "length" | "removeItem">,
 ): void {
-  const prefix = `${CALENDAR_CACHE_PREFIX}${webId}\u0000`;
-  try {
-    const target = storage ?? globalThis.localStorage;
-    const saved = Array.from({ length: target.length }, (_, index) => target.key(index)).filter(
-      (key): key is string => key?.startsWith(prefix) === true,
-    );
-    for (const key of saved) target.removeItem(key);
-  } catch {
-    /* Storage may be blocked or unavailable. */
-  }
+  removeSavedEntries(`${CALENDAR_CACHE_PREFIX}${webId}\u0000`, storage);
 }
 
 /** The device's storage for the copy; none for the in-browser demo pod, which needs no copy. */
@@ -66,7 +59,7 @@ export interface CalendarReadCacheOptions {
  */
 export class CalendarReadCache {
   readonly account: CalendarAccount;
-  private readonly copy: ContactsReadCache;
+  private readonly copy: OfflineReadCache;
   private readonly queue: { load: CacheLoad; ok?: boolean }[] = [];
   /** Hits already shown and refreshed past; see `usedCopy`. */
   private seen = 0;
@@ -75,7 +68,7 @@ export class CalendarReadCache {
     storage: CacheStorage | null,
     options: CalendarReadCacheOptions,
   ) {
-    this.copy = new ContactsReadCache(
+    this.copy = new OfflineReadCache(
       storage,
       calendarCacheKey(account.webId, account.storageUrl),
       options,

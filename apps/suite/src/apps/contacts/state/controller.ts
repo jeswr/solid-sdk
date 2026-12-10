@@ -189,6 +189,10 @@ class KeptForLater extends Error {
  * is the reason the change is dropped: retrying is the exception, so a change that can never be
  * saved (a validation error, a 403, a missing label) never blocks the queue.
  */
+function isAbortOrTimeout(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
 export function replayFailure(
   error: unknown,
   network = false,
@@ -201,6 +205,9 @@ export function replayFailure(
     cause instanceof ContactsWriteError || cause instanceof RdfFetchError
       ? cause.status
       : undefined;
+  // A timed-out or aborted request may have reached the pod: retry, and if it keeps failing
+  // treat it as possibly saved, never as certainly refused (review L9).
+  if (isAbortOrTimeout(cause)) return "retry";
   if (status === undefined) return cause instanceof TypeError ? "invalid" : "refused";
   if ([401, 408, 429].includes(status) || status >= 500) return "retry";
   return status === 403 ? "access" : status === 412 ? "changed" : "refused";
@@ -703,7 +710,9 @@ export class ContactsController {
       return new OfflineChangeConflict(
         String(entry.data.name),
         reason,
-        this.forgetCreate(entry.url),
+        // A pod's own 4xx answer means the write did not land; a lost response (a fetch failure,
+        // or a 5xx/408/429/401 after repeated tries) leaves it unsure.
+        this.forgetCreate(entry.url, verdict === "retry" || verdict === "invalid"),
       );
     // A concurrent refresh may no longer list the contact.
     const name = this.baseline.people.find((p) => p.url === entry.url)?.data.name ?? "a contact";
@@ -711,16 +720,23 @@ export class ContactsController {
   }
   /**
    * A queued add is dropped or discarded: forget its journaled create, so a later load cannot
-   * create it, unless part of it already reached the pod (then that load finishes it). Returns
-   * whether it may still be saved.
+   * create it, unless part of it may already have reached the pod (then that load finishes it).
+   * A write that was being attempted counts: its response may have been lost after the pod
+   * applied it (PR 866 review F2a). Such an add is kept only to be finished if that write landed.
+   * `uncertain` is false when the pod refused the write outright, so it did not land.
+   * Returns whether it may still be saved.
    */
-  private forgetCreate(url: string): boolean {
+  private forgetCreate(url: string, uncertain = true): boolean {
     let partly = false;
     for (const journal of this.journals.values())
       for (const intent of journal.list())
         if (intent.kind === "create" && intent.destination === url) {
           if (intent.completed.length) partly = true;
-          else journal.remove(intent);
+          else if (uncertain && intent.attempting) {
+            partly = true;
+            intent.abandoned = true;
+            journal.put(intent);
+          } else journal.remove(intent);
         }
     return partly;
   }
