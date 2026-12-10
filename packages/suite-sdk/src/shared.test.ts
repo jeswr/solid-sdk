@@ -681,6 +681,32 @@ describe("reading the inbox Shared with me lists", () => {
     expect(pod.requested.every((entry) => entry.redirect === "error")).toBe(true);
   });
 
+  it("reports an inbox that answers with something other than RDF as failed, not empty (D8)", async () => {
+    const pod = make("https://8.8.8.8/", {
+      container: new Response("<html>Sign in</html>", { headers: { "content-type": "text/html" } }),
+    });
+    expect(
+      await readSharedInbox({ webId: pod.webId, storageUrl: pod.root, fetch: pod.fetch }),
+    ).toEqual({ status: "failed", reason: "network" });
+    const untyped = make("https://8.8.8.8/", { container: new Response(null) });
+    expect(
+      await readSharedInbox({
+        webId: untyped.webId,
+        storageUrl: untyped.root,
+        fetch: untyped.fetch,
+      }),
+    ).toEqual({ status: "failed", reason: "network" });
+    const typed = make("https://8.8.8.8/", {
+      container: new Response(`<> <${ldp}contains> <a.ttl>.`, {
+        headers: { "content-type": "Text/Turtle; charset=utf-8" },
+      }),
+    });
+    expect(
+      (await readSharedInbox({ webId: typed.webId, storageUrl: typed.root, fetch: typed.fetch }))
+        .status,
+    ).toBe("ok");
+  });
+
   it("never sends credentials to an inbox outside the storage", async () => {
     const pod = make("https://8.8.8.8/");
     const attacker = "https://203.0.113.9/inbox/";

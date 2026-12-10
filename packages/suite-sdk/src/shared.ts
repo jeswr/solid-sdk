@@ -240,6 +240,20 @@ export interface ReadSharedInboxOptions extends InboxTransportOptions {
   maxItems?: number;
 }
 
+const RDF_CONTENT_TYPES = new Set([
+  "text/turtle",
+  "application/ld+json",
+  "application/n-triples",
+  "application/n-quads",
+  "application/trig",
+  "text/n3",
+  "application/rdf+xml",
+]);
+
+function isRdfContentType(value: string | null): boolean {
+  return RDF_CONTENT_TYPES.has((value ?? "").replace(/;.*$/s, "").trim().toLowerCase());
+}
+
 /**
  * Read the inbox Shared with me lists. Credentials only reach `storageUrl`: the profile is read
  * credential-free when the WebID lives elsewhere, and an inbox outside the storage is refused.
@@ -260,6 +274,7 @@ export async function readSharedInbox(options: ReadSharedInboxOptions): Promise<
   })();
   let profile: SharedInboxFailure | "ok" | undefined;
   let container: number | undefined;
+  let containerRdf = true;
   let inbox: string | undefined;
   const members = new Set<string>();
   const observe =
@@ -280,7 +295,10 @@ export async function readSharedInbox(options: ReadSharedInboxOptions): Promise<
                 : response.ok
                   ? "ok"
                   : "network";
-        else if (url === inbox) container = response.status;
+        else if (url === inbox) {
+          container = response.status;
+          containerRdf = !response.ok || isRdfContentType(response.headers.get("content-type"));
+        }
         return response;
       } catch (error) {
         if (url === profileUrl) profile = "network";
@@ -309,6 +327,9 @@ export async function readSharedInbox(options: ReadSharedInboxOptions): Promise<
       options.signal ? { signal: options.signal } : {},
     );
     if (container === 404) return { status: "none" };
+    // An inbox that answers with HTML (or anything else not RDF) was not read, so it is not shown
+    // as empty (int8 delta D8).
+    if (!containerRdf) return { status: "failed", reason: "network" };
     return {
       status: "ok",
       notifications: notifications.slice(0, limit),
