@@ -53,10 +53,11 @@ export const MAX_SOLIDOS_VERSIONS = 50;
  * document, with `mostRecentVersion(old) dct:isReplacedBy R`; a delete is the same with
  * `R schema:dateDeleted`. No `dct:replaces` is written. Anyone who can append to the document can
  * write `dct:isReplacedBy`, and SolidOS authorship cannot be verified, so a step is followed only
- * to a version in the same document with the same `foaf:maker`. The chain is bounded and stops at
- * a loop.
+ * to a version in the same document with the same `foaf:maker` that the chat does not link with
+ * `wf:message` (solid-ui never links an edit, so two real messages are never merged). The chain
+ * is bounded and stops at a loop.
  */
-function solidOsVersions(graph: DatasetCore, id: string): string[] {
+function solidOsVersions(graph: DatasetCore, id: string, linked: Set<string>): string[] {
   const versions: string[] = [];
   const maker = readRefs(graph, id, `${NS.FOAF}maker`)[0];
   if (maker === undefined) return versions;
@@ -67,6 +68,7 @@ function solidOsVersions(graph: DatasetCore, id: string): string[] {
     const next = readRefs(graph, current, `${NS.DCT}isReplacedBy`).find(
       (version) =>
         !seen.has(version) &&
+        !linked.has(version) &&
         version.split("#")[0] === doc &&
         readRefs(graph, version, `${NS.FOAF}maker`)[0] === maker,
     );
@@ -83,9 +85,13 @@ function solidOsVersions(graph: DatasetCore, id: string): string[] {
  * that is a later version of another one is shown only through that chain. A message reached
  * only through a loop is shown as written.
  */
-function solidOsChains(graph: DatasetCore, subjects: Set<string>): Map<string, string[]> {
+function solidOsChains(
+  graph: DatasetCore,
+  subjects: Set<string>,
+  linked: Set<string>,
+): Map<string, string[]> {
   const chains = new Map<string, string[]>();
-  for (const id of subjects) chains.set(id, solidOsVersions(graph, id));
+  for (const id of subjects) chains.set(id, solidOsVersions(graph, id, linked));
   const later = new Set([...chains.values()].flat());
   const replaced = new Set<string>();
   for (const [id, versions] of chains)
@@ -121,15 +127,17 @@ export function readMessages(
   const graph = new Store([...dataset.match(null, null, null, DataFactory.defaultGraph())]);
   // SolidOS links each message from its chat (`<#this> wf:message <#Msg…>`) without a type.
   // The interop reader needs a note type, so the in-memory copy gets one where it lacks any.
+  const linked = new Set<string>();
   for (const q of graph.match(null, DataFactory.namedNode(`${NS.WF}message`)))
     if (q.object.termType === "NamedNode") {
+      linked.add(q.object.value);
       const note = new ChatNode(q.object.value, graph, DataFactory);
       if (!note.types.size) note.types.add(`${NS.SIOC}Note`);
       subjects.add(q.object.value);
     }
   // A SolidOS edit is a new message that replaces the old one: the newest version is shown in
   // place of the original. Other rooms never honour `dct:isReplacedBy`.
-  const chains = solidOs ? solidOsChains(graph, subjects) : undefined;
+  const chains = solidOs ? solidOsChains(graph, subjects, linked) : undefined;
   for (const id of chains?.keys() ?? subjects) {
     const types = readRefs(graph, id, RDF_TYPE);
     if (isReactionEvent(graph, id, types)) continue;

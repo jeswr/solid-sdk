@@ -165,7 +165,8 @@ message R in the original's document, not linked by `wf:message`, with
 (no `dct:replaces` is written). `readMessages(dataset, { solidOs })` follows that chain (at most
 `MAX_SOLIDOS_VERSIONS` steps, stopping at a loop) and shows the newest version's text and deletion
 in place of the original. A step is followed only to a version in the same document with the same
-`foaf:maker`, so a naive attempt to hide someone else's message fails, and a message that claims to
-be replaced by someone's message cannot hide it. SolidOS authorship cannot be verified, though:
+`foaf:maker` that the chat does not link with `wf:message` (solid-ui never links an edit), so
+pointing someone's message at your own, or merging two of their real messages, fails, and a
+message that claims to be replaced by someone's message cannot hide it. SolidOS authorship cannot be verified, though:
 anyone who can append to a SolidOS chat can write a `foaf:maker` naming someone else. Other rooms
 ignore `dct:isReplacedBy`.
