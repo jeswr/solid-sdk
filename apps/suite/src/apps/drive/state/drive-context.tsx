@@ -270,7 +270,12 @@ export function DriveProvider({
   }, [client, session, rootAttempt, provision]);
 
   const keepVersion = useCallback(
-    (url: string) => keepVersionBeforeReplace({ client, driveRoot, session }, url),
+    async (url: string) => {
+      if (!(await keepVersionBeforeReplace({ client, driveRoot, session }, url)))
+        toast.error(`Couldn't keep the previous version of ${nameOf(url)}`, {
+          description: "The file was still replaced. Its version history has no copy of it.",
+        });
+    },
     [client, driveRoot, session],
   );
   const uploads = useUploadQueue(

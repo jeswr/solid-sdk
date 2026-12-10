@@ -4,7 +4,7 @@
 import { createPodClient } from "@jeswr/storage-client";
 import { createVersionsClient, type VersionsClient } from "@jeswr/storage-client/versions";
 import type { PodSession } from "../../../lib/session/pod-session";
-import { canKeepVersions, saveAppVersion } from "../lib/versions";
+import { canKeepVersions, moveHistory, purgeHistory, saveAppVersion } from "../lib/versions";
 
 type Session = Pick<PodSession, "mode" | "fetch" | "storageUrl" | "webId">;
 
@@ -40,7 +40,9 @@ export function discoverServerVersions(session: Session): Promise<VersionsClient
 
 /**
  * Before Drive replaces a file's content, keep the content it replaces, unless
- * the storage keeps versions itself. Failures never block the replacement.
+ * the storage keeps versions itself. Failures never block the replacement;
+ * resolves `false` when a copy should have been kept and was not, so the
+ * caller can tell the user.
  */
 export async function keepVersionBeforeReplace(
   context: {
@@ -49,13 +51,64 @@ export async function keepVersionBeforeReplace(
     readonly session: Session;
   },
   url: string,
-): Promise<void> {
+): Promise<boolean> {
   const { client, driveRoot, session } = context;
-  if (!driveRoot || !canKeepVersions(driveRoot, url)) return;
+  if (!driveRoot || !canKeepVersions(driveRoot, url)) return true;
   try {
-    if (await discoverServerVersions(session)) return;
+    if (await discoverServerVersions(session)) return true;
     await saveAppVersion(client, driveRoot, url, { webId: session.webId });
+    return true;
   } catch (error) {
     console.debug("Drive couldn't keep a version before replacing a file", error);
+    return false;
   }
+}
+
+type HistoryContext = {
+  readonly client: Parameters<typeof moveHistory>[0];
+  readonly driveRoot: string | undefined;
+  readonly webId?: string | undefined;
+};
+
+/**
+ * Carry app-managed history along with moved, renamed, trashed or restored
+ * items. Resolves the source URLs whose history could not be moved; their old
+ * history is deleted regardless, so it never attaches to a later file.
+ */
+export async function carryHistory(
+  context: HistoryContext,
+  moves: readonly { readonly from: string; readonly to: string }[],
+): Promise<string[]> {
+  const { client, driveRoot, webId } = context;
+  if (!driveRoot) return [];
+  const failed: string[] = [];
+  for (const { from, to } of moves) {
+    const errors = await moveHistory(client, driveRoot, from, to, { webId }).catch(
+      (error: unknown) => [error],
+    );
+    if (errors.length) {
+      console.warn("Drive couldn't move a file's version history", from, errors);
+      failed.push(from);
+    }
+  }
+  return failed;
+}
+
+/** Delete the app-managed history of deleted items; resolves the URLs that failed. */
+export async function dropHistory(
+  context: Omit<HistoryContext, "webId">,
+  urls: readonly string[],
+): Promise<string[]> {
+  const { client, driveRoot } = context;
+  if (!driveRoot) return [];
+  const failed: string[] = [];
+  for (const url of urls) {
+    try {
+      await purgeHistory(client, driveRoot, url);
+    } catch (error) {
+      console.warn("Drive couldn't delete a file's version history", url, error);
+      failed.push(url);
+    }
+  }
+  return failed;
 }

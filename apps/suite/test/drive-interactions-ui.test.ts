@@ -13,7 +13,7 @@ import { nonWacPod } from "./drive-non-wac-pod";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
-  client: { list: vi.fn(), stat: vi.fn(), move: vi.fn() },
+  client: { list: vi.fn(), stat: vi.fn(), move: vi.fn(), readRdf: vi.fn(async () => undefined) },
   undoMove: vi.fn(),
   router: { push: vi.fn(), replace: vi.fn() },
   toast: Object.assign(vi.fn(), {

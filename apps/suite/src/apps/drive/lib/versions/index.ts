@@ -1,5 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
 export {
+  type HistoryLifecycleOptions,
+  historiesUnder,
+  moveHistory,
+  purgeHistory,
+} from "./lifecycle";
+export {
   type AppVersionOptions,
   appVersionSource,
   type CapturedContent,

@@ -70,6 +70,7 @@ import { claimNativeSave, releaseNativeSave } from "./native-save";
 import { useDriveOutbox } from "./outbox";
 import { type DrivePreferences, pruneDeleted, withFolderColour } from "./prefs";
 import { moveWithValidator } from "./undo";
+import { carryHistory, dropHistory } from "./versions";
 import { startZipDownload } from "./zip-downloads";
 
 export type DriveDialog =
@@ -539,6 +540,26 @@ export function useDriveActions() {
 
   const starred = useMemo(() => new Set(prefs.starred), [prefs.starred]);
 
+  /** App-managed version history follows its file, or goes when the file goes (DRV-13). */
+  const followHistory = useCallback(
+    async (moves: readonly { from: string; to: string }[]) => {
+      const failed = await carryHistory({ client, driveRoot, webId: session.webId }, moves);
+      if (failed.length)
+        toast.error(`Couldn't keep the version history of ${nameOf(failed[0] as string)}`);
+    },
+    [client, driveRoot, session.webId],
+  );
+  const forgetHistory = useCallback(
+    async (urls: readonly string[]) => {
+      const failed = await dropHistory({ client, driveRoot }, urls);
+      if (failed.length)
+        toast.error(`Couldn't delete the version history of ${nameOf(failed[0] as string)}`, {
+          description: "Old versions may still use space in your pod.",
+        });
+    },
+    [client, driveRoot],
+  );
+
   const open = useCallback(
     (item: DriveItem, siblings?: readonly DriveItem[], setPreview?: DriveUiValue["setPreview"]) => {
       if (item.kind === "folder") {
@@ -697,6 +718,7 @@ export function useDriveActions() {
         (result) => retargetDetails(result.done),
       );
       toast.dismiss(pending);
+      await followHistory(result.done);
       // A star follows the item; leaving it on the old URL would star a replacement.
       updatePrefs((current) => repointPrefs(current, result.done));
       if (result.failed.length > 0) {
@@ -765,8 +787,10 @@ export function useDriveActions() {
                       invalidate(from);
                     }
                   }
-                  if (restored.length > 0)
+                  if (restored.length > 0) {
                     updatePrefs((current) => repointPrefs(current, restored));
+                    await followHistory(restored);
+                  }
                   if (failed.length > 0)
                     toast.error(
                       accessError
@@ -780,7 +804,7 @@ export function useDriveActions() {
       });
       return result;
     },
-    [client, driveRoot, invalidate, session, updatePrefs, retargetDetails],
+    [client, driveRoot, invalidate, session, updatePrefs, retargetDetails, followHistory],
   );
 
   const rename = useCallback(
@@ -795,6 +819,7 @@ export function useDriveActions() {
           (url) => retargetDetails([{ from: item.url, to: url }]),
         );
         if (url !== item.url) {
+          await followHistory([{ from: item.url, to: url }]);
           updatePrefs((current) => repointPrefs(current, [{ from: item.url, to: url }]));
           toast.success(`Renamed to ${nameOf(url)}`);
         }
@@ -804,7 +829,7 @@ export function useDriveActions() {
         return undefined;
       }
     },
-    [client, invalidate, updatePrefs, session.storageUrl, retargetDetails],
+    [client, invalidate, updatePrefs, session.storageUrl, retargetDetails, followHistory],
   );
 
   const makeCopy = useCallback(
@@ -895,6 +920,7 @@ export function useDriveActions() {
         );
         for (const warning of result.warnings ?? [])
           toast.error(errorMessage(warning, warning.message));
+        await followHistory(result.done.map(({ entry, url }) => ({ from: entry.url, to: url })));
         const first = result.done[0];
         for (const { error } of result.failed)
           reportFailure(error, "Couldn't restore", client, invalidate);
@@ -909,7 +935,7 @@ export function useDriveActions() {
         return undefined;
       }
     },
-    [client, driveRoot, invalidate, retargetDetails],
+    [client, driveRoot, invalidate, retargetDetails, followHistory],
   );
 
   const trash = useCallback(
@@ -932,6 +958,8 @@ export function useDriveActions() {
           [...items.map((item) => item.url), trashFolderOf(driveRoot)],
           (tracked) => trashItems(tracked, driveRoot, items, { webId: session.webId }),
         );
+        // A new file at the old URL must not inherit this history; it stays with the trashed copy.
+        await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
         for (const warning of result.warnings ?? [])
           toast.error(errorMessage(warning, warning.message));
         for (const { url, error: failure } of result.failed) {
@@ -965,7 +993,16 @@ export function useDriveActions() {
         toast.error(errorMessage(error, "Couldn't move to trash"));
       }
     },
-    [client, driveRoot, invalidate, restore, session.webId, session.storageUrl, openDialog],
+    [
+      client,
+      driveRoot,
+      invalidate,
+      restore,
+      session.webId,
+      session.storageUrl,
+      openDialog,
+      followHistory,
+    ],
   );
 
   const removeForever = useCallback(
@@ -979,6 +1016,7 @@ export function useDriveActions() {
       );
       for (const warning of result.warnings ?? [])
         toast.error(errorMessage(warning, warning.message));
+      await forgetHistory(result.done.map((entry) => entry.url));
       if (result.done.length) {
         const absent = await confirmedAbsent(
           client,
@@ -991,7 +1029,7 @@ export function useDriveActions() {
       if (result.done.length > 0) toast.success("Deleted for ever");
       return result;
     },
-    [client, driveRoot, invalidate, updatePrefs],
+    [client, driveRoot, invalidate, updatePrefs, forgetHistory],
   );
 
   const removeSourcesForever = useCallback(
@@ -1016,6 +1054,7 @@ export function useDriveActions() {
           invalidate(item.url);
         }
       }
+      await forgetHistory(done.map(({ url }) => url));
       if (done.length) {
         const absent = await confirmedAbsent(
           client,
@@ -1026,7 +1065,7 @@ export function useDriveActions() {
       }
       return { done };
     },
-    [client, invalidate, session.storageUrl, updatePrefs],
+    [client, invalidate, session.storageUrl, updatePrefs, forgetHistory],
   );
 
   return {

@@ -4,16 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   createPodClient: vi.fn(),
   saveAppVersion: vi.fn(),
+  moveHistory: vi.fn(),
+  purgeHistory: vi.fn(),
 }));
 vi.mock("@jeswr/storage-client", () => ({ createPodClient: mocks.createPodClient }));
 vi.mock("../src/apps/drive/lib/versions", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   saveAppVersion: mocks.saveAppVersion,
+  moveHistory: mocks.moveHistory,
+  purgeHistory: mocks.purgeHistory,
 }));
 
-const { discoverServerVersions, keepVersionBeforeReplace } = await import(
-  "../src/apps/drive/state/versions"
-);
+const { carryHistory, discoverServerVersions, dropHistory, keepVersionBeforeReplace } =
+  await import("../src/apps/drive/state/versions");
 
 const DRIVE = "https://pod.example/drive/";
 const storage = { root: "https://pod.example/" };
@@ -91,23 +94,34 @@ describe("keepVersionBeforeReplace", () => {
   const client = {} as never;
 
   it("skips files Drive cannot keep versions of", async () => {
-    await keepVersionBeforeReplace({ client, driveRoot: undefined, session: session() }, `${DRIVE}a`);
-    await keepVersionBeforeReplace(
-      { client, driveRoot: DRIVE, session: session() },
-      "https://elsewhere/a",
-    );
+    expect(
+      await keepVersionBeforeReplace(
+        { client, driveRoot: undefined, session: session() },
+        `${DRIVE}a`,
+      ),
+    ).toBe(true);
+    expect(
+      await keepVersionBeforeReplace(
+        { client, driveRoot: DRIVE, session: session() },
+        "https://elsewhere/a",
+      ),
+    ).toBe(true);
     expect(mocks.saveAppVersion).not.toHaveBeenCalled();
   });
 
   it("leaves versions to a storage that keeps them", async () => {
     mocks.createPodClient.mockResolvedValue(features("available"));
-    await keepVersionBeforeReplace({ client, driveRoot: DRIVE, session: session() }, `${DRIVE}a`);
+    expect(
+      await keepVersionBeforeReplace({ client, driveRoot: DRIVE, session: session() }, `${DRIVE}a`),
+    ).toBe(true);
     expect(mocks.saveAppVersion).not.toHaveBeenCalled();
   });
 
-  it("keeps an app-managed copy and never throws", async () => {
+  it("keeps an app-managed copy, never throws and reports a copy it could not keep", async () => {
     const demo = session("demo");
-    await keepVersionBeforeReplace({ client, driveRoot: DRIVE, session: demo }, `${DRIVE}a`);
+    expect(
+      await keepVersionBeforeReplace({ client, driveRoot: DRIVE, session: demo }, `${DRIVE}a`),
+    ).toBe(true);
     expect(mocks.saveAppVersion).toHaveBeenCalledWith(client, DRIVE, `${DRIVE}a`, {
       webId: "https://pod.example/profile#me",
     });
@@ -115,7 +129,51 @@ describe("keepVersionBeforeReplace", () => {
     const debug = vi.spyOn(console, "debug").mockImplementation(() => undefined);
     await expect(
       keepVersionBeforeReplace({ client, driveRoot: DRIVE, session: demo }, `${DRIVE}a`),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
     expect(debug).toHaveBeenCalled();
+  });
+});
+
+describe("carryHistory / dropHistory", () => {
+  const client = {} as never;
+  const webId = "https://pod.example/profile#me";
+
+  it("does nothing without a Drive root", async () => {
+    expect(await carryHistory({ client, driveRoot: undefined }, [{ from: "a", to: "b" }])).toEqual(
+      [],
+    );
+    expect(await dropHistory({ client, driveRoot: undefined }, ["a"])).toEqual([]);
+    expect(mocks.moveHistory).not.toHaveBeenCalled();
+    expect(mocks.purgeHistory).not.toHaveBeenCalled();
+  });
+
+  it("moves each history and reports the sources whose history was lost", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    mocks.moveHistory
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([new Error("copy failed")])
+      .mockRejectedValueOnce(new Error("list failed"));
+    const moves = ["a", "b", "c"].map((name) => ({
+      from: `${DRIVE}${name}`,
+      to: `${DRIVE}x/${name}`,
+    }));
+    expect(await carryHistory({ client, driveRoot: DRIVE, webId }, moves)).toEqual([
+      `${DRIVE}b`,
+      `${DRIVE}c`,
+    ]);
+    expect(mocks.moveHistory).toHaveBeenCalledWith(client, DRIVE, `${DRIVE}a`, `${DRIVE}x/a`, {
+      webId,
+    });
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("purges each deleted item's history and reports failures", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    mocks.purgeHistory.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("down"));
+    expect(await dropHistory({ client, driveRoot: DRIVE }, [`${DRIVE}a`, `${DRIVE}b`])).toEqual([
+      `${DRIVE}b`,
+    ]);
+    expect(mocks.purgeHistory).toHaveBeenCalledWith(client, DRIVE, `${DRIVE}a`);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
