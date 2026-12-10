@@ -37,6 +37,7 @@ import {
   setLabel,
   setRead,
   setStarred,
+  snapshotPresent,
   unavailableThread,
   updateDraft,
 } from "../model";
@@ -521,7 +522,8 @@ export class MailClient {
         ),
     );
     const iris = [...snapshot.folders].flatMap((f) => [...f.messageIris].map(documentOf));
-    return [...(await this.store.snapshot(iris)).messages].sort(newestFirst).slice(0, cap);
+    // A few reads at a time; a member whose document is gone is skipped, not fatal to search.
+    return [...(await snapshotPresent(this.store, iris)).messages].sort(newestFirst).slice(0, cap);
   }
   async search(account: string, query: string, limit = 200): Promise<ThreadRow[]> {
     const ast = parseQuery(query);

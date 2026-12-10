@@ -92,7 +92,7 @@ export function unavailableThread(error: unknown): boolean {
   return error instanceof MailError && [401, 403, 404, 410].includes(error.status);
 }
 /** Loads documents with bounded concurrency, skipping absent documents. */
-async function snapshotPresent(
+export async function snapshotPresent(
   store: MailStore,
   urls: string[],
   threadMetadata = false,
