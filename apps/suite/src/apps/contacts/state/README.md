@@ -78,9 +78,13 @@ pod-scope guard. Every GET that reaches the pod is recorded (body, content type,
 the RDF byte limit are skipped, a 404 forgets the document), and a completed load that reached the
 pod saves them in localStorage (`suite.contacts.cache.v1.<WebID>\0<storage>`): a load with
 discovery replaces the copy, a reload after a change merges into it. A copy over 2M characters, or
-one storage refuses, is removed rather than kept partial. When a GET throws (offline), the saved
-document stands in; a load that used any saved document publishes `offline: true`. HTTP errors
-are never replaced. Settings > Offline ("Keep my recent items available offline") turns the copy
+one storage refuses, is removed rather than kept partial. When a GET fails with fetch's network
+error (a `TypeError`) while the device is known to be offline (the shell's connection state is not
+"online", or `navigator.onLine` is false), the saved document stands in; a load that used any
+saved document publishes `offline: true`. HTTP errors, session errors (pod-auth's "Account session
+is unavailable") and any error while the device reports itself online are never replaced, so an
+expired session ends in the error state. If a load failed before the shell noticed the device went
+offline, Contacts loads again from the copy when it does. Settings > Offline ("Keep my recent items available offline") turns the copy
 off and deletes it; the shell removes an account's copies at sign-out like the Tasks cache.
 
 While `offline` is set, or the shell reports the device offline (`setOnline(false)`; "reconnecting"

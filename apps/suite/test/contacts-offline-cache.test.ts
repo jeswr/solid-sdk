@@ -29,6 +29,8 @@ const WEBID = `${ROOT}profile/card#me`;
 const KEY = contactsCacheKey(WEBID, ROOT);
 const DOC = `${ROOT}contacts/doc.ttl`;
 const offlineError = () => new TypeError("Failed to fetch");
+/** The device is known to be offline, so a network failure may use the saved copy. */
+const OFFLINE = { offline: () => true };
 
 /** A pod double whose documents are plain strings, switchable offline. */
 function network(files: Record<string, string | null> = {}) {
@@ -50,7 +52,7 @@ describe("Contacts saved copy", () => {
   it("serves the last read body, type and ETag when the pod cannot be reached", async () => {
     const storage = new MemoryIntentStorage();
     const net = network({ [DOC]: "<a> <b> <c> ." });
-    const cache = new ContactsReadCache(storage, KEY);
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
     const fetch = cache.wrap(net.fetch);
     await (await fetch(`${DOC}#this`)).text();
     expect(storage.getItem(KEY)).toBeNull(); // Saved only once the load completes.
@@ -59,7 +61,7 @@ describe("Contacts saved copy", () => {
       [DOC, { body: "<a> <b> <c> .", etag: '"7"', type: "text/n3" }],
     ]);
     net.state.offline = true;
-    const fresh = new ContactsReadCache(storage, KEY);
+    const fresh = new ContactsReadCache(storage, KEY, OFFLINE);
     const served = await fresh.wrap(net.fetch)(new URL(DOC));
     expect(served.status).toBe(200);
     expect(served.headers.get("etag")).toBe('"7"');
@@ -77,7 +79,7 @@ describe("Contacts saved copy", () => {
   it("reads the method and URL from a Request and never records writes", async () => {
     const storage = new MemoryIntentStorage();
     const net = network({ [DOC]: "x" });
-    const cache = new ContactsReadCache(storage, KEY);
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
     const fetch = cache.wrap(net.fetch);
     await fetch(new Request(DOC, { method: "PUT", body: "y" }));
     await fetch(DOC, { method: "delete" });
@@ -91,12 +93,12 @@ describe("Contacts saved copy", () => {
   it("keeps a missing ETag and defaults a missing content type", async () => {
     const storage = new MemoryIntentStorage();
     storage.setItem(KEY, JSON.stringify([[DOC, { body: "z", etag: null, type: "text/turtle" }]]));
-    const cache = new ContactsReadCache(storage, KEY);
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
     const served = await cache.wrap(async () => {
       throw offlineError();
     })(DOC);
     expect(served.headers.get("etag")).toBeNull();
-    const plain = new ContactsReadCache(storage, KEY);
+    const plain = new ContactsReadCache(storage, KEY, OFFLINE);
     // A stream body carries no content type of its own.
     const untyped = new Blob(["q"]).stream();
     await plain.wrap(async () => new Response(untyped))(DOC);
@@ -109,7 +111,7 @@ describe("Contacts saved copy", () => {
   it("does not stand in for an aborted request", async () => {
     const storage = new MemoryIntentStorage();
     storage.setItem(KEY, JSON.stringify([[DOC, { body: "z", etag: null, type: "text/turtle" }]]));
-    const cache = new ContactsReadCache(storage, KEY);
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
     const controller = new AbortController();
     controller.abort();
     const aborted = new DOMException("Aborted", "AbortError");
@@ -126,7 +128,7 @@ describe("Contacts saved copy", () => {
     const other = `${ROOT}contacts/other.ttl`;
     const files: Record<string, string | null> = { [DOC]: "a", [other]: "b" };
     const net = network(files);
-    const cache = new ContactsReadCache(storage, KEY);
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
     const fetch = cache.wrap(net.fetch);
     await fetch(DOC);
     await fetch(other);
@@ -147,7 +149,7 @@ describe("Contacts saved copy", () => {
   it("keeps no partial copy when it is too large or storage refuses it", async () => {
     const storage = new MemoryIntentStorage();
     storage.setItem(KEY, "[]");
-    const cache = new ContactsReadCache(storage, KEY);
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
     const body = "x".repeat(MAX_RDF_BYTES - 1);
     const fetch = cache.wrap(async () => new Response(body));
     for (let index = 0; index * body.length <= MAX_CACHE_CHARS; index++)
@@ -169,13 +171,13 @@ describe("Contacts saved copy", () => {
         throw new Error("blocked");
       }),
     };
-    const blocked = new ContactsReadCache(refusing, KEY);
+    const blocked = new ContactsReadCache(refusing, KEY, OFFLINE);
     await blocked.wrap(async () => new Response("a"))(DOC);
     expect(() => blocked.persist(false)).not.toThrow();
     expect(refusing.removeItem).toHaveBeenCalledWith(KEY);
     expect(() => blocked.clear()).not.toThrow();
     // No storage at all: memory only.
-    const memory = new ContactsReadCache(null, KEY);
+    const memory = new ContactsReadCache(null, KEY, OFFLINE);
     await memory.wrap(async () => new Response("m"))(DOC);
     memory.persist(false);
     memory.clear();
@@ -188,7 +190,7 @@ describe("Contacts saved copy", () => {
 
   it("skips a body over the RDF limit and passes other read errors on", async () => {
     const storage = new MemoryIntentStorage();
-    const cache = new ContactsReadCache(storage, KEY);
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
     await cache.wrap(async () => new Response("y".repeat(MAX_RDF_BYTES + 1)))(DOC);
     cache.persist(false);
     expect(storage.getItem(KEY)).toBe("[]");
@@ -219,7 +221,7 @@ describe("Contacts saved copy", () => {
     ]) {
       const storage = new MemoryIntentStorage();
       storage.setItem(KEY, stored);
-      await expect(new ContactsReadCache(storage, KEY).wrap(offline)(DOC)).rejects.toThrow(
+      await expect(new ContactsReadCache(storage, KEY, OFFLINE).wrap(offline)(DOC)).rejects.toThrow(
         "Failed to fetch",
       );
     }
@@ -230,7 +232,7 @@ describe("Contacts saved copy", () => {
       setItem: () => {},
       removeItem: () => {},
     };
-    await expect(new ContactsReadCache(throwing, KEY).wrap(offline)(DOC)).rejects.toThrow(
+    await expect(new ContactsReadCache(throwing, KEY, OFFLINE).wrap(offline)(DOC)).rejects.toThrow(
       "Failed to fetch",
     );
   });
@@ -239,7 +241,7 @@ describe("Contacts saved copy", () => {
     const storage = new MemoryIntentStorage();
     storage.setItem(KEY, JSON.stringify([[DOC, { body: "z", etag: null, type: "text/turtle" }]]));
     const net = network({ [DOC]: "a" });
-    const cache = new ContactsReadCache(storage, KEY);
+    const cache = new ContactsReadCache(storage, KEY, OFFLINE);
     cache.setEnabled(false);
     expect(storage.getItem(KEY)).toBeNull();
     await cache.wrap(net.fetch)(DOC);
@@ -296,7 +298,7 @@ async function offlineSetup() {
   const errors = vi.fn();
   const intents = new MemoryIntentStorage();
   const saved = new MemoryIntentStorage();
-  const cache = new ContactsReadCache(saved, KEY);
+  const cache = new ContactsReadCache(saved, KEY, { offline: () => link.offline });
   const controller = new ContactsController(
     fetch,
     ROOT,
@@ -371,7 +373,7 @@ describe("Contacts offline", () => {
       () => {},
       () => new MemoryIntentStorage(),
       () => {},
-      new ContactsReadCache(saved, KEY),
+      new ContactsReadCache(saved, KEY, OFFLINE),
     );
     await fresh.refresh();
     expect(fresh.getSnapshot().status).toBe("error");
@@ -413,5 +415,67 @@ describe("Contacts offline", () => {
     expect(intents.values.size).toBe(1);
     await controller.refresh();
     expect(controller.getSnapshot().status).toBe("error");
+  });
+});
+
+describe("Contacts saved copy: only a real network failure stands in (F6)", () => {
+  const savedCopy = () => {
+    const storage = new MemoryIntentStorage();
+    storage.setItem(KEY, JSON.stringify([[DOC, { body: "z", etag: null, type: "text/turtle" }]]));
+    return storage;
+  };
+  const throwing = (error: unknown) => async () => {
+    throw error;
+  };
+
+  it("rethrows a session error instead of serving the copy, and does not count it", async () => {
+    const cache = new ContactsReadCache(savedCopy(), KEY, { offline: () => true });
+    const session = new Error("Account session is unavailable");
+    await expect(cache.wrap(throwing(session))(DOC)).rejects.toBe(session);
+    expect([cache.hits, cache.failures]).toEqual([0, 0]);
+  });
+
+  it("rethrows a TypeError while the device still reports itself online", async () => {
+    const online = { value: true };
+    const cache = new ContactsReadCache(savedCopy(), KEY, { offline: () => !online.value });
+    const bug = new TypeError("Cannot read properties of undefined");
+    await expect(cache.wrap(throwing(bug))(DOC)).rejects.toBe(bug);
+    expect([cache.hits, cache.failures]).toEqual([0, 0]);
+    online.value = false;
+    expect((await cache.wrap(throwing(offlineError()))(DOC)).status).toBe(200);
+    expect([cache.hits, cache.failures]).toEqual([1, 1]);
+  });
+
+  it("by default trusts only the browser's own offline flag", async () => {
+    const cache = new ContactsReadCache(savedCopy(), KEY);
+    const flag = vi.spyOn(globalThis, "navigator", "get");
+    try {
+      flag.mockReturnValue({ onLine: true } as Navigator);
+      await expect(cache.wrap(throwing(offlineError()))(DOC)).rejects.toThrow("Failed to fetch");
+      flag.mockReturnValue(undefined as unknown as Navigator);
+      await expect(cache.wrap(throwing(offlineError()))(DOC)).rejects.toThrow("Failed to fetch");
+      flag.mockReturnValue({ onLine: false } as Navigator);
+      expect((await cache.wrap(throwing(offlineError()))(DOC)).status).toBe(200);
+    } finally {
+      flag.mockRestore();
+    }
+  });
+
+  it("a session error during a load ends in an error, not the saved copy", async () => {
+    const { controller, link, saved } = await offlineSetup();
+    const fresh = new ContactsController(
+      throwing(new Error("Account session is unavailable")),
+      ROOT,
+      WEBID,
+      () => {},
+      () => new MemoryIntentStorage(),
+      () => {},
+      new ContactsReadCache(saved, KEY, { offline: () => true }),
+    );
+    await fresh.refresh();
+    expect(fresh.getSnapshot().status).toBe("error");
+    expect(fresh.getSnapshot().offline).toBeUndefined();
+    link.offline = true;
+    expect(controller.getSnapshot().status).toBe("ready");
   });
 });

@@ -52,12 +52,19 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
   // Settings > Offline ("Keep my recent items available offline") also governs this copy.
   const keepOffline = useOptionalPreferences()?.preferences.offline ?? true;
   const connection = useConnectionState();
+  // Read at fetch time: the saved copy stands in only while the device is known to be offline.
+  const latestConnection = useRef(connection);
+  latestConnection.current = connection;
   const cache = useMemo(
     () =>
       session.status === "ready"
         ? new ContactsReadCache(
             browserStorage(),
             contactsCacheKey(session.session.webId, session.session.storageUrl),
+            {
+              offline: () =>
+                latestConnection.current !== "online" || globalThis.navigator?.onLine === false,
+            },
           )
         : null,
     [session],
@@ -86,9 +93,12 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     return controller;
   }, [session, cache]);
   // Back online: replace the saved copy with the pod's contacts (and resume pending changes).
+  // Gone offline after a load failed (before the shell noticed): try again from the saved copy.
   useEffect(() => {
     controller?.setOnline(connection !== "offline");
-    if (connection === "online" && controller?.getSnapshot().offline) void controller.refresh();
+    const snapshot = controller?.getSnapshot();
+    if (connection === "online" && snapshot?.offline) void controller?.refresh();
+    if (connection === "offline" && snapshot?.status === "error") void controller?.refresh();
   }, [connection, controller]);
   const [stars, setStars] = useState<ReadonlySet<string>>(new Set());
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());

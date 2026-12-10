@@ -7,9 +7,13 @@ import { MAX_RDF_BYTES } from "../lib/model/transport";
  *
  * The address book is small and every load already reads all of it, so the copy is simply the
  * documents of the last load that reached the pod: each GET body, its content type and ETag,
- * kept in localStorage per WebID and storage. When a later GET cannot reach the pod at all (the
- * fetch throws, as it does offline), the saved body stands in and the controller marks the
- * state as `offline`. HTTP errors are never replaced: a 404 removes the saved document.
+ * kept in localStorage per WebID and storage. When a later GET cannot reach the pod at all, the
+ * saved body stands in and the controller marks the state as `offline`. "Cannot reach" is
+ * narrow: fetch's own network failure (a `TypeError`) while the device is known to be offline
+ * (`offline()`: the browser's flag, or the shell's connection state). A session or permission
+ * error, or a `TypeError` from a bug while the device is online, is passed on unchanged, so an
+ * expired session never looks like an offline address book. HTTP errors are never replaced: a
+ * 404 removes the saved document.
  *
  * Writes never use the copy. The controller refuses changes while it shows the copy, and the
  * ETags it holds make any later write conditional on the pod still matching it.
@@ -26,6 +30,12 @@ export interface CachedDocument {
   type: string;
 }
 export type CacheStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export interface ContactsReadCacheOptions {
+  /** Whether the device is known to be offline. Default: the browser's `navigator.onLine`. */
+  offline?: () => boolean;
+}
+
+const browserOffline = () => globalThis.navigator?.onLine === false;
 
 function requestOf(input: RequestInfo | URL, init?: RequestInit) {
   const request = input instanceof Request ? input : undefined;
@@ -53,7 +63,7 @@ function valid(entry: unknown): entry is [string, CachedDocument] {
 export class ContactsReadCache {
   /** GETs answered from the saved copy, ever. The controller compares it around one load. */
   hits = 0;
-  /** Requests whose fetch threw (the pod could not be reached), ever. */
+  /** Requests that could not reach the pod (a network failure while offline), ever. */
   failures = 0;
   private enabled = true;
   private saved: Map<string, CachedDocument> | undefined;
@@ -62,6 +72,7 @@ export class ContactsReadCache {
   constructor(
     private readonly storage: CacheStorage | null,
     private readonly key: string,
+    private readonly options: ContactsReadCacheOptions = {},
   ) {}
 
   /** Off: nothing is saved or served, and the existing copy is removed. */
@@ -99,7 +110,7 @@ export class ContactsReadCache {
       try {
         response = await fetch(input, init);
       } catch (error) {
-        if (signal?.aborted) throw error;
+        if (signal?.aborted || !this.unreachable(error)) throw error;
         this.failures++;
         const saved = method === "GET" && this.enabled ? this.load().get(url) : undefined;
         if (!saved) throw error;
@@ -125,6 +136,11 @@ export class ContactsReadCache {
       }
       return response;
     };
+  }
+
+  /** fetch's network failure, while the device is known to be offline. */
+  private unreachable(error: unknown) {
+    return error instanceof TypeError && (this.options.offline ?? browserOffline)();
   }
 
   /**
