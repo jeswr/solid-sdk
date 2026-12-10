@@ -85,14 +85,15 @@ export function photoDataStorage(
       createdBinaries.delete(url);
       ambiguousBinaries.delete(url);
     },
-    async ownsBinary(url: string) {
+    /** The ETag of a binary this client created, while the pod still holds that version; else null. */
+    async ownedBinary(url: string): Promise<string | null> {
       const owned = createdBinaries.get(url);
-      if (!owned) return false;
+      if (!owned) return null;
       const current = await scoped(url, {
         method: "HEAD",
         headers: { "if-match": owned, "cache-control": "no-cache" },
       });
-      return current.ok && current.headers.get("etag") === owned;
+      return current.ok && current.headers.get("etag") === owned ? owned : null;
     },
   };
 }

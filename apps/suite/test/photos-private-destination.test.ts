@@ -261,6 +261,70 @@ describe("after-write confirmation of uploads", () => {
       expect(await io.list(`${io.root}${folder}`)).toEqual([]);
     expect(io.uploads.has("stuck")).toBe(false);
   });
+  it("keeps a reconciled upload for retry when its confirmation fails unexpectedly", async () => {
+    const pod = createDemoPod({ root: ROOT });
+    const fetch: typeof globalThis.fetch = async (input, init) =>
+      init?.method === "DELETE" ? new Response(null, { status: 403 }) : pod.fetch(input, init);
+    const io = photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly });
+    const batch = {
+      ...options(
+        async () => true,
+        async () => false,
+      ),
+      id: () => "stuck",
+    };
+    const input = [files[0] as (typeof files)[number]];
+    expect((await uploadFiles(io, input, batch))[0]?.ok).toBe(false);
+    const unexpected = new Error("confirmation crashed");
+    const confirm = vi.spyOn(io, "confirmUploaded").mockRejectedValueOnce(unexpected);
+    const [retry] = await uploadFiles(io, input, batch);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    // Never reported as uploaded, nor as a privacy refusal: the write's own failure stands.
+    expect(retry?.ok).toBe(false);
+    const error = !retry?.ok && retry?.error;
+    expect(error).not.toBe(unexpected);
+    expect(error).toMatchObject({ status: 412 });
+    expect(error).not.toBeInstanceOf(PrivateDestinationError);
+    // What it wrote is kept for a later retry to confirm.
+    expect(io.uploads.has("stuck")).toBe(true);
+    for (const folder of ["items/", "originals/", "thumbs/"])
+      expect(await io.list(`${io.root}${folder}`)).toHaveLength(1);
+  });
+  it.each([
+    ["no", null],
+    ["a weak", 'W/"1"'],
+  ])("never deletes an unconfirmed item stored with %s ETag unconditionally", async (_name, etag) => {
+    const pod = createDemoPod({ root: ROOT });
+    const deletes: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if (init?.method === "DELETE") deletes.push(String(input));
+      if (init?.method !== "PUT" || !String(input).startsWith(`${ROOT}photos/items/`))
+        return response;
+      // The item's write answers without a strong validator to delete against.
+      const headers = new Headers(response.headers);
+      if (etag === null) headers.delete("etag");
+      else headers.set("etag", etag);
+      return new Response(null, { status: response.status, headers });
+    };
+    const io = photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly });
+    const confirmWrite = vi.fn(async () => false);
+    const [result] = await uploadFiles(
+      io,
+      [files[0] as never],
+      options(async () => true, confirmWrite),
+    );
+    const error = !result?.ok && result?.error;
+    expect(error).toBeInstanceOf(PrivateWriteUnconfirmedError);
+    expect((error as PrivateWriteUnconfirmedError).removed).toBe(false);
+    // Checked without a version it cannot name, and left in place rather than deleted blindly.
+    expect(confirmWrite.mock.calls[0]).toEqual([expect.stringContaining("/items/"), {}]);
+    expect(deletes.some((url) => url.includes("/items/"))).toBe(false);
+    expect(await io.list(`${io.root}items/`)).toHaveLength(1);
+    // The binaries it could name were removed conditionally.
+    expect(await io.list(`${io.root}originals/`)).toEqual([]);
+    expect(await io.list(`${io.root}thumbs/`)).toEqual([]);
+  });
   it("refuses at the second resource without confirming the rest", async () => {
     const { io } = setup();
     const confirmWrite = vi.fn(async (url: string) => !url.includes("/originals/"));
