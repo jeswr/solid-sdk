@@ -9,6 +9,7 @@ import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { clearCalendarCachesFor } from "@/apps/calendar/state/offline-cache";
+import { discardUnsentChat } from "@/apps/chat/state/discard-unsent";
 import {
   clearContactsCachesFor,
   discardQueuedContactChangesFor,
@@ -314,6 +315,7 @@ export function AccountsProvider({
         clearContactsCachesFor(account.webId);
         clearCalendarCachesFor(account.webId);
         clearNotesCachesFor(account.webId);
+        void discardUnsentChat(account);
         forgottenWebIds.add(account.webId);
         void purgeNativePodCache(account.webId).catch(() => {});
       }
@@ -435,6 +437,8 @@ export function AccountsProvider({
     try {
       const results = await Promise.allSettled([
         tasksCleanup,
+        // Unsent Chat text is private: it never outlives the session on this device (#601 F6).
+        shared ? undefined : discardUnsentChat(account),
         shared ? undefined : purgeNativePodCache(account.webId),
         backend?.signOut(account),
       ]);
@@ -480,6 +484,7 @@ export function AccountsProvider({
       const results = await Promise.allSettled(
         previous.flatMap(({ account, backend }, index) => [
           tasksCleanups[index],
+          discardUnsentChat(account),
           purgeNativePodCache(account.webId),
           backend?.signOut(account),
         ]),

@@ -27,6 +27,8 @@ vi.mock("../src/lib/session/native-pod-cache", async (original) => {
   nativeCache.purge.mockImplementation(actual.purgeNativePodCache);
   return { ...actual, purgeNativePodCache: nativeCache.purge };
 });
+const chat = vi.hoisted(() => ({ discard: vi.fn(async () => {}) }));
+vi.mock("../src/apps/chat/state/discard-unsent", () => ({ discardUnsentChat: chat.discard }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/search" }));
 // Supplied backends own these session tests; demo seeding loads unrelated application services.
 vi.mock("../src/shell/session/demo-backend", () => ({
@@ -75,6 +77,7 @@ function backend(account: SuiteAccount): SessionBackend {
   };
 }
 beforeEach(() => {
+  chat.discard.mockClear();
   notices.toast.mockClear();
   notices.toast.dismiss.mockClear();
   nativeCache.purge.mockClear();
@@ -578,8 +581,11 @@ it.each([
   expect(localStorage.getItem(calendarCacheKey(one))).toBe("cached");
   expect(localStorage.getItem(notesCopyKey(one))).toBe("cached");
   expect(nativeCache.purge).not.toHaveBeenCalled();
+  // The person's unsent Chat text is still theirs while another of their accounts is signed in.
+  expect(chat.discard).not.toHaveBeenCalled();
   // The last account of that person takes the caches with it.
   await act(() => accounts.signOut(one.id));
+  expect(chat.discard).toHaveBeenCalledExactlyOnceWith(one);
   expect(localStorage.getItem(tasksCacheKey(one))).toBeNull();
   expect(localStorage.getItem(contactsCacheKey(one))).toBeNull();
   expect(localStorage.getItem(calendarCacheKey(one))).toBeNull();
@@ -615,6 +621,7 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   expect(localStorage.getItem(notesCopyKey(one))).toBe("cached");
   expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
   expect(nativeCache.purge).toHaveBeenCalledExactlyOnceWith(two.webId);
+  expect(chat.discard).toHaveBeenCalledExactlyOnceWith(two);
   // The forgotten account's note made offline is kept for it, and the person is told.
   expect(localStorage.getItem(notesQueueKey(two, "a"))).toBe("{}");
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
@@ -1148,4 +1155,13 @@ describe("several accounts from one backend (SH-03)", () => {
     // The backend had committed it: it is told to remove the session nobody lists.
     expect(discard).toHaveBeenCalledExactlyOnceWith(three);
   });
+});
+
+it.each([
+  ["signOut", [one]],
+  ["signOutAll", [one, two]],
+] as const)("deletes unsent Chat text of every account %s removes (#601 F6)", async (action, removed) => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts[action]());
+  expect(chat.discard.mock.calls).toEqual(removed.map((account) => [account]));
 });

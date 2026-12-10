@@ -72,6 +72,31 @@ export class ChatLocalState {
     }
     return undefined;
   }
+  /**
+   * Remove this account's unsent text: legacy queue copies and drafts. Other accounts' keys and
+   * the access-check reminders stay. Never throws.
+   */
+  discardUnsent(): void {
+    try {
+      const keys: string[] = [];
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index);
+        if (key && (this.ownKey(key, "outbox") || this.ownKey(key, "draft"))) keys.push(key);
+      }
+      for (const key of keys) localStorage.removeItem(key);
+    } catch {
+      /* Unavailable storage holds nothing to remove. */
+    }
+  }
+  private ownKey(key: string, kind: Kind): boolean {
+    if (!key.startsWith(`${PREFIX}${kind}:`)) return false;
+    try {
+      const pair: unknown = JSON.parse(key.slice(`${PREFIX}${kind}:`.length));
+      return Array.isArray(pair) && pair[0] === this.webId;
+    } catch {
+      return false;
+    }
+  }
   pendingRooms(): string[] {
     const rooms: string[] = [];
     try {
