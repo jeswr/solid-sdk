@@ -40,6 +40,9 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
   const { stars, toggle } = useStarred();
   const { record } = useUsage();
   const [confirm, setConfirm] = useState(false);
+  // A contact's photo can be on any host, so fetching it on open would tell that host who
+  // looked and when (a tracking beacon). It loads only after the person asks (review L8).
+  const [shownPhoto, setShownPhoto] = useState<string>();
   const back = useRef<HTMLButtonElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Selecting a different contact moves focus to its Back control.
   useEffect(() => {
@@ -72,8 +75,21 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
           return (
             <>
               <header className="con-detail-header">
-                <ContactAvatar contact={contact} large photo={person.data.photo} />
+                <ContactAvatar
+                  contact={contact}
+                  large
+                  photo={shownPhoto === person.data.photo ? shownPhoto : undefined}
+                />
                 <h2>{person.data.name}</h2>
+                {person.data.photo && shownPhoto !== person.data.photo && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShownPhoto(person.data.photo)}
+                  >
+                    Show photo
+                  </Button>
+                )}
                 {person.data.organization && <p>{person.data.organization}</p>}
                 {person.data.birthday && (
                   <p className="con-detail-birthday">
