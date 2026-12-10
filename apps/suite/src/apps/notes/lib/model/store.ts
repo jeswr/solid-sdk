@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { normalizePodBase, refuseRedirects } from "@jeswr/guarded-fetch";
 import { documentSubject, type Revision } from "@jeswr/solid-docs/document";
@@ -250,6 +251,45 @@ export class NotesStore {
     return this.allocate(this.containers.active, `${toSlug(input.title) || "note"}.ttl`, (url) =>
       buildNote(url, { ...input, title: input.title ?? "", creator: this.webId, now: this.now() }),
     );
+  }
+
+  /**
+   * Create a note at a name derived from `key`, so retrying the same capture never makes a
+   * second copy: when the name is taken by an identical note (an earlier attempt whose answer
+   * was lost) that note is returned; a different note there gets the next free name.
+   */
+  async createOnce(input: NoteChanges, key: string): Promise<StoredNote> {
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) throw new TypeError("Invalid capture key");
+    await this.ensureContainers();
+    const filename = `${toSlug(input.title) || "note"}-${key.replaceAll("-", "").slice(0, 12).toLowerCase()}.ttl`;
+    const url = `${this.containers.active}${filename}`;
+    const build = (target: string) =>
+      buildNote(target, {
+        ...input,
+        title: input.title ?? "",
+        creator: this.webId,
+        now: this.now(),
+      });
+    const intended = parseNote(url, build(url), "active") as Note;
+    try {
+      const { etag } = await writeRdf(url, build(url), {
+        createOnly: true,
+        fetchImpl: this.fetchImpl,
+        prefixes: PREFIXES,
+      });
+      return { ...intended, etag, localGeneration: ++this.generation };
+    } catch (error) {
+      if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
+    }
+    const existing = await this.read(url);
+    if (
+      existing &&
+      existing.title === intended.title &&
+      existing.body === intended.body &&
+      JSON.stringify([...existing.labels].sort()) === JSON.stringify([...intended.labels].sort())
+    )
+      return existing;
+    return this.allocate(this.containers.active, filename, build);
   }
 
   private input(note: Note): BuildNoteInput {

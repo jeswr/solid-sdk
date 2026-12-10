@@ -93,6 +93,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   localStorage.clear();
   mocks.context = {
+    offline: { queued: [], retry: vi.fn(), discard: vi.fn() },
     prefs: { pinned: [], colours: {}, view: "grid" },
     session: {
       webId: `https://pod.example/#${++serial}`,

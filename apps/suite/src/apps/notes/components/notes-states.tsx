@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { StickyNote } from "lucide-react";
@@ -82,6 +83,73 @@ export function NotesAvailability({ trashed = false }: { trashed?: boolean }) {
     <div className="notes-availability" role="status">
       {connection !== "online" && <p>You're offline. Reconnect to save changes to your pod.</p>}
       {trashed && <p>This note is read-only in Trash. Restore it to make changes.</p>}
+    </div>
+  );
+}
+
+/** A capture waiting on this device; a failed one can be retried or discarded. */
+export interface DeviceCapture {
+  id: string;
+  input: { title: string };
+  error?: string | undefined;
+}
+
+/** What Notes is showing or keeping on this device while the pod can't be reached. */
+export function NotesDeviceStatus({
+  savedAt,
+  queued,
+  onRetry,
+  onDiscard,
+}: {
+  savedAt?: string | undefined;
+  queued: readonly DeviceCapture[];
+  onRetry: () => void;
+  onDiscard: (capture: DeviceCapture) => void;
+}) {
+  const connection = useConnectionState();
+  const waiting = queued.filter((capture) => capture.error === undefined).length;
+  const failed = queued.filter((capture) => capture.error !== undefined);
+  if (!savedAt && !queued.length) return null;
+  return (
+    <div className="notes-availability notes-device-status" role="status">
+      {savedAt && (
+        <p>
+          Your notes can't be reached right now. Showing the copy saved on this device on{" "}
+          {new Date(savedAt).toLocaleString()}.
+        </p>
+      )}
+      {waiting > 0 && (
+        <p>
+          {waiting === 1 ? "1 note is" : `${waiting} notes are`} saved on this device and will be
+          added to your notes when you're back online.
+        </p>
+      )}
+      {failed.length > 0 && (
+        <>
+          <p>
+            {failed.length === 1 ? "A note" : `${failed.length} notes`} saved on this device
+            couldn't be added to your notes.
+          </p>
+          <ul>
+            {failed.map((capture) => (
+              <li key={capture.id}>
+                <span>{capture.input.title || "Untitled note"}</span>{" "}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onDiscard(capture)}
+                  aria-label={`Discard ${capture.input.title || "Untitled note"}`}
+                >
+                  Discard
+                </Button>
+              </li>
+            ))}
+          </ul>
+          <Button size="sm" variant="outline" disabled={connection !== "online"} onClick={onRetry}>
+            Try again
+          </Button>
+        </>
+      )}
     </div>
   );
 }

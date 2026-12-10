@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
@@ -53,7 +54,8 @@ export function useNotesMutations(store: NotesStore, refresh: () => Promise<unkn
       pending
         .filter((item) => item.store === store)
         .reduce((data, item) => item.apply(data), [...notes]),
-    create: (input: NoteChanges = {}) => {
+    /** With a capture key the create is idempotent (see NotesStore.createOnce). */
+    create: (input: NoteChanges = {}, key?: string) => {
       const draft: StoredNote = {
         url: `${store.containers.active}pending-${crypto.randomUUID()}.ttl`,
         title: input.title ?? "",
@@ -69,7 +71,7 @@ export function useNotesMutations(store: NotesStore, refresh: () => Promise<unkn
       };
       return run(
         (notes) => [draft, ...notes],
-        () => store.create(input),
+        () => (key === undefined ? store.create(input) : store.createOnce(input, key)),
       );
     },
     save: (note: StoredNote, change: NoteChanges) =>
