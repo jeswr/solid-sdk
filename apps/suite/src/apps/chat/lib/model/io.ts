@@ -451,7 +451,8 @@ export async function loadMessages(
     }
     return document;
   });
-  const messages = documents.flatMap((doc) => readMessages(doc.dataset));
+  const solidOs = layout?.solidOs === true;
+  const messages = documents.flatMap((doc) => readMessages(doc.dataset, { solidOs }));
   messages.sort(
     (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
   );

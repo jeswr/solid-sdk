@@ -27,6 +27,11 @@ const INDEX = `@prefix mee: <http://www.w3.org/ns/pim/meeting#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 <#this> a mee:LongChat; dc:author <${ALICE}>; dc:created "2026-12-01T09:00:00Z"^^xsd:dateTime;
   dc:title "Solid chat".`;
+const PREFIXES = `@prefix sioc: <http://rdfs.org/sioc/ns#>.
+@prefix dct: <http://purl.org/dc/terms/>.
+@prefix foaf: <http://xmlns.com/foaf/0.1/>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+`;
 const DAY = `@prefix sioc: <http://rdfs.org/sioc/ns#>.
 @prefix dct: <http://purl.org/dc/terms/>.
 @prefix foaf: <http://xmlns.com/foaf/0.1/>.
@@ -38,7 +43,7 @@ const DAY = `@prefix sioc: <http://rdfs.org/sioc/ns#>.
 <#Msg2> sioc:content "Frist"; dct:created "2026-12-09T09:01:00Z"^^xsd:dateTime;
   foaf:maker <${BOB}>; dct:isReplacedBy <#Msg3>.
 <#Msg3> sioc:content "First"; dct:created "2026-12-09T09:02:00Z"^^xsd:dateTime;
-  foaf:maker <${BOB}>.`;
+  foaf:maker <${BOB}>; dct:replaces <#Msg2>.`;
 
 async function seed() {
   const pod = createDemoPod({ root: ROOT });
@@ -84,7 +89,7 @@ it("reads a SolidOS chat's descriptor from #this with Dublin Core terms", async 
 
 it("reads untyped messages linked by wf:message and shows only the latest edit", async () => {
   const day = `${CHAT}2026/12/09/chat.ttl`;
-  const messages = readMessages(await parseChat(DAY, day));
+  const messages = readMessages(await parseChat(DAY, day), { solidOs: true });
   expect(messages.map((message) => [message.content, message.author])).toEqual([
     ["Hello from SolidOS", ALICE],
     ["First", BOB],
@@ -96,6 +101,42 @@ it("reads untyped messages linked by wf:message and shows only the latest edit",
     day,
   );
   expect(readMessages(typed).map((message) => message.content)).toEqual(["Typed"]);
+});
+
+it("ignores a dct:isReplacedBy that does not come from the author's own SolidOS edit", async () => {
+  const day = `${CHAT}2026/12/09/chat.ttl`;
+  const contents = async (body: string, solidOs = true) =>
+    readMessages(await parseChat(`${PREFIXES}${body}`, day), solidOs ? { solidOs } : undefined)
+      .map((message) => message.content)
+      .sort();
+  const victim = `<#Msg1> a sioc:Note; sioc:content "Alice's"; dct:created "2026-12-09T09:00:00Z"^^xsd:dateTime; foaf:maker <${ALICE}>`;
+  // A third party (Bob) hides Alice's message with a replacement of his own.
+  expect(
+    await contents(`${victim}; dct:isReplacedBy <#Bob>.
+      <#Bob> a sioc:Note; sioc:content "Bob's"; foaf:maker <${BOB}>; dct:replaces <#Msg1>.`),
+  ).toEqual(["Alice's", "Bob's"]);
+  // A pointer at nothing, and a replacement that does not point back.
+  expect(await contents(`${victim}; dct:isReplacedBy <#Nothing>.`)).toEqual(["Alice's"]);
+  expect(
+    await contents(`${victim}; dct:isReplacedBy <#Msg2>.
+      <#Msg2> a sioc:Note; sioc:content "Mine"; foaf:maker <${ALICE}>; dct:replaces <#Other>.`),
+  ).toEqual(["Alice's", "Mine"]);
+  // A replacement in another document, even by the same author.
+  expect(
+    await contents(`${victim}; dct:isReplacedBy <${CHAT}2026/12/10/chat.ttl#Msg2>.
+      <${CHAT}2026/12/10/chat.ttl#Msg2> a sioc:Note; sioc:content "Elsewhere"; foaf:maker <${ALICE}>;
+        dct:replaces <#Msg1>.`),
+  ).toEqual(["Alice's", "Elsewhere"]);
+  // A replacement without an author does not match an authored message, nor the reverse.
+  expect(
+    await contents(`<#Msg1> a sioc:Note; sioc:content "Anon"; dct:isReplacedBy <#Msg2>.
+      <#Msg2> a sioc:Note; sioc:content "Signed"; foaf:maker <${ALICE}>; dct:replaces <#Msg1>.`),
+  ).toEqual(["Anon", "Signed"]);
+  // Outside a SolidOS chat (a v1 room, where every member can append) the pointer is never honoured.
+  const valid = `${victim}; dct:isReplacedBy <#Msg2>.
+    <#Msg2> a sioc:Note; sioc:content "Edited"; foaf:maker <${ALICE}>; dct:replaces <#Msg1>.`;
+  expect(await contents(valid, false)).toEqual(["Alice's", "Edited"]);
+  expect(await contents(valid)).toEqual(["Edited"]);
 });
 
 it("loads a SolidOS chat's days from yyyy/mm/dd/chat.ttl, and never writes to it", async () => {
