@@ -18,6 +18,10 @@ import type { CalendarAccount } from "./repository";
  * to be offline. Session and permission errors, and HTTP
  * errors, pass through unchanged; writes never read the copy. Settings > Offline turns it off
  * (which removes it) and the shell removes it at sign-out with `clearCalendarCachesFor`.
+ *
+ * Unlike Contacts, the copy grows as the visitor moves between windows. Over the shared cap the
+ * least recently read documents are dropped first (`evict`), never the newest calendar list nor
+ * the newest window (`track`'s group), so the copy is never lost as a whole for being large.
  */
 export const CALENDAR_CACHE_PREFIX = "suite.calendar.cache.v1.";
 export const calendarCacheKey = (webId: string, storageUrl: string) =>
@@ -68,11 +72,10 @@ export class CalendarReadCache {
     storage: CacheStorage | null,
     options: CalendarReadCacheOptions,
   ) {
-    this.copy = new OfflineReadCache(
-      storage,
-      calendarCacheKey(account.webId, account.storageUrl),
-      options,
-    );
+    this.copy = new OfflineReadCache(storage, calendarCacheKey(account.webId, account.storageUrl), {
+      ...options,
+      evict: true,
+    });
     this.account = {
       ...account,
       fetch: this.copy.wrap(account.fetch),
@@ -96,9 +99,13 @@ export class CalendarReadCache {
     this.seen = this.copy.hits;
   }
 
-  /** Run one load through the copy; its documents are saved once it and every earlier load end. */
-  async track<T>(run: (account: CalendarAccount) => Promise<T>): Promise<T> {
-    const entry: { load: CacheLoad; ok?: boolean } = { load: this.copy.begin() };
+  /**
+   * Run one load through the copy; its documents are saved once it and every earlier load end.
+   * `group` names the kind of load ("calendars" or "window"): the newest saved load of each kind
+   * is never evicted.
+   */
+  async track<T>(run: (account: CalendarAccount) => Promise<T>, group?: string): Promise<T> {
+    const entry: { load: CacheLoad; ok?: boolean } = { load: this.copy.begin(group) };
     this.queue.push(entry);
     try {
       const result = await run(this.account);

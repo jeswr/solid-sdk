@@ -118,7 +118,7 @@ function SessionCalendarProvider({
   }, [reader, keepOffline]);
   const [offlineCopy, setOfflineCopy] = useState(false);
   const track = useCallback<CalendarReadCache["track"]>(
-    (run) => reader.track(run).finally(() => setOfflineCopy(reader.usedCopy)),
+    (run, group) => reader.track(run, group).finally(() => setOfflineCopy(reader.usedCopy)),
     [reader],
   );
   const [calendars, setCalendars] = useState<CalendarsState>({ status: "loading" });
@@ -187,7 +187,7 @@ function SessionCalendarProvider({
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision explicitly requests rediscovery
   useEffect(() => {
     let live = true;
-    track(discoverCalendars).then(
+    track(discoverCalendars, "calendars").then(
       (result) => live && setCalendars({ status: "ready", ...result }),
       (error: unknown) =>
         live &&
@@ -445,8 +445,10 @@ export function useEventsInRange(
     let request = cache.get(key);
     if (!request) {
       const acknowledged = latestWrites.current.filter((write) => write.confirmation);
-      request = track((account) =>
-        loadRange(account, visible, localDate(loaded.from), localDate(loaded.to), zone),
+      request = track(
+        (account) =>
+          loadRange(account, visible, localDate(loaded.from), localDate(loaded.to), zone),
+        "window",
       ).then((result) => ({
         ...result,
         acknowledged: acknowledged.filter(

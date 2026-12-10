@@ -29,6 +29,7 @@ import {
   recurrenceSummary,
   reminderSummary,
   stepDate,
+  viewForKey,
   visibleRange,
 } from "../src/apps/calendar/state/view";
 
@@ -261,4 +262,23 @@ it("reconciles renamed/deleted occurrences only inside the refreshed range", () 
   ).toBe(original);
   const trip = occurrence({ name: "Trip", start: "2026-10-31", end: "2026-11-03" });
   expect(reconcileOccurrence(trip, [], "2026-11-01", "2026-11-02")).toBeUndefined();
+});
+
+describe("viewForKey", () => {
+  it("selects the next or previous view with arrows, wrapping, and the ends with Home and End", () => {
+    expect(viewForKey("week", { key: "ArrowRight" })).toBe("day");
+    expect(viewForKey("week", { key: "ArrowDown" })).toBe("day");
+    expect(viewForKey("week", { key: "ArrowLeft" })).toBe("month");
+    expect(viewForKey("week", { key: "ArrowUp" })).toBe("month");
+    expect(viewForKey("month", { key: "ArrowLeft" })).toBe("agenda");
+    expect(viewForKey("agenda", { key: "ArrowRight" })).toBe("month");
+    expect(viewForKey("day", { key: "Home" })).toBe("month");
+    expect(viewForKey("day", { key: "End" })).toBe("agenda");
+  });
+
+  it("ignores other keys and keys with a modifier", () => {
+    expect(viewForKey("week", { key: "Enter" })).toBeUndefined();
+    for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"])
+      expect(viewForKey("week", { key: "ArrowRight", [modifier]: true })).toBeUndefined();
+  });
 });

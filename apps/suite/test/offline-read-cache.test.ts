@@ -250,6 +250,93 @@ describe("OfflineReadCache", () => {
   });
 });
 
+describe("OfflineReadCache eviction", () => {
+  // Four of these fit under the cap with a small document beside them; five do not.
+  const big = "x".repeat(MAX_CACHE_CHARS / 4 - 1000);
+  const url = (name: string) => `https://pod.example/app/${name}.ttl`;
+  const files: Record<string, string | number> = Object.fromEntries(
+    ["a", "b", "c", "d", "e"].map((name) => [url(name), big] as const),
+  );
+  files[url("list")] = "list";
+  files[url("gone")] = 404;
+  const net = pod(files);
+  async function load(cache: OfflineReadCache, group: string, ...names: string[]) {
+    const recorded = cache.begin(group);
+    for (const name of names) await cache.wrap(net.fetch)(url(name));
+    cache.persist(recorded, false);
+  }
+  const names = (storage: { getItem(key: string): string | null }) =>
+    (JSON.parse(storage.getItem(KEY) ?? "null") as [string][] | null)?.map(([doc]) =>
+      doc.replace(/^.*\/(\w+)\.ttl$/, "$1"),
+    );
+  const options = { evict: true, maxBodyBytes: MAX_CACHE_CHARS, offline: () => true };
+
+  it("drops the least recently read documents first, never each group's newest load", async () => {
+    const storage = new MemoryStorage();
+    const cache = new OfflineReadCache(storage, KEY, options);
+    await load(cache, "calendars", "list", "gone");
+    await load(cache, "window", "a", "b");
+    await load(cache, "window", "c", "d");
+    // Reading a document again makes it recent.
+    await load(cache, "window", "a");
+    expect(names(storage)).toEqual(["list", "b", "c", "d", "a"]);
+    await load(cache, "window", "e");
+    // "list" is the oldest but is its group's newest load; "b" is the least recent of the rest.
+    expect(names(storage)).toEqual(["list", "c", "d", "a", "e"]);
+    // Memory matches the saved copy: an evicted document is not served offline either.
+    const down = async () => Promise.reject(new TypeError("Failed to fetch"));
+    await expect(cache.wrap(down)(url("b"))).rejects.toThrow(TypeError);
+    expect(await (await cache.wrap(down)(url("a"))).text()).toBe(big);
+  });
+
+  it("drops the whole copy when the documents it must keep are too large", async () => {
+    const storage = new MemoryStorage();
+    const cache = new OfflineReadCache(storage, KEY, options);
+    await load(cache, "calendars", "list");
+    expect(names(storage)).toEqual(["list"]);
+    await load(cache, "window", "a", "b", "c", "d", "e");
+    expect(storage.getItem(KEY)).toBeNull();
+    // This tab still has them in memory.
+    const down = async () => Promise.reject(new TypeError("Failed to fetch"));
+    expect(await (await cache.wrap(down)(url("e"))).text()).toBe(big);
+  });
+
+  it("keeps only the pinned documents when storage refuses the copy, else none", async () => {
+    class SmallStorage extends MemoryStorage {
+      limit = 200;
+      override setItem(key: string, value: string) {
+        if (value.length > this.limit) throw new DOMException("Full", "QuotaExceededError");
+        super.setItem(key, value);
+      }
+    }
+    const small = pod({ [url("list")]: "l", [url("a")]: "a", [url("b")]: "b" });
+    const storage = new SmallStorage();
+    const cache = new OfflineReadCache(storage, KEY, options);
+    const read = async (group: string, name: string) => {
+      const recorded = cache.begin(group);
+      await cache.wrap(small.fetch)(url(name));
+      cache.persist(recorded, false);
+    };
+    await read("calendars", "list");
+    await read("window", "a");
+    expect(names(storage)).toEqual(["list", "a"]);
+    await read("window", "b");
+    expect(names(storage)).toEqual(["list", "b"]);
+    storage.limit = 10;
+    await read("window", "a");
+    expect(storage.getItem(KEY)).toBeNull();
+  });
+
+  it("without eviction (Contacts), an over-large merged copy is not kept at all", async () => {
+    const storage = new MemoryStorage();
+    const cache = new OfflineReadCache(storage, KEY, { maxBodyBytes: MAX_CACHE_CHARS });
+    await load(cache, "", "a", "b", "c");
+    expect(names(storage)).toEqual(["a", "b", "c"]);
+    await load(cache, "", "d", "e");
+    expect(storage.getItem(KEY)).toBeNull();
+  });
+});
+
 describe("removeSavedEntries", () => {
   it("removes only the entries under the prefix", () => {
     const storage = new MemoryStorage();

@@ -99,6 +99,24 @@ test("navigates months, keeps the date in the URL and restores view history", as
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("November 2026");
 });
 
+test("arrow keys in the view switcher select the view and keep focus on it", async ({ page }) => {
+  await open(page, "month");
+  const views = page.getByRole("radiogroup", { name: "Calendar view", exact: true });
+  await views.getByRole("radio", { name: "Month", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  const week = views.getByRole("radio", { name: "Week", exact: true });
+  await expect(week).toHaveAttribute("aria-checked", "true");
+  await expect(week).toBeFocused();
+  await expect(page).toHaveURL(/\/calendar\/week/);
+  await expect(page.getByRole("grid", { name: "Week time grid" })).toBeVisible();
+  await page.keyboard.press("End");
+  await expect(views.getByRole("radio", { name: "Agenda", exact: true })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await expect(page).toHaveURL(/\/calendar\/agenda/);
+});
+
 test("hides Work in week and month and retains the WebID preference after reload", async ({
   page,
 }) => {
