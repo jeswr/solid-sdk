@@ -122,3 +122,29 @@ it("never compacts as a viewer, or past a member it could not read", async () =>
   expect(calls.filter((call) => call.method === "DELETE")).toEqual([]);
   expect((await members()).length).toBeGreaterThanOrEqual(before.length);
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("still compacts when the writer closes straight after open (sst-797f)", async () => {
+  const { log, members, pod, book } = await longLog();
+  const writer = new WorkbookCollaboration(log, pod.fetch, false);
+  await writer.open(book.snapshot);
+  // Close before the background compaction got past its first await.
+  await writer.destroy();
+  const after = await members();
+  expect(after).toContain(`${log}seed`);
+  expect(after).toHaveLength(2);
+});
+
+it("does not download the merged member it just wrote (sst-797f)", async () => {
+  const { log, members, open, calls } = await longLog();
+  const compactor = await open();
+  await (compactor as unknown as { compaction: Promise<void> }).compaction;
+  const after = await members();
+  expect(after).toHaveLength(2);
+  const merged = after.find((url) => url !== `${log}seed`) as string;
+  calls.length = 0;
+  await compactor.sync();
+  expect(calls.filter((call) => call.method === "GET" && call.url === merged)).toEqual([]);
+  expect(text(compactor)).toContain("Edit 8");
+  await compactor.destroy();
+});

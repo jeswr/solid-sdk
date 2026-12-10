@@ -337,12 +337,17 @@ export class WorkbookCollaboration {
   private async compact() {
     await this.provider.flush();
     const { pendingStructs, pendingDs } = this.doc.store;
-    if (this.stopped || this.retired || this.failure || this.skippedUpdates) return;
+    // A close right after open still compacts (destroy awaits this before it tears the
+    // provider down); a retired log or an unrepaired failure never does (sst-797f).
+    if (this.retired || this.failure || this.skippedUpdates) return;
     if (pendingStructs || pendingDs) return;
     const folded = [...this.readMembers].filter((url) => url !== this.seedUrl);
-    const merged = Y.encodeStateAsUpdate(this.doc);
-    if (merged.byteLength > COMPACT_MAX_BYTES) return;
-    const { url } = await this.provider.store.compact(merged, folded);
+    if (Y.encodeStateAsUpdate(this.doc).byteLength > COMPACT_MAX_BYTES) return;
+    // Write the merged member through the provider so it joins the provider's known
+    // members and the next sync does not download it again (sst-797f). The full state is
+    // a superset of every folded member, and only members read here are deleted after it.
+    const { url } = await this.provider.persistFullState();
+    for (const member of folded) await this.provider.store.deleteUpdate(member);
     for (const member of folded) this.readMembers.delete(member);
     this.readMembers.add(url);
   }
