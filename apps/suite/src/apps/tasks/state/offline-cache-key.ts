@@ -11,7 +11,8 @@ export const cacheKey = (webId: string, storageUrl: string) =>
  * What a purge keeps of one account's cache record: only the replay state (the pod ETags its
  * queued changes were confirmed as, and which queue entries applied). The shell keeps an account's
  * unsent changes at sign-out, and their replay after the next sign-in needs it (sst-3j3j). Cached
- * documents and listings are never kept. Undefined when there is nothing to keep.
+ * documents and listings are never kept, nor is the replay state (pod URLs and ETags) once the
+ * record says no Tasks change is queued. Undefined when there is nothing to keep.
  */
 export function replayStateOnly(raw: string | null): string | undefined {
   try {
@@ -19,13 +20,24 @@ export function replayStateOnly(raw: string | null): string | undefined {
       webId?: unknown;
       validators?: unknown;
       applied?: unknown;
+      queued?: unknown;
     } | null;
     const validators =
       record?.validators && typeof record.validators === "object" ? record.validators : {};
     const applied = Array.isArray(record?.applied) ? record.applied : [];
-    if (typeof record?.webId !== "string" || (!Object.keys(validators).length && !applied.length))
+    if (
+      typeof record?.webId !== "string" ||
+      record.queued === false ||
+      (!Object.keys(validators).length && !applied.length)
+    )
       return undefined;
-    return JSON.stringify({ webId: record.webId, documents: {}, validators, applied });
+    return JSON.stringify({
+      webId: record.webId,
+      documents: {},
+      validators,
+      applied,
+      ...(record.queued === true ? { queued: true } : {}),
+    });
   } catch {
     return undefined;
   }

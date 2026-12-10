@@ -227,17 +227,51 @@ export class TasksOffline {
       /* Missing, corrupt or unavailable cache is a miss. */
     }
   }
+  /**
+   * Whether this account's outbox holds Tasks changes, once it has been read. Recorded with the
+   * cache so a purge keeps the replay state only while a queued change needs it.
+   */
+  private queued: boolean | undefined;
+  /**
+   * Follow this account's outbox. Only Tasks queues Tasks changes, so a record saying none are
+   * queued stays true while Tasks is not running; one saying some are is kept conservatively.
+   */
+  readonly watchQueue = (outbox: Outbox): (() => void) => {
+    let read = false;
+    const check = () => {
+      if (!read) return;
+      const queued = outbox.pending().some((item) => item.guard?.tag === TASKS_REPLAY);
+      if (queued === this.queued) return;
+      this.queued = queued;
+      this.save();
+    };
+    const stop = outbox.on("change", check);
+    void outbox.ready.then(
+      () => {
+        read = true;
+        check();
+      },
+      () => {},
+    );
+    return () => {
+      read = false;
+      stop();
+    };
+  };
+  private replayRecord() {
+    return {
+      webId: this.options.webId,
+      validators: Object.fromEntries(this.validators),
+      applied: [...this.applied].slice(-APPLIED_LIMIT),
+      ...(this.queued === undefined ? {} : { queued: this.queued }),
+    };
+  }
   private save() {
     if (this.cleared) return;
     try {
       this.options.storage?.setItem(
         this.key,
-        JSON.stringify({
-          webId: this.options.webId,
-          documents: Object.fromEntries(this.documents),
-          validators: Object.fromEntries(this.validators),
-          applied: [...this.applied].slice(-APPLIED_LIMIT),
-        }),
+        JSON.stringify({ ...this.replayRecord(), documents: Object.fromEntries(this.documents) }),
       );
     } catch {
       /* Read caching is best effort; writes are durable in the shell outbox. */
@@ -245,7 +279,8 @@ export class TasksOffline {
   }
   /**
    * Drop the cached documents. The replay state of queued changes stays in storage: the shell
-   * keeps them across a switch or sign-out, and their replay needs it (sst-3j3j).
+   * keeps them across a switch or sign-out, and their replay needs it (sst-3j3j). It goes too
+   * when the outbox is known to hold no Tasks change.
    */
   clear() {
     this.cleared = true;
@@ -253,13 +288,7 @@ export class TasksOffline {
     this.versions.clear();
     this.changes.clear();
     try {
-      const kept = replayStateOnly(
-        JSON.stringify({
-          webId: this.options.webId,
-          validators: Object.fromEntries(this.validators),
-          applied: [...this.applied].slice(-APPLIED_LIMIT),
-        }),
-      );
+      const kept = replayStateOnly(JSON.stringify(this.replayRecord()));
       if (kept === undefined) this.options.storage?.removeItem(this.key);
       else this.options.storage?.setItem(this.key, kept);
     } catch {
@@ -322,15 +351,26 @@ export class TasksOffline {
     this.keepVersion(url, this.documents.get(url));
     if (body === null) this.documents.set(url, { body: "", etag, local, deleted: true });
     else this.documents.set(url, { body, etag, local, ...(wacAllow ? { wacAllow } : {}) });
+    await this.relist(parent, url, body !== null);
+    this.save();
+  }
+  /**
+   * Follow a landed write in the cached parent listing. Best effort: the write has already
+   * succeeded, so a listing that cannot be updated is dropped (the next read refetches it)
+   * rather than reported as the write's failure.
+   */
+  private async relist(parent: string, url: string, present: boolean) {
     const listing = this.documents.get(parent);
-    if (listing) {
+    if (!listing) return;
+    try {
       const dataset = await parse(parent, listing.body);
       const members = node(parent, dataset).iris(`${NS.LDP}contains`);
-      if (body === null) members.delete(url);
-      else members.add(url);
+      if (present) members.add(url);
+      else members.delete(url);
       this.documents.set(parent, { ...listing, body: await serialize(dataset) });
+    } catch {
+      this.documents.delete(parent);
     }
-    this.save();
   }
   /**
    * A write that goes straight to the pod (Issues, other pods, non-task documents). On success
@@ -349,14 +389,7 @@ export class TasksOffline {
     for (const key of [url, parent]) this.changes.set(key, (this.changes.get(key) ?? 0) + 1);
     this.documents.delete(url);
     // Auxiliary resources (ACLs, metadata) are never listed.
-    const listing = /\.(acl|meta)$/.test(url) ? undefined : this.documents.get(parent);
-    if (listing) {
-      const dataset = await parse(parent, listing.body);
-      const members = node(parent, dataset).iris(`${NS.LDP}contains`);
-      if (method === "DELETE") members.delete(url);
-      else members.add(url);
-      this.documents.set(parent, { ...listing, body: await serialize(dataset) });
-    }
+    if (!/\.(acl|meta)$/.test(url)) await this.relist(parent, url, method !== "DELETE");
     this.save();
     return response;
   }
