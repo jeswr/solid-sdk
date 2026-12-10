@@ -129,6 +129,7 @@ function pod() {
   });
   return {
     docs,
+    links,
     fetch,
     put,
     resource,
@@ -410,6 +411,92 @@ describe("revoking from the history", () => {
         "https://w3id.org/dpv#ConsentWithdrawn",
       ]);
     }
+  });
+
+  it("counts a 404 as gone only when the access document and folder listing agree (sst-67pi)", async () => {
+    const Notes = `${ROOT}notes/`;
+    // The file is deleted, so it answers 404 but still advertises its access document.
+    const deleted = (memory: ReturnType<typeof pod>) => {
+      memory.docs.delete(FILE);
+      const inner = memory.fetch.getMockImplementation() as typeof globalThis.fetch;
+      memory.fetch.mockImplementation(async (input, init = {}) =>
+        String(input) === FILE && init.method === "HEAD"
+          ? new Response(null, { status: 404, headers: { link: `<${FILE}.acl>; rel="acl"` } })
+          : inner(input, init),
+      );
+    };
+    const refused = async (memory: ReturnType<typeof pod>, entry: ActiveHistoryEntry) => {
+      const error = await revokeHistoryGrant(entry, options(memory)).catch((caught) => caught);
+      expect(error).toBeInstanceOf(HistoryRevokeError);
+      expect((error as HistoryRevokeError).gone).toEqual([]);
+      expect((error as HistoryRevokeError).failed.map((failure) => failure.url)).toEqual([FILE]);
+      expect(memory.writes()).not.toContain(GRANT);
+      expect(memory.writes()).not.toContain(RECEIPT);
+    };
+
+    // An orphan access document still answers, so the rule naming Bob may apply again.
+    let memory = pod();
+    let entry = await active(memory);
+    deleted(memory);
+    await refused(memory, entry);
+
+    // The folder above still lists it: a concealing 404, not a deletion.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    memory.put(Notes, `${PREFIXES} <> a ldp:Container; ldp:contains <plan.ttl>.`);
+    await refused(memory, entry);
+
+    // The folder above can't be read, so nothing corroborates the 404.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    memory.fail("GET", Notes, 403);
+    await refused(memory, entry);
+
+    // The folder above answers 404 to a read but its HEAD says it is there.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    memory.fail("GET", Notes, 404);
+    await refused(memory, entry);
+
+    // The access document can't be checked (500): not corroborated either.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.fail("HEAD", `${FILE}.acl`, 500);
+    await refused(memory, entry);
+
+    // Everything up to the storage root is gone: the root itself never counts as gone.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    memory.docs.delete(Notes);
+    memory.links.delete(Notes);
+    memory.fail("GET", ROOT, 404);
+    memory.fail("HEAD", ROOT, 404);
+    await refused(memory, entry);
+
+    // Access document gone and the folder no longer lists it: already revoked.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    expect((await revokeHistoryGrant(entry, options(memory))).alreadyGone).toEqual([FILE]);
+
+    // The whole folder was deleted too: corroborated by the storage root's listing.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    memory.docs.delete(Notes);
+    memory.links.delete(Notes);
+    expect((await revokeHistoryGrant(entry, options(memory))).alreadyGone).toEqual([FILE]);
   });
 
   it("reports an unreadable place as not removed, removes the rest, and can be retried", async () => {
