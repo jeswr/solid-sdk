@@ -37,7 +37,7 @@ type Create = (
 
 /** First wait before sending a capture again whose create got no answer while online. */
 export const CAPTURE_RETRY_MS = 2_000;
-const CAPTURE_RETRY_MAX_MS = 60_000;
+export const CAPTURE_RETRY_MAX_MS = 60_000;
 const DRAIN_LOCK = "suite.notes.capture-drain";
 
 function deviceStorage(): Storage | undefined {

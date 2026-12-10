@@ -3,7 +3,7 @@ import { Store } from "n3";
 import { expect, it, vi } from "vitest";
 import { ResourceWriteError } from "../src/apps/docs/lib/model/errors";
 import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
-import { createNotesStore } from "../src/apps/notes/lib/model/store";
+import { createNotesStore, MAX_CAPTURE_NAMES } from "../src/apps/notes/lib/model/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const POD = "https://notes.demo/";
@@ -82,4 +82,28 @@ it("refuses an invalid key and passes on other write failures", async () => {
       : createDemoPod({ root: POD }).fetch(input, init),
   );
   await expect(store.createOnce({ title: "y" }, KEY)).rejects.toBeInstanceOf(ResourceWriteError);
+});
+
+it("gives up after a bounded number of names when every one is taken (review D3)", async () => {
+  const { store, fetchImpl } = fixture();
+  await store.list("active");
+  const pod = fetchImpl.getMockImplementation() as typeof fetch;
+  // A server (or proxy) that refuses every create-only PUT and serves a body that is not this
+  // capture's note.
+  fetchImpl.mockImplementation(async (input, init) =>
+    init?.method === "PUT"
+      ? new Response(null, { status: 412 })
+      : String(input).includes("/loop-")
+        ? new Response("", { status: 200, headers: { "content-type": "text/turtle" } })
+        : pod(input, init),
+  );
+  const error = await store.createOnce({ title: "Loop" }, KEY).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(Error);
+  expect(error).not.toBeInstanceOf(TypeError);
+  expect(error).not.toBeInstanceOf(ResourceWriteError);
+  const puts = fetchImpl.mock.calls.filter(
+    ([url, init]) => init?.method === "PUT" && String(url).includes("/loop-"),
+  );
+  expect(puts).toHaveLength(MAX_CAPTURE_NAMES);
+  expect(String(puts.at(-1)?.[0])).toBe(`${POD}notes/loop-3f2a9c1e7b4d-${MAX_CAPTURE_NAMES}.ttl`);
 });

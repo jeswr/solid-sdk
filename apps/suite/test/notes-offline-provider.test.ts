@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { enqueueCapture, listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
 import { notesSnapshotKey } from "../src/apps/notes/lib/offline/snapshot";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
-import { CAPTURE_RETRY_MS } from "../src/apps/notes/state/offline";
+import { CAPTURE_RETRY_MAX_MS, CAPTURE_RETRY_MS } from "../src/apps/notes/state/offline";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { AccountsContext } from "../src/shell/session/accounts-context";
@@ -330,6 +330,33 @@ it("sends a capture whose answer was lost while online, without waiting for a re
   const saved = s.value.notes.find((note) => note.title === "Lost answer");
   expect(saved?.etag).not.toBeNull();
   expect(s.value.prefs.pinned).toEqual([saved?.url]);
+});
+
+it("keeps a capture waiting through a long outage while online, with no error, and sends it after", async () => {
+  const s = fixture();
+  await s.mount();
+  s.setMode("network");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      await s.value.create({ title: "Long outage" }, false, "default");
+    });
+    // Ten minutes of retries with no answer: the note keeps waiting, and nothing says it failed.
+    for (let step = 0; step < 10; step++)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CAPTURE_RETRY_MAX_MS);
+      });
+    expect(s.value.offline.queued.map((entry) => entry.error)).toEqual([undefined]);
+    expect(toasts.error).not.toHaveBeenCalled();
+    s.setMode("ok");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CAPTURE_RETRY_MAX_MS);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  await vi.waitFor(() => expect(s.value.offline.queued).toEqual([]));
+  expect(toasts.error).not.toHaveBeenCalled();
 });
 
 it("sends waiting captures after any load in which the pod answered", async () => {

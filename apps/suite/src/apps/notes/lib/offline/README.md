@@ -50,11 +50,13 @@ capture id as the note's `dct:identifier` (the document's instance id, kept acro
 and moves) and writes it with `If-None-Match: *`. When that name, or a suffixed name
 after it, holds the note with this identity (an earlier attempt whose answer was lost,
 or another tab), that note is adopted even if it was edited since; any other resource
-moves on to the next suffix. A note already in the pod is shown once, even before its
+moves on to the next suffix. After 20 names (`MAX_CAPTURE_NAMES`) it gives up with an
+error that is not a network failure, so the note is marked failed instead of retried for ever. A note already in the pod is shown once, even before its
 queue entry is removed.
 
-An unreachable pod stops the drain; after five drains in a row with no answer for the
-same note, it is marked failed so it can't hold later notes back. Any other failure
+An unreachable pod (only fetch's own rejection counts) stops the drain and leaves every
+note waiting, however long the outage lasts; the drain is tried again with a backoff, on
+reconnect and after every load that reached the pod. Any other failure
 marks the note, which then waits for Try again or Discard (with Undo) in the status line.
 Discard is disabled while notes are being sent, and the drain re-checks each entry
 before sending it, so a discarded note is never created. Image clean-up treats queued

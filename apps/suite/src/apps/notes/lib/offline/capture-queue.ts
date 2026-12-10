@@ -21,8 +21,6 @@ const entrySchema = z.object({
   colour: NoteColour,
   queuedAt: z.string(),
   error: z.string().optional(),
-  /** Drains in a row that this capture stopped because the pod gave no answer. */
-  stops: z.number().int().nonnegative().optional(),
 });
 export type QueuedCapture = z.infer<typeof entrySchema>;
 export type CaptureInput = QueuedCapture["input"];
@@ -37,7 +35,7 @@ const entryKey = (webId: string, id: string) => `${CAPTURE_QUEUE_PREFIX}${webId}
  */
 export function enqueueCapture(
   storage: QueueStorage,
-  capture: Omit<QueuedCapture, "version" | "error" | "stops">,
+  capture: Omit<QueuedCapture, "version" | "error">,
   makeRoom?: () => void,
 ): QueuedCapture {
   const entry = entrySchema.parse({ ...capture, version: 1 });
@@ -106,11 +104,6 @@ function stillQueued(storage: QueueStorage, entry: QueuedCapture): boolean {
 }
 
 const FAILED = "This note couldn't be added to your pod.";
-/**
- * A capture whose create gets no answer this many drains in a row is marked failed, so a
- * capture that can never be sent does not hold every later one back.
- */
-export const MAX_CAPTURE_STOPS = 5;
 
 export interface DrainResult {
   created: number;
@@ -121,7 +114,9 @@ export interface DrainResult {
 
 /**
  * Create queued captures in order. `create` must be idempotent for a capture id. An unreachable
- * pod stops the drain; any other failure marks that capture and continues with the next.
+ * pod stops the drain and leaves every capture waiting, however long the outage lasts: it is not
+ * the capture's fault, and `unreachable` must match only the fetch's own rejection, so one capture
+ * cannot hold the others back. Any other failure marks that capture and continues with the next.
  */
 export async function drainCaptureQueue(options: {
   storage: QueueStorage;
@@ -142,15 +137,12 @@ export async function drainCaptureQueue(options: {
       result.created++;
     } catch (error) {
       if (options.unreachable(error)) {
-        // A retry the person asked for starts counting again.
-        const stops = (entry.error === undefined ? (entry.stops ?? 0) : 0) + 1;
-        if (stops < MAX_CAPTURE_STOPS) {
-          update(options.storage, { ...entry, error: undefined, stops });
-          result.stopped = true;
-          break;
-        }
+        // A retry the person asked for goes back to waiting.
+        if (entry.error !== undefined) update(options.storage, { ...entry, error: undefined });
+        result.stopped = true;
+        break;
       }
-      update(options.storage, { ...entry, error: FAILED, stops: undefined });
+      update(options.storage, { ...entry, error: FAILED });
       result.failed++;
     }
   }
