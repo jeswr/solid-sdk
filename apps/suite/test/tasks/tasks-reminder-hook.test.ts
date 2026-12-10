@@ -164,6 +164,19 @@ describe("fired reminder store", () => {
     expect(await bare.firedReminderStore().claim("locked")).toBe(false);
     expect(await bare.firedReminderStore().claim("bare")).toBe(true);
   });
+  it("builds one durable store per tab and scopes each account's claims within it", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    const remove = vi.spyOn(Storage.prototype, "removeItem");
+    const { firedReminderStore } = await load();
+    const alice = firedReminderStore("alice");
+    const bob = firedReminderStore("bob");
+    expect(bob).not.toBe(alice);
+    // The legacy record is dropped once, when the tab's durable store is first built.
+    expect(remove).toHaveBeenCalledOnce();
+    expect(await alice.claim("same")).toBe(true);
+    expect(await bob.claim("same")).toBe(true);
+    expect(await alice.claim("same")).toBe(false);
+  });
   it("is shared per tab and falls back to memory without IndexedDB", async () => {
     vi.stubGlobal("indexedDB", undefined);
     const { firedReminderStore } = await load();
@@ -803,6 +816,18 @@ describe("useReminderScheduler", () => {
     // Leaving Tasks keeps bob's own notification (review F6).
     await act(async () => root.render(null));
     expect(notices.map((item) => item.close.mock.calls.length)).toEqual([1, 0, 0, 1]);
+    // The worker no longer lists it, so only the handle adopted at mount can close it when
+    // Tasks starts for another account and retires bob's reminders.
+    registration.getNotifications.mockResolvedValue([]);
+    toast.dismiss.mockClear();
+    function Carol() {
+      useReminderScheduler(source, vi.fn(), undefined, "carol");
+      return null;
+    }
+    await act(async () => root.render(createElement(Carol)));
+    await flush();
+    expect(notices.map((item) => item.close.mock.calls.length)).toEqual([1, 1, 0, 1]);
+    expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(event.tag);
   });
 
   it("keeps reminders on screen when Tasks unmounts, and retires them when the account changes (review F6)", async () => {
