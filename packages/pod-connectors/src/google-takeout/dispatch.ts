@@ -265,8 +265,9 @@ export async function importArchive(
       doc: NormalisedDoc;
       product: Product;
       subjects: Set<string>;
-      /** `Records.json` only: the time its points cover. */
+      /** `Records.json` only: the time its points cover and the starts of the stays it derived. */
       window?: readonly [number, number];
+      derived?: ReadonlySet<number>;
     }
   >();
   const cappedProducts = new Set<Product>();
@@ -340,6 +341,7 @@ export async function importArchive(
     doc: NormalisedDoc,
     product: Product,
     window?: readonly [number, number],
+    derived?: ReadonlySet<number>,
   ) => {
     if (!incomplete.has(product)) {
       const subjects = new Set<string>();
@@ -358,6 +360,7 @@ export async function importArchive(
           product,
           subjects,
           window,
+          derived,
         });
     }
     if (doc.dataset.size) await ctx.write({ ...doc, writeMode: "merge" });
@@ -484,8 +487,9 @@ export async function importArchive(
               }
               // Edge stays continue the stored stays they fall inside (read before any write).
               const stays = await adoptStoredEdges(result, ctx, ctx.read);
+              const derived = new Set(stays.map((stay) => stay.start));
               for (const doc of stayDocuments(stays, semanticVisits, ctx))
-                await snapshot(doc, product, result.window);
+                await snapshot(doc, product, result.window, derived);
             },
           );
         }
@@ -611,16 +615,18 @@ export async function importArchive(
     },
     ordered,
   );
-  for (const { doc, product, subjects, window } of snapshots.values()) {
+  for (const { doc, product, subjects, window, derived } of snapshots.values()) {
     if (incomplete.has(product)) continue;
     const existing = await ctx.read(doc.slug);
-    // Records.json speaks only for the time its points cover: a stored stay that starts
-    // before the first point or ends after the last is kept whether this file has it or not.
+    // Records.json speaks only for its window and for the stays it derived: any other stored
+    // stay that starts before the window or ends after it is kept.
     const keep =
       window && existing
         ? new Set([
             ...subjects,
-            ...staysToKeep(existing, ctx.resolve(doc.slug), window).map((s) => `NamedNode:${s}`),
+            ...staysToKeep(existing, ctx.resolve(doc.slug), window, derived).map(
+              (s) => `NamedNode:${s}`,
+            ),
           ])
         : subjects;
     if (!keep.size) {

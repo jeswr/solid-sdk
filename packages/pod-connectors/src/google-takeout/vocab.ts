@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Claude Fable 5.2 (place-visit getters for stored stays)
+// AUTHORED-BY Claude Fable 5.2 (place-visit reader for stored stays)
 import {
   LiteralAs,
   LiteralFrom,
@@ -15,29 +15,33 @@ export class PlaceVisit extends PodThing {
   set address(value: string | undefined) {
     OptionalAs.object(this, `${SCHEMA}address`, value, LiteralFrom.string);
   }
-  get latitude(): number | undefined {
-    return OptionalFrom.subjectPredicate(this, `${SCHEMA}latitude`, LiteralAs.number);
-  }
   set latitude(value: number | undefined) {
     OptionalAs.object(this, `${SCHEMA}latitude`, value, LiteralFrom.double);
-  }
-  get longitude(): number | undefined {
-    return OptionalFrom.subjectPredicate(this, `${SCHEMA}longitude`, LiteralAs.number);
   }
   set longitude(value: number | undefined) {
     OptionalAs.object(this, `${SCHEMA}longitude`, value, LiteralFrom.double);
   }
-  get start(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, `${SCHEMA}startTime`, LiteralAs.date);
-  }
   set start(value: Date | undefined) {
     OptionalAs.object(this, `${SCHEMA}startTime`, value, LiteralFrom.dateTime);
   }
-  get end(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, `${SCHEMA}endTime`, LiteralAs.date);
-  }
   set end(value: Date | undefined) {
     OptionalAs.object(this, `${SCHEMA}endTime`, value, LiteralFrom.dateTime);
+  }
+  /**
+   * What a stored visit holds, for reconciling stays: start and end (epoch milliseconds),
+   * latitude and longitude. `NaN` for a value that is absent; a malformed literal throws.
+   */
+  stored(): [start: number, end: number, latitude: number, longitude: number] {
+    const time = (term: string) =>
+      OptionalFrom.subjectPredicate(this, `${SCHEMA}${term}`, LiteralAs.date)?.getTime();
+    const degrees = (term: string) =>
+      OptionalFrom.subjectPredicate(this, `${SCHEMA}${term}`, LiteralAs.number);
+    return [
+      time("startTime") ?? Number.NaN,
+      time("endTime") ?? Number.NaN,
+      degrees("latitude") ?? Number.NaN,
+      degrees("longitude") ?? Number.NaN,
+    ];
   }
 }
 export class FitDay extends ExerciseAction {

@@ -433,8 +433,9 @@ describe("Records.json sink", () => {
       expect(result).toEqual({
         skipped: 0,
         stays,
-        // The file speaks for 09:00–11:30; its first stay starts and its last stay ends there.
-        window: [stays[0]?.start, stays[1]?.end],
+        // Points are five minutes apart; the window runs from the second to the second-to-last
+        // (09:05–11:25), so neither the first nor the last record alone sets a bound.
+        window: [(stays[0]?.start as number) + 5 * MINUTE, (stays[1]?.end as number) - 5 * MINUTE],
         heads: [stays[0]],
         tails: [stays[1]],
       });
@@ -466,6 +467,72 @@ describe("Records.json sink", () => {
     ]);
   });
 
+  it("does not let a device's first or last record alone set the window", async () => {
+    const points = dwell(place(0), "2026-06-12T09:00:00Z", 30).map(record);
+    const clean = await sink(recordsJson(points));
+    const nine = Date.parse("2026-06-12T09:00:00Z");
+    expect(clean?.window).toEqual([nine + 5 * MINUTE, nine + 25 * MINUTE]);
+    const stay = { start: nine, end: nine + 30 * MINUTE, latitude: 1, longitude: 2 };
+    expect(clean).toMatchObject({ stays: [stay], heads: [stay], tails: [stay], skipped: 0 });
+    // One wrong clock reading at either end of a time-ordered file: nothing is counted (an
+    // edge record has one neighbour, so it cannot be judged), and the window does not move
+    // past the real records. The stay next to the wrong record is still the head or tail.
+    const wrong = (at: string) => record({ ...place(7), at });
+    const early = await sink(recordsJson([wrong("2000-01-01T00:00:05Z"), ...points]));
+    expect(early).toMatchObject({ stays: [stay], heads: [stay], tails: [stay], skipped: 0 });
+    expect(early?.window).toEqual([nine, nine + 25 * MINUTE]);
+    const late = await sink(recordsJson([...points, wrong("2098-01-01T00:00:00Z")]));
+    expect(late).toMatchObject({ stays: [stay], heads: [stay], tails: [stay], skipped: 0 });
+    expect(late?.window).toEqual([nine + 5 * MINUTE, nine + 30 * MINUTE]);
+    const both = await sink(
+      recordsJson([wrong("2000-01-01T00:00:05Z"), ...points, wrong("2098-01-01T00:00:00Z")]),
+    );
+    expect(both?.window).toEqual([nine, nine + 30 * MINUTE]);
+    // A stay that starts at a later point than the second is not a head.
+    const moved = await sink(
+      recordsJson([
+        record({ ...place(7), at: "2026-06-12T08:00:00Z" }),
+        record({ ...place(6), at: "2026-06-12T08:30:00Z" }),
+        ...points,
+      ]),
+    );
+    expect(moved).toMatchObject({ stays: [stay], heads: [], tails: [stay] });
+    // Two records, or a device with one record, give no usable window: nothing can be pruned.
+    const two = await sink(recordsJson(points.slice(0, 2)));
+    expect(two?.window).toEqual([nine + 5 * MINUTE, nine]);
+    const lone = await sink(recordsJson(points.slice(0, 1)));
+    expect(lone?.window).toEqual([Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]);
+    const other = await sink(
+      recordsJson([...points, { ...wrong("2098-01-01T00:00:00Z"), deviceTag: 9 }]),
+    );
+    expect(other).toMatchObject({ stays: [stay], heads: [stay], tails: [stay], skipped: 0 });
+    expect(other?.window).toEqual(clean?.window);
+  });
+
+  it("gives a head only to the device whose points open the window", async () => {
+    const tagged = (tag: number, index: number, from: string, minutes: number) =>
+      dwell(place(index), from, minutes).map((point) => ({ ...record(point), deviceTag: tag }));
+    const first = tagged(1, 0, "2026-06-12T08:00:00Z", 240);
+    const second = tagged(2, 0, "2026-06-12T09:02:00Z", 120);
+    const eight = Date.parse("2026-06-12T08:00:00Z");
+    const whole = { start: eight, end: eight + 240 * MINUTE, latitude: 1, longitude: 2 };
+    const inner = { ...whole, start: eight + 62 * MINUTE, end: eight + 182 * MINUTE };
+    const ordered = [...first, ...second].sort((a, b) =>
+      (a.timestamp as string).localeCompare(b.timestamp as string),
+    );
+    for (const records of [ordered, [...first, ...second], [...second, ...first]]) {
+      // Whatever the order of the devices in the file, the one that starts mid-file has no head.
+      const result = await sink(recordsJson(records));
+      expect(result).toMatchObject({ stays: [whole, inner], heads: [whole], skipped: 0 });
+      expect(result?.tails).toHaveLength(2);
+      expect(result?.window).toEqual([eight + 5 * MINUTE, eight + 235 * MINUTE]);
+    }
+    // Two devices whose second points coincide: the one seen first in the file leads.
+    const twin = tagged(3, 4, "2026-06-12T08:00:00Z", 240);
+    const tie = await sink(recordsJson([...twin, ...first]));
+    expect(tie?.heads).toEqual([{ ...whole, latitude: place(4).lat }]);
+  });
+
   it("counts records and stays beyond their caps", async () => {
     const day = SYNTHETIC_DAY.map(record);
     const firstStay = dwell(place(0), "2026-06-12T09:00:00Z", 60).length;
@@ -479,7 +546,7 @@ describe("Records.json sink", () => {
     expect(none).toEqual({
       stays: [],
       skipped: 2,
-      window: [Date.parse("2026-06-12T09:00:00Z"), Date.parse("2026-06-12T11:30:00Z")],
+      window: [Date.parse("2026-06-12T09:05:00Z"), Date.parse("2026-06-12T11:25:00Z")],
       heads: [],
       tails: [],
     });
@@ -518,8 +585,11 @@ describe("Records.json sink", () => {
         expected[0],
         { ...expected[1], start: nine + 60_000, end: nine + 121 * 60_000 },
       ]);
-      expect(result?.heads).toHaveLength(2);
+      // Only the device whose points open the window has a head; each device has a tail.
+      expect(result?.heads).toEqual([expected[0]]);
       expect(result?.tails).toHaveLength(2);
+      // From the second point of the first device to the second-to-last of the second.
+      expect(result?.window).toEqual([nine + 5 * MINUTE, nine + 116 * MINUTE]);
     }
     // One track (the same tag throughout) still alternates between the places: no stay.
     const one = await sink(recordsJson(interleave(tagged(0, 5), shifted(tagged(4, 5)))));
@@ -629,6 +699,14 @@ describe("stored stays", () => {
     expect(kept("10:30", "11:30")).toEqual(["a", "b"]);
     // Unreadable stay subjects are never removed.
     expect(staysToKeep(stored, document, [0, Number.MAX_SAFE_INTEGER])).toHaveLength(3);
+    // A stay the file derived (by start time) is the file's to remove outside the window too.
+    const derived = (first: string, last: string, ...starts: string[]) =>
+      staysToKeep(stored, document, [at(first), at(last)], new Set(starts.map(at)))
+        .map((subject) => subject.split("#stay-")[1])
+        .filter((id) => id === "a" || id === "b");
+    expect(derived("10:30", "11:30", "09:00")).toEqual(["b"]);
+    expect(derived("10:30", "11:30", "09:00", "12:00")).toEqual([]);
+    expect(derived("10:30", "11:30", "09:01")).toEqual(["a", "b"]);
   });
 
   it("continues a stored stay at either edge of the file, and only there", async () => {
@@ -643,20 +721,27 @@ describe("stored stays", () => {
       latitude,
       longitude: 2,
     });
-    const adopt = (stays: Stay[], heads: Stay[], tails: Stay[]) =>
-      adoptStoredEdges({ stays, heads, tails }, { resolve }, read);
+    const window = [at("09:25"), at("16:00")] as const;
+    const adopt = (stays: Stay[], heads: Stay[], tails: Stay[], opens = window[0]) =>
+      adoptStoredEdges({ stays, heads, tails, window: [opens, window[1]] }, { resolve }, read);
     // Head inside stored stay `a`: takes its start; the later end wins.
     const head = stay("09:30", "10:30");
     expect(await adopt([head], [head], [])).toEqual([stay("09:00", "10:30")]);
     const short = stay("09:30", "09:50");
     expect(await adopt([short], [short], [short])).toEqual([stay("09:00", "10:00")]);
+    // The stored end is later than the head's own: it is kept without the tail rule too.
+    expect(await adopt([short], [short], [])).toEqual([stay("09:00", "10:00")]);
     // Each document is read once per file, and the previous month is consulted.
-    expect(reads).toEqual([
-      "location/takeout/Records/2026-06.ttl",
-      "location/takeout/Records/2026-05.ttl",
-      "location/takeout/Records/2026-06.ttl",
-      "location/takeout/Records/2026-05.ttl",
-    ]);
+    expect(reads).toEqual(
+      [1, 2, 3].flatMap(() => [
+        "location/takeout/Records/2026-06.ttl",
+        "location/takeout/Records/2026-05.ttl",
+      ]),
+    );
+    // A stored stay that began inside the file's window (at its first millisecond or later)
+    // is never continued: the file derives or prunes that stay itself.
+    expect(await adopt([head], [head], [], at("09:00"))).toEqual([head]);
+    expect(await adopt([head], [head], [], at("09:00") + 1)).toEqual([stay("09:00", "10:30")]);
     // Not a head, starting exactly at the stored start, after the stored end, or elsewhere.
     expect(await adopt([head], [], [])).toEqual([head]);
     const exact = stay("09:00", "09:20");
@@ -679,7 +764,7 @@ describe("stored stays", () => {
     );
     expect(
       await adoptStoredEdges(
-        { stays: [head], heads: [head], tails: [] },
+        { stays: [head], heads: [head], tails: [], window },
         { resolve },
         async (slug) => (slug.endsWith("2026-06.ttl") ? two : undefined),
       ),
@@ -1043,6 +1128,153 @@ describe("Takeout Records.json import", () => {
     expect(objects(pod, january, joined, `${SCHEMA}endTime`).map(Date.parse)).toEqual([
       Date.parse("2026-02-01T03:00:00Z"),
     ]);
+  });
+
+  const deviceRecords = (
+    tag: number,
+    ...stays: readonly (readonly [
+      spot: number | { lat: number; lng: number },
+      from: string,
+      minutes: number,
+    ])[]
+  ) =>
+    stays.flatMap(([spot, from, minutes]) =>
+      dwell(typeof spot === "number" ? place(spot) : spot, from, minutes).map((point) => ({
+        ...record(point),
+        deviceTag: tag,
+      })),
+    );
+  const inTimeOrder = (records: Record<string, unknown>[]) =>
+    zipFile({
+      [RECORDS]: recordsJson(
+        [...records].sort(
+          (a, b) => Date.parse(a.timestamp as string) - Date.parse(b.timestamp as string),
+        ),
+      ),
+    });
+  const stored = (pod: Pod) =>
+    stayUrls(pod).flatMap((url) =>
+      [...pod.dataset(url)]
+        .filter((quad) => !quad.predicate.value.startsWith(PROV))
+        .map((quad) => `${quad.subject.value} ${quad.predicate.value} ${quad.object.value}`)
+        .sort(),
+    );
+
+  it("re-imports an identical two-device file without removing or changing a stay", async () => {
+    // Two devices at one place: the second first reports at 09:02, inside the first's stay.
+    const file = () =>
+      inTimeOrder([
+        ...deviceRecords(1, [0, "2026-02-10T08:00:00Z", 240], [3, "2026-02-12T09:00:00Z", 60]),
+        ...deviceRecords(2, [0, "2026-02-10T09:02:00Z", 120]),
+      ]);
+    const ids = [
+      "2026-02.ttl#stay-20260210T080000000Z",
+      "2026-02.ttl#stay-20260210T090200000Z",
+      "2026-02.ttl#stay-20260212T090000000Z",
+    ];
+    const { pod, report } = await fileImport(googleTakeoutFileAdapter, file());
+    expect(report.skipped).toBeUndefined();
+    expect(stayIds(pod)).toEqual(ids);
+    const before = stored(pod);
+    for (let round = 0; round < 2; round++) {
+      const again = await fileImport(googleTakeoutFileAdapter, file(), { pod });
+      expect(again.report.skipped).toBeUndefined();
+      expect(again.report.unsupported).toBeUndefined();
+      expect(stayIds(pod)).toEqual(ids);
+      expect(stored(pod)).toEqual(before);
+    }
+  });
+
+  it("does not merge a second device's stay into a stored stay of the first", async () => {
+    const one = deviceRecords(1, [0, "2026-02-10T08:00:00Z", 240]);
+    const { pod } = await fileImport(googleTakeoutFileAdapter, inTimeOrder(one));
+    expect(stayIds(pod)).toEqual(["2026-02.ttl#stay-20260210T080000000Z"]);
+    const before = stored(pod);
+    // The second device dwells 133 m away from 09:02 to 19:02; the first left at 12:00.
+    const near = { lat: 1.0012, lng: 2 };
+    const { report } = await fileImport(
+      googleTakeoutFileAdapter,
+      inTimeOrder([...one, ...deviceRecords(2, [near, "2026-02-10T09:02:00Z", 600])]),
+      { pod },
+    );
+    expect(report.skipped).toBeUndefined();
+    expect(stayIds(pod)).toEqual([
+      "2026-02.ttl#stay-20260210T080000000Z",
+      "2026-02.ttl#stay-20260210T090200000Z",
+    ]);
+    const [url] = stayUrls(pod) as [string];
+    const end = (id: string) =>
+      objects(pod, url, `${url}#stay-${id}`, `${SCHEMA}endTime`).map(Date.parse);
+    // Each device keeps its own stay: 08:00–12:00 is unchanged, 09:02–19:02 is separate.
+    expect(end("20260210T080000000Z")).toEqual([Date.parse("2026-02-10T12:00:00Z")]);
+    expect(end("20260210T090200000Z")).toEqual([Date.parse("2026-02-10T19:02:00Z")]);
+    expect(stored(pod).filter((line) => line.includes("T080000000Z"))).toEqual(before);
+  });
+
+  it("keeps stored stays when a later export's first record has a wrong early time", async () => {
+    const { pod } = await fileImport(
+      googleTakeoutFileAdapter,
+      exportOf(
+        [0, "2026-01-05T09:00:00Z"],
+        [1, "2026-01-25T08:00:00Z", 240],
+        [2, "2026-02-10T09:00:00Z"],
+      ),
+    );
+    const before = stayIds(pod);
+    const january = stored(pod).filter((line) => line.includes("2026-01.ttl"));
+    expect(before).toHaveLength(3);
+    // Auto-delete cut the start to 10:00 on 25 January; the first record is stamped 2000.
+    const later = () =>
+      zipFile({
+        [RECORDS]: recordsJson(
+          [
+            { ...place(7), at: "2000-01-01T00:00:05Z" },
+            ...dwell(place(1), "2026-01-25T10:00:00Z", 120),
+            ...dwell(place(2), "2026-02-10T09:00:00Z", 30),
+            ...dwell(place(3), "2026-03-10T09:00:00Z", 30),
+          ].map(record),
+        ),
+      });
+    for (let round = 0; round < 2; round++) {
+      const { report } = await fileImport(googleTakeoutFileAdapter, later(), { pod });
+      expect(report.skipped).toBeUndefined();
+      expect(report.unsupported).toBeUndefined();
+      // Nothing deleted, the cut stay keeps its id and extent, and no 10:00 stay is added.
+      expect(stayIds(pod)).toEqual([...before, "2026-03.ttl#stay-20260310T090000000Z"]);
+      expect(stored(pod).filter((line) => line.includes("2026-01.ttl"))).toEqual(january);
+    }
+  });
+
+  it("keeps stored stays when an older export's last record has a wrong late time", async () => {
+    const { pod } = await fileImport(
+      googleTakeoutFileAdapter,
+      exportOf(
+        [0, "2026-03-05T09:00:00Z"],
+        [1, "2026-03-10T09:00:00Z", 60],
+        [2, "2026-03-20T09:00:00Z"],
+        [3, "2026-03-28T09:00:00Z"],
+      ),
+    );
+    const before = stored(pod);
+    expect(stayIds(pod)).toHaveLength(4);
+    // The older export ends at 09:20 on 10 March; its last record is stamped 2098.
+    const { report } = await fileImport(
+      googleTakeoutFileAdapter,
+      zipFile({
+        [RECORDS]: recordsJson(
+          [
+            ...dwell(place(0), "2026-03-05T09:00:00Z", 30),
+            ...dwell(place(1), "2026-03-10T09:00:00Z", 20),
+            { ...place(7), at: "2098-01-01T00:00:00Z" },
+          ].map(record),
+        ),
+      }),
+      { pod },
+    );
+    expect(report.skipped).toBeUndefined();
+    expect(report.unsupported).toBeUndefined();
+    // The stays of 20 and 28 March remain, and the stay the file cuts short keeps its end.
+    expect(stored(pod)).toEqual(before);
   });
 
   it("imports the stays of two devices of one account", async () => {
