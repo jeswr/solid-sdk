@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 /**
  * The MV3 background service worker — the session manager + message router + the one
  * holder of the access token. It:
@@ -50,6 +51,8 @@ import type {
   RevokeGrantRequest,
   SessionState,
   SetClientIdRequest,
+  SettingsRequest,
+  SettingsResponse,
   WorkerRequest,
 } from '../shared/messages';
 import { setSignedInIcon, setSignedOutIcon } from './action-icon';
@@ -106,11 +109,13 @@ import { makeFormFillFetch } from './formfill-fetch';
 import { syncOriginFetchInjection } from './global-fetch-register';
 import { profileAuthority } from './profile-authority';
 import {
+  loadClientIdMode,
   loadClientIds,
   loadRecentAccounts,
   rememberAccount,
   type StoredSession,
   saveClientId,
+  saveClientIdMode,
 } from './session-store';
 import { registerSidePanel } from './side-panel';
 
@@ -1254,6 +1259,49 @@ function isExtensionContext(sender: MessageSender | undefined): boolean {
 }
 
 /**
+ * Whether a message comes from this extension's own top-level settings page. Stricter than
+ * {@link isExtensionContext}, which it also requires: Chrome must attest this extension's
+ * id, its exact origin and the settings document's URL, in the top frame. A content script
+ * carries this extension's id but the web page's origin and URL, so it fails; another
+ * extension has a different id and origin (and could only arrive through Chrome's
+ * external-message events, which this worker never registers). When Chrome reports the tab, it
+ * must be showing the settings page itself.
+ */
+function isSettingsPage(sender: chrome.runtime.MessageSender | undefined): boolean {
+  const extensionOrigin = `chrome-extension://${chrome.runtime.id}`;
+  const settingsUrl = `${extensionOrigin}/options/options.html`;
+  const documentUrl = (url: string | undefined) => url?.split(/[?#]/)[0];
+  return (
+    isExtensionContext(sender) &&
+    sender?.id === chrome.runtime.id &&
+    sender.origin === extensionOrigin &&
+    documentUrl(sender.url) === settingsUrl &&
+    !sender.frameId &&
+    (!sender.tab || documentUrl(sender.tab.url) === settingsUrl)
+  );
+}
+
+/**
+ * Read or change the extension's settings. A change writes only the stored mode: it is
+ * read by the next sign-in (`initiateLogin`), while signed-in profiles keep the client
+ * identity recorded in their own session.
+ */
+async function handleSettings(
+  message: SettingsRequest,
+  sender: chrome.runtime.MessageSender | undefined,
+): Promise<SettingsResponse> {
+  if (!isSettingsPage(sender)) return { error: 'Settings require the extension settings page.' };
+  try {
+    if (message.type === 'SOLID_SETTINGS_SET_CLIENT_ID_MODE') {
+      await saveClientIdMode(message.clientIdMode);
+    }
+    return { ok: true, clientIdMode: await loadClientIdMode() };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Settings are unavailable.' };
+  }
+}
+
+/**
  * Answer `SOLID_GET_STATE`. The extension's OWN contexts (popup/side panel) get the full
  * session view. A WEB PAGE gets identity (WebID + profile) ONLY if its verified+granted
  * origin holds a grant — otherwise the PII is withheld (design §4.3 "PII broadcast"): a page
@@ -2165,6 +2213,10 @@ chrome.runtime.onMessage.addListener(
       case 'SOLID_ORIGIN_GRANT_PROFILE':
       case 'SOLID_ORIGIN_GRANT_EXPIRY':
         respond(handleOriginGrants(message, sender));
+        return true;
+      case 'SOLID_SETTINGS_GET':
+      case 'SOLID_SETTINGS_SET_CLIENT_ID_MODE':
+        respond(handleSettings(message, sender));
         return true;
       case 'SOLID_PROFILES_LIST':
       case 'SOLID_PROFILE_ADD':
