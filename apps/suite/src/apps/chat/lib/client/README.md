@@ -24,8 +24,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   their stable IDs and timestamps; any active Chat tab flushes waiting sends after hydration on
   mount, on `online`, and whenever the queue changes with entries waiting or left mid-send by a
   closed tab. Offline failures stay "Sending…" until reconnection; any failure while online
-  (including 5xx, 429, fetch errors and pod discovery) fails the row, which waits for Retry or
-  Discard. The pod client is created once per connection. Without a working IndexedDB (no
+  (including 5xx, 429, fetch errors and pod discovery) fails the row, which shows Retry and
+  Discard. Transient ones (fetch errors, 429, 5xx, a failed discovery) are also retried
+  automatically after 2, 4, 8 and 16 seconds (`AUTO_RETRY_DELAYS_MS`); a delivery or the
+  person's Retry starts that sequence over. Other failures (a 4xx) wait for the person. The pod client is created once per connection. Without a working IndexedDB (no
   factory, a failed open, or a failed enqueue) rows are kept in memory and sent directly, with
   the same Retry and Discard. Legacy localStorage queues are imported once (including failed
   status); a rejected entry is skipped, and every processed per-room key, including empty,

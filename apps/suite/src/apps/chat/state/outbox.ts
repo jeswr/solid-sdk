@@ -5,6 +5,7 @@ import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import type { Outbox, OutboxItem } from "@jeswr/suite-sdk/offline";
 import type { ChatClient, Message } from "../lib/client";
+import { classifyChatError } from "../lib/client/errors";
 import { ChatModelError, messageSubject, roomContainer } from "../lib/model";
 import { DAY_DOCUMENT, landedAs } from "../lib/timeline";
 import { ChatLocalState } from "./local-state";
@@ -60,6 +61,13 @@ const invalidDestination = (error: unknown) =>
   (error instanceof StorageError && (error.code === "scope" || error.code === "bad-request"));
 /** How often rows waiting on an unusable session check whether it is usable again. */
 const SESSION_POLL_MS = 2000;
+/**
+ * A failure that may pass on its own (a fetch error, 429 or 5xx) still shows Retry at once, and
+ * is also retried automatically after 2, 4, 8 and 16 seconds (#601 F9). Other failures (a 4xx,
+ * a refused write) wait for the person.
+ */
+export const AUTO_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000] as const;
+const transient = (error: unknown) => classifyChatError(error) === "unreachable";
 const documentOf = (item: Outgoing) => item.id.split("#")[0]!;
 /** The client options that deliver an entry under its own ID and time, in its thread. */
 const sendOptions = (item: Outgoing) => ({
@@ -109,6 +117,10 @@ export class ChatOutbox {
   private waker: ReturnType<typeof setTimeout> | undefined;
   /** True once the queue was disconnected (or before it first connects): no timer may be armed. */
   private closed = true;
+  /** Rows that failed transiently, for the automatic retry; and that retry's timer and count. */
+  private transientFailures = new Set<string>();
+  private retrier: ReturnType<typeof setTimeout> | undefined;
+  private autoRetries = 0;
   ready: Promise<void> = Promise.resolve();
   constructor(
     private client: Pick<ChatClient, "send" | "webId" | "storageUrl">,
@@ -384,7 +396,10 @@ export class ChatOutbox {
       return storage;
     } catch (error) {
       this.storages.delete(connection);
-      if (this.online() && this.active()) this.setUnreachable(connection, true);
+      if (this.online() && this.active()) {
+        this.setUnreachable(connection, true);
+        if (transient(error)) this.retryLater();
+      }
       throw error;
     }
   }
@@ -406,6 +421,8 @@ export class ChatOutbox {
   }
   private delivered(item: Outgoing, message: Message) {
     this.forget(item);
+    this.transientFailures.delete(item.id);
+    this.autoRetries = 0;
     // A record the SDK could not drop is replayed again and reports the same duplicate: the
     // message was already announced once.
     const announced = this.settled.has(item.id);
@@ -468,13 +485,15 @@ export class ChatOutbox {
         message = duplicateOf(item, error);
       }
       this.delivered(item, message);
-    } catch {
+    } catch (error) {
       // Offline rows wait for reconnection, unless nothing would keep them over a reload; any
       // failure while online offers Retry and Discard.
+      const online = this.online() && this.active();
       this.patch(item.id, (entry) => ({
         ...entry,
-        status: (this.online() && this.active()) || entry.unsaved ? "failed" : "sending",
+        status: online || entry.unsaved ? "failed" : "sending",
       }));
+      if (online && transient(error)) this.failedTransiently(item.id);
     }
   }
   /** Open storage and register the delegate only after React commits. */
@@ -530,12 +549,13 @@ export class ChatOutbox {
           if (!isDuplicate(error)) {
             // Offline, or the account left (or this queue was retired) mid-replay: the SDK keeps
             // the entry waiting. Otherwise every failure (5xx, 429 and fetch errors included)
-            // fails the row so Retry and Discard show.
+            // fails the row so Retry and Discard show; transient ones are also retried later.
             if (signal.aborted || fenced()) throw network();
             if (this.session() !== started) {
               this.interrupted = true;
               throw network();
             }
+            if (transient(error)) this.failedTransiently(item.id);
             throw new Error(error instanceof Error ? error.message : "Couldn't send the message");
           }
           message = duplicateOf(item, error);
@@ -655,6 +675,32 @@ export class ChatOutbox {
   private stopWaiting() {
     clearTimeout(this.waker);
     this.waker = undefined;
+    clearTimeout(this.retrier);
+    this.retrier = undefined;
+  }
+  private failedTransiently(id: string) {
+    this.transientFailures.add(id);
+    this.retryLater();
+  }
+  /** Arm the next automatic retry, unless one is armed or every delay was spent (#601 F9). */
+  private retryLater() {
+    if (this.closed || this.retrier || this.autoRetries >= AUTO_RETRY_DELAYS_MS.length) return;
+    this.retrier = setTimeout(
+      () => {
+        this.retrier = undefined;
+        if (!this.closed) void this.autoRetry();
+      },
+      AUTO_RETRY_DELAYS_MS[this.autoRetries++],
+    );
+  }
+  /** Resume a failed discovery and waiting rows, then retry each row that failed transiently. */
+  private async autoRetry() {
+    await this.flush();
+    for (const id of [...this.transientFailures]) {
+      this.transientFailures.delete(id);
+      if (this.entries.some((entry) => entry.id === id && entry.status === "failed"))
+        await this.retryRow(id);
+    }
   }
   /** True only after a replay pass that changed the queue, so failures and holds never spin. */
   private async flushOnce(): Promise<boolean> {
@@ -689,7 +735,12 @@ export class ChatOutbox {
     }
     return replayed;
   }
-  retry = async (id: string): Promise<void> => {
+  /** The person's Retry: automatic retries start over for later transient failures. */
+  retry = (id: string): Promise<void> => {
+    this.autoRetries = 0;
+    return this.retryRow(id);
+  };
+  private retryRow = async (id: string): Promise<void> => {
     await this.ready;
     const item = this.entries.find((entry) => entry.id === id);
     if (!item) return;
