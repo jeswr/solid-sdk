@@ -1,12 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { DataFactory, parse } from "../../src/apps/tasks/lib/model/rdf";
+import { DataFactory, NS, parse } from "../../src/apps/tasks/lib/model/rdf";
 import { type StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TaskItem } from "../../src/apps/tasks/lib/model/task";
 import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
-import { createDemoPod, type DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
+import { createDemoPod, type DemoPod, type DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
@@ -36,7 +37,7 @@ test.beforeEach(async ({ page }) => {
 });
 async function seed(
   page: Page,
-  arrange: (store: TaskStore, inbox: StoredProject) => Promise<void>,
+  arrange: (store: TaskStore, inbox: StoredProject, pod: DemoPod) => Promise<void>,
 ) {
   const pod = createDemoPod({
     root: DEMO_ROOT,
@@ -51,7 +52,7 @@ async function seed(
     typeIndex: false,
     ensurePrivateTasksAccess: async () => true,
   });
-  await arrange(store, await store.bootstrapInbox());
+  await arrange(store, await store.bootstrapInbox(), pod);
   const snapshot = pod.snapshot();
   await page.evaluate(
     async ({ root, data }) => {
@@ -443,5 +444,65 @@ test("scenario 7: one union label with count 2; groups and confirmed rename in b
     .toEqual([["utilities"], ["utilities"]]);
   await page.reload();
   await expect(page.locator(".tsk-task-title")).toHaveCount(2);
+  await accessible(page);
+});
+
+test("scenario 14: a task another app wrote shows its title and due; an edit keeps both descriptions", async ({
+  page,
+}) => {
+  let homeUrl = "";
+  let taskUrl = "";
+  await seed(page, async (store, _inbox, pod) => {
+    const home = await store.createProject("Home");
+    homeUrl = home.url;
+    taskUrl = `${home.tracker.stateStore}from-pod-manager.ttl`;
+    // Written as the Pod Manager writes it: its own Turtle, both description predicates and a
+    // field Tasks does not model.
+    const turtle = `@prefix wf: <${NS.WF}>. @prefix dct: <${NS.DCT}>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+<#it> a wf:Task, wf:Open; dct:title "Renew passport";
+  wf:description "Book the photo first"; dct:description "Book the photo first";
+  dct:subject "travel"; dct:created "2026-10-30T09:00:00Z"^^xsd:dateTime;
+  wf:tracker <${home.url}#this>; wf:dateDue "2026-11-05T17:00:00Z"^^xsd:dateTime.`;
+    const response = await pod.fetch(taskUrl, {
+      method: "PUT",
+      headers: { "Content-Type": "text/turtle" },
+      body: turtle,
+    });
+    expect(response.ok).toBe(true);
+  });
+  await page.goto(`/tasks/p/${encodeRef(homeUrl)}`);
+  const row = page.locator(`[data-task-url="${taskUrl}"]`);
+  await expect(row.getByRole("link", { name: "Renew passport", exact: true })).toBeVisible();
+  // 5 November 17:00 London is three days after the fixed clock (Monday 2 November).
+  await expect(row).toContainText("Thu 17:00");
+  await accessible(page);
+  await row.getByRole("link", { name: "Renew passport", exact: true }).click();
+  const detail = page.locator(".tsk-detail");
+  const title = detail.getByRole("textbox", { name: "Task title", exact: true });
+  await expect(title).toHaveValue("Renew passport");
+  await title.fill("Renew passport soon");
+  await title.press("Enter");
+  const stored = async () => {
+    const pod = await durablePod(page);
+    const dataset = await parse(taskUrl, await (await pod.fetch(taskUrl)).text());
+    const text = (predicate: string) =>
+      dataset.getObjects(`${taskUrl}#it`, predicate, null).map((term) => term.value);
+    return {
+      title: text(`${NS.DCT}title`),
+      wf: text(`${NS.WF}description`),
+      dct: text(`${NS.DCT}description`),
+      subject: text(`${NS.DCT}subject`),
+      due: text(`${NS.WF}dateDue`).map((value) => new Date(value).toISOString()),
+    };
+  };
+  await expect.poll(async () => (await stored()).title).toEqual(["Renew passport soon"]);
+  expect(await stored()).toEqual({
+    title: ["Renew passport soon"],
+    wf: ["Book the photo first"],
+    dct: ["Book the photo first"],
+    subject: ["travel"],
+    due: ["2026-11-05T17:00:00.000Z"],
+  });
   await accessible(page);
 });
