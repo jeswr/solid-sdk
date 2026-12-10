@@ -8,7 +8,7 @@ import { createPushApi } from "./push.js";
 import type { PushSink } from "./push-payload.js";
 import { createResourceTokenVerifier, mobileClientPolicy } from "./resource-auth.js";
 import { createWebhookVerifier, safeUrl } from "./signatures.js";
-import { InMemoryRelayStore, type RelayStore } from "./store.js";
+import { InMemoryRelayStore, type RelayStore, tagReplayFailures } from "./store.js";
 
 const retentionMs = 15 * 60_000;
 const maxBodyBytes = 1_048_576;
@@ -75,7 +75,8 @@ export function createRelay(options: {
   const verifyResourceToken = createResourceTokenVerifier({
     publicUrl: base.origin,
     outboundFetch: options.fetch,
-    store,
+    // Tagged so the webhook inbox can answer a replay-store outage with 503 (sst-qjfg).
+    store: tagReplayFailures(store),
     now,
     allowLoopbackForTests: options.allowInsecureLoopback,
   });

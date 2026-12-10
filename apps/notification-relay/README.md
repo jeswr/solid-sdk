@@ -267,9 +267,10 @@ malformed `RELAY_REDIS_COMMAND_TIMEOUT_MS`, a missing client, a client that cann
 constructed, or an injected `store` alongside the variable all throw, and startup errors never
 print the URL. `src/server.ts` awaits `checkStore()` before listening. An outage after startup
 makes replay checks and push routes fail (401 or 503), never pass; a webhook delivery that
-meets the outage is answered 503 so its sender retries. The exception is a Solid delivery on a
-topic with a stored `sender`: the sender token's DPoP replay check runs inside verification, so
-an outage there is answered 401 (fail closed, but the sender is not told to retry). The key prefix (`relay:`) is a
+meets the outage is answered 503 so its sender retries. This includes a Solid delivery on a
+topic with a stored `sender`: a failure of the sender token's DPoP replay reservation is
+answered 503, not 401, and reserves nothing, so the retry is processed. The same holds for the
+access-token DPoP check on push routes (the device-proof check still answers 401). The key prefix (`relay:`) is a
 constructor option only, so two deployments must not share one Redis database through the
 environment-configured store.
 

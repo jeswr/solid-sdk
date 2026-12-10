@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { randomBytes } from "node:crypto";
 import { matchesHash, sha256 } from "./device-proof.js";
 import { activityPayload, type PushSink } from "./push-payload.js";
@@ -7,7 +8,7 @@ import type { PushRegistration, PushState } from "./push-state.js";
 import { PushError, parseBody, pushBody } from "./push-validation.js";
 import { type ResourceIdentity, webhookSenderPolicy } from "./resource-auth.js";
 import { type createWebhookVerifier, safeUrl } from "./signatures.js";
-import type { RelayStore } from "./store.js";
+import { type RelayStore, StoreUnavailableError } from "./store.js";
 
 const absentSecretHash = sha256("");
 type Transaction = <T>(operation: (state: PushState, at: number) => T) => Promise<T>;
@@ -116,7 +117,10 @@ export function createPushInbox(options: {
         try {
           const identity = await options.verifyResourceToken(request);
           if (!webhookSenderPolicy(topic.sender)(identity)) return 401;
-        } catch {
+        } catch (error) {
+          // A replay-store outage is not an authentication failure: reach the route's 503 so
+          // the sender retries. Nothing was pushed and the jti was not reserved.
+          if (error instanceof StoreUnavailableError) throw error;
           return 401;
         }
       } else unauthenticated = true;
