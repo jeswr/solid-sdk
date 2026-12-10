@@ -2627,11 +2627,22 @@ it("switches views with the segmented control and shows a second time zone colum
   expect(radios[1]?.getAttribute("aria-checked")).toBe("true");
   await click(radios[0] as HTMLElement);
   expect(mocks.router.push).toHaveBeenLastCalledWith("/calendar/month?d=2026-11-01");
-  const zones = mounted.host.querySelector(".cal-two-zones");
-  expect(zones?.textContent).toBe("GMT-4GMT");
+  // The demo week runs Mon 26 Oct to Sun 1 Nov 2026 with Sunday selected. New York leaves
+  // summer time that Sunday, so the column follows Sunday and the header says so.
+  const zones = mounted.host.querySelector(".cal-two-zones") as HTMLElement;
+  const note =
+    "New York changes its clocks on Sun 1 Nov. The New York times beside the grid are for Sun 1 Nov";
+  expect(zones.querySelector(".sr-only")?.textContent).toBe(
+    `Times in New York (GMT-5) and London (GMT). ${note}`,
+  );
+  expect(
+    [...zones.querySelectorAll('[aria-hidden="true"]')].map((part) => part.textContent),
+  ).toEqual(["GMT-5", "GMT", "Clocks change Sun 1 Nov"]);
+  expect(zones.title).toBe(`${note}.`);
   const hours = [...mounted.host.querySelectorAll(".cal-hour-gutter > span")];
   expect(hours[0]?.textContent).toBe("20:00−100:00");
-  expect(hours[15]?.textContent).toBe("11:0015:00");
+  expect(hours[12]?.textContent).toBe("07:0012:00");
+  expect(hours[15]?.textContent).toBe("10:0015:00");
   expect(
     (mounted.host.querySelector(".cal-time-scroll") as HTMLElement).style.getPropertyValue(
       "--cal-gutter",
