@@ -217,6 +217,7 @@ export default defineConfig({
         "src/apps/drive/lib/versions/**/*.ts",
         "src/apps/drive/components/version-history.tsx",
         "src/apps/drive/state/versions.ts",
+        "src/apps/drive/state/shared-inbox.ts",
         "src/apps/drive/lib/activity/**/*.ts",
         "src/apps/drive/lib/model/**/*.ts",
         "src/apps/mail/lib/threading/**/*.ts",

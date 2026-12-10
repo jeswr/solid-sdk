@@ -44,7 +44,7 @@ import { DriveDeletePendingError } from "../lib/client/deletion";
 import { isOwnStorage } from "../lib/client/ownership";
 import { DriveOperationInProgressError } from "../lib/client/source-operations";
 import { isWorkbookLike } from "../lib/client/workbook";
-import { hrefFor } from "../lib/files/urls";
+import { hrefFor, openHrefFor } from "../lib/files/urls";
 import type { FolderColour } from "../lib/model/prefs";
 import { docsHref, isDocsDocument } from "../lib/open-with/docs";
 import {
@@ -562,9 +562,11 @@ export function useDriveActions() {
 
   const open = useCallback(
     (item: DriveItem, siblings?: readonly DriveItem[], setPreview?: DriveUiValue["setPreview"]) => {
-      if (item.kind === "folder") {
+      // An inbox announcement (DRV-12) opens only as Drive's own page, marked so that page keeps
+      // it preview-only and records where it came from; never in another app.
+      if (item.kind === "folder" || (item as { announced?: boolean }).announced) {
         if (!mayLeavePreview()) return;
-        router.push(hrefFor(item));
+        router.push(openHrefFor(item));
         return;
       }
       // Docs documents open in the Docs editor, not the generic preview.
