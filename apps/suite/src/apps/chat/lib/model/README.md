@@ -154,4 +154,7 @@ lose Read everywhere and Write on their folder; an unconfirmed recheck rejects w
 files, creator moderation). `deleteAttachment` deletes only a Chat-named file directly in the
 actor's own v2 member folder. A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in
 `yyyy/mm/dd/chat.ttl`, untyped `wf:message` links, `dct:isReplacedBy` edits) reads as a
-`solidOs` room; every write path refuses it with `read-only`.
+`solidOs` room; every write path refuses it with `read-only`. `readMessages(dataset, { solidOs })`
+hides a replaced message only in a SolidOS chat, and only when the replacement is in the same
+document, has the same `foaf:maker` and links back with `dct:replaces`; anyone who can append
+could otherwise hide someone else's message. Other rooms ignore `dct:isReplacedBy`.

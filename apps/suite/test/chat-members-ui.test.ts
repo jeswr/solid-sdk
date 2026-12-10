@@ -81,8 +81,13 @@ it("removes a member after confirmation, and keeps them listed when cancelled", 
   // One Remove per other member; none for the creator.
   expect(buttons(pane(), "Remove")).toHaveLength(2);
   const bobItem = [...pane().querySelectorAll("li")].find((li) => li.textContent?.includes(BOB));
+  // Each Remove button is named for its person, by name rather than address once known.
+  const bobName = bobItem?.querySelector("strong")?.textContent;
+  expect(buttons(bobItem as HTMLElement, "Remove")[0]?.getAttribute("aria-label")).toBe(
+    `Remove ${bobName}`,
+  );
   await click(buttons(bobItem as HTMLElement, "Remove")[0] as Element);
-  expect(dialog()?.textContent).toContain("Messages they already sent stay");
+  expect(dialog()?.textContent).toContain("Messages and files they already shared stay");
   await click(buttons(dialog() as HTMLElement, "Cancel")[0] as Element);
   await vi.waitFor(() => expect(dialog()).toBeNull());
   expect(pane().textContent).toContain(BOB);
@@ -122,6 +127,9 @@ it("deletes the reader's own attachment from the Files list after confirmation",
   const mine = await client.attach(room.url, file);
   const { pane } = await details(room.url);
   await vi.waitFor(() => expect(pane().textContent).toContain("plan.pdf"));
+  // The Files list shows the name as attached, and Delete is named for its file.
+  expect([...pane().querySelectorAll("a")].map((link) => link.textContent)).toContain("plan.pdf");
+  expect(buttons(pane(), "Delete")[0]?.getAttribute("aria-label")).toBe("Delete plan.pdf");
   const { toast } = await import("@jeswr/suite-ui");
   const error = vi.spyOn(toast, "error");
   const failing = vi
@@ -160,6 +168,7 @@ it("shows a SolidOS chat read-only, with no composer, reactions or replies", asy
   const view = await mount(h(ChatApp, { children: h(RoomView, { url: chat }) }));
   await vi.waitFor(() => expect(view.host.textContent).toContain("From SolidOS"));
   expect(view.host.textContent).toContain("This chat was made in SolidOS.");
+  expect(view.host.querySelector(".chat-members")?.getAttribute("aria-label")).toBe("1 member");
   expect(view.host.querySelector('textarea[placeholder="Write a message…"]')).toBeNull();
   expect(view.host.querySelector('button[aria-label="Add reaction"]')).toBeNull();
   await click(buttons(view.host, "Add to my chats")[0] as Element);

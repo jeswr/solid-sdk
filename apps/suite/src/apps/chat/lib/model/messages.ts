@@ -44,8 +44,33 @@ function isReactionEvent(graph: DatasetCore, id: string, types: string[]): boole
   );
 }
 
+/**
+ * A SolidOS edit is a new message R with `<id> dct:isReplacedBy R`. Anyone who can append to the
+ * document can write that triple, so it is honoured only when R is in the same document, has the
+ * same `foaf:maker` as `id`, and points back with `R dct:replaces <id>`.
+ */
+function isSolidOsEdit(graph: DatasetCore, id: string): boolean {
+  const maker = readRefs(graph, id, `${NS.FOAF}maker`)[0];
+  if (maker === undefined) return false;
+  const doc = id.split("#")[0];
+  return readRefs(graph, id, `${NS.DCT}isReplacedBy`).some(
+    (next) =>
+      next.split("#")[0] === doc &&
+      readRefs(graph, next, `${NS.FOAF}maker`)[0] === maker &&
+      readRefs(graph, next, `${NS.DCT}replaces`).includes(id),
+  );
+}
+
+export interface ReadMessagesOptions {
+  /** The document belongs to a SolidOS chat, so the author's own edits replace their messages. */
+  solidOs?: boolean;
+}
+
 /** Multi-subject day resources and SolidOS LongChat are read through the interop hub. */
-export function readMessages(dataset: DatasetCore): ChatMessage[] {
+export function readMessages(
+  dataset: DatasetCore,
+  { solidOs = false }: ReadMessagesOptions = {},
+): ChatMessage[] {
   const result: ChatMessage[] = [];
   const subjects = new Set<string>();
   for (const q of dataset.match(
@@ -67,8 +92,8 @@ export function readMessages(dataset: DatasetCore): ChatMessage[] {
       subjects.add(q.object.value);
     }
   for (const id of subjects) {
-    // A SolidOS edit is a new message that replaces the old one (dct:isReplacedBy): show it only.
-    if (readRefs(graph, id, `${NS.DCT}isReplacedBy`).length) continue;
+    // A SolidOS edit is a new message that replaces the old one: show the new one only.
+    if (solidOs && isSolidOsEdit(graph, id)) continue;
     const types = readRefs(graph, id, RDF_TYPE);
     if (isReactionEvent(graph, id, types)) continue;
     const tombstone = types.includes(`${NS.AS}Tombstone`);

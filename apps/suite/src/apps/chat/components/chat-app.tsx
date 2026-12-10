@@ -22,6 +22,7 @@ import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
 import { classifyChatError, ownAttachment, type Room } from "../lib/client";
+import { attachmentLabel } from "../lib/text";
 import {
   ChatProvider,
   useAsync,
@@ -67,6 +68,11 @@ export function useProfile(webId: string) {
 export function PersonName({ webId }: { webId: string }) {
   const { displayName } = useProfile(webId);
   return <>{displayName || webId || "Unknown author"}</>;
+}
+/** Remove, named for the person as the details pane shows them. */
+function MemberRemove({ room, webId }: { room: Room; webId: string }) {
+  const { displayName } = useProfile(webId);
+  return <RemoveMember room={room} webId={webId} name={displayName || webId} />;
 }
 export function RoomName({ room }: { room: Room }) {
   const { session } = useChat();
@@ -206,7 +212,7 @@ function Details({ url }: { url: string }) {
                 {webId}
               </a>
               {room.data && canRemoveMember(room.data, session.webId, webId) && (
-                <RemoveMember room={room.data} webId={webId} name={<PersonName webId={webId} />} />
+                <MemberRemove room={room.data} webId={webId} />
               )}
             </li>
           ))}
@@ -221,9 +227,7 @@ function Details({ url }: { url: string }) {
         <ul>
           {files.data.map((file) => (
             <li key={file}>
-              <Link href={`/drive/p/${encodeRef(file)}`}>
-                {new URL(file).pathname.split("/").at(-1) || "File"}
-              </Link>
+              <Link href={`/drive/p/${encodeRef(file)}`}>{attachmentLabel(file)}</Link>
               {room.data && ownAttachment(room.data, session.webId, file) && (
                 <DeleteFile room={room.data} file={file} />
               )}

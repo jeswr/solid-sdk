@@ -31,20 +31,18 @@ test("the room's creator removes a person, who is then no longer a member", asyn
   ).toBeVisible();
   await expect(page.getByRole("list", { name: "2 members", exact: true })).toBeVisible();
   const details = await openDetails(page);
-  // The creator has no Remove for themselves.
-  await expect(details.getByRole("button", { name: "Remove", exact: true })).toHaveCount(1);
-  await details
-    .getByRole("listitem")
-    .filter({ hasText: BOB })
-    .getByRole("button", { name: "Remove", exact: true })
-    .click();
+  // The creator has no Remove for themselves; each Remove is named for its person.
+  await expect(details.getByRole("button", { name: /^Remove / })).toHaveCount(1);
+  const bob = details.getByRole("listitem").filter({ hasText: BOB });
+  const name = await bob.locator("strong").innerText();
+  await bob.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
   const confirm = page.getByRole("alertdialog");
-  await expect(confirm).toContainText("Messages they already sent stay in the conversation.");
+  await expect(confirm).toContainText("Messages and files they already shared stay in the room.");
   await confirm.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(confirm).toBeHidden();
   await expect(page.getByText("Removed from this room", { exact: true })).toBeVisible();
   await expect(details.getByText(BOB)).toHaveCount(0);
-  await expect(page.getByRole("list", { name: "1 members", exact: true })).toBeVisible();
+  await expect(page.getByRole("list", { name: "1 member", exact: true })).toBeVisible();
 });
 
 test("a person deletes a file they attached from the Files list", async ({ page }) => {
@@ -60,7 +58,9 @@ test("a person deletes a file they attached from the Files list", async ({ page 
   const details = await openDetails(page);
   const item = details.getByRole("listitem").filter({ hasText: "minutes.txt" });
   await expect(item).toBeVisible();
-  await item.getByRole("button", { name: "Delete", exact: true }).click();
+  // The Files list shows the name as attached, without its random prefix.
+  await expect(item.getByRole("link", { name: "minutes.txt", exact: true })).toBeVisible();
+  await item.getByRole("button", { name: "Delete minutes.txt", exact: true }).click();
   const confirm = page.getByRole("alertdialog");
   await expect(confirm).toContainText("Delete minutes.txt?");
   await confirm.getByRole("button", { name: "Delete", exact: true }).click();
