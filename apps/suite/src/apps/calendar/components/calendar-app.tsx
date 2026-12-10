@@ -19,7 +19,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@jeswr/suite-ui";
-import { CalendarDays, ChevronLeft, ChevronRight, Plus, Settings, X } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Plus, Printer, Settings, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -373,7 +373,20 @@ function CalendarChrome({ children }: { children: ReactNode }) {
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
+          <IconButton
+            variant="ghost"
+            label={`Print this ${view === "agenda" ? "agenda" : view}`}
+            onClick={() => window.print()}
+          >
+            <Printer size={20} aria-hidden="true" />
+          </IconButton>
         </div>
+      )}
+      {!search && !settings && (
+        // The shell's top bar, which holds the range title, is not printed.
+        <p className="cal-print-title" aria-hidden="true">
+          {rangeTitle(view, date, weekStart)}
+        </p>
       )}
       {syncStatus && (
         <p className="cal-sync-status" role="status" aria-live="polite">

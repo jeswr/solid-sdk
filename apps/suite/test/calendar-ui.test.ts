@@ -1785,6 +1785,16 @@ it("shows the events saved on this device after an offline reload, then reloads 
   await second.render(screen());
   expect(localStorage.getItem(key)).toBeNull();
 });
+it("prints the visible range with its title", async () => {
+  const print = vi.spyOn(window, "print").mockImplementation(() => {});
+  onTestFinished(() => print.mockRestore());
+  mocks.path = "/calendar/month";
+  const mounted = await mount(screen("month"));
+  await settle();
+  expect(mounted.host.querySelector(".cal-print-title")?.textContent).toBe("November 2026");
+  await click(mounted.host.querySelector('[aria-label="Print this month"]') as HTMLElement);
+  expect(print).toHaveBeenCalledOnce();
+});
 it("hides a detached occurrence at once while its replacement write is still confirming", async () => {
   const account = mocks.session as PodSession;
   const url = `${DEMO_ROOT}calendar/work/stand-up.ttl`;

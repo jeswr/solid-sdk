@@ -930,3 +930,27 @@
   font-size: 13px;
   margin-bottom: 6px;
 }
+/* Print week/month (07-parity-backlog): the visible range, without controls or scrolling. */
+.cal-print-title {
+  display: none;
+}
+@media print {
+  @page {
+    size: landscape;
+    margin: 12mm;
+  }
+  .cal-toolbar,
+  .cal-sync-status {
+    display: none;
+  }
+  .cal-print-title {
+    display: block;
+    font-size: 1.25rem;
+    font-weight: 600;
+    margin-bottom: 8px;
+  }
+  .cal-time-scroll {
+    height: auto;
+    overflow: visible;
+  }
+}
