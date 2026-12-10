@@ -84,3 +84,49 @@ it("disables retry and discard while captures are being sent", async () => {
     ["Adding…", true],
   ]);
 });
+
+it("says how many notes have changes waiting and offers to discard ones that couldn't be made", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const onRetry = vi.fn();
+  const onDiscardChange = vi.fn();
+  const ui = await mount(
+    h(NotesDeviceStatus, {
+      queued: [],
+      changes: [{ id: "a", title: "One" }],
+      onRetry,
+      onDiscard: vi.fn(),
+      onDiscardChange,
+    }),
+  );
+  expect(ui.host.textContent).toContain("Changes to 1 note are saved on this device");
+  await click([...ui.host.querySelectorAll("button")].at(-1) as HTMLButtonElement);
+  expect(onRetry).toHaveBeenCalledOnce();
+  const failed = { id: "b", title: "", error: "refused" };
+  await ui.render(
+    h(NotesDeviceStatus, {
+      queued: [],
+      changes: [{ id: "a", title: "One" }, { id: "c", title: "Two" }, failed],
+      onRetry,
+      onDiscard: vi.fn(),
+      onDiscardChange,
+    }),
+  );
+  expect(ui.host.textContent).toContain("Changes to 2 notes are saved on this device");
+  expect(ui.host.textContent).toContain("Changes to a note couldn't be made in your notes.");
+  await click(
+    ui.host.querySelector('[aria-label="Discard changes to Untitled note"]') as HTMLButtonElement,
+  );
+  expect(onDiscardChange).toHaveBeenCalledWith(failed);
+  await ui.render(
+    h(NotesDeviceStatus, {
+      queued: [],
+      changes: [failed, { ...failed, id: "d", title: "Plan" }],
+      onRetry,
+      onDiscard: vi.fn(),
+    }),
+  );
+  expect(ui.host.textContent).toContain("Changes to 2 notes couldn't be made");
+  // Without a handler, Discard does nothing.
+  await click(ui.host.querySelector('[aria-label="Discard changes to Plan"]') as HTMLButtonElement);
+  expect(onDiscardChange).toHaveBeenCalledOnce();
+});

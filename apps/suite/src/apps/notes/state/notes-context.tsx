@@ -17,6 +17,7 @@ import {
 } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteFailures } from "../components/note-failures";
 import { ShareNote } from "../components/share-note";
 import { NoteMoveBlockedError } from "../lib/model/errors";
@@ -27,10 +28,13 @@ import {
   type NoteFailure,
   type StoredNote,
 } from "../lib/model/store";
+import { type NoteChange, projectNoteChanges } from "../lib/offline/change-queue";
+import { notesSnapshotKey } from "../lib/offline/snapshot";
 import { discoverNoteShares } from "../lib/sharing";
 import { getPendingDrafts } from "./draft-registry";
 import { useNotesMutations } from "./mutations";
 import { useNotesOffline } from "./offline";
+import { useNotesOfflineChanges } from "./offline-changes";
 import { useNotesPreferences } from "./prefs";
 import { useNotes } from "./use-notes";
 
@@ -83,6 +87,22 @@ function useNotesValue(session: PodSession) {
     refresh,
   });
   const { active, archived, trashed } = offline.lists;
+  const connection = useConnectionState();
+  const changes = useNotesOfflineChanges({
+    webId: session.webId,
+    ready:
+      connection === "online" &&
+      loadedActive.data !== undefined &&
+      loadedActive.error === undefined &&
+      loadedArchived.error === undefined &&
+      loadedTrashed.error === undefined,
+    read: (url) => store.read(url),
+    apply: (note, change) => applyChange(note, change),
+    makeRoom: () => {
+      // The device copy can be read again from the pod; a change can't.
+      localStorage.removeItem(notesSnapshotKey(session.webId, session.storageUrl));
+    },
+  });
   const pending = getPendingDrafts(session.webId);
   const [, redrawDrafts] = useState(0);
   useEffect(() => {
@@ -103,12 +123,15 @@ function useNotesValue(session: PodSession) {
   }, [pending, store, refresh]);
   // A capture already in the pod shows once, even before its queue entry is gone.
   const sent = new Set(active.data?.map((note) => note.instanceId));
-  const projected = mutations.project([
-    ...offline.queuedNotes.filter((_note, index) => !sent.has(offline.queued[index]?.id)),
-    ...(active.data ?? []),
-    ...(archived.data ?? []),
-    ...(trashed.data ?? []),
-  ]);
+  const projected = projectNoteChanges(
+    mutations.project([
+      ...offline.queuedNotes.filter((_note, index) => !sent.has(offline.queued[index]?.id)),
+      ...(active.data ?? []),
+      ...(archived.data ?? []),
+      ...(trashed.data ?? []),
+    ]),
+    changes.changes,
+  );
   const recovered = pending
     .all()
     .filter((entry) =>
@@ -212,6 +235,16 @@ function useNotesValue(session: PodSession) {
     updatePrefs((value) => rekeyPreferences(value, note.url, moved.url));
     return moved;
   };
+  /** Make one change kept on this device; label changes merge with the labels in the pod. */
+  const applyChange = (note: StoredNote, change: NoteChange): Promise<StoredNote> => {
+    if (change.type === "addLabel")
+      return mutations.save(note, { labels: [...new Set([...note.labels, change.label])] });
+    if (change.type === "removeLabel")
+      return mutations.save(note, {
+        labels: note.labels.filter((label) => label !== change.label),
+      });
+    return move(note, change.type);
+  };
   const openShare = (url: string) => {
     void store.read(url).then(
       (note) => {
@@ -285,6 +318,8 @@ function useNotesValue(session: PodSession) {
       retry: offline.retryQueued,
       discard: offline.discardQueued,
     },
+    /** Moves and label changes made offline, waiting on this device. */
+    offlineChanges: changes,
     sharedNotes,
     collaborators,
     sharingPending,

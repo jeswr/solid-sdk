@@ -18,6 +18,7 @@ const EXCERPT_GRAPHEMES = 400;
 import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
 import { isQueuedNote } from "../lib/offline/capture-queue";
+import { hasQueuedChange } from "../lib/offline/change-queue";
 import { checklistItems, toggleChecklistItem } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
@@ -138,6 +139,7 @@ export function NoteCard({
         </ul>
       )}
       {isQueuedNote(note) && <span className="notes-device-chip">Saved on this device</span>}
+      {hasQueuedChange(note) && <span className="notes-device-chip">Change waiting</span>}
       {sharedNotes?.[note.url] === true && (
         <span className="notes-shared-indicator">
           <Users size={14} aria-hidden="true" />

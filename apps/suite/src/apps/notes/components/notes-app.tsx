@@ -101,7 +101,7 @@ function NotesRoutes() {
 function NotesChrome({ children }: { children: ReactNode }) {
   const filters = parseNoteSearch(useSearchParams());
   const router = useRouter();
-  const { store, session, refresh, prefs, updatePrefs, notes, openNote, offline } =
+  const { store, session, refresh, prefs, updatePrefs, notes, openNote, offline, offlineChanges } =
     useNotesContext();
   const [purgeFailures, setPurgeFailures] = useState<NoteFailure[]>([]);
   useNoteReminders(
@@ -162,11 +162,19 @@ function NotesChrome({ children }: { children: ReactNode }) {
       <NotesDeviceStatus
         savedAt={offline.fromDevice}
         queued={offline.queued}
-        sending={offline.sending}
-        onRetry={() => void offline.retry()}
+        changes={offlineChanges.changes}
+        sending={offline.sending || offlineChanges.sending}
+        onRetry={() => {
+          void offline.retry();
+          void offlineChanges.retry();
+        }}
         onDiscard={(capture) => {
           const entry = offline.queued.find((item) => item.id === capture.id);
           if (entry) offline.discard(entry);
+        }}
+        onDiscardChange={(change) => {
+          const entry = offlineChanges.changes.find((item) => item.id === change.id);
+          if (entry) offlineChanges.discard(entry);
         }}
       />
       <NotesRoutes />

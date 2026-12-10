@@ -1,0 +1,162 @@
+// AUTHORED-BY Claude Opus 5.5
+"use client";
+import { toast } from "@jeswr/suite-ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { StoredNote } from "../lib/model/store";
+import {
+  drainNoteChanges,
+  listNoteChanges,
+  type NoteChange,
+  type QueuedNoteChange,
+  queueNoteChange,
+  removeNoteChange,
+  restoreNoteChange,
+  skippedChangesMessage,
+} from "../lib/offline/change-queue";
+import { isNetworkFailure } from "../lib/offline/snapshot";
+
+const CHANGE_LOCK = "suite.notes.change-drain";
+
+function changeStorage(): Storage | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Moves and label changes made while offline: kept on this device, shown on the notes at once,
+ * and made in the pod when it answers again. A note changed in the pod since is left alone and
+ * the person is told.
+ */
+export function useNotesOfflineChanges(options: {
+  webId: string;
+  /** True when the device is online and the latest load reached the pod. */
+  ready: boolean;
+  read: (url: string) => Promise<StoredNote | undefined>;
+  apply: (note: StoredNote, change: NoteChange) => Promise<StoredNote>;
+  /** Frees device storage that can be refilled from the pod, when it is full. */
+  makeRoom: () => void;
+}) {
+  const { webId, ready } = options;
+  const storage = useMemo(changeStorage, []);
+  const latest = useRef(options);
+  latest.current = options;
+  const [changes, setChanges] = useState<QueuedNoteChange[]>(() =>
+    storage ? listNoteChanges(storage, webId) : [],
+  );
+  const reload = useCallback(() => {
+    if (storage) setChanges(listNoteChanges(storage, webId));
+  }, [storage, webId]);
+  useEffect(() => {
+    reload();
+    // Another tab may have queued or made changes.
+    window.addEventListener("storage", reload);
+    return () => window.removeEventListener("storage", reload);
+  }, [reload]);
+
+  const draining = useRef(false);
+  const [sending, setSending] = useState(false);
+  const drain = useCallback(
+    async (retryFailed = false) => {
+      if (!storage || draining.current) return;
+      draining.current = true;
+      setSending(true);
+      // A drain outliving its account stops before its next write.
+      const sameAccount = () => {
+        if (latest.current.webId !== webId) throw new AccountChangedError();
+      };
+      try {
+        const run = async () => {
+          const result = await drainNoteChanges({
+            storage,
+            webId,
+            read: (url) => {
+              sameAccount();
+              return latest.current.read(url);
+            },
+            apply: (note, change) => {
+              sameAccount();
+              return latest.current.apply(note, change);
+            },
+            unreachable: (error) => error instanceof AccountChangedError || isNetworkFailure(error),
+            retryFailed,
+          });
+          if (result.applied)
+            toast.success(
+              result.applied === 1
+                ? "Changes you made offline were saved to your notes"
+                : `Changes you made offline to ${result.applied} notes were saved`,
+            );
+          if (result.failed) toast.error("Some changes you made offline couldn't be saved");
+          // An instruction stays until the person closes it.
+          if (result.skipped.length)
+            toast.error(skippedChangesMessage(result.skipped), {
+              duration: Number.POSITIVE_INFINITY,
+              closeButton: true,
+            });
+        };
+        const locks = globalThis.navigator?.locks;
+        if (locks)
+          await locks.request(`${CHANGE_LOCK}\u0000${webId}`, { ifAvailable: true }, (lock) =>
+            lock ? run() : undefined,
+          );
+        else await run();
+      } finally {
+        draining.current = false;
+        setSending(false);
+        reload();
+      }
+    },
+    [storage, webId, reload],
+  );
+  useEffect(() => {
+    if (ready) void drain();
+  }, [ready, drain]);
+
+  /** Keep a change to each note on this device. Throws when the device can't keep them. */
+  const queue = (notes: readonly StoredNote[], change: NoteChange) => {
+    if (!storage) throw new Error("This device can't keep changes while you're offline");
+    try {
+      for (const note of notes)
+        queueNoteChange(storage, {
+          webId,
+          note,
+          change,
+          now: new Date(),
+          id: crypto.randomUUID(),
+          makeRoom: latest.current.makeRoom,
+        });
+    } finally {
+      reload();
+    }
+  };
+
+  const discard = (entry: QueuedNoteChange) => {
+    if (!storage || draining.current) return;
+    removeNoteChange(storage, entry);
+    reload();
+    toast.success("Change discarded", {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          try {
+            restoreNoteChange(storage, entry);
+          } catch {
+            toast.error("Couldn't keep this change on this device");
+          }
+          reload();
+        },
+      },
+    });
+  };
+
+  return { changes, sending, queue, discard, retry: () => drain(true) };
+}
+
+class AccountChangedError extends Error {
+  constructor() {
+    super("The account changed while changes made offline were being saved");
+  }
+}

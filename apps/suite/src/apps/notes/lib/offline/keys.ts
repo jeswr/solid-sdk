@@ -5,6 +5,8 @@
  */
 export const NOTES_SNAPSHOT_PREFIX = "suite.notes.offline.v1\u0000";
 export const CAPTURE_QUEUE_PREFIX = "suite.notes.capture-queue.v1\u0000";
+/** Moves and label changes made offline to notes already in the pod. */
+export const CHANGE_QUEUE_PREFIX = "suite.notes.change-queue.v1\u0000";
 
 type KeyStorage = Pick<Storage, "key" | "length" | "removeItem">;
 
@@ -43,17 +45,25 @@ export function clearNotesCachesFor(webId: string, storage?: KeyStorage): void {
   removeUnder(`${NOTES_SNAPSHOT_PREFIX}${webId}\u0000`, storage);
 }
 
-/** How many notes this account made offline that still wait on this device. Never throws. */
+/**
+ * How many notes this account made or changed offline that still wait on this device: new
+ * notes, and notes with waiting moves or label changes. Never throws.
+ */
 export function countQueuedCapturesFor(webId: string, storage?: KeyStorage): number {
   try {
     const target = deviceStorage(storage);
-    return target ? keysUnder(target, `${CAPTURE_QUEUE_PREFIX}${webId}\u0000`).length : 0;
+    if (!target) return 0;
+    return [CAPTURE_QUEUE_PREFIX, CHANGE_QUEUE_PREFIX].reduce(
+      (sum, prefix) => sum + keysUnder(target, `${prefix}${webId}\u0000`).length,
+      0,
+    );
   } catch {
     return 0;
   }
 }
 
-/** Delete every note this account made offline that still waits on this device. Never throws. */
+/** Delete every note and change this account made offline that still waits here. Never throws. */
 export function discardQueuedCapturesFor(webId: string, storage?: KeyStorage): void {
   removeUnder(`${CAPTURE_QUEUE_PREFIX}${webId}\u0000`, storage);
+  removeUnder(`${CHANGE_QUEUE_PREFIX}${webId}\u0000`, storage);
 }
