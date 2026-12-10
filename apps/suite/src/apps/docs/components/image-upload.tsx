@@ -6,6 +6,7 @@ import type { Editor } from "@tiptap/react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { RichImageTransfer } from "../editor/image-transfer";
 import type { DocumentPersistence } from "../editor/persistence";
+import { imageCaption } from "../lib/editor/image-figure";
 import { uploadPodImage } from "../lib/editor/image-upload";
 import { insertionAnchor } from "../lib/editor/insertion-anchor";
 import { docContainerUrls } from "../lib/model";
@@ -18,8 +19,11 @@ export function ImageUpload({
   file: initialFile,
   transfer,
   close,
+  figure = false,
 }: {
   editor: Editor;
+  /** Docs images also take a caption and can be replaced from this popover (DOC-04). */
+  figure?: boolean;
   className?: string;
   file: File | null;
   transfer?: RichImageTransfer | undefined;
@@ -30,7 +34,14 @@ export function ImageUpload({
 )) {
   const id = useId();
   const [index, setIndex] = useState(0);
-  const file = transfer?.images[index]?.file ?? initialFile;
+  const [replacement, setReplacement] = useState<File | null>(null);
+  const replaceRef = useRef<HTMLInputElement>(null);
+  const file = transfer?.images[index]?.file ?? initialFile ?? replacement;
+  // Captions are for one image: not offered while a rich paste walks through its images.
+  const captioned = figure && !transfer;
+  const [caption, setCaption] = useState(
+    initialFile ? "" : (imageCaption(editor.getAttributes("image").caption) ?? ""),
+  );
   const [alt, setAlt] = useState(
     transfer?.images[0]?.alt ?? (file ? "" : String(editor.getAttributes("image").alt ?? "")),
   );
@@ -68,7 +79,10 @@ export function ImageUpload({
       // focus on close, respecting outside interactions during an upload.
       editor
         .chain()
-        .updateAttributes("image", { alt: decorative ? "" : alt })
+        .updateAttributes("image", {
+          alt: decorative ? "" : alt,
+          ...(captioned ? { caption: imageCaption(caption) } : {}),
+        })
         .run();
       close();
       return;
@@ -109,15 +123,17 @@ export function ImageUpload({
         }
         return;
       }
-      anchor.insert(() =>
-        editor
-          .chain()
-          .insertContent({
-            type: "image",
-            attrs: { src, alt: decorative ? "" : alt.trim() },
-          })
-          .run(),
-      );
+      const attrs = {
+        src,
+        alt: decorative ? "" : alt.trim(),
+        ...(captioned ? { caption: imageCaption(caption) } : {}),
+      };
+      anchor.insert(() => {
+        // Replacing keeps the image's size, link and alignment; only its bytes and text change.
+        if (replacement) {
+          if (editor.isActive("image")) editor.chain().updateAttributes("image", attrs).run();
+        } else editor.chain().insertContent({ type: "image", attrs }).run();
+      });
       close();
     } catch {
       setState("error");
@@ -141,7 +157,7 @@ export function ImageUpload({
             void upload();
           }}
         >
-          <h2>Alt text</h2>
+          <h2>{captioned ? "Image details" : "Alt text"}</h2>
           {transfer && transfer.images.length > 1 && (
             <p>
               Image {index + 1} of {transfer.images.length}
@@ -165,6 +181,46 @@ export function ImageUpload({
             />
             Decorative
           </label>
+          {captioned && (
+            <>
+              <label htmlFor={`${id}-caption`}>Caption (optional)</label>
+              <Input
+                id={`${id}-caption`}
+                maxLength={500}
+                disabled={state === "uploading"}
+                value={caption}
+                onChange={(event) => setCaption(event.target.value)}
+              />
+            </>
+          )}
+          {captioned && !initialFile && (
+            <>
+              <input
+                ref={replaceRef}
+                type="file"
+                className="sr-only"
+                tabIndex={-1}
+                aria-label="Replacement image"
+                accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+                onChange={(event) => {
+                  const chosen = event.target.files?.[0];
+                  if (chosen) {
+                    setReplacement(chosen);
+                    setState("idle");
+                  }
+                  event.target.value = "";
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={state === "uploading"}
+                onClick={() => replaceRef.current?.click()}
+              >
+                {replacement ? `Replacing with ${replacement.name}` : "Replace image…"}
+              </Button>
+            </>
+          )}
           {state === "uploading" && (
             <div className="docs-upload-placeholder" role="status">
               Uploading image…
@@ -172,7 +228,15 @@ export function ImageUpload({
           )}
           {state === "error" && <p role="alert">We couldn't upload this image. Try again.</p>}
           <Button type="submit" disabled={state === "uploading" || (!decorative && !alt.trim())}>
-            {state === "error" ? "Retry" : file ? "Insert image" : "Save alt text"}
+            {state === "error"
+              ? "Retry"
+              : replacement
+                ? "Replace image"
+                : file
+                  ? "Insert image"
+                  : captioned
+                    ? "Save image details"
+                    : "Save alt text"}
           </Button>
           <Button variant="ghost" disabled={state === "uploading"} onClick={cancel}>
             {state === "error" ? "Remove" : "Cancel"}

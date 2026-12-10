@@ -35,9 +35,13 @@ export function DocsWorkspace() {
       </main>
     );
   let resource: string | undefined;
+  // `/docs/d/[ref]/history` opens the same document with version history as the page.
+  const historyRoute = /^\/docs\/d\/[^/]+\/history$/.test(pathname);
   if (pathname.startsWith("/docs/d/")) {
     try {
-      resource = decodeRef(pathname.slice("/docs/d/".length));
+      resource = decodeRef(
+        pathname.slice("/docs/d/".length, historyRoute ? -"/history".length : undefined),
+      );
     } catch {
       return null;
     }
@@ -48,7 +52,7 @@ export function DocsWorkspace() {
       {pathname === "/docs" ? (
         <DocumentList session={state.session} />
       ) : (
-        <DocumentEditor session={state.session} resource={resource} />
+        <DocumentEditor session={state.session} resource={resource} historyRoute={historyRoute} />
       )}
     </TooltipProvider>
   );

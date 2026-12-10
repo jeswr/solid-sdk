@@ -137,7 +137,10 @@ export const MARKDOWN_NODE_RULES: Record<string, MarkdownRule> = {
   codeBlock: { tag: "pre", attributes: ["language"], omitted: ["suggestionBreaks"] },
   hardBreak: { tag: "br", attributes: [] },
   horizontalRule: { tag: "hr", attributes: [] },
-  image: { tag: "img", attributes: ["src", "alt", "title", "width", "height", "link"] },
+  image: {
+    tag: "img",
+    attributes: ["src", "alt", "title", "width", "height", "link", "caption", "textAlign"],
+  },
   table: { tag: "table", attributes: [] },
   tableRow: { tag: "tr", attributes: [] },
   tableCell: { tag: "td", attributes: ["colspan", "rowspan", "colwidth", "align"] },
@@ -413,6 +416,7 @@ function needsHtml(node: JSONContent): boolean {
   if (node.type === "image")
     return (
       node.attrs?.link != null ||
+      node.attrs?.caption != null ||
       node.attrs?.width != null ||
       node.attrs?.height != null ||
       node.attrs?.alt === null ||

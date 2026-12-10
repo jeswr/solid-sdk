@@ -74,3 +74,51 @@ test("names, previews, restores and persists a version while retaining Before re
   await expect(panel).toBeHidden();
   await expect(body).toContainText("Original text for the plan");
 });
+
+// AUTHORED-BY Claude Opus 5.5
+// DOC-10 (sst-i5x): the panel links to `/docs/d/[ref]/history`, which browses by address.
+test("opens version history as a page, keeps the selection in the address and restores from it", async ({
+  page,
+}) => {
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Routed plan");
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await body.fill("Named text");
+  await expect(page).toHaveURL(/\/docs\/d\/[^/]+$/);
+  const documentUrl = new URL(page.url()).pathname;
+  await historyMenu(page);
+  await page.getByRole("menuitem", { name: "Name current version…", exact: true }).click();
+  const naming = page.getByRole("dialog", { name: "Name current version" });
+  await naming.getByLabel("Version name").fill("Milestone");
+  await naming.getByRole("button", { name: "Save version", exact: true }).click();
+  await expect(naming).toBeHidden();
+  await body.fill("Edited text");
+  await page.keyboard.press("Control+Alt+Shift+H");
+  const panel = page.getByRole("complementary", { name: "Version history" });
+  await panel.getByRole("link", { name: "Open version history as a page" }).click();
+  await expect(page).toHaveURL(`${documentUrl}/history`);
+  await panel.getByRole("button", { name: /Milestone/ }).click();
+  await expect(page).toHaveURL(new RegExp(`${documentUrl}/history\\?version=`));
+  const preview = page.getByRole("textbox", { name: "Version preview", exact: true });
+  await expect(preview).toContainText("Named text");
+  // A reload of the address opens the same version.
+  await page.reload();
+  await expect(preview).toContainText("Named text");
+  const versions = panel.getByRole("button", { name: /Milestone|Autosaved|Before restore/ });
+  const before = await versions.count();
+  await panel.getByRole("button", { name: "Restore this version", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Restore this version?" })
+    .getByRole("button", { name: "Restore", exact: true })
+    .click();
+  await expect(page).toHaveURL(documentUrl);
+  await expect(body).toContainText("Named text");
+  await expect(body).not.toContainText("Edited text");
+  // Restoring adds a "Before restore" revision; nothing is deleted.
+  await page.goto(`${documentUrl}/history`);
+  await expect(panel.getByRole("button", { name: /Before restore/ })).toBeVisible();
+  await expect.poll(() => versions.count()).toBeGreaterThan(before);
+  await panel.getByRole("button", { name: "Back to document", exact: true }).click();
+  await expect(page).toHaveURL(documentUrl);
+  await expect(body).toHaveAttribute("contenteditable", "true");
+});

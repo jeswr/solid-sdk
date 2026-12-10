@@ -271,7 +271,8 @@ export function baseExtensions(fetchImpl: typeof fetch) {
       nested: true,
       a11y: { checkboxLabel: (node) => node.textContent || "Empty checklist item" },
     }),
-    TextAlign.configure({ types: ["heading", "paragraph"] }),
+    // A selected image aligns with the same actions; see lib/editor/image-figure.ts.
+    TextAlign.configure({ types: ["heading", "paragraph", "image"] }),
     Highlight,
     ...textStyleExtensions,
     Subscript,
