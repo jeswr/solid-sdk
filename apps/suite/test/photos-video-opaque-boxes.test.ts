@@ -132,7 +132,8 @@ describe("codec configuration records keep only their own fields", () => {
         ["mdcv", 24],
         ["clli", 4],
         ["CoLL", 8],
-        ["SmDm", 24],
+        // r4 L3: a FullBox header, eight u16 and two u32 fields.
+        ["SmDm", 28],
         ["dvcC", 24],
         ["dvvC", 24],
       ] as const
@@ -274,15 +275,34 @@ describe("ICC profiles keep their colour data and lose their free text", () => {
     const before = bytes.slice();
     stripVideoLocation(bytes);
     const after = bytes.subarray(start, start + icc.length);
-    // Size, version, class, date and the like stay; manufacturer, model, creator and ID go.
-    expect(after.subarray(0, 48)).toEqual(before.subarray(start, start + 48));
+    // Size, version, class and the like stay; the creation date and time (r4 L4),
+    // manufacturer, model, creator, ID and the reserved tail go.
+    expect(after.subarray(0, 24)).toEqual(before.subarray(start, start + 24));
+    expect(after.subarray(24, 36)).toEqual(new Uint8Array(12));
+    expect(after.subarray(36, 48)).toEqual(before.subarray(start + 36, start + 48));
     expect(after.subarray(48, 56)).toEqual(new Uint8Array(8));
     expect(after.subarray(56, 80)).toEqual(before.subarray(start + 56, start + 80));
-    expect(after.subarray(80, 100)).toEqual(new Uint8Array(20));
+    expect(after.subarray(80, 128)).toEqual(new Uint8Array(48));
     // The tag table stays, so the profile still parses.
     expect(after.subarray(128, 132 + 36)).toEqual(before.subarray(start + 128, start + 132 + 36));
     expect(at(bytes, colour)).toBeGreaterThan(0);
     for (const gone of [SECRET, text("GAP!"), vendor, TAIL]) expect(at(bytes, gone)).toBe(-1);
+    // Each zeroed tag keeps its type signature, then zeros (r4 L4).
+    const table = 132 + 3 * 12 + 4; // after the table and the 4-byte gap
+    expect(after.subarray(table, table + description.length)).toEqual(
+      join(text("desc"), new Uint8Array(description.length - 4)),
+    );
+    const mmod = table + description.length + colour.length;
+    expect(after.subarray(mmod, mmod + vendor.length)).toEqual(
+      join(text("mmod"), new Uint8Array(vendor.length - 4)),
+    );
+  });
+  it("zeroes a text tag shorter than its type header whole", () => {
+    const icc = profile([["desc", Uint8Array.of(9, 9)]]);
+    const bytes = movie([box("colr", text("prof"), icc)]);
+    const start = at(bytes, text("prof")) + 4;
+    stripVideoLocation(bytes);
+    expect(bytes.subarray(start + 144, start + 146)).toEqual(new Uint8Array(2));
   });
   it("keeps data that a colour tag shares with a text tag, and an rICC profile too", () => {
     const shared = filled(20, 0x44);

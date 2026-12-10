@@ -258,7 +258,8 @@ const FIXED_FIELDS: Record<string, number> = {
   mdcv: 24,
   clli: 4,
   CoLL: 8,
-  SmDm: 24,
+  // A FullBox header, eight u16 chromaticities and two u32 luminances.
+  SmDm: 28,
   dvcC: 24,
   dvvC: 24,
   dac3: 3,
@@ -527,9 +528,10 @@ function esDescriptor(bytes: Uint8Array, esds: Atom) {
 }
 /**
  * Free-form bytes of an ICC profile (sst-vp5y): the data of every tag a colour transform does
- * not read (descriptions, copyright, device and vendor tags), unreferenced gaps, the device
- * manufacturer, model and creator fields, and the profile ID (an MD5 of the old bytes; zero
- * means "not computed"). Tag table entries and colour tags stay as they are.
+ * not read (descriptions, copyright, device and vendor tags) except its type signature,
+ * unreferenced gaps, the creation date and time, the device manufacturer, model and creator
+ * fields, the profile ID (an MD5 of the old bytes; zero means "not computed") and the reserved
+ * header tail. Tag table entries and colour tags stay as they are.
  */
 function iccFreeText(bytes: Uint8Array, start: number, length: number): [number, number][] {
   readable(length >= 132);
@@ -543,12 +545,18 @@ function iccFreeText(bytes: Uint8Array, start: number, length: number): [number,
     const offset = table.uint(4);
     const size = table.uint(4);
     readable(offset >= 132 + count * 12 && offset + size <= length);
-    if (ICC_COLOUR_TAGS.has(signature)) kept.push([offset, offset + size]);
+    // Another tag keeps only its 4-byte type signature (its reserved bytes must be zero), so
+    // strict ICC readers still see a typed, empty element rather than an unknown one.
+    kept.push([offset, offset + (ICC_COLOUR_TAGS.has(signature) ? size : size >= 8 ? 4 : 0)]);
   }
   kept.sort((left, right) => left[0] - right[0]);
   const zero: [number, number][] = [
+    // Creation date and time: a profile generated on capture can carry a capture timestamp.
+    [start + 24, start + 36],
     [start + 48, start + 56],
     [start + 80, start + 100],
+    // Reserved; must be zero, but can carry data.
+    [start + 100, start + 128],
   ];
   let position = 0;
   for (const [from, to] of kept) {

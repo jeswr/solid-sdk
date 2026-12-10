@@ -318,6 +318,9 @@ cannot establish (no or several ACL links, a document outside the workbook folde
 or unrepresentable rules, ESS ACP modes, workbook ACP denials, an inheritance source above the
 workbook folder) refuses as unverified. Automatic captures then skip, as for any other capture
 failure; naming the current version and restoring (which captures first) show the message.
+A refusal stands for automatic captures for two minutes per open workbook, so saves on a pod
+where the check cannot be established do not repeat its requests each time; explicit captures
+always check again.
 The first accepted save after opening preserves the previous stored snapshot; later saves
 capture at most once per 30 minutes. Failed saves retain their safety snapshot for retry.
 Automatic capture failures allow the save to continue and retry capture on the next save;

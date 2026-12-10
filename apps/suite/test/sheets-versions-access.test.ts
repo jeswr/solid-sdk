@@ -381,6 +381,48 @@ describe("version history access (pr564 F4)", () => {
     await expect(assertVersionsNotWider(f.h.fetch, f.container)).resolves.toBeUndefined();
   });
 
+  it("holds an access refusal for automatic captures for a short while (r4 L6)", async () => {
+    // An ACP pod: an empty ACR on workbook.json reads as WAC, versions/ is ACP: unverified.
+    const f = await fixture((c) => ({
+      [`${c}workbook.json.acl`]: new Response(null, { status: 200 }),
+      [`HEAD ${c}versions/`]: new Response(null, {
+        status: 200,
+        headers: { link: `<${c}versions/.acl>; rel="acl"` },
+      }),
+      [`${c}versions/.acl`]: acr(`${c}versions/`, `acp:agent <${WEBID}>`),
+    }));
+    let clock = Date.parse("2026-12-01T10:00:00Z");
+    const history = createVersionHistory({
+      fetch: f.h.options.fetch,
+      container: f.container,
+      author: WEBID,
+      now: () => new Date(clock),
+      verifyAccess: true,
+    });
+    const checks = () =>
+      f.h.calls.filter(
+        (call) =>
+          call.url === `${f.container}versions/` || call.url.startsWith(`${f.container}versions/.`),
+      ).length;
+    const etag = f.book.version.snapshotEtag;
+    expect((await history.beforeSave(etag))()).toBe(false);
+    const first = checks();
+    expect(first).toBeGreaterThan(0);
+    // Later automatic saves within the window neither check again nor write.
+    clock += 60 * 1000;
+    expect((await history.beforeSave(etag))()).toBe(false);
+    expect(checks()).toBe(first);
+    // An explicit capture always checks again, and still refuses.
+    await expect(history.capture("Now")).rejects.toBeInstanceOf(VersionAccessError);
+    const second = checks();
+    expect(second).toBeGreaterThan(first);
+    // Once the window has passed, an automatic save checks again (and still fails closed).
+    clock += 3 * 60 * 1000;
+    expect((await history.beforeSave(etag))()).toBe(false);
+    expect(checks()).toBeGreaterThan(second);
+    expect(f.wrote()).toBe(false);
+  });
+
   it("checks own workbooks from the service before an automatic capture", async () => {
     const h = await harness();
     const book = await h.service.create({ title: "Service", snapshot: snapshot() });

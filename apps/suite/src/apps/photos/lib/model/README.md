@@ -141,9 +141,10 @@ The boxes that used to stay opaque are now read too (sst-vp5y, round 4):
 - ICC profiles inside `colr` keep their header, tag table and the data of the tags a colour
   transform reads (`wtpt`, `bkpt`, `rXYZ`/`gXYZ`/`bXYZ`, the TRCs, `chad`, `chrm`, `lumi`,
   `cicp`, `A2B*`/`B2A*`, `gamt`, `meas`, `view`, `tech`). The data of every other tag
-  (description, copyright, device and vendor tags such as `dmnd`, `dmdd`, `mmod`), bytes no tag
-  references, the device manufacturer and model, the creator and the profile ID (an MD5 of the
-  old bytes; zero means "not computed") are zero-filled. A profile shorter than its header, with
+  (description, copyright, device and vendor tags such as `dmnd`, `dmdd`, `mmod`) after its
+  4-byte type signature, bytes no tag references, the creation date and time, the device
+  manufacturer and model, the creator, the profile ID (an MD5 of the old bytes; zero means "not
+  computed") and the reserved header bytes 100-127 are zero-filled. A profile shorter than its header, with
   more tags than its table holds, or with a tag outside it refuses.
 - `esds` is trimmed after its ES descriptor; the bodies of descriptors other than the decoder
   configuration (0x04) and sync layer (0x06), and the ES descriptor's URL string, are zero-filled.

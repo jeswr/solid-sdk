@@ -46,6 +46,12 @@ const SNAPSHOT_NAME = /^(\d{1,16})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.
 const ORPHAN_AGE = 7 * 24 * 60 * 60 * 1000;
 /** Orphans examined per prune, so one save never starts an unbounded run of requests. */
 const MAX_ORPHANS = 20;
+/**
+ * How long an access refusal stands for automatic captures (r4 L6). On a pod where the check
+ * cannot be established (an ACP pod with an empty ACR on `workbook.json`), every save would
+ * otherwise repeat its 3-5 requests; an explicit capture always checks again.
+ */
+const ACCESS_REFUSAL_TTL = 2 * 60 * 1000;
 
 /** Workbook-specific JSON history; transport and LDP parsing come from the SDK. */
 export function createVersionHistory(options: {
@@ -74,6 +80,8 @@ export function createVersionHistory(options: {
   let lastCaptured: string | undefined;
   /** One set per running prune: the versions captured since that prune began. */
   const running = new Set<Set<string>>();
+  /** Until when automatic captures skip, after the access check refused (fail closed). */
+  let refusedUntil: number | undefined;
 
   const isMetadataUrl = (url: string) =>
     url.startsWith(root) && /^[\w-]+\.meta\.json$/.test(url.slice(root.length));
@@ -144,7 +152,16 @@ export function createVersionHistory(options: {
     const body = await readCappedText(response, MAX_SNAPSHOT_BYTES);
     await decode(body);
     // A copy of the workbook must never reach anyone the workbook itself does not (pr564 F4).
-    if (options.verifyAccess) await assertVersionsNotWider(http, container, options.author);
+    if (options.verifyAccess) {
+      try {
+        await assertVersionsNotWider(http, container, options.author);
+        refusedUntil = undefined;
+      } catch (error) {
+        // Every failure of the check is a VersionAccessError ("wider" or "unverified").
+        refusedUntil = now().getTime() + ACCESS_REFUSAL_TTL;
+        throw error;
+      }
+    }
     const time = now().getTime();
     const stem = `${time}-${crypto.randomUUID()}`;
     const url = `${root}${stem}.meta.json`;
@@ -284,7 +301,10 @@ export function createVersionHistory(options: {
     /** Capture the stored baseline before overwriting it, and acknowledge only accepted saves. */
     async beforeSave(etag: string, always = false) {
       const time = now().getTime();
-      if (always || lastSaved === undefined || time - lastSaved >= 30 * 60 * 1000) {
+      // A recent access refusal stands for automatic captures: no version, no re-check.
+      const refused = !always && refusedUntil !== undefined && time < refusedUntil;
+      if (refused) pending = undefined;
+      else if (always || lastSaved === undefined || time - lastSaved >= 30 * 60 * 1000) {
         try {
           if (always || pending?.etag !== etag) pending = await capture(undefined, etag);
         } catch (error) {

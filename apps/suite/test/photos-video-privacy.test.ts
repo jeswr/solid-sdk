@@ -226,7 +226,7 @@ const CONFIG_PAYLOADS: Record<string, Uint8Array> = {
   mdcv: new Uint8Array(24),
   clli: new Uint8Array(4),
   CoLL: new Uint8Array(8),
-  SmDm: new Uint8Array(24),
+  SmDm: new Uint8Array(28),
 };
 interface TrackOptions {
   handler?: string;
@@ -1488,11 +1488,12 @@ describe("fail-closed video refusals", () => {
 describe("retained leaf boxes keep exactly their defined fields", () => {
   const tail = new Uint8Array(5).fill(0xcd);
   const filled = (length: number) => new Uint8Array(length).fill(0xab);
-  /** A tagless ICC header with its device, creator and ID fields already zero. */
+  /** A tagless ICC header with its date, device, creator, ID and reserved fields already zero. */
   const iccProfile = () => {
     const profile = join(uint(132), filled(124), uint(0));
+    profile.fill(0, 24, 36);
     profile.fill(0, 48, 56);
-    profile.fill(0, 80, 100);
+    profile.fill(0, 80, 128);
     return profile;
   };
   const versioned = (version: number, length: number) =>
