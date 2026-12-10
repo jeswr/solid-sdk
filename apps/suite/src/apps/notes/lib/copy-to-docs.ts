@@ -157,24 +157,48 @@ const retryable = (status: number | undefined) =>
   status === undefined || status === 401 || status === 403 || status >= 500;
 
 /**
+ * Best-effort removal of the images this converter created at another document's address, each
+ * only while unchanged (If-Match). An image that changed or went (412, 404) is skipped. Resolves
+ * true when a delete could not reach the server, or it answered 401, 403 or 5xx.
+ */
+async function removeOwnImages(
+  images: Iterable<readonly [string, string]>,
+  fetchImpl: typeof fetch,
+): Promise<boolean> {
+  let unsettled = false;
+  for (const [src, etag] of images) {
+    try {
+      await deleteRdf(src, fetchImpl, etag);
+    } catch (error) {
+      if (retryable(statusOf(error))) unsettled = true;
+    }
+  }
+  return unsettled;
+}
+
+/**
  * Best-effort removal of what an unfinished copy reserved in Docs (pr539 D2): the images this
  * converter created, each only while unchanged, then each reserved folder only while it is
  * empty and unchanged. Anything else stops the clean-up and is left in place. Resolves true
  * when the clean-up could not reach the server, or it answered 401, 403 or 5xx, so a later run
- * should try again.
+ * should try again. `replaced`: the Docs store gave the address up after a 412, so a document
+ * there is another one (its own lost-acknowledgement publication would have been adopted): the
+ * copy's images there are still removed, and that document's folders are left alone.
  */
 async function removeLeftovers(
   reservation: string,
   images: Iterable<readonly [string, string]>,
   fetchImpl: typeof fetch,
   podRoot: string,
+  replaced = false,
 ): Promise<boolean> {
   try {
     // A publication whose acknowledgement was lost is a real document: leave its folders alone.
     const published = await fetchImpl(reservation, { method: "HEAD" });
-    // Published (2xx): nothing to remove, the record goes. An expired session or a server
-    // error (401, 403, 5xx) proves nothing either way, so the record is kept for a later run.
-    if (published.ok) return false;
+    // Published (2xx): nothing to remove, the record goes; for a replaced reservation only this
+    // copy's images go. An expired session or a server error (401, 403, 5xx) proves nothing
+    // either way, so the record is kept for a later run.
+    if (published.ok) return replaced && (await removeOwnImages(images, fetchImpl));
     if (published.status !== 404 && published.status !== 410) return retryable(published.status);
     const layout = docContainerUrls(reservation);
     for (const [src, etag] of images) await deleteRdf(src, fetchImpl, etag);
@@ -272,6 +296,8 @@ interface ReservationRecord {
   /** When the copy last ran. */
   at: number;
   reservation?: string;
+  /** The Docs store gave `reservation` up after a 412: another document may hold it. */
+  replaced?: true;
   images: [string, string][];
   folders: string[];
 }
@@ -297,7 +323,8 @@ function readLedger(webId: string, podRoot: string): Record<string, ReservationR
       !Array.isArray(entry.images) ||
       !entry.images.every(
         (image) => Array.isArray(image) && inDocs(image[0]) && typeof image[1] === "string",
-      )
+      ) ||
+      (entry.replaced !== undefined && entry.replaced !== true)
     )
       return false;
     if (entry.reservation === undefined) return true;
@@ -337,8 +364,9 @@ function writeLedger(
  * Remove the folders and images of a complete reservation the Docs store gave up (a 412 on the
  * document made it move to another address), once the copy holds another reservation or none.
  * Its images are forgotten by the copy, and a separate durable record keeps the clean-up for a
- * later session while the pod cannot be reached. A document published at that address meanwhile
- * keeps everything (`removeLeftovers`).
+ * later session while the pod cannot be reached. Another document at that address (a real 412)
+ * keeps its folders, but the images this copy created there are still removed, and the record
+ * is kept until they are (`removeLeftovers`).
  */
 async function releaseReplaced(conversion: Conversion, fetchImpl: typeof fetch, podRoot: string) {
   const replaced = conversion.reserved;
@@ -356,10 +384,10 @@ async function releaseReplaced(conversion: Conversion, fetchImpl: typeof fetch, 
   const { webId } = conversion.owner;
   const id = crypto.randomUUID();
   writeLedger(webId, podRoot, (ledger) => {
-    ledger[id] = { at: Date.now(), reservation: replaced, images, folders: [] };
+    ledger[id] = { at: Date.now(), reservation: replaced, replaced: true, images, folders: [] };
   });
   record(conversion);
-  if (!(await removeLeftovers(replaced, images, fetchImpl, podRoot)))
+  if (!(await removeLeftovers(replaced, images, fetchImpl, podRoot, true)))
     writeLedger(webId, podRoot, (ledger) => {
       delete ledger[id];
     });
@@ -401,7 +429,13 @@ export async function sweepAbandonedCopies(options: {
     const folders = await removePartialFolders(entry.folders, fetchImpl, podRoot);
     const unsettled =
       entry.reservation !== undefined &&
-      (await removeLeftovers(entry.reservation, entry.images, fetchImpl, podRoot));
+      (await removeLeftovers(
+        entry.reservation,
+        entry.images,
+        fetchImpl,
+        podRoot,
+        entry.replaced === true,
+      ));
     writeLedger(webId, podRoot, (ledger) => {
       if (folders.length || unsettled) ledger[id] = { ...entry, folders };
       else delete ledger[id];

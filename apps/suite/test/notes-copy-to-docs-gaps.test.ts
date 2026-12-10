@@ -458,6 +458,24 @@ it("never removes a lost-response folder that belongs to an existing document (s
   expect(f.http.mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
 });
 
+it.each([
+  [400, false],
+  [503, true],
+] as const)("leaves a lost-response folder whose owner check answers %i (kept for later: %s) (sst-zblo)", async (status, kept) => {
+  const f = await fixture();
+  f.http.mockImplementation(async (url, init) => {
+    if (init?.method === "PUT" && String(url) === `${ROOT}docs/birds/updates/`)
+      throw new TypeError("Lost response");
+    if (init?.method === "HEAD" && String(url) === `${ROOT}docs/birds.ttl`)
+      return new Response(null, { status });
+    return f.pod.fetch(url, init);
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Lost response");
+  // The folder stays in place; only a refusal for now (5xx) keeps it for a later session.
+  expect(reserved(f)).toContain(`${ROOT}docs/birds/`);
+  expect(Object.values(ledger()).length > 0).toBe(kept);
+});
+
 it("keeps a part-made folder it could not reach for a later session, then removes it (sst-zblo)", async () => {
   const f = await fixture();
   let offline = false;
@@ -512,6 +530,7 @@ it("ignores malformed or out-of-scope records, and copies without storage (sst-z
       i: { ...valid, reservation: `${ROOT}notes/x.ttl` },
       j: { ...valid, folders: "x" },
       k: { ...valid, images: "x" },
+      l: { ...valid, reservation: `${ROOT}docs/x.ttl`, replaced: "yes" },
     }),
   );
   await sweep(f);
@@ -644,6 +663,85 @@ it("removes the folders and images of a complete reservation given up after a 41
   expect(birdsOnly(f)).toEqual([]);
   expect(f.images().every(([url]) => url.startsWith(`${ROOT}docs/birds-2/`))).toBe(true);
   expect(f.images()).toHaveLength(2);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+});
+
+// Review r3-b 9: a real 412, another document at the given-up address.
+/** Another document takes `birds.ttl` just before this copy publishes there. */
+function takenByAnother(f: Awaited<ReturnType<typeof fixture>>) {
+  let taken = false;
+  f.http.mockImplementation(async (url, init) => {
+    if (!taken && init?.method === "PUT" && String(url) === `${ROOT}docs/birds.ttl`) {
+      taken = true;
+      await f.pod.fetch(url, {
+        method: "PUT",
+        body: '<> <https://schema.org/name> "Another".',
+        headers: { "content-type": "text/turtle" },
+      });
+    }
+    return f.pod.fetch(url, init);
+  });
+  return f.http.getMockImplementation() as typeof fetch;
+}
+const birdsImages = (f: Awaited<ReturnType<typeof fixture>>) =>
+  f.images().filter(([url]) => url.startsWith(`${ROOT}docs/birds/`));
+
+it("removes only its own images when another document holds the given-up address", async () => {
+  const f = await fixture();
+  takenByAnother(f);
+  const document = await f.convert(note, "copy", f.dependencies);
+  expect(document.url).toBe(`${ROOT}docs/birds-2.ttl`);
+  // The other document and its folders stay; the copy's images there are removed.
+  expect(await (await f.pod.fetch(`${ROOT}docs/birds.ttl`)).text()).toContain("Another");
+  expect(reserved(f)).toContain(`${ROOT}docs/birds/assets/`);
+  expect(birdsImages(f)).toEqual([]);
+  expect(f.images()).toHaveLength(2);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+  // Each delete was conditional on the ETag this copy created the image with.
+  const deletes = f.http.mock.calls.filter(([, init]) => init?.method === "DELETE");
+  expect(deletes).toHaveLength(2);
+  for (const [, init] of deletes) expect(new Headers(init?.headers).get("if-match")).toBeTruthy();
+});
+
+it.each([
+  ["refused", () => new Response(null, { status: 503 })],
+  ["unreachable", () => Promise.reject(new TypeError("Failed to fetch"))],
+] as const)("keeps the record of its images at another document's address while a delete is %s", async (_case, answer) => {
+  const f = await fixture();
+  const taken = takenByAnother(f);
+  let failing = true;
+  f.http.mockImplementation(async (url, init) =>
+    failing && init?.method === "DELETE" ? answer() : taken(url, init),
+  );
+  expect((await f.convert(note, "copy", f.dependencies)).url).toBe(`${ROOT}docs/birds-2.ttl`);
+  expect(birdsImages(f)).toHaveLength(2);
+  const records = Object.values(ledger());
+  expect(records).toHaveLength(1);
+  expect(records[0]?.reservation).toBe(`${ROOT}docs/birds.ttl`);
+  expect(records[0]?.images).toHaveLength(2);
+  // A later session removes the images, and still leaves the other document and its folders.
+  fromClosedSession();
+  failing = false;
+  await sweep(f);
+  expect(birdsImages(f)).toEqual([]);
+  expect(await (await f.pod.fetch(`${ROOT}docs/birds.ttl`)).text()).toContain("Another");
+  expect(reserved(f)).toContain(`${ROOT}docs/birds/assets/`);
+  expect(localStorage.getItem(LEDGER)).toBeNull();
+});
+
+it("skips an image that changed or went, and still removes the rest, at another document's address", async () => {
+  const f = await fixture();
+  const taken = takenByAnother(f);
+  let first = true;
+  f.http.mockImplementation(async (url, init) => {
+    if (first && init?.method === "DELETE") {
+      first = false;
+      return new Response(null, { status: 412 });
+    }
+    return taken(url, init);
+  });
+  await f.convert(note, "copy", f.dependencies);
+  expect(birdsImages(f)).toHaveLength(1);
   expect(localStorage.getItem(LEDGER)).toBeNull();
 });
 

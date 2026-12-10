@@ -584,6 +584,31 @@ it("recovers an unacknowledged create that copied the series' Place location (ss
   expect(p.resources.get(created.url)?.turtle).toContain("Room 4");
   expect(p.journal.list()).toEqual([]);
 });
+// Review r3-b 10: the series was deleted elsewhere before an unacknowledged replacement that
+// copied its Place location was adopted. The copied location can no longer be compared, so the
+// replacement is kept, without a conflict warning, when it differs only in retained objects.
+it.each([
+  ["only in the copied location", false],
+  ["in its own fields too", true],
+] as const)("keeps a replacement of a series deleted elsewhere that differs %s", async (_case, edited) => {
+  const p = await pod();
+  p.resources.delete(original.url);
+  await p.put(created.url, edited ? { ...data, name: "Edited copy" } : data);
+  const stored = p.resources.get(created.url);
+  p.resources.set(created.url, {
+    etag: stored?.etag ?? null,
+    turtle: `${stored?.turtle}
+<${created.url}#it> <https://schema.org/location> [ <https://schema.org/name> "Room 4" ].`,
+  });
+  const copy = { ...created, data: { ...data, retainFrom: original.url } };
+  p.journal.put(intent({ created: copy }));
+  await p.controller().recover();
+  expect(p.send).not.toHaveBeenCalled();
+  expect(p.resources.get(created.url)?.turtle).toContain("Room 4");
+  if (edited) expect(p.warn).toHaveBeenCalledWith(expect.stringContaining("duplicate"));
+  else expect(p.warn).not.toHaveBeenCalled();
+  expect(p.journal.list()).toEqual([]);
+});
 it("keeps missing, weak or changed replacements rather than updating an unchanged master", async () => {
   for (const state of ["missing", "weak", "changed"]) {
     const p = await pod();

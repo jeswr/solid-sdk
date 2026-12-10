@@ -254,6 +254,15 @@ export function createSeriesIntents(
       [...buildEvent(write.url, write.data, previous, retainFrom)],
     );
   };
+  /**
+   * Whether a replacement whose series is gone differs from what the write would have written
+   * only in retained objects. They were copied from the series, which can no longer be read to
+   * compare them, so the replacement's own retained objects stand in for the series'.
+   */
+  const matchesApartFromRetained = async (document: { dataset: DatasetCore }, write: Create) =>
+    write.data.retainFrom !== undefined &&
+    (await read(write.data.retainFrom)) === undefined &&
+    isomorphic([...document.dataset], [...buildEvent(write.url, write.data, document.dataset)]);
   function stop(intent: SeriesIntent, warn = false) {
     journal.remove(intent);
     if (warn) recovery.warn(conflictWarning);
@@ -264,13 +273,15 @@ export function createSeriesIntents(
     journal.put(intent);
     const replacement = await read(intent.created.url);
     if (!replacement) return stop(intent);
-    if (
-      !strong(replacement.etag) ||
-      (intent.replacementEtag !== undefined && intent.replacementEtag !== null
-        ? replacement.etag !== intent.replacementEtag
-        : !(await matches(replacement, intent.created)))
-    )
-      return stop(intent, true);
+    if (!strong(replacement.etag)) return stop(intent, true);
+    if (intent.replacementEtag !== undefined && intent.replacementEtag !== null) {
+      if (replacement.etag !== intent.replacementEtag) return stop(intent, true);
+    } else if (!(await matches(replacement, intent.created))) {
+      // The series was deleted elsewhere, so the location this edit copied from it cannot be
+      // compared (review r3-b 10). A replacement that differs only there is this edit's own
+      // event, but it cannot be proven unchanged: keep it, without a conflict warning.
+      return stop(intent, !(await matchesApartFromRetained(replacement, intent.created)));
+    }
     // Persist the adopted ETag before deletion, including after an unacknowledged create.
     intent.replacementEtag = replacement.etag;
     journal.put(intent);
