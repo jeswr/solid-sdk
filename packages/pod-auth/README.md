@@ -101,7 +101,8 @@ returns an account-bound fetch for explicitly trusted resource servers such as t
 relay. Configure these origins in the application build; never take them from a pod document or
 challenge. Each must be a canonical HTTPS origin, without a trailing slash, credentials, path,
 query, fragment or wildcard host. The account must already be signed in. The OIDC issuer's own
-server and the server of every endpoint it advertises (`*_endpoint`, `*_uri`, compared by scheme,
+server and the server of every endpoint it advertises (`*_endpoint`, `*_uri` and every
+value of `mtls_endpoint_aliases` (RFC 8705), compared by scheme,
 host without a DNS trailing dot, and port) are refused as extra resources, whatever the path. A
 401 from an extra origin does not emit the application `challenge` event. The selector may also
 carry the session's `subject`, which must then match; give it when `webId` is null. Extra

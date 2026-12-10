@@ -337,7 +337,11 @@ describe("owner-only destination verifier", () => {
     // Review int3 A-7: a dispatched container create is not abortable by the run.
     const puts = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
     expect(puts).toHaveLength(2);
-    for (const [, init] of puts) expect(init?.signal).toBeUndefined();
+    // Review r3 a2: each create carries its own deadline instead, which the run cannot abort.
+    for (const [, init] of puts) {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(init?.signal).not.toBe(controller.signal);
+    }
     expect(openStorage.mock.calls).toEqual([[controller.signal], []]);
 
     await pod.fetch(target, { method: "PUT", body: "" });
@@ -695,6 +699,73 @@ describe("owner-only destination checks: review int3 A-3 to A-7", () => {
     const puts = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
     expect(puts.map(([url]) => url)).toEqual([container]);
     expect((await storage.head(container)).status).toBe(200);
+  });
+
+  it("r3 a2: a container create that never settles fails at its own deadline", async () => {
+    const controller = new AbortController();
+    const { storage, fetch } = storageFor(async (_url, init) => {
+      if (init?.method !== "PUT") return undefined;
+      controller.abort();
+      return stall(init.signal);
+    });
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      signal: controller.signal,
+      confirmationTimeoutMs: 20,
+    });
+    await expect(checks.verifyPrivateDestination(target)).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    const [put] = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(put?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it("r3 a2: the create deadline holds even if the client ignores the signal", async () => {
+    const { storage } = storageFor();
+    vi.spyOn(storage, "create").mockImplementation(() => new Promise(() => {}));
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      confirmationTimeoutMs: 10,
+    });
+    await expect(checks.verifyPrivateDestination(target)).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+  });
+
+  it.each([
+    -1,
+    0,
+    0.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    2 ** 31,
+  ])("r3 a3: refuses confirmationTimeoutMs %s at construction", (confirmationTimeoutMs) => {
+    const { storage } = storageFor();
+    expect(() =>
+      createOwnerOnlyDestinationChecks({
+        podRoot: root,
+        ownerWebId,
+        openStorage: () => storage,
+        confirmationTimeoutMs,
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it("r3 a3: accepts the bounds of confirmationTimeoutMs", () => {
+    const { storage } = storageFor();
+    for (const confirmationTimeoutMs of [1, 2 ** 31 - 1])
+      expect(
+        createOwnerOnlyDestinationChecks({
+          podRoot: root,
+          ownerWebId,
+          openStorage: () => storage,
+          confirmationTimeoutMs,
+        }).confirmPrivateWrite,
+      ).toBeTypeOf("function");
   });
 
   it("A-7: refuses to create through a mismatched unsignalled client", async () => {

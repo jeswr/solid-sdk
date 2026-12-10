@@ -36,12 +36,16 @@ interface DestinationOptions {
   /**
    * How long one `confirmPrivateWrite` may take, in milliseconds (default 30 000). Each
    * confirmation's requests carry this deadline, and when it passes the confirmation refuses
-   * (`false`) even if a request never settles, so a caller's clean-up can start.
+   * (`false`) even if a request never settles, so a caller's clean-up can start. Each container
+   * create, which the run signal cannot cancel, gets its own deadline of the same length and
+   * fails with a `TimeoutError` when it passes. Must be an integer from 1 to 2 147 483 647
+   * (the largest timer delay); any other value throws a `RangeError` when the checks are created.
    */
   readonly confirmationTimeoutMs?: number;
 }
 
 const CONFIRMATION_TIMEOUT_MS = 30_000;
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 
 /** Open scoped storage lazily for pre-write verification and independent confirmation. */
@@ -62,6 +66,12 @@ function destinationChecks(
   const { ownerWebId, openStorage, signal, acpDialect } = options;
   const root = normalizePodBase(options.podRoot);
   const timeout = options.confirmationTimeoutMs ?? CONFIRMATION_TIMEOUT_MS;
+  // Refuse a bad deadline now: AbortSignal.timeout would throw later, inside a confirmation that
+  // must answer `false` rather than reject.
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > MAX_TIMEOUT_MS)
+    throw new RangeError(
+      `confirmationTimeoutMs must be an integer from 1 to ${MAX_TIMEOUT_MS}, got ${timeout}`,
+    );
   let opened: Promise<StorageClient> | undefined;
   let unsignalled: Promise<StorageClient> | undefined;
 
@@ -138,11 +148,16 @@ function destinationChecks(
       const refused = guard?.();
       if (refused) return refused;
       // Once dispatched, the create finishes: a cancelled run must not leave it unknown whether
-      // the empty container exists, so it goes through the client without the run signal.
+      // the empty container exists, so it goes through the client without the run signal. It
+      // has its own deadline instead, so a server that never answers still fails it in time.
       const creator = await openFor(url, true);
       if (!creator) return false;
+      const deadline = AbortSignal.timeout(timeout);
       try {
-        await creator.create(parent, null, { exactUrl: url, kind: "container" });
+        await untilAborted(
+          creator.create(parent, null, { exactUrl: url, kind: "container", signal: deadline }),
+          deadline,
+        );
       } catch (error) {
         if (!(error instanceof StorageError && error.status === 412)) throw error;
       }

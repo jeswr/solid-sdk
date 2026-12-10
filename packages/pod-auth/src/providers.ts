@@ -358,6 +358,21 @@ export class AmbiguousIssuerError extends Error {
  * Metadata documents for an issuer: Solid-OIDC's appended `/.well-known/openid-configuration`
  * and the RFC 8414 / OIDC forms that insert the well-known segment before the issuer's path.
  */
+/**
+ * The parseable URLs an authorization server's metadata advertises: every string `*_endpoint`
+ * and `*_uri` member, plus every string value of `mtls_endpoint_aliases` (RFC 8705 §5), whose
+ * members are the same credential endpoints served for mutual-TLS clients.
+ */
+function advertisedEndpoints(metadata: object): string[] {
+  const aliases: unknown = (metadata as { mtls_endpoint_aliases?: unknown }).mtls_endpoint_aliases;
+  return [
+    ...Object.entries(metadata)
+      .filter(([name]) => /(_endpoint|_uri)$/.test(name))
+      .map(([, value]) => value as unknown),
+    ...(typeof aliases === "object" && aliases !== null ? Object.values(aliases) : []),
+  ].filter((value): value is string => typeof value === "string" && URL.canParse(value));
+}
+
 function discoveryUrls(issuer: string) {
   const url = new URL(issuer);
   const path = url.pathname.replace(/\/$/, "");
@@ -1028,12 +1043,7 @@ export function createProviders(
         // may route other spellings of an endpoint path (`/token/`, `/%74oken`, `/token;x`) to it.
         // Compare hosts without a DNS trailing dot: "issuer.example." is the same server.
         if (
-          [
-            metadata.issuer,
-            ...Object.entries(metadata)
-              .filter(([name]) => /(_endpoint|_uri)$/.test(name))
-              .map(([, value]) => value),
-          ].some(
+          [metadata.issuer, ...advertisedEndpoints(metadata)].some(
             (endpoint) =>
               typeof endpoint === "string" &&
               URL.canParse(endpoint) &&
@@ -1071,10 +1081,7 @@ export function createProviders(
       signal.throwIfAborted();
       lifetime.throwIfAborted();
       if (!current()) throw new ResourceGrantError("signed-out");
-      const endpoints = Object.entries(as)
-        .filter(([name, value]) => /(_endpoint|_uri)$/.test(name) && typeof value === "string")
-        .map(([, value]) => value as string)
-        .filter((value) => URL.canParse(value));
+      const endpoints = advertisedEndpoints(as);
       return boundary.consent(
         url,
         created(),

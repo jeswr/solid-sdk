@@ -667,6 +667,48 @@ test.each([
   expect(authenticated(f.op.requests, path)).toHaveLength(0);
 });
 
+// Review r3 a4: RFC 8705 mTLS endpoint aliases are credential endpoints as well.
+test.each([
+  ["token_endpoint"],
+  ["revocation_endpoint"],
+  ["introspection_endpoint"],
+  ["anything"],
+])("a relay that hosts the issuer's mTLS alias %s is refused entirely", async (name) => {
+  const f = fixture();
+  f.transport.mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const response = await f.op.fetch(request);
+    if (request.url === `${f.op.issuer}.well-known/openid-configuration`)
+      return Response.json({
+        ...(await response.json()),
+        mtls_endpoint_aliases: { [name]: `${relay}./mtls/elsewhere` },
+      });
+    return response;
+  });
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  await expect(scoped(path)).rejects.toThrow("OIDC credential endpoints");
+  expect(authenticated(f.op.requests, path)).toHaveLength(0);
+});
+
+test.each([
+  ["not an object", "https://relay.example/mtls"],
+  ["null", null],
+  ["unparseable and non-string values", { token_endpoint: "not a url", userinfo_endpoint: 7 }],
+])("mTLS aliases that are %s do not refuse a relay", async (_case, aliases) => {
+  const f = fixture();
+  f.transport.mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const response = await f.op.fetch(request);
+    if (request.url === `${f.op.issuer}.well-known/openid-configuration`)
+      return Response.json({ ...(await response.json()), mtls_endpoint_aliases: aliases });
+    return response;
+  });
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  expect((await scoped(path)).status).toBe(200);
+});
+
 test("unparseable or non-string advertised endpoints do not refuse a relay", async () => {
   const f = fixture();
   f.transport.mockImplementation(async (input, init) => {

@@ -101,7 +101,8 @@ Both factories expose `beforeWrite(url, guard)` on the verifier. Pass a `Mutatio
 missing container is created. A returned promise rejects verification with the refusal.
 The factory passes the run signal to `openStorage` for verification and opens storage without
 that signal for confirmation and for creating missing containers, so a cancelled run never
-interrupts a dispatched container create. Confirmation requires an exact HEAD 200 with a strong ETag
+interrupts a dispatched container create; each create instead has its own deadline of
+`confirmationTimeoutMs` and rejects with a `TimeoutError` when it passes. Confirmation requires an exact HEAD 200 with a strong ETag
 that matches the supplied write ETag, if present. The resource HEAD during policy discovery
 and the final revalidation must see the same version. Confirmation also checks the containing
 policy. If supplied, `observeEtag` receives the first strong validator before the policy checks,
@@ -110,7 +111,9 @@ cannot bind confirmation but still identifies the version), so a bound confirmat
 another version. Without a write ETag the observed validator is the only one there is, and it may
 belong to a concurrent replacement: callers should not delete on it alone. Each confirmation has
 a deadline (`confirmationTimeoutMs`, default 30 000) carried by its requests; at the deadline it
-resolves `false` even if a request never settles. Treat false or rejection as a refusal.
+resolves `false` even if a request never settles. `confirmationTimeoutMs` must be an integer
+from 1 to 2 147 483 647; any other value throws a `RangeError` when the checks are created.
+Treat false or rejection as a refusal.
 
 `checkOwnerOnly` uses the same public `storage` and optional trusted `acpDialect: 'css' | 'ess'`
 inputs as `createAccessClient`, plus `url` and `ownerWebId`. It follows advertised access
