@@ -12,6 +12,7 @@ import {
   ChatWriter,
 } from "./chat-writer.js";
 import { storeToTurtle } from "./reconcile.js";
+import { AS_NAME } from "./vocab.js";
 
 const ROOT = "https://alice.example/pod/";
 const OWNER = `${ROOT}profile/card#me`;
@@ -239,6 +240,56 @@ describe("archive repair follow-ups (sst-y39x, sst-0ruv)", () => {
     expect(after.inReplyTo).toBe(`${CHAT}m-earlier.ttl#it`);
     expect(after.author).toBe("https://someone.example/profile#me");
     expect(after.identifier).toBe("msg-1");
+  });
+
+  it("refuses a message whose other literals redaction would not see (r4 M2)", async () => {
+    /** Add a literal the writer never saves: a task title, or an unknown one. */
+    const extra = async (pod: AuditPod, url: string, text: string, unknown = false) => {
+      const dataset = await parseRdf(pod.text(url), "text/turtle", { baseIRI: url });
+      if (unknown)
+        dataset.add(
+          DataFactory.quad(
+            DataFactory.namedNode(`${url}#it`),
+            DataFactory.namedNode(AS_NAME),
+            DataFactory.literal(text),
+          ),
+        );
+      else new As2MessageDoc(`${url}#it`, dataset, DataFactory).taskTitle = text;
+      pod.set(url, await storeToTurtle(dataset));
+    };
+    const pod = new AuditPod();
+    const [replaced, rewritten] = (await seed(pod, "Plain title", [
+      { role: "user", text: `Use ${TOKEN} now`, createdAt: DAY1 },
+      { id: "msg-2", role: "user", text: `Saved ${TOKEN} later`, createdAt: DAY2 },
+    ])) as [string, string];
+    // The replaced (digest-named) message and the in-place one: neither path may keep the
+    // other literal unredacted or drop it, so both refuse.
+    await extra(pod, replaced, `Rotate ${OTHER_TOKEN}`);
+    await extra(pod, rewritten, `Key ${OTHER_TOKEN}`, true);
+    const snapshot = pod.everything();
+    for (const dryRun of [true, false]) {
+      const { report, issues } = await run(pod, { dryRun });
+      expect(report).toMatchObject({ messagesRewritten: 0, messagesReplaced: 0, failed: 2 });
+      expect(issues).toEqual([
+        { url: replaced, issue: "invalid" },
+        { url: rewritten, issue: "invalid" },
+      ]);
+    }
+    expect(pod.everything()).toBe(snapshot);
+    // A message needing no change is still refused when its extra literal holds a secret...
+    const lone = new AuditPod();
+    const [only] = (await seed(lone, "Plain title", [
+      { id: "msg-1", role: "user", text: "Nothing secret", createdAt: DAY1 },
+    ])) as [string];
+    await extra(lone, only, `Rotate ${TOKEN}`);
+    expect((await run(lone)).issues).toEqual([{ url: only, issue: "invalid" }]);
+    // ...and left alone when it holds none.
+    const tidy = new AuditPod();
+    const [kept] = (await seed(tidy, "Plain title", [
+      { id: "msg-1", role: "user", text: "Nothing secret", createdAt: DAY1 },
+    ])) as [string];
+    await extra(tidy, kept, "Ship it");
+    expect(await run(tidy)).toMatchObject({ report: { failed: 0 }, issues: [] });
   });
 
   it("counts two legacy messages that differ only in a secret as merged (F8)", async () => {

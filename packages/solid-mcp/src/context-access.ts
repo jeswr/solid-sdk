@@ -81,7 +81,7 @@ export async function verifyContextAcl(
 /**
  * True only when `url`'s effective WAC ACL (its own, or the nearest ancestor's it inherits)
  * names the owner alone in every rule, for every mode (sst-3aca). Any public permission in
- * `WAC-Allow`, ACP, a missing or unreadable ACL, or a rule for anyone else is false.
+ * `url`'s own `WAC-Allow`, ACP, a missing or unreadable ACL, or a rule for anyone else is false.
  */
 export async function verifyPrivateAcl(pod: PodPort, url: string, owner: string): Promise<boolean> {
   if (!pod.head || !owner) return false;
@@ -89,7 +89,9 @@ export async function verifyPrivateAcl(pod: PodPort, url: string, owner: string)
   for (;;) {
     const metadata = await pod.head(target);
     if (metadata.aclError || metadata.acr?.length || !metadata.acl) return false;
-    if (metadata.wacAllow !== undefined) {
+    // WAC-Allow describes the resource itself. On an ancestor it reports that folder's own
+    // access, not what `url` inherits from its default rules, so only `url`'s counts (r4 L7).
+    if (target === url && metadata.wacAllow !== undefined) {
       const permissions = parseWacAllow(metadata.wacAllow);
       if (!permissions || permissions.public.length) return false;
     }

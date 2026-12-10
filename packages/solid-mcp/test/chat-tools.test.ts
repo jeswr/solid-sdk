@@ -915,6 +915,23 @@ describe("MCP chat tools over the scoped fetch port", () => {
     expect(await createChatPodPort({ ...config, fetch: publicPod }).verifyOwnerOnly?.(chat)).toBe(
       false,
     );
+    // Only the resource's own WAC-Allow counts: a public parent folder whose default rules
+    // are owner-only does not make an inheriting message public (r4 L7).
+    pod.resources.delete(`${message}.acl`);
+    const publicParent: typeof fetch = async (input, init) => {
+      const response = await pod.fetch(input, init);
+      const target = input instanceof Request ? input.url : String(input);
+      if (init?.method !== "HEAD" || target !== chat) return response;
+      const headers = new Headers(response.headers);
+      headers.set("wac-allow", 'user="read write", public="read"');
+      return new Response(null, { status: response.status, headers });
+    };
+    const parentPort = createChatPodPort({ ...config, fetch: publicParent });
+    expect(await parentPort.verifyOwnerOnly?.(message)).toBe(true);
+    expect(await parentPort.verifyOwnerOnly?.(chat)).toBe(false);
+    expect(
+      await createChatPodPort({ ...config, fetch: publicPod }).verifyOwnerOnly?.(message),
+    ).toBe(false);
     pod.aclLinks.set(chat, `<${chat}.acr>; rel="acl"`);
     expect(await verify(chat)).toBe(false);
     pod.aclLinks.clear();

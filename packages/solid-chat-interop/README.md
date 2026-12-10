@@ -484,6 +484,11 @@ What the repair guarantees, and what it does not:
 - Every other message is rewritten in place under its ID with `If-Match`; its ACL is not
   touched. A message saved both with a source ID and without one stays as two messages, as
   before.
+- Redaction sees only a message's content and the title. A message that carries any other
+  literal (a task title, a summary a later writer added) is not written by either path: when
+  its content would change, or when that literal holds a secret on its own, the whole
+  conversation is left as it is and the message is counted in `failed` as `invalid`, so
+  the owner can clean it by hand.
 - A conversation whose metadata is missing still has its messages repaired. So does one
   whose metadata is unreadable or fails validation (wrong identifier, invalid title): that is
   counted in `failed`, the metadata is left as it is and its messages are redacted anyway. An

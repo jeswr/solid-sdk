@@ -674,7 +674,25 @@ export class ChatWriter {
     const before = [metadata.title ?? "", ...stored.map(({ message }) => message.text)];
     const keys = ["", ...stored.map(({ message, createdAt }) => `${message.role}\n${createdAt}`)];
     const redact = (fields: readonly string[]) => redactStored(fields, [-1, ...labels], keys);
-    return { stored, metadata, listed, labels, before, after: redact(before), redact };
+    const after = redact(before);
+    // Redaction sees only the content and the title. A message carrying any other literal
+    // (a task title, a later writer's summary) is refused when it would be written, or when
+    // that literal holds a secret on its own: an in-place rewrite would keep it unredacted,
+    // and a replacement would drop it. Both paths then agree: nothing is written, and the
+    // owner learns the message's URL as `invalid` (r4 M2).
+    let refused = false;
+    for (const [index, entry] of stored.entries()) {
+      if (
+        entry.extraLiterals.length > 0 &&
+        (after[index + 1] !== before[index + 1] ||
+          entry.extraLiterals.some((text) => redactSecrets(text) !== text))
+      ) {
+        failed(entry.resource, "invalid");
+        refused = true;
+      }
+    }
+    if (refused) return undefined;
+    return { stored, metadata, listed, labels, before, after, redact };
   }
   private async readStoredMessage(url: string, resource: string): Promise<StoredMessage> {
     const stored = await this.repairDocument(resource);
@@ -687,6 +705,7 @@ export class ChatWriter {
         dataset: stored.dataset,
         message,
         createdAt: timestamp(message.createdAt),
+        extraLiterals: extraLiterals(`${resource}#it`, stored.dataset),
       };
     } catch {
       throw new RedactionIssueError("invalid");
@@ -913,6 +932,44 @@ interface StoredMessage {
   message: ChatMessage & { id: string };
   /** Canonical timestamp, as save() hashes it. */
   createdAt: string;
+  /** Literals other than those {@link ChatWriter.save} writes; redaction never sees them. */
+  extraLiterals: string[];
+}
+
+let savedLiteralPredicates: ReadonlySet<string> | undefined;
+/** The literal predicates a saved message carries, read off a message the writer builds, so
+ * the set follows the writer rather than a hand-kept list. */
+function messageLiteralPredicates(): ReadonlySet<string> {
+  if (savedLiteralPredicates === undefined) {
+    const subject = "https://probe.example/m-probe.ttl#it";
+    const store = buildAs2Message(subject, {
+      id: subject,
+      content: "probe",
+      mediaType: "text/plain",
+      published: "2026-01-01T00:00:00.000Z",
+      room: "https://probe.example/",
+    });
+    const doc = new As2MessageDoc(subject, store, DataFactory);
+    doc.identifier = "probe";
+    doc.role = "user";
+    savedLiteralPredicates = new Set(
+      [...store].flatMap((quad) =>
+        quad.object.termType === "Literal" ? [quad.predicate.value] : [],
+      ),
+    );
+  }
+  return savedLiteralPredicates;
+}
+
+/** Every literal in a stored message document except the saved message's own fields. */
+function extraLiterals(subject: string, dataset: DatasetCore): string[] {
+  const known = messageLiteralPredicates();
+  return [...dataset].flatMap((quad) =>
+    quad.object.termType === "Literal" &&
+    !(quad.subject.value === subject && known.has(quad.predicate.value))
+      ? [quad.object.value]
+      : [],
+  );
 }
 interface MigrationMetadata {
   document?: Awaited<ReturnType<ChatWriter["document"]>>;
