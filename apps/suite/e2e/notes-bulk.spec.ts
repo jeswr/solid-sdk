@@ -51,7 +51,15 @@ test("bulk selection archives and restores notes and the keyboard help pauses sh
   await navigate(page, "Notes");
   await expect(card(page, "Bulk first")).toBeVisible();
   await expect(card(page, "Bulk second")).toBeVisible();
-  // Shortcuts ignore x while the bulk move runs; the selection bar leaves once it has finished.
+  // Shortcuts ignore x and Escape while the bulk move runs. The selection checkboxes are
+  // disabled for exactly that time (bulk.busy), so wait for both to be enabled and both cards
+  // to be idle before pressing keys; the selection bar can leave earlier, on the route change.
+  for (const title of ["Bulk first", "Bulk second"]) {
+    await expect(card(page, title)).toHaveAttribute("aria-busy", "false");
+    await expect(
+      page.getByRole("checkbox", { name: `Select ${title}`, exact: true }),
+    ).toBeEnabled();
+  }
   await expect(toolbar).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.keyboard.press("j");
