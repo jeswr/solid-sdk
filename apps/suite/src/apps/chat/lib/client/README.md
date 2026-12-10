@@ -35,10 +35,12 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   the same Retry and Discard. Legacy localStorage queues are imported once (including failed
   status); a rejected entry is skipped, and every processed per-room key, including empty,
   invalid or non-array ones, is removed. Successful and timeline-acknowledged entries are pruned
-  from IndexedDB. Signing out of the last account of a WebID (and resetting the demo pod)
-  deletes that account's unsent text on this device, queued messages, legacy queue copies and
-  drafts (`discardUnsentChat`), unlike the shell's queue, which keeps unsent writes: chat text is
-  private and nothing lists it once signed out.
+  from IndexedDB. Signing out keeps an account's unsent text on this device (queued messages,
+  legacy queue copies and drafts) and the sign-out notice says how much waits
+  (`countUnsentChat`), with a Discard action (`discardUnsentChat`). The queue is per WebID and
+  storage and is left out while another account on both still signs in; drafts and legacy copies
+  are per WebID, so they are counted once, and only when no account of that WebID remains.
+  Resetting the demo pod deletes the demo account's unsent text outright.
   A resend reporting `ChatModelError("duplicate")` confirms delivery. Web Locks serialize
   replay across tabs; without them the SDK serializes within a realm, and the model's duplicate
   check and conditional day writes protect stable message identities during competing replays.

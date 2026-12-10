@@ -9,7 +9,11 @@ import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { clearCalendarCachesFor } from "@/apps/calendar/state/offline-cache";
-import { countUnsentChat, discardUnsentChat } from "@/apps/chat/state/discard-unsent";
+import {
+  countLocalUnsentChat,
+  countUnsentChat,
+  discardUnsentChat,
+} from "@/apps/chat/state/discard-unsent";
 import { canonicalStorage } from "@/apps/chat/state/outbox";
 import {
   clearContactsCachesFor,
@@ -66,8 +70,12 @@ function showNotice({ notice, message, persistent }: SignOutNotice): void {
 interface Waiting {
   /** WebIDs whose notes and Contacts changes wait. */
   webIds: readonly string[];
-  /** Accounts (WebID and storage) whose unsent Chat messages wait, with how many. */
-  chat: readonly { account: ChatAccount; count: number }[];
+  /**
+   * Accounts (WebID and storage) whose unsent Chat messages wait, with how many. Chat's drafts
+   * and legacy queue copies are kept per WebID only: `includeLocal` marks the one entry per WebID
+   * that covers them, and none while another account of that WebID is signed in (review F1).
+   */
+  chat: readonly { account: ChatAccount; count: number; includeLocal: boolean }[];
 }
 type ChatAccount = Pick<SuiteAccount, "webId" | "storageUrl">;
 /** Chat keeps one queue per WebID and storage root. */
@@ -93,10 +101,17 @@ function noticeQueuedNotes(
   const phrase = keptChangesPhrase(kept);
   if (!phrase) return undefined;
   const one = keptIsSingular(kept);
+  // Notes and Contacts changes are saved; Chat messages are sent again, or drafts restored.
+  const saved = kept.notes + kept.noteChanges + kept.contacts > 0;
+  const outcome = !kept.chat
+    ? "will be saved"
+    : saved
+      ? "will be saved, or be back in Chat,"
+      : "will be back in Chat";
   const id = toast(
     `${phrase} ${one ? "is" : "are"} still waiting on this device. ${
       one ? "It" : "They"
-    } will be saved when you sign in again.`,
+    } ${outcome} when you sign in again.`,
     {
       duration: Number.POSITIVE_INFINITY,
       closeButton: true,
@@ -108,7 +123,8 @@ function noticeQueuedNotes(
             discardQueuedCapturesFor(webId);
             discardQueuedContactChangesFor(webId);
           }
-          for (const { account } of chat) void discardUnsentChat(account);
+          for (const { account, includeLocal } of chat)
+            void discardUnsentChat(account, undefined, includeLocal);
         },
       },
       onDismiss: () => onDismiss(id),
@@ -204,10 +220,21 @@ export function AccountsProvider({
    */
   const noticeNotes = useCallback(
     async (webIds: readonly string[], chatAccounts: readonly ChatAccount[] = []) => {
-      const counted = await Promise.all(
-        chatAccounts.map(async (account) => ({ account, count: await countUnsentChat(account) })),
+      const queued = await Promise.all(
+        chatAccounts.map(async (account) => ({
+          account,
+          count: await countUnsentChat(account, undefined, false),
+        })),
       );
       const listed = current.current.accounts;
+      // The WebID-wide drafts count once, and only when no listed account still uses them.
+      const localCounted = new Set(listed.map((item) => item.webId));
+      const counted = queued.map(({ account, count }) => {
+        const includeLocal = !localCounted.has(account.webId);
+        localCounted.add(account.webId);
+        const local = includeLocal ? countLocalUnsentChat(account.webId) : 0;
+        return { account, count: count + local, includeLocal };
+      });
       const waiting: Waiting = {
         webIds: webIds.filter((webId) => !listed.some((item) => item.webId === webId)),
         chat: counted.filter(

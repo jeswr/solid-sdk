@@ -1,7 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
 import { createOutbox } from "@jeswr/suite-sdk/offline";
 import { describe, expect, it, vi } from "vitest";
-import { countUnsentChat, discardUnsentChat } from "../src/apps/chat/state/discard-unsent";
+import {
+  countLocalUnsentChat,
+  countUnsentChat,
+  discardUnsentChat,
+} from "../src/apps/chat/state/discard-unsent";
 import { ChatLocalState } from "../src/apps/chat/state/local-state";
 import { chatOutboxNamespace, formerChatOutboxNamespace } from "../src/apps/chat/state/outbox";
 import { box, idb, room, storageUrl, stubLocalStorage, webId } from "./chat-outbox-helpers";
@@ -81,6 +85,11 @@ describe("discardUnsentChat (PR 601 F6, F14)", () => {
     });
     sdk.close();
     expect(await countUnsentChat({ webId, storageUrl }, idb)).toBe(4);
+    // Drafts and legacy copies are the WebID's, whichever storage: they can be left out (F1).
+    expect(countLocalUnsentChat(webId)).toBe(3);
+    expect(await countUnsentChat({ webId, storageUrl }, idb, false)).toBe(1);
+    await discardUnsentChat({ webId, storageUrl }, idb, false);
+    expect(await countUnsentChat({ webId, storageUrl }, idb)).toBe(3);
     await discardUnsentChat({ webId, storageUrl }, idb);
     expect(await countUnsentChat({ webId, storageUrl }, idb)).toBe(0);
   });

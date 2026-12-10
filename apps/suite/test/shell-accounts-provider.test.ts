@@ -29,11 +29,16 @@ vi.mock("../src/lib/session/native-pod-cache", async (original) => {
 });
 const chat = vi.hoisted(() => ({
   discard: vi.fn(async () => {}),
-  count: vi.fn(async (_account: { webId: string; storageUrl: string }) => 0),
+  count: vi.fn(
+    async (_account: { webId: string; storageUrl: string }, _idb?: IDBFactory, _local?: boolean) =>
+      0,
+  ),
+  local: vi.fn((_webId: string) => 0),
 }));
 vi.mock("../src/apps/chat/state/discard-unsent", () => ({
   discardUnsentChat: chat.discard,
   countUnsentChat: chat.count,
+  countLocalUnsentChat: chat.local,
 }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/search" }));
 // Supplied backends own these session tests; demo seeding loads unrelated application services.
@@ -86,6 +91,8 @@ beforeEach(() => {
   chat.discard.mockClear();
   chat.count.mockReset();
   chat.count.mockResolvedValue(0);
+  chat.local.mockReset();
+  chat.local.mockReturnValue(0);
   notices.toast.mockClear();
   notices.toast.dismiss.mockClear();
   nativeCache.purge.mockClear();
@@ -593,7 +600,8 @@ it.each([
   expect(chat.count).not.toHaveBeenCalled();
   // The last account of that person takes the caches with it; Chat text is kept and counted.
   await act(() => accounts.signOut(one.id));
-  expect(chat.count).toHaveBeenCalledExactlyOnceWith(one);
+  expect(chat.count).toHaveBeenCalledExactlyOnceWith(one, undefined, false);
+  expect(chat.local).toHaveBeenCalledExactlyOnceWith(one.webId);
   expect(chat.discard).not.toHaveBeenCalled();
   expect(localStorage.getItem(tasksCacheKey(one))).toBeNull();
   expect(localStorage.getItem(contactsCacheKey(one))).toBeNull();
@@ -631,7 +639,7 @@ it("keeps the WebID-keyed caches of a live account when its twin was not restore
   expect(localStorage.getItem(notesCopyKey(two))).toBeNull();
   expect(nativeCache.purge).toHaveBeenCalledExactlyOnceWith(two.webId);
   // The forgotten twin shares one's WebID and storage; two's Chat text is kept and counted.
-  await vi.waitFor(() => expect(chat.count).toHaveBeenCalledExactlyOnceWith(two));
+  await vi.waitFor(() => expect(chat.count).toHaveBeenCalledExactlyOnceWith(two, undefined, false));
   expect(chat.discard).not.toHaveBeenCalled();
   // The forgotten account's note made offline is kept for it, and the person is told.
   expect(localStorage.getItem(notesQueueKey(two, "a"))).toBe("{}");
@@ -1176,15 +1184,15 @@ it.each([
   chat.count.mockResolvedValue(2);
   await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
   await act(() => accounts[action]());
-  expect(chat.count.mock.calls).toEqual(removed.map((account) => [account]));
+  expect(chat.count.mock.calls).toEqual(removed.map((account) => [account, undefined, false]));
   expect(chat.discard).not.toHaveBeenCalled();
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    `${phrase} still waiting on this device. They will be saved when you sign in again.`,
+    `${phrase} still waiting on this device. They will be back in Chat when you sign in again.`,
     expect.objectContaining({ action: expect.objectContaining({ label: "Discard" }) }),
   );
   const discard = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
   discard();
-  expect(chat.discard.mock.calls).toEqual(removed.map((account) => [account]));
+  expect(chat.discard.mock.calls).toEqual(removed.map((account) => [account, undefined, true]));
 });
 
 it("counts one unsent Chat message alongside a note in one notice (review M2)", async () => {
@@ -1193,14 +1201,14 @@ it("counts one unsent Chat message alongside a note in one notice (review M2)", 
   await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
   await act(() => accounts.signOut(one.id));
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "1 note you made offline and 1 unsent Chat message are still waiting on this device. They will be saved when you sign in again.",
+    "1 note you made offline and 1 unsent Chat message are still waiting on this device. They will be saved, or be back in Chat, when you sign in again.",
     expect.anything(),
   );
   notices.toast.mockClear();
   chat.count.mockResolvedValue(1);
   await act(() => accounts.signOut(two.id));
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "1 unsent Chat message is still waiting on this device. It will be saved when you sign in again.",
+    "1 unsent Chat message is still waiting on this device. It will be back in Chat when you sign in again.",
     expect.anything(),
   );
 });
@@ -1213,11 +1221,11 @@ it("keeps and counts the Chat text of an account whose grant expired (review M2)
   await act(async () => extension.expire());
   await vi.waitFor(() =>
     expect(notices.toast).toHaveBeenCalledWith(
-      "3 unsent Chat messages are still waiting on this device. They will be saved when you sign in again.",
+      "3 unsent Chat messages are still waiting on this device. They will be back in Chat when you sign in again.",
       expect.anything(),
     ),
   );
-  expect(chat.count).toHaveBeenCalledExactlyOnceWith(two);
+  expect(chat.count).toHaveBeenCalledExactlyOnceWith(two, undefined, false);
   expect(chat.discard).not.toHaveBeenCalled();
 });
 
@@ -1241,19 +1249,27 @@ it("counts a same-WebID account's Chat text when its storage differs (review L1)
       children: h(Probe),
     }),
   );
+  // The WebID's drafts belong to the account that stays: never counted for this one (F1).
+  chat.local.mockReturnValue(5);
   await act(() => accounts.signOut(elsewhere.id));
-  expect(chat.count).toHaveBeenCalledExactlyOnceWith(elsewhere);
+  expect(chat.count).toHaveBeenCalledExactlyOnceWith(elsewhere, undefined, false);
+  expect(chat.local).not.toHaveBeenCalled();
   // Only Chat is counted: the WebID's notes are still sent by the remaining account.
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "1 unsent Chat message is still waiting on this device. It will be saved when you sign in again.",
+    "1 unsent Chat message is still waiting on this device. It will be back in Chat when you sign in again.",
     expect.anything(),
   );
+  // Its Discard leaves the WebID's drafts to the account that stays.
+  const discardLeft = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discardLeft();
+  expect(chat.discard).toHaveBeenCalledExactlyOnceWith(elsewhere, undefined, false);
+  chat.local.mockReturnValue(0);
   // Signing in on that storage again takes back the notice covering its Chat text and notes.
   notices.toast.mockClear();
   notices.toast.mockImplementation(() => "notice-all");
   await act(() => accounts.signOutAll());
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
-    "1 note you made offline and 1 unsent Chat message are still waiting on this device. They will be saved when you sign in again.",
+    "1 note you made offline and 1 unsent Chat message are still waiting on this device. They will be saved, or be back in Chat, when you sign in again.",
     expect.anything(),
   );
   notices.toast.mockClear();
@@ -1262,5 +1278,53 @@ it("counts a same-WebID account's Chat text when its storage differs (review L1)
   });
   expect(notices.toast.dismiss).toHaveBeenCalledExactlyOnceWith("notice-all");
   expect(notices.toast).not.toHaveBeenCalled();
+  notices.toast.mockReset();
+});
+
+it("counts a WebID's Chat drafts once, and never while another account of it is listed (review F1)", async () => {
+  const elsewhere: SuiteAccount = {
+    ...one,
+    id: `extension:${one.webId}`,
+    kind: "extension",
+    storageUrl: "https://example.org/elsewhere/",
+  };
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: one.id, accounts: [one, elsewhere] }),
+  );
+  chat.count.mockResolvedValue(1);
+  chat.local.mockReturnValue(2);
+  notices.toast.mockImplementation(() => "notice-all");
+  const solid = backend(one);
+  await mount(
+    h(AccountsProvider, {
+      backends: [solid, removable(elsewhere).session],
+      children: h(Probe),
+    }),
+  );
+  await act(() => accounts.signOutAll());
+  // One queue each, plus the WebID's two drafts once.
+  expect(chat.local).toHaveBeenCalledExactlyOnceWith(one.webId);
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "4 unsent Chat messages are still waiting on this device. They will be back in Chat when you sign in again.",
+    expect.anything(),
+  );
+  // The other storage signs in again: the notice now covers only this queue, not the drafts.
+  notices.toast.mockClear();
+  chat.local.mockClear();
+  notices.toast.mockImplementation(() => "notice-rest");
+  solid.signIn = async () => elsewhere;
+  await act(async () => {
+    await accounts.signIn({ webId: one.webId });
+  });
+  expect(notices.toast.dismiss).toHaveBeenCalledExactlyOnceWith("notice-all");
+  expect(chat.local).not.toHaveBeenCalled();
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
+    "1 unsent Chat message is still waiting on this device. It will be back in Chat when you sign in again.",
+    expect.anything(),
+  );
+  const discardLeft = notices.toast.mock.calls[0]?.[1]?.action?.onClick as () => void;
+  discardLeft();
+  expect(chat.discard).toHaveBeenCalledExactlyOnceWith(one, undefined, false);
   notices.toast.mockReset();
 });
