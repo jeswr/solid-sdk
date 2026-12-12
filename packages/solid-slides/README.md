@@ -20,6 +20,8 @@ Unused uploads are not garbage-collected yet. Uploaded images (`<uuid>-<name>` i
 
 Weak or missing ETags are accepted for reading. Writes and deletes need a strong version: a weak tag is upgraded only when a HEAD returns the strong tag with the same opaque value; otherwise they throw `DeckVersionError` (RFC 9110 If-Match never matches a weak tag). A write whose response carries no strong ETag of its own is confirmed by re-reading. Conflicts throw `DeckConflictError` with both versions. A deck moved or copied to another URL keeps the absolute IRIs it was written with; when a document has exactly one presentation and none at its own URL, it is read at its original location and the next save rewrites it under the new URL. `ensure(deck, name)` keeps, creates or repairs an app-owned sample file (empty or invalid content is replaced) and is only for demo seeding. PNG/JPEG/WebP/GIF uploads are capped at 10 MB. Collection and upload identifiers always come from storage responses.
 
+The repository rejects serialized decks over 4 MiB. Write receipts reflect the generated model’s text and position order, including ties broken by slide ID.
+
 Saved and exported decks normalise CRLF and CR to LF. A multi-line slide title is exported as one heading line and travels exactly in the slide metadata comment.
 
 The package deliberately does not supply PPTX interchange, collaboration, transitions, drawing rendering or comments. Suite UI graduation remains a separate change.

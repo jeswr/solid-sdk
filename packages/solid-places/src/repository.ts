@@ -19,6 +19,12 @@ import type { TimelineImport } from "./timeline.js";
 
 const MAX_RESOURCES = 100_000;
 const MAX_RESOURCE_BYTES = 128 * 1024;
+const MAX_RESOURCE_QUADS = 2000;
+function boundedRecord(body: string): string {
+  if (new TextEncoder().encode(body).byteLength > MAX_RESOURCE_BYTES)
+    throw new RangeError("Places record exceeds 128 KiB");
+  return body;
+}
 /** Canonical keys stay out of URLs; Web Crypto gives stable SHA-256 file names. */
 export async function importId(key: string): Promise<string> {
   if (key.length > 4096) throw new RangeError("Import identifier is too long");
@@ -272,7 +278,7 @@ export function createPlacesRepository(
     const dataset = await parseRdf(response.body ?? "", response.contentType ?? "text/turtle", {
       baseIRI: url,
       maxBytes: MAX_RESOURCE_BYTES,
-      maxQuads: 2000,
+      maxQuads: MAX_RESOURCE_QUADS,
     });
     return { dataset, etag: response.etag };
   }
@@ -366,7 +372,7 @@ export function createPlacesRepository(
         : kind === "Visit"
           ? serializeRecord(kind, target, data as Parameters<typeof entities.Visit.serialize>[1])
           : serializeRecord(kind, target, data as Parameters<typeof entities.Journey.serialize>[1]);
-    const body = await serialize(url);
+    const body = boundedRecord(await serialize(url));
     signal?.throwIfAborted();
     try {
       const created = await storage.create(parent, body, {
@@ -385,7 +391,7 @@ export function createPlacesRepository(
         throw new Error("The pod returned an unexpected location");
       const etag = created.etag ?? (await head(assigned))?.etag ?? null;
       try {
-        await storage.write(assigned, await serialize(assigned), {
+        await storage.write(assigned, boundedRecord(await serialize(assigned)), {
           ifMatch: version(etag),
           contentType: "text/turtle",
           ...(signal ? { signal } : {}),
@@ -480,7 +486,12 @@ export function createPlacesRepository(
     // subjects, annotations and unedited lexical values stay byte-for-byte terms.
     const before = entities.Place.build(record.url, baseline);
     const after = entities.Place.build(record.url, data);
-    if (!entities.Place.parse(record.url, after)) throw new TypeError("Invalid place");
+    function project(graph: typeof after) {
+      const parsed = entities.Place.parse(record.url, graph);
+      if (!parsed) throw new TypeError("Invalid place");
+      return parsed;
+    }
+    project(after);
     const changed = [...before, ...after].filter((quad) => before.has(quad) !== after.has(quad));
     // An edited field replaces its canonical value and any generated legacy alias value.
     for (const quad of changed) {
@@ -499,9 +510,12 @@ export function createPlacesRepository(
       )
         current.dataset.add(quad);
     }
+    if (current.dataset.size > MAX_RESOURCE_QUADS)
+      throw new RangeError("Places record exceeds the quad limit");
+    const projected = project(current.dataset);
     const result = await storage.write(
       record.url,
-      await entities.Place.storeToTurtle(current.dataset),
+      boundedRecord(await entities.Place.storeToTurtle(current.dataset)),
       { ifMatch: version(record.etag), contentType: "text/turtle" },
     );
     if (result.etagSource !== "response") {
@@ -510,7 +524,7 @@ export function createPlacesRepository(
       if (!reconciled) throw new Error("Cannot read the saved place");
       return { url: result.url, etag: fresh.etag, data: reconciled };
     }
-    return { url: result.url, etag: result.etag, data };
+    return { url: result.url, etag: result.etag, data: projected };
   }
   return { base, initialize, load, importTimeline, savePlace };
 }

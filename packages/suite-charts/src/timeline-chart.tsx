@@ -139,7 +139,7 @@ function TimelinePlot({
       .map((item) => ({
         ...item,
         lane: lane.label,
-        key: `${lane.id}:${item.id}`,
+        key: JSON.stringify([lane.id, item.id]),
         px: x(Math.max(domain[0], item.start)),
         endX: x(Math.min(domain[1], item.end)),
         py: top + row * (i + 0.5) + (narrow ? 10 : 0),

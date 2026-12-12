@@ -92,8 +92,8 @@ also removes the index/feed, empty slug folders and the site's public grant, and
 the public URL. Rebuild/repair removes stale validated slug folders strictly within the
 site's own public container, so interrupted renames and unpublishes can be repaired.
 While any page source is in `listPages(site).invalid`, a rebuild deletes no slug folders
-(that page may still be live) and warns with the unreadable URLs; unpublishing then
-removes only its own page's folder.
+(that page may still be live) and warns with the unreadable URLs. Unpublishing requires
+a complete listing, so repair the unreadable sources first.
 It deletes only its `index.html` in a stale slug folder. If extra files prevent deleting
 the folder, it leaves them, installs owner-only folder permissions and warns with the
 folder URL. Rebuilds continue. Reusing that slug while retained files remain is refused

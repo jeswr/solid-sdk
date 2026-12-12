@@ -8,6 +8,8 @@ export function periodBounds(value: string): Period {
   const end = new Date(start);
   if (value.length === 4) end.setFullYear(end.getFullYear() + 1);
   else end.setMonth(end.getMonth() + 1);
+  // A skipped midnight can normalize the start to 01:00. Do not carry that hour forward.
+  end.setHours(0, 0, 0, 0);
   return { start, end };
 }
 export function dayBounds(day: string): Period {
@@ -17,6 +19,8 @@ export function dayBounds(day: string): Period {
     throw new TypeError("Choose a valid date");
   const end = new Date(start);
   end.setDate(end.getDate() + 1);
+  // A skipped midnight can normalize the start to 01:00. Do not carry that hour forward.
+  end.setHours(0, 0, 0, 0);
   return { start, end };
 }
 function overlaps(start: Date, end: Date, period: Period) {

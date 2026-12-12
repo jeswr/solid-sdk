@@ -34,6 +34,24 @@ describe("normalizeRepo", () => {
   });
 });
 
+it("preserves dollar sequences in the display name across config and docs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "csa-display-"));
+  try {
+    const appName = "Budget $$ $& __CSA_REPO__";
+    const result = await scaffold({
+      targetDir: join(dir, "demo"),
+      appName,
+      repo: "my-org/__CSA_APP_NAME__",
+    });
+    for (const path of ["lib/app-shell-config.ts", "CONTRIBUTING.md", "SECURITY.md"]) {
+      const contents = await readFile(join(result.targetDir, path), "utf8");
+      expect(contents).toContain(appName);
+      expect(contents).toContain("my-org/__CSA_APP_NAME__");
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 describe("scaffold", () => {
   let workDir: string;
   let result: Awaited<ReturnType<typeof scaffold>>;

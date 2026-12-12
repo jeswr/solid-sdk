@@ -41,7 +41,12 @@ export function deduplicate(reservations: readonly Reservation[]): Reservation[]
   return [...byKey.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 /** The clock part of a time; an all-day date, even with a timezone, has none and sorts first. */
-const clock = (value: string | undefined) => (value?.[10] === "T" ? value.slice(11, 19) : "");
+function clock(value: string | undefined): string {
+  if (value?.[10] !== "T") return "";
+  const local = value.slice(11).replace(/(?:Z|[+-]\d\d:\d\d)$/, "");
+  if (local.length === 5) return `${local}:00`;
+  return local.includes(".") ? local.replace(/0+$/, "").replace(/\.$/, "") : local;
+}
 /** Keep calendar dates and local clock spelling; never infer a zone from a place. */
 export function itinerary(trip: Pick<Trip, "reservations">, reservations: readonly Reservation[]) {
   const ids = new Set(trip.reservations);
@@ -125,7 +130,7 @@ export function groupIntoTrips(
       group = [];
       home = options.homeAirport ? key(options.homeAirport) : "";
     }
-    if (!group.length && item.kind === "FlightReservation") home ||= key(item.fromCode ?? "");
+    if (item.kind === "FlightReservation") home ||= key(item.fromCode ?? "");
     group.push(item);
     latest = Math.max(group.length === 1 ? Number.NEGATIVE_INFINITY : latest, lastDay(item));
     returned = item.kind === "FlightReservation" && !!home && key(item.toCode ?? "") === home;

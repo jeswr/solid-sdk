@@ -37,7 +37,7 @@ import { DataFactory, Store, Writer } from "n3";
 import { entities, type TaskData as GeneratedTaskData } from "./generated/model.js";
 import { assertResourceUrl, httpIriOrUndefined, isResourceUrl } from "./iri.js";
 import { Reminder, SchedulingTask } from "./nodes.js";
-import { PREFIXES } from "./vocab.js";
+import { DCT_SUBJECT, PREFIXES, SCHED_HAS_REMINDER } from "./vocab.js";
 
 // Re-export the shared priority type so a consumer needn't import task-model too.
 export type { TaskPriority } from "@jeswr/solid-task-model/task";
@@ -183,9 +183,21 @@ function finiteOrUndefined(value: number | undefined): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-/** The absolute http(s) members of an untrusted IRI list. */
-function httpIris(values: readonly string[] | undefined): string[] {
-  return (values ?? []).filter((v) => httpIriOrUndefined(v) !== undefined);
+/** Filter each term before projecting the set so one bad member cannot hide its siblings. */
+function taskValues(
+  dataset: DatasetCore,
+  subject: string,
+  predicate: string,
+  kind: "Literal" | "NamedNode",
+): string[] {
+  const values = new Set<string>();
+  for (const { object } of dataset.match(
+    DataFactory.namedNode(subject),
+    DataFactory.namedNode(predicate),
+  )) {
+    if (object.termType === kind) values.add(object.value);
+  }
+  return [...values];
 }
 
 // A conservative XSD-1.1 `xsd:duration` matcher: an optional leading `-`, `P`,
@@ -368,12 +380,13 @@ export function parseSchedulingTask(
     data.recurrence = rec;
   }
 
-  const task = new SchedulingTask(schedulingTaskSubject(resourceUrl), dataset, DataFactory);
-  const labels = (tryRead(() => [...task.labels]) ?? []).filter(
-    (l): l is string => typeof l === "string" && l.trim().length > 0,
+  const subject = schedulingTaskSubject(resourceUrl);
+  const labels = taskValues(dataset, subject, DCT_SUBJECT, "Literal").filter(
+    (l) => l.trim().length > 0,
   );
   if (labels.length > 0) data.labels = labels;
-  const reminders = httpIris(tryRead(() => [...task.reminders]))
+  const reminders = taskValues(dataset, subject, SCHED_HAS_REMINDER, "NamedNode")
+    .filter((iri) => httpIriOrUndefined(iri) !== undefined)
     .map((iri) => parseReminder(iri, dataset))
     .filter((r): r is ReminderData => r !== undefined);
   if (reminders.length > 0) data.reminders = reminders;

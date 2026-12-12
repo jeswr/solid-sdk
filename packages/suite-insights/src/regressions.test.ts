@@ -21,6 +21,28 @@ const sequence = (id: string, offset = 0): Series => ({
   })),
 });
 describe("analysis regression coverage", () => {
+  it("checks every prepared day and treats nonfinite values on either side as missing", () => {
+    const series = (a: number, b: number) => [
+      { day: "2026-02-28", value: a, count: 1 },
+      { day: "2026-03-01", value: b, count: 1 },
+      { day: "2026-03-02", value: 0, count: 1 },
+    ];
+    const x = series(Number.NaN, 2);
+    const y = series(1, Number.POSITIVE_INFINITY);
+    const invalid = [...x, { day: "2026-02-30", value: 5, count: 1 }];
+    expect(() => alignDailyPoints(invalid, y)).toThrow(RangeError);
+    expect(() => alignDailyPoints(x, invalid)).toThrow(RangeError);
+    const zero = { day: "2026-03-02", x: 0, y: 0 };
+    expect(alignDailyPoints(x, y)).toEqual([zero]);
+    for (const missing of ["null", "zero"] as const) {
+      const gap = missing === "null" ? null : 0;
+      expect(alignDailyPoints(x, y, { missing })).toEqual([
+        { day: "2026-02-28", x: gap, y: 1 },
+        { day: "2026-03-01", x: 2, y: gap },
+        zero,
+      ]);
+    }
+  });
   it("caches the calendar formatter per time zone across callers", () => {
     const formatterSpy = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
     try {

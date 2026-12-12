@@ -556,6 +556,34 @@ describe("ScatterChart", () => {
   });
 });
 describe("TimelineChart", () => {
+  it("distinguishes colon-delimited lane and item IDs during keyboard navigation", () => {
+    const { container } = render(
+      <TimelineChart
+        title="Events"
+        now="2026-01-10"
+        lanes={[
+          {
+            id: "a:b",
+            label: "First",
+            items: [{ id: "c", start: "2026-01-01", label: "Morning" }],
+          },
+          {
+            id: "a",
+            label: "Second",
+            items: [{ id: "b:c", start: "2026-01-02", label: "Evening" }],
+          },
+        ]}
+      />,
+    );
+    const points = chartPoints(container);
+    const [first, second] = points;
+    if (!first || !second) throw new Error("Missing timeline points");
+    expect(points.filter((p) => p.tabIndex === 0)).toEqual([first]);
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(second);
+    expect(screen.getByRole("tooltip").textContent).toContain("Evening");
+  });
   it("applies an optional UTC formatter to axes, tooltip labels and all table bounds", () => {
     const formatX = (time: number) =>
       new Date(time).toLocaleDateString("en-GB", {

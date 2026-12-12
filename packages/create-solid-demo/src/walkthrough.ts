@@ -52,12 +52,14 @@ function themeFor(index: number, role: string) {
 function chapterFor(app: AppSpec, scene: number) {
   return {
     anchor: `Placeholder anchor — cite the public rule or industry fact that scene ${scene} dramatizes.`,
-    lead: `${app.name} holds the ${app.role} seat in this walkthrough. This placeholder chapter marks where it sits in the journey — replace it with the real scene.`,
+    // Names and roles are unbounded. Keep them in the title, actions and registry
+    // so the starter lead and step always fit the editorial word limits.
+    lead: "Introduce the app’s role here. Explain who uses it, what they want to do and how this step fits into their journey.",
     scene,
     slug: `meet-the-${app.slug}`,
     steps: [
       {
-        body: `A placeholder step. Describe what the visitor sees when ${app.name} reads from the data subject's pod — and what never leaves the pod owner's control.`,
+        body: "Describe what the visitor sees when the app reads from the pod. Explain what stays under the pod owner's control.",
         title: `Open ${app.name}`,
         tryLive: { app: app.slug, label: `Open ${app.name}` },
       },

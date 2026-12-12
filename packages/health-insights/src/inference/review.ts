@@ -49,36 +49,21 @@ export function surfaceReviews(
     createdMsOf: (c: ToleranceConclusionData) => c.created?.getTime() ?? Number.NaN,
     idOf: (c: ToleranceConclusionData) => c.id ?? "",
   };
-  // The current conclusion per trigger (any verdict) decides whether a re-challenge
-  // is still open; the current EXCLUSION conclusion per trigger carries the `why`/
-  // review date. Only a latest `tolerated` closes the re-challenge — a later
-  // `inconclusive` (e.g. an aborted re-test) must NOT suppress an overdue prompt from
-  // an earlier `reacts` (aligns with `settledTriggers`: `inconclusive` is not settled).
-  const latest = latestByTrigger(confirmed, accessors);
-  const latestExclusion = latestByTrigger(
-    confirmed.filter((c) => c.verdict === "reacts" || c.verdict === "dose-dependent"),
+  // An inconclusive follow-up neither opens nor closes a review.
+  const latest = latestByTrigger(
+    confirmed.filter((c) => c.verdict !== "inconclusive"),
     accessors,
   );
-  const sources: ToleranceConclusionData[] = [];
-  for (const [trigger, cur] of latest) {
-    if (cur.verdict === "tolerated") continue; // the food is now tolerated — no re-test
-    const src = latestExclusion.get(trigger);
-    if (src) sources.push(src);
-  }
-
   const due: ReviewSurfacing[] = [];
-  for (const c of sources) {
-    // Only a CONFIRMED exclusion (from a completed protocol) is re-challenged — a
-    // low-confidence or malformed conclusion carrying a stray `reviewAfter` must not
-    // drive re-challenge advice or suppress a fresh elimination proposal.
-    if (c.confidence !== "confirmed") continue;
+  for (const c of latest.values()) {
     if (!c.reviewAfter) continue;
     if (c.verdict !== "reacts" && c.verdict !== "dose-dependent") continue;
     // FAIL CLOSED on the trigger: never surface a lifelong exclusion (e.g. gluten) for
     // re-test, even if untrusted/legacy data put a `reviewAfter` on it.
     if (!timeBoxedTriggers.includes(c.aboutTrigger)) continue;
-    if (c.reviewAfter.getTime() > now.getTime()) continue;
-    const overdueDays = Math.max(0, Math.floor((now.getTime() - c.reviewAfter.getTime()) / DAY_MS));
+    const elapsed = now.getTime() - c.reviewAfter.getTime();
+    if (!Number.isFinite(elapsed) || elapsed < 0) continue;
+    const overdueDays = Math.floor(elapsed / DAY_MS);
     due.push({
       conclusionId: c.id,
       trigger: c.aboutTrigger,

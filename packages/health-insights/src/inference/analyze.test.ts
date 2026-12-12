@@ -76,6 +76,22 @@ describe("analyze — integration", () => {
     expect(gluten).toBeLessThan(anxiety);
   });
 
+  it("uses the same observation cutoff for ranking and proposal evidence", () => {
+    const result = analyze(richDiary(), {}, { observedUntil: atDays(6) });
+    expect(result.suspicions[0]?.exposureCount).toBe(3);
+    expect(result.proposal).toMatchObject({ basedOn: { exposureCount: 3 } });
+  });
+  it("omits a schedule when more than one challenge is active", () => {
+    const protocols: ProtocolData[] = [
+      { id: "https://pod.example/a", targetTrigger: "lactose", phase: "reintroduce" },
+      { id: "https://pod.example/b", targetTrigger: "fructose", phase: "reintroduce" },
+    ];
+    for (const order of [protocols, [...protocols].reverse()]) {
+      expect(
+        analyze({ ...richDiary(), protocols: order }, {}).reintroductionSchedule,
+      ).toBeUndefined();
+    }
+  });
   it("attaches a reintroduction schedule for the one active challenge", () => {
     const active: ProtocolData = {
       id: "https://pod.example/protocols/lactose#it",

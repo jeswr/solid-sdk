@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { createTypeIndex, type TypeHint, type TypeIndex } from "@jeswr/pod-type-index";
+import { serialize } from "@jeswr/rdf-serialize";
 import {
   createPodClient,
   type Entry,
@@ -9,7 +10,7 @@ import {
   StorageError,
 } from "@jeswr/storage-client";
 import { type Deck, renumber } from "./deck.js";
-import { PRESENTATION_CLASS, parseDeck, serializeDeck } from "./model.js";
+import { PRESENTATION_CLASS, parseDeck, prepareDeck, serializeDeck } from "./model.js";
 
 export interface StoredDeck {
   url: string;
@@ -162,6 +163,35 @@ export function createDeckRepository(
     if (!deck) throw new InvalidDeckError(response.etag);
     return { url, etag: response.etag ?? "", deck };
   };
+  const writeDeck = async (
+    url: string,
+    etag: string | null,
+    input: Deck,
+    keepalive = false,
+  ): Promise<StoredDeck> => {
+    const { store, deck } = prepareDeck(url, input);
+    const body = await serialize([...store]);
+    const bytes = new TextEncoder().encode(body).byteLength;
+    if (bytes > DECK_BYTE_LIMIT) throw new RangeError("Presentation exceeds the 4 MiB limit");
+    try {
+      const saved = await storage.write(url, body, {
+        contentType: "text/turtle",
+        ifMatch: await strongVersion(url, etag),
+        keepalive: keepalive && bytes <= 65536,
+      });
+      if (saved.etagSource === "response" && saved.etag && isStrongEtag(saved.etag))
+        return { url, etag: saved.etag, deck };
+    } catch (error) {
+      if (!(error instanceof StorageError) || error.code !== "precondition-failed") throw error;
+    }
+    // A later HEAD can observe another writer. A raced write is acknowledged only
+    // when the representation stored under the observed version matches ours.
+    const observed = await read(url);
+    // Project both sides into presentation order, including ties in imported positions.
+    if ((await serializeDeck(url, observed.deck)) !== (await serializeDeck(url, deck)))
+      throw new DeckConflictError(deck, observed);
+    return observed;
+  };
   const create = async (deck: Deck, name = `${crypto.randomUUID()}.ttl`): Promise<StoredDeck> => {
     const created = await storage.create(container, "", {
       name,
@@ -171,14 +201,7 @@ export function createDeckRepository(
     const fresh = await storage.read(created.url);
     if ((await fresh.bytes()).length)
       throw new Error("The new presentation was changed before it could be saved");
-    const body = await serializeDeck(created.url, deck);
-    const saved = await storage.write(created.url, body, {
-      contentType: "text/turtle",
-      ifMatch: await strongVersion(created.url, fresh.etag),
-    });
-    if (saved.etagSource !== "response" || !saved.etag || !isStrongEtag(saved.etag))
-      return read(created.url);
-    return { url: created.url, etag: saved.etag, deck };
+    return writeDeck(created.url, fresh.etag, deck);
   };
   /** Best effort and never throws; registers the collection container exactly as before. */
   const register = async (): Promise<Registration> => {
@@ -278,38 +301,15 @@ export function createDeckRepository(
           throw error;
         etag = error.etag;
       }
-      const saved = await storage.write(url, await serializeDeck(url, deck), {
-        contentType: "text/turtle",
-        ifMatch: await strongVersion(url, etag),
-      });
-      if (saved.etagSource !== "response" || !saved.etag || !isStrongEtag(saved.etag))
-        return read(url);
-      return { url, etag: saved.etag, deck };
+      return writeDeck(url, etag, deck);
     },
     async save(current: StoredDeck, deck: Deck, keepalive = false): Promise<StoredDeck> {
-      const body = await serializeDeck(current.url, { ...deck, slides: renumber(deck.slides) });
-      try {
-        const saved = await storage.write(current.url, body, {
-          contentType: "text/turtle",
-          ifMatch: await strongVersion(current.url, current.etag || null),
-          keepalive: keepalive && new TextEncoder().encode(body).byteLength <= 65536,
-        });
-        if (saved.etagSource !== "response" || !saved.etag || !isStrongEtag(saved.etag)) {
-          const observed = await read(current.url);
-          // A follow-up HEAD is not proof that our snapshot still owns this version.
-          if ((await serializeDeck(current.url, observed.deck)) !== body)
-            throw new DeckConflictError(deck, observed);
-          return observed;
-        }
-        return { url: current.url, etag: saved.etag, deck };
-      } catch (error) {
-        if (error instanceof StorageError && error.code === "precondition-failed") {
-          const remote = await read(current.url);
-          if ((await serializeDeck(current.url, remote.deck)) === body) return remote;
-          throw new DeckConflictError(deck, remote);
-        }
-        throw error;
-      }
+      return writeDeck(
+        current.url,
+        current.etag,
+        { ...deck, slides: renumber(deck.slides) },
+        keepalive,
+      );
     },
     async remove(current: StoredDeck) {
       await storage.delete(current.url, {

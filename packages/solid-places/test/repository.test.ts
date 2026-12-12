@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 import { readFileSync } from "node:fs";
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { checkOwnerOnly, ownerPolicy, writeWac } from "@jeswr/pod-access";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -845,6 +846,60 @@ it.each([
     );
   }
   expect(originalRead).toBeDefined();
+});
+it("refuses an oversized import before creating a record", async () => {
+  const f = await fixture();
+  await f.repo.initialize();
+  const place = input.places[0]!;
+  await expect(
+    f.repo.importTimeline({
+      ...input,
+      places: [{ ...place, data: { ...place.data, notes: "x".repeat(128 * 1024) } }],
+    }),
+  ).rejects.toThrow(RangeError);
+  expect((await f.repo.load()).places).toHaveLength(0);
+});
+it("refuses an edit that adds a quad beyond the read limit", async () => {
+  const f = await fixture();
+  await f.repo.initialize();
+  await f.repo.importTimeline(input);
+  const before = (await f.repo.load()).places[0]!;
+  const { dataset } = await f.memory.readRdf(before.url);
+  const types = Array.from({ length: 2000 - dataset.size }, (_, i) => `urn:example:${i}`);
+  const json = { "@id": "urn:example:other", "@type": types };
+  const extra = await parseRdf(JSON.stringify(json), "application/ld+json");
+  for (const quad of extra) dataset.add(quad);
+  expect(dataset.size).toBe(2000);
+  await f.memory.writeRdf(before.url, dataset, { ifMatch: before.etag! });
+  const loaded = (await f.repo.load()).places[0]!;
+  expect(loaded.url).toBe(before.url);
+  await expect(f.repo.savePlace(loaded, { notes: "extra" })).rejects.toThrow(RangeError);
+});
+it("returns unedited lexical values from the merged place", async () => {
+  const f = await fixture();
+  await f.repo.initialize();
+  const url = `${root}places/places/external.ttl`;
+  const body = await entities.Place.serialize(url, { ...input.places[0]!.data, notes: "Original" });
+  await f.memory.create(`${root}places/places/`, body.replace("Original", "A\\u0000B"), {
+    name: "external.ttl",
+    contentType: "text/turtle",
+  });
+  const before = (await f.repo.load()).places[0]!;
+  expect(before.data.notes).toBe("A\u0000B");
+  const saved = await f.repo.savePlace(before, { saved: true });
+  expect(saved.data.notes).toBe(before.data.notes);
+  expect(saved).toEqual((await f.repo.load()).places[0]);
+});
+it("prevents oversized place edits and returns the stored text", async () => {
+  const f = await fixture();
+  await f.repo.initialize();
+  await f.repo.importTimeline(input);
+  const before = (await f.repo.load()).places[0]!;
+  await expect(f.repo.savePlace(before, { notes: "é".repeat(70000) })).rejects.toThrow(RangeError);
+  expect((await f.repo.load()).places[0]).toEqual(before);
+  const saved = await f.repo.savePlace(before, { notes: "A\u0000B" });
+  expect(saved.data.notes).toBe("AB");
+  expect((await f.repo.load()).places[0]).toEqual(saved);
 });
 it("rejects invalid or concurrently malformed edits and unreadable follow-up bodies", async () => {
   const f = await fixture();
