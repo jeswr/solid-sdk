@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
 import { load } from "js-yaml";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { deliveryJobs } from "../scripts/gate-plan.mjs";
 import { runCommand } from "./helpers/run-command.mjs";
 
@@ -140,6 +140,27 @@ describe("delivery gating", () => {
     for (const status of [0, 17]) {
       const script = `kill() { return 1; }\nserver=123\n${trap}\nexit ${status}`;
       expect(runCommand("bash", ["-ec", script]).status).toBe(status);
+    }
+  });
+
+  it.each([
+    ["dedicated CI runner", "true", undefined, undefined],
+    ["shared local host", undefined, undefined, "--max-old-space-size=3072"],
+    ["explicit local options", undefined, "--max-old-space-size=4096", undefined],
+  ])("uses the shell dev server heap policy for %s", async (_, ci, options, override) => {
+    vi.resetModules();
+    vi.stubEnv("CI", ci);
+    vi.stubEnv("NODE_OPTIONS", options);
+    // The config allocates a port only when the parent has not supplied one.
+    vi.stubEnv("SUITE_CSS_PORT", "3000");
+    try {
+      const { default: config } = await import("../apps/suite/playwright.css.config.ts");
+      const server = config.webServer.find(({ command }) => command.startsWith("next dev "));
+      expect(server.env.SUITE_E2E).toBe("1");
+      // Playwright merges these settings over the existing environment.
+      expect(server.env.NODE_OPTIONS).toBe(override);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

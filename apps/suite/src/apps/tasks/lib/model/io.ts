@@ -1,9 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
 import { isomorphic } from "rdf-isomorphic";
 import { ModelError } from "./errors";
-import { NS, node, requireHttp, Store, serialize } from "./rdf";
+import { aliases, NS, node, requireHttp, Store, serialize } from "./rdf";
+
+const owner = `${NS.SCHEDULING}initializationOwner`;
+const cssSlug = "urn:npm:solid:community-server:http:slug";
+const strongEtag = /^"[^"\r\n]*"$/;
+
 export interface Resource {
   url: string;
   dataset: Store;
@@ -76,6 +82,12 @@ export class RdfIO {
     const headers: Record<string, string> = { "Content-Type": "text/turtle" };
     if ("create" in precondition) headers["If-None-Match"] = "*";
     else headers["If-Match"] = requireEtag(precondition.etag);
+    const requested = node(url, dataset);
+    const isContainer = requested.types.has(`${NS.LDP}BasicContainer`);
+    // CSS 7 discards container PUT bodies but stores the Slug header as metadata.
+    // Send the same fresh generation token by both paths on conditional creation.
+    const generation = isContainer && "create" in precondition ? requested.text(owner) : undefined;
+    if (generation) headers.Slug = generation;
     const response = await this.request(url, {
       method: "PUT",
       headers,
@@ -87,18 +99,24 @@ export class RdfIO {
     // A transformed PUT may omit validators. Never attach a read validator to
     // different data: that could authorize overwriting or deleting another writer.
     const current = await this.read(url);
-    const isContainer = node(url, resource.dataset).types.has(`${NS.LDP}BasicContainer`);
-    // An empty container alone cannot identify the generation created by this PUT.
-    // If a server drops the token, container() can use it without claiming cleanup ownership.
-    const owner = `${NS.SCHEDULING}initializationOwner`;
-    if (
-      isContainer
-        ? !current.dataset.contains(resource.dataset) ||
-          !node(url, resource.dataset).text(owner) ||
-          node(current.url, current.dataset).nodes(owner).size !== 1 ||
-          node(current.url, current.dataset).iris(`${NS.LDP}contains`).size > 0
-        : !isomorphic([...current.dataset], [...resource.dataset])
-    )
+    if (isContainer) {
+      const stored = node(url, current.dataset);
+      const owners = aliases(owner).flatMap((name) => [...stored.nodes(name)]);
+      const slugs = stored.nodes(cssSlug);
+      if (
+        !generation ||
+        !strongEtag.test(current.etag ?? "") ||
+        stored.nodes(`${NS.LDP}contains`).size > 0 ||
+        owners.length > 1 ||
+        slugs.size > 1 ||
+        (slugs.size === 1 && stored.text(cssSlug) !== generation)
+      )
+        throw new ModelError(412, url, current.etag);
+      // Only an exact Slug echo can stand in for a missing owner. Require all
+      // other submitted statements, including the type, on the same resource.
+      if (slugs.size === 1 && owners.length === 0) node(url, resource.dataset).clear(owner);
+      if (!current.dataset.contains(resource.dataset)) throw new ModelError(412, url, current.etag);
+    } else if (!isomorphic([...current.dataset], [...resource.dataset]))
       throw new ModelError(412, url, current.etag);
     return current;
   }
@@ -150,7 +168,7 @@ export class RdfIO {
   }
 }
 export function requireEtag(value: string | null): string {
-  if (!value || value === "*" || value.startsWith("W/") || !/^"[^"\r\n]*"$/.test(value))
+  if (!value || !strongEtag.test(value))
     throw new TypeError("A strong ETag from the last read is required.");
   return value;
 }

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { classifyError, ModelError } from "../../src/apps/tasks/lib/model/errors";
@@ -635,6 +636,70 @@ describe("project discovery and first use", () => {
         .filter((request) => request.method === "DELETE")
         .map((request) => request.url),
     ).toEqual([`${projects}home.ttl`]);
+  });
+  it.each([
+    "matching",
+    "different slug",
+    "duplicate slug",
+    "conflicting owner",
+    "nonempty",
+    "missing ETag",
+    "weak ETag",
+    "edited before DELETE",
+  ])("fences cleanup after CSS discards the container PUT body (%s)", async (scenario) => {
+    const pod = new Pod();
+    pod.omitPutEtags = true;
+    const tasks = store(pod, { typeIndex: false });
+    const tracker = `${projects}home.ttl`;
+    const container = `${projects}home/`;
+    const cssSlug = "urn:npm:solid:community-server:http:slug";
+    let failed = false;
+    pod.intercept = async ({ method, url, headers }) => {
+      if (method === "PUT" && url === container) {
+        // CSS stores request metadata, drops the body, and omits the PUT ETag.
+        const dataset = new Store();
+        const value = node(url, dataset);
+        value.types.add(`${NS.LDP}BasicContainer`);
+        const slug = headers.get("Slug");
+        if (slug) value.setText(cssSlug, scenario === "different slug" ? "other" : slug);
+        if (scenario === "duplicate slug")
+          value.nodes(cssSlug).add(new Node(DataFactory.literal("other"), dataset, DataFactory));
+        if (scenario === "conflicting owner") value.setText(initializationOwner, "other");
+        if (scenario === "nonempty") await pod.emptyContainer(`${url}child/`);
+        const body = await serialize(dataset);
+        if (scenario === "missing ETag") pod.files.set(url, { body, version: 1, etag: null });
+        else if (scenario === "weak ETag") pod.files.set(url, { body, version: 1, etag: 'W/"1"' });
+        else pod.seed(url, body);
+        return new Response(null, { status: 201, headers: { Location: url } });
+      }
+      if (method === "PUT" && url === tracker && headers.has("If-Match") && !failed) {
+        failed = true;
+        if (scenario === "edited before DELETE") await pod.emptyContainer(container);
+        return new Response(null, { status: 503 });
+      }
+      return undefined;
+    };
+    await expect(tasks.createProject("Home")).rejects.toMatchObject({ status: 503 });
+    expect(failed).toBe(true);
+    const puts = pod.mutations().filter(({ method }) => method === "PUT");
+    const create = puts.find(({ url }) => url === container);
+    const submitted = node(container, await parse(container, create?.body ?? ""));
+    const token = submitted.text(initializationOwner);
+    expect(token).toBeTruthy();
+    expect(create?.headers.get("If-None-Match")).toBe("*");
+    expect(create?.headers.get("Slug")).toBe(token);
+    expect(puts.filter(({ headers }) => headers.has("Slug"))).toEqual([create]);
+    const deletes = pod.mutations().filter(({ method }) => method === "DELETE");
+    expect(deletes.map(({ url, headers }) => [url, headers.get("If-Match")])).toEqual(
+      scenario === "matching" || scenario === "edited before DELETE"
+        ? [
+            [container, '"1"'],
+            [tracker, '"2"'],
+          ]
+        : [[tracker, '"2"']],
+    );
+    expect(pod.files.has(container)).toBe(scenario !== "matching");
+    expect(pod.files.has(tracker)).toBe(false);
   });
   it("uses a container without a read-back generation token without claiming cleanup ownership", async () => {
     const pod = new Pod();
