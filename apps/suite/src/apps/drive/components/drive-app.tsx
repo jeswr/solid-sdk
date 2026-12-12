@@ -30,6 +30,36 @@ import { isTyping } from "./shortcut-targets";
 import { DriveSidebar, NewMenu } from "./sidebar";
 import { UploadDock } from "./upload-dock";
 
+/**
+ * How far the fixed upload/download docks reach up from the viewport's bottom edge, so the
+ * details pane can scroll its last controls (such as Version history) clear of them; the
+ * file list keeps its own spacer.
+ */
+function useDocksClearance() {
+  // A callback ref: the frame can mount its children after Drive's first render.
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [clearance, setClearance] = useState(0);
+  useEffect(() => {
+    if (!element) {
+      setClearance(0);
+      return;
+    }
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+      setClearance(rect.height > 0 ? Math.max(0, Math.ceil(innerHeight - rect.top)) : 0);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      removeEventListener("resize", measure);
+    };
+  }, [element]);
+  return [clearance, setElement] as const;
+}
+
 function DriveChrome({ children }: { children: ReactNode }) {
   const { session, client, driveRoot, rootError, retryRoot, changes, invalidate } = useDrive();
   const ui = useDriveUi();
@@ -38,6 +68,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
   const [usageAttempt, setUsageAttempt] = useState(0);
   const [newOpen, setNewOpen] = useState(false);
   const { setDetailsOpen, requestUpload, openDialog, currentFolder } = ui;
+  const [docksClearance, docksRef] = useDocksClearance();
 
   // Once per session: purge trash older than 30 days (04-drive §4.9).
   useEffect(() => {
@@ -149,7 +180,11 @@ function DriveChrome({ children }: { children: ReactNode }) {
           <Info aria-hidden="true" size={20} />
         </IconButton>
       }
-      details={ui.detailsOpen ? <DetailsPane onClose={() => setDetailsOpen(false)} /> : undefined}
+      details={
+        ui.detailsOpen ? (
+          <DetailsPane onClose={() => setDetailsOpen(false)} clearance={docksClearance} />
+        ) : undefined
+      }
       onDetailsClose={() => setDetailsOpen(false)}
     >
       {rootError ? (
@@ -171,7 +206,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
       <div className="drv-fab-slot">
         <NewMenu fab />
       </div>
-      <div className="drv-docks">
+      <div className="drv-docks" ref={docksRef}>
         <DownloadDock />
         <UploadDock />
       </div>

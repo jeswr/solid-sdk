@@ -59,9 +59,12 @@ function Location({ url }: { url: string }) {
 export function DetailsPane({
   onClose,
   items,
+  clearance = 0,
 }: {
   onClose: () => void;
   items?: readonly DriveItem[];
+  /** Pixels the fixed upload/download docks cover at the bottom of the viewport. */
+  clearance?: number;
 }) {
   const { detailsItems: selectedItems, openDialog } = useDriveUi();
   const detailsItems = useLiveItems(items ?? selectedItems);
@@ -71,9 +74,13 @@ export function DetailsPane({
   const item = detailsItems[0];
   const owner = useItemOwner(detailsItems.length === 1 ? item?.url : undefined);
   const access = useAccessLabel(detailsItems.length === 1 ? detailsItems[0]?.url : undefined);
+  // Room to scroll the pane's last controls above the docks instead of under them.
+  const style = clearance
+    ? { paddingBlockEnd: `calc(var(--space-4) + ${clearance}px)` }
+    : undefined;
   if (!item) {
     return (
-      <div className="drv-details">
+      <div className="drv-details" style={style}>
         <div className="drv-details-head">
           <h2>Details</h2>
           <IconButton label="Close details" variant="ghost" onClick={onClose}>
@@ -87,7 +94,7 @@ export function DetailsPane({
   if (detailsItems.length > 1) {
     const total = detailsItems.reduce((sum, entry) => sum + (entry.size ?? 0), 0);
     return (
-      <div className="drv-details">
+      <div className="drv-details" style={style}>
         <div className="drv-details-head">
           <h2>{detailsItems.length} items selected</h2>
           <IconButton label="Close details" variant="ghost" onClick={onClose}>
@@ -101,7 +108,7 @@ export function DetailsPane({
     );
   }
   return (
-    <div className="drv-details">
+    <div className="drv-details" style={style}>
       <div className="drv-details-head">
         <ItemIcon item={item} size={24} />
         <h2>{item.name}</h2>
