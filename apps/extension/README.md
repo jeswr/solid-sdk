@@ -366,15 +366,18 @@ changing an origin's profile clears its old pod/class scope before fresh consent
 ## Fill forms from your profile
 
 On a recognised contact or address form, click the small **Fill from pod** field button,
-activate it with Enter/Space, or right-click an editable field and choose **Fill from pod**.
+activate it with Enter/Space, or right-click a recognised field and choose **Fill from pod**.
 An extension-owned preview shows the requesting site, profile picker, and the exact values
 from your profile and linked address book. Check **Contact details** and/or **Address**, then
 choose **Fill**. **Remember for this site** preselects those categories on later visits.
 Clear it and choose **Fill** to forget that site's preference for the selected account.
-The preview still appears every time. Cancel, closing the preview or requesting tab, or
-navigating the tab to another origin writes nothing. Profile/address-book discovery has a
-30-second loading timeout; once open, the preview allows review until you decide, with only
-a 24-hour safety cap. Forms are never filled on page load or submitted by the extension.
+The preview still appears every time. Cancelling or closing it leaves the form untouched.
+Before saving a preference or returning values, the worker asks the requesting document
+by its browser-assigned ID whether the review is still active. A missing ID, a reload,
+navigation to a new document or a worker restart requires a fresh review. A URL change
+within the same document can keep the review open. Profile and address-book discovery
+has a 30-second loading timeout. Review has a 24-hour safety cap. The extension never
+fills on page load or submits a form.
 
 **Where the address comes from.** Contact details always come from your profile and linked
 address book. Address does too, unless a storage your profile declares holds a personal
@@ -438,7 +441,8 @@ The worker stores only `{origin, profileId, categories, createdAt, expiresAt?}` 
 Removing or signing out of a profile clears its form-fill grants and cancels pending fills.
 
 Only HTTPS pages (plus loopback HTTP for development) and frames with the top page's origin
-are eligible. Passwords, payment fields, one-time codes, `autocomplete=off`, hidden and
+are eligible. The extension must also be able to inspect every intervening frame.
+Passwords, payment fields, one-time codes, `autocomplete=off`, hidden and
 uneditable controls are refused. Fields inside **open shadow roots** are detected, up to eight
 nested roots deep; a closed root is never entered. The content script re-checks every refusal
 rule at write time, so a field hidden or swapped while the preview was open is not
@@ -446,9 +450,10 @@ written. It preserves existing/user-entered values and emits native input/change
 
 ### Hidden fields
 
-A field the person cannot see is neither listed in the preview nor filled. The rule
-(`src/content/formfill/visibility.ts`) refuses a field, on its own account or an
-ancestor's, when it is:
+The extension checks the layout of a field and its ancestors before offering or filling
+it. A field outside the current viewport can qualify if scrolling the page or its
+container can bring it into view. The checks in `src/content/formfill/visibility.ts`
+exclude fields with any of these conditions.
 
 - `hidden`, `inert`, `display: none`, `visibility: hidden` or skipped by `content-visibility`;
 - transparent: the product of `opacity` and `filter: opacity()` along its ancestors is
@@ -465,38 +470,42 @@ ancestor's, when it is:
   that cannot be scrolled (`overflow: hidden` on the root or the body);
 - inside a same-origin frame that fails any of the above, at any depth.
 
-The list of fields is fixed before the gesture that asks for the fill: a field first found
-fillable by a scan at or after the start of that click, key press or context menu is not
-taken, so a page cannot show a field just while the extension reads the form. At write
-time every field is checked again, then every value is written, then the `input` and
-`change` events are dispatched, so no page listener runs between a check and a write.
+Only controls already found eligible before the gesture can be selected. A context menu
+selects fields once, when it opens. Moving focus cannot redirect the fill. The extension
+keeps the original controls and checks their field types, form ownership, document and
+shadow tree. A replacement with the same ID gets nothing. A field that drops out of
+an eligibility scan during review needs another review.
 
-Known gaps. A field **covered by another element** (an opaque overlay, or a sibling stacked
-above it) is not detected and is filled; the preview still names every kind of value
-before anything is written. Colours are not judged either (text and borders in the
-background colour, `filter: contrast(0)`, a heavy `blur()`), nor is a parent frame of
-another origin, which cannot be read. Scans follow DOM mutations and input events, so a
-page that shows a field to every scan and hides it before every paint without a DOM
-mutation is not caught: a stylesheet alone can do it, and so can a page script that
-switches a stylesheet off and on around each frame. The fixed field list narrows the
-reveal-while-reading trick; it does not close it.
+After approval the extension checks the whole selection, then checks each field's
+visibility again immediately before setting its value. Changing one value can change
+another field's layout through CSS. A newly revealed field stays excluded, and a newly
+hidden field is skipped. The extension sends `input` and `change` events after all writes.
+
+**Visibility limits.** Browser layout checks cannot establish what a person actually
+saw. An opaque overlay, matching text and background colours or a strong blur can hide
+a field that passes these checks. Each document and its containing frame are checked
+separately. Partial clipping, scaling and opacity across frames can leave fewer visible
+pixels than those checks indicate. Style changes between observations can also escape
+detection, including changes that hide the field before every paint.
 
 A text input marked `autocomplete="country"` receives the ISO 3166-1 alpha-2 code (for
 example `GB`), as the HTML standard defines that token, or nothing when the stored country
 cannot be coded. `country-name` receives the name, and a `<select>` is matched against its
 options by code or name.
-`address-line3`, `tel-national` and `tel-country-code` are filled when the stored data states
-them: a third line only from a street stored on several lines, a calling code only from a
-number stored with one, and a national number only when it is stored as one or is a `+1`
-number. Other well-formed tokens the stored data cannot supply exactly (for example
+`address-line3` requires a street stored on several lines. For `tel` the preview offers
+the whole number. A stated calling code such as `(+44)` also supplies `+44` for
+`tel-country-code`. The extension offers `tel-national` for a stored national number or
+the national part of a `+1` number. Ambiguous `00` and `011` prefixes stay whole.
+Other well-formed tokens the stored data cannot supply exactly (for example
 `additional-name` or `tel-extension`) stay unfilled. Values live only in the
 worker/preview and the approved form controls; they are not cached in page storage.
 Public profile reads omit credentials; linked private address-book documents use the bound
 profile's authenticated fetch, restricted to its pod origins with redirects refused.
 
-The E2E fixture is [`test-site/address-form.html`](test-site/address-form.html); the local pod
-seed includes a private address record. `e2e/tests/formfill.spec.ts` covers approval, denial,
-open and closed shadow roots, navigation during review, and cross-origin iframe refusal.
+The [address](test-site/address-form.html) and [telephone](test-site/phone-form.html)
+fixtures use private records from the seeded local pods. The browser tests cover
+approval, denial, account selection, open and closed shadow roots, navigation during
+review, field replacement, scrolling and frame visibility.
 
 ## Build & load the unpacked extension
 
@@ -510,7 +519,7 @@ Then in Chrome:
 1. Open `chrome://extensions`, toggle **Developer mode** (top-right).
 2. **Load unpacked** → select `apps/extension/dist/`.
 3. Pin it (puzzle-piece icon → pin) — the popup is the account menu.
-4. Click the icon, enter your WebID / Pod URL, sign in.
+4. Click the icon, enter your account ID and sign in.
 
 ## Develop & test
 
@@ -534,7 +543,8 @@ runs the gate before the local-server e2e suite. See [e2e/README.md](e2e/README.
 setup and runner troubleshooting. The profile-switcher scenario uses two
 seeded CSS accounts, keyboard controls, axe WCAG checks and screenshots of both surfaces
 in light/dark themes. `surfaces-a11y.spec.ts` runs axe with colour contrast and reflow checks
-over the popup, profile switcher and consent window at 375, 768 and 1280 pixels in both themes.
+on the popup and side panel sign-in forms, profile switcher and consent window at 375, 768
+and 1280 pixels in both themes.
 
 The five store-listing screenshots in `docs/store-listing/screenshots/` come from
 `e2e/tests/screenshots.spec.ts`, which uses the two seeded demo accounts and is skipped in a

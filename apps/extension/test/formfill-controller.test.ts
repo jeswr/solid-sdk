@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { layout } from '../src/content/formfill/visibility';
 import {
   ICON_PLACEMENTS,
   ICON_WINDOW_MS,
@@ -11,7 +12,8 @@ import { attachShadowTemplates } from './fixtures/forms/corpus';
 
 let dom: JSDOM;
 let cleanup: () => void;
-let receive: (message: unknown, sender: unknown) => void;
+let receive: (message: unknown, sender: unknown, reply?: (active: boolean) => void) => void;
+let onWindow: Map<string, (event: object) => void>;
 let roots: ShadowRoot[];
 let send: ReturnType<typeof vi.fn>;
 let response: FormFillResponse;
@@ -34,10 +36,37 @@ function mount(content = html, url = 'https://shop.example/checkout') {
     roots.push(root);
     return root;
   });
-  cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
+  installListening(dom.window);
 }
-function trigger() {
-  (dom.window.document.getElementById('name') as HTMLInputElement).focus();
+// jsdom has no trusted menu gesture. Retain the handler and deliver the browser's metadata.
+function installListening(view: typeof dom.window) {
+  onWindow = new Map();
+  const onIcon = new Map<string, (event: object) => void>();
+  const add = view.EventTarget.prototype.addEventListener;
+  vi.spyOn(view.EventTarget.prototype, 'addEventListener').mockImplementation(function (
+    this: EventTarget,
+    type: string,
+    fn: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions,
+  ) {
+    if (this === view) onWindow.set(type, fn as (event: object) => void);
+    if (this instanceof view.HTMLButtonElement) onIcon.set(type, fn as (event: object) => void);
+    add.call(this, type, fn, options);
+  });
+  cleanup = installFormFill(view as unknown as Window & typeof globalThis);
+  return { onWindow, onIcon, now: () => view.performance.now() };
+}
+function openMenu(control: Element) {
+  onWindow.get('contextmenu')!({
+    isTrusted: true,
+    timeStamp: dom.window.performance.now(),
+    composedPath: () => [control],
+    target: control.ownerDocument.activeElement,
+  });
+}
+function trigger(control = deep('name')!) {
+  control.focus();
+  openMenu(control);
   receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
 }
 beforeEach(() => {
@@ -192,10 +221,11 @@ it('rechecks field refusal and classification after the preview, preserving newl
 it('drops another-origin replies, page messages and forged worker triggers', async () => {
   mount();
   response = { ...response, origin: 'https://elsewhere.example' };
+  openMenu(deep('name')!);
   receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'foreign' });
   receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours', tab: { id: 3 } });
   expect(send).not.toHaveBeenCalled();
-  trigger();
+  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
   expect((dom.window.document.getElementById('name') as HTMLInputElement).value).toBe('');
 });
@@ -206,10 +236,9 @@ it('refuses cross-origin iframe icons and worker triggers locally', async () => 
   });
   const frame = dom.window.document.querySelector('iframe')!.contentWindow!;
   frame.document.write(html);
-  cleanup = installFormFill(frame as unknown as Window & typeof globalThis);
+  installListening(frame as typeof dom.window);
   expect(frame.document.querySelector('[data-solid-formfill]')).toBeNull();
-  (frame.document.getElementById('name') as HTMLInputElement).focus();
-  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  trigger(frame.document.getElementById('name') as HTMLInputElement);
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -239,7 +268,7 @@ it('puts the icon beside the first open-shadow field of a light form and never e
   expect(host.hasAttribute('data-solid-formfill')).toBe(true);
   expect(host.shadowRoot).toBeNull();
   expect(send).not.toHaveBeenCalled();
-  // Focus lands on the delegating host; the worker trigger resolves the inner control.
+  // Focus lands on the delegating host. The menu's composed path starts at the inner control.
   deep('name')!.focus();
   expect(dom.window.document.activeElement?.localName).toBe('x-field');
   response = {
@@ -250,7 +279,7 @@ it('puts the icon beside the first open-shadow field of a light form and never e
       { field: 'email', category: 'contact', value: 'alex@example.test' },
     ],
   };
-  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  trigger();
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0].fields).toEqual([
     { field: 'name', category: 'contact' },
@@ -269,18 +298,18 @@ it('gives a form inside an open shadow root its own icon and fill group', async 
   expect(roots).toHaveLength(1);
   expect(deep('name')!.nextElementSibling!.hasAttribute('data-solid-formfill')).toBe(true);
   deep('name')!.focus();
-  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  trigger();
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0].fields).toEqual([{ field: 'name', category: 'contact' }]);
 });
 
-it('fills the whole document for an open-shadow control that no form surrounds', async () => {
-  mount(`<x-field><template shadowrootmode="open"><form id="unrelated"></form>
+it('groups ownerless controls without including fields from other forms', async () => {
+  mount(`<x-field><template shadowrootmode="open"><form id="unrelated"><input autocomplete="email"></form>
     <input id="name" form="missing" autocomplete="name"></template></x-field>
     <input id="outside" autocomplete="street-address">`);
-  expect(roots).toHaveLength(0);
+  expect(roots).toHaveLength(1);
   deep('name')!.focus();
-  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  trigger();
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0].fields).toEqual([
     { field: 'street-address', category: 'address' },
@@ -293,6 +322,7 @@ it('does not resolve focus into a closed root', () => {
     <input id="closed" autocomplete="email"></template></x-field></form>`);
   closedPageRoots[0].querySelector('input')!.focus();
   expect(dom.window.document.activeElement?.localName).toBe('x-field');
+  openMenu(dom.window.document.activeElement!);
   receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
   expect(roots).toHaveLength(0);
   expect(send).not.toHaveBeenCalled();
@@ -309,7 +339,7 @@ it('rechecks shadow fields after the preview: a wrapper hidden meanwhile is not 
       : Promise.resolve(),
   );
   deep('name')!.focus();
-  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  trigger();
   await vi.waitFor(() => expect(requests()).toHaveLength(1));
   // The page hides one field and swaps the other for a look-alike while the preview is open.
   deep('wrap')!.toggleAttribute('hidden');
@@ -457,7 +487,7 @@ it('works on a page whose named elements shadow the document and form properties
     Object.defineProperty(document, name, { configurable: true, value: image });
   for (const name of ['isConnected', 'elements', 'parentNode', 'host'])
     Object.defineProperty(form, name, { configurable: true, value: image });
-  cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
+  installListening(dom.window);
   expect(document.querySelectorAll('#name + [data-solid-formfill]')).toHaveLength(1);
   trigger();
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
@@ -488,29 +518,9 @@ it('requests and writes only the fields that can be seen', async () => {
   expect([value('name'), value('tel'), value('email')]).toEqual(['Alex', '', '']);
 });
 
-/**
- * jsdom has no trusted input source. This starts the controller and keeps the listeners
- * it adds to the document and to its icon button, so a test can call one with the
- * metadata a browser event would carry.
- */
 function mountListening(content: string) {
   dom = new JSDOM(content, { url: 'https://shop.example/checkout' });
-  const onDocument = new Map<string, (event: object) => void>();
-  const onIcon = new Map<string, (event: object) => void>();
-  const add = dom.window.EventTarget.prototype.addEventListener;
-  vi.spyOn(dom.window.EventTarget.prototype, 'addEventListener').mockImplementation(function (
-    this: EventTarget,
-    type: string,
-    fn: EventListenerOrEventListenerObject | null,
-    options?: boolean | AddEventListenerOptions,
-  ) {
-    if (this === dom.window.document) onDocument.set(type, fn as (event: object) => void);
-    if (this instanceof dom.window.HTMLButtonElement)
-      onIcon.set(type, fn as (event: object) => void);
-    add.call(this, type, fn, options);
-  });
-  cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
-  return { onDocument, onIcon, now: () => dom.window.performance.now() };
+  return installListening(dom.window);
 }
 const trapHtml = `<form><input id="name" autocomplete="name">
   <div id="trap" hidden><input id="tel" autocomplete="tel"></div></form>`;
@@ -539,15 +549,15 @@ it('never takes a field first shown in the task of the click that asks for the f
 });
 
 it('dates a pointer click from its pointerdown, and a keyboard one from itself', async () => {
-  const { onDocument, onIcon, now } = mountListening(trapHtml);
-  onDocument.get('pointerdown')!({ isTrusted: true, timeStamp: now() });
+  const { onWindow, onIcon, now } = mountListening(trapHtml);
+  onWindow.get('pointerdown')!({ isTrusted: true, timeStamp: now() });
   // Shown between the press and the click: after the gesture began.
   await showTrap();
   onIcon.get('click')!({ isTrusted: true, detail: 1, timeStamp: now() });
   await finished(1);
   expect(requested()).toEqual([['name']]);
   // A script cannot move the start of the gesture: an untrusted pointerdown is ignored.
-  onDocument.get('pointerdown')!({ isTrusted: false, timeStamp: 0 });
+  onWindow.get('pointerdown')!({ isTrusted: false, timeStamp: 0 });
   // A click with no press (`detail` 0: keyboard or assistive technology) dates from itself.
   onIcon.get('click')!({ isTrusted: true, detail: 0, timeStamp: now() });
   await finished(2);
@@ -574,21 +584,14 @@ it('never takes a field first shown in the task of the key press that asks for t
 });
 
 it('dates a context-menu fill from the contextmenu event', async () => {
-  const { onDocument, now } = mountListening(trapHtml);
+  mountListening(trapHtml);
   const name = dom.window.document.getElementById('name') as HTMLInputElement;
-  const openMenu = () =>
-    onDocument.get('contextmenu')!({
-      isTrusted: true,
-      timeStamp: now(),
-      composedPath: () => [name],
-      target: name,
-    });
-  openMenu();
+  openMenu(name);
   // Shown while the menu is open, or by a page listener for `contextmenu` itself.
   await showTrap();
   receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
   await finished(1);
-  openMenu();
+  openMenu(name);
   receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
   await finished(2);
   expect(requested()).toEqual([['name'], ['name', 'tel']]);
@@ -700,4 +703,174 @@ it.each([
   await new Promise((resolve) => setTimeout(resolve, 60));
   expect(icons()).toBe(0);
   timers.mockRestore();
+});
+
+it('uses the original context menu once even if focus changes before delivery and during review', async () => {
+  mount(
+    '<form><input id="name" autocomplete="name"></form><form><input id="other" autocomplete="name"></form>',
+  );
+  const deliver = () => receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  deep('other')!.focus();
+  deliver();
+  expect(requests()).toHaveLength(0);
+  deep('name')!.focus();
+  openMenu(deep('name')!);
+  deep('other')!.focus();
+  deep('other')!.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true }));
+  deliver();
+  deep('name')!.focus();
+  deep('other')!.focus();
+  await finished(1);
+  expect(deep('name')!.value).toBe('Alex');
+  expect(deep('other')!.value).toBe('');
+  deliver();
+  expect(requests()).toHaveLength(1);
+});
+
+it.each([
+  'replace',
+  'move',
+  'hide',
+])('does not redirect a menu after a target change (%s)', async (change) => {
+  mount(
+    '<form><input id="name" autocomplete="name"></form><form id="other"><input id="otherName" autocomplete="name"></form>',
+  );
+  const target = deep('name')!;
+  openMenu(target);
+  if (change === 'replace') target.replaceWith(target.cloneNode());
+  if (change === 'move') target.setAttribute('form', 'other');
+  if (change === 'hide') target.hidden = true;
+  deep('otherName')!.focus();
+  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  await Promise.resolve();
+  expect(requests()).toHaveLength(0);
+  expect(deep('otherName')!.value).toBe('');
+});
+
+it('skips controls moved into another form, tree or document during review', async () => {
+  mount(`<form><input id="name" autocomplete="name"><input id="moved" autocomplete="name">
+    <input id="tree" autocomplete="name"><input id="adopted" autocomplete="name"><x-host></x-host></form>
+    <form id="other"></form><iframe></iframe>`);
+  const doc = dom.window.document;
+  const moved = deep('moved')!;
+  const tree = deep('tree')!;
+  const adopted = deep('adopted')!;
+  trigger();
+  expect(requested()[0]).toEqual(['name', 'name', 'name', 'name']);
+  moved.setAttribute('form', 'other');
+  pageAttachShadow.call(doc.querySelector('x-host')!, { mode: 'closed' }).append(tree);
+  doc.querySelector('iframe')!.contentDocument!.body.append(adopted);
+  await finished(1);
+  expect([deep('name')!.value, moved.value, tree.value, adopted.value]).toEqual([
+    'Alex',
+    '',
+    '',
+    '',
+  ]);
+  expect(send.mock.calls[1][0]).toEqual({ type: 'SOLID_FORMFILL_REPORT', filled: 1, skipped: 3 });
+});
+
+it('does not add a field moved into the form during the icon gesture', async () => {
+  const { onIcon, now } = mountListening(
+    '<form id="first"><input id="name" autocomplete="name"></form><input id="other" autocomplete="name">',
+  );
+  const began = now();
+  deep('other')!.setAttribute('form', 'first');
+  await settle();
+  onIcon.get('click')!({ isTrusted: true, timeStamp: began });
+  await finished(1);
+  expect(requested()).toEqual([['name']]);
+  expect(deep('name')!.value).toBe('Alex');
+  expect(deep('other')!.value).toBe('');
+});
+
+it('skips fields hidden then revealed across scans of a pending review', async () => {
+  mount('<form><input id="name" autocomplete="name"><input id="other" autocomplete="name"></form>');
+  let release!: (reply: FormFillResponse) => void;
+  send.mockImplementationOnce(
+    () =>
+      new Promise<FormFillResponse>((resolve) => {
+        release = resolve;
+      }),
+  );
+  trigger();
+  expect(requested()).toEqual([['name', 'name']]);
+  deep('other')!.hidden = true;
+  await settle();
+  deep('other')!.hidden = false;
+  await settle();
+  release(response);
+  await finished(1);
+  expect(deep('name')!.value).toBe('Alex');
+  expect(deep('other')!.value).toBe('');
+});
+
+it('checks layout before the batch and again immediately before each native setter', async () => {
+  mount(`<form><input id="name" autocomplete="name"><input id="vanishes" autocomplete="name">
+    <input id="appears" autocomplete="name"><input id="stable" autocomplete="name"></form>`);
+  const first = deep('name')!;
+  const vanishes = deep('vanishes')!;
+  const appears = deep('appears')!;
+  const events: string[] = [];
+  first.form!.addEventListener('input', (event) => events.push((event.target as Element).id));
+  trigger();
+  expect(requested()[0]).toHaveLength(4);
+  // Model :valid selectors changing layout synchronously, without any event or mutation.
+  vi.spyOn(layout.current, 'rendered').mockImplementation((element) => {
+    if (element === vanishes) return first.value === '';
+    if (element === appears) return first.value !== '';
+    return true;
+  });
+  await finished(1);
+  expect([first.value, vanishes.value, appears.value, deep('stable')!.value]).toEqual([
+    'Alex',
+    '',
+    '',
+    'Alex',
+  ]);
+  expect(events).toEqual(['name', 'stable']);
+  expect(send.mock.calls[1][0]).toEqual({ type: 'SOLID_FORMFILL_REPORT', filled: 2, skipped: 2 });
+});
+
+it('confirms only a pending review in this document and drops the reply after pagehide', async () => {
+  mount();
+  const check = (sender: object) => {
+    const reply = vi.fn();
+    receive({ type: 'SOLID_FORMFILL_CHECK' }, sender, reply);
+    return reply.mock.calls[0]?.[0];
+  };
+  expect(check({ id: 'ours' })).toBe(false);
+  trigger();
+  expect(check({ id: 'ours' })).toBe(true);
+  expect(check({ id: 'other' })).toBeUndefined();
+  expect(check({ id: 'ours', tab: { id: 2 } })).toBeUndefined();
+  dom.window.dispatchEvent(new dom.window.PageTransitionEvent('pagehide', { persisted: true }));
+  expect(check({ id: 'ours' })).toBe(false);
+  await settle();
+  expect(deep('name')!.value).toBe('');
+  expect(send).toHaveBeenCalledTimes(1);
+  // The same document restored from the back/forward cache needs a new review.
+  trigger();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+  expect(deep('name')!.value).toBe('Alex');
+  expect(check({ id: 'ours' })).toBe(false);
+});
+
+it.each(['keydown', 'pointerdown'])('discards a dismissed menu on a new %s', (type) => {
+  mount();
+  openMenu(deep('name')!);
+  onWindow.get(type)!({ isTrusted: true, timeStamp: dom.window.performance.now() });
+  receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('places just one icon for an ownerless control below two shadow-separated forms', async () => {
+  mount(`<form><x-outer><template shadowrootmode="open"><form>
+    <x-inner><template shadowrootmode="open"><input id="name" autocomplete="name"></template></x-inner>
+  </form></template></x-outer></form>`);
+  await settle();
+  expect(roots).toHaveLength(1);
+  trigger();
+  await finished(1);
+  expect(deep('name')!.value).toBe('Alex');
 });

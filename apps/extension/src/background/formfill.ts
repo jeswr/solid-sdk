@@ -8,6 +8,7 @@ import {
   formFillValues,
 } from '../shared/formfill';
 import type {
+  FormFillCheck,
   FormFillPreview,
   FormFillPreviewRequest,
   FormFillRequest,
@@ -170,11 +171,13 @@ export class FormFillWorker {
     const origin = resolveRequestingOrigin(sender, sender.url);
     const fields = formFillFields(message.fields);
     const tabId = sender.tab?.id;
+    const documentId = sender.documentId;
     if (
       !origin ||
       !isValidClientIdUrl(origin) ||
       tabId === undefined ||
       sender.frameId === undefined ||
+      !documentId ||
       !fields.length
     )
       return empty;
@@ -275,6 +278,14 @@ export class FormFillWorker {
         await chosen.current();
         const tab = await chrome.tabs.get(tabId);
         if (new URL(tab.url!).origin !== origin) return empty;
+        // A reload can keep both the URL and frame ID. Confirm that this exact document
+        // is still reviewing the fill before changing a remembered choice or releasing data.
+        const active = await chrome.tabs.sendMessage(
+          tabId,
+          { type: 'SOLID_FORMFILL_CHECK' } satisfies FormFillCheck,
+          { documentId },
+        );
+        if (active !== true) return empty;
         // Detect a concurrent remembered binding change rather than silently rebinding it.
         const current = liveFormFillGrant(await this.grants(), origin, Date.now());
         if (JSON.stringify(current) !== JSON.stringify(p.grant)) return empty;

@@ -12,6 +12,7 @@ const sender = {
   url: `${origin}/checkout`,
   tab: { id: 3, url: `${origin}/checkout` },
   frameId: 0,
+  documentId: 'checkout-document',
 } as chrome.runtime.MessageSender;
 const trusted = { id: extensionId, url: previewUrl, frameId: 0 };
 const request: FormFillRequest = {
@@ -50,9 +51,29 @@ const grant = (profileId = '1') => ({
 });
 const read = (requestId: string, profileId?: string) =>
   worker.preview({ type: 'SOLID_FORMFILL_PREVIEW', requestId, profileId }, trusted);
-async function open() {
+const telephoneRequest: FormFillRequest = {
+  type: 'SOLID_FORMFILL_REQUEST',
+  fields: [
+    { field: 'tel-country-code', category: 'contact' },
+    { field: 'tel-national', category: 'contact' },
+    { field: 'street-address', category: 'address' },
+  ],
+};
+function loadPhones() {
+  load.mockImplementation(async (id: string) => {
+    const original = data(id);
+    const tel = id === '1' ? '+1 (202) 555-0142' : '(+44) 20 7946 0000';
+    return { data: { ...original, contact: { ...original.contact, tel } }, current };
+  });
+}
+const phoneValues = [
+  { field: 'tel-country-code', category: 'contact', value: '+1' },
+  { field: 'tel-national', category: 'contact', value: '(202) 555-0142' },
+];
+
+async function open(form = request) {
   const previous = created.length;
-  const response = worker.request(request, sender);
+  const response = worker.request(form, sender);
   await vi.waitFor(() => expect(created.length).toBeGreaterThan(previous));
   const requestId = new URL(created.at(-1)!.url).searchParams.get('requestId')!;
   return { response, requestId };
@@ -100,7 +121,7 @@ beforeEach(() => {
     },
     tabs: {
       get: async () => ({ url: tabUrl }),
-      sendMessage: vi.fn(async () => {}),
+      sendMessage: vi.fn(async () => true),
       onRemoved: {
         addListener: (f: (id: number) => void) => tabRemoved.add(f),
         removeListener: (f: (id: number) => void) => tabRemoved.delete(f),
@@ -147,6 +168,7 @@ describe('form-fill worker boundary and consent', () => {
       { ...sender, origin: 'https://forged.example' },
       { ...sender, url: 'http://shop.example', origin: 'http://shop.example' },
       { ...sender, frameId: undefined },
+      { ...sender, documentId: undefined },
       { ...sender, tab: { id: 3 } },
       {
         ...sender,
@@ -286,14 +308,56 @@ describe('form-fill worker boundary and consent', () => {
     expect(await worker.request(request, sender)).toEqual({ values: [] });
     expect(storage['solid:formfill-grants']).toBeUndefined();
   });
+  it('requires a contact choice for telephone parts and uses only the reviewed profile', async () => {
+    loadPhones();
+    const first = await open(telephoneRequest);
+    expect((await read(first.requestId))?.values).toEqual([
+      ...phoneValues,
+      { field: 'street-address', category: 'address', value: 'Street 1' },
+    ]);
+    await decide(first.requestId, '1', ['address']);
+    expect((await first.response).values).toEqual([
+      { field: 'street-address', category: 'address', value: 'Street 1' },
+    ]);
+    const second = await open(telephoneRequest);
+    const switched = await read(second.requestId, '2');
+    const country = { field: 'tel-country-code', category: 'contact', value: '+44' };
+    expect(switched?.selected).toEqual([]);
+    expect(switched?.values).toEqual([
+      country,
+      { field: 'street-address', category: 'address', value: 'Street 2' },
+    ]);
+    await decide(second.requestId, '2', ['contact']);
+    expect(await second.response).toEqual({ origin, values: [country] });
+    expect(storage).toEqual({});
+  });
+  it.each([
+    'gone',
+    'inactive',
+  ])('drops a telephone decision when the original document is %s', async (state) => {
+    loadPhones();
+    const { response, requestId } = await open(telephoneRequest);
+    expect((await read(requestId))?.values.slice(0, 2)).toEqual(phoneValues);
+    // Reloads can keep the tab, origin, path and frame ID while changing the document.
+    const check = vi.fn(async () => {
+      if (state === 'gone') throw new Error('No receiving end');
+      return false;
+    });
+    chrome.tabs.sendMessage = check as unknown as typeof chrome.tabs.sendMessage;
+    await decide(requestId, '1', ['contact'], true);
+    expect(await response).toEqual({ values: [] });
+    expect(check).toHaveBeenCalledWith(
+      3,
+      { type: 'SOLID_FORMFILL_CHECK' },
+      { documentId: sender.documentId },
+    );
+    expect(storage).toEqual({});
+  });
   it('fails closed on stale preview reads and remembered Fill decisions after a worker restart', async () => {
     vi.useFakeTimers();
-    const { requestId } = await open();
-    expect((await read(requestId))?.values).toContainEqual({
-      field: 'name',
-      category: 'contact',
-      value: 'Person 1',
-    });
+    loadPhones();
+    const { requestId } = await open(telephoneRequest);
+    expect((await read(requestId))?.values.slice(0, 2)).toEqual(phoneValues);
     expect(storage).toEqual({});
 
     // Termination drops the execution context's timers/listeners and pending response.
@@ -332,13 +396,20 @@ describe('form-fill worker boundary and consent', () => {
     expect(storage).toEqual({});
     expect(created).toHaveLength(1);
 
-    const fresh = await open();
+    const fresh = await open(telephoneRequest);
     expect(fresh.requestId).not.toBe(requestId);
     expect(await worker.preview(staleFill, trusted)).toBeNull();
     expect((await read(fresh.requestId))?.selected).toEqual([]);
     expect(commit).not.toHaveBeenCalled();
     await decide(fresh.requestId, '1', []);
     expect(await fresh.response).toEqual({ values: [] });
+    expect(storage).toEqual({});
+
+    const confirmed = await open(telephoneRequest);
+    expect((await read(confirmed.requestId))?.values.slice(0, 2)).toEqual(phoneValues);
+    await decide(confirmed.requestId, '1', ['contact']);
+    expect(await confirmed.response).toEqual({ origin, values: phoneValues });
+    expect(commit).toHaveBeenCalledOnce();
     expect(storage).toEqual({});
   });
   it('times out stalled data loads without opening a late preview', async () => {

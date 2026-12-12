@@ -7,6 +7,7 @@ import {
   clickClosingControl,
   grantOrigin,
   openOriginConsent,
+  signInAccountId,
   TEST_WEBID,
   WORK_WEBID,
 } from './helpers';
@@ -58,7 +59,7 @@ test.describe('store listing', () => {
     const popup = await context.newPage();
     await popup.setViewportSize(viewport);
     await popup.goto(`chrome-extension://${extensionId}/popup/popup.html`);
-    await expect(popup.getByLabel('Your WebID')).toBeInViewport();
+    await expect(signInAccountId(popup)).toBeInViewport();
     await expect(popup.getByRole('button', { name: 'Sign in', exact: true })).toBeInViewport();
     await expect(popup.locator('#pin-nudge')).toBeInViewport();
     await capture(popup, '01-sign-in.png');

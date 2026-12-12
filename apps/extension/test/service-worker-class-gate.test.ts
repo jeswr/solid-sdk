@@ -130,6 +130,7 @@ function installCaches(): void {
 }
 
 interface CapturedSender {
+  documentId?: string;
   frameId?: number;
   tab?: { id: number; url: string };
   origin?: string;
@@ -3609,6 +3610,7 @@ describe('separate form-fill consent wired into the worker', () => {
     origin,
     url: `${origin}/checkout`,
     frameId: 0,
+    documentId: 'checkout-document',
     tab: { id: 7, url: `${origin}/checkout` },
   };
   const fields = [
@@ -3622,6 +3624,7 @@ describe('separate form-fill consent wired into the worker', () => {
       id: 7,
       url: source.url,
     })) as unknown as typeof chrome.tabs.get;
+    chrome.tabs.sendMessage = vi.fn().mockResolvedValue(true);
     chrome.windows.remove = vi.fn(async () => {});
     fetchCalls = [];
     fetchImpl = async (url) =>

@@ -96,10 +96,14 @@ describe('telephoneParts', () => {
     ['+1 (617) 253-5702', '+1', '(617) 253-5702'],
     ['+1-617-253-5702', '+1', '617-253-5702'],
     ['+16172535702', '+1', '6172535702'],
+    ['(+1) (617) 253-5702', '+1', '(617) 253-5702'],
     ['+(1) 617 253 5702', '+1', '617 253 5702'],
     ['+ 1.617.253.5702', '+1', '617.253.5702'],
     // Elsewhere the national form needs a country's trunk prefix: not offered.
     ['+44 20 7946 0000', '+44', null],
+    ['(+44) 20 7946 0000', '+44', null],
+    [' ( +44 ) 20-7946-0000 ', '+44', null],
+    ['(+353) 1 234 5678', '+353', null],
     ['+44 (0)20 7946 0000', '+44', null],
     ['+7 495 123-45-67', '+7', null],
     ['+33 1 23 45 67 89', '+33', null],
@@ -120,6 +124,17 @@ describe('telephoneParts', () => {
     // International dialling prefix instead of "+": which country is not certain.
     '0044 20 7946 0000',
     '(00) 44 20 7946 0000',
+    '011 44 20 7946 0000',
+    '(011) 1 617 555 0100',
+    '0-11-44-20-7946-0000',
+    '011441234567890',
+    // A plus sign in any other position cannot make the number national.
+    '020 +44 7946 0000',
+    '++1 617 555 0100',
+    '+1 617+555 0100',
+    '(+44)',
+    '(+44 20 7946 0000',
+    '(+123) 555 0100',
     // Unassigned zones and codes with nothing after them.
     '+0 123 456',
     '+28 123 456',
@@ -189,6 +204,13 @@ describe('formFillValues', () => {
     expect(values(data('+44 20 7946 0000', null, null), ...parts)).toEqual({
       tel: '+44 20 7946 0000',
       'tel-country-code': '+44',
+    });
+    expect(values(data('(+44) 20 7946 0000', null, null), ...parts)).toEqual({
+      tel: '(+44) 20 7946 0000',
+      'tel-country-code': '+44',
+    });
+    expect(values(data('011 44 20 7946 0000', null, null), ...parts)).toEqual({
+      tel: '011 44 20 7946 0000',
     });
     expect(values(data('020 7946 0000', null, null), ...parts)).toEqual({
       tel: '020 7946 0000',

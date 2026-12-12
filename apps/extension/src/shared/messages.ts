@@ -270,6 +270,11 @@ export interface FormFillTrigger {
   readonly type: 'SOLID_FORMFILL_TRIGGER';
 }
 
+/** Sent to the requesting document only. Replies with a boolean, never with field data. */
+export interface FormFillCheck {
+  readonly type: 'SOLID_FORMFILL_CHECK';
+}
+
 /** ISOLATED-only request: no page origin, DOM, or values are accepted. */
 export interface FormFillRequest {
   readonly type: 'SOLID_FORMFILL_REQUEST';

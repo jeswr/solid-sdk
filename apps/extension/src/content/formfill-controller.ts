@@ -2,16 +2,19 @@
 
 import { formFillFields } from '../shared/formfill';
 import { MAX_FORM_FILL_VALUE_LENGTH } from '../shared/formfill-values';
-import type { FormFillRequest, FormFillResponse, FormFillTrigger } from '../shared/messages';
+import type {
+  FormFillCheck,
+  FormFillRequest,
+  FormFillResponse,
+  FormFillTrigger,
+} from '../shared/messages';
 import {
   type DetectedField,
   detectField,
   detectFields,
   type FieldKind,
   type FormFillElement,
-  fieldRefusalReason,
   OWN_HOST_ATTRIBUTE,
-  SHADOW_LIMITS,
   scanOpenShadowRoots,
 } from './formfill/detect';
 import { call, prop, scanPass } from './formfill/dom';
@@ -29,8 +32,6 @@ export const ICON_WINDOW_MS = 5_000;
 /** ISOLATED only: nothing is exposed on window or relayed through postMessage. */
 export function installFormFill(view: Window & typeof globalThis): () => void {
   const document = view.document;
-  let busy = false;
-  let target: FormFillElement | null = null;
   const icons = new Map<HTMLFormElement, { host: HTMLElement; first: FormFillElement }>();
   const categories = new Set<'contact' | 'address'>(['contact', 'address']);
   /**
@@ -94,16 +95,6 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     }
     return document;
   }
-  /** Focus inside open shadow roots (including delegatesFocus hosts) reports the host. */
-  function deepActiveElement(): Element | null {
-    let active = prop(document, 'activeElement');
-    for (let depth = 0; depth < SHADOW_LIMITS.depth; depth++) {
-      const inner: Element | null | undefined = active && prop(active, 'shadowRoot')?.activeElement;
-      if (!inner) break;
-      active = inner;
-    }
-    return active;
-  }
   /**
    * The fields each scan found fillable, and the time of the scan that first found each
    * one in an unbroken run of scans. A fill takes only fields found before the gesture
@@ -111,21 +102,44 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
    * own, and can show a hidden field for the length of the task; the scan its change
    * causes is later than the gesture, so the field is not taken.
    */
-  let shown = new Map<FormFillElement, { field: FieldKind; since: number }>();
-  /** `timeStamp` of the last trusted `pointerdown`, which begins a pointer click. */
+  type Group = Document | HTMLFormElement;
+  type Seen = { field: FieldKind; group: Group; tree: Node; since: number };
+  let shown = new Map<FormFillElement, Seen>();
+  /** The trusted pointer or keyboard press that began the gesture. */
   let pressed: number | undefined;
-  /** `timeStamp` of the last trusted `contextmenu`, which precedes a worker trigger. */
-  let menu: number | undefined;
+  /** A field may leave its original form, tree or document without losing its identity. */
+  function stillSelected({ element, field }: DetectedField, group: Group, before: number) {
+    const seen = shown.get(element);
+    return (
+      seen?.field === field &&
+      seen.since < before &&
+      seen.group === group &&
+      element.isConnected &&
+      element.ownerDocument === document &&
+      groupOf(element) === group &&
+      element.getRootNode() === seen.tree
+    );
+  }
   /** `before`: when the person's gesture began, on the clock of `performance.now()`. */
-  async function fill(root: Document | HTMLFormElement, before: number): Promise<void> {
-    if (busy) return;
-    const fields = eligible(root).filter(({ element, field }) => {
-      const seen = shown.get(element);
-      return seen?.field === field && seen.since < before;
-    });
-    if (!fields.length) return;
+  function select(group: Group, anchor: FormFillElement, before: number) {
+    const fields = eligible(group).filter((field) => stillSelected(field, group, before));
+    if (!fields.some(({ element }) => element === anchor)) return null;
+    return { group, anchor, before, fields };
+  }
+  type Selection = ReturnType<typeof select>;
+  let menu: Selection = null;
+  let pending: Selection = null;
+  // A page restored from the back/forward cache must begin a fresh review.
+  function invalidate(): void {
+    menu = null;
+    pending = null;
+  }
+  view.addEventListener('pagehide', invalidate);
+  async function fill(selection: Selection): Promise<void> {
+    if (pending || !selection) return;
+    const { group, before, fields } = selection;
     const origin = view.location.origin;
-    busy = true;
+    pending = selection;
     try {
       const request: FormFillRequest = {
         type: 'SOLID_FORMFILL_REQUEST',
@@ -133,25 +147,20 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       };
       const response = (await chrome.runtime.sendMessage(request)) as FormFillResponse | undefined;
       if (
+        pending !== selection ||
         !response ||
         response.origin !== origin ||
         view.location.origin !== origin ||
         !Array.isArray(response.values)
       )
         return;
-      // Check every field, then write every field, then dispatch every event. The first
-      // page listener runs only once all values are in, so nothing a listener does (such
-      // as showing a hidden field) can change what is written.
+      // Preflight the original controls together. A field hidden at this point must stay
+      // excluded even if an earlier write reveals it. Never resolve a replacement by id.
       const writes = scanPass(() => {
         const checked: PendingWrite[] = [];
         const page = here();
         for (const field of fields) {
-          if (
-            !field.element.isConnected ||
-            fieldRefusalReason(field.element) ||
-            !permitted(field, page)
-          )
-            continue;
+          if (!stillSelected(field, group, before) || !permitted(field, page)) continue;
           const current = detectField(field.element);
           if (current?.field !== field.field || current.category !== field.category) continue;
           const approved = response.values.find(
@@ -169,6 +178,8 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
         }
         return checked;
       });
+      // applyWrite reads fresh layout outside the shared pass. Dispatch events last so a
+      // page listener cannot change any of the remaining writes.
       const written = writes.filter(applyWrite);
       for (const write of written) announceWrite(write);
       const filled = written.length;
@@ -180,28 +191,51 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     } catch {
       /* Closed preview, worker restart or unavailable extension: leave the form alone. */
     } finally {
-      busy = false;
+      if (pending === selection) pending = null;
     }
   }
   const rememberTarget = (event: MouseEvent) => {
     if (!event.isTrusted) return;
-    menu = event.timeStamp;
-    // The composed path starts inside open shadow roots; closed roots stay retargeted.
+    // Freeze the selection when the menu opens. Its composed path starts inside open
+    // shadow roots. Neither a later focus move nor a replacement can retarget it.
+    menu = null;
     const element = event.composedPath()[0] ?? event.target;
-    target = isControl(element) ? element : null;
+    if (!isControl(element)) return;
+    menu = select(groupOf(element), element, Math.min(pressed ?? event.timeStamp, event.timeStamp));
   };
-  call(document, 'addEventListener', 'contextmenu', rememberTarget as EventListener, true);
-  const receive = (message: Partial<FormFillTrigger>, sender: chrome.runtime.MessageSender) => {
-    if (message?.type !== 'SOLID_FORMFILL_TRIGGER' || sender.id !== chrome.runtime.id || sender.tab)
+  // Window capture runs before page listeners can stop propagation to the document.
+  view.addEventListener('contextmenu', rememberTarget, true);
+  const receive = (
+    message: Partial<FormFillTrigger | FormFillCheck>,
+    sender: chrome.runtime.MessageSender,
+    reply: (active: boolean) => void,
+  ) => {
+    if (sender.id !== chrome.runtime.id || sender.tab) return;
+    if (message?.type === 'SOLID_FORMFILL_CHECK') {
+      reply(pending !== null);
       return;
-    const active = target ?? deepActiveElement();
-    if (!isControl(active)) return;
-    void fill(groupOf(active), menu ?? view.performance.now());
+    }
+    if (message?.type !== 'SOLID_FORMFILL_TRIGGER') return;
+    const selection = menu;
+    menu = null;
+    if (!selection) return;
+    const { group, anchor, before } = selection;
+    const fields = scanPass(() =>
+      selection.fields.filter(
+        (field) =>
+          stillSelected(field, group, before) && detectField(field.element)?.field === field.field,
+      ),
+    );
+    if (fields.some(({ element }) => element === anchor)) void fill({ ...selection, fields });
   };
   const rememberPress = (event: Event) => {
-    if (event.isTrusted) pressed = event.timeStamp;
+    if (!event.isTrusted) return;
+    // A dismissed native menu has no close event. A new gesture supersedes it.
+    menu = null;
+    pressed = event.timeStamp;
   };
-  call(document, 'addEventListener', 'pointerdown', rememberPress, true);
+  view.addEventListener('pointerdown', rememberPress, true);
+  view.addEventListener('keydown', rememberPress, true);
   chrome.runtime.onMessage.addListener(receive);
 
   const observed = {
@@ -242,16 +276,23 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       const next: typeof shown = new Map();
       for (const { element, field } of eligible(document, shadow.controls)) {
         const seen = shown.get(element);
-        next.set(element, { field, since: seen?.field === field ? seen.since : now });
+        const group = groupOf(element);
+        const tree = element.getRootNode();
+        next.set(
+          element,
+          seen?.field === field && seen.group === group && seen.tree === tree
+            ? seen
+            : { field, group, tree, since: now },
+        );
       }
       shown = next;
+      // An outer form's shadow walk can also find ownerless controls belonging to
+      // a nearer form. Only place an icon where its anchor can actually be selected.
+      const firstFor = (form: HTMLFormElement) =>
+        eligible(form).find(({ element }) => shown.get(element)?.group === form)?.element;
       const stale: HTMLFormElement[] = [];
       for (const [form, icon] of icons) {
-        if (
-          !prop(form, 'isConnected') ||
-          eligible(form)[0]?.element !== icon.first ||
-          !icon.host.isConnected
-        )
+        if (!prop(form, 'isConnected') || firstFor(form) !== icon.first || !icon.host.isConnected)
           stale.push(form);
       }
       // Choose every field before placing any icon: a placement changes the layout the
@@ -259,7 +300,7 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       const chosen: [HTMLFormElement, FormFillElement][] = [];
       for (const form of [...prop(document, 'forms'), ...shadow.forms]) {
         if (icons.has(form)) continue;
-        const first = eligible(form)[0]?.element;
+        const first = firstFor(form);
         if (first) chosen.push([form, first]);
       }
       return { stale, chosen };
@@ -299,12 +340,12 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
           event.detail > 0 && pressed !== undefined
             ? Math.min(pressed, event.timeStamp)
             : event.timeStamp;
-        void fill(form, began);
+        void fill(select(form, first, began));
       });
       button.addEventListener('keydown', (event) => {
         if (!event.isTrusted || event.repeat || !['Enter', ' '].includes(event.key)) return;
         event.preventDefault();
-        void fill(form, event.timeStamp);
+        void fill(select(form, first, event.timeStamp));
       });
       shadow.append(style, button);
       // Beside a slotted field, the icon is rendered only if it takes the same slot.
@@ -339,11 +380,14 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   for (const type of rescanOn) call(document, 'addEventListener', type, scanSoon, true);
   scan();
   return () => {
+    invalidate();
+    view.removeEventListener('pagehide', invalidate);
     observer.disconnect();
     view.clearTimeout(queued);
     call(document, 'removeEventListener', 'focusin', scan, true);
-    call(document, 'removeEventListener', 'contextmenu', rememberTarget as EventListener, true);
-    call(document, 'removeEventListener', 'pointerdown', rememberPress, true);
+    view.removeEventListener('contextmenu', rememberTarget, true);
+    view.removeEventListener('pointerdown', rememberPress, true);
+    view.removeEventListener('keydown', rememberPress, true);
     for (const type of rescanOn) call(document, 'removeEventListener', type, scanSoon, true);
     chrome.runtime.onMessage.removeListener(receive);
     for (const { host } of icons.values()) host.remove();

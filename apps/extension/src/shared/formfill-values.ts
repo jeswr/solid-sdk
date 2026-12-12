@@ -132,17 +132,21 @@ export interface TelephoneParts {
 
 /**
  * Split a stored telephone number only as far as it can be done without a numbering plan.
- * A number stored without "+" or "00" is already national. An international number gives
- * its calling code; its national form is derived for +1 alone, where no trunk prefix is
- * added. Elsewhere that prefix varies by country (0 in most, 8 in some, none in others), so
- * no national form is offered. Area code, local part and extension are never derived.
+ * A number without "+" may already include an international access prefix (00 or 011).
+ * Only a stated "+" code gives a calling code. Derive a national form for +1 alone,
+ * where no trunk prefix is added. Elsewhere that prefix varies by country (0 in most,
+ * 8 in some, none in others). Area code, local part and extension are never derived.
  */
 export function telephoneParts(value: string | null): TelephoneParts {
   const none: TelephoneParts = { countryCode: null, national: null };
   const tel = value?.trim() ?? '';
   const digits = tel.replace(/\D/g, '');
   if (!digits) return none;
-  if (!tel.startsWith('+')) return digits.startsWith('00') ? none : { ...none, national: tel };
+  if (!tel.includes('+')) return /^(00|011)/.test(digits) ? none : { ...none, national: tel };
+  // Accept a parenthesized calling code, but never infer one from an embedded or
+  // repeated plus. Check the entire parenthesized group against the split below.
+  const wrapped = /^\(\s*\+\s*(\d{1,3})\s*\)/.exec(tel);
+  if ((!wrapped && !tel.startsWith('+')) || tel.indexOf('+') !== tel.lastIndexOf('+')) return none;
   const zone = digits.slice(0, 2);
   const length =
     digits[0] === '1' || digits[0] === '7'
@@ -154,6 +158,7 @@ export function telephoneParts(value: string | null): TelephoneParts {
           : 0;
   if (!length || digits.length <= length) return none;
   const code = digits.slice(0, length);
+  if (wrapped && wrapped[1] !== code) return none;
   // Find where the calling code ends in the number as written, keeping its punctuation.
   let end = 0;
   for (let seen = 0; seen < length; end++) if (/\d/.test(tel[end])) seen++;

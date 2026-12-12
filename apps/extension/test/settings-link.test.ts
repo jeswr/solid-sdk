@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Fable 5.2
 /**
- * The "Settings" control on the popup and side panel. It only asks Chrome to open the
+ * Sign-in and Settings on the popup and side panel. Settings only asks Chrome to open the
  * extension's own options page (the sole context that may change a setting); it sends no
  * worker message and carries no setting value.
  */
@@ -22,7 +22,10 @@ let sent: Array<{ type?: string }>;
 let openOptionsPage: ReturnType<typeof vi.fn>;
 
 // jsdom gives this module an http: URL, so resolve from the package root Vitest runs in.
-function load(surface: (typeof surfaces)[number]): HTMLButtonElement {
+function load(surface: (typeof surfaces)[number], recent = false): HTMLButtonElement {
+  const recentAccounts = recent
+    ? [{ webId: 'https://example.test/profile#me', name: 'Alex', photoUrl: null }]
+    : [];
   const html = readFileSync(resolve(process.cwd(), 'src', surface), 'utf8');
   const body = /<body>([\s\S]*)<script/.exec(html)![1];
   document.body.innerHTML = body;
@@ -35,7 +38,7 @@ function load(surface: (typeof surfaces)[number]): HTMLButtonElement {
         sent.push(message);
         callback(
           message.type === 'SOLID_GET_STATE'
-            ? { webId: null, isActive: false, name: null, photoUrl: null, recentAccounts: [] }
+            ? { webId: null, isActive: false, name: null, photoUrl: null, recentAccounts }
             : { ok: true, profiles: [], defaultProfileId: null },
         );
       },
@@ -53,7 +56,30 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe.each(surfaces)('%s settings control', (surface) => {
+describe.each(surfaces)('%s account controls', (surface) => {
+  it.each([
+    false,
+    true,
+  ])('labels the sign-in input Account ID (recent account %s)', async (recent) => {
+    load(surface, recent);
+    await vi.waitFor(() => expect(document.getElementById('signed-out')?.hidden).toBe(false));
+    const panel = document.querySelector('jeswr-login-panel')!;
+    await panel.updateComplete;
+    expect(panel.shadowRoot!.querySelector('p')?.textContent).toBe('Your account ID is a URL.');
+    if (recent) {
+      const alternate = panel.shadowRoot!.querySelector<HTMLButtonElement>(
+        'button[part="add-account"]',
+      )!;
+      expect(alternate.textContent?.trim()).toBe('Use a different account');
+      alternate.click();
+      await panel.updateComplete;
+    }
+    const input = panel.shadowRoot!.querySelector('input[type="url"]') as HTMLInputElement;
+    expect(input.labels).toHaveLength(1);
+    expect(input.labels![0].textContent?.trim()).toBe('Account ID');
+    expect(input.labels![0].control).toBe(input);
+  });
+
   it('is a named native button outside the signed-in and signed-out sections', () => {
     const button = load(surface);
     expect(button.tagName).toBe('BUTTON');
