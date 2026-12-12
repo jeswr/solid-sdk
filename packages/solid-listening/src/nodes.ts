@@ -173,6 +173,10 @@ export class Track extends TermWrapper {
     return OptionalFrom.subjectPredicate(this, MEDIA_DURATION_SECONDS, LiteralAs.number);
   }
   set durationSeconds(value: number | undefined) {
+    // Validate before OptionalAs replaces the existing value.
+    if (value !== undefined && !Number.isFinite(value)) {
+      throw new RangeError("durationSeconds must be finite");
+    }
     OptionalAs.object(
       this,
       MEDIA_DURATION_SECONDS,

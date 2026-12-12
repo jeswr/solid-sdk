@@ -1848,7 +1848,12 @@ export async function openMediaStore<T, I>(
     for (const { shardUrl, media, shells } of candidates) {
       for (const entry of media) {
         if (referenced.has(entry.url)) continue;
-        if (!old(entry) || !(await sweepMedia(lib, shardUrl, entry.url, signal))) {
+        // An unreadable description in any month can hide a link to this medium.
+        if (
+          summary.shardsSkipped > 0 ||
+          !old(entry) ||
+          !(await sweepMedia(lib, shardUrl, entry.url, signal))
+        ) {
           summary.retained++;
         } else summary.deleted++;
       }

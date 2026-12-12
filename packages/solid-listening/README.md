@@ -225,7 +225,10 @@ git-pinned runtime `8c7f78e`), `parseScrobble` differs as follows, pinned in
 The public scrobble writer drops negative fractional milliseconds before truncating.
 The low-level `Track` and `PlayedAtInstant` views use the same XSD writers as the
 generated model. Small decimals now use plain decimal notation, and expanded years
-use XSD spelling. These round trips are covered by `test/compatibility.test.ts`.
+use XSD spelling. Assigning `NaN`, `Infinity` or `-Infinity` to `Track.durationSeconds`
+now throws `RangeError` and leaves the previous value intact. Assign `undefined` to
+clear it. `buildScrobble` continues to omit non-finite durations. The view behaviour
+is covered by `test/compatibility.test.ts`.
 
 ## Suite Music library
 

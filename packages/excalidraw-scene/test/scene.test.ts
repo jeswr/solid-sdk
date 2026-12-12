@@ -58,6 +58,7 @@ describe("bounded lossless JSON", () => {
     const boundary = nested("leaf");
     expect(parseScene(serializeScene(boundary))).toEqual(boundary);
     const deeper = nested(last);
+    expect(() => validateScene(deeper)).toThrow(/deep/);
     expect(() => parseScene(JSON.stringify(deeper))).toThrow(/deep/);
     expect(() => serializeScene(deeper)).toThrow(/deep/);
   });
@@ -319,6 +320,19 @@ describe("immutable editing", () => {
     const result = resizeFromHandle(addElement(emptyScene(), e), e.id, "ne", [120, -20])
       .elements[0] as SceneElement;
     expect(result.points?.map(([x, y]) => [result.x + x, result.y + y])).toEqual(expected);
+  });
+  it("gives a vertical path width in proportion to its points' vertical offsets", () => {
+    const path = line(0, 0, [
+      [0, 0],
+      [0, 25],
+      [0, 100],
+    ]);
+    const scene = addElement(emptyScene(), path);
+    expect(resizeElement(scene, path.id, 40, 100).elements[0]?.points).toEqual([
+      [0, 0],
+      [10, 25],
+      [40, 100],
+    ]);
   });
   it("keeps large local offsets stable when scaling a short segment", () => {
     const e = line(0, 0, [

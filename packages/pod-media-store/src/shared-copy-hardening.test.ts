@@ -319,7 +319,7 @@ describe.each(["solid", "lws"] as const)("shared-copy hardening (%s)", (protocol
       }
     });
 
-    it("retains a binary and thumbnail referenced only from a different month", async () => {
+    it("retains cross-month media even when the only description cannot be read", async () => {
       const h = await harness(protocol);
       const may = must(await h.store.put(putInput({ thumbnail: { bytes: jpeg(1) } })));
       const april = must(await h.store.put(putInput({ createdAt: new Date("2026-04-01Z") })));
@@ -344,6 +344,22 @@ describe.each(["solid", "lws"] as const)("shared-copy hardening (%s)", (protocol
         binaryUrl: may.binaryUrl,
         thumbnailUrl: may.thumbnailUrl,
       });
+      const unreadable = await h.reopen({
+        storage: intercept(storage, ({ method, args }) => {
+          if (method === "read" && args[0] === april.descriptionUrl) {
+            throw new StorageError("forbidden", { url: april.descriptionUrl, method: "GET" });
+          }
+        }),
+      });
+      expect(must(await unreadable.sweepOrphans({ minAgeMs: 0 }))).toEqual({
+        deleted: 0,
+        retained: 2,
+        shardsSkipped: 1,
+      });
+      expect(await allResources(storage)).toEqual(
+        expect.arrayContaining([may.binaryUrl, may.thumbnailUrl, april.binaryUrl]),
+      );
+      // With access restored the sweep can collect April's orphan and keep May's pair.
       expect(must(await h.store.sweepOrphans({ minAgeMs: 0 })).deleted).toBe(1);
       expect(await allResources(storage)).toEqual(
         expect.arrayContaining([may.binaryUrl, may.thumbnailUrl, april.descriptionUrl]),

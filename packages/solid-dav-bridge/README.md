@@ -37,14 +37,24 @@ const contacts = await importAddressBook({
 ```
 
 Pass `davUrl` and `davAuth` instead of in-hand text to retrieve a remote DAV endpoint through the
-package's bounded SSRF guard.
+package's bounded SSRF guard. Remote reads require valid UTF-8 within the byte limit.
 
-Imports keep the existing UID-based names for contacts and calendar masters. Event overrides
-include the recurrence identifier and time zone. Without a UID, event names depend on the
-parsed component and contact names on the mapped contact fields. Reordering records keeps
-these names stable. Editing a record without a UID can produce a new name. An import that
-would write two records to the same destination rejects before its first PUT. Previously
-imported resources stay in place. Remote reads require valid UTF-8 within the byte limit.
+## Release notes for reimports
+
+Contacts and calendar masters keep their UID-based URLs. Recurrence overrides now use
+the recurrence identifier and time zone as well. Without a UID, the importer uses the
+mapped contact fields or the parsed event. It ignores `DTSTAMP`, `LAST-MODIFIED` and
+`SEQUENCE` on the event, so refreshing those fields keeps the same URL.
+
+The first import after upgrading can give overrides and UID-less records new URLs.
+Editing a UID-less record can also change its URL. The importer leaves the old resources
+in place. Compare the URLs in the import report with earlier imports before resuming
+periodic sync. For updates in place, supply stable source UIDs or a stable `slug` callback.
+
+If two records in one import share a default URL, only the first gets a PUT. Each later
+duplicate counts as a failure with `written: false` and no HTTP status. By default the
+import returns a partial report at the first failure. Set `continueOnError: true` to
+process the remaining records. Colliding custom slugs reject before the first PUT.
 
 ## Key API
 

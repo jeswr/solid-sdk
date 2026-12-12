@@ -58,10 +58,8 @@ export interface IngestGranaryOptions {
   readonly format?: IngestFormat;
   /**
    * Mint the resource SLUG for a message — returns the file name (relative to the
-   * container, no leading slash). Defaults to a stable slug derived from the
-   * message's source provenance / content (see {@link defaultSlug}) so re-syncing
-   * the same source post overwrites the same resource (idempotent import + honours
-   * source EDITS). Override to control naming.
+   * container, no leading slash). The default honours edits in place for posts
+   * with a stable source URL or ID. See {@link defaultSlug} for unlinked posts.
    */
   readonly slug?: (msg: CanonicalMessage, index: number) => string;
   /**
@@ -116,11 +114,9 @@ export interface IngestGranaryResult {
 const UNSAFE_SLUG = /[^a-zA-Z0-9._-]+/g;
 
 /**
- * A stable, filesystem-safe slug for a message, derived from its source provenance
- * (`provenance.derivedFrom` — the source permalink/id) when present, else its
- * content, hashed to a short token. Stability means a re-sync of the SAME source
- * post targets the SAME resource — so source EDITS overwrite in place and the import
- * is idempotent. Unlinked posts use their author, time, thread and content as identity.
+ * Hash the source permalink or ID to a filesystem-safe slug. For unlinked posts,
+ * changes to author, time, thread, reply target, media type or content can produce
+ * a new slug on reimport.
  */
 export function defaultSlug(msg: CanonicalMessage, _index: number): string {
   const seed =

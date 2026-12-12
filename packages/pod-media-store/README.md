@@ -293,8 +293,10 @@ container and the saved page. A cold cursor for another path fails with `invalid
 - `sweepOrphans({ minAgeMs = 24 h, signal? })`: in every shard, deletes media no description references and
   empty descriptions, only if older than `minAgeMs` (the grace period that protects a concurrent put), and
   leaves a shard alone if any description in it cannot be read or understood (`shardsSkipped`).
-  The sweep keeps candidate metadata and reference URLs across all months until the scan finishes,
-  so a readable description in another month can protect its media. A candidate is selected by
+  Descriptions can link to media in other months. If the sweep skips any shard, it retains
+  media in **all** months. It can still remove old empty descriptions in readable shards.
+  Retry after restoring access or repairing the descriptions to resume media cleanup.
+  A candidate is selected by
   the store's hash name (64 hex characters, optionally `-thumb`, then an extension), whatever its content type, so
   PLY and SPZ orphans (`application/octet-stream`) are collected; on LWS, where the server picks names, a
   resource whose name or display name matches, or one with an `image|audio|video|model` type, is a candidate

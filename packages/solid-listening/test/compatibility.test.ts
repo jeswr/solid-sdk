@@ -41,6 +41,20 @@ it("writes tiny durations as decimals through the Track view", () => {
   expect(store.getQuads(track.value, MEDIA_DURATION_SECONDS, null, null)).toHaveLength(0);
 });
 
+it.each([
+  NaN,
+  Infinity,
+  -Infinity,
+])("rejects a duration of %s without losing the stored value", (value) => {
+  const store = buildScrobble(RES, { trackTitle: "Track", durationSeconds: 42.5 });
+  const track = new Track(`${RES}#track`, store, DataFactory);
+  expect(() => {
+    track.durationSeconds = value;
+  }).toThrow(RangeError);
+  expect(track.durationSeconds).toBe(42.5);
+  expect(parseScrobble(RES, store)?.durationSeconds).toBe(42.5);
+});
+
 it("writes and reads expanded years through the instant view", () => {
   const store = buildScrobble(RES, { trackTitle: "Track" });
   const instant = new PlayedAtInstant(`${RES}#playedAt`, store, DataFactory);

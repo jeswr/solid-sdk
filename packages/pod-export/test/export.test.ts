@@ -185,6 +185,43 @@ describe("inventory", () => {
     expect(requests).toHaveLength(3);
   });
 
+  it("forwards a Request body as bytes without requiring streaming upload support", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response());
+    const scoped = createPodFetch({ root, fetch });
+    const bytes = new Uint8Array([0, 255, 128, 42]);
+    const request = new Request(`${root}file#it`, {
+      method: "POST",
+      body: bytes,
+      referrerPolicy: "no-referrer",
+      headers: { "content-type": "application/octet-stream" },
+    });
+    await scoped(request, { method: "PUT" });
+    expect(fetch).toHaveBeenCalledOnce();
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect(url).toBe(`${root}file`);
+    expect(init?.body).toBeInstanceOf(ArrayBuffer);
+    expect(init?.body).toEqual(bytes.buffer);
+    expect(init).toMatchObject({
+      method: "PUT",
+      redirect: "manual",
+      referrerPolicy: "no-referrer",
+    });
+    expect(new Headers(init?.headers).get("content-type")).toBe("application/octet-stream");
+  });
+
+  it("does not dispatch when the session ends while buffering a Request", async () => {
+    const session = new AbortController();
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response());
+    const scoped = createPodFetch({ root, fetch, signal: session.signal });
+    const cancel = vi.fn();
+    const init = { method: "POST", body: new ReadableStream({ cancel }), duplex: "half" };
+    const pending = scoped(new Request(root, init));
+    session.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("observes request cancellation alongside a session signal", async () => {
     const session = new AbortController();
     const request = new AbortController();

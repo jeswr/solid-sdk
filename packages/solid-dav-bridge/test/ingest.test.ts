@@ -70,6 +70,57 @@ describe("importCalendar", () => {
     expect(await run(["UID:series\nSUMMARY:Edited"])).toEqual([original[2]]);
   });
 
+  it("keeps a UID-less event at the same URL across export metadata changes", async () => {
+    const { fetchFn, calls } = recordingFetch();
+    for (const metadata of [
+      "",
+      "DTSTAMP:20261210T120000Z\nLAST-MODIFIED:20261209T120000Z\nSEQUENCE:1",
+      "DTSTAMP:20261211T120000Z\nLAST-MODIFIED:20261210T120000Z\nSEQUENCE:2",
+    ]) {
+      await importCalendar({
+        container: CONTAINER,
+        writeFetch: fetchFn,
+        icsText: `BEGIN:VEVENT\nSUMMARY:Lunch\n${metadata}\nDTSTART:20261212T120000Z\nEND:VEVENT`,
+      });
+    }
+    expect(calls).toHaveLength(3);
+    expect(new Set(calls.map(({ url }) => url)).size).toBe(1);
+  });
+
+  it.each([
+    false,
+    true,
+  ])("reports a repeated UID with continueOnError=%s", async (continueOnError) => {
+    const { fetchFn, calls } = recordingFetch();
+    const icsText = ["UID:one\nSUMMARY:First", "UID:one\nSUMMARY:Changed", "UID:two\nSUMMARY:Last"]
+      .map((row) => `BEGIN:VEVENT\n${row}\nEND:VEVENT`)
+      .join("\n");
+    const result = await importCalendar({
+      container: CONTAINER,
+      writeFetch: fetchFn,
+      icsText,
+      continueOnError,
+      slug: defaultEventSlug,
+    });
+    expect(result).toMatchObject({
+      total: continueOnError ? 3 : 2,
+      written: continueOnError ? 2 : 1,
+      failed: 1,
+    });
+    expect(result.items[1]).toEqual({
+      index: 1,
+      url: calls[0]?.url,
+      written: false,
+      error: expect.stringMatching(/duplicate/i),
+    });
+    expect(calls).toHaveLength(result.written);
+    expect(calls[0]?.init.body).toContain("First");
+    if (continueOnError) {
+      expect(calls[1]?.init.body).toContain("Last");
+      expect(result.items[2]).toMatchObject({ index: 2, written: true, url: calls[1]?.url });
+    }
+  });
+
   it("rejects colliding custom slugs before the first write", async () => {
     const { fetchFn } = recordingFetch();
     await expect(
@@ -373,6 +424,35 @@ describe("importCalendar", () => {
 });
 
 describe("importAddressBook", () => {
+  it("reports identical UID-less cards once each and continues to the next contact", async () => {
+    const { fetchFn, calls } = recordingFetch();
+    const card = "BEGIN:VCARD\nFN:Sam\nEND:VCARD\n";
+    const result = await importAddressBook({
+      container: CONTAINER,
+      writeFetch: fetchFn,
+      vcfText: card + card + vcardBasic,
+      continueOnError: true,
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.init.body).toContain("Sam");
+    expect(calls[1]?.init.body).toContain("Alice Example");
+    expect(result).toMatchObject({
+      total: 3,
+      written: 2,
+      failed: 1,
+      items: [
+        { index: 0, url: calls[0]?.url, written: true },
+        {
+          index: 1,
+          url: calls[0]?.url,
+          written: false,
+          error: expect.stringMatching(/duplicate/i),
+        },
+        { index: 2, url: calls[1]?.url, written: true },
+      ],
+    });
+  });
+
   it("distinguishes UID-less namesakes across reordered imports", async () => {
     const run = async (emails: string[]) => {
       const { fetchFn, calls } = recordingFetch();
