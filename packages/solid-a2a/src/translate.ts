@@ -276,7 +276,8 @@ function iriSpans(text: string): Array<{ start: number; end: number; iri: string
   return [...text.matchAll(HTTP_IRI)].map((m) => ({
     start: m.index,
     end: m.index + m[0].length,
-    iri: m[0].replace(/[.,;:!?)]+$/, ""),
+    // Compare targets and recipients with the same scheme spelling, preserving IRI case elsewhere.
+    iri: m[0].replace(/^https?:/i, (scheme) => scheme.toLowerCase()).replace(/[.,;:!?)]+$/, ""),
   }));
 }
 

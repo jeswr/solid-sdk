@@ -181,15 +181,19 @@ function purchaseRequest(a: PurchaseAction, gate: GateResult, ctx: BuildContext)
     const needed =
       rule.kind === "per-purchase" ? a.total.minor : gate.spend.usage.used.minor + a.total.minor;
     const over = (display.kind === "per-purchase" ? a.total.minor : needed) - display.limit.minor;
-    // If only the per-purchase cap is exceeded, the overall budget already covers the total.
-    const suggested =
-      needed <= rule.limit.minor ? [rule.limit.minor] : raisedAmounts(rule.limit, needed);
+    const raiseLimit = needed > rule.limit.minor;
+    const raiseCap = rule.perPurchaseMax && a.total.minor > rule.perPurchaseMax.minor;
+    const suggested = raiseLimit ? raisedAmounts(rule.limit, needed) : [rule.limit.minor];
     const raise: OfferedResponse | undefined = withheld
       ? undefined
       : {
           id: "raise-limit",
           type: "raise-limit",
-          label: "Raise limit",
+          label: raiseCap
+            ? raiseLimit
+              ? "Raise limit and per-purchase cap"
+              : "Raise per-purchase cap"
+            : "Raise limit",
           role: "standing",
           confirm: "hold",
           replacesRuleId: rule.id,
@@ -199,8 +203,8 @@ function purchaseRequest(a: PurchaseAction, gate: GateResult, ctx: BuildContext)
             limit: { minor: suggested[0] as number, currency: rule.limit.currency },
             scope: rule.scope,
             ...(rule.period ? { period: rule.period } : {}),
-            ...(rule.perPurchaseMax && rule.perPurchaseMax.minor >= a.total.minor
-              ? { perPurchaseMax: rule.perPurchaseMax }
+            ...(rule.perPurchaseMax
+              ? { perPurchaseMax: raiseCap ? a.total : rule.perPurchaseMax }
               : {}),
             ...(rule.expiresAt ? { expiresAt: rule.expiresAt } : {}),
           },

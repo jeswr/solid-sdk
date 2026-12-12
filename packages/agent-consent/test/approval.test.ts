@@ -222,7 +222,7 @@ describe("purchase requests", () => {
     });
   });
 
-  it("carries a covering cap and the expiry into a raised budget, and drops a cap that is too low", () => {
+  it("carries a covering cap and the expiry into a raised budget", () => {
     const capped: SpendingRule = {
       ...budget,
       perPurchaseMax: usd(90),
@@ -233,6 +233,10 @@ describe("purchase requests", () => {
       perPurchaseMax: usd(90),
       expiresAt: "2027-01-01T00:00:00.000Z",
     });
+    expect(r.offered[1]?.label).toBe("Raise limit");
+  });
+
+  it("offers to raise only the per-purchase cap when the budget covers the purchase", () => {
     const low: SpendingRule = { ...budget, limit: usd(300), perPurchaseMax: usd(50) };
     const over = ask({
       action: purchase({ total: usd(85), items: [{ name: "Socks", qty: 2, price: usd("42.50") }] }),
@@ -244,15 +248,37 @@ describe("purchase requests", () => {
     expect(over.checks[4]?.plain).toContain("$50 per purchase");
     expect(over.offered[1]).toMatchObject({
       type: "raise-limit",
-      draft: { kind: "budget", limit: usd(300), period: "month" },
+      label: "Raise per-purchase cap",
+      draft: { kind: "budget", limit: usd(300), perPurchaseMax: usd(85), period: "month" },
       suggested: [30000],
     });
-    expect(over.offered[1]?.draft?.perPurchaseMax).toBeUndefined();
+    const draft = over.offered[1]?.draft as RuleDraft;
+    const rule = ruleFromDraft(draft, low.id, NOW);
+    expect(
+      evaluateAction(input({ action: purchase({ total: usd(85) }), rules: [rule] })).outcome,
+    ).toBe("go");
+    expect(ask({ action: purchase({ total: usd("85.01") }), rules: [rule] }).plainReason).toBe(
+      "Your limit is $85 for each purchase.",
+    );
     const higher = ask({
       action: purchase({ total: usd(85) }),
       rules: [{ ...low, limit: usd(500) }],
     });
     expect(higher.offered[1]?.draft?.limit).toEqual(usd(500));
+  });
+
+  it("names both increases and keeps a cap when the remaining allowance is also too low", () => {
+    const { period: _, ...base } = budget;
+    const r = ask({
+      action: purchase({ total: usd(85) }),
+      rules: [{ ...base, kind: "allowance", perPurchaseMax: usd(50) }],
+      records: [spent(32)],
+    });
+    expect(r.offered[1]).toMatchObject({
+      type: "raise-limit",
+      label: "Raise limit and per-purchase cap",
+      draft: { kind: "allowance", limit: usd(150), perPurchaseMax: usd(85) },
+    });
   });
 
   it("does not add purchase and budget amounts in different currencies", () => {
