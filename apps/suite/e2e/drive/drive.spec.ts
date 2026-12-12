@@ -453,7 +453,9 @@ test("DRV-14 saves a bounded folder, cold browses offline after clearing copies 
     await offline.getByRole("button", { name: "Budget 2026.csv", exact: true }).press("Enter");
     await expect(offline.locator("pre")).toContainText("Travel,1200,980");
     await accessible(page);
-    await offline.getByRole("button", { name: "Remove Work from offline" }).press("Enter");
+    await offline
+      .getByRole("button", { name: "Remove from offline: Work", exact: true })
+      .press("Enter");
     await expect(offline.getByText("Removed from offline")).toBeVisible();
     await expect(offline.locator("summary")).toHaveCount(0);
   } finally {

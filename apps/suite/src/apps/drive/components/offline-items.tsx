@@ -77,7 +77,8 @@ export function OfflineItems({ scope }: { scope: DriveScope }) {
           </p>
           <Button
             variant="outline"
-            aria-label={`Remove ${nameOf(pin.url)} from offline`}
+            // The name starts with the visible text, so speech users can say what they see.
+            aria-label={`Remove from offline: ${nameOf(pin.url)}`}
             onClick={() => {
               setPreview(undefined);
               void unpin(scope, pin.url).then(
