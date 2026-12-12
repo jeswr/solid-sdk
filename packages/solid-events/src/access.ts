@@ -1,18 +1,98 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
-import { type AccessClient, checkOwnerOnly, createAccessClient } from "@jeswr/pod-access";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
-  ensurePrivateContainerAccess,
-  type PrivateAccessSession,
-  setGrants,
-} from "@jeswr/pod-access/roles";
+  ACP,
+  type AccessClient,
+  type AccessGrant,
+  type AcpDialect,
+  checkOwnerOnly,
+  createAccessClient,
+  detectAccessControl,
+} from "@jeswr/pod-access";
+import { type PrivateAccessSession, readAccessModes, setGrants } from "@jeswr/pod-access/roles";
 import type { StorageClient } from "@jeswr/storage-client";
 import { EVENT_STATUS, type EventData, guestListAvailable, type InviteeData } from "./model.js";
 
+/** The HTTP client lowercases Link relations. Preserve conflicting targets
+ * for pod-access to reject, including conflicts with rel="acl". */
+export function eventStorage(storage: StorageClient): StorageClient {
+  const relation = `${ACP}accessControl`;
+  const head: StorageClient["head"] = async (url, options) => {
+    const response = await storage.head(url, options);
+    const typed = response.links.get(relation.toLowerCase());
+    if (!typed) return response;
+    const links = new Map(response.links);
+    links.set(relation, typed.concat(links.get(relation) ?? []));
+    return { ...response, links };
+  };
+  return new Proxy(storage, {
+    get(target, key) {
+      if (key === "head") return head;
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/** ESS separates ACR management from resource Control. The sharing editor
+ * cannot preserve that management, so reject it before even creating a draft. */
+export function sharing(storage: StorageClient, acpDialect?: AcpDialect) {
+  if (storage.protocol !== "solid")
+    throw new Error("This invitation layout currently needs a Solid pod");
+  const access = createAccessClient({ storage, acpDialect });
+  const model = access.model();
+  if (model !== "wac" && !(model === "acp" && acpDialect === "css"))
+    throw new Error("Event sharing requires WAC or ACP with a trusted CSS dialect");
+  return access;
+}
+
+export async function checkEventRoot(
+  storage: StorageClient,
+  session: PrivateAccessSession,
+  acpDialect?: AcpDialect,
+) {
+  const root = storage.root;
+  if (sharing(storage, acpDialect).model() === "wac") {
+    const detected = await detectAccessControl({ storage, url: root });
+    if (acpDialect !== undefined && detected.model !== "wac")
+      throw new Error("Cannot confirm WAC at the storage root");
+    if (
+      detected.model === "acp" ||
+      (detected.model === "undecided" &&
+        ["mixed-models", "ambiguous-link", "ambiguous-dialect"].includes(detected.reason))
+    )
+      throw new Error("The storage root contradicts WAC discovery");
+    return;
+  }
+  const verdict = await checkOwnerOnly({
+    storage,
+    url: root,
+    ownerWebId: session.webId,
+    acpDialect,
+  });
+  if (verdict.private) return;
+  // A default CSS pod can allow public Read on the root alone.
+  if (
+    verdict.reasons.every(
+      (r) => r.reason === "non-owner" && r.modes.every((mode) => mode === "read"),
+    )
+  ) {
+    const { members } = await readAccessModes(root, {
+      model: "acp",
+      implementation: acpDialect,
+      fetch: session.fetch,
+      root,
+    });
+    if (members.every(({ agent }) => agent.type === "webid" && agent.id === session.webId)) return;
+  }
+  throw new Error("Cannot verify the pod's ACP rules for events");
+}
+
 /** Seal (when the caller just created it) or verify owner-only access, through pod-access.
- * This package never writes an access document itself: pod-access owns the dialect, which it
- * takes from the client's session, never from pod data. A container the caller did not create
+ * This package delegates policy writes to pod-access using the trusted host configuration.
+ * A container the caller did not create
  * is verified and never rewritten, so access another application configured is not replaced.
  * A document the caller just created gets its own owner-only policy (so it can later be shared
  * on its own); any other document is only verified. */
@@ -20,15 +100,12 @@ export async function sealNewResource(
   storage: StorageClient,
   session: PrivateAccessSession,
   target: string,
-  options: { created: boolean },
+  options: { created: boolean; acpDialect?: AcpDialect },
 ): Promise<void> {
-  if (
-    storage.features.accessControl.state !== "available" ||
-    storage.features.accessControl.detail.model !== "wac"
-  )
-    throw new Error("This first cut needs WAC sharing on your pod");
+  const { acpDialect } = options;
+  const access = sharing(storage, acpDialect);
   const owner = session.webId;
-  if (!target.endsWith("/") && options.created) {
+  if (options.created) {
     const sealed = await setGrants(
       [target],
       [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: target }],
@@ -36,15 +113,16 @@ export async function sealNewResource(
         fetch: session.fetch,
         root: session.storageUrl,
         webId: owner,
-        kind: "resource",
+        kind: target.endsWith("/") ? "folder" : "resource",
         ownOnly: true,
+        model: access.model() === "acp" ? "acp" : "wac",
+        ...(access.model() === "acp" && { implementation: acpDialect }),
       },
     );
-    if (sealed.failed.length) throw new Error("Couldn't protect the invitation storage");
+    if (sealed.failed.length)
+      throw new Error("Couldn't protect the invitation storage as owner-only");
   }
-  const verdict = target.endsWith("/")
-    ? await ensurePrivateContainerAccess(session, target, { ...options, storage })
-    : await checkOwnerOnly({ storage, url: target, ownerWebId: owner });
+  const verdict = await checkOwnerOnly({ storage, url: target, ownerWebId: owner, acpDialect });
   if (!verdict.private) throw new Error("The invitation storage isn't owner-only");
 }
 
@@ -59,6 +137,118 @@ function audienceOf(event: EventData, invitees: readonly InviteeData[]): Agent[]
 const isPublic = (agent: unknown) =>
   typeof agent === "object" && agent !== null && ("public" in agent || "authenticated" in agent);
 
+function requireOrganizer(grants: readonly AccessGrant[], owner: string) {
+  const modes = new Set(grants.filter((g) => g.agent === owner).flatMap((g) => g.modes));
+  if (!modes.has("control") || !modes.has("write") || !modes.has("read"))
+    throw new Error("Cannot confirm organiser control");
+}
+
+/** Check both targets before any state change or compensating revocation.
+ * The sharing editor lists local grants only. The private parent proof also
+ * covers all additive ancestor member controls up to the storage root. */
+export async function preflightAccess(
+  storage: StorageClient,
+  session: PrivateAccessSession,
+  url: string,
+  event: EventData,
+  acpDialect: AcpDialect | undefined,
+  widening?: readonly InviteeData[],
+) {
+  const access = sharing(storage, acpDialect);
+  const acp = access.model() === "acp";
+  const replies = new URL("rsvps/", url).href;
+  if (acp) {
+    const folder = new URL(".", url).href;
+    await sealNewResource(storage, session, folder, { created: false, acpDialect });
+    const inherited = await readAccessModes(folder, {
+      fetch: session.fetch,
+      root: storage.root,
+      model: "acp",
+      implementation: acpDialect,
+    });
+    // Local grants combine both scopes. The folder's member policy must
+    // independently retain manager access on each child.
+    const owner = inherited.members.find(
+      ({ agent }) => agent.type === "webid" && agent.id === session.webId,
+    );
+    if (!owner?.modes.includes("control"))
+      throw new Error("Cannot confirm inherited organiser control");
+  }
+  for (const target of [url, replies]) {
+    const detected = await detectAccessControl({ storage, url: target });
+    // A public WAC link may answer HEAD anonymously. Allow that fallback only
+    // without an ACP dialect, since WAC-shaped RDF alone cannot prove enforcement.
+    const matches = acp
+      ? detected.model === "acp" && detected.dialect === acpDialect
+      : detected.model === "wac" ||
+        (acpDialect === undefined &&
+          detected.model === "undecided" &&
+          detected.reason === "no-wac-evidence");
+    if (!matches)
+      throw new Error("Cannot confirm matching access models for the invitation and replies");
+    if (!acp) continue;
+    const grants = await access.grants(target);
+    requireOrganizer(grants, session.webId);
+    const others = grants.filter((g) => g.agent !== session.webId);
+    if (event.publication === "draft" && others.length)
+      throw new Error("The draft is not owner-only");
+    if (
+      others.some(
+        (g) => g.id === session.webId || g.modes.includes("write") || g.modes.includes("control"),
+      )
+    )
+      throw new Error("Cannot safely edit these invitation grants");
+    if (!widening) continue;
+    checkAudience(others, event, audienceOf(event, widening), target === replies, "before");
+    // The editor lists a rule once even if active on both scopes. Check any
+    // existing Append separately before re-sharing a scheduled invitation.
+    if (others.some((g) => g.modes.includes("append"))) {
+      const { members } = await readAccessModes(replies, {
+        root: storage.root,
+        fetch: session.fetch,
+        model: "acp",
+        implementation: acpDialect,
+      });
+      if (
+        members.some(
+          ({ agent, modes }) =>
+            (agent.type !== "webid" || agent.id !== session.webId) && modes.includes("append"),
+        )
+      )
+        throw new Error("Reply Append must not be inherited");
+    }
+  }
+}
+
+function checkAudience(
+  grants: readonly AccessGrant[],
+  event: EventData,
+  audience: readonly Agent[],
+  replies: boolean,
+  phase: "before" | "after",
+) {
+  const read = !replies || guestListAvailable(event);
+  const append = replies && event.eventStatus === EVENT_STATUS.scheduled;
+  const invited = new Set(audience.map((agent) => (typeof agent === "string" ? agent : null)));
+  const readers = new Set<string | null>();
+  const appenders = new Set<string | null>();
+  for (const { agent, modes, id } of grants) {
+    const key = typeof agent === "string" ? agent : null;
+    if ((typeof agent !== "string" && !("public" in agent)) || !invited.has(key) || !id)
+      throw new Error("Unexpected access outside the invitation audience");
+    for (const mode of modes) {
+      if (mode === "read" && read) readers.add(key);
+      else if (mode === "append" && append) appenders.add(key);
+      else throw new Error("Unexpected access outside the invitation audience");
+    }
+  }
+  if (
+    phase === "after" &&
+    ((read && readers.size !== invited.size) || (append && appenders.size !== invited.size))
+  )
+    throw new Error("Cannot confirm all invitation grants");
+}
+
 /** Fail closed unless the reply container is exactly what the invitation promises: nobody but
  * the organiser has more than Append, and only named invitees may Read, only for a visible list.
  * The public (or anyone holding the link) never reads a raw RSVP. */
@@ -68,10 +258,21 @@ async function assertReplyAccess(
   event: EventData,
   audience: readonly Agent[],
 ): Promise<void> {
+  const grants = await access.grants(replies);
+  if (access.model() === "acp") {
+    requireOrganizer(grants, event.organizer);
+    return checkAudience(
+      grants.filter((g) => g.agent !== event.organizer),
+      event,
+      audience,
+      true,
+      "after",
+    );
+  }
   const readers = new Set(
     guestListAvailable(event) ? audience.filter((a): a is string => typeof a === "string") : [],
   );
-  for (const grant of await access.grants(replies)) {
+  for (const grant of grants) {
     if (grant.agent === event.organizer) continue;
     const extra = grant.modes.filter((mode) => mode !== "append");
     if (!extra.length) continue;
@@ -95,9 +296,9 @@ export async function publishAccess(
   eventUrl: string,
   event: EventData,
   invitees: readonly InviteeData[],
+  acpDialect?: AcpDialect,
 ): Promise<void> {
-  const access = createAccessClient({ storage });
-  if (access.model() !== "wac") throw new Error("WAC sharing is required");
+  const access = sharing(storage, acpDialect);
   const audience = audienceOf(event, invitees);
   const replies = new URL("rsvps/", eventUrl).href;
   for (const agent of audience) {
@@ -109,6 +310,18 @@ export async function publishAccess(
     await access.share(eventUrl, { agent, modes: ["read"] }, {});
   }
   await assertReplyAccess(access, replies, event, audience);
+  if (access.model() === "acp") {
+    const grants = await access.grants(eventUrl);
+    requireOrganizer(grants, event.organizer);
+    checkAudience(
+      grants.filter((g) => g.agent !== event.organizer),
+      event,
+      audience,
+      false,
+      "after",
+    );
+    await confirmParent(storage, eventUrl, event.organizer, acpDialect);
+  }
 }
 
 /** Undo `publishAccess`, then re-read both documents to confirm nothing remains for the audience.
@@ -118,19 +331,48 @@ export async function revokeAccess(
   eventUrl: string,
   event: EventData,
   invitees: readonly InviteeData[],
+  acpDialect?: AcpDialect,
 ): Promise<void> {
-  const access = createAccessClient({ storage });
-  if (access.model() !== "wac") throw new Error("WAC sharing is required");
+  const access = sharing(storage, acpDialect);
   const replies = new URL("rsvps/", eventUrl).href;
   const audience = audienceOf(event, invitees);
-  // A missing rule is not an error here; the re-read below is the authority.
-  for (const url of [eventUrl, replies])
-    for (const agent of audience) await access.revoke(url, agent).catch(() => undefined);
   const remaining = (agent: unknown) =>
     audience.some((a) => (typeof a === "string" ? a === agent : isPublic(agent)));
-  for (const url of [eventUrl, replies])
-    if ((await access.grants(url)).some((grant) => remaining(grant.agent)))
+  for (const url of [eventUrl, replies]) {
+    // ACP string selectors match policy IDs before WebIDs. Revoke the
+    // audience's own named policies so an ID collision cannot remove Control.
+    if (access.model() === "acp") {
+      // If one document is unavailable, still withdraw access on the other.
+      const grants = await access.grants(url).catch(() => []);
+      const ids = new Set(grants.filter((g) => remaining(g.agent)).map((g) => g.id));
+      for (const id of ids) {
+        if (id && id !== event.organizer) await access.revoke(url, id).catch(() => undefined);
+      }
+    } else for (const agent of audience) await access.revoke(url, agent).catch(() => undefined);
+  }
+  for (const url of [eventUrl, replies]) {
+    const grants = await access.grants(url);
+    const acp = access.model() === "acp";
+    if (acp) requireOrganizer(grants, event.organizer);
+    if (grants.some((grant) => (acp ? grant.agent !== event.organizer : remaining(grant.agent))))
       throw new Error("Couldn't confirm that sharing was withdrawn");
+  }
+  if (access.model() === "acp") await confirmParent(storage, eventUrl, event.organizer, acpDialect);
+}
+
+async function confirmParent(
+  storage: StorageClient,
+  eventUrl: string,
+  ownerWebId: string,
+  acpDialect?: AcpDialect,
+) {
+  const result = await checkOwnerOnly({
+    storage,
+    url: new URL(".", eventUrl).href,
+    ownerWebId,
+    acpDialect,
+  });
+  if (!result.private) throw new Error("Couldn't confirm inherited access was private");
 }
 
 /** Remove public (and any signed-in) Read from the reply container, as an older version may
@@ -143,9 +385,9 @@ export async function withdrawReplyRead(
   storage: StorageClient,
   eventUrl: string,
   event: Pick<EventData, "organizer" | "eventStatus">,
+  acpDialect?: AcpDialect,
 ): Promise<void> {
-  const access = createAccessClient({ storage });
-  if (access.model() !== "wac") throw new Error("WAC sharing is required");
+  const access = sharing(storage, acpDialect);
   const replies = new URL("rsvps/", eventUrl).href;
   const legacy = (grants: Awaited<ReturnType<typeof access.grants>>) =>
     grants.filter((grant) => isPublic(grant.agent) && grant.modes.includes("read"));
@@ -158,7 +400,7 @@ export async function withdrawReplyRead(
   );
   if (rules.some((grant) => grant.id && shared.has(grant.id)))
     throw new Error("Cannot safely withdraw reply Read shared with the owner or another agent");
-  for (const grant of rules) {
+  for (const grant of new Map(rules.map((g) => [g.id, g])).values()) {
     await access.revoke(replies, grant.id as string);
     if (grant.modes.includes("append") && event.eventStatus === EVENT_STATUS.scheduled)
       await access.share(replies, { agent: grant.agent, modes: ["append"] }, {});
@@ -172,9 +414,9 @@ export async function closeReplies(
   storage: StorageClient,
   eventUrl: string,
   owner: string,
+  acpDialect?: AcpDialect,
 ): Promise<void> {
-  const access = createAccessClient({ storage });
-  if (access.model() !== "wac") throw new Error("WAC sharing is required");
+  const access = sharing(storage, acpDialect);
   const replies = new URL("rsvps/", eventUrl).href;
   const rules = await access.grants(replies);
   const ownerRules = new Set(
@@ -186,5 +428,12 @@ export async function closeReplies(
   if (grants.some((grant) => grant.id && ownerRules.has(grant.id)))
     throw new Error("Cannot safely revoke reply grants shared with the owner");
   if (grants.some((grant) => !grant.id)) throw new Error("Cannot safely identify reply grants");
-  for (const grant of grants) await access.revoke(replies, grant.id as string);
+  for (const id of new Set(grants.map((grant) => grant.id)))
+    await access.revoke(replies, id as string);
+  if (access.model() === "acp") {
+    const current = await access.grants(replies);
+    requireOrganizer(current, owner);
+    if (current.some((g) => g.agent !== owner && g.modes.some((mode) => mode !== "read")))
+      throw new Error("Couldn't confirm replies were closed");
+  }
 }
