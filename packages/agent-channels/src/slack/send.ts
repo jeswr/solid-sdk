@@ -108,6 +108,7 @@ export function createSlackSend(options: SlackSendOptions) {
           if (
             row.type === "message" &&
             row.subtype === undefined &&
+            (row.team === undefined || row.team === teamId) &&
             row.client_msg_id === request.client_msg_id &&
             row.user === userId &&
             row.text === request.text &&

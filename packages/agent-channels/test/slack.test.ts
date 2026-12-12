@@ -1,13 +1,15 @@
-/// <reference path="../../agentic-legacy-bridge/src/metadata/rdf-canonize.d.ts" />
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-import { AGENT, canonicalJson } from "@jeswr/agent-model";
+import { AGENT, canonicalJson, digestBytes } from "@jeswr/agent-model";
 import { expect, it, vi } from "vitest";
-import { slackEventToBridgeMessage } from "../../agentic-legacy-bridge/src/slack.js";
 import { encodeEnvelope, encodeMetadataField } from "../src/envelope.js";
 import { ChannelParseError, ProviderRejectedError } from "../src/errors.js";
 import { AGENT_FOOTER, SLACK_METADATA } from "../src/profiles.js";
 import { createSlackSend } from "../src/slack/send.js";
-import { createSlackReader, type SlackSocketSource } from "../src/slack.js";
+import {
+  createSlackReader,
+  type SlackReaderOptions,
+  type SlackSocketSource,
+} from "../src/slack.js";
 import { fixtureTransport, required } from "./fixtures/matrix.js";
 import { account, at, limits, message, options, signed } from "./fixtures/signed.js";
 
@@ -35,6 +37,29 @@ const history = (messages: unknown[] = [], nextCursor = "") => ({
 const events = (...events: string[]) => ({ type: "events" as const, events, next: "checkpoint" });
 const rate = (delay = "2") => new Response("", { status: 429, headers: { "retry-after": delay } });
 const disconnect = { type: "disconnect" as const };
+
+// Exercise the injected parser contract with raw fixture text. The legacy bridge
+// depends on this package and tests its own parser separately.
+const parseFixture: SlackReaderOptions["parseSlack"] = (raw, context) => {
+  const event = JSON.parse(Buffer.from(raw).toString("utf8"));
+  if (event.app_id && (!context.ownAppId || event.app_id === context.ownAppId))
+    throw new Error("fixture app refused");
+  return {
+    channel: "slack",
+    sender: {
+      handle: `${context.teamId}:${event.user}`,
+      displayName: event.user_profile?.display_name,
+    },
+    textBody: event.text,
+    threadId: event.thread_ts && `${context.channelId}:${event.thread_ts}`,
+    signals: {},
+    warnings: [],
+    rawMediaType: "application/json",
+    rawSha256: digestBytes(raw).slice(8),
+    rawByteLength: Buffer.byteLength(raw),
+  };
+};
+
 function reader(frames: Awaited<ReturnType<SlackSocketSource["read"]>>[], ...replies: unknown[]) {
   const fake = fixtureTransport(replies);
   const base = options();
@@ -57,7 +82,7 @@ function reader(frames: Awaited<ReturnType<SlackSocketSource["read"]>>[], ...rep
     userId,
     channels: [channel],
     transport: fake.options,
-    parseSlack: slackEventToBridgeMessage,
+    parseSlack: vi.fn(parseFixture),
   };
   return { ...fake, config, socket, sleep, tokens, binding: createSlackReader(config) };
 }
@@ -150,7 +175,8 @@ it("decodes message_metadata notifications and ordinary metadata, never granting
           message_ts: "1700000005.000001",
         }),
         frame({ type: "reaction_added" }),
-        frame({ ...row, user: userId }),
+        frame({ ...row, user: userId, ts: "1700000006.000001" }),
+        frame({ ...row, channel: "C99" }),
       ),
     ],
     history(),
@@ -172,7 +198,6 @@ it("bounds retries, rejects gaps, and refuses cross-workspace input", async () =
     new Response("", { status: 403 }),
     { ok: false },
     { ...history(), has_more: true },
-    history([{ ...row, team: "T99" }]),
     history([{ ...row, channel: "C99" }]),
   ]) {
     const r = reader([events()], reply);
@@ -187,6 +212,83 @@ it("bounds retries, rejects gaps, and refuses cross-workspace input", async () =
   expect(closed.sleep).toHaveBeenCalledTimes(1);
   const foreign = reader([events(frame(row, "T02"))]);
   await expect(foreign.binding.ingest.list(account, undefined, limits)).rejects.toThrow();
+});
+
+it.each([
+  ["Slack Connect history", { team: "T99" }],
+  ["an edit during catch-up", { text: "changed" }],
+  ["an edit clearing the text", { text: "", edited: { user: row.user } }],
+  ["a different user", { user: "U88" }],
+  ["a different app", { app_id: "A88" }],
+  ["a different bot", { bot_id: "B88" }],
+  ["an owner copy", { user: userId }],
+] as const)("refuses only the conflicting ID for %s and advances both checkpoints", async (_, patch) => {
+  const before = { ...row, ts: "1700000000.000002", text: "before" };
+  const after = { ...row, ts: "1700000000.000001", text: "after" };
+  const conflict = { ...row, ...patch };
+  const r = reader(
+    [events(frame(before), frame(row)), disconnect, events()],
+    history([conflict, row, after]),
+    history(),
+  );
+  const one = { ...limits, maxItems: 1 };
+  const first = await r.binding.ingest.list(account, undefined, one);
+  expect(first.items.map((i) => i.id)).toEqual([`T01:C01:${before.ts}`]);
+  expect(first.refusals).toEqual([]);
+  expect(first.next).not.toContain(row.text);
+  expect(first.next).not.toContain("changed");
+  const { list } = createSlackReader(r.config).ingest;
+  const refused = await list(account, first.next, one);
+  expect(refused.items).toEqual([]);
+  expect(refused.refusals).toEqual([
+    { id: `T01:C01:${row.ts}`, digest: digestBytes(JSON.stringify(conflict)), reason: "malformed" },
+  ]);
+  const last = await list(account, refused.next, limits);
+  expect(last.items.map((i) => i.id)).toEqual([`T01:C01:${after.ts}`]);
+  expect(last.refusals).toEqual([]);
+  expect(r.requests).toHaveLength(1);
+  expect(r.socket.read).toHaveBeenCalledOnce();
+  await list(account, last.next, limits);
+  expect(r.socket.read.mock.calls[2]?.[0].checkpoint).toBe("checkpoint");
+  expect(r.requests[1]?.url.searchParams.get("oldest")).toBe(row.ts);
+});
+
+it("isolates foreign Slack Connect senders on either input and keeps the local team pin", async () => {
+  const foreign = { ...row, team: "T99" };
+  const other = { ...foreign, ts: "1700000002.123456" };
+  const local = { ...row, team: teamId, ts: "1700000003.123456" };
+  const r = reader([events(frame(foreign), frame(local)), events()], history([other]));
+  const { list, parse } = r.binding.ingest;
+  const result = await list(account, undefined, limits);
+  expect(result.items.map((i) => i.id)).toEqual([`T01:C01:${local.ts}`]);
+  expect(result.refusals).toEqual(
+    [foreign, other].map((event) => ({
+      id: `T01:C01:${event.ts}`,
+      digest: digestBytes(JSON.stringify(event)),
+      reason: "malformed",
+    })),
+  );
+  expect(() => parse({ id: `T01:C01:${foreign.ts}`, raw: JSON.stringify(foreign) })).toThrow(
+    ChannelParseError,
+  );
+  expect(r.config.parseSlack).not.toHaveBeenCalled();
+  expect((await list(account, result.next, limits)).items).toEqual([]);
+  expect(r.socket.read.mock.calls[1]?.[0].checkpoint).toBe("checkpoint");
+});
+
+it("validates a queued refusal before returning it from a saved cursor", async () => {
+  const r = reader(
+    [events(frame(row))],
+    history([{ ...row, team: "T99", ts: "1700000002.123456" }]),
+  );
+  const { list } = r.binding.ingest;
+  const first = await list(account, undefined, { ...limits, maxItems: 1 });
+  for (const change of [{ channel: "C99" }, { ts: "bad" }, { digest: "bad" }]) {
+    const cursor = JSON.parse(first.next);
+    Object.assign(cursor.pending[0], change);
+    await expect(list(account, JSON.stringify(cursor), limits)).rejects.toThrow(ChannelParseError);
+  }
+  expect(r.requests).toHaveLength(1);
 });
 
 function sender(...replies: unknown[]) {
@@ -237,6 +339,13 @@ it("pins chat.postMessage metadata and context, reconciles exact history by stab
   expect(await after.lookup?.(wire)).toEqual({ outcome: "found", providerRef: row.ts });
   expect(r.requests[2]?.url.searchParams.get("cursor")).toBe("next");
   expect(r.requests[2]?.headers.get("authorization")).toBe("Bearer test-read-token-0123456789");
+  r.queue.push(
+    history([
+      { ...copy, team: "T88" },
+      { ...copy, team: teamId },
+    ]),
+  );
+  expect(await after.lookup?.(wire)).toEqual({ outcome: "found", providerRef: row.ts });
   for (const patch of [
     { user: "U99" },
     { channel: "C99" },
@@ -293,11 +402,15 @@ it("preserves the full message and refuses inconsistent identities or metadata i
       jsonLdBlocks: [encodeEnvelope(compactJws)],
     });
   }
-  for (const conflict of [{ user: "U88" }, { metadata: encodeMetadataField("aa.bb.cc") }]) {
+  for (const conflict of [
+    { user: "U88" },
+    { metadata: encodeMetadataField("aa.bb.cc") },
+    { metadata: { value: "\ud800" } },
+  ]) {
     const r = reader([events(notice, frame({ ...row, ...conflict }))], history());
-    await expect(r.binding.ingest.list(account, undefined, limits)).rejects.toThrow(
-      ChannelParseError,
-    );
+    const result = await r.binding.ingest.list(account, undefined, limits);
+    expect(result.items).toEqual([]);
+    expect(result.refusals).toMatchObject([{ id: `T01:C01:${row.ts}`, reason: "malformed" }]);
   }
 });
 it("retains own app loop prevention, including on metadata events", async () => {
@@ -319,9 +432,15 @@ it("retains own app loop prevention, including on metadata events", async () => 
     history(),
   );
   const item = required((await r.binding.ingest.list(account, undefined, limits)).items[0]);
-  const foreign = createSlackReader({ ...r.config, ownAppId: "A11" });
+  const foreign = createSlackReader({ ...r.config, ownAppId: "A11", ownBotId: "B11" });
   const own = createSlackReader({ ...r.config, ownAppId: "A22" });
   expect(foreign.ingest.parse(item).jsonLdBlocks).toEqual([encodeEnvelope(compactJws)]);
+  expect(r.config.parseSlack).toHaveBeenCalledWith(item.raw, {
+    teamId,
+    channelId: channel,
+    ownAppId: "A11",
+    ownBotId: "B11",
+  });
   expect(() => own.ingest.parse(item)).toThrow(ChannelParseError);
   expect(() => r.binding.ingest.parse(item)).toThrow(ChannelParseError);
 });
@@ -386,7 +505,7 @@ it("retains two large, individually bounded socket and history batches across a 
   expect(r.requests).toHaveLength(1);
 });
 
-it("honors elapsed time as well as cumulative retry delay and never silently mixes different text", async () => {
+it("honors elapsed time as well as cumulative retry delay", async () => {
   const r = reader([events()], rate("1"), history());
   const late = createSlackReader({
     ...r.config,
@@ -398,8 +517,4 @@ it("honors elapsed time as well as cumulative retry delay and never silently mix
   await expect(late.ingest.list(account, undefined, limits)).rejects.toThrow("retry budget");
   expect(r.sleep).not.toHaveBeenCalled();
   expect(r.requests).toHaveLength(1);
-  const conflict = reader([events(frame(row))], history([{ ...row, text: "different" }]));
-  await expect(conflict.binding.ingest.list(account, undefined, limits)).rejects.toThrow(
-    ChannelParseError,
-  );
 });

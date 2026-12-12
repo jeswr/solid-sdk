@@ -800,7 +800,11 @@ per-channel timestamp only after the newest-first scan completes. Read HTTP 429s
 with integer `Retry-After` allow two retries within 30 seconds per page.
 The raw inbox projection is the JSON message row with the pinned channel. It combines
 matching metadata notifications with their human copy within a batch. Extracted
-JSON-LD remains unverified.
+JSON-LD remains unverified. A Slack Connect sender from another team, or copies
+of one message with conflicting senders, text or metadata, produce one body-free
+`malformed` refusal for that ID. Refusals count toward the item limit and advance
+the checkpoint alongside other messages. The Socket Mode callback itself must
+still identify the configured workspace.
 
 `createSlackSend` takes the same workspace pins, timing and history credentials,
 plus `recipients` mapping signed actors to channels. `chat.postMessage` carries the
@@ -811,11 +815,19 @@ content and metadata, even after expiry. A miss or unverifiable copy remains unk
 
 #### Bluesky (A-031)
 
-`createBlueskyReader` on `./bluesky` takes `account`, `tokens`, `transport`, a
-canonical HTTPS `pds` origin and configured `conversations`. A scan pages
+`createBlueskyReader` on `./bluesky` takes `account`, the signed-in account's
+`ownerDid`, `tokens`, `transport`, a canonical HTTPS `pds` origin and configured
+`conversations`. Supply the DID separately from the opaque account ID. Start with a
+fresh cursor when upgrading from the reader without this pin. A scan pages
 `app.bsky.notification.listNotifications` followed by `chat.bsky.convo.getMessages`
-per conversation, one page per call. Completed scans restart. Both reads and
-`createBlueskySend` use the pinned PDS. Only chat requests set the
+per conversation, one page per call. Each stream scans newest first until it
+reaches the previous scan's first notification (`indexedAt` plus ID) or chat
+message ID. The cursor saves that position after all pending items drain.
+The owner's own notifications and sent messages advance the scan without
+entering the inbox. If a previous position disappears, the scan can replay
+older items, so deduplicate by stable ID.
+
+Both reads and `createBlueskySend` use the pinned PDS. Only chat requests set the
 `atproto-proxy` header for `did:web:api.bsky.chat#bsky_chat`. The sender's
 `recipients` pins actors to existing conversations. The `sendMessage` link facet
 covers the card URL in the footer using UTF-8 byte offsets.

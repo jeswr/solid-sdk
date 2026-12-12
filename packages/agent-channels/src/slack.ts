@@ -1,5 +1,5 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-import { canonicalJson } from "@jeswr/agent-model";
+import { canonicalJson, digestBytes } from "@jeswr/agent-model";
 import type { ChannelBinding } from "./binding.js";
 import { decodeMetadataField, ENVELOPE_KEY, encodeEnvelope } from "./envelope.js";
 import { ChannelParseError } from "./errors.js";
@@ -17,6 +17,7 @@ import {
   poll,
   type Row,
   rows,
+  stringField,
   threadKey,
   token,
 } from "./provider/chat.js";
@@ -77,6 +78,24 @@ function socketMessage(raw: string, teamId: string) {
   if (event.type === "message") return event;
 }
 
+function compatible(first: Row, copy: Row) {
+  if (
+    first.user !== copy.user ||
+    first.app_id !== copy.app_id ||
+    first.bot_id !== copy.bot_id ||
+    // Empty copies can supply metadata, but an edit can also clear the text.
+    (first.text !== copy.text &&
+      (first.edited !== undefined || copy.edited !== undefined || (first.text && copy.text)))
+  )
+    return false;
+  if (first.metadata === undefined || copy.metadata === undefined) return true;
+  try {
+    return canonicalJson(first.metadata) === canonicalJson(copy.metadata);
+  } catch {
+    return false;
+  }
+}
+
 export function createSlackReader(options: SlackReaderOptions): ChannelBinding {
   const { teamId, userId, ref, history } = workspace(options);
   const channels = options.channels.map(channelId);
@@ -96,15 +115,18 @@ export function createSlackReader(options: SlackReaderOptions): ChannelBinding {
       throw new Error("Slack Socket Mode unavailable");
     }
   }
+  function address(row: Row) {
+    const channel = channelId(row.channel);
+    check(channels.includes(channel));
+    return { channel, id: `${teamId}:${channel}:${timestamp(row.ts)}` };
+  }
   function identity(row: Row) {
     check(
       row.type === "message" &&
         (row.team === undefined || row.team === teamId) &&
         row.user !== userId,
     );
-    const channel = channelId(row.channel);
-    check(channels.includes(channel));
-    return { channel, id: `${teamId}:${channel}:${timestamp(row.ts)}` };
+    return address(row);
   }
   return {
     id: "slack",
@@ -135,23 +157,29 @@ export function createSlackReader(options: SlackReaderOptions): ChannelBinding {
         if (!pending.length) {
           const messages = new Map<string, Row>();
           function add(row: Row) {
-            if (row.user === userId || !channels.includes(channelId(row.channel))) return;
-            const { id } = identity(row);
+            if (!channels.includes(channelId(row.channel))) return;
+            const { channel, id } = address(row);
             const existing = messages.get(id);
+            // Only "message" rows enter here. Keep a body-free refusal in the
+            // same queue slot so a later copy cannot restore either version.
+            if (existing?.type === "refusal") return;
+            if (
+              (row.team !== undefined && row.team !== teamId) ||
+              (existing && !compatible(existing, row))
+            ) {
+              messages.set(id, {
+                type: "refusal",
+                channel,
+                ts: row.ts,
+                digest: digestBytes(JSON.stringify(row)),
+              });
+              return;
+            }
             if (!existing) {
               messages.set(id, row);
               return;
             }
-            // Only combine observations of the same sender. A metadata notification
-            // can arrive on either side of the human copy.
-            check(
-              existing.user === row.user &&
-                existing.app_id === row.app_id &&
-                existing.bot_id === row.bot_id,
-            );
-            if (existing.text && row.text) check(existing.text === row.text);
-            if (existing.metadata !== undefined && row.metadata !== undefined)
-              check(canonicalJson(existing.metadata) === canonicalJson(row.metadata));
+            // A metadata notification can arrive on either side of the human copy.
             if (existing.text === "" && row.text !== "") {
               messages.set(id, { ...row, metadata: existing.metadata ?? row.metadata });
             } else if (row.metadata !== undefined) existing.metadata = row.metadata;
@@ -197,11 +225,15 @@ export function createSlackReader(options: SlackReaderOptions): ChannelBinding {
               high = undefined;
             }
           }
-          pending.push(...messages.values());
+          // Compare sender identities before omitting the owner's own messages.
+          for (const row of messages.values()) if (row.user !== userId) pending.push(row);
         }
-        while (pending.length) {
+        while (pending.length && batch.items.length + batch.refusals.length < batch.maxItems) {
           const row = pending[0] as Row;
-          if (!batch.add({ id: identity(row).id, raw: JSON.stringify(row) })) break;
+          if (row.type === "refusal") {
+            const digest = stringField(row.digest, /^sha-256:[a-f0-9]{64}$/);
+            batch.refusals.push({ id: address(row).id, digest, reason: "malformed" });
+          } else if (!batch.add({ id: identity(row).id, raw: JSON.stringify(row) })) break;
           pending.shift();
         }
         return batch.finish({ position, index, floors, high, after, pending });

@@ -65,10 +65,9 @@ export function workspace(options: SlackWorkspace) {
       check(page.ok === true);
       const messages = rows(page.messages, 50);
       for (const row of messages) {
-        check(
-          (row.channel === undefined || row.channel === channel) &&
-            (row.team === undefined || row.team === teamId),
-        );
+        // In Slack Connect, team identifies the sender's workspace. The reader
+        // and lookup each check it per message within this pinned channel.
+        check(row.channel === undefined || row.channel === channel);
         timestamp(row.ts);
       }
       const next = object(page.response_metadata ?? {}).next_cursor;
