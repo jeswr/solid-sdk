@@ -112,3 +112,44 @@ redirect URIs before those integrations work from Pages.
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 Notification delivery distinguishes a readable profile without an inbox (`NoInboxError`)
 from an unreadable profile (`ProfileUnreadableError`, retaining the HTTP status when available).
+
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
+## Shared issues and contacts
+
+The Issues editor saves changes to the original task document under `issues/`.
+It preserves unchanged fields, including their original RDF terms, along with
+the reporter, tracker, comments and labels. A tracker column takes precedence
+over Pod Manager's fallback in-progress marker.
+
+Before moving a tracked task, Pod Manager checks the standard workflow in
+`tracker.ttl` beside `issues/`. If the workflow is custom or cannot be verified,
+use the Issues board to move the task. You can still edit other fields here.
+Both Issues and Contacts need a version tag (ETag) from the pod to save an edit
+without overwriting concurrent changes.
+
+After an explicit save, a new assignee and people selected in **Mention people**
+receive the title and a link via their Solid inbox, when available. A selection
+applies to one save. The editor never infers recipients from the description.
+Notifications grant no access. If delivery fails, the saved issue remains in the pod.
+
+Contacts shows the optional organization on local and DAV cards. It maps to
+`vcard:organization-name` and the first component of vCard `ORG`. Import keeps
+additional organizational units alongside the note.
+
+### Running the two-app task test
+
+Run from the workspace root with Node 24. The ordinary Vitest run uses the
+in-memory pod. To run the same test against a fresh local Community Solid Server
+account, start the suite's loopback-only CSS 7 helper in one terminal.
+
+```sh
+node packages/app-session/test/standalone/css.mjs 33973
+```
+
+Once the server is listening, run the test in a second terminal.
+
+```sh
+ISSUES_CSS_PORT=33973 pnpm --filter @jeswr/app-pod-manager exec vitest run src/lib/issues-roundtrip.test.ts
+```
+
+Stop the helper with Ctrl-C. The account and seeded pod use temporary storage.

@@ -53,7 +53,7 @@ export function usePeople(): AsyncState<PersonOption[]> & { reload: () => void }
       ]);
       if (cancelled) return;
       const contacts = items
-        .map((i) => ({ webId: i.data.webId ?? "", name: i.data.fn, email: i.data.email }))
+        .map((i) => ({ webId: i.data.webId ?? "", name: i.data.fn, email: i.data.email, organization: i.data.organization }))
         .filter((c) => c.webId);
       setState({ loading: false, data: buildPeopleOptions({ contacts, friends }) });
     })().catch((e: unknown) => {

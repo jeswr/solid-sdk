@@ -17,6 +17,7 @@ export interface SendNotificationArgs {
   target?: string;
   summary?: string;
   content?: string;
+  provenance?: NotificationDraft["provenance"];
 }
 
 export async function sendNotification(
@@ -29,6 +30,7 @@ export async function sendNotification(
     target: args.target,
     summary: args.summary?.trim() || undefined,
     content: args.content?.trim() || undefined,
+    provenance: args.provenance,
   };
   // Both the configured WebID and activity actor come from the session.
   const result = await createNotify({

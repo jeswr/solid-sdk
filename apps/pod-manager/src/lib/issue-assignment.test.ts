@@ -27,6 +27,8 @@ const REPORTER = "https://reporter.example/profile/card#me";
 const RECIPIENT = "https://8.8.4.4/profile/card#me";
 const PROFILE = "https://8.8.4.4/profile/card";
 const INBOX = "https://8.8.4.4/inbox/";
+const MENTION = "https://1.1.1.1/profile/card#me";
+const MENTION_INBOX = "https://1.1.1.1/inbox/";
 const POD = "https://8.8.8.8/";
 const ISSUE = `${POD}issues/repair.ttl`;
 
@@ -54,6 +56,7 @@ async function harness(
 ) {
   const dataset = new Store();
   new InboxProfile(RECIPIENT, dataset, DataFactory).inbox = (opts.inbox ?? INBOX) || undefined;
+  new InboxProfile(MENTION, dataset, DataFactory).inbox = MENTION_INBOX;
   const profile = await serializeTurtle(dataset);
   const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
     const url = String(input);
@@ -73,6 +76,10 @@ async function harness(
     if (url.startsWith(`${POD}issues/`) && init?.method === "PUT") {
       return new Response(null, { status: opts.putStatus ?? 205, headers: { etag: '"v2"' } });
     }
+    if (url === MENTION.split("#")[0]) return turtle(profile);
+    if (url === MENTION_INBOX && init?.method === "POST") {
+      return new Response(null, { status: opts.postStatus ?? 201 });
+    }
     if (url === PROFILE) return opts.profileResponse ?? turtle(profile);
     if (url === INBOX && init?.method === "POST") {
       return new Response(null, { status: opts.postStatus ?? 201 });
@@ -82,6 +89,8 @@ async function harness(
   const onError = vi.fn();
   const announcer = new IssueAssignmentAnnouncer({ actorWebId: ACTOR, fetchImpl, onError });
   const store = issuesStore({ podRoot: POD, webId: ACTOR, fetchImpl });
+  // Type Index registration is exercised on creation in issues-roundtrip.
+  vi.spyOn(store, "ensureRegistered").mockResolvedValue(undefined);
   const posts = () => fetchImpl.mock.calls.filter(([, init]) => init?.method === "POST");
   return { fetchImpl, onError, announcer, store, posts, profile };
 }
@@ -160,6 +169,17 @@ describe("user issue assignment announcements", () => {
     await h.announcer.updateFromUser(h.store, previous(), assigned);
     expect(h.posts()).toHaveLength(1);
     expect(h.fetchImpl.mock.calls.filter(([url]) => String(url) === PROFILE)).toHaveLength(1);
+  });
+
+  it("does not suppress a new explicit mention after a previously announced reassignment", async () => {
+    const h = await harness();
+    const assigned = { ...previous().data, assignee: RECIPIENT };
+    await h.announcer.updateFromUser(h.store, previous(), assigned);
+    await vi.waitFor(() => expect(h.posts()).toHaveLength(1));
+    await h.announcer.updateFromUser(h.store, previous(RECIPIENT), previous().data);
+    await h.announcer.updateFromUser(h.store, previous(), assigned, [RECIPIENT, RECIPIENT]);
+    await vi.waitFor(() => expect(h.posts()).toHaveLength(2));
+    expect(String(h.posts()[1][1]?.body)).toContain("You were mentioned");
   });
 
   it("reserves the pair while inbox delivery is still pending", async () => {
@@ -255,6 +275,79 @@ describe("user issue assignment announcements", () => {
     });
     await vi.waitFor(() => expect(h.onError).toHaveBeenCalled());
     expect(h.fetchImpl.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["GET", "PUT"]);
+  });
+
+  it.each(["create", "edit"])("notifies explicit recipients once after %s", async (action) => {
+    const h = await harness();
+    const issue: Issue = {
+      title: "Triage", state: "open", assignee: RECIPIENT,
+      description: "Private @https://other.example/profile#me",
+    };
+    const mentions = [ACTOR, "", MENTION, MENTION, RECIPIENT, "not a WebID"];
+    let url = ISSUE;
+    if (action === "create") {
+      url = (await h.announcer.createFromUser(h.store, issue, mentions)).url;
+    } else {
+      await h.announcer.updateFromUser(h.store, previous(), issue, mentions);
+    }
+    await vi.waitFor(() => expect(h.posts()).toHaveLength(2));
+    expect(h.fetchImpl.mock.calls.map(([, init]) => init?.method ?? "GET"))
+      .toEqual([...(action === "edit" ? ["GET"] : []), "PUT", "GET", "GET", "POST", "POST"]);
+    expect(h.posts().map(([to]) => to).sort()).toEqual([MENTION_INBOX, INBOX]);
+    for (const [inbox, init] of h.posts()) {
+      const body = String(init?.body);
+      const ds = await parseRdf(body, "text/turtle", { baseIRI: String(inbox) });
+      const as = "https://www.w3.org/ns/activitystreams#";
+      expect([...ds].map((q) => [q.predicate.value, q.object.value])).toEqual(
+        expect.arrayContaining([
+          ["http://www.w3.org/1999/02/22-rdf-syntax-ns#type", as + "Announce"],
+          [as + "actor", ACTOR],
+          ["http://www.w3.org/ns/prov#wasAttributedTo", ACTOR],
+          ["http://www.w3.org/ns/prov#generatedAtTime", expect.any(String)],
+          [as + "object", url + "#it"],
+          [as + "target", inbox === INBOX ? RECIPIENT : MENTION],
+          [as + "summary", inbox === INBOX ? 'You were assigned to "Triage"' : 'You were mentioned in "Triage"'],
+        ]),
+      );
+      expect(body).not.toContain("Private");
+      expect(init?.redirect).toBe("manual");
+    }
+  });
+
+  it("allows a distinct assignment transition back to a former assignee", async () => {
+    const h = await harness();
+    const issue = { ...previous().data, assignee: RECIPIENT };
+    await h.announcer.updateFromUser(h.store, previous(), issue);
+    await h.announcer.updateFromUser(h.store, previous(RECIPIENT), { ...issue, assignee: MENTION });
+    await h.announcer.updateFromUser(h.store, previous(MENTION), issue);
+    await vi.waitFor(() => expect(h.posts()).toHaveLength(3));
+    expect(h.posts().filter(([to]) => to === INBOX)).toHaveLength(2);
+  });
+
+  it("keeps self, typed text and ordinary creates silent", async () => {
+    const h = await harness();
+    const data = { ...previous().data, assignee: ACTOR, description: `@${RECIPIENT}` };
+    await h.announcer.createFromUser(h.store, data, [ACTOR]);
+    await h.store.create({ ...data, assignee: RECIPIENT });
+    expect(h.fetchImpl.mock.calls.map(([, init]) => init?.method)).toEqual(["PUT", "PUT"]);
+  });
+
+  it("does not announce an unsuccessful create or edit, including mentions", async () => {
+    const h = await harness({ putStatus: 412 });
+    const issue = { ...previous().data, assignee: RECIPIENT };
+    await expect(h.announcer.createFromUser(h.store, issue, [MENTION])).rejects.toMatchObject({ status: 412 });
+    await expect(h.announcer.updateFromUser(h.store, previous(), issue, [MENTION])).rejects.toMatchObject({ status: 412 });
+    expect(h.fetchImpl.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["PUT", "GET", "PUT"]);
+    expect(h.onError).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed mention separately from the successful creation", async () => {
+    const h = await harness({ postStatus: 403 });
+    await expect(h.announcer.createFromUser(h.store, previous().data, [MENTION]))
+      .resolves.toMatchObject({ etag: '"v2"' });
+    await vi.waitFor(() => expect(h.onError).toHaveBeenCalledWith(
+      "Couldn't notify a mentioned collaborator.", expect.any(NotificationSendError),
+    ));
   });
 
   it("does not announce a rejected issue write", async () => {

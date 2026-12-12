@@ -10,7 +10,7 @@
  * rather than a path segment so the page prerenders under `output: "export"`
  * (agent ids are arbitrary URLs, unknowable at build time).
  */
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppWindow, ChevronRight, ShieldCheck } from "lucide-react";
@@ -44,7 +44,7 @@ import {
 function revokeFailure(error: unknown): string {
   return error instanceof SharingError
     ? error.message
-    : "Nothing was changed. Check your connection and try again.";
+    : "Some access may already have been removed. Check the current access and try again.";
 }
 
 export default function ConnectedAppPage() {
@@ -67,6 +67,12 @@ function ConnectedAppDetail() {
   // Optimistic per-category removals (rolled back on failure).
   const [removedCategories, setRemovedCategories] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
+
+  // A reload can reveal remaining grants, including a partially applied Undo.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `app` is the trigger; a reload must clear optimistic category hides.
+  useEffect(() => {
+    setRemovedCategories(new Set());
+  }, [app]);
 
   const categories = (app?.categories ?? []).filter(
     (c) => !removedCategories.has(c.category.id),
