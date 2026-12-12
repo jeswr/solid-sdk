@@ -31,10 +31,13 @@ export const SHARDS = [
     only: "test",
   })),
   { name: "suite-build", filter: ["--filter=@jeswr/app-suite"], only: "build" },
-  ...[1, 2, 3, 4].map((index) => ({
+  // agent-reference: six runners. Only the first few regenerate the traces, and the test
+  // files that read them run there (packages/agent-reference/scripts/test-shards.mjs);
+  // six shards plan about a quarter less work on the longest one than four.
+  ...[1, 2, 3, 4, 5, 6].map((index) => ({
     name: `agent-reference-${index}`,
     filter: ["--filter=@jeswr/agent-reference"],
-    shard: `${index}/4`,
+    shard: `${index}/6`,
   })),
   { name: "agent-chat", filter: ["--filter=@jeswr/app-agent-chat"] },
   {
