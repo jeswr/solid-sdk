@@ -405,6 +405,10 @@ export async function importArchive(
         receivedAt: separatorDate ?? googleReceivedTime(raw),
         ...labels,
         fallbackId,
+        // Message-ID also keys sourceUrl. Keep a colliding booking distinct, with an id
+        // stable across label changes so Trash can still find its cleanup inventory.
+        collisionId: async (id, html) =>
+          `takeout-${(await sha256(JSON.stringify([id, html]))).slice(0, 32)}`,
         threadKey: thrid && /^\d+$/.test(thrid) ? `gmail-${BigInt(thrid).toString(16)}` : undefined,
         sourceUrl: `urn:google-takeout:mail:${encodeURIComponent(headers.get("message-id") || fallbackId)}`,
       });

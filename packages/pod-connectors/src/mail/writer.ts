@@ -65,6 +65,8 @@ export interface MailItem {
   readonly threadKey?: string;
   /** Document id when the message has no usable Message-ID, or another source item owns it. */
   readonly fallbackId: string;
+  /** Stable key for a source that may reuse a Message-ID with different markup. */
+  collisionId?(id: string, html: string | undefined): Promise<string>;
   /** Explicit source identity (Gmail), or a previously stored document id. Bypasses Message-ID keying. */
   readonly documentId?: string;
   /** Resolve a parent's RFC Message-ID to its actual document id when this source uses other keys. */
@@ -188,18 +190,19 @@ export function createMailWriter(
     let id = item.documentId ?? mail.messageId ?? item.fallbackId;
     let previous = await existing(messageSlug(account, id));
     // Message-IDs are untrusted and can repeat: another source item keeps its document.
-    if (
-      item.documentId === undefined &&
-      previous &&
-      item.sourceUrl !== undefined &&
-      !new (await import("../core/provenance.js")).Provenance(
-        previous.value,
-        previous.dataset,
-        DataFactory,
-      ).derivedFrom.has(item.sourceUrl)
-    ) {
-      id = item.fallbackId;
-      previous = await existing(messageSlug(account, id));
+    if (item.documentId === undefined && previous && item.sourceUrl !== undefined) {
+      const collision = previous.bodyHtml !== mail.html && item.collisionId;
+      if (
+        collision ||
+        !new (await import("../core/provenance.js")).Provenance(
+          previous.value,
+          previous.dataset,
+          DataFactory,
+        ).derivedFrom.has(item.sourceUrl)
+      ) {
+        id = collision ? await collision(id, mail.html) : item.fallbackId;
+        previous = await existing(messageSlug(account, id));
+      }
     }
     const slug = messageSlug(account, id);
     const iri = iriOf(slug);

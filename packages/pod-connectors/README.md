@@ -879,7 +879,11 @@ aligned DMARC domain for verified messages and the lowercased From domain otherw
 Missing/invalid From uses the source message IRI, preventing cross-message collisions.
 Every nested resource records `prov:wasDerivedFrom`, `fedcon:emailMarkupSenderKey` and
 `fedcon:emailMarkupTrust`. Verified assertions can update either trust level at the same
-identity; unverified assertions can update only unverified resources. Older receiver times
+identity. An unverified assertion can replay only when the existing assertion is unverified
+and names that exact message as its sole source. A different message with the same From
+domain and booking number gets no update or cleanup entry. When a repeated Message-ID
+carries different HTML, Takeout hashes the ID and HTML for a separate message key. Label
+changes leave that key stable so Trash can find the cleanup inventory. Older receiver times
 are rejected; verified evidence may promote an unverified assertion regardless of its old time.
 
 Gmail raw and Takeout mbox imports accept Google's `Authentication-Results` only by position.
@@ -925,7 +929,7 @@ time persisted by the writer; legacy sent/received fields are not treated as tru
 The source message's `fedcon:emailMarkupSlug` literals index accepted markup resources only.
 The inventory is committed once before item PUTs, is skipped entirely when no item is
 accepted, and is preserved on replay. Removal checks each
-indexed resource's current derivation before deleting it, so removing an earlier email keeps
+indexed resource's sole current derivation before deleting it, so removing an earlier email keeps
 a newer booking update. Gmail 404, SPAM and full-sync sweep deletions use this cleanup;
 moving a message to Trash retires its markup while retaining the message in the Trash folder.
 Cleanup works even when extraction is opted out. Direct markup-writer callers supply `MailMarkupSource.sender` as the From mailbox (plain

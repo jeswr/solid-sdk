@@ -78,6 +78,12 @@ export interface MailMarkupWriter {
   readonly exhausted: boolean;
   add(source: MailMarkupSource): Promise<readonly StoredEmailMarkup[]>;
 }
+// The cleanup inventory is written first and may outlive a failed PUT or a promotion.
+// Only the item's current derivation identifies the message that owns it.
+function soleSource(item: MailMarkupResource, messageIri: string): boolean {
+  const sources = item.derivedFrom;
+  return sources.size === 1 && sources.has(messageIri);
+}
 function first(node: MarkupNode, prop: MarkupProperty): string | undefined {
   const value = node.properties[prop]?.[0];
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -344,8 +350,12 @@ export function createMailMarkupWriter(
           const old =
             previous &&
             new MailMarkupResource(`${ctx.resolve(plan.slug)}#it`, previous, DataFactory);
-          // Unverified mail cannot replace a verified assertion with a guessed booking number.
-          if (old?.trust === "verified" && trust === "unverified") {
+          // An unverified From domain can identify a collision, never authorize a change.
+          if (
+            old &&
+            trust === "unverified" &&
+            (old.trust !== "unverified" || !soleSource(old, source.messageIri))
+          ) {
             release(plan.slug);
             continue;
           }
@@ -665,7 +675,8 @@ export async function removeMailMarkupResources(
     ctx.signal?.throwIfAborted();
     if (
       dataset &&
-      new MailMarkupResource(`${ctx.resolve(slug)}#it`, dataset, DataFactory).derivedFrom.has(
+      soleSource(
+        new MailMarkupResource(`${ctx.resolve(slug)}#it`, dataset, DataFactory),
         messageIri,
       )
     )
