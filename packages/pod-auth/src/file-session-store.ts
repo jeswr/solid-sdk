@@ -1,8 +1,20 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, rename, rm, rmdir } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  rmdir,
+} from "node:fs/promises";
+import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { KvStore } from "./types.js";
@@ -16,15 +28,84 @@ const LOCK_RETRY_MS = 20;
 const TEMPORARY_STALE_MS = 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** Internal seams for tests: monotonic clock, retry sleep and wait limit. */
+/** Internal seams for tests of contention and platform-specific filesystem behavior. */
 export interface FileSessionStoreInternals {
   now?: () => number;
   sleep?: (ms: number) => Promise<unknown>;
   lockWaitMs?: number;
+  platform?: NodeJS.Platform;
 }
 
 const refuse = (reason: string) => new Error(`Session file refused: ${reason}`);
 const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
+
+/** Linux stat field 22 is measured in ticks since boot. The command in parentheses
+ * can contain spaces and closing parentheses. Never use an ambiguous procfs view. */
+async function startTicks(pid: number | "self") {
+  const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+  const end = stat.lastIndexOf(") ");
+  const ticks = stat.slice(end + 2).split(" ")[19] ?? "";
+  if (
+    !stat.startsWith(`${pid === "self" ? process.pid : pid} (`) ||
+    end < 0 ||
+    !/^\d+$/.test(ticks)
+  )
+    throw refuse("cannot determine lock process start time");
+  return ticks;
+}
+
+async function lockIdentity(platform: NodeJS.Platform) {
+  let machine = "";
+  let namespace = "";
+  let boot = "-";
+  let start = "-";
+  if (platform === "linux") {
+    const id = (await readFile("/etc/machine-id", "utf8").catch(() => "")).trim();
+    if (/^[0-9a-f]{32}$/.test(id)) machine = id;
+    namespace = await readlink("/proc/self/ns/pid");
+    boot = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+    if (!/^pid:\[\d+\]$/.test(namespace) || !UUID.test(boot))
+      throw refuse("cannot determine lock process namespace or boot");
+    start = await startTicks("self");
+  }
+  // Scope PID probes to this host and PID namespace without putting machine IDs in paths.
+  const scope = createHash("sha256")
+    .update(JSON.stringify(["pod-auth file lock", platform, hostname(), machine, namespace]))
+    .digest("hex")
+    .slice(0, 32);
+  return { scope, boot, start, stableHost: machine !== "" };
+}
+type LockIdentity = Awaited<ReturnType<typeof lockIdentity>>;
+
+async function deadOwner(marker: string, local: LockIdentity) {
+  const parts = marker.split(".");
+  const [pidText, nonce = "", scope, boot = "", start = ""] = parts;
+  const pid = Number(pidText);
+  if (
+    parts.length !== 5 ||
+    !Number.isInteger(pid) ||
+    pid <= 0 ||
+    pid > 0x7fffffff ||
+    pidText !== String(pid) ||
+    !UUID.test(nonce) ||
+    (local.boot === "-" ? boot !== "-" || start !== "-" : !UUID.test(boot) || !/^\d+$/.test(start))
+  )
+    throw refuse("unrecognized lock owner");
+  if (scope !== local.scope) throw refuse("lock belongs to another host or PID namespace");
+  if (boot !== local.boot) {
+    // A hostname alone cannot distinguish a reboot from another host with the same name.
+    if (!local.stableHost) throw refuse("cannot verify the host of a lock from another boot");
+    return true;
+  }
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if (errorCode(error) !== "ESRCH") throw error;
+    return true;
+  }
+  // A PID can be reused even within the same boot. Never infer death from elapsed time.
+  return local.boot !== "-" && (await startTicks(pid)) !== start;
+}
 
 /**
  * A session store for Node agents, kept in one JSON file in a directory private to the current
@@ -36,6 +117,8 @@ const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code
  *   one after another, none is lost, and a reader sees the old or the new contents, never part of
  *   either. A change waits up to three seconds. Only a confirmed dead process loses its lock.
  *   Use one machine and PID namespace, with atomic directory rename and non-recursive rmdir.
+ *   Linux requires procfs and checks start ticks for PID reuse. Recovery across a reboot
+ *   requires a matching host, machine ID and namespace. Other platforms use host and PID.
  * - On POSIX it refuses a parent directory that is a symbolic link, is owned by another user, or
  *   is writable by group or others, even with the sticky bit: in such a directory another user
  *   could swap the file between any check and its use.
@@ -70,6 +153,7 @@ export function createFileSessionStore(
   const now = internals.now ?? (() => performance.now());
   const pause = internals.sleep ?? sleep;
   const lockWaitMs = internals.lockWaitMs ?? SESSION_LOCK_WAIT_MS;
+  const platform = internals.platform ?? process.platform;
   if (typeof path !== "string" || path.length === 0)
     throw new TypeError("fileSessionStore requires a file path");
   const file = resolve(path);
@@ -113,8 +197,8 @@ export function createFileSessionStore(
     }
   };
 
-  /** Remove this store's own leftover temporary files; never anything else, never an error. */
-  const sweep = async (olderThanMs: number): Promise<void> => {
+  /** Best-effort cleanup of temporary files and a dead writer's marked staging directories. */
+  const sweep = async (olderThanMs: number, local?: LockIdentity): Promise<void> => {
     let candidates: string[];
     try {
       candidates = await readdir(directory);
@@ -125,9 +209,13 @@ export function createFileSessionStore(
     // any new writer's unique temporary name cannot be among the candidates.
     if (olderThanMs > 0 && existsSync(lock)) return;
     for (const candidate of candidates) {
-      if (!ownTemporary(candidate)) continue;
       const leftover = join(directory, candidate);
       try {
+        if (local && candidate.startsWith(`${name}.lock.`) && candidate.endsWith(".pending")) {
+          await recover(leftover, local);
+          continue;
+        }
+        if (!ownTemporary(candidate)) continue;
         const stat = await lstat(leftover);
         if (stat.isFile() && (olderThanMs === 0 || Date.now() - stat.mtimeMs >= olderThanMs))
           await rm(leftover, { force: true });
@@ -213,6 +301,9 @@ export function createFileSessionStore(
     } catch (error) {
       if (errorCode(error) !== "ENOENT") throw error;
     }
+    await removeEmpty(parent);
+  };
+  const removeEmpty = async (parent: string) => {
     try {
       await rmdir(parent);
     } catch (error) {
@@ -220,40 +311,34 @@ export function createFileSessionStore(
     }
   };
 
-  const recover = async () => {
+  async function recover(parent: string, local: LockIdentity) {
     try {
-      if (!(await lstat(lock)).isDirectory()) throw refuse("unrecognized lock path");
-      const entries = await readdir(lock);
-      // A previous owner may have just removed its marker. Never take an occupied directory.
-      if (entries.length === 0) return;
+      if (!(await lstat(parent)).isDirectory()) throw refuse("unrecognized lock path");
+      const entries = await readdir(parent);
+      if (entries.length === 0) {
+        // Windows cannot rename over even an empty lock directory. Empty staging
+        // directories, however, may still be awaiting their marker.
+        if (parent === lock) await removeEmpty(parent);
+        return;
+      }
+      if (entries.length !== 1) throw refuse("unrecognized lock owner");
       const marker = entries[0]!;
-      const pid = Number(marker.slice(0, marker.indexOf(".")));
       if (
-        entries.length !== 1 ||
-        !Number.isInteger(pid) ||
-        pid <= 0 ||
-        pid > 0x7fffffff ||
-        !marker.startsWith(`${pid}.`) ||
-        !UUID.test(marker.slice(marker.indexOf(".") + 1))
-      ) {
-        throw refuse("unrecognized lock owner");
-      }
-      try {
-        // Signal zero checks existence. Only ESRCH proves death; never infer it from age.
-        process.kill(pid, 0);
-      } catch (error) {
-        if (errorCode(error) !== "ESRCH") throw error;
-        await release(lock, marker);
-      }
+        parent !== lock &&
+        parent !== `${lock}.${marker.split(".").slice(0, 2).join(".")}.pending`
+      )
+        return;
+      if (await deadOwner(marker, local)) await release(parent, marker);
     } catch (error) {
       if (errorCode(error) !== "ENOENT") throw error;
     }
-  };
+  }
 
   /** Publish a populated directory in one step. Rename cannot replace a non-empty directory. */
-  const acquire = async () => {
-    const owner = `${process.pid}.${randomUUID()}`;
-    const staging = `${lock}.${owner}.pending`;
+  const acquire = async (local: LockIdentity) => {
+    const id = `${process.pid}.${randomUUID()}`;
+    const owner = `${id}.${local.scope}.${local.boot}.${local.start}`;
+    const staging = `${lock}.${id}.pending`;
     const deadline = now() + lockWaitMs;
     await mkdir(staging, { mode: 0o700 });
     try {
@@ -264,14 +349,16 @@ export function createFileSessionStore(
           await rename(staging, lock);
           return owner;
         } catch (error) {
-          if (!["ENOTEMPTY", "EEXIST"].includes(String(errorCode(error)))) throw error;
+          const code = errorCode(error);
+          const windowsBusy = platform === "win32" && (code === "EPERM" || code === "EACCES");
+          if (!windowsBusy && code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
         }
-        await recover();
+        await recover(lock, local);
         if (now() >= deadline) throw refuse("another writer holds its lock");
         await pause(LOCK_RETRY_MS);
       }
     } catch (error) {
-      await release(staging, owner);
+      await release(staging, owner).catch(() => {});
       throw error;
     }
   };
@@ -281,7 +368,6 @@ export function createFileSessionStore(
     const stillHeld = () => {
       if (!existsSync(join(lock, owner))) throw refuse("its lock was taken by another writer");
     };
-    await sweep(0);
     if (sessions.size === 0) {
       stillHeld();
       // `force`: a file another process already removed is not an error.
@@ -327,13 +413,20 @@ export function createFileSessionStore(
   /** Read, change and write under the lock; `change` says whether anything changed. */
   const locked = async (change: (sessions: Map<string, {}>) => boolean): Promise<void> => {
     await privateDirectory();
-    const owner = await acquire();
+    const local = await lockIdentity(platform);
+    const owner = await acquire(local);
     try {
       const sessions = await read();
-      if (change(sessions)) await write(sessions, owner);
-    } finally {
-      await release(lock, owner);
+      if (change(sessions)) {
+        await sweep(0, local);
+        await write(sessions, owner);
+      }
+    } catch (error) {
+      // Cleanup must never replace the failure of the operation itself.
+      await release(lock, owner).catch(() => {});
+      throw error;
     }
+    await release(lock, owner);
   };
 
   // Changes through one store object queue here instead of contending for the lock.

@@ -949,6 +949,32 @@ test("CID store failures report failed reads, saves and logout without losing in
   expect(observe.mock.calls).toEqual([[failure], [failure], [failure]]);
 });
 
+test.each([
+  true,
+  false,
+])("a refused CID removal tries to invalidate the saved login (write available %s)", async (writable) => {
+  const f = await storedCid();
+  const observe = vi.fn();
+  const auth = await forCid({ ...f.options, onSessionStoreError: observe });
+  const failure = new Error("remove failed");
+  f.store.removeItem.mockRejectedValueOnce(failure);
+  if (!writable) f.store.setItem.mockRejectedValueOnce(new Error("write failed"));
+  await expect(auth.logout()).rejects.toBe(failure);
+  expect(await auth.identity()).toBeNull();
+  expect(observe.mock.calls).toEqual([[failure]]);
+  expect(f.store.setItem).toHaveBeenCalledTimes(2);
+  if (writable) {
+    expect([...f.values.values()]).toEqual([{ version: 1, kind: "cid-logout" }]);
+    f.fetch.mockClear();
+    expect(await restoreCid(f.options)).toBeNull();
+    expect(f.fetch).not.toHaveBeenCalled();
+  } else {
+    expect(await restoreCid(f.options)).not.toBeNull();
+  }
+  await auth.logout();
+  expect(f.values.size).toBe(0);
+});
+
 test("cancelling CID restore during a pending read or resolution keeps the saved login", async () => {
   const f = await storedCid();
   await forCid(f.options);

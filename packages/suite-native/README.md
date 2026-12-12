@@ -168,8 +168,9 @@ Known limits (tracked for follow-up):
 - **The 32-key cap counts grants (sst-06gd).** Each in-flight replacement needs a free key.
   With `refreshTokens`, pod-auth saves the replacement before retiring the old grant for that
   login context. A full store rejects a new grant but keeps the old one usable. Rotation can
-  update an existing key at the cap. Revoking the old grant can prompt for unlock. If cleanup
-  fails or unlock is refused, the new login remains usable. The next reauthorization retries
+  update an existing key at the cap. Revoking the old grant can prompt for unlock. An HTTP 4xx
+  rejection during replacement permits local deletion without confirmed issuer revocation.
+  If cleanup fails or unlock is refused, the new login remains usable. The next reauthorization retries
   deferred cleanup before requesting another code. Logout still sees outstanding grants,
   including legacy grants and other login contexts. No bridge methods or key formats change.
 - **Signing out may prompt for an unlock (review L6).** To revoke a grant at the issuer, logout

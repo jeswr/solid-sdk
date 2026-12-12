@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
   createFileSessionStore,
   fileSessionStore,
@@ -41,6 +41,8 @@ const faults = vi.hoisted(() => ({
     | undefined,
   /** A file that reports a small size and then yields more than the limit. */
   grow: false,
+  /** Selected host or process metadata for deterministic reboot and PID-reuse fixtures. */
+  metadata: new Map<string, string | Error>(),
 }));
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof import("node:fs/promises")>();
@@ -56,6 +58,12 @@ vi.mock("node:fs/promises", async (original) => {
         });
   return {
     ...actual,
+    readFile: async (path: string, encoding: BufferEncoding) => {
+      const value = faults.metadata.get(path);
+      if (value instanceof Error) throw value;
+      return value ?? actual.readFile(path, encoding);
+    },
+    readlink: async (path: string) => faults.metadata.get(path) ?? actual.readlink(path),
     lstat: async (path: string) => {
       faults.before?.("lstat", path);
       return patched(await actual.lstat(path), faults.stat?.("lstat", path));
@@ -112,6 +120,7 @@ afterEach(() => {
   faults.before = undefined;
   faults.stat = undefined;
   faults.grow = false;
+  faults.metadata.clear();
   process.geteuid = geteuid;
   vi.restoreAllMocks();
   chmodSync(directory, 0o700);
@@ -710,12 +719,156 @@ test("a removal re-reads under the lock: an entry another writer already removed
   expect(readdirSync(directory)).toEqual(["sessions.json"]);
 });
 
-const owner = (pid = process.pid) => join(lock, `${pid}.${uuid}`);
+// Capture a real marker instead of duplicating the host fingerprint algorithm here.
+async function markerFor(platform = process.platform) {
+  const parent = mkdtempSync(join(tmpdir(), "pod-auth-marker-"));
+  const path = join(parent, "probe");
+  let marker = "";
+  try {
+    await createFileSessionStore(path, { platform }).setItem("probe", {
+      toJSON() {
+        marker = readdirSync(`${path}.lock`).join("");
+        return {};
+      },
+    });
+    return marker;
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+}
+let suffix: string;
+beforeAll(async () => {
+  suffix = (await markerFor()).split(".").slice(2).join(".");
+});
+const owner = (pid = process.pid) => join(lock, `${pid}.${uuid}.${suffix}`);
 function heldBy(pid = process.pid) {
   mkdirSync(lock, { mode: 0o700 });
   mkdirSync(owner(pid));
 }
 const releaseLock = () => rmSync(lock, { recursive: true, force: true });
+
+function holdMarker(marker: string) {
+  mkdirSync(lock, { mode: 0o700 });
+  const path = join(lock, marker);
+  mkdirSync(path);
+  return path;
+}
+
+const machinePath = "/etc/machine-id";
+const bootPath = "/proc/sys/kernel/random/boot_id";
+const namespacePath = "/proc/self/ns/pid";
+const statPath = (pid: number | "self") => `/proc/${pid}/stat`;
+const procStat = (ticks: number) =>
+  `${process.pid} (worker ) one) S ${"0 ".repeat(18)}${ticks} 12 34\n`;
+const linuxHost = () => {
+  faults.metadata.set(machinePath, "a".repeat(32));
+  faults.metadata.set(bootPath, uuid);
+  faults.metadata.set(namespacePath, "pid:[100]");
+  faults.metadata.set(statPath("self"), procStat(123));
+  faults.metadata.set(statPath(process.pid), procStat(123));
+};
+
+test.each([
+  "reboot",
+  "PID reuse",
+])("a stale owner with this process's live PID is recovered after %s", async (change) => {
+  linuxHost();
+  const store = createFileSessionStore(file, { platform: "linux", sleep: async () => {} });
+  await store.setItem("login", { secret });
+  const marker = await markerFor("linux");
+  expect(marker.endsWith(`.${uuid}.123`)).toBe(true);
+  expect(marker).not.toContain("a".repeat(32));
+  holdMarker(marker);
+  if (change === "reboot") faults.metadata.set(bootPath, uuid.replace("0f", "1f"));
+  else {
+    faults.metadata.set(statPath("self"), procStat(234));
+    faults.metadata.set(statPath(process.pid), procStat(234));
+  }
+  await store.removeItem("login");
+  expect(readdirSync(directory)).toEqual([]);
+});
+
+test.each([
+  "host",
+  "namespace",
+  "unverified reboot",
+])("refuses a foreign lock (%s) even if the PID appears dead", async (change) => {
+  linuxHost();
+  if (change === "unverified reboot") faults.metadata.set(machinePath, failing("ENOENT"));
+  const path = holdMarker(await markerFor("linux"));
+  if (change === "host") faults.metadata.set(machinePath, "b".repeat(32));
+  if (change === "namespace") faults.metadata.set(namespacePath, "pid:[101]");
+  if (change === "unverified reboot") faults.metadata.set(bootPath, uuid.replace("0f", "1f"));
+  const probe = vi.spyOn(process, "kill").mockImplementation(() => {
+    throw failing("ESRCH");
+  });
+  const store = createFileSessionStore(file, { platform: "linux", lockWaitMs: 0 });
+  await expect(store.removeItem("login")).rejects.toThrow(/host/);
+  expect(probe).not.toHaveBeenCalled();
+  expect(existsSync(path)).toBe(true);
+});
+
+test.each([
+  [statPath("self"), "0 (other) S 0"],
+  [statPath("self"), `${process.pid} (unclosed`],
+  [statPath(process.pid), `${process.pid} (short) S`],
+  [statPath(process.pid), procStat(123).replace("123", "bad")],
+  [bootPath, "unknown"],
+  [namespacePath, "unknown"],
+] as const)("ambiguous process metadata at %s fails closed (%s)", async (path, bad) => {
+  linuxHost();
+  const held = holdMarker(await markerFor("linux"));
+  faults.metadata.set(path, bad);
+  const store = createFileSessionStore(file, { platform: "linux", lockWaitMs: 0 });
+  await expect(store.setItem("k", { secret })).rejects.toThrow("cannot determine lock process");
+  expect(existsSync(held)).toBe(true);
+  expect(existsSync(file)).toBe(false);
+});
+
+test.each([
+  "EPERM",
+  "EACCES",
+])("Windows rename %s waits for a live writer, then removes an empty lock", async (code) => {
+  const held = holdMarker(await markerFor("win32"));
+  let waits = 0;
+  const store = createFileSessionStore(file, {
+    platform: "win32",
+    now: () => waits * 20,
+    sleep: async () => {
+      if (++waits === 1) rmSync(held, { recursive: true });
+    },
+  });
+  faults.before = (call, _path, to) => {
+    if (call === "rename" && to === lock && existsSync(lock)) throw failing(code);
+  };
+  await store.setItem("k", { secret });
+  expect(waits).toBe(2);
+  expect(await store.getItem("k")).toEqual({ secret });
+  expect(existsSync(lock)).toBe(false);
+});
+
+test("foreign versions, malformed owner fields and multiple markers never permit takeover", async () => {
+  const store = createFileSessionStore(file, { lockWaitMs: 0 });
+  const marker = `${process.pid}.${uuid}.${suffix}`;
+  for (const invalid of [
+    `${process.pid}.${uuid}`,
+    `abc.${uuid}.${suffix}`,
+    `0.${uuid}.${suffix}`,
+    `2147483648.${uuid}.${suffix}`,
+    `0${marker}`,
+    `${process.pid}.bad.${suffix}`,
+    `${marker}bad`,
+  ]) {
+    const held = holdMarker(invalid);
+    await expect(store.setItem("k", { secret })).rejects.toThrow("unrecognized lock owner");
+    expect(existsSync(held)).toBe(true);
+    releaseLock();
+  }
+  heldBy();
+  mkdirSync(join(lock, "other"));
+  await expect(store.setItem("k", { secret })).rejects.toThrow("unrecognized lock owner");
+  expect(readdirSync(lock)).toHaveLength(2);
+});
 
 test("a paused writer remains exclusive across clock jumps, until release or a bounded refusal", async () => {
   const store = fileSessionStore(file);
@@ -869,6 +1022,8 @@ test("eight concurrent waiters reclaim a dead holder without losing updates", as
 });
 
 test.each([
+  "EPERM",
+  "EACCES",
   "ENOSYS",
   "ENOTSUP",
   "EROFS",
@@ -878,11 +1033,53 @@ test.each([
     if (call === "rename" && to === lock) throw failure;
   };
   const sleep = vi.fn();
-  await expect(createFileSessionStore(file, { sleep }).setItem("k", { secret })).rejects.toBe(
-    failure,
-  );
+  await expect(
+    createFileSessionStore(file, { sleep, platform: "darwin" }).setItem("k", { secret }),
+  ).rejects.toBe(failure);
   expect(sleep).not.toHaveBeenCalled();
   expect(readdirSync(directory)).toEqual([]);
+});
+
+test.each([
+  "acquire",
+  "write",
+])("a secondary release error preserves the original %s failure", async (step) => {
+  const primary = failing("EROFS");
+  const cleanup = vi.fn(() => {
+    throw failing("EBUSY");
+  });
+  faults.before = (call, _path, to) => {
+    if (call === "rename" && to === (step === "acquire" ? lock : file)) throw primary;
+    if (call === "rmdir") cleanup();
+  };
+  await expect(fileSessionStore(file).setItem("k", { secret })).rejects.toBe(primary);
+  expect(cleanup).toHaveBeenCalledOnce();
+  expect(existsSync(file)).toBe(false);
+});
+
+test("only a confirmed dead writer's matching populated staging directory is swept", async () => {
+  const marker = await markerFor();
+  const staging = (pid: number) => `${lock}.${pid}.${uuid}.pending`;
+  const stage = (pid: number, contents?: string) => {
+    mkdirSync(staging(pid));
+    if (contents) mkdirSync(join(staging(pid), contents));
+  };
+  const dead = 123456;
+  const original = process.kill.bind(process);
+  vi.spyOn(process, "kill").mockImplementation((id, signal) => {
+    if (id === dead) throw failing("ESRCH");
+    return original(id, signal);
+  });
+  stage(dead, `${dead}.${uuid}.${suffix}`);
+  stage(process.pid, `${process.pid}.${uuid}.${suffix}`);
+  stage(dead + 1, marker); // Mismatched name.
+  stage(dead + 2); // No owner information.
+  stage(dead + 3, `${dead + 3}.${uuid}`); // Legacy marker.
+  symlinkSync(staging(process.pid), staging(dead + 4));
+  await fileSessionStore(file).setItem("k", { secret });
+  expect(existsSync(staging(dead))).toBe(false);
+  for (const pid of [process.pid, dead + 1, dead + 2, dead + 3, dead + 4])
+    expect(existsSync(staging(pid))).toBe(true);
 });
 
 test("a failed directory removal reports the failure and leaves a recoverable empty lock", async () => {

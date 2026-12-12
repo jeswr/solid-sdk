@@ -121,8 +121,9 @@ Read `solid-suite-planning/specs/mobile/P4-SECURE-STORE.md` completely before ch
   delete never touches siblings, and no value grows with reauthorizations. Two accounts still
   never share a key. Keep `refreshTokenKey` for the spec's per-account form.
   - Budget one free key per pending replacement within the 32-key cap. pod-auth retires only
-    displaced grants after publication. A refused unlock can defer that cleanup to the next
-    reauthorization or logout. Keep grant keys independent and preserve S3 versions.
+    displaced grants after publication. A 4xx revocation response allows local deletion.
+    A refused unlock can defer cleanup to the next reauthorization or logout. Keep grant
+    keys independent and preserve S3 versions.
   - S3 versions are threaded in memory: one prompt per grant read on a cold start, none per
     rotation. `stale` drops the memory copy.
   - A grant this instance deleted is refused on write.

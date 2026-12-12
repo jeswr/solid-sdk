@@ -3,7 +3,7 @@
 // MOB-P4 S12: the refresh-token store seam. Native builds keep refresh tokens in the platform
 // secure store; the session record in `storage.sessions` keeps everything else.
 import { type RefreshSessionRecord, withLock } from "@jeswr/reactive-authentication";
-import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { afterEach, assert, beforeAll, expect, test, vi } from "vitest";
 import {
   createPodAuth,
   OwnershipChangedError,
@@ -647,6 +647,90 @@ test.each([
   expect(f.records()).toHaveLength(0);
   expect(f.tokens.values.size).toBe(0);
   expect(f.op.stats.revocations).toBe(failure === "cancelled" ? 2 : 3);
+});
+
+test.each([
+  [401, "invalid_client"],
+  [400, "invalid_grant"],
+  [403, "unauthorized_client"],
+  [404, undefined],
+] as const)("a permanent revocation failure (%i, %s) never blocks the next replacement", async (status, error) => {
+  const f = fixture();
+  const revoked: (string | null)[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (request.url !== `${f.op.issuer}revoke`) return f.op.fetch(request);
+    revoked.push(new URLSearchParams(await request.text()).get("token"));
+    return error === undefined
+      ? new Response(null, { status })
+      : Response.json({ error }, { status });
+  });
+  let latest = await f.load().login(f.hint);
+  const previous: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    previous.push(...f.tokens.values.values());
+    latest = await f.load().login(f.hint, { reauthorize: true });
+    expect(revoked).toEqual(previous);
+    expect(f.tokens.values.size).toBe(1);
+    expect(f.records()).toHaveLength(1);
+  }
+  expect(f.op.stats.authorizations).toBe(4);
+  expect(f.tokens.peak()).toBe(2);
+  const auth = f.load();
+  expect((await auth.restore())?.grantId).toBe(latest.grantId);
+  // Normal logout still reports the issuer's refusal after local cleanup.
+  await expect(auth.logout()).rejects.toThrow();
+  expect(revoked).toHaveLength(4);
+  expect(f.tokens.values.size).toBe(0);
+});
+
+test("a transport error during retirement is retried before a new code is spent", async () => {
+  const f = fixture();
+  await f.load().login(f.hint);
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (request.url === `${f.op.issuer}revoke`) throw new TypeError("offline");
+    return f.op.fetch(request);
+  });
+  const replacement = await f.load().login(f.hint, { reauthorize: true });
+  await expect(f.load().login(f.hint, { reauthorize: true })).rejects.toThrow();
+  expect(f.op.stats.authorizations).toBe(2);
+  expect(f.tokens.values.size).toBe(2);
+  vi.stubGlobal("fetch", f.op.fetch);
+  expect((await f.load().restore())?.grantId).toBe(replacement.grantId);
+  await f.load().login(f.hint, { reauthorize: true });
+  expect(f.tokens.values.size).toBe(1);
+  expect(f.op.stats.revocations).toBe(2);
+});
+
+test("a partially failed retirement retry persists the removal of earlier aliases", async () => {
+  const s = setup();
+  const p = s.load();
+  await p.sessions.setItem("first", record);
+  await p.sessions.setItem("second", { ...record, dpopKey: await keyPair() });
+  const first = await s.credential("first");
+  const entries = (await s.state.getItem("accounts")) as unknown as { credential: string }[];
+  const deferred = entries.map((entry) => ({
+    ...entry,
+    key: `superseded:${entry.credential}`,
+    superseded: true,
+    deferred: true,
+    replacedFor: "main",
+  }));
+  await s.state.setItem("accounts", deferred);
+  const remove = s.tokens.store.delete.getMockImplementation();
+  assert.isDefined(remove);
+  s.tokens.store.delete
+    .mockImplementationOnce(remove)
+    .mockRejectedValueOnce(new Locked("unavailable"));
+  await expect(p.retryRetirement("main", vi.fn())).rejects.toBeInstanceOf(StorageFailure);
+  expect(await s.state.getItem("accounts")).toEqual([deferred[1]]);
+  expect(await s.state.getItem(first)).toBeNull();
+  expect(s.tokens.values.size).toBe(1);
+  await s.load().retryRetirement("main", vi.fn());
+  expect(await s.state.getItem("accounts")).toEqual([]);
+  expect(s.tokens.store.delete).toHaveBeenCalledTimes(3);
+  expect(s.tokens.values.size).toBe(0);
 });
 
 test("a provider without revocation needs no unlock to retire a superseded token", async () => {

@@ -536,7 +536,8 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
    * Under the mutation lock, after successful login, retire only the chain displaced at
    * this exact key. A different tab may have installed a newer grant since publication.
    * Never touch a sibling context, a rollback candidate there or a shared credential.
-   * A refused unlock or failed revocation leaves the old record discoverable for logout.
+   * Keep the catalog and mutation locks through the engine's bounded revocation request
+   * so logout cannot race deletion. An unlock refusal or transient failure defers cleanup.
    */
   const retire = async (
     key: string,
@@ -577,7 +578,11 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
         } catch (error) {
           // Retry before spending another code. A repeated failure then leaves the current
           // grant in place and consumes no additional secure-store slot.
-          if (committed === undefined) throw error;
+          if (committed === undefined) {
+            // Persist completed deletions even when a later alias is still blocked.
+            if (remaining.size !== accounts.length) await store.setItem("accounts", [...remaining]);
+            throw error;
+          }
           remaining.delete(old);
           remaining.add({ ...old, deferred: true });
           await store.setItem("accounts", [...remaining]);

@@ -751,12 +751,16 @@ needs it retries the move and reports any failure. Logout reads a token in place
 With `refreshTokens`, an explicit `reauthorize: true` keeps the previous grant available while
 the new token and its record are saved. Each pending replacement needs one free key. A full store,
 a missing replacement refresh token or a failed publication leaves the previous grant available.
-After publication pod-auth revokes the displaced grant when the issuer advertises revocation,
-then deletes its token and record. It leaves other contexts and shared credentials alone. Reading
-the displaced token for revocation can prompt for unlock. A refused unlock or failed cleanup
-keeps the replacement usable and the old grant listed for logout. The next replacement in that
-context retries deferred cleanup before authorization and stops if the retry fails. Legacy
-superseded grants without a known replacement context stay listed until logout.
+After publication pod-auth attempts revocation when advertised, then deletes the displaced
+token and record. Other contexts and shared credentials remain untouched. An HTTP 4xx refusal
+such as `invalid_client` or `invalid_grant` ends the attempt and allows local deletion. The issuer
+has not confirmed revocation. Ordinary logout still reports revocation errors.
+
+Reading a displaced token for revocation can prompt for unlock. A refused unlock, network or
+5xx error, or failed deletion keeps the replacement usable and the old grant listed for logout.
+The next replacement in that context retries deferred cleanup before authorization and stops
+if the retry fails. Completed deletions stay removed from the catalog. Legacy superseded grants
+without a known replacement context stay listed until logout.
 
 A failed write during refresh rotation ends the session because the issuer has already consumed
 the old token. Signing out may prompt for unlock to revoke each grant. A cancelled unlock during
@@ -865,6 +869,9 @@ requires a trusted LWS challenge.
 including a failed document lookup. It leaves the slot alone so a concurrent login survives.
 A fresh login replaces the record. Restore never extends the 24-hour lifetime. Logout removes
 the record, though a copy can be replayed until expiry by someone with the authorized key.
+If removal fails, logout attempts to overwrite the signed record with an inert marker and
+rejects with the original error. Retry logout when the store recovers. If both operations
+fail, the previous login remains restorable until expiry.
 Both Node restore factories accept an optional `signal` in their options and reject on cancellation.
 An already started store operation may finish. Neither factory falls back to login on its own.
 
@@ -983,14 +990,21 @@ only the agent's user can write, such as a 0700 directory of its own:
   can rename further up; ACLs that grant more than the mode bits show are not seen; and a session
   file that is itself a bind mount cannot be renamed over, so nothing is ever stored there (mount
   the directory instead).
-- A writer waits up to 3 seconds by a monotonic clock. A paused writer keeps its lock regardless
-  of age. Contenders remove only a confirmed dead process's unique owner marker and use
-  non-recursive directory removal. A reused PID can delay recovery. The filesystem must support
-  atomic rename that refuses to replace a non-empty directory. Unsupported operations and
-  unexpected owner markers fail the change. Hard-link creation is unnecessary.
-- Stop older versions before switching lock protocols. A legacy lock file blocks writes until
-  its owner exits and the file is removed. Crashes before lock publication may leave
-  staging directories containing an owner marker and no session data.
+- A writer waits up to 3 seconds by a monotonic clock. Paused writers retain their locks.
+  The filesystem must support atomic rename that refuses to replace a populated directory.
+  Recovery removes only a confirmed dead owner's marker and uses non-recursive directory removal.
+  Unexpected markers and unsupported operations fail the change.
+- On Linux the marker binds the host name, machine ID when available, and PID namespace
+  in a fingerprint. A mismatch refuses the change before any PID probe. The store needs
+  `/proc` for the boot ID, PID namespace and process start ticks. These distinguish a reused
+  PID from a live writer. Recovery across a reboot also requires a matching stable
+  `/etc/machine-id`. Elsewhere the store checks the host name and PID, so PID reuse can
+  delay recovery. Keep the file local to one machine and PID namespace.
+- **Upgrade note.** Stop older writers before switching protocols. Legacy lock files and
+  PID-only owner markers block changes until removed after confirming all writers have stopped.
+  Move files out of shared writable directories such as `/tmp` into a private directory.
+  A write sweeps matching staging directories of confirmed dead owners. Unidentified staging
+  directories can remain after a crash and contain no session data.
 - On Windows there are no POSIX modes or owners: the directory, mode and owner checks are skipped,
   links are only checked before the open, and the file inherits its directory's permissions. Keep
   it in a directory only the service account can use.

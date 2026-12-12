@@ -439,7 +439,7 @@ export function createProviders(
   const insecure = options.allowInsecureLoopback === true;
   // Enforce loopback on EVERY protocol hop, even after discovery. Never broaden the engine's HTTP flag.
   const supplied = options.fetch;
-  const http: HttpOptions = {
+  const http = {
     allowInsecureRequests: insecure,
     fetch: (input, init) => {
       const request = new Request(input, init);
@@ -448,7 +448,7 @@ export function createProviders(
       if (supplied === undefined || !isPublicRequest(request)) return transport(request);
       return viaSupplied(supplied, request);
     },
-  };
+  } satisfies HttpOptions;
   const boundary = createBoundary(options, http);
   const native = options.nativeRedirect === true;
   const redirectUri = options.redirectUri;
@@ -773,15 +773,31 @@ export function createProviders(
     const sessions = memoryStore<RefreshSessionRecord>();
     await sessions.setItem("retired", record);
     const isolated = new SessionFence(crypto.randomUUID(), { broadcast: false });
+    // This isolated session makes just one request. Observe its HTTP status before the
+    // engine wraps OAuth errors, challenges and non-JSON failures for logout.
+    let status = 0;
     const session = new OidcSession(redirectUri, codeProvider, clientProvider, {
       namespace: isolated.namespace,
       fence: isolated,
       sessionStore: sessions,
-      http,
+      http: {
+        ...http,
+        fetch: async (input, init) => {
+          const response = await http.fetch(input, init);
+          status = response.status;
+          return response;
+        },
+      },
       serverQuirks: true,
       revocationSignal: lifetime,
     });
-    await session.forget(["retired"]);
+    try {
+      await session.forget(["retired"]);
+    } catch (error) {
+      // A rejected grant or client (e.g. invalid_client) cannot be fixed by retrying
+      // the displaced credential. Finish local deletion. Keep transport and 5xx retries.
+      if (status < 400 || status >= 500) throw error;
+    }
   };
   // Interpose on the shared session read, so the exact ID token selected by UMA is checked before exchange.
   const umaSession = boundProxy(solidProvider.session, {

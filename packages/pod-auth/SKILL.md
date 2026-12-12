@@ -329,9 +329,11 @@ option, records must stay byte-identical to the web format.
 Native `reauthorize: true` uses a spare grant key. Keep the old credential live until a new refresh
 token, record, owner, catalog mapping and pointer are accepted. Reject access-only replacements of
 stored grants. After success, revoke and delete only the displaced, unshared grant for that context.
-Use an isolated engine fence for revocation. A refused unlock or cleanup error leaves the new login
-usable and the old alias available for logout. Retry deferred retirement before another authorization
-in that context. Tests: `src/refresh-tokens.test.ts`.
+Use an isolated engine fence for revocation. A 4xx rejection during replacement allows local deletion
+without confirming issuer revocation. Keep ordinary logout error reporting. A refused unlock,
+transport failure, 5xx or failed deletion leaves the new login usable and the old alias available
+for logout. Persist partial cleanup and retry deferred retirement before another authorization
+in that context. See `src/refresh-tokens.test.ts`.
 
 `remembered()` reads only public last-active metadata and currently returns zero or one records. It
 does not load credentials or contact the network. `logout()` revokes when advertised, purges stored
@@ -410,12 +412,16 @@ client-credentials session across processes"). Keep these invariants:
 - `fileSessionStore` needs a private directory. Reject linked, foreign-owned and group/world-writable
   POSIX parents, including writable sticky ones. Use a 0600 single-link file and 0700 created
   parents. Re-read and atomically replace under a populated lock directory. Never evict by age.
-  Require one PID namespace, atomic directory rename and non-recursive removal of only a confirmed
-  dead process's unique marker. Readers take no lock. See the README for platform limits.
+  Refuse host and PID namespace mismatches before probing a PID. On Linux verify boot ID and
+  process start ticks, and require stable host identity across boots. Use atomic directory rename
+  and non-recursive removal of only a confirmed dead process's unique marker. Windows rename
+  may report EPERM or EACCES on contention. Readers take no lock.
 - `forCid` opts into a 24-hour signed login with `sessionStore`. Bind document URL, key ID and
   expiry, and persist no private key or Bearer token. `restoreCid` verifies the live method,
   possession and signature, returns `null` for unusable records and never renews the marker.
-  Invalid slots stay inert until the next login or logout. The caller supplies the boundary.
+  Invalid slots stay inert until the next login or logout. If logout removal fails, attempt an
+  inert overwrite inside the same queue slot and report the original error. The caller supplies
+  the boundary.
 
 CID mode, also available through core `lws.subject.cid`, requires a caller-owned non-extractable
 ES256 private key. Resolve without credentials/redirects, authorize the exact same-document

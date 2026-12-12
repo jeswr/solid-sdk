@@ -239,7 +239,23 @@ function agentRecords(options: SessionStoreOptions, recordKey: Promise<string>) 
       return new StorageFailure(error);
     }
   };
-  const discard = () => attempt(async () => await store.removeItem(await recordKey));
+  const discard = (tombstone?: object) =>
+    attempt(async () => {
+      const key = await recordKey;
+      try {
+        await store.removeItem(key);
+      } catch (error) {
+        // Keep the fallback in the same queue position, ahead of any subsequent login.
+        if (tombstone !== undefined) {
+          try {
+            await store.setItem(key, tombstone);
+          } catch {
+            // Report the original removal failure even when the store refuses both operations.
+          }
+        }
+        throw error;
+      }
+    });
   return {
     report,
     discard,
@@ -342,7 +358,7 @@ export function createCidSession(
     },
     logout: async (logout: () => Promise<void>) => {
       await logout();
-      const failure = await records.discard();
+      const failure = await records.discard({ version: 1, kind: "cid-logout" });
       if (failure !== undefined) throw failure.cause;
     },
   };
