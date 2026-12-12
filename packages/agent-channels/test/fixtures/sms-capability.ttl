@@ -1,0 +1,22 @@
+# AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+@prefix agent: <https://jeswr.org/ns/agent#>.
+@prefix as: <https://www.w3.org/ns/activitystreams#>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix schema: <https://schema.org/>.
+
+<urn:agent:binding:imessage:sms> a agent:ChannelCapability;
+    agent:channel "sms";
+    agent:binding "imessage";
+    agent:carriage "sms-footer/0.1";
+    <http://purl.org/dc/terms/description> "macOS only. Read-only Messages snapshot requires Full Disk Access. Local dispatch requires Automation.";
+    agent:structuredPayload false;
+    agent:endToEndEncrypted false;
+    agent:deliveryReceipts false;
+    agent:historyWindow "P0D"^^<http://www.w3.org/2001/XMLSchema#duration>;
+    agent:maxMessageBytes 256;
+    agent:sendSupported true;
+    agent:costPerMessage "0"^^<http://www.w3.org/2001/XMLSchema#decimal>;
+    agent:rateLimit <urn:agent:node:2bcb45eec6a4316df65764925191186e>;
+    agent:credentialState "connected".
+<urn:agent:node:2bcb45eec6a4316df65764925191186e> agent:perRecipient 0;
+    agent:perDay 0.

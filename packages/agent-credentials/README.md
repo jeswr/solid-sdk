@@ -56,6 +56,13 @@ Provision each purpose separately. The same token value is never automatically r
 another purpose. Tokens with an expiry refuse after expiry; static API/bot tokens can omit it.
 Telegram personal-account MTProto is deferred.
 
+`./slack` exposes `createSlackTokenProvider({ store, account, socketAccount })` for one
+workspace. Provision the user token (`xoxp`) separately under `account` for read and
+send, even if the workspace permits only one installation. Put the Socket Mode app
+token (`xapp`) under the distinct `socketAccount` read record. The channel-facing
+`read({id})`, `send({id})` and `socket({id})` all require the pinned workspace account ID.
+Give the reader only the read and socket functions and the executor the send function.
+
 `./matrix` adds explicit provisioned-device import without reading the real registry or
 logging tokens. `importMatrixDevice({ store, file, account, purpose, expected })` accepts
 a private JSON file containing exactly `homeserver`, `user_id`, `device_id`, and
