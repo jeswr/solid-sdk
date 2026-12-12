@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # Notification relay
 
@@ -341,11 +342,17 @@ state are shared across processes; SSE still needs sticky routing. The SDK
 rediscover/register/subscribe path recovers from terminal stream failures; native EventSource
 retries retain Last-Event-ID while the same registration survives.
 
-Validate with `pnpm --filter @jeswr/app-notification-relay test` and the repository gate.
-`test` runs two suites in turn; `typecheck` also checks `test/**` (`tsconfig.test.json`,
-no emit), though not yet the `src/**/*.test.ts` files:
+Run `pnpm --filter @jeswr/app-notification-relay test` for the fast suite.
+The gate runs the two live checks as independent jobs on affected changes and full runs.
+To reproduce them, use `pnpm --filter @jeswr/app-notification-relay run test:redis-live`
+and `pnpm --filter @jeswr/app-notification-relay run test:e2e`.
+`typecheck` also checks `test/**` (`tsconfig.test.json`, no emit), though not yet the
+`src/**/*.test.ts` files.
 
-- `test:unit`: everything under `src/**/*.test.ts`, with 100% coverage enforced.
+- `test` runs `test:unit`, everything under `src/**/*.test.ts`, with 100% coverage enforced.
+- `test:redis-live` requires `redis-server` on `PATH` and permission to open a temporary
+  Unix socket. A missing executable fails the run. CI also checks that the live contract
+  actually ran and that no case was skipped.
 - `test:e2e`: `test/e2e/push-e2e.test.ts`, the host stage of the push end-to-end test. It
   starts a real Community Solid Server 7.2.0 in process (a devDependency of this app) behind
   a loopback HTTPS front, signs in through the real authorization-code flow as the mobile
@@ -363,4 +370,4 @@ a local HTTP listener and Node's native EventSource into a normalized ChangeEven
 `test/store-contract.ts` is one `RelayStore` contract run against the in-memory store, against
 two `RedisRelayStore` instances over an in-process fake Redis (`test/fake-redis.ts`), and,
 when a `redis-server` binary is on `PATH`, against two connections to a real throwaway Redis
-(`src/redis-live.test.ts`; skipped otherwise).
+(`src/redis-live.test.ts`, optional only during `test:unit`).

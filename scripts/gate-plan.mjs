@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Plans the gate workflow (.github/workflows/gate.yml): which shards have any task to run,
 // and whether the native Suite export is affected. A shard whose packages are unaffected
 // used to start a runner, install the workspace and run nothing; with about twenty
@@ -9,7 +10,7 @@
 // and filters the shard runs, so a shard is skipped exactly when it would run no task.
 // The dry run needs no install: it reads package manifests and the lockfile.
 //
-// Usage: node scripts/gate-plan.mjs [--full]  (writes `matrix`, `native` and `suite` to
+// Usage: node scripts/gate-plan.mjs [--full]  (writes `matrix`, `native`, `suite` and `delivery` to
 // $GITHUB_OUTPUT when set, and prints them).
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -72,6 +73,91 @@ export const NATIVE_ROOT_FILES = [
   "turbo.json",
 ];
 
+// The browser and live jobs use the same affected graph as the shards, plus a few
+// inputs outside that graph (including the two CSS harnesses' pinned servers).
+export function deliveryJobs({ full, suite, relay, changed }) {
+  const common =
+    full || changed([...NATIVE_ROOT_FILES, "scripts/gate-plan.mjs", "scripts/delivery-report.mjs"]);
+  const rows = [];
+  if (common || relay) rows.push({ name: "relay-redis" }, { name: "relay-e2e" });
+  if (
+    !common &&
+    !suite &&
+    !changed([
+      "tools/storage-conformance/package.json",
+      "packages/agent-audit/test/css-process.mjs",
+      "scripts/test-tasks-css.mjs",
+    ])
+  )
+    return rows;
+
+  const config = "playwright.config.ts";
+  const css = "playwright.css.config.ts";
+  if (full) {
+    // A fresh server per project keeps CSS account state local to one viewport and theme.
+    for (const width of [375, 768, 1280]) {
+      for (const theme of ["light", "dark"]) {
+        const project = `${width}-${theme}`;
+        rows.push(
+          { name: `suite-${project}`, config, project },
+          { name: `shell-css-${project}`, config: css, project },
+        );
+      }
+    }
+    rows.push({ name: "suite-visual", config: "playwright.visual.config.ts" });
+    // The default matrix exercises Home with requests unavailable. These two builds
+    // cover the opposite branch, with and without expiry, in all six projects.
+    for (const grantExpiry of [false, true]) {
+      rows.push({
+        name: grantExpiry ? "home-expiry" : "home-requests",
+        config,
+        specs: "e2e/home/requests.spec.ts",
+        caps: JSON.stringify({ accessRequests: true, ...(grantExpiry && { grantExpiry }) }),
+      });
+    }
+  } else {
+    // Keep the entire sst-2tz4 regression files in smoke, including intermittent cases.
+    rows.push(
+      {
+        name: "suite-smoke",
+        config,
+        project: "1280-light",
+        specs: [
+          "e2e/tasks/tasks-complete.spec.ts",
+          "e2e/tasks/tasks-frame.spec.ts",
+          "e2e/tasks/tasks-reminders.spec.ts",
+          "e2e/calendar/views.spec.ts",
+          "e2e/health/knowledge.spec.ts",
+          "e2e/shell/sign-in.spec.ts",
+          "e2e/welcome/welcome.spec.ts",
+          "e2e/groups.spec.ts",
+        ].join(" "),
+      },
+      {
+        name: "shell-css-smoke",
+        config: css,
+        project: "1280-dark",
+        specs:
+          "e2e/shell-css/sign-in.spec.ts e2e/shell-css/launcher.spec.ts e2e/shell-css/share-keyboard.spec.ts",
+      },
+    );
+  }
+  rows.push({ name: "tasks-css" });
+  return rows;
+}
+
+function changed(paths) {
+  const base = process.env.TURBO_SCM_BASE || process.env.EVENT_BEFORE;
+  try {
+    execFileSync("git", ["cat-file", "-e", `${base}^{commit}`], { stdio: "ignore" });
+    execFileSync("git", ["diff", "--quiet", "--no-renames", base, "HEAD", "--", ...paths]);
+    return false;
+  } catch {
+    // A changed file or an unavailable base in a shallow clone requires the checks.
+    return true;
+  }
+}
+
 /** The matrix rows for shards with tasks; root shards always run. `only` limits a row to
  * the workflow's build-and-typecheck step ("build") or its test step ("test"). */
 export function plannedShards(shards, taskCounts) {
@@ -122,20 +208,22 @@ function main() {
     counts.set(shard.name, byFilter.get(key));
   }
   const suiteBuilds = counts.get("suite-1") ?? 1;
-  let native = full || suiteBuilds > 0;
-  if (!native) {
-    const base = process.env.TURBO_SCM_BASE || process.env.EVENT_BEFORE;
-    try {
-      execFileSync("git", ["cat-file", "-e", `${base}^{commit}`], { stdio: "ignore" });
-      execFileSync("git", ["diff", "--quiet", base, "HEAD", "--", ...NATIVE_ROOT_FILES]);
-    } catch {
-      // A changed root file, or a base outside the shallow clone: run the native checks.
-      native = true;
-    }
-  }
+  const native = full || suiteBuilds > 0 || changed(NATIVE_ROOT_FILES);
+  const delivery = deliveryJobs({
+    full,
+    suite: suiteBuilds > 0,
+    relay:
+      full || taskCount(dry(["test", ...affected, "--filter=@jeswr/app-notification-relay"])) > 0,
+    changed,
+  });
   const matrix = JSON.stringify({ include: plannedShards(SHARDS, counts) });
   // The merged Suite coverage check runs when the Suite shards do.
-  const lines = [`matrix=${matrix}`, `native=${native}`, `suite=${suiteBuilds > 0}`];
+  const lines = [
+    `matrix=${matrix}`,
+    `native=${native}`,
+    `suite=${suiteBuilds > 0}`,
+    `delivery=${JSON.stringify(delivery)}`,
+  ];
   for (const [name, count] of counts) console.log(`${name}: ${count} tasks`);
   console.log(lines.join("\n"));
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join("\n")}\n`);

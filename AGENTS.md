@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # AGENTS.md — solid-sdk
 
@@ -16,7 +17,7 @@ design + inventory + phasing lives in:
 [`decisions/0001-monorepo-architecture.md`](decisions/0001-monorepo-architecture.md)
 (imported from `prod-solid-server/decisions/0022`, the ADR of record).
 
-**Current state:** 112 workspace packages and 22 applications are present. The original
+**Current state:** 116 workspace packages and 22 applications are present. The original
 forty packages and thirteen applications were imported with full history; later workspace
 additions are inventoried in `suite.json`. Maintainer-directed packages include
 `@jeswr/synthetic-rdf`, `@jeswr/solid-seed`, and the shared security-critical LDP listing
@@ -36,7 +37,10 @@ package plan or explicit maintainer direction.
    in `tools/*`. App names are `@jeswr/app-<slug>` except App Store (`@jeswr/app-store`). Internal
    deps are `workspace:*` — never `github:` pins between workspace members. One lockfile
    (`pnpm-lock.yaml`); workspace guards reject app-local locks, non-private apps, naming drift,
-   non-workspace SDK edges, and `git+ssh://` lockfile entries.
+   non-workspace SDK edges, `git+ssh://` and scp-style GitHub lockfile entries.
+   `check:app-workspace` compares `suite.json` with manifest names and paths in both
+   directions. The package inventory also includes the storage-conformance and
+   fetch-rdf-engine-tests tools. The counts above exclude tools and nested web projects.
 2. **`dist/` is never committed here.** It is gitignored and built fresh. The committed-dist
    convention lives in the **mirrors** (rule 3). Biome, Vitest, and Turbo come from the root.
 3. **Mirror publishing keeps every `github:jeswr/<pkg>#<sha>` pin working.**
@@ -63,6 +67,15 @@ package plan or explicit maintainer direction.
    excluded from `rest` in the same change. roborev
    reviews every commit (`.roborev.toml`: codex / gpt-5.6-sol, min severity low); read verdicts
    and address findings.
+
+The CI gate also requires the live jobs selected by `scripts/gate-plan.mjs`. Suite changes
+run browser smoke tests against the production fixture build and the local CSS sign-in
+server, plus the Tasks integration on a separate writable CSS root. Scheduled and manual
+runs cover all six width/theme combinations, visual checks and Home request capabilities.
+Relay changes run `test:redis-live` and `test:e2e` on separate runners. Each job records
+counts and skipped scenarios in its summary and saves a `delivery-*` artifact. The
+extension workflow checks Home's writers on Suite changes because the relative import
+is outside Turbo's dependency graph.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->

@@ -1,6 +1,7 @@
 # AUTHORED-BY Claude Fable 5
-# The workspace gate. It runs the same checks as `pnpm run gate`, split across parallel
-# runners (see the `shard` job). Run `pnpm run gate` locally before a push.
+# AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+# The workspace gate runs the Turbo checks in parallel shards, plus native export,
+# browser and live checks on dedicated runners. Run `pnpm run gate` locally before a push.
 name: gate
 
 on:
@@ -23,7 +24,7 @@ concurrency:
 
 jobs:
   # AUTHORED-BY Claude Opus 5.5
-  # Which shards have any task to run, and whether the native Suite export is affected
+  # Which shards, native export and browser/live checks are affected
   # (scripts/gate-plan.mjs). A shard with nothing to run is not started, which keeps
   # runners free for the jobs that do; the shard list lives in that script.
   plan:
@@ -33,6 +34,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       native: ${{ steps.plan.outputs.native }}
       suite: ${{ steps.plan.outputs.suite }}
+      delivery: ${{ steps.plan.outputs.delivery }}
     steps:
       # AUTHORED-BY Claude Opus 5.5
       # The plan reads only the root files, the workspace manifests and their turbo.json
@@ -200,18 +202,131 @@ jobs:
       - name: Merge the shards and check coverage thresholds
         run: pnpm --filter @jeswr/app-suite exec vitest run --merge-reports --coverage
 
+  # Separate runners for each browser project, writable CSS, Redis and push e2e.
+  # A failure in one must not cancel another or prevent its report from being saved.
+  delivery:
+    needs: [plan]
+    if: needs.plan.outputs.delivery != '[]'
+    name: delivery (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 180 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.delivery) }}
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build dependencies for the selected app
+        env:
+          APP: ${{ startsWith(matrix.name, 'relay-') && '@jeswr/app-notification-relay' || '@jeswr/app-suite' }}
+        run: pnpm exec turbo run build --filter="${APP}^..." --concurrency=4
+      - name: Install the executable used by the throwaway Unix socket fixture
+        if: matrix.name == 'relay-redis'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends redis-server
+          redis-server --version
+      - name: Required live Redis contract
+        if: matrix.name == 'relay-redis'
+        run: >-
+          pnpm --filter @jeswr/app-notification-relay run test:redis-live
+          --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/results.json"
+      - name: Push e2e with local CSS and fake providers
+        if: matrix.name == 'relay-e2e'
+        run: |
+          openssl version
+          pnpm --filter @jeswr/app-notification-relay run test:e2e \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/results.json"
+      - name: Tasks integration with a fresh writable CSS root
+        if: matrix.name == 'tasks-css'
+        run: node scripts/test-tasks-css.mjs "$RUNNER_TEMP/results.json"
+      - name: Install the Suite's pinned Chromium
+        if: matrix.config
+        run: pnpm --filter @jeswr/app-suite exec playwright install --with-deps chromium
+      - name: Run Suite browser scenarios
+        if: matrix.config
+        working-directory: apps/suite
+        env:
+          CONFIG: ${{ matrix.config }}
+          PROJECT: ${{ matrix.project }}
+          SPECS: ${{ matrix.specs }}
+          MATRIX: "1"
+          # Allow time after a Playwright timeout for JSON finalization and upload.
+          LIMIT_MS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8700000 || 1800000 }}
+          SUITE_TEST_CAPS: ${{ matrix.caps || '{}' }}
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/results.json
+        run: |
+          args=()
+          if [[ -n "$PROJECT" ]]; then args+=("--project=$PROJECT"); fi
+          if [[ -n "$SPECS" ]]; then
+            read -ra files <<< "$SPECS"
+            for file in "${files[@]}"; do test -f "$file"; done
+            args+=("${files[@]}")
+          fi
+          if [[ "$CONFIG" == playwright.css.config.ts ]]; then
+            # CSS owns its Next dev server and issuer. Never retain login traces.
+            args+=(--trace=off)
+          else
+            # A cold production build alone can consume the config's five-minute
+            # webServer startup budget. Build once, with the config's fixture env.
+            export SUITE_E2E=1 NEXT_PUBLIC_DEV_FIXTURES=1 NEXT_PUBLIC_SUITE_MCP_URL=https://mcp.example/mcp
+            pnpm exec next build --webpack
+            node_modules/.bin/next start --hostname 127.0.0.1 -p 3210 &
+            server=$!
+            trap 'kill "$server"' EXIT
+            deadline=$((SECONDS + 90))
+            until curl -fs --max-time 5 -o /dev/null http://127.0.0.1:3210/dev/components; do
+              kill -0 "$server"
+              test "$SECONDS" -lt "$deadline"
+              sleep 1
+            done
+            export SUITE_E2E_REUSE_SERVER=1
+          fi
+          pnpm exec playwright test --config="$CONFIG" --reporter=list,json \
+            --retries=0 --forbid-only --fail-on-flaky-tests --update-snapshots=none \
+            --global-timeout="$LIMIT_MS" "${args[@]}"
+      - name: Record executed, failed and skipped scenarios
+        if: always()
+        env:
+          CHECK: ${{ matrix.name }}
+        run: node scripts/delivery-report.mjs "$CHECK" "$RUNNER_TEMP/results.json" "$GITHUB_STEP_SUMMARY"
+      - name: Save scenario outcomes and browser evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: delivery-${{ matrix.name }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            artifacts/delivery/
+            artifacts/playwright/
+            !artifacts/playwright/SH-11/**
+            artifacts/screens/
+            apps/suite/test-results/
+
   # The single result for the whole gate: green only when every planned job is.
   gate:
-    needs: [plan, shard, suite-native, suite-coverage]
+    needs: [plan, shard, suite-native, suite-coverage, delivery]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # suite-coverage and suite-native may be skipped only when the plan said the Suite or
-      # its native export is unaffected. Each check sets `failed` explicitly: bash's errexit
+      # Optional jobs may be skipped only when the plan found no affected input.
+      # Each check sets `failed` explicitly: bash's errexit
       # does not stop on a failing test inside an `||` list, which once let a red
       # suite-coverage through as a green gate.
-      - name: Require the plan, every planned shard and the Suite checks to pass
+      - name: Require the plan and every planned job to pass
         env:
           PLAN: ${{ needs.plan.result }}
           SHARD: ${{ needs.shard.result }}
@@ -219,6 +334,8 @@ jobs:
           NATIVE: ${{ needs.suite-native.result }}
           PLANNED_SUITE: ${{ needs.plan.outputs.suite }}
           PLANNED_NATIVE: ${{ needs.plan.outputs.native }}
+          DELIVERY: ${{ needs.delivery.result }}
+          PLANNED_DELIVERY: ${{ needs.plan.outputs.delivery != '[]' }}
         run: |
           failed=0
           require() { if [ "$2" != success ]; then echo "::error::$1 is $2"; failed=1; fi; }
@@ -230,6 +347,7 @@ jobs:
           require shard "$SHARD"
           optional suite-coverage "$COVERAGE" "$PLANNED_SUITE"
           optional suite-native "$NATIVE" "$PLANNED_NATIVE"
+          optional delivery "$DELIVERY" "$PLANNED_DELIVERY"
           exit "$failed"
 
   # AUTHORED-BY Codex GPT-6
