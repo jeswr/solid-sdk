@@ -4,7 +4,7 @@
  * Contact editor — create (no `?id=`) or edit/delete an existing contact
  * (`?id=` = the contact's resource URL). A query parameter rather than a path
  * segment so the page prerenders under `output: "export"`. A name is required;
- * email / phone / note are optional. Conditional writes use the read ETag
+ * organization / email / phone / note are optional. Conditional writes use the read ETag
  * (412 → reopen).
  */
 import { Suspense, useEffect, useState } from "react";
@@ -43,6 +43,7 @@ function ContactEditor() {
   const { data: item, loading, error } = useItem(store, url);
 
   const [fn, setFn] = useState("");
+  const [organization, setOrganization] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [note, setNote] = useState("");
@@ -54,6 +55,7 @@ function ContactEditor() {
   useEffect(() => {
     if (item) {
       setFn(item.data.fn);
+      setOrganization(item.data.organization ?? "");
       setEmail(item.data.email ?? "");
       setPhone(item.data.phone ?? "");
       setNote(item.data.note ?? "");
@@ -81,6 +83,7 @@ function ContactEditor() {
       }
       const contact: Contact = {
         fn: fn.trim(),
+        organization: organization.trim() || undefined,
         email: email.trim() || undefined,
         phone: phone.trim() || undefined,
         note: note.trim() || undefined,
@@ -153,6 +156,16 @@ function ContactEditor() {
               placeholder="Full name"
               required
               autoFocus={isNew}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="contact-organization">Organization (optional)</Label>
+            <Input
+              id="contact-organization"
+              autoComplete="organization"
+              value={organization}
+              onChange={(e) => setOrganization(e.target.value)}
             />
           </div>
 

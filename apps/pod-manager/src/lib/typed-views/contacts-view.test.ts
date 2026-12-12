@@ -1,4 +1,7 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+import { buildPerson, parsePerson, personSubject } from "@jeswr/solid-task-model/contacts";
+import { CONTACT_FIELDS } from "../forms/edit-map.js";
+import { applyFieldEdits, readFieldValue } from "../forms/subject-edit.js";
 import { describe, it, expect } from "vitest";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { buildContact } from "../contacts.js";
@@ -92,4 +95,21 @@ describe("contactsViewer.extract", () => {
     expect(items[0].name).toBe(`${URL}#it`);
     expect(items[0].email).toBe("x@y.z");
   });
+});
+
+it("shows DAV organizations and changes only that field in the typed editor", () => {
+  const card = { name: "Ada", organization: "Research", emails: ["mailto:a@example.org"], phones: ["tel:+44123"], note: "Keep" };
+  const ds = buildPerson(URL, card);
+  const extract = () => contactsViewer.extract(buildViewerContext(URL, ds)).items[0];
+  expect(extract()).toMatchObject({ organization: "Research", email: "a@example.org" });
+  for (const [mode, value] of [["mailto", "a@example.org"], ["tel", "+44123"]]) {
+    const field = CONTACT_FIELDS.find((f) => f.mode === mode)!;
+    expect(readFieldValue(ds, personSubject(URL), field)).toBe(value);
+  }
+  const next = applyFieldEdits(ds, personSubject(URL), CONTACT_FIELDS, {
+    "http://www.w3.org/2006/vcard/ns#organization-name": "Design",
+  });
+  expect(parsePerson(URL, next)).toMatchObject({ ...card, organization: "Design" });
+  const missing = buildContact(URL, { fn: "Bob" });
+  expect(contactsViewer.extract(buildViewerContext(URL, missing)).items[0].organization).toBeUndefined();
 });

@@ -100,3 +100,11 @@ describe("resolveWebIdOption", () => {
     expect(opt).toEqual({ webId: BOB, label: BOB, source: "webid" });
   });
 });
+
+it("finds contacts by organization and still shows the email", () => {
+  const people = buildPeopleOptions({
+    contacts: [{ webId: BOB, name: "Bob", organization: "Research", email: "bob@example.org" }],
+    friends: [CAROL],
+  });
+  expect(filterPeople(people, "research").map((option) => option.detail)).toEqual(["Research · bob@example.org"]);
+});

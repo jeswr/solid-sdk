@@ -1,3 +1,5 @@
+import { buildPerson, parsePerson } from "@jeswr/solid-task-model/contacts";
+import { readResource, writeResource } from "./pod-data.js";
 import { describe, it, expect } from "vitest";
 import {
   parseContact,
@@ -87,5 +89,48 @@ describe("contactsStore (I/O)", () => {
     await store.remove(created);
     items = await store.list();
     expect(items).toHaveLength(0);
+  });
+});
+
+describe("contact organizations", () => {
+  it("keeps organization separate from notes and omits missing or blank names", () => {
+    const contact = { fn: "Ada", organization: "Analytical Engines", note: "Conference" };
+    expect(parseContact(url, buildContact(url, contact))).toMatchObject(contact);
+    for (const organization of [" ", undefined]) {
+      const parsed = parseContact(url, buildContact(url, { ...contact, organization }));
+      expect(parsed?.fn).toBe("Ada");
+      expect(parsed?.organization).toBeUndefined();
+    }
+  });
+
+  it("updates a DAV #this contact in place without dropping other values", async () => {
+    const fetchImpl = createMemoryPod().fetch;
+    const store = contactsStore({ podRoot: TEST_POD_ROOT, webId: TEST_WEBID, fetchImpl });
+    const card = {
+      name: "Ada", organization: "Engine Co.", note: "Keep",
+      emails: ["mailto:a@example.org", "mailto:b@example.org"], phones: ["tel:+44123"],
+      webId: "https://ada.example/profile#me", inAddressBook: `${TEST_POD_ROOT}contacts/index.ttl#this`,
+    };
+    await writeResource(url, buildPerson(url, card), { fetchImpl, createOnly: true });
+    const first = (await store.read(url))!;
+    expect(first?.data).toEqual({
+      fn: card.name, organization: card.organization, note: card.note, email: "a@example.org",
+      phone: "+44123", webId: card.webId,
+    });
+    const read = async () => parsePerson(url, (await readResource(url, fetchImpl)).dataset);
+    const { organization: old, ...rest } = first.data;
+    const renamed = await store.update(url, { ...rest, fn: "Ada L." }, first.etag);
+    expect(await read()).toMatchObject({ ...card, name: "Ada L.", organization: old });
+    const updated = await store.update(url, { ...rest, organization: "New" }, renamed.etag);
+    expect(await read()).toMatchObject({ ...card, organization: "New" });
+    await expect(store.update(url, first.data, first.etag)).rejects.toMatchObject({ status: 412 });
+    await store.update(url, {
+      ...rest, organization: undefined, email: "new@example.org", phone: undefined, webId: undefined,
+    }, updated.etag);
+    const cleared = await read();
+    expect(cleared).toMatchObject({ name: "Ada", emails: ["mailto:new@example.org", "mailto:b@example.org"], note: "Keep" });
+    expect(cleared?.organization).toBeUndefined();
+    expect(cleared?.phones).toBeUndefined();
+    expect(cleared?.webId).toBeUndefined();
   });
 });

@@ -126,6 +126,10 @@ receive the title and a link via their Solid inbox, when available. A selection
 applies to one save. The editor never infers recipients from the description.
 Notifications grant no access. If delivery fails, the saved issue remains in the pod.
 
+Contacts shows the optional organization on local and DAV cards. It maps to
+`vcard:organization-name` and the first component of vCard `ORG`. Import keeps
+additional organizational units alongside the note.
+
 ### Running the two-app task test
 
 Run from the workspace root with Node 24. The ordinary Vitest run uses the

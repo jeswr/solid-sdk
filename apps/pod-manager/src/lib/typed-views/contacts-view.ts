@@ -13,22 +13,18 @@
  * renders as a profile-card list — avatar + name + email/phone actions, no raw
  * triples and no raw URLs.
  */
+import { VCARD_FN } from "@jeswr/solid-task-model";
 import type { DatasetCore, Quad } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { ProfileAgent } from "../profile-agent.js";
-import { stripScheme } from "../contacts.js";
+import { CONTACT_CLASS, ContactDoc, stripScheme } from "../contacts.js";
 import type { TypedViewer, ViewerContext } from "./types.js";
 
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-const VCARD = "http://www.w3.org/2006/vcard/ns#";
 const FOAF = "http://xmlns.com/foaf/0.1/";
 
-/** The class a first-party contact is stamped with (`contacts.ts CONTACT_CLASS`). */
-const CONTACT_CLASS = `${VCARD}Individual`;
 /** Avatar-bearing sibling shape. */
 const PERSON_CLASS = `${FOAF}Person`;
-/** Signature predicate that identifies an (even untyped) contact subject. */
-const VCARD_FN = `${VCARD}fn`;
 
 /** A single contact ready to render — plain + serialisable, no RDF terms. */
 export interface ContactCard {
@@ -36,6 +32,7 @@ export interface ContactCard {
   id: string;
   /** Display name via the `ProfileAgent` fallback chain; never empty. */
   name: string;
+  organization?: string;
   /** Remote avatar IRI if the subject carries one (profiles do; contacts rarely). */
   avatarUrl?: string;
   /** Bare email for display (no `mailto:`). */
@@ -84,48 +81,14 @@ function contactSubjects(dataset: DatasetCore): string[] {
   return [...subjects];
 }
 
-/** Read the raw `vcard:hasEmail` / `vcard:hasTelephone` IRIs off a subject. */
-function objectIri(
-  dataset: DatasetCore,
-  subject: string,
-  predicate: string,
-): string | undefined {
-  for (const quad of dataset as Iterable<Quad>) {
-    if (
-      quad.subject.value === subject &&
-      quad.predicate.value === predicate &&
-      quad.object.termType === "NamedNode"
-    ) {
-      return quad.object.value;
-    }
-  }
-  return undefined;
-}
-
-/** Free-text note off a subject (`vcard:note`). */
-function objectLiteral(
-  dataset: DatasetCore,
-  subject: string,
-  predicate: string,
-): string | undefined {
-  for (const quad of dataset as Iterable<Quad>) {
-    if (
-      quad.subject.value === subject &&
-      quad.predicate.value === predicate &&
-      quad.object.termType === "Literal"
-    ) {
-      return quad.object.value;
-    }
-  }
-  return undefined;
-}
-
 /** Extract one card from a contact subject, reusing `ProfileAgent` for name/avatar. */
 function extractCard(dataset: DatasetCore, subject: string): ContactCard {
   const agent = new ProfileAgent(subject, dataset, DataFactory);
-  const emailUri = objectIri(dataset, subject, `${VCARD}hasEmail`);
-  const phoneUri = objectIri(dataset, subject, `${VCARD}hasTelephone`);
+  const contact = new ContactDoc(subject, dataset, DataFactory);
+  const emailUri = contact.emails[0];
+  const phoneUri = contact.phones[0];
   return {
+    organization: contact.organizationName,
     id: subject,
     name: agent.displayName, // foaf:name → schema:name → vcard:fn → … → the IRI
     avatarUrl: agent.avatarUrl,
@@ -133,7 +96,7 @@ function extractCard(dataset: DatasetCore, subject: string): ContactCard {
     emailUri,
     phone: stripScheme(phoneUri),
     phoneUri,
-    note: objectLiteral(dataset, subject, `${VCARD}note`),
+    note: contact.noteText,
   };
 }
 

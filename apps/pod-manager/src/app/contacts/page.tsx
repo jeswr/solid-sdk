@@ -170,7 +170,7 @@ function ContactRow({ contact }: { contact: StoredItem<Contact> }) {
   const c = contact.data;
   const href = `/contacts/edit?id=${encodeURIComponent(contact.url)}`;
   const name = c.fn.trim() || "Unnamed contact";
-  const detail = c.email || c.phone;
+  const detail = [c.organization, c.email || c.phone].filter(Boolean).join(" · ");
 
   return (
     <Link
@@ -191,7 +191,7 @@ function ContactRow({ contact }: { contact: StoredItem<Contact> }) {
           ) : c.phone ? (
             <Phone className="size-3 shrink-0" aria-hidden="true" />
           ) : null}
-          {detail ?? "No contact details"}
+          {detail || "No contact details"}
         </span>
       </span>
     </Link>

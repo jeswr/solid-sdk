@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { fetchRdf } from "@jeswr/fetch-rdf";
-import { WebIdDataset } from "@solid/object";
+import { Contact } from "@jeswr/solid-task-model/contacts";
+import { OptionalFrom, TermAs, TermWrapper } from "@rdfjs/wrapper";
+import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
 
 /** A person rendered as a contact card: display name + avatar, not a raw WebID. */
@@ -11,6 +13,7 @@ export interface Person {
   /** Display name from the profile (foaf:name chain), else the WebID host. */
   name: string;
   avatarUrl?: string;
+  organization?: string;
 }
 
 export const shortWebId = (webId: string): string => {
@@ -32,6 +35,15 @@ export const initialsOf = (name: string): string =>
 // components; in-flight requests are deduplicated.
 const cache = new Map<string, Promise<Person>>();
 
+/** A malformed optional profile term must not mask the other fields. */
+function profileText(read: () => string | null | undefined): string | undefined {
+  try {
+    return read()?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Fetch (cached) a WebID's display profile. Never rejects — falls back to the host. */
 export function getPerson(webId: string, fetchImpl?: typeof fetch): Promise<Person> {
   const cached = cache.get(webId);
@@ -39,8 +51,22 @@ export function getPerson(webId: string, fetchImpl?: typeof fetch): Promise<Pers
   const pending = (async (): Promise<Person> => {
     try {
       const { dataset } = await fetchRdf(webId, fetchImpl ? { fetch: fetchImpl } : undefined);
-      const agent = new WebIdDataset(dataset, DataFactory).mainSubject;
-      return { webId, name: agent?.name ?? shortWebId(webId), avatarUrl: agent?.photoUrl ?? undefined };
+      // Profiles may describe several people. Read the requested subject,
+      // including DAV #this cards without a Solid identity provider.
+      const agent = new Agent(webId, dataset, DataFactory);
+      const contact = new Contact(webId, dataset, DataFactory);
+      // Some older profiles use an HTTP(S) literal for the photo.
+      const legacyPhoto = profileText(() => agent.photoUrl);
+      // LiteralAs.string also coerces IRIs to strings. Only display a literal organization.
+      const org = OptionalFrom.subjectPredicate(
+        contact, "http://www.w3.org/2006/vcard/ns#organization-name", TermAs.instance(TermWrapper),
+      );
+      return {
+        webId,
+        name: profileText(() => contact.name) ?? profileText(() => agent.foafName) ?? shortWebId(webId),
+        avatarUrl: contact.photo ?? (legacyPhoto && /^https?:\/\//i.test(legacyPhoto) ? legacyPhoto : undefined),
+        organization: org?.termType === "Literal" ? profileText(() => contact.organization) : undefined,
+      };
     } catch {
       return { webId, name: shortWebId(webId) };
     }
