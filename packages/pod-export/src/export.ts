@@ -174,6 +174,7 @@ export async function exportPod(options: ExportPodOptions): Promise<ExportManife
                 );
               }
             } catch (error) {
+              if (signal.aborted) cancel(response);
               signal.throwIfAborted();
               entry.error = exportError(error);
             }

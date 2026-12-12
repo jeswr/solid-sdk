@@ -87,9 +87,33 @@ export function createPodFetch(options: {
   const transport = refuseRedirects(options.fetch);
   return async (input, init) => {
     const url = canonical(input instanceof Request ? input.url : String(input));
-    const signal = options.signal ?? init?.signal ?? undefined;
+    // Keep the checked URL as the transport input. Request fields are prototype getters,
+    // so spreading a Request into init would silently turn even a HEAD into a GET.
+    const request = input instanceof Request ? new Request(input, init) : undefined;
+    const individual = request?.signal ?? init?.signal ?? undefined;
+    const signal =
+      options.signal && individual && options.signal !== individual
+        ? AbortSignal.any([options.signal, individual])
+        : (options.signal ?? individual);
     signal?.throwIfAborted();
-    const pending = transport(url, { ...init, signal }).then((response) => {
+    const forwarded = request
+      ? {
+          method: request.method,
+          headers: request.headers,
+          // Keepalive only allows buffered bodies. Forwarding request.body as
+          // a ReadableStream would make even a small string POST invalid.
+          body: request.keepalive && request.body ? await request.arrayBuffer() : request.body,
+          duplex: "half",
+          cache: request.cache,
+          credentials: request.credentials,
+          integrity: request.integrity,
+          keepalive: request.keepalive,
+          mode: request.mode,
+          referrer: request.referrer,
+          referrerPolicy: request.referrerPolicy,
+        }
+      : init;
+    const pending = transport(url, { ...forwarded, signal }).then((response) => {
       try {
         signal?.throwIfAborted();
         if (

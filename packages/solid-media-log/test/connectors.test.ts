@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { Provenance } from "@jeswr/pod-connectors/core/provenance";
 import { Book, VideoGame, WatchAction } from "@jeswr/pod-connectors/core/vocab";
 import { DataFactory, Store } from "n3";
@@ -67,6 +68,8 @@ it.each([
   ["currently-reading", "in-progress"],
   ["to-read", "want"],
   ["did-not-finish", "abandoned"],
+  ["dnf", "abandoned"],
+  ["paused", "in-progress"],
   ["unknown", "want"],
 ])("maps Goodreads shelf %s", (shelf, status) => {
   const store = new Store();
@@ -106,11 +109,48 @@ it("keeps unknown Netflix completion dates absent and drops invalid ratings", ()
   const store = new Store();
   const watch = new WatchAction("https://pod.example/w", store, DataFactory).mark();
   watch.name = "Show";
+  new Provenance(watch.value, store, DataFactory).derivedFrom.add(
+    "urn:solid:connector:netflix:export",
+  );
   const book = new Book("https://pod.example/b", store, DataFactory).mark();
   book.name = "Book";
   book.ratingValue = 5.25;
-  expect(connectorEntries(store)[0]?.data.finished).toBeUndefined();
-  expect(connectorEntries(store)[1]?.data.rating).toBeUndefined();
+  expect(connectorEntries(store)).toMatchObject([
+    { id: watch.value, data: { source: "Netflix", finished: undefined } },
+    { id: book.value, data: { kind: "book", rating: undefined } },
+  ]);
+});
+it.each([
+  's:url "not an IRI"',
+  's:ratingValue "bad"',
+])("isolates malformed optional %s from neighbouring books", async (field) => {
+  const dataset = await parseRdf(
+    `@prefix s: <https://schema.org/> .
+       <#one> a s:Book; s:name "First"; ${field} .
+       <#two> a s:Book; s:name "Second" .`,
+    "text/turtle",
+    { baseIRI: "https://pod.example/books" },
+  );
+  expect(connectorEntries(dataset).map(({ data }) => data)).toMatchObject([
+    {
+      title: "First",
+      origin: "https://pod.example/books#one",
+      rating: undefined,
+      creator: undefined,
+    },
+    { title: "Second" },
+  ]);
+});
+it("ignores malformed Netflix timestamps", async () => {
+  const dataset = await parseRdf(
+    `@prefix s: <https://schema.org/> .
+     <#one> a s:WatchAction; s:name "Film"; s:url <https://www.netflix.com/title/123>; s:startTime "bad" .`,
+    "text/turtle",
+    { baseIRI: "https://pod.example/watches" },
+  );
+  expect(connectorEntries(dataset)).toMatchObject([
+    { data: { title: "Film", finished: undefined } },
+  ]);
 });
 
 it("keeps generic typed works separate from provider attribution", () => {

@@ -43,10 +43,11 @@ export function validateScene(value: unknown): asserts value is Scene {
   const seen = new Set<object>();
   while (stack.length) {
     const entry = stack.pop() as { value: unknown; depth: number };
-    if (++count > LIMITS.nodes || entry.depth > LIMITS.depth) fail("document complexity limit");
+    if (++count > LIMITS.nodes) fail("document complexity limit");
     const v = entry.value;
     if (typeof v === "number" && !Number.isFinite(v)) fail("non-finite number");
     if (v && typeof v === "object") {
+      if (entry.depth >= LIMITS.depth) fail("nesting is too deep");
       if (seen.has(v)) fail("cyclic or shared object");
       seen.add(v);
       if (

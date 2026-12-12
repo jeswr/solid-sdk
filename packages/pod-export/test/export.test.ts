@@ -98,6 +98,110 @@ async function archive(
 }
 
 describe("inventory", () => {
+  it("does not silently accept a partial container representation", async () => {
+    const server = pod({ "": { members: ["child"], get: 206 }, child: {} });
+    const result = await planExport({ fetch: server.fetch, root });
+    expect(result.resources).toMatchObject([{ url: root, error: { status: 206 } }]);
+    expect(server.calls.map(({ url }) => url)).toEqual([root, root]);
+  });
+
+  it("rejects an abort while an injected listing reader is stalled", async () => {
+    const controller = new AbortController();
+    const pending = inventoryPod({
+      root,
+      signal: controller.signal,
+      fetch: pod({ "": {} }).fetch,
+      readMembers: () => {
+        controller.abort();
+        return new Promise(() => {});
+      },
+    });
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("honours cancellation from the last progress callback and with no selected entries", async () => {
+    const controller = new AbortController();
+    const options = { root, signal: controller.signal, fetch: pod({ "": { members: [] } }).fetch };
+    await expect(
+      inventoryPod({ ...options, onProgress: () => controller.abort() }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    await expect(inventoryPod({ ...options, include: [] })).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
+  it("exports primary members even if their auxiliary links point back to them", async () => {
+    const { fetch } = pod({
+      "": { members: ["a", "self"] },
+      a: { body: "original", link: "<a.meta>; rel=describedby" },
+      "a.meta": { body: "metadata", link: "<a>; rel=describedby" },
+      self: { body: "self", link: "<self>; rel=describedby" },
+    });
+    const { files } = await archive(fetch);
+    expect(files["pod/a"]).toEqual(text.encode("original"));
+    expect(files["pod/a.meta"]).toEqual(text.encode("metadata"));
+    expect(files["pod/self"]).toEqual(text.encode("self"));
+  });
+
+  it("cancels an open resource when an auxiliary probe is aborted", async () => {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      if (init?.method === "HEAD") {
+        controller.abort();
+        return new Promise(() => {});
+      }
+      return new Response(new ReadableStream({ cancel }), {
+        headers: { link: "<a.meta>; rel=describedby" },
+      });
+    };
+    await expect(archive(fetch, plan(["a"]), { signal: controller.signal })).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("preserves Request options and explicit overrides at the scoped fetch boundary", async () => {
+    const requests: Request[] = [];
+    const scoped = createPodFetch({
+      root,
+      fetch: async (input, init) => {
+        requests.push(new Request(input, init));
+        return new Response();
+      },
+    });
+    await scoped(new Request(root, { method: "HEAD", headers: { accept: "text/turtle" } }));
+    expect(requests[0]?.method).toBe("HEAD");
+    expect(requests[0]?.headers.get("accept")).toBe("text/turtle");
+    await scoped(new Request(root, { method: "POST", body: "payload" }), { method: "PUT" });
+    expect(requests[1]?.method).toBe("PUT");
+    expect(await requests[1]?.text()).toBe("payload");
+    await scoped(new Request(root), { method: "POST", body: "buffered", keepalive: true });
+    expect(requests[2]?.keepalive).toBe(true);
+    expect(await requests[2]?.text()).toBe("buffered");
+    await expect(scoped(new Request(root, { signal: AbortSignal.abort() }))).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(requests).toHaveLength(3);
+  });
+
+  it("observes request cancellation alongside a session signal", async () => {
+    const session = new AbortController();
+    const request = new AbortController();
+    const scoped = createPodFetch({
+      root,
+      signal: session.signal,
+      fetch: async () => {
+        request.abort();
+        return new Response();
+      },
+    });
+    await expect(scoped(root, { signal: request.signal })).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(session.signal.aborted).toBe(false);
+  });
+
   it("walks breadth first, deduplicates aliases, estimates HEAD bytes, and records unknown sizes", async () => {
     const server = pod({
       "": { members: ["a/", "b/", "same", "same#alias"] },
@@ -715,9 +819,12 @@ it("ignores errors from best-effort body cancellation", async () => {
     }),
   ).rejects.toMatchObject({ name: "AbortError" });
 });
-it("filters auxiliary chains and shared ACLs when reusing a plan", async () => {
+it.each([
+  true,
+  false,
+])("filters shared ACL chains even if auxiliaries are listed first (%s)", async (first) => {
   const server = pod({
-    "": { members: ["a", "b", "shared", "a.acl"] },
+    "": { members: first ? ["shared", "a.acl", "a", "b"] : ["a", "b", "shared", "a.acl"] },
     a: { link: "<shared>; rel=acl, <a.acl>; rel=acl" },
     b: { link: "<shared>; rel=acl, <b.acl>; rel=acl" },
     shared: { link: "<shared.meta>; rel=describedby" },

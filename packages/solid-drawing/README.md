@@ -92,11 +92,8 @@ mode for xsd:dateTime fields"):
   `xsd:string`; the facade's typed view preserves other literals' lexical values.
 - A lexical mode for `xsd:dateTime`: generated fields project `Date`. The facade
   validates strings with the runtime's strict XSD validator and uses its writer,
-  preserving the public string type. Zoneless strings are interpreted as UTC on both
-  read and write, including lexical re-reads that bypass the runtime's local-time Date.
-  This UTC handling is a temporary copy: the same fix in `@jeswr/model-runtime`
-  (reading zoneless `xsd:dateTime` as UTC for every generated model) is in review, and
-  the facade's `date()`/zoneless re-read are removed once it lands.
+  preserving the public string type. The runtime reads zoneless values as UTC
+  and maps the XSD year `-0000` to `0000` on both reads and writes.
 
 Runtime `iriScheme` guards normalize URLs, whereas drawing preserves lexical RDF
 identity. The facade keeps the existing write guards; config omits scheme guards.
@@ -129,7 +126,7 @@ Every behavior change from the hand-written model is pinned in
 | Change | Pinned test |
 | --- | --- |
 | Malformed, impossible or out-of-JS-range `xsd:dateTime` timestamps drop on both read and write. Previously any lexical form with that datatype was retained/written. | `drops malformed typed timestamps on reads and writes` |
-| Timestamp strings use canonical UTC with millisecond precision. Offsets normalize to UTC; missing zones are interpreted as UTC regardless of the host time zone. Excess fractional digits truncate; expanded/negative years use valid XSD spelling. Re-serialising a scene (for example after a title edit) rewrites existing timestamps to UTC with milliseconds. Previously timestamp strings retained their original lexical spelling. | `projects timestamp strings to canonical UTC at millisecond precision`; `interprets zoneless timestamps as UTC on reads and writes in %s` |
+| Timestamp strings use canonical UTC with millisecond precision. Offsets normalize to UTC; missing zones are interpreted as UTC regardless of the host time zone. Excess fractional digits truncate; expanded/negative years use valid XSD spelling. Signed zero years normalise to `0000` even without a time zone. Re-serialising a scene (for example after a title edit) rewrites existing timestamps to UTC with milliseconds. Previously timestamp strings retained their original lexical spelling. | `projects timestamp strings to canonical UTC at millisecond precision`; `interprets zoneless timestamps as UTC on reads and writes in %s` |
 | Types reaching the canonical or legacy Scene class through data-graph `rdfs:subClassOf` now count as scenes, using the runtime's bounded, cycle-safe walk. | `recognises data-graph subclasses of %sScene` |
 | DEL/C1 controls (U+007F–U+009F) in subjects or required canvas IRIs throw; optional IRI writes/reads drop them, and an unsafe required IRI rejects the read. The old scene model accepted these lexemes. The exported IRI helpers remain unchanged. | `rejects C1 controls in subjects/required IRIs and drops them in optional IRI writes` |
 | Unsafe or relative IRI field values on read now drop; an invalid required canvas link rejects the scene. Previously raw NamedNode values were returned. | `drops unsafe or relative IRI reads and rejects an unsafe required canvas link` |

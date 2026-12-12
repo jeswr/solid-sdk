@@ -97,6 +97,125 @@ const slug = (eventId: string) => {
 const resourceUrl = (eventId: string) => `${CONTAINER}${slug(eventId)}`;
 
 describe("importRoom — happy path", () => {
+  async function importPages(pages: MatrixMessagesResponse[]) {
+    const { fetch: writeFetch, writes } = fakeWriteFetch();
+    const { fetch: guardedFetch, reads } = fakeGuardedFetch(pages);
+    const result = await importRoom({
+      homeserverUrl: HOMESERVER,
+      accessToken: TOKEN,
+      roomId: ROOM,
+      container: CONTAINER,
+      ownerWebId: OWNER,
+      guardedFetch,
+      writeFetch,
+    });
+    return { writes, reads, result };
+  }
+
+  it("releases both write response bodies and a failed page without awaiting stream shutdown", async () => {
+    const discarded: number[] = [];
+    const response = (status: number) =>
+      new Response(
+        new ReadableStream({
+          cancel() {
+            discarded.push(status);
+            return new Promise<void>(() => {});
+          },
+        }),
+        { status },
+      );
+    let page = 0;
+    const guardedFetch = async () =>
+      ++page === 1 ? Response.json({ chunk: [plainMessage] }) : response(503);
+    let writes = 0;
+    const options = {
+      homeserverUrl: HOMESERVER,
+      accessToken: TOKEN,
+      roomId: ROOM,
+      container: CONTAINER,
+      ownerWebId: OWNER,
+      guardedFetch,
+      writeFetch: async () => response(++writes === 1 ? 201 : 200),
+    };
+    expect(await importRoom(options)).toMatchObject({ written: 1 });
+    await expect(importRoom({ ...options, writeAcl: false })).rejects.toThrow(/503/);
+    expect(discarded).toEqual([201, 200, 503]);
+  });
+
+  it("uses the earliest known redaction timestamp regardless of page order", async () => {
+    const undated = { ...redactionEvent, origin_server_ts: undefined };
+    const later = { ...redactionEvent, event_id: "$later", origin_server_ts: 1_700_000_009_000 };
+    for (const chunk of [
+      [undated, later, redactionEvent],
+      [redactionEvent, later, undated],
+    ]) {
+      const { writes } = await importPages([{ chunk }]);
+      const url = resourceUrl("$plain1:example.org");
+      const body = writes.find((write) => write.url === url)?.body;
+      if (!body) throw new Error("Missing tombstone");
+      const dataset = await parseRdf(body, "text/turtle", { baseIRI: url });
+      expect(longChatToCanonical(dataset, `${url}#it`)?.deletedAt).toBe(
+        new Date(1_700_000_004_000).toISOString(),
+      );
+    }
+  });
+
+  it("follows empty pages with a cursor and stops on a cycle", async () => {
+    const { reads, result, writes } = await importPages([
+      { chunk: [], end: "a" },
+      { chunk: [plainMessage], end: "b" },
+      { chunk: [], end: "a" },
+    ]);
+    expect(reads.map((r) => new URL(r.url).searchParams.get("from"))).toEqual([null, "a", "b"]);
+    expect(result).toMatchObject({ pages: 3, written: 1 });
+    expect(writes[1]?.url).toBe(resourceUrl("$plain1:example.org"));
+  });
+
+  it("reports a malformed page instead of silently finishing a partial import", async () => {
+    await expect(importPages([{ chunk: [plainMessage], end: "a" }, {}])).rejects.toThrow(/chunk/i);
+  });
+
+  it.each([
+    true,
+    false,
+  ])("keeps the reply edge and publication time when edits tie (reverse=%s)", async (reverse) => {
+    const edit = (id: string): MatrixEvent => ({
+      ...editMessage,
+      event_id: id,
+      sender: replyMessage.sender,
+      content: {
+        body: "* correction",
+        msgtype: "m.text",
+        "m.new_content": { body: `Correction ${id}`, msgtype: "m.text" },
+        "m.relates_to": { rel_type: "m.replace", event_id: replyMessage.event_id },
+      },
+    });
+    const events = [plainMessage, replyMessage, edit("$first"), edit("$second")];
+    const { writes } = await importPages([{ chunk: reverse ? events.reverse() : events }]);
+    const url = resourceUrl("$reply1:example.org");
+    const body = writes.find((write) => write.url === url)?.body;
+    if (!body) throw new Error("Missing reply");
+    const dataset = await parseRdf(body, "text/turtle", { baseIRI: url });
+    expect(longChatToCanonical(dataset, `${url}#it`)).toMatchObject({
+      content: "Correction $second",
+      published: new Date(1_700_000_002_000).toISOString(),
+      inReplyTo: `${resourceUrl("$plain1:example.org")}#it`,
+    });
+  });
+
+  it("uses the edit time when the original lacks a usable publication time", async () => {
+    const { writes } = await importPages([
+      { chunk: [{ ...plainMessage, origin_server_ts: null }, editMessage] },
+    ]);
+    const url = resourceUrl("$plain1:example.org");
+    const body = writes.find((write) => write.url === url)?.body;
+    if (!body) throw new Error("Missing edited message");
+    const dataset = await parseRdf(body, "text/turtle", { baseIRI: url });
+    expect(longChatToCanonical(dataset, `${url}#it`)?.published).toBe(
+      new Date(Number(editMessage.origin_server_ts)).toISOString(),
+    );
+  });
+
   it("writes the owner-only ACL first, folds each resource once, and pages to the end", async () => {
     // page1 (newest-first): the original $plain1 + a reply.
     // page2: an edit of $plain1, a redaction of $plain1, and an image (skipped).

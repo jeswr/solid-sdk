@@ -32,7 +32,7 @@ import { serialize } from "@jeswr/rdf-serialize";
 import { serializePerson } from "@jeswr/solid-task-model/contacts";
 import type { Quad } from "@rdfjs/types";
 import { Store } from "n3";
-import { findComponents, parseComponents } from "./ical.js";
+import { findComponents, getProperty, parseComponents } from "./ical.js";
 import { type MappedContact, type MappedEvent, vcardToContact, veventToEvent } from "./map.js";
 import { type DavAuth, fetchDav } from "./remote.js";
 import { EVENT_PREFIXES } from "./vocab.js";
@@ -153,7 +153,8 @@ export function defaultEventSlug(event: MappedEvent, index: number): string {
 
 /** A stable, filesystem-safe slug for a contact, derived from its `UID`. */
 export function defaultContactSlug(contact: MappedContact, index: number): string {
-  const seed = contact.uid ?? contact.data.name ?? String(index);
+  void index; // The public callback signature includes the position, but identity is stable across reordering.
+  const seed = contact.uid ?? JSON.stringify(contact.data);
   return `contact-${fnv1a(seed)}.ttl`;
 }
 
@@ -233,7 +234,7 @@ export async function importCalendar(options: ImportCalendarOptions): Promise<Im
     maxItems = Number.POSITIVE_INFINITY,
     continueOnError = false,
     conditional = "overwrite",
-    slug = defaultEventSlug,
+    slug,
   } = options;
   const base = resolveContainer(options.container);
 
@@ -253,7 +254,20 @@ export async function importCalendar(options: ImportCalendarOptions): Promise<Im
     // The subject is the resource `#it` — but we need the slug (from the UID) to
     // mint the URL, so map first with a placeholder subject, then re-key.
     const tmp = veventToEvent(vevent, { subject: "urn:placeholder" });
-    const url = resourceUrl(base, slug(tmp, count));
+    const recurrence = getProperty(vevent, "RECURRENCE-ID");
+    // An override shares its UID with the master. Without any UID, use the source
+    // component rather than the temporary RDF subject or the order of the feed.
+    const seed = !tmp.uid
+      ? JSON.stringify(vevent)
+      : recurrence
+        ? JSON.stringify([tmp.uid, recurrence.params.TZID, recurrence.value.trim()])
+        : tmp.uid;
+    const url = resourceUrl(
+      base,
+      slug && slug !== defaultEventSlug
+        ? slug(tmp, count)
+        : defaultEventSlug({ ...tmp, uid: seed }, count),
+    );
     const subject = `${url}#it`;
     const mapped = veventToEvent(vevent, { subject });
     prepared.push({ url, serialise: () => eventToTurtle(mapped.quads) });
@@ -340,6 +354,11 @@ async function runWrite(
   continueOnError: boolean,
 ): Promise<ImportResult> {
   const items: ImportItemResult[] = [];
+  const destinations = new Set<string>();
+  for (const { url } of prepared) {
+    if (destinations.has(url)) throw new Error("import: duplicate resource destination");
+    destinations.add(url);
+  }
   let written = 0;
   let failed = 0;
 
@@ -352,6 +371,7 @@ async function runWrite(
       const headers: Record<string, string> = { "content-type": "text/turtle" };
       if (conditional === "if-none-match") headers["if-none-match"] = "*";
       const res = await writeFetch(url, { method: "PUT", headers, body });
+      void res.body?.cancel().catch(() => {});
       const ok = res.status >= 200 && res.status < 300;
       items.push({ index, url, written: ok, status: res.status });
       if (ok) {

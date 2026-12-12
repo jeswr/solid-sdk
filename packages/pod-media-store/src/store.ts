@@ -349,6 +349,14 @@ export async function openMediaStore<T, I>(
     childName: string,
     signal: AbortSignal | undefined,
   ): Promise<string> {
+    return withLock(parent, signal, () => ensureChildLocked(parent, childName, signal));
+  }
+
+  async function ensureChildLocked(
+    parent: string,
+    childName: string,
+    signal: AbortSignal | undefined,
+  ): Promise<string> {
     const cacheKey = `${parent}\n${childName}`;
     const cached = children.get(cacheKey);
     if (cached !== undefined) return cached;
@@ -368,9 +376,15 @@ export async function openMediaStore<T, I>(
     return url;
   }
 
-  async function findOrCreateLibrary(signal: AbortSignal | undefined): Promise<string> {
+  function findOrCreateLibrary(signal: AbortSignal | undefined) {
+    // A server-named create cannot rely on name conflicts for mutual exclusion.
+    return withLock(storage.root, signal, () => initialiseLibrary(signal));
+  }
+
+  async function initialiseLibrary(signal: AbortSignal | undefined) {
     const known = library ?? (await discover(signal));
-    if (known !== null) return known;
+    if (known !== null) return { url: known, created: false };
+    let created = true;
     let url: string;
     if (storage.protocol === "solid") {
       try {
@@ -380,6 +394,7 @@ export async function openMediaStore<T, I>(
         const adopted = await findChild(storage.root, name, signal);
         if (adopted === undefined) throw fail("failed", "name-unavailable");
         url = adopted;
+        created = false;
       }
       for (const cls of classes) {
         await abortable(signal, typeIndex.register(cls, { container: url }, { index: "private" }));
@@ -399,7 +414,7 @@ export async function openMediaStore<T, I>(
     }
     throwIfAborted(signal);
     library = url;
-    return url;
+    return { url, created };
   }
 
   // ---- exposure --------------------------------------------------------------------------
@@ -419,8 +434,8 @@ export async function openMediaStore<T, I>(
     }
     const blocked = await creationBlock(signal);
     if (blocked === null) {
-      const url = await findOrCreateLibrary(signal);
-      return { url, created: true, exposure: await reported(url, signal), probed: url };
+      const { url, created } = await findOrCreateLibrary(signal);
+      return { url, created, exposure: await reported(url, signal), probed: url };
     }
     return {
       url: null,
@@ -456,7 +471,10 @@ export async function openMediaStore<T, I>(
 
   async function readDocument(url: string, signal: AbortSignal | undefined): Promise<Document> {
     const result = await storage.read(url, { accept: DESCRIPTION_ACCEPT, signal });
-    if (result.kind === "container") throw fail("failed", "not-a-document");
+    if (result.kind === "container") {
+      void Promise.allSettled([result.body?.cancel()]);
+      throw fail("failed", "not-a-document");
+    }
     const bytes = await readBounded(result, maxDescriptionBytes, () =>
       fail("too-large", "description-too-large"),
     );
@@ -474,7 +492,7 @@ export async function openMediaStore<T, I>(
     fn: () => Promise<R> | R,
   ): Promise<R | undefined> {
     try {
-      return await fn();
+      return await abortable(signal, Promise.resolve(fn()));
     } catch (cause) {
       if (signal?.aborted) throw cause;
       return undefined;
@@ -807,6 +825,12 @@ export async function openMediaStore<T, I>(
     const built = await buildChecked(made.url, binaryUrl, thumbnailUrl, input, prepared);
     const etag = made.etag ?? (await storage.head(made.url, { signal })).etag;
     if (etag === null) throw fail("failed", "no-validator");
+    if (made.etag === null || made.etagSource === "follow-up") {
+      // A validator observed after the create may already describe another writer's edit.
+      const observed = await readDocument(made.url, signal);
+      if (observed.byteLength !== 0 || observed.etag !== etag)
+        throw fail("conflict", "description-mismatch");
+    }
     await storage.write(made.url, built.body, {
       contentType: built.contentType,
       ifMatch: etag,
@@ -822,13 +846,15 @@ export async function openMediaStore<T, I>(
   }
 
   /** Delete an empty document on the validator observed now; true if it is gone. */
-  async function dropEmpty(url: string): Promise<boolean> {
+  async function dropEmpty(url: string, signal?: AbortSignal): Promise<boolean> {
     try {
-      const doc = await readDocument(url, undefined);
+      const doc = await readDocument(url, signal);
+      throwIfAborted(signal);
       if (doc.byteLength !== 0 || doc.etag === null) return false;
-      await storage.delete(url, { ifMatch: doc.etag });
+      await storage.delete(url, { ifMatch: doc.etag, signal });
       return true;
     } catch (cause) {
+      throwIfAborted(signal);
       return isStorageCode(cause, "not-found");
     }
   }
@@ -840,7 +866,7 @@ export async function openMediaStore<T, I>(
     signal: AbortSignal | undefined,
   ): Promise<PutOutcome | undefined> {
     if (options.findByHash === undefined) return undefined;
-    const hit = await options.findByHash(sha256, signal);
+    const hit = await abortable(signal, options.findByHash(sha256, signal));
     throwIfAborted(signal);
     const descriptionUrl = hit?.descriptionUrl;
     if (typeof descriptionUrl !== "string") return undefined;
@@ -849,7 +875,7 @@ export async function openMediaStore<T, I>(
     const placed = found === null ? undefined : await shardOfMember(found, descriptionUrl, signal);
     return placed === undefined
       ? undefined
-      : withCopy(descriptionUrl, signal, () =>
+      : withLock(descriptionUrl, signal, () =>
           adoptHit(found as string, descriptionUrl, sha256, wantsThumbnail, signal),
         );
   }
@@ -891,7 +917,7 @@ export async function openMediaStore<T, I>(
     const { sha256 } = prepared;
     const known = await lookup(sha256, prepared.thumbnail !== undefined, signal);
     if (known !== undefined) return known;
-    const lib = await findOrCreateLibrary(signal);
+    const { url: lib } = await findOrCreateLibrary(signal);
     await requireNotExposed(lib, signal);
     const [year, month] = prepared.key.split("/") as [string, string];
     const shardUrl = await ensureChild(await ensureChild(lib, year, signal), month, signal);
@@ -950,7 +976,7 @@ export async function openMediaStore<T, I>(
       if (journalDown && outcome.existed) throw fail("failed", "journal");
       return outcome;
     };
-    return lws ? attempt() : withCopy(`${shardUrl}${sha256}`, signal, attempt);
+    return lws ? attempt() : withLock(`${shardUrl}${sha256}`, signal, attempt);
   }
 
   // ---- per-copy serialisation ----------------------------------------------------------
@@ -962,7 +988,7 @@ export async function openMediaStore<T, I>(
   // its caller aborts (waiting callers can abort and leave the queue).
   // On LWS the server names a new pair, so a created pair is unlocked by design: it assumes a
   // server never reuses the identifier of a deleted resource for a different one.
-  const copyLocks = new Map<string, Promise<void>>();
+  const locks = new Map<string, Promise<void>>();
   const vetoing = new Set<string>();
   const canonical = (url: string): string => {
     try {
@@ -972,7 +998,7 @@ export async function openMediaStore<T, I>(
     }
   };
 
-  async function withCopy<R>(
+  async function withLock<R>(
     descriptionUrl: string,
     signal: AbortSignal | undefined,
     fn: () => Promise<R>,
@@ -980,16 +1006,16 @@ export async function openMediaStore<T, I>(
     const key = canonical(descriptionUrl);
     // A veto that calls back into the store for its own copy would wait for itself.
     if (vetoing.has(key)) throw fail("conflict", "reentrant");
-    const previous = copyLocks.get(key) ?? Promise.resolve();
+    const previous = locks.get(key) ?? Promise.resolve();
     let release!: () => void;
     const mine = new Promise<void>((resolve) => {
       release = resolve;
     });
     const tail = previous.then(() => mine);
-    copyLocks.set(key, tail);
+    locks.set(key, tail);
     // The entry goes only when the whole chain has drained, never when one waiter gives up.
     void tail.then(() => {
-      if (copyLocks.get(key) === tail) copyLocks.delete(key);
+      if (locks.get(key) === tail) locks.delete(key);
     });
     try {
       await abortable(signal, previous);
@@ -1254,7 +1280,10 @@ export async function openMediaStore<T, I>(
       if (etag === null) throw fail("failed", "no-validator");
       const before = await interpret(lib, url, doc, signal);
       if (before.state !== "ok") throw fail("failed", reasonOf(before.state));
-      const output = await mutate({ url, body: doc.text, contentType: doc.contentType });
+      const output = await abortable(
+        signal,
+        mutate({ url, body: doc.text, contentType: doc.contentType }),
+      );
       if (output === undefined) return before.item;
       const next = normaliseDescription(output, maxDescriptionBytes);
       const after = await interpret(
@@ -1307,7 +1336,7 @@ export async function openMediaStore<T, I>(
   ): Promise<MediaItem<T>> {
     requireUrl(url);
     const key = canonical(url);
-    return withCopy(key, signal, () => updateLocked(key, mutate, signal));
+    return withLock(key, signal, () => updateLocked(key, mutate, signal));
   }
 
   async function updateLocked(
@@ -1333,7 +1362,7 @@ export async function openMediaStore<T, I>(
     if (!present(input)) throw fail("failed", "invalid-input");
     requireUrl(url);
     const key = canonical(url);
-    return withCopy(key, input.signal, () => attachThumbnailLocked(key, input));
+    return withLock(key, input.signal, () => attachThumbnailLocked(key, input));
   }
 
   async function attachThumbnailLocked(
@@ -1500,7 +1529,7 @@ export async function openMediaStore<T, I>(
   async function remove(url: string, signal: AbortSignal | undefined): Promise<void> {
     requireUrl(url);
     const key = canonical(url);
-    await withCopy(key, signal, () => removeLocked(key, signal));
+    await withLock(key, signal, () => removeLocked(key, signal));
   }
 
   async function removeLocked(url: string, signal: AbortSignal | undefined): Promise<void> {
@@ -1562,23 +1591,30 @@ export async function openMediaStore<T, I>(
       sameCopy(one.descriptionUrl, descriptionUrl),
     );
 
-  /**
-   * Run immediately before each destructive request of a resumed delete: the journal entry is
-   * re-read (a withdrawal by anyone sharing the journal ends the entry), then the caller's veto
-   * is asked. A throw or rejection is a `false`, and an abort stays an abort.
-   */
+  async function stillPending(entry: DeleteJournalEntry, signal: AbortSignal | undefined) {
+    const current = await currentEntry(entry.descriptionUrl);
+    throwIfAborted(signal);
+    return (
+      current !== undefined &&
+      current.shardUrl === entry.shardUrl &&
+      current.binaryUrl === entry.binaryUrl &&
+      current.thumbnailUrl === entry.thumbnailUrl &&
+      current.phase === entry.phase
+    );
+  }
+
+  /** A second store can replace or withdraw the entry even during an asynchronous veto. */
   const vetoFor =
     (
-      descriptionUrl: string,
+      entry: DeleteJournalEntry,
       shouldResume: ShouldResume | undefined,
       signal: AbortSignal | undefined,
     ): Veto =>
     async () => {
-      const current = await currentEntry(descriptionUrl);
-      if (current === undefined) throw new Skipped("withdrawn");
+      if (!(await stillPending(entry, signal))) throw new Skipped("withdrawn");
       if (shouldResume === undefined) return;
-      const view = pendingView(current);
-      const key = canonical(descriptionUrl);
+      const view = pendingView(entry);
+      const key = canonical(entry.descriptionUrl);
       let answer: unknown = false;
       let why: "vetoed" | "veto-error" = "vetoed";
       vetoing.add(key);
@@ -1590,6 +1626,7 @@ export async function openMediaStore<T, I>(
         vetoing.delete(key);
       }
       throwIfAborted(signal);
+      if (!(await stillPending(entry, signal))) throw new Skipped("withdrawn");
       if (answer === "withdraw") throw new Skipped("withdrawn", true);
       if (answer !== true) throw new Skipped(why);
     };
@@ -1608,7 +1645,7 @@ export async function openMediaStore<T, I>(
     const lib = library ?? (await discover(signal));
     for (const entry of entries) {
       throwIfAborted(signal);
-      const outcome = await withCopy(entry.descriptionUrl, signal, () =>
+      const outcome = await withLock(entry.descriptionUrl, signal, () =>
         resumeEntry(lib, entry, signal, shouldResume),
       );
       summary[outcome.outcome]++;
@@ -1644,12 +1681,11 @@ export async function openMediaStore<T, I>(
       await journalled(() => journal.delete(entry.descriptionUrl));
       return { outcome: "rejected" };
     }
-    const before = vetoFor(entry.descriptionUrl, shouldResume, signal);
     try {
       let working = entry;
       // The description first; media only after it is confirmed gone.
       if (entry.phase !== "deleted") {
-        if (!(await removeDescription(lib, entry, signal, before))) {
+        if (!(await removeDescription(lib, entry, signal, vetoFor(entry, shouldResume, signal)))) {
           await journalled(() => journal.delete(entry.descriptionUrl));
           return { outcome: "rejected" };
         }
@@ -1657,12 +1693,13 @@ export async function openMediaStore<T, I>(
         // description cannot be placed) still finishes or keeps the media.
         working = { ...entry, phase: "deleted" };
         // Unless somebody withdrew the entry while the description was going.
-        if ((await currentEntry(entry.descriptionUrl)) === undefined) {
+        if (!(await stillPending(entry, undefined))) {
           return { outcome: "skipped", reason: "withdrawn" };
         }
         await journalled(() => journal.put(working));
+        throwIfAborted(signal);
       }
-      await removeMedia(lib, working, signal, before);
+      await removeMedia(lib, working, signal, vetoFor(working, shouldResume, signal));
       return { outcome: "completed" };
     } catch (cause) {
       if (signal?.aborted) throw cause;
@@ -1679,7 +1716,7 @@ export async function openMediaStore<T, I>(
     signal: AbortSignal | undefined,
   ): Promise<WithdrawResult> {
     requireUrl(url);
-    return withCopy(url, signal, async () => {
+    return withLock(url, signal, async () => {
       const entry = await currentEntry(url);
       if (entry === undefined) return "none";
       let gone = entry.phase === "deleted";
@@ -1742,7 +1779,7 @@ export async function openMediaStore<T, I>(
     // On Solid the copy is `<shard>/<hash>`; LWS names are opaque, so the medium is its own key.
     const hash = /^[0-9a-f]{64}/.exec(segmentOf(url))?.[0];
     const copy = !lws && hash !== undefined ? `${shardUrl}${hash}` : url;
-    return withCopy(copy, signal, async () => {
+    return withLock(copy, signal, async () => {
       const pending = await journalled(() => journal.list());
       if (pending.some((one) => one.binaryUrl === url || one.thumbnailUrl === url)) return false;
       if (copy !== url) {
@@ -1768,10 +1805,14 @@ export async function openMediaStore<T, I>(
     const summary: SweepSummary = { deleted: 0, retained: 0, shardsSkipped: 0 };
     const lib = library ?? (await discover(signal));
     if (lib === null) return summary;
+    // A long scan must not age a pending upload into eligibility after its shard was read.
+    const cutoff = now() - minAgeMs;
     const old = (entry: Entry): boolean =>
-      entry.modified !== null && now() - entry.modified.getTime() >= minAgeMs;
+      entry.modified !== null && entry.modified.getTime() <= cutoff;
+    // Descriptions can point into other months. Discover all live links before deleting.
+    const referenced = new Set<string>();
+    const candidates: { shardUrl: string; media: Entry[]; shells: string[] }[] = [];
     for (const shard of monthsOf(await collectShards(lib, undefined, signal, emptySkips()))) {
-      const referenced = new Set<string>();
       const shells: string[] = [];
       const media: Entry[] = [];
       let understood = true;
@@ -1802,13 +1843,16 @@ export async function openMediaStore<T, I>(
         summary.shardsSkipped++;
         continue;
       }
+      candidates.push({ shardUrl: shard.url, media, shells });
+    }
+    for (const { shardUrl, media, shells } of candidates) {
       for (const entry of media) {
         if (referenced.has(entry.url)) continue;
-        if (!old(entry) || !(await sweepMedia(lib, shard.url, entry.url, signal))) {
+        if (!old(entry) || !(await sweepMedia(lib, shardUrl, entry.url, signal))) {
           summary.retained++;
         } else summary.deleted++;
       }
-      for (const url of shells) if (await dropEmpty(url)) summary.deleted++;
+      for (const url of shells) if (await dropEmpty(url, signal)) summary.deleted++;
     }
     return summary;
   }

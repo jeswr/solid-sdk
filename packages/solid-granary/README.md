@@ -33,6 +33,11 @@ console.log(`${report.written}/${report.total} imported`);
 Pass either one AS2 object or an AS2 Collection. Use `fetchGranary` when the package should retrieve
 the remote payload through its SSRF guard.
 
+Linked posts retain their existing resource names. For posts without a source URL or ID,
+the fallback name now includes the author, date, thread, reply target and media type alongside
+the content. Reimporting an older unlinked post can therefore create a new resource.
+Remote reads require a single object or collection encoded as UTF-8 within the byte limit.
+
 ## Key API
 
 - `ingestGranary`: transform and write a payload, returning a per-item report.

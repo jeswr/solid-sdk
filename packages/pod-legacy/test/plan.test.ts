@@ -18,6 +18,20 @@ import {
 } from "../src/plan.js";
 import { plan, root } from "./fixture.js";
 
+it.each([
+  ["-271821-04-20T00:00:00.000Z", "-271821-05-20T00:00:00.000Z"],
+  ["+275760-08-13T00:00:00.000Z", "+275760-09-13T00:00:00.000Z"],
+])("computes a representable deadline near the date boundary %s", (start, expected) => {
+  expect(dueDate({ lastActivity: new Date(start), inactivityMonths: 1 })?.toISOString()).toBe(
+    expected,
+  );
+});
+it("leaves the plan unchanged when recording activity would overflow the deadline", () => {
+  const before = plan();
+  const after = recordActivity(before, new Date(8640000000000000));
+  expect(after).toBe(before);
+  expect(validPlan(after)).toBe(true);
+});
 it("uses UTC calendar months, clamping month ends across leap years", () => {
   const p = plan();
   p.inactivityMonths = 1;

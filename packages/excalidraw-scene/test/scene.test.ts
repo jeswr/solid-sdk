@@ -30,6 +30,8 @@ import {
   rectangle,
   reorderElements,
   resizeElement,
+  resizeFromHandle,
+  resizeHandle,
   rotatePoint,
   type SceneElement,
   sceneBounds,
@@ -45,6 +47,20 @@ const board = () =>
 const encode = (v: unknown) => JSON.stringify(v);
 const revision = { now: 1234, nonce: 72 };
 describe("bounded lossless JSON", () => {
+  it.each([
+    { last: [] },
+    { last: {} },
+  ])("applies the same nesting limit to empty containers on write and read ($last)", ({ last }) => {
+    function nested(value: unknown) {
+      for (let i = 1; i < LIMITS.depth; i++) value = [value];
+      return { ...emptyScene(), extra: value };
+    }
+    const boundary = nested("leaf");
+    expect(parseScene(serializeScene(boundary))).toEqual(boundary);
+    const deeper = nested(last);
+    expect(() => parseScene(JSON.stringify(deeper))).toThrow(/deep/);
+    expect(() => serializeScene(deeper)).toThrow(/deep/);
+  });
   it("retains exact source bytes, unknown properties and opaque types", () => {
     const json = ` { "version": 2, "type":"excalidraw", "appState": {"future":true}, "files":{}, "elements":[{"id":"future","type":"future-shape","unknown":{"deep":[1,2]}}], "vendor":"x" }\n`;
     const scene = parseScene(json);
@@ -231,6 +247,89 @@ describe("immutable editing", () => {
     expect(moveElements(deleted, ["one"], 4, 5).elements[0]).toBe(deleted.elements[0]);
     expect(updateElements(original, ["missing"], { x: 0 }).elements[0]).toBe(e);
     expect(() => addElement(original, e as NonNullable<typeof e>)).toThrow();
+  });
+  it.each([
+    line(0, 0, [
+      [0, 0],
+      [100, 0],
+    ]),
+    arrow(0, 0, [
+      [0, 0],
+      [0, 30],
+      [0, 100],
+    ]),
+    {
+      ...line(20, 40, [
+        [10, 20],
+        [40, 50],
+      ]),
+      angle: Math.PI / 3,
+      width: 999,
+    },
+  ])("keeps both rotated handles on target in one edit of $type", (e) => {
+    const start = resizeHandle(e, "nw");
+    const target = rotatePoint([start[0] + 200, start[1] + 100], start, e.angle);
+    const scene = addElement(emptyScene(), e);
+    const resized = resizeFromHandle(scene, e.id, "se", target, revision)
+      .elements[0] as SceneElement;
+    for (const i of [0, 1] as const) {
+      expect(resizeHandle(resized, "nw")[i]).toBeCloseTo(start[i]);
+      expect(resizeHandle(resized, "se")[i]).toBeCloseTo(target[i]);
+    }
+    expect(resized.version).toBe(e.version + 1);
+    expect(scene.elements[0]).toBe(e);
+  });
+  it.each([
+    {
+      e: line(0, 0, [
+        [0, 0],
+        [25, 0],
+        [100, 0],
+      ]),
+      expected: [
+        [0, 0],
+        [30, -5],
+        [120, -20],
+      ],
+    },
+    {
+      e: arrow(100, 0, [
+        [0, 0],
+        [-100, 0],
+      ]),
+      expected: [
+        [120, -20],
+        [0, 0],
+      ],
+    },
+    {
+      e: arrow(0, 0, [
+        [0, 0],
+        [0, -100],
+      ]),
+      expected: [
+        [0, 0],
+        [120, -20],
+      ],
+    },
+  ])("preserves endpoint order while stretching a flat $e.type to the northeast", ({
+    e,
+    expected,
+  }) => {
+    const result = resizeFromHandle(addElement(emptyScene(), e), e.id, "ne", [120, -20])
+      .elements[0] as SceneElement;
+    expect(result.points?.map(([x, y]) => [result.x + x, result.y + y])).toEqual(expected);
+  });
+  it("keeps large local offsets stable when scaling a short segment", () => {
+    const e = line(0, 0, [
+      [200000, 0],
+      [200001, 0],
+    ]);
+    const resized = resizeElement(addElement(emptyScene(), e), e.id, 100, 0);
+    expect(resized.elements[0]?.points).toEqual([
+      [200000, 0],
+      [200100, 0],
+    ]);
   });
   it("resizes paths and text, including zero dimensions", () => {
     const s = addElement(

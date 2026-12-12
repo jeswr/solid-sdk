@@ -120,10 +120,20 @@ const UNSAFE_SLUG = /[^a-zA-Z0-9._-]+/g;
  * (`provenance.derivedFrom` — the source permalink/id) when present, else its
  * content, hashed to a short token. Stability means a re-sync of the SAME source
  * post targets the SAME resource — so source EDITS overwrite in place and the import
- * is idempotent rather than duplicating. The `index` disambiguates collisions.
+ * is idempotent. Unlinked posts use their author, time, thread and content as identity.
  */
-export function defaultSlug(msg: CanonicalMessage, index: number): string {
-  const seed = msg.provenance?.derivedFrom ?? msg.id ?? msg.content ?? String(index);
+export function defaultSlug(msg: CanonicalMessage, _index: number): string {
+  const seed =
+    msg.provenance?.derivedFrom ??
+    msg.id ??
+    JSON.stringify([
+      msg.author,
+      msg.published,
+      msg.room,
+      msg.inReplyTo,
+      msg.mediaType,
+      msg.content,
+    ]);
   // A small, dependency-free FNV-1a hash — deterministic, no crypto needed (this is
   // a naming token, not a security primitive).
   let h = 0x811c9dc5;
@@ -299,6 +309,7 @@ export async function ingestGranary(
       // return the redirect WITHOUT following it; we then treat any 3xx / opaque
       // redirect as a FAILED write (fail-closed), never a success.
       const res = await writeFetch(url, { method: "PUT", headers, body, redirect: "manual" });
+      if (res.type !== "opaqueredirect") void res.body?.cancel().catch(() => {});
       const redirected = res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400);
       const ok = !redirected && res.status >= 200 && res.status < 300;
       if (ok) {

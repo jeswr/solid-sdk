@@ -102,9 +102,11 @@ function nameOrUndefined(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-/** Truncate a finite ms value to an integer (the `xsd:integer` mapper drops a float). */
-function integerMsOrRaw(value: number | undefined): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : value;
+/** Check the sign before truncating so a negative fraction cannot become zero. */
+function integerMs(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.trunc(value)
+    : undefined;
 }
 
 /** Apply the fork adaptations (default `playedAt`, truncate `msPlayed`, drop blank names). */
@@ -112,7 +114,7 @@ function adapt(data: ScrobbleData): GeneratedScrobbleData {
   return {
     trackTitle: data.trackTitle,
     playedAt: data.playedAt ?? new Date(),
-    msPlayed: integerMsOrRaw(data.msPlayed),
+    msPlayed: integerMs(data.msPlayed),
     durationSeconds: data.durationSeconds,
     isrc: data.isrc || undefined,
     artistName: nameOrUndefined(data.artistName),

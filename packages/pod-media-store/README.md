@@ -76,7 +76,9 @@ the library through the Type Index, or creates it and registers it in the **priv
 media, and runs the exposure probe on it. The probe's answer is **returned, not enforced**, so an app can show
 the user that exact URL (and its `exposure`) before the first `put`. `put` still fails closed on its own.
 
-- Library found: `{ url, created: false, exposure, probed: url }`; nothing is written.
+- A registered library returns `{ url, created: false, exposure, probed: url }` without writes.
+  Adopting an existing unregistered Solid container registers it and also returns `created: false`.
+  Concurrent initialisation in one store shares the library and shard containers.
 - No library: the storage root is probed first (a new container inherits its parent's access). Only a `private`
   root, or an `unknown` one for which `allowUnknownExposureFor(root)` returns exactly `true`, allows creation:
   `{ url, created: true, exposure: <probe of the new library>, probed: url }`. An `exposed` root (the override is
@@ -110,7 +112,8 @@ the user that exact URL (and its `exposure`) before the first `put`. `put` still
    write conditional on its own ETag.
 6. **LWS: create, then fill.** The server picks the identifier, so an empty description is created, `build` runs on
    the returned URL, and the body is written with `If-Match` on that document's own validator (the create
-   response's, or a `HEAD`'s when the response had none). Never `*`. A server that can give no validator fails
+   response's, or a `HEAD`'s when the response had none). A follow-up validator must still match
+   a verified empty document before the write. Never `*`. A server that can give no validator fails
    with `no-validator`. If anything fails in between, the empty shell is removed (conditional on the ETag just
    observed, and only while still empty); one that cannot be removed is listed in `error.orphans`, remains
    visible as `pending` in `list`, can be removed with `remove`, and is collected by `sweepOrphans`.
@@ -289,7 +292,9 @@ container and the saved page. A cold cursor for another path fails with `invalid
   `invalid-input`, never a throw.
 - `sweepOrphans({ minAgeMs = 24 h, signal? })`: in every shard, deletes media no description references and
   empty descriptions, only if older than `minAgeMs` (the grace period that protects a concurrent put), and
-  leaves a shard alone if any description in it cannot be read or understood (`shardsSkipped`). A candidate is selected by
+  leaves a shard alone if any description in it cannot be read or understood (`shardsSkipped`).
+  The sweep keeps candidate metadata and reference URLs across all months until the scan finishes,
+  so a readable description in another month can protect its media. A candidate is selected by
   the store's hash name (64 hex characters, optionally `-thumb`, then an extension), whatever its content type, so
   PLY and SPZ orphans (`application/octet-stream`) are collected; on LWS, where the server picks names, a
   resource whose name or display name matches, or one with an `image|audio|video|model` type, is a candidate

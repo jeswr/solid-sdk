@@ -106,7 +106,7 @@ export function documentUrl(url: string): string {
 
 /** The IRI of a node in the document; the fragment must be one this package writes. */
 export function nodeIri(url: string, fragment: string): string {
-  if (!FIXED.has(fragment) && !SETTING.test(fragment.startsWith("setting-") ? fragment : "")) {
+  if (!FIXED.has(fragment) && !SETTING.test(fragment)) {
     throw new TypeError(`unknown document fragment: ${fragment}`);
   }
   return `${documentUrl(url)}#${fragment}`;
@@ -192,13 +192,12 @@ function rejectReserved(doc: string, what: string, iris: readonly string[] | und
   for (const iri of iris ?? []) {
     const href = hrefOf(iri);
     const fragment = href.startsWith(`${doc}#`) ? href.slice(doc.length + 1) : undefined;
-    if (fragment !== undefined && (FIXED.has(fragment) || fragment.startsWith("setting-"))) {
+    if (fragment !== undefined && (FIXED.has(fragment) || SETTING.test(fragment))) {
       throw new TypeError(`${what} must not name a reserved node of this document: ${iri}`);
     }
   }
 }
 
-const PROMPT_KEYS = ["text"];
 const MODEL_KEYS = fieldsOf("AiModel");
 const THUMBNAIL_KEYS = ["contentUrl", "width", "height", "encodingFormat"];
 const ASSET_KEYS = {

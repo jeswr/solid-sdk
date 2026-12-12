@@ -31,6 +31,58 @@ function recordingFetch(status = 201) {
 const CONTAINER = "https://alice.pod.example/imports/dav/";
 
 describe("importCalendar", () => {
+  it.each([201, 409])("discards a %s write response body", async (status) => {
+    const cancel = vi.fn();
+    const result = await importCalendar({
+      icsText: veventWithRrule,
+      container: CONTAINER,
+      writeFetch: async () => new Response(new ReadableStream({ cancel }), { status }),
+    });
+    expect(result.items).toMatchObject([{ status, written: status === 201 }]);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+  it("gives UID-less events and recurrence overrides separate stable destinations", async () => {
+    const events = [
+      "SUMMARY:Breakfast",
+      "SUMMARY:Lunch",
+      "UID:series\nSUMMARY:Master",
+      "UID:series\nRECURRENCE-ID:20261213T090000Z\nSUMMARY:Override",
+      "UID:series\nRECURRENCE-ID:20261214T090000Z\nSUMMARY:Second",
+    ];
+    const run = async (rows: string[], explicit = false) => {
+      const { fetchFn, calls } = recordingFetch();
+      const icsText = rows.map((row) => `BEGIN:VEVENT\n${row}\nEND:VEVENT`).join("\n");
+      const report = await importCalendar({
+        container: CONTAINER,
+        writeFetch: fetchFn,
+        icsText,
+        ...(explicit ? { slug: defaultEventSlug } : {}),
+      });
+      expect(report.written).toBe(rows.length);
+      expect(new Set(calls.map((c) => c.url)).size).toBe(rows.length);
+      for (const [i, row] of rows.entries())
+        expect(calls[i]?.init.body).toContain(row.split("SUMMARY:")[1]);
+      return calls.map((c) => c.url);
+    };
+    const original = await run(events);
+    expect(await run(events, true)).toEqual(original);
+    expect(await run([...events].reverse())).toEqual([...original].reverse());
+    expect(await run(["UID:series\nSUMMARY:Edited"])).toEqual([original[2]]);
+  });
+
+  it("rejects colliding custom slugs before the first write", async () => {
+    const { fetchFn } = recordingFetch();
+    await expect(
+      importCalendar({
+        container: CONTAINER,
+        writeFetch: fetchFn,
+        icsText: veventMulti,
+        slug: (_, i) => (i ? "a/b" : "a-b"),
+      }),
+    ).rejects.toThrow(/duplicate/i);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
   it("writes a single VEVENT as one Turtle resource under the container", async () => {
     const { fetchFn, calls } = recordingFetch();
     const result = await importCalendar({
@@ -276,17 +328,17 @@ describe("importCalendar", () => {
       let n = 0;
       const fetchFn = vi.fn(async () => {
         n++;
-        return new Response(null, { status: n === 1 ? 201 : 500 });
+        return new Response(null, { status: n === 1 ? 500 : 201 });
       }) as unknown as typeof globalThis.fetch;
       const result = await importCalendar({
         writeFetch: fetchFn,
         container: CONTAINER,
         icsText: veventMulti,
       });
-      expect(result.written).toBe(1);
+      expect(result.written).toBe(0);
       expect(result.failed).toBe(1);
-      expect(result.items[1]?.status).toBe(500);
-      expect((fetchFn as unknown as { mock: { calls: unknown[] } }).mock.calls).toHaveLength(2);
+      expect(result.items[0]?.status).toBe(500);
+      expect(fetchFn).toHaveBeenCalledOnce();
     });
 
     it("continueOnError: records failures and keeps going", async () => {
@@ -312,12 +364,40 @@ describe("importCalendar", () => {
       }) as unknown as typeof globalThis.fetch;
       await expect(
         importCalendar({ writeFetch: fetchFn, container: CONTAINER, icsText: veventWithRrule }),
-      ).rejects.toMatchObject({ message: expect.stringContaining("write failed at item 0") });
+      ).rejects.toMatchObject({
+        message: expect.stringContaining("write failed at item 0"),
+        result: { total: 1, written: 0, failed: 1, items: [{ index: 0, written: false }] },
+      });
     });
   });
 });
 
 describe("importAddressBook", () => {
+  it("distinguishes UID-less namesakes across reordered imports", async () => {
+    const run = async (emails: string[]) => {
+      const { fetchFn, calls } = recordingFetch();
+      const vcfText = emails
+        .map((email) => `BEGIN:VCARD\nFN:Sam\nEMAIL:${email}\nEND:VCARD`)
+        .join("\n");
+      await importAddressBook({ container: CONTAINER, writeFetch: fetchFn, vcfText });
+      expect(new Set(calls.map((c) => c.url)).size).toBe(2);
+      return calls.map((c) => c.url);
+    };
+    const emails = ["one@example.com", "two@example.com"];
+    const original = await run(emails);
+    expect(await run(emails.reverse())).toEqual(original.reverse());
+  });
+
+  it("keeps the phone extension separate from the subscriber number", async () => {
+    const vcfText = "BEGIN:VCARD\nFN:Sam\nTEL;VALUE=uri:tel:+1-202-555-0100;ext=42\nEND:VCARD";
+    const [card] = parseComponents(vcfText);
+    if (!card) throw new Error("Expected a vCard");
+    expect(vcardToContact(card).data.phones).toEqual(["tel:+12025550100;ext=42"]);
+    const { fetchFn, calls } = recordingFetch();
+    await importAddressBook({ container: CONTAINER, writeFetch: fetchFn, vcfText });
+    expect(calls[0]?.init.body).toContain("<tel:+12025550100;ext=42>");
+  });
+
   it("writes a vCard as a SolidOS-readable vcard:Individual resource", async () => {
     const { fetchFn, calls } = recordingFetch();
     const result = await importAddressBook({

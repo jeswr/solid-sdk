@@ -39,6 +39,13 @@ const contacts = await importAddressBook({
 Pass `davUrl` and `davAuth` instead of in-hand text to retrieve a remote DAV endpoint through the
 package's bounded SSRF guard.
 
+Imports keep the existing UID-based names for contacts and calendar masters. Event overrides
+include the recurrence identifier and time zone. Without a UID, event names depend on the
+parsed component and contact names on the mapped contact fields. Reordering records keeps
+these names stable. Editing a record without a UID can produce a new name. An import that
+would write two records to the same destination rejects before its first PUT. Previously
+imported resources stay in place. Remote reads require valid UTF-8 within the byte limit.
+
 ## Key API
 
 - Import: `importCalendar`, `importAddressBook`, `fetchDav`.

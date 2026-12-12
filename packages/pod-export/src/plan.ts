@@ -2,6 +2,7 @@
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { type ContainerMember, readContainerMembers } from "@jeswr/ldp-container";
 import {
+  abortable,
   auxiliaries,
   cancel,
   context,
@@ -27,6 +28,16 @@ export async function inventoryPod(options: InventoryOptions): Promise<ExportPla
   const seen = new Map<string, ExportResource>();
   const processed = new Set<string>();
   const advertised = new Set<string>();
+  // An ACL may appear in the listing before any file advertises it. Keep those
+  // late associations unless the new edge would close a dependency cycle.
+  function dependsOn(source: string, candidate: string): boolean {
+    const parents = new Set([source]);
+    for (const url of parents) {
+      if (url === candidate) return true;
+      for (const parent of seen.get(url)?.auxiliaryFor ?? []) parents.add(parent);
+    }
+    return false;
+  }
   const enqueue = (raw: string, hint?: ExportKind, source?: string) => {
     let url: string;
     try {
@@ -40,7 +51,7 @@ export async function inventoryPod(options: InventoryOptions): Promise<ExportPla
     const existing = seen.get(url);
     if (existing) {
       if (auxiliary && existing.kind !== "container" && !processed.has(url)) existing.kind = hint;
-      if (source && (existing.kind !== "container" || existing.auxiliaryFor !== undefined))
+      if (source && existing.kind !== "container" && !dependsOn(source, url))
         existing.auxiliaryFor = [...new Set([...(existing.auxiliaryFor ?? []), source])];
       if (!source && existing.kind === "container") delete existing.auxiliaryFor;
       return;
@@ -83,11 +94,12 @@ export async function inventoryPod(options: InventoryOptions): Promise<ExportPla
       inspect(head, resource.url, auxiliary);
       if (resource.kind === "container") {
         let members: Iterable<string>;
-        if (options.readMembers) members = await options.readMembers(resource.url);
+        if (options.readMembers)
+          members = await abortable(options.readMembers(resource.url), options.signal);
         else {
           const listingFetch: typeof globalThis.fetch = async (input, init) => {
             const response = await ctx.fetch(input, init);
-            if (!response.ok) {
+            if (response.status !== 200) {
               cancel(response);
               throw new HttpError(response.status);
             }
@@ -138,6 +150,7 @@ export async function inventoryPod(options: InventoryOptions): Promise<ExportPla
     }
     options.onProgress?.({ done: index + 1, total: queue.length, current: resource.url });
   }
+  options.signal?.throwIfAborted();
   const kept = options.skipAuxiliaries
     ? resources.filter((resource) => {
         const skip = [...advertised].some(

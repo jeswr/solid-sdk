@@ -135,10 +135,10 @@ export function dueDate(plan: Pick<LegacyPlan, "lastActivity" | "inactivityMonth
     return null;
   const date = new Date(plan.lastActivity);
   const day = date.getUTCDate();
-  date.setUTCDate(1);
-  date.setUTCMonth(date.getUTCMonth() + plan.inactivityMonths);
-  const end = new Date(date);
-  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  date.setUTCMonth(date.getUTCMonth() + plan.inactivityMonths, 1);
+  // Month-end itself can lie outside the Date range. Gregorian month lengths repeat
+  // every 400 years, so find the last day in an equivalent, representable year.
+  const end = new Date(Date.UTC(2000 + (date.getUTCFullYear() % 400), date.getUTCMonth() + 1, 0));
   date.setUTCDate(Math.min(day, end.getUTCDate()));
   return validDate(date) ? date : null;
 }
@@ -224,7 +224,8 @@ export function recordActivity(plan: LegacyPlan, now: Date, serverNow = now): Le
     !validPlan(plan) ||
     !validDate(now) ||
     now.getTime() - plan.lastActivity.getTime() < DAY ||
-    now < plan.modified
+    now < plan.modified ||
+    dueDate({ lastActivity: now, inactivityMonths: plan.inactivityMonths }) === null
   )
     return plan;
   return { ...plan, lastActivity: new Date(now), modified: new Date(now) };

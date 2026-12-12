@@ -256,6 +256,7 @@ describe("abort at each await", () => {
       storage: fake.storage,
       scope: [MEDIA],
       ...LIMITS,
+      maxEntries: 1,
       objectUrls: {
         createObjectURL(blob) {
           const url = urls.api.createObjectURL(blob);
@@ -270,16 +271,10 @@ describe("abort at each await", () => {
       error: { code: "aborted" },
     });
     // The hold was given back, so the entry is cached but evictable.
-    const small = createMediaLoader({
-      storage: fake.storage,
-      scope: [MEDIA],
-      ...LIMITS,
-      maxEntries: 1,
-      objectUrls: urls.api,
-    });
-    (await must(small.acquire(at("x")))).release();
-    (await must(small.acquire(at("y")))).release();
-    expect(urls.revoked).toHaveLength(1);
+    const [first] = urls.live();
+    expect(first).toBeDefined();
+    (await must(loader.acquire(at("y")))).release();
+    expect(urls.revoked).toEqual([first]);
   });
 
   test("aborting after success does not disturb the handle", async () => {
@@ -293,7 +288,7 @@ describe("abort at each await", () => {
     expect(urls.revoked).toEqual([]);
   });
 
-  test("a waiter that was already aborted when the read failed still gets the failure code of its read", async () => {
+  test("a failed read reports its storage failure to the waiter", async () => {
     const { loader } = rig({}, () => {
       throw { code: "not-found" };
     });
@@ -483,6 +478,27 @@ describe("purge", () => {
 });
 
 describe("freshness", () => {
+  test("an abort after classification prevents replacement of the cached image", async () => {
+    const controller = new AbortController();
+    const { loader, urls } = rig(
+      {
+        sniff: (bytes: Uint8Array) => {
+          if (urls.created.size === 1) queueMicrotask(() => controller.abort());
+          return defaultSniff(bytes);
+        },
+      },
+      (_url, _opts, call) => served(png(call, call), { etag: `"v${call}"` }),
+    );
+    const cached = await must(loader.acquire(at("a")));
+    cached.release();
+    expect(await loader.revalidate(at("a"), { signal: controller.signal })).toMatchObject({
+      ok: false,
+      error: { code: "aborted" },
+    });
+    expect(urls.live()).toEqual([cached.url]);
+    expect(urls.created.size).toBe(1);
+  });
+
   test("revalidate on a changed resource gives new acquirers a new URL; holders keep theirs until release", async () => {
     const { storage, put } = await memoryPod();
     const urls = fakeUrls();

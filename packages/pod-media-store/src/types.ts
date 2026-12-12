@@ -101,9 +101,8 @@ export interface MediaStoreOptions<T, I> {
 
 export interface PutInput<I> {
   /**
-   * A `Blob` or `File` is handed to storage-client as this very instance (never converted to
-   * bytes), so the authenticated fetch can stream it: pass large uploads this way. See the
-   * README, "Large bodies".
+   * A `Blob` or `File` is read once. The store uploads a new Blob from the bytes it hashed.
+   * See the README's discussion of large bodies.
    */
   bytes: Blob | Uint8Array;
   /** Declared type. Not trusted: it must agree with the sniffed type or the put is refused. */

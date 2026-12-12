@@ -236,6 +236,121 @@ describe.each(["solid", "lws"] as const)("shared-copy hardening (%s)", (protocol
   });
 
   describe("sweepOrphans and a put that adopts an old binary (S-05)", () => {
+    it("does not age a fresh upload into an orphan during a long library scan", async () => {
+      const h = await harness(protocol);
+      const april = must(await h.store.put(putInput({ createdAt: new Date("2026-04-01Z") })));
+      const hold = gate();
+      const writer = await h.reopen({
+        build: async (...args) => {
+          await hold.wait();
+          return h.options.build(...args);
+        },
+      });
+      const saving = writer.put(putInput({ seed: 2 }));
+      await hold.hit;
+      const minAgeMs = 3_600_000;
+      let now = Date.now();
+      let completed = false;
+      const sweeper = await h.reopen({
+        now: () => now,
+        storage: intercept(h.storage, async (call) => {
+          if (call.method === "read" && call.args[0] === april.descriptionUrl) {
+            hold.open();
+            must(await saving);
+            completed = true;
+            now += 2 * minAgeMs;
+          }
+        }),
+      });
+      try {
+        expect(must(await sweeper.sweepOrphans({ minAgeMs })).deleted).toBe(0);
+        expect(completed).toBe(true);
+      } finally {
+        hold.open();
+      }
+      expect(await allResources(h.storage)).toContain(must(await saving).binaryUrl);
+    });
+    it("does not delete an empty shell when the final check is aborted", async () => {
+      const { h, out } = await seeded(false);
+      const shell = await h.storage.create(shardOf(h.store), "", {
+        name: "empty",
+        contentType: "text/turtle",
+      });
+      const controller = new AbortController();
+      let reads = 0;
+      const store = await h.reopen({
+        storage: intercept(h.storage, ({ method, args }) => {
+          if (method === "read" && args[0] === shell.url && ++reads === 2) controller.abort();
+        }),
+      });
+      expect(await store.sweepOrphans({ minAgeMs: 0, signal: controller.signal })).toMatchObject({
+        ok: false,
+        error: { reason: "aborted" },
+      });
+      expect(reads).toBe(2);
+      expect(await allResources(h.storage)).toEqual(
+        expect.arrayContaining([out.binaryUrl, shell.url]),
+      );
+    });
+
+    it.each(["parse", "findByHash"] as const)("aborts a stalled %s callback", async (hook) => {
+      const { h, out } = await seeded(false);
+      const waiting = gate();
+      const controller = new AbortController();
+      const store = await h.reopen({
+        [hook]: async () => {
+          await waiting.wait();
+          return undefined;
+        },
+      });
+      const pending =
+        hook === "parse"
+          ? store.get(out.descriptionUrl, controller.signal)
+          : store.put(putInput({ signal: controller.signal }));
+      await waiting.hit;
+      controller.abort();
+      try {
+        expect(await raced<unknown>(pending)).toMatchObject({
+          ok: false,
+          error: { reason: "aborted" },
+        });
+      } finally {
+        waiting.open();
+      }
+    });
+
+    it("retains a binary and thumbnail referenced only from a different month", async () => {
+      const h = await harness(protocol);
+      const may = must(await h.store.put(putInput({ thumbnail: { bytes: jpeg(1) } })));
+      const april = must(await h.store.put(putInput({ createdAt: new Date("2026-04-01Z") })));
+      const { storage } = h;
+      await storage.delete(may.descriptionUrl, {
+        ifMatch: (await storage.head(may.descriptionUrl)).etag as string,
+      });
+      const doc = JSON.parse(await text(storage, april.descriptionUrl));
+      await storage.write(
+        april.descriptionUrl,
+        JSON.stringify({
+          ...doc,
+          contentUrl: may.binaryUrl,
+          thumbnailUrl: may.thumbnailUrl,
+        }),
+        {
+          ifMatch: (await storage.head(april.descriptionUrl)).etag as string,
+          contentType: "application/ld+json",
+        },
+      );
+      expect(must(await h.store.get(april.descriptionUrl))).toMatchObject({
+        binaryUrl: may.binaryUrl,
+        thumbnailUrl: may.thumbnailUrl,
+      });
+      expect(must(await h.store.sweepOrphans({ minAgeMs: 0 })).deleted).toBe(1);
+      expect(await allResources(storage)).toEqual(
+        expect.arrayContaining([may.binaryUrl, may.thumbnailUrl, april.descriptionUrl]),
+      );
+      expect(await allResources(storage)).not.toContain(april.binaryUrl);
+    });
+
     it.runIf(protocol === "solid")(
       "does not delete what the put adopted since the listing",
       async () => {
@@ -393,6 +508,90 @@ describe.each(["solid", "lws"] as const)("shared-copy hardening (%s)", (protocol
   });
 
   describe("the journal entry is re-read before each destructive request (S-09)", () => {
+    it("records a committed description deletion when cancellation lands before cleanup", async () => {
+      const { h, out, journal } = await seeded();
+      await interrupt(h, out.descriptionUrl);
+      const controller = new AbortController();
+      const store = await h.reopen({
+        storage: intercept(
+          h.storage,
+          () => {},
+          (call) => {
+            if (call.method === "delete" && call.args[0] === out.descriptionUrl) controller.abort();
+          },
+        ),
+      });
+      expect(await store.resumePending({ signal: controller.signal })).toMatchObject({
+        ok: false,
+        error: { reason: "aborted" },
+      });
+      expect(await journal.list()).toMatchObject([{ phase: "deleted" }]);
+      expect(must(await (await h.reopen()).resumePending())).toMatchObject({ completed: 1 });
+      expect(await allResources(h.storage)).toEqual([]);
+    });
+    it("stops if another store adopts the copy during the resume decision", async () => {
+      const { h, out } = await seeded(false);
+      await interrupt(h, out.descriptionUrl);
+      const other = await h.reopen();
+      const result = must(
+        await h.store.resumePending({
+          shouldResume: async () => {
+            expect(must(await other.put(putInput())).descriptionStatus).toBe("adopted");
+            return true;
+          },
+        }),
+      );
+      expect(result.entries).toEqual([
+        { descriptionUrl: out.descriptionUrl, outcome: "skipped", reason: "withdrawn" },
+      ]);
+      expect(await allResources(h.storage)).toEqual(
+        expect.arrayContaining([out.binaryUrl, out.descriptionUrl]),
+      );
+    });
+
+    it("does not withdraw a replacement entry on a stale veto", async () => {
+      const { h, out, journal } = await seeded();
+      await interrupt(h, out.descriptionUrl);
+      const [entry] = await journal.list();
+      if (!entry) throw new Error("No interrupted delete");
+      const replacement = { ...entry, binaryUrl: out.thumbnailUrl as string };
+      const result = must(
+        await h.store.resumePending({
+          shouldResume: async () => {
+            await journal.put(replacement);
+            return "withdraw";
+          },
+        }),
+      );
+      expect(result.skipped).toBe(1);
+      expect(await journal.list()).toEqual([replacement]);
+    });
+
+    it("releases the copy lock when a stalled editor is cancelled", async () => {
+      const { h, out } = await seeded(false);
+      const waiting = gate();
+      const controller = new AbortController();
+      const pending = h.store.update(
+        out.descriptionUrl,
+        async () => {
+          await waiting.wait();
+          return undefined;
+        },
+        { signal: controller.signal },
+      );
+      await waiting.hit;
+      controller.abort();
+      try {
+        expect(await raced(pending)).toEqual({
+          ok: false,
+          error: { kind: "failed", reason: "aborted" },
+        });
+        expect((await h.store.update(out.descriptionUrl, async () => undefined)).ok).toBe(true);
+      } finally {
+        waiting.open();
+      }
+    });
+
     it("a withdrawal while the description is being deleted keeps the media", async () => {
       const { h, out, journal } = await seeded();
       await interrupt(h, out.descriptionUrl);

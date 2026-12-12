@@ -5,11 +5,55 @@
 // required fields fail closed on any non-conforming value, ambiguous optional values
 // drop, and sh:class honours rdfs:subClassOf asserted in the data graph. README "Exact
 // divergences" lists them.
-import { Parser, Store } from "n3";
+import { DataFactory, Parser, Store } from "n3";
 import { expect, it } from "vitest";
-import { parseScrobble } from "../src/index.js";
+import {
+  buildScrobble,
+  MEDIA_DURATION_SECONDS,
+  PlayedAtInstant,
+  parseScrobble,
+  TIME_IN_XSD_DATE_TIME,
+  Track,
+} from "../src/index.js";
 
 const RES = "http://localhost:3000/alice/listening/x";
+
+it.each([
+  [-0.5, undefined],
+  [0, 0],
+  [0.5, 0],
+] as const)("validates %s milliseconds before truncation", (msPlayed, expected) => {
+  const parsed = parseScrobble(RES, buildScrobble(RES, { trackTitle: "Track", msPlayed }));
+  expect(parsed?.trackTitle).toBe("Track");
+  expect(parsed?.msPlayed).toBe(expected);
+});
+
+it("writes tiny durations as decimals through the Track view", () => {
+  const store = buildScrobble(RES, { trackTitle: "Track" });
+  const track = new Track(`${RES}#track`, store, DataFactory);
+  track.durationSeconds = 1e-7;
+  expect(
+    store.getQuads(track.value, MEDIA_DURATION_SECONDS, null, null).map((q) => q.object.value),
+  ).toEqual(["0.0000001"]);
+  expect(track.durationSeconds).toBe(1e-7);
+  expect(parseScrobble(RES, store)?.durationSeconds).toBe(1e-7);
+  track.durationSeconds = undefined;
+  expect(store.getQuads(track.value, MEDIA_DURATION_SECONDS, null, null)).toHaveLength(0);
+});
+
+it("writes and reads expanded years through the instant view", () => {
+  const store = buildScrobble(RES, { trackTitle: "Track" });
+  const instant = new PlayedAtInstant(`${RES}#playedAt`, store, DataFactory);
+  const date = new Date("+020000-01-01T00:00:00Z");
+  instant.dateTime = date;
+  expect(
+    store.getQuads(instant.value, TIME_IN_XSD_DATE_TIME, null, null).map((q) => q.object.value),
+  ).toEqual(["20000-01-01T00:00:00.000Z"]);
+  expect(instant.dateTime).toEqual(date);
+  expect(parseScrobble(RES, store)?.playedAt).toEqual(date);
+  instant.dateTime = undefined;
+  expect(store.getQuads(instant.value, TIME_IN_XSD_DATE_TIME, null, null)).toHaveLength(0);
+});
 
 function parse(track: string, extra = "", instant = `"2026-07-07T10:00:00Z"^^xsd:dateTime`) {
   const ttl = `
