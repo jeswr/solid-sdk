@@ -372,8 +372,9 @@ from your profile and linked address book. Check **Contact details** and/or **Ad
 choose **Fill**. **Remember for this site** preselects those categories on later visits.
 Clear it and choose **Fill** to forget that site's preference for the selected account.
 The preview still appears every time. Cancelling or closing it leaves the form untouched.
-Before saving a preference or returning values, the worker asks the requesting document
-by its browser-assigned ID whether the review is still active. A missing ID, a reload,
+Each review has a unique nonce. Before saving or clearing a preference and before
+returning values, the worker uses the browser's document ID to ask the original
+content script to echo that nonce. A missing ID, a reload, a back/forward cache restore,
 navigation to a new document or a worker restart requires a fresh review. A URL change
 within the same document can keep the review open. Profile and address-book discovery
 has a 30-second loading timeout. Review has a 24-hour safety cap. The extension never
@@ -495,7 +496,9 @@ options by code or name.
 `address-line3` requires a street stored on several lines. For `tel` the preview offers
 the whole number. A stated calling code such as `(+44)` also supplies `+44` for
 `tel-country-code`. The extension offers `tel-national` for a stored national number or
-the national part of a `+1` number. Ambiguous `00` and `011` prefixes stay whole.
+the national part of a `+1` number. Eleven-digit UK numbers with area codes `0114` through
+`0118` keep their national formatting. A separate `011` prefix, other ambiguous `011`
+numbers and numbers beginning with `00` stay whole.
 Other well-formed tokens the stored data cannot supply exactly (for example
 `additional-name` or `tel-extension`) stay unfilled. Values live only in the
 worker/preview and the approved form controls; they are not cached in page storage.

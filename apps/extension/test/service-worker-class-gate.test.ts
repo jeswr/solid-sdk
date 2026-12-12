@@ -3606,6 +3606,7 @@ it('unregisters a revoked origin even when replica stores cannot open', async ()
 // Exercise form-fill through the actual worker router and its credential boundary.
 describe('separate form-fill consent wired into the worker', () => {
   const origin = 'https://shop.example';
+  const nonce = crypto.randomUUID();
   const source: CapturedSender = {
     origin,
     url: `${origin}/checkout`,
@@ -3624,7 +3625,7 @@ describe('separate form-fill consent wired into the worker', () => {
       id: 7,
       url: source.url,
     })) as unknown as typeof chrome.tabs.get;
-    chrome.tabs.sendMessage = vi.fn().mockResolvedValue(true);
+    chrome.tabs.sendMessage = vi.fn().mockResolvedValue(nonce);
     chrome.windows.remove = vi.fn(async () => {});
     fetchCalls = [];
     fetchImpl = async (url) =>
@@ -3643,6 +3644,7 @@ describe('separate form-fill consent wired into the worker', () => {
     const result = send(
       {
         type: 'SOLID_FORMFILL_REQUEST',
+        nonce,
         fields,
         origin: 'https://forged.example',
         stampedOrigin: 'https://forged.example',
@@ -3730,7 +3732,7 @@ describe('separate form-fill consent wired into the worker', () => {
         url: 'https://embedded.example',
       },
     ])
-      expect(await send({ type: 'SOLID_FORMFILL_REQUEST', fields }, sender)).toEqual({
+      expect(await send({ type: 'SOLID_FORMFILL_REQUEST', nonce, fields }, sender)).toEqual({
         values: [],
       });
     expect(fetchCalls).toHaveLength(0);

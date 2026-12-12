@@ -12,7 +12,7 @@ import { attachShadowTemplates } from './fixtures/forms/corpus';
 
 let dom: JSDOM;
 let cleanup: () => void;
-let receive: (message: unknown, sender: unknown, reply?: (active: boolean) => void) => void;
+let receive: (message: unknown, sender: unknown, reply?: (nonce: string | null) => void) => void;
 let onWindow: Map<string, (event: object) => void>;
 let roots: ShadowRoot[];
 let send: ReturnType<typeof vi.fn>;
@@ -168,7 +168,7 @@ it('adds icons for late forms and removes them when the form becomes refused', a
     expect(dom.window.document.querySelector('[data-solid-formfill]')).toBeNull(),
   );
 });
-it('requests only field/category metadata and writes approved values without overwriting or submitting', async () => {
+it('sends only a nonce and field metadata and writes approved values without overwriting or submitting', async () => {
   mount();
   const submit = vi.fn();
   dom.window.document.querySelector('form')!.addEventListener('submit', submit);
@@ -176,6 +176,7 @@ it('requests only field/category metadata and writes approved values without ove
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0]).toEqual({
     type: 'SOLID_FORMFILL_REQUEST',
+    nonce: expect.any(String),
     fields: [
       { field: 'name', category: 'contact' },
       { field: 'street-address', category: 'address' },
@@ -512,6 +513,7 @@ it('requests and writes only the fields that can be seen', async () => {
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0]).toEqual({
     type: 'SOLID_FORMFILL_REQUEST',
+    nonce: expect.any(String),
     fields: [{ field: 'name', category: 'contact' }],
   });
   const value = (id: string) => (dom.window.document.getElementById(id) as HTMLInputElement).value;
@@ -832,28 +834,47 @@ it('checks layout before the batch and again immediately before each native sett
   expect(send.mock.calls[1][0]).toEqual({ type: 'SOLID_FORMFILL_REPORT', filled: 2, skipped: 2 });
 });
 
-it('confirms only a pending review in this document and drops the reply after pagehide', async () => {
+it('confirms only the new request after a back/forward restore and drops the old reply', async () => {
   mount();
-  const check = (sender: object) => {
+  const check = (nonce?: string, sender: object = { id: 'ours' }) => {
     const reply = vi.fn();
-    receive({ type: 'SOLID_FORMFILL_CHECK' }, sender, reply);
+    receive({ type: 'SOLID_FORMFILL_CHECK', nonce }, sender, reply);
     return reply.mock.calls[0]?.[0];
   };
-  expect(check({ id: 'ours' })).toBe(false);
+  expect(check()).toBeNull();
   trigger();
-  expect(check({ id: 'ours' })).toBe(true);
-  expect(check({ id: 'other' })).toBeUndefined();
-  expect(check({ id: 'ours', tab: { id: 2 } })).toBeUndefined();
+  const first = requests()[0][0].nonce;
+  expect(first).toEqual(expect.any(String));
+  expect(check(first)).toBe(first);
+  expect(check()).toBeNull();
+  expect(check(first, { id: 'other' })).toBeUndefined();
+  expect(check(first, { id: 'ours', tab: { id: 2 } })).toBeUndefined();
   dom.window.dispatchEvent(new dom.window.PageTransitionEvent('pagehide', { persisted: true }));
-  expect(check({ id: 'ours' })).toBe(false);
-  await settle();
-  expect(deep('name')!.value).toBe('');
-  expect(send).toHaveBeenCalledTimes(1);
-  // The same document restored from the back/forward cache needs a new review.
+  expect(check(first)).toBeNull();
+  dom.window.dispatchEvent(new dom.window.PageTransitionEvent('pageshow', { persisted: true }));
+  // Start a fresh review in the same document before the first response arrives.
+  let release!: (reply: FormFillResponse) => void;
+  send.mockImplementationOnce(
+    () =>
+      new Promise<FormFillResponse>((resolve) => {
+        release = resolve;
+      }),
+  );
   trigger();
+  expect(requests()).toHaveLength(2);
+  const second = requests()[1][0].nonce;
+  expect(second).toEqual(expect.any(String));
+  expect(second).not.toBe(first);
+  expect(check(first)).toBeNull();
+  expect(check(second)).toBe(second);
+  await send.mock.results[0].value;
+  expect(deep('name')!.value).toBe('');
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(check(second)).toBe(second);
+  release(response);
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
   expect(deep('name')!.value).toBe('Alex');
-  expect(check({ id: 'ours' })).toBe(false);
+  expect(check(second)).toBeNull();
 });
 
 it.each(['keydown', 'pointerdown'])('discards a dismissed menu on a new %s', (type) => {

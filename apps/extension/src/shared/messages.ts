@@ -270,14 +270,17 @@ export interface FormFillTrigger {
   readonly type: 'SOLID_FORMFILL_TRIGGER';
 }
 
-/** Sent to the requesting document only. Replies with a boolean, never with field data. */
+/** Only the requesting document may echo the pending request's nonce, or null if stale. */
 export interface FormFillCheck {
   readonly type: 'SOLID_FORMFILL_CHECK';
+  readonly nonce: string;
 }
 
 /** ISOLATED-only request: no page origin, DOM, or values are accepted. */
 export interface FormFillRequest {
   readonly type: 'SOLID_FORMFILL_REQUEST';
+  /** Fresh for each fill, even after restoring the same document from the back/forward cache. */
+  readonly nonce: string;
   readonly fields: readonly FormFillField[];
 }
 export type FormFillPreviewRequest =

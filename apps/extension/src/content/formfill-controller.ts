@@ -128,7 +128,7 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   }
   type Selection = ReturnType<typeof select>;
   let menu: Selection = null;
-  let pending: Selection = null;
+  let pending: FormFillRequest | null = null;
   // A page restored from the back/forward cache must begin a fresh review.
   function invalidate(): void {
     menu = null;
@@ -139,15 +139,16 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     if (pending || !selection) return;
     const { group, before, fields } = selection;
     const origin = view.location.origin;
-    pending = selection;
+    const request: FormFillRequest = {
+      type: 'SOLID_FORMFILL_REQUEST',
+      nonce: crypto.randomUUID(),
+      fields: fields.map(({ field, category }) => ({ field, category })),
+    };
+    pending = request;
     try {
-      const request: FormFillRequest = {
-        type: 'SOLID_FORMFILL_REQUEST',
-        fields: fields.map(({ field, category }) => ({ field, category })),
-      };
       const response = (await chrome.runtime.sendMessage(request)) as FormFillResponse | undefined;
       if (
-        pending !== selection ||
+        pending !== request ||
         !response ||
         response.origin !== origin ||
         view.location.origin !== origin ||
@@ -191,7 +192,7 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     } catch {
       /* Closed preview, worker restart or unavailable extension: leave the form alone. */
     } finally {
-      if (pending === selection) pending = null;
+      if (pending === request) pending = null;
     }
   }
   const rememberTarget = (event: MouseEvent) => {
@@ -208,11 +209,11 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   const receive = (
     message: Partial<FormFillTrigger | FormFillCheck>,
     sender: chrome.runtime.MessageSender,
-    reply: (active: boolean) => void,
+    reply: (nonce: string | null) => void,
   ) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return;
     if (message?.type === 'SOLID_FORMFILL_CHECK') {
-      reply(pending !== null);
+      reply(pending && pending.nonce === message.nonce ? pending.nonce : null);
       return;
     }
     if (message?.type !== 'SOLID_FORMFILL_TRIGGER') return;

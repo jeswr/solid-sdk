@@ -2,7 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFormFillData } from '../src/background/core/formfill-data';
 import { FormFillWorker, registerFormFillMenu } from '../src/background/formfill';
-import type { FormFillPreviewRequest, FormFillRequest, Profile } from '../src/shared/messages';
+import type {
+  FormFillCheck,
+  FormFillPreviewRequest,
+  FormFillRequest,
+  Profile,
+} from '../src/shared/messages';
 
 const origin = 'https://shop.example';
 const extensionId = 'test-extension';
@@ -17,6 +22,7 @@ const sender = {
 const trusted = { id: extensionId, url: previewUrl, frameId: 0 };
 const request: FormFillRequest = {
   type: 'SOLID_FORMFILL_REQUEST',
+  nonce: crypto.randomUUID(),
   fields: [
     { field: 'name', category: 'contact' },
     { field: 'street-address', category: 'address' },
@@ -53,6 +59,7 @@ const read = (requestId: string, profileId?: string) =>
   worker.preview({ type: 'SOLID_FORMFILL_PREVIEW', requestId, profileId }, trusted);
 const telephoneRequest: FormFillRequest = {
   type: 'SOLID_FORMFILL_REQUEST',
+  nonce: crypto.randomUUID(),
   fields: [
     { field: 'tel-country-code', category: 'contact' },
     { field: 'tel-national', category: 'contact' },
@@ -121,7 +128,7 @@ beforeEach(() => {
     },
     tabs: {
       get: async () => ({ url: tabUrl }),
-      sendMessage: vi.fn(async () => true),
+      sendMessage: vi.fn(async (_tab: number, check: FormFillCheck) => check.nonce),
       onRemoved: {
         addListener: (f: (id: number) => void) => tabRemoved.add(f),
         removeListener: (f: (id: number) => void) => tabRemoved.delete(f),
@@ -178,6 +185,11 @@ describe('form-fill worker boundary and consent', () => {
       },
     ];
     for (const source of bad) expect(await worker.request(request, source)).toEqual({ values: [] });
+    for (const nonce of [undefined, null, true, '', '   ']) {
+      expect(await worker.request({ ...request, nonce } as FormFillRequest, sender)).toEqual({
+        values: [],
+      });
+    }
     for (const fields of [
       null,
       [],
@@ -334,23 +346,67 @@ describe('form-fill worker boundary and consent', () => {
   it.each([
     'gone',
     'inactive',
-  ])('drops a telephone decision when the original document is %s', async (state) => {
+    'another request',
+    'legacy boolean reply',
+  ])('drops a telephone decision when the document check fails (%s)', async (state) => {
     loadPhones();
     const { response, requestId } = await open(telephoneRequest);
     expect((await read(requestId))?.values.slice(0, 2)).toEqual(phoneValues);
     // Reloads can keep the tab, origin, path and frame ID while changing the document.
     const check = vi.fn(async () => {
       if (state === 'gone') throw new Error('No receiving end');
-      return false;
+      if (state === 'another request') return crypto.randomUUID();
+      if (state === 'legacy boolean reply') return true;
+      return null;
     });
     chrome.tabs.sendMessage = check as unknown as typeof chrome.tabs.sendMessage;
     await decide(requestId, '1', ['contact'], true);
     expect(await response).toEqual({ values: [] });
     expect(check).toHaveBeenCalledWith(
       3,
-      { type: 'SOLID_FORMFILL_CHECK' },
+      { type: 'SOLID_FORMFILL_CHECK', nonce: telephoneRequest.nonce },
       { documentId: sender.documentId },
     );
+    expect(storage).toEqual({});
+  });
+  it.each([
+    true,
+    false,
+  ])('rechecks the review after reading grants before changing remember=%s', async (remember) => {
+    if (!remember) storage['solid:formfill-grants'] = [grant()];
+    const { response, requestId } = await open();
+    expect((await read(requestId))?.values[0].value).toBe('Person 1');
+    let pending = request.nonce;
+    const check = vi.fn(async () => pending);
+    chrome.tabs.sendMessage = check as unknown as typeof chrome.tabs.sendMessage;
+    const write = vi.spyOn(chrome.storage.local, 'set');
+    // The same document now has a different review pending while storage is being read.
+    chrome.storage.local.get = vi.fn(async () => {
+      pending = crypto.randomUUID();
+      return storage;
+    }) as unknown as typeof chrome.storage.local.get;
+    await decide(requestId, '1', ['contact'], remember);
+    expect(await response).toEqual({ values: [] });
+    const args = [
+      3,
+      { type: 'SOLID_FORMFILL_CHECK', nonce: request.nonce },
+      { documentId: sender.documentId },
+    ];
+    expect(check.mock.calls).toEqual([args, args]);
+    expect(write).not.toHaveBeenCalled();
+    expect(storage).toEqual(remember ? {} : { 'solid:formfill-grants': [grant()] });
+  });
+  it('withholds values when the review ends during the final session check', async () => {
+    const { response, requestId } = await open();
+    const check = vi.fn().mockResolvedValue(request.nonce);
+    chrome.tabs.sendMessage = check;
+    current.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
+      check.mockResolvedValue(null);
+    });
+    await decide(requestId);
+    expect(await response).toEqual({ values: [] });
+    expect(current).toHaveBeenCalledTimes(2);
+    expect(check).toHaveBeenCalledTimes(2);
     expect(storage).toEqual({});
   });
   it('fails closed on stale preview reads and remembered Fill decisions after a worker restart', async () => {

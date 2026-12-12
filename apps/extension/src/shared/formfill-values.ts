@@ -142,7 +142,13 @@ export function telephoneParts(value: string | null): TelephoneParts {
   const tel = value?.trim() ?? '';
   const digits = tel.replace(/\D/g, '');
   if (!digits) return none;
-  if (!tel.includes('+')) return /^(00|011)/.test(digits) ? none : { ...none, national: tel };
+  if (!tel.includes('+')) {
+    // UK 0114–0118 area codes take seven local digits. A separate "011" group
+    // still signals international access, even when the digit count matches.
+    const ukNational = digits.length === 11 && /^(?:\(\s*)?011[4-8]/.test(tel);
+    if (digits.startsWith('00') || (digits.startsWith('011') && !ukNational)) return none;
+    return { ...none, national: tel };
+  }
   // Accept a parenthesized calling code, but never infer one from an embedded or
   // repeated plus. Check the entire parenthesized group against the split below.
   const wrapped = /^\(\s*\+\s*(\d{1,3})\s*\)/.exec(tel);

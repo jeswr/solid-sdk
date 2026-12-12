@@ -90,6 +90,11 @@ describe('telephoneParts', () => {
   it.each([
     // Stored in national form: usable as it is.
     ['020 7946 0000', null, '020 7946 0000'],
+    ['0114 234 5678', null, '0114 234 5678'],
+    ['(0115) 912 3456', null, '(0115) 912 3456'],
+    ['0116 851 2345', null, '0116 851 2345'],
+    ['0117-234-5678', null, '0117-234-5678'],
+    ['01189123456', null, '01189123456'],
     [' (617) 253-5702 ', null, '(617) 253-5702'],
     ['5550100', null, '5550100'],
     // +1: no trunk prefix, so the rest is the national number.
@@ -125,6 +130,10 @@ describe('telephoneParts', () => {
     '0044 20 7946 0000',
     '(00) 44 20 7946 0000',
     '011 44 20 7946 0000',
+    // Same digits as the 0116 national number above, but 011 is a separate prefix.
+    '011 685 12345',
+    '011-685-12345',
+    '(011) 685 12345',
     '(011) 1 617 555 0100',
     '0-11-44-20-7946-0000',
     '011441234567890',
@@ -211,6 +220,10 @@ describe('formFillValues', () => {
     });
     expect(values(data('011 44 20 7946 0000', null, null), ...parts)).toEqual({
       tel: '011 44 20 7946 0000',
+    });
+    expect(values(data('0114 234 5678', null, null), ...parts)).toEqual({
+      tel: '0114 234 5678',
+      'tel-national': '0114 234 5678',
     });
     expect(values(data('020 7946 0000', null, null), ...parts)).toEqual({
       tel: '020 7946 0000',
