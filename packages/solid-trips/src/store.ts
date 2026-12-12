@@ -49,6 +49,10 @@ export const DEFAULT_LOAD_BUDGET = { maxPages: 100, timeoutMs: 60_000 } as const
 const SCAN_CONCURRENCY = 4;
 const DOCUMENT_BYTES = 512 * 1024;
 
+function strongEtag(etag: string | null): boolean {
+  return etag !== null && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag);
+}
+
 function checkDocumentSize(body: string): string {
   if (new TextEncoder().encode(body).byteLength > DOCUMENT_BYTES)
     throw new RangeError("Trips documents cannot exceed 512 KiB");
@@ -182,10 +186,11 @@ export function createTripsStore(ports: StorePorts) {
     } else manual = await folder(base, "reservations");
     await register();
   }
-  async function read(url: string, signal?: AbortSignal) {
+  async function read(url: string, signal?: AbortSignal, headers?: RequestInit["headers"]) {
     const scoped = assertWithinPodScope(storage.root, documentOf(url));
     const response = await storage.read(scoped, {
       signal,
+      headers,
       accept: "text/turtle, application/ld+json;q=0.9",
     });
     const dataset = await parseRdf(response.body ?? "", response.contentType, {
@@ -385,8 +390,20 @@ export function createTripsStore(ports: StorePorts) {
       } catch (error) {
         throw definiteRefusal(error) ? error : new UnconfirmedWriteError(error);
       }
-      // A later HEAD may see another edit. Require a reload before editing again.
-      return { ...prepared.trip, etag: result.etagSource === "response" ? result.etag : null };
+      if (result.etagSource === "response" && strongEtag(result.etag))
+        return { ...prepared.trip, etag: result.etag };
+      // A later HEAD may see another edit. Only adopt a GET's version if the entire
+      // graph matches, including any data that the next replacement PUT would erase.
+      try {
+        const observed = await read(url, AbortSignal.timeout(budget.timeoutMs), {
+          "Cache-Control": "no-cache",
+        });
+        if (strongEtag(observed.etag) && prepared.graph.equals(observed.dataset))
+          return { ...prepared.trip, etag: observed.etag };
+      } catch {
+        // The PUT succeeded. Failure to recover its version must not trigger cleanup.
+      }
+      return { ...prepared.trip, etag: null };
     } catch (error) {
       if (creating) await cleanup(url, cleanupTag);
       throw error;

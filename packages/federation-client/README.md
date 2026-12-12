@@ -80,6 +80,16 @@ for a Node hostname must be DNS-pinned and passed as `guard.pinningFetch`, or ex
 opt out with `guard.requireDnsPinning: false` to accept the validation/connect rebinding
 window. Browser and DNS-less edge policies are unchanged.
 
+## Changelog
+
+### Unreleased
+
+- **Breaking change.** `sectorIri("core")` changed from `https://jeswr.org/ns/sectors/core`
+  to `https://jeswr.org/ns/core`. Update stored comparisons and lookup keys when upgrading.
+- `SectorSlug` and `KNOWN_SECTOR_SLUGS` now include `bookmarks`, `collectibles`, `drawing`,
+  `environment`, `equine`, `futures`, `health/diet` and `social`. Update exhaustive switches
+  and preserve the slash in the nested `health/diet` path.
+
 ## Links
 
 - [Source](https://github.com/jeswr/federation-client)

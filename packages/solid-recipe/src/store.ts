@@ -65,7 +65,12 @@ export class RecipePrivacyError extends Error {
 }
 
 // Keep the existing unprefixed Turtle representation for edited, potentially mixed graphs.
-const updateModel = defineModel({ ...model.manifest, prefixes: {} }).entities.Recipe!;
+function recipeUpdateModel() {
+  const recipe = defineModel({ ...model.manifest, prefixes: {} }).entities.Recipe;
+  if (!recipe) throw new Error("Generated model is missing the Recipe entity");
+  return recipe;
+}
+const updateModel = recipeUpdateModel();
 const MAX_DOCUMENT_BYTES = 1_048_576;
 function boundedDocument(body: string): string {
   if (new TextEncoder().encode(body).byteLength > MAX_DOCUMENT_BYTES)

@@ -67,6 +67,16 @@ Container listing reads and safe membership parsing use `@jeswr/ldp-container`.
 The store retains its stricter compatibility scope checks and redirect refusal; `list()`
 still returns an empty array for missing containers.
 
+## Changelog
+
+### Unreleased
+
+Routine `MemoryStore.update` calls now require a strong ETag on the read of an existing
+memory so a concurrent `forget` cannot lose its tombstone. Pods and test doubles that
+omit this header or return only weak tags will see the edit refused. A stale `ifMatch`
+can now cause a local `412 Precondition Failed` error before any PUT. Read the current
+memory and reconcile the edit before retrying.
+
 ## Links
 
 - [Source](https://github.com/jeswr/solid-memory)

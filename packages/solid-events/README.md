@@ -67,9 +67,12 @@ Sharing settings are fixed after creation. Saved drafts can be published after c
 Cancellation and postponement revoke guest Append grants before writing the new status;
 separate guest Read grants and the organiser's access remain. Reopening replies is deferred.
 Publishing is a multi-resource operation and commits state before it widens access: the `published`
-state is written first, then the audience's grants. On any failure after widening the grants are revoked,
-re-read to confirm, and restoration to a private draft is attempted only against the published
-version supplied in the write response. The call throws `PublicationError`
+state is written first, then the audience's grants. On failure the repository attempts to revoke
+the grants and reads them back to confirm withdrawal. It builds the draft from the original
+PUT body and restores it conditionally using the publish response's strong ETag.
+If the response lacks one, the repository reads
+the invitation again and uses the GET's strong ETag only if the complete RDF graph matches
+the original publication. A later HEAD alone cannot authorize rollback. The call throws `PublicationError`
 (`sharingWithdrawn` is false only if that confirmation itself failed, which the message tells the organiser
 to check; `draftRestored` is false when the draft state could not be written back, and the message then says
 to reload because a newer edit may have changed the publication state). `reshare(invitation)` explicitly

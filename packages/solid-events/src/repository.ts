@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
-import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
+import { fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
   createGuardedFetch,
@@ -18,6 +18,7 @@ import {
   type PodClient,
   type StorageClient,
   StorageError,
+  type WriteResult,
 } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import {
@@ -50,8 +51,41 @@ function boundedBody(body: string, maxBytes: number) {
     throw new RangeError(`Document exceeds the ${maxBytes / 1024} KiB limit`);
   return body;
 }
-async function invitationBody(url: string, data: EventData) {
-  return boundedBody(await entities.Event.serialize(url, data), INVITATION_BYTES);
+async function prepareInvitation(url: string, data: EventData) {
+  const graph = entities.Event.build(url, data);
+  const body = boundedBody(await entities.Event.storeToTurtle(graph), INVITATION_BYTES);
+  return { graph, body };
+}
+
+type Publication = WriteResult & { graph: ReturnType<typeof entities.Event.build> };
+
+function strongEtag(etag: string | null): etag is string {
+  return etag !== null && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag);
+}
+
+async function publishedSnapshot(storage: StorageClient, url: string, publication: Publication) {
+  let etag = publication.etag;
+  if (publication.etagSource !== "response" || !strongEtag(etag)) {
+    // HEAD may already reflect another writer. Check the complete RDF document,
+    // including any triples outside the Event model.
+    const signal = AbortSignal.timeout(12_000);
+    const stored = await storage.read(url, {
+      accept: "text/turtle, application/ld+json;q=0.9",
+      headers: { "Cache-Control": "no-cache" },
+      maxBytes: INVITATION_BYTES,
+      signal,
+    });
+    const observed = await parseRdf(stored.body ?? "", stored.contentType, {
+      baseIRI: url,
+      maxBytes: INVITATION_BYTES,
+      maxQuads: 10_000,
+      signal,
+    });
+    if (!strongEtag(stored.etag) || !publication.graph.equals(observed)) return;
+    etag = stored.etag;
+  }
+  // The caller may still be editing its input. Restore from the graph we actually sent.
+  return { etag, event: entities.Event.parse(url, publication.graph) };
 }
 
 export interface Invitation extends EventData {
@@ -399,15 +433,15 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       return "This invitation is saved, but it couldn't be added to your private Type Index, so other apps may not find it.";
     }
   }
-  /** Widen access only after the published state is committed. Any failure from here on revokes
-   * the audience's grants, confirms by re-reading them, restores a private draft and fails closed. */
+  /** Widen access only after publication. On failure try to revoke and confirm the audience's
+   * grants are gone, then restore the draft if we can verify the published version. */
   async function widen(
     storage: StorageClient,
     url: string,
     data: EventData,
     invitees: readonly InviteeData[],
     after: () => Promise<void>,
-    publication?: Awaited<ReturnType<StorageClient["write"]>>,
+    publication?: Publication,
   ): Promise<void> {
     try {
       await publishAccess(storage, url, data, invitees);
@@ -419,16 +453,22 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       } catch {
         withdrawn = false;
       }
-      // Only our own publication response identifies a version we can undo.
-      // A reshare has no write, and a follow-up HEAD may already see a later edit.
+      // A reshare has no publication write to undo.
       let restored = false;
-      if (publication?.etagSource === "response" && publication.etag) {
+      if (publication) {
         try {
-          await storage.write(url, await invitationBody(url, { ...data, publication: "draft" }), {
-            contentType: "text/turtle",
-            ifMatch: publication.etag,
-          });
-          restored = true;
+          const snapshot = await publishedSnapshot(storage, url, publication);
+          if (snapshot?.event) {
+            const { body } = await prepareInvitation(url, {
+              ...snapshot.event,
+              publication: "draft",
+            });
+            await storage.write(url, body, {
+              contentType: "text/turtle",
+              ifMatch: snapshot.etag,
+            });
+            restored = true;
+          }
         } catch {
           // Report the failed conditional restore alongside the original failure.
         }
@@ -495,8 +535,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       await container(storage, folder, "rsvps");
       const guests = await container(storage, folder, "invitees");
       const draft = { ...data, publication: "draft" as const };
-      const created = await createDocument(storage, folder, "index.ttl", (url) =>
-        invitationBody(url, draft),
+      const created = await createDocument(
+        storage,
+        folder,
+        "index.ttl",
+        async (url) => (await prepareInvitation(url, draft)).body,
       );
       await sealNewResource(storage, session, created.url, { created: true });
       const savedInvitees = invitees.map((i) => ({
@@ -514,14 +557,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         // Commit the published state first; widen access only afterwards, and revoke on failure.
         const current = created.etag ? created : await storage.head(created.url);
         if (!current.etag) throw new Error("A version is required to publish");
-        const published = await storage.write(
-          created.url,
-          await invitationBody(created.url, data),
-          {
-            contentType: "text/turtle",
-            ifMatch: current.etag,
-          },
-        );
+        const { body, graph } = await prepareInvitation(created.url, data);
+        const published = await storage.write(created.url, body, {
+          contentType: "text/turtle",
+          ifMatch: current.etag,
+        });
         let result: Invitation | undefined;
         await widen(
           storage,
@@ -531,7 +571,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
           async () => {
             result = await readInvitation(fetch, created.url);
           },
-          published,
+          { ...published, graph },
         );
         return { ...(result as Invitation), ...(registrationWarning && { registrationWarning }) };
       }
@@ -567,7 +607,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
           method: "PUT",
           status: 412,
         });
-      const body = await invitationBody(existing.url, data);
+      const { body, graph } = await prepareInvitation(existing.url, data);
       const publishing = existing.publication === "draft" && data.publication === "published";
       const invitees = publishing ? await this.invitees(existing) : [];
       // Narrowing is safe before the commit: close replies, and withdraw any public guest-list
@@ -596,7 +636,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         async () => {
           result = await readInvitation(fetch, existing.url);
         },
-        published,
+        { ...published, graph },
       );
       return result as Invitation;
     },

@@ -121,8 +121,12 @@ is `registered`, `skipped` (shared folder), or `failed` with a user-facing `mess
 The tolerant open for a WebID outside the storage is `tripsTypeIndex` (this package's local
 read-only shim); `@jeswr/pod-type-index` has no shared tolerant constructor yet.
 
-Saved trips and manual bookings return the text stored by the generated model. A save without
-a version from the write response returns `etag: null`. Reload before editing again.
+Saved trips and manual bookings return the text stored by the generated model. When the PUT
+response lacks a strong ETag, `saveTrip` reads the trip back once. It uses the GET's strong
+ETag only if the entire RDF graph matches the saved trip. This lets the next edit or move
+rollback proceed conditionally even on pods that omit PUT validators. A HEAD alone cannot
+confirm the contents. If the read fails, the graph differs or the GET lacks a strong ETag,
+the save succeeds with `etag: null`. Reload before editing that trip again.
 
 Scan discovers the connector's per-reservation-class trips/ registrations. EmailMessage
 registrations point at messages/ and are never used to guess a trips/ path. It does not crawl messages or modify connector data. Reads are bounded
