@@ -380,6 +380,7 @@ header rules run first with their existing markers. Redaction is pure, emits no
 diagnostics containing input, and produces a fixpoint, so derived message IDs stay
 stable when capture and storage both redact. Value scanning takes linear time.
 
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 ### Repairing chats stored before redaction
 
 Older MCP `chat_save` calls stored titles and message text verbatim, and the redaction rules
@@ -438,34 +439,45 @@ What the repair guarantees, and what it does not:
   `save` of the original conversation would store only when the conversation has no equal
   timestamps (or none that redact differently). Otherwise a replay of the original through
   `save` can derive different IDs and write a duplicate beside the repaired message.
-- **Interruption.** A write that fails (412, timeout, 5xx) or a crash must never leave half a
-  secret that the next run cannot see, because the next run only sees what is stored. The
-  field carrying the context (a PEM `BEGIN`, a token prefix, the title) must not be replaced
-  while a still-raw field needs it. The run therefore writes in an order it checks: a field
-  is written only if re-redacting the stored state after that write still redacts every other
-  field to what an uninterrupted run produces. In practice that is last message first, title
-  last. The first write that does not land stops the conversation (the run counts it, and
-  every change it left unwritten in `conflicts`), and the next run resumes. For any
-  interruption point, re-running converges on the uninterrupted result and no fragment
-  survives (the test suite injects a failure at every write of three split-secret
-  conversations, in both naming schemes, and for every stored order of a tied key block).
-  The check always runs, including when every field redacts correctly alone: a key split over
-  two messages must write its END message after its BEGIN message, or an interruption would
-  leave an unterminated BEGIN that wipes everything after it. Where no such order exists (two
-  fields that each need the other raw, such as one unterminated quoted value repeated in two
-  messages), or a conversation with tied messages has more than 48 changed fields (1000
-  without ties; each check re-redacts the conversation), the run still repairs, last field
-  first, but its order is not proven recoverable. If every write lands, it re-reads the
-  stored state and reports clean only when redacting that changes nothing; otherwise it
-  counts one `failed`. The dry run does not simulate this and reports such a conversation as
-  it would be if the run completes. If such a run is interrupted, it counts `failed`, but the
-  NEXT run cannot tell: it sees the half-redacted state, may redact the remaining fields
-  without the context they needed (leaving a fragment the detectors treat as secret) and
-  reports clean. Detecting that needs a durable "repair in progress" record, which is not
-  implemented.
-- A message that is already the redacted copy of a sibling with the same role and time (an
-  interrupted move leaves the copy and the original side by side) is kept as it is and
-  excluded from the redaction input, so it neither widens nor is widened by the original.
+- **Interruption.** Both modes compute the final messages, including moved IDs and
+  merges, and check that redacting that result again changes nothing. Before the
+  first write they check the required strong ETags, existing copies and any new
+  destinations' ACLs. A failed write stops this conversation. Run the same repair
+  again after a timeout or crash, even if the last request might have landed.
+  Keep the conversation unchanged between attempts.
+- **Direct writes.** For up to four changes to stored fields (a move counts twice),
+  the repair simulates the observable intermediate states in reverse message order,
+  including the moment a digest copy and its original coexist. It writes directly
+  only if every retry would produce the same result. Larger in-place repairs can
+  proceed directly when each field independently gives the intended result, every
+  possible original/repaired join is clear, and even a split PEM delimiter is
+  ruled out. The number of whole-conversation passes stays bounded regardless of
+  how many fields change.
+- **Recovery record.** Other repairs, including mutually dependent fields, first
+  create an owner-only Turtle resource named `_redaction.ttl` in the conversation
+  container. The writer installs the dedicated WAC ACL first, uses
+  `If-None-Match: *` to create the record, then reads it back and verifies its ACL,
+  contents and strong ETag. The record contains hashes, offsets into the original
+  fields, marker numbers and the tie verification flag. It holds no message text,
+  title, account, raw ETag or destination URL. The hashes bind outstanding edits to
+  the original resources and the expected result to this conversation.
+- **Retry.** Every run checks that fixed resource directly, even if a listing omits
+  it. An interrupted repair reconstructs outstanding edits from matching fields.
+  Before resuming, the projected result must still match the recorded hash.
+  Only after a fresh read confirms that exact result does the writer replace the
+  record with a fixed completion value using `If-Match`. The small completed
+  resource and its ACL remain for reuse. The MCP port permits deleting only
+  message resources. Do not remove a pending record or change its access.
+- **Refusal.** If the inputs cannot produce a stable result, the recovery record
+  cannot be trusted, or a necessary record would exceed 256 KiB of Turtle or
+  32,768 offset and marker integers, both modes report a failure before editing
+  the conversation. `unconverged` calls for checking the conversation and its
+  recovery record, including any concurrent edits. A dry run makes no writes and
+  cannot predict later request failures or races. A changed validator, failed
+  verification or failed completion write keeps the run from reporting clean.
+- A matching redacted copy of a sibling with the same role and time is excluded
+  from redaction while the original is present. Identical marked originals still
+  participate in joins with each other.
 
 - Titles and account labels are rewritten in place with `If-Match`, keeping the rest of the
   metadata (provenance). Stored IDs and paths never change, even when a label redacts.
@@ -473,8 +485,10 @@ What the repair guarantees, and what it does not:
   The redacted message is created owner-only first (ACL before content, as in `save`), then
   the original is deleted with `If-Match`. When a redacted copy with the same role, text
   and time already exists, which is what a replay after the redaction change wrote, it is
-  kept and the original is deleted. A copy that does not match is never trusted: the
-  original stays and counts as `failed`.
+  kept and the original is deleted. The move preserves the original graph under the
+  new message subject, including reply links and attribution. A copy missing any
+  required triple, or a destination occupied by a different message, prevents
+  the repair and counts as `failed`.
 - Writers before 4 November 2026 hashed the raw text but stored it without control
   characters, so such a name no longer matches its text. Outside capture, any 64-hex message
   name whose text changes is treated as one of these and moved. Capture always passes
@@ -501,13 +515,18 @@ What the repair guarantees, and what it does not:
   copy) are checked; a conversation where any of them is shared or cannot be proven
   owner-only counts once in `notOwnerOnly`. The repair still redacts it, because redacting
   only narrows what others can read, but others may already have read the unredacted text.
-  It never changes an ACL it did not create (sst-3aca).
+  It leaves existing chat ACLs in place (sst-3aca). An existing recovery record
+  requires the exact dedicated owner-only ACL and, when available, a successful
+  `verifyOwnerOnly` check.
 - Two ID-less legacy messages with the same role and time that differ only in what
   redaction removes have the same redacted copy. The first moves onto it, the second is
   deleted once the copy is verified: they become one message. Each such merge is counted in
   `messagesMerged` (and in `messagesReplaced`).
 - An in-place rewrite changes only the message's content literal and keeps every other
-  stored triple (reply links, author, fields a later writer added).
+  stored triple (reply links, author, fields a later writer added). Repair assigns
+  document-local blank node labels for reproducible output. A resource requiring
+  a rewrite that would lose a named graph in Turtle is refused as `invalid` before
+  writes begin.
 - A message that cannot be read (anything but a 404) is counted in `failed`, and nothing in
   its conversation is written on that run: the redaction would lack its context (a PEM END,
   the other half of a token) and could leave fragments the next run cannot see.

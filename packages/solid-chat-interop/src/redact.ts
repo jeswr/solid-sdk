@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { ChatConversation } from "./chat-writer.js";
 import { sanitizeText } from "./iri.js";
 
 const VALUE_MARKER = "[REDACTED]";
-const MARKERS = [
+// Order is part of the archive-recovery v1 format. Append new markers at the end.
+export const MARKERS: readonly string[] = [
   VALUE_MARKER,
   "[REDACTED PRIVATE KEY]",
   "[REDACTED TOKEN]",
@@ -578,6 +580,49 @@ function overBudget(run: readonly number[], previous: readonly number[]): boolea
 export function hasUnprovenTies(groups: readonly number[]): boolean {
   const runs = tiedRuns(groups);
   return runs.some((run, at) => overBudget(run, runs[at - 1] ?? []));
+}
+
+/** Sufficient proof for a large set of in-place rewrites. Every mixture must
+ * redact independently in BOTH passes. Rule out even split PEM delimiters (five
+ * dashes across one join require at least three on one side), then check all
+ * possible raw/repaired joins. Any doubt falls back to durable recovery.
+ * A replay copy can disappear from a run only if a sibling in that run stays. */
+export function independentRedactions(
+  fields: readonly string[],
+  targets: readonly string[],
+  groups: readonly number[],
+): boolean {
+  const variants: string[][] = [];
+  for (const [i, text] of fields.entries()) {
+    const source = sanitizeText(text);
+    const target = targets[i] as string;
+    if (
+      source.includes("---") ||
+      target.includes("---") ||
+      redactNormalized(source) !== target ||
+      sanitizeText(target) !== target ||
+      (source !== target && redactNormalized(target) !== target)
+    )
+      return false;
+    variants.push(source === target ? [source] : [source, target]);
+  }
+  let previous: readonly number[] = [];
+  for (const run of tiedRuns(groups)) {
+    if (overBudget(run, previous)) return false;
+    for (const x of [...previous, ...run]) {
+      for (const y of run) {
+        if (x === y) continue;
+        for (const left of variants[x] as string[])
+          for (const right of variants[y] as string[]) {
+            const spans: Span[] = [];
+            joinSpans(left, right, spans, spans);
+            if (spans.length) return false;
+          }
+      }
+    }
+    previous = run;
+  }
+  return true;
 }
 
 /**
