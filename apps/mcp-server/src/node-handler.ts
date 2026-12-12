@@ -40,8 +40,9 @@ export async function nodeHandler(
     }
     const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
     const result = await webHandler(new Request(url, init));
+    // Discarding an unread body must not delay teardown or fail an otherwise complete HEAD.
     if (controller.signal.aborted || response.destroyed) {
-      await result.body?.cancel();
+      void result.body?.cancel().catch(() => {});
       return;
     }
     for (const [name, value] of result.headers) {
@@ -52,7 +53,7 @@ export async function nodeHandler(
     closeUnreadRequest();
     response.writeHead(result.status, result.statusText);
     if (method === "HEAD" || result.body === null) {
-      await result.body?.cancel();
+      void result.body?.cancel().catch(() => {});
       response.end();
       await finished(response, { cleanup: true });
     } else {

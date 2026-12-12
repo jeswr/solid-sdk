@@ -256,7 +256,10 @@ retains page tokens, pending IDs and the baseline until every page is drained;
 item and aggregate raw-byte bounds never drop pending messages. Duplicate IDs
 within a page are fetched once, deleted-message 404s are skipped, and other
 failures leave the caller's previous cursor usable. A page holds at most 512
-pending IDs; the next item must fit the byte bound to make progress.
+pending IDs. A successful message response over the transport cap or a valid raw message
+over the local MIME ceiling produces one body-free `bounds-exceeded` refusal, counted
+against the item budget and identified by the digest of the binding, account and
+message ID. A message over only the caller's poll budget stays pending until it fits.
 
 `./gmail/send` exports `createGmailSend`, combining the MIME render options with
 `{ account, tokens, parseEmail, verifyApproval, transport? }`. The executor must

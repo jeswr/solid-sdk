@@ -913,6 +913,7 @@ it("binds a withdrawal in the pure state machine to the sender's own open offer"
         message: {
           kind: "refuse",
           id: "urn:withdrawal",
+          conversation: state.id,
           configuration: CONFIG_ED25519,
           body: { ref: offer.id, reason: "status-withdrawn", ...body },
         } as never,
@@ -923,6 +924,7 @@ it("binds a withdrawal in the pure state machine to the sender's own open offer"
   expect(admitted).toMatchObject({ ok: true, state: { phase: "refused" } });
   expect(admitted.ok && admitted.state.openProposal).toBeUndefined();
   for (const result of [
+    withdrawal({ termsDigest: offer.termsDigest }, "in", { ...state, id: "urn:different" }),
     withdrawal({ termsDigest: "sha-256:other" }),
     withdrawal({ termsDigest: offer.termsDigest, ref: "urn:another" }),
     withdrawal({ termsDigest: offer.termsDigest }, "in", {
@@ -941,6 +943,7 @@ it("binds a withdrawal in the pure state machine to the sender's own open offer"
         message: {
           kind: "refuse",
           id: "urn:withdrawal",
+          conversation: state.id,
           configuration: CONFIG_ED25519,
           body: { ref: offer.id, reason: "status-withdrawn", termsDigest: offer.termsDigest },
         } as never,

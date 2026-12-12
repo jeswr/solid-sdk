@@ -26,6 +26,34 @@ import { AT, required, witnessFixture } from "./fixture.js";
 
 const ROOT = "https://pod.example/";
 const BASE = `${ROOT}agent/audit/`;
+it.each([200, 302, 404, 503])("releases ignored GET bodies on HTTP %i", async (status) => {
+  const cancel = vi.fn();
+  const response = new Response(new ReadableStream({ cancel }), { status });
+  const read = readDocument(async () => response, BASE);
+  if (status === 404) expect(await read).toBeUndefined();
+  else await expect(read).rejects.toThrow(/media type|redirect|unreadable/);
+  expect(cancel).toHaveBeenCalledOnce();
+});
+it("reports an oversized audit read even when cancellation fails", async () => {
+  const cancel = vi.fn().mockRejectedValue(new Error("closed"));
+  const response = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(1024 * 1024 + 1));
+      },
+      cancel,
+    }),
+  );
+  await expect(boundedText(response)).rejects.toThrow("Audit resource exceeds bound");
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(response.body?.locked).toBe(false);
+});
+it("releases PUT bodies without losing the outcome on cancellation errors", async () => {
+  const cancel = vi.fn().mockRejectedValue(new Error("closed"));
+  const response = new Response(new ReadableStream({ cancel }), { status: 201 });
+  expect(await request(async () => response, BASE, { method: "PUT" })).toBe(response);
+  expect(cancel).toHaveBeenCalledOnce();
+});
 const record = {
   type: "ingest",
   id: "urn:event:1",

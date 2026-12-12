@@ -108,9 +108,9 @@ export function isDirectChild(url: string, container: string): boolean {
 
 /**
  * Locate the RDF/JS activity subject (named or blank) within a notification dataset: the first subject
- * carrying an `as:` or `ldp:` rdf:type, else the first with an `as:actor`. Other
+ * carrying an `as:` rdf:type, else the first with an `as:actor`. Other
  * ActivityStreams properties prefer `${url}#it`, then the document, then any subject.
- * Unrelated RDF is not a notification. Pure.
+ * An LDP-typed subject is the last fallback. Unrelated RDF is not a notification.
  */
 export function findActivitySubject(
   url: string,
@@ -125,12 +125,12 @@ export function findActivitySubject(
   }
   // Prefer an ActivityStreams-typed subject; an LDP type (often on the document itself) is
   // only a fallback, so `<> a ldp:Resource` cannot shadow `<#it> a as:Announce`.
-  for (const namespace of [AS, "http://www.w3.org/ns/ldp#"]) {
-    for (const q of dataset.match(null, DataFactory.namedNode(RDF_TYPE), null)) {
-      if (q.object.termType === "NamedNode" && q.object.value.startsWith(namespace)) {
-        return q.subject as NamedNode | BlankNode;
-      }
-    }
+  let fallback: NamedNode | BlankNode | undefined;
+  for (const q of dataset.match(null, DataFactory.namedNode(RDF_TYPE), null)) {
+    if (q.object.termType !== "NamedNode") continue;
+    if (q.object.value.startsWith(AS)) return q.subject as NamedNode | BlankNode;
+    if (q.object.value.startsWith("http://www.w3.org/ns/ldp#"))
+      fallback ??= q.subject as NamedNode | BlankNode;
   }
   for (const q of dataset.match(null, DataFactory.namedNode(`${AS}actor`), null)) {
     return q.subject as NamedNode | BlankNode;
@@ -140,7 +140,7 @@ export function findActivitySubject(
       if (q.predicate.value.startsWith(AS)) return q.subject as NamedNode | BlankNode;
     }
   }
-  return undefined;
+  return fallback;
 }
 
 /**
