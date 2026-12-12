@@ -129,14 +129,21 @@ export function checkBundledResult(result, config) {
  * returns a function that puts them back exactly, removing any that did not exist before.
  * @param {string} appDir
  * @param {string} store
+ * @param {string[]} [names]
  */
-export async function snapshotShell(appDir, store) {
-  const names = ["Info.plist", "capacitor.config.json", "public"];
+export async function snapshotShell(
+  appDir,
+  store,
+  names = ["Info.plist", "capacitor.config.json", "public"],
+) {
   const present = new Map();
   for (const name of names) {
     const exists = await stat(join(appDir, name)).then(
       () => true,
-      () => false,
+      (error) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      },
     );
     present.set(name, exists);
     if (exists) await cp(join(appDir, name), join(store, name), { recursive: true });

@@ -4,7 +4,8 @@
 
 Capacitor iOS and Android shells around the suite origin. Native plugins use the existing
 D3 bridge-origin guard. Run `pnpm run sync:android` / `pnpm run sync:ios` before native builds.
-See [the emulator fixture guide](e2e/README.md) for share, sign-in and bridge isolation checks.
+See [the native test guide](e2e/README.md) for fixture checks and the
+[real iOS export run](e2e/README.md#real-suite-ios-simulator) for sign-in, Drive, PDF and share intake.
 
 ## Push (MOB-P2c)
 

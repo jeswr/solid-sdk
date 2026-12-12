@@ -156,4 +156,85 @@ final class FixtureTests: XCTestCase {
         let href = json["href"] as? String ?? ""
         XCTAssertTrue(href == "capacitor://localhost" || href.hasPrefix("capacitor://localhost/"), href)
     }
+
+    #if DEBUG && targetEnvironment(simulator) && SUITE_REAL_E2E
+    // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+    /// The real-suite driver runs only this method, on a fresh simulator with no Safari cookies.
+    func testRealSuite() throws {
+        let app = XCUIApplication(bundleIdentifier: "org.jeswr.suite")
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        defer { app.terminate() }
+        var evidence: [String: Any] = [:]
+        for phase in ["offline", "online", "share", "empty"] {
+            app.launchEnvironment["SUITE_PHASE"] = phase
+            app.launch()
+            if phase == "online" {
+                try signInToLoopbackCSS(app)
+                evidence["browser"] = ["passwordSubmitted": true, "consentSubmitted": true]
+            }
+            let (_, result) = try readResult(app, page: phase, done: true, step: phase, timeout: 240)
+            evidence[phase] = result
+            app.terminate()
+            XCTAssertTrue(app.wait(for: .notRunning, timeout: 20))
+            if result["failed"] as? Bool == true { break }
+        }
+        let data = try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys])
+        attach(String(decoding: data, as: UTF8.self), name: "ios-real.json")
+    }
+
+    private func signInToLoopbackCSS(_ app: XCUIApplication) throws {
+        // xcodebuild strips TEST_RUNNER_ when forwarding this path to the test runner.
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["SUITE_INPUT"])
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let account = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: String])
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
+        let consent = NSPredicate(format: "label CONTAINS %@", "127.0.0.1")
+        var browser: XCUIApplication?
+        var continued = false
+        let login = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            if !continued {
+                for owner in [app, system] {
+                    let alert = owner.alerts.firstMatch
+                    if alert.exists && (consent.evaluate(with: alert) ||
+                        alert.staticTexts.matching(consent).firstMatch.exists) && alert.buttons["Continue"].exists {
+                        alert.buttons["Continue"].tap()
+                        continued = true
+                        break
+                    }
+                }
+            }
+            for owner in [app, safari] where owner.state != .notRunning {
+                if owner.webViews.textFields["Email"].exists && owner.webViews.secureTextFields["Password"].exists {
+                    browser = owner
+                    return true
+                }
+            }
+            return false
+        }, object: app)
+        guard XCTWaiter.wait(for: [login], timeout: 120) == .completed, let browser else {
+            throw FixtureFailure(message: "Missing system browser CSS form")
+        }
+        let email = browser.webViews.textFields["Email"]
+        email.tap()
+        email.typeText(try XCTUnwrap(account["email"]))
+        let password = browser.webViews.secureTextFields["Password"]
+        password.tap()
+        password.typeText(try XCTUnwrap(account["password"]))
+        for label in ["Log in", "Authorize"] {
+            let button = browser.webViews.buttons[label].firstMatch
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                // A new simulator may offer to save the disposable password.
+                for owner in [browser, system] where owner.alerts.buttons["Not Now"].exists {
+                    owner.alerts.buttons["Not Now"].firstMatch.tap()
+                }
+                return button.exists && button.isEnabled
+            }, object: button)
+            guard XCTWaiter.wait(for: [ready], timeout: 60) == .completed else {
+                throw FixtureFailure(message: "Missing enabled CSS button: \(label)")
+            }
+            button.tap()
+        }
+    }
+    #endif
 }

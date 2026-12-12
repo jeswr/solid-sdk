@@ -17,6 +17,20 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.NoDisplay" />
 
+        <!-- The emulator need not come with a PDF viewer. Check the actual external handoff. -->
+        <activity
+            android:name=".PdfViewerActivity"
+            android:label="Suite PDF test viewer"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
         <!-- Not exported: the suite can read a file only through the grant on the share intent. -->
         <provider
             android:name=".SharedFileProvider"

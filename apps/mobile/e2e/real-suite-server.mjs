@@ -8,6 +8,8 @@ import { request } from "node:http";
 import { createServer } from "node:https";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { seedPdf } from "./pdf-handoff.mjs";
 import { CLIENT_ID, isCssClientDocumentRead, ORIGIN, PRIVATE_BODY } from "./real-suite-checks.ts";
 
 const requireCss = createRequire(
@@ -70,6 +72,10 @@ export async function startRealSuiteServer(tlsDir, progress = () => {}) {
   const document = mobileClientIdDocument({ origin: ORIGIN });
   let clientDocumentReads = 0;
   let schemeCallback = false;
+  let textPath;
+  let pdfPath;
+  let privateRead = false;
+  let pdfRead = false;
   const server = createServer(
     {
       key: await readFile(join(tlsDir, "localhost.key")),
@@ -94,6 +100,17 @@ export async function startRealSuiteServer(tlsDir, progress = () => {}) {
           headers: { ...incoming.headers, "x-forwarded-proto": "https" },
         },
         (response) => {
+          // Seed verification predates the browser callback. Count subsequent successful
+          // cross-origin reads of the two exact private resources, never headers or bodies.
+          if (
+            schemeCallback &&
+            incoming.method === "GET" &&
+            response.statusCode === 200 &&
+            incoming.headers.origin === "capacitor://localhost"
+          ) {
+            if (incoming.url === textPath) privateRead = true;
+            if (incoming.url === pdfPath) pdfRead = true;
+          }
           if (response.headers.location?.startsWith("org.jeswr.suite:/oauth/callback?")) {
             const callback = new URL(response.headers.location);
             schemeCallback = ["code", "state", "iss"].every((key) =>
@@ -193,6 +210,10 @@ export async function startRealSuiteServer(tlsDir, progress = () => {}) {
       verified.ok && (await verified.text()) === PRIVATE_BODY,
       "Seed body verification failed",
     );
+    progress("write and verify private PDF");
+    const pdf = await seedPdf(account.pod, auth.fetch);
+    textPath = new URL(resource).pathname;
+    pdfPath = new URL(pdf.resource).pathname;
     const cid = await fetch(CLIENT_ID, { signal: AbortSignal.timeout(30000) });
     assert(
       cid.ok && (await cid.json()).client_id === CLIENT_ID,
@@ -203,12 +224,35 @@ export async function startRealSuiteServer(tlsDir, progress = () => {}) {
     return {
       account,
       resource,
+      pdf,
       anonymousStatus: anonymous.status,
       stop,
-      evidence: () => ({ clientDocumentReads, schemeCallback }),
+      evidence: () => ({ clientDocumentReads, schemeCallback, privateRead, pdfRead }),
     };
   } catch (error) {
     await stop();
     throw error;
   }
 }
+
+/** Keep CSS output and host arrangement credentials in the isolated TLS child. */
+export async function serveChild(tlsDir) {
+  try {
+    const fixture = await startRealSuiteServer(tlsDir, (phase) =>
+      process.send({ kind: "progress", phase }),
+    );
+    const { account, resource, pdf, anonymousStatus } = fixture;
+    process.send({ kind: "ready", seed: { account, resource, pdf, anonymousStatus } });
+    process.on("message", () => process.send({ kind: "evidence", evidence: fixture.evidence() }));
+    process.once("SIGTERM", () => {
+      void fixture.stop().finally(() => process.exit(0));
+    });
+  } catch {
+    process.send({ kind: "failed" });
+    process.exitCode = 1;
+    process.disconnect();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.send)
+  await serveChild(process.argv[2]);
