@@ -63,7 +63,7 @@ export const FEDAPP: "https://jeswr.org/ns/fed#";
 export { GuardOptions }
 
 // @public
-export const KNOWN_SECTOR_SLUGS: readonly ["identity", "contacts", "media", "finance", "health", "scheduling", "core"];
+export const KNOWN_SECTOR_SLUGS: readonly ["identity", "contacts", "media", "finance", "health", "scheduling", "core", "bookmarks", "collectibles", "drawing", "environment", "equine", "futures", "health/diet", "social"];
 
 // @public
 export function list(source: string, options?: ListOptions): Promise<ListedRegistration[]>;
@@ -164,7 +164,7 @@ export interface VerificationIssue {
 }
 
 // @public
-export type VerificationIssueCode = "no-app" | "multiple-apps" | "subject-mismatch" | "missing-access" | "invalid-access-mode" | "invalid-term-type" | "sector-use-missing-sector" | "sector-use-missing-access" | "empty-registration" | "fetch-failed" | "parse-failed";
+export type VerificationIssueCode = "no-app" | "multiple-apps" | "subject-mismatch" | "missing-access" | "invalid-access-mode" | "invalid-term-type" | "sector-use-missing-sector" | "sector-use-multiple-sectors" | "sector-use-missing-access" | "empty-registration" | "fetch-failed" | "parse-failed";
 
 // @public
 export interface VerificationResult {

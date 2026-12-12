@@ -95,6 +95,28 @@ afterEach(() => {
 });
 
 describe('mountAccountSurface — listener lifecycle (long-lived side panel)', () => {
+  it('does not start a stale refresh when logout completes after remount', async () => {
+    let completeLogout!: () => void;
+    const read = vi.fn(() => ({ isActive: true, webId: 'https://new.example/me' }));
+    Object.assign(chrome.runtime, {
+      sendMessage: (message: { type: string }, callback: (response: unknown) => void) => {
+        if (message.type === 'SOLID_LOGOUT') {
+          completeLogout = () => callback({ ok: true });
+        } else {
+          callback(message.type === 'SOLID_GET_STATE' ? read() : { profiles: [] });
+        }
+      },
+    });
+    const original = mount();
+    document.getElementById('account-menu')!.dispatchEvent(new CustomEvent('sign-out'));
+    original.cleanup();
+    mount();
+    expect(read).toHaveBeenCalledTimes(2);
+    completeLogout();
+    await Promise.resolve();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it('refreshes both account surfaces and profile lists after a partially committed removal', async () => {
     let profile: Profile = {
       id: '1',

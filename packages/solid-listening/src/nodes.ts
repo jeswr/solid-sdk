@@ -3,18 +3,12 @@
  * Typed `@rdfjs/wrapper` VIEWS over the individual nodes of a scrobble document
  * (`Scrobble` / `Track` / `Artist` / `Album` / `PlayedAtInstant`).
  *
- * **Why these are still hand-written.** The document MODEL — build / parse /
- * serialise of the whole five-node scrobble graph — is now GENERATED from the media
- * sector (see `./scrobble.ts` + `./generated/`). But the generated composite runtime
- * (`@jeswr/model-runtime`) exposes only the composite's ROOT wrapper, not a wrapper
- * per sub-node. These small typed views preserve the package's exact export surface
- * (a caller can still do low-level typed access to a Track / Artist / Album / Instant
- * subject) until the codegen grows a per-node-wrapper export. Follow-up:
- * federation-codegen should optionally emit composite per-node wrappers so these too
- * can be generated. They mint nothing; every read/write goes through the vetted
- * `@rdfjs/wrapper` mappers (never a hand-built quad).
+ * These public views predate the generated node wrappers. Keep their field names,
+ * TermWrapper constructors and ability to address blank nodes. Use the generated
+ * model's runtime mappers for XSD values that require special lexical handling.
  */
 
+import { literalMapper } from "@jeswr/model-runtime";
 import {
   LiteralAs,
   LiteralFrom,
@@ -44,7 +38,11 @@ import {
   TIME_INSTANT_CLASS,
   TRACK_CLASS,
   XSD_DECIMAL,
+  xsd,
 } from "./vocab.js";
+
+const dateTime = literalMapper(xsd("dateTime"));
+const decimal = literalMapper(XSD_DECIMAL);
 
 /**
  * Typed view of the scrobble (`media:PlaybackEvent`) subject. Each accessor
@@ -117,10 +115,17 @@ export class PlayedAtInstant extends TermWrapper {
 
   /** `time:inXSDDateTime` — the instant, as a JS `Date`. */
   get dateTime(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, TIME_IN_XSD_DATE_TIME, LiteralAs.date);
+    return OptionalFrom.subjectPredicate(this, TIME_IN_XSD_DATE_TIME, (term) =>
+      term.datatype.value === xsd("dateTime") ? (dateTime.as(term) as Date) : LiteralAs.date(term),
+    );
   }
   set dateTime(value: Date | undefined) {
-    OptionalAs.object(this, TIME_IN_XSD_DATE_TIME, value, LiteralFrom.dateTime);
+    OptionalAs.object(
+      this,
+      TIME_IN_XSD_DATE_TIME,
+      value,
+      dateTime.from as typeof LiteralFrom.dateTime,
+    );
   }
 }
 
@@ -168,13 +173,15 @@ export class Track extends TermWrapper {
     return OptionalFrom.subjectPredicate(this, MEDIA_DURATION_SECONDS, LiteralAs.number);
   }
   set durationSeconds(value: number | undefined) {
-    // xsd:decimal via a datatype tuple (LiteralFrom.double would type it xsd:double,
-    // which the media SHACL's xsd:decimal constraint would reject).
+    // Validate before OptionalAs replaces the existing value.
+    if (value !== undefined && !Number.isFinite(value)) {
+      throw new RangeError("durationSeconds must be finite");
+    }
     OptionalAs.object(
       this,
       MEDIA_DURATION_SECONDS,
-      value === undefined ? undefined : [XSD_DECIMAL, String(value)],
-      LiteralFrom.datatypeTuple,
+      value,
+      decimal.from as typeof LiteralFrom.double,
     );
   }
 

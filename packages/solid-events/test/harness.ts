@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readContainerMembers } from "@jeswr/ldp-container";
 import type { EffectivePolicy } from "@jeswr/pod-access";
 import { createTypeIndex } from "@jeswr/pod-type-index";
@@ -38,18 +39,26 @@ export const eventData = (): EventData => ({
   created: new Date("2026-11-11T12:00:00Z"),
   modified: new Date("2026-11-11T12:00:00Z"),
 });
-export function harness(owner = OWNER) {
+export function harness(owner = OWNER, model: "wac" | "acp" = "wac", rel = "acl") {
+  const suffix = model === "wac" ? ".acl" : ".acr";
   const storage = createMemoryStorage({ root: ROOT, protocol: "solid" });
   storage.features.accessControl = {
     state: "available",
-    detail: { model: "wac" },
+    detail: { model },
     evidence: "fixture",
   };
   const head = storage.head.bind(storage);
-  storage.head = async (...args) => ({
-    ...(await head(...args)),
-    links: new Map([["acl", [{ target: `${args[0]}.acl`, params: {} }]]]),
-  });
+  storage.head = async (...args) => {
+    const result = await head(...args);
+    return {
+      ...result,
+      allow: model === "acp" ? null : result.allow,
+      links: new Map([
+        ...result.links,
+        [rel.toLowerCase(), [{ target: args[0] + suffix, params: {} }]],
+      ]),
+    };
+  };
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = String(input);
     const method = init?.method ?? "GET";
@@ -81,7 +90,7 @@ export function harness(owner = OWNER) {
         headers: {
           "content-type": "text/turtle",
           etag: result.etag ?? "",
-          link: `<${url}.acl>; rel="acl"`,
+          link: `<${url}${suffix}>; rel="${rel}"`,
           "wac-allow": `user="read write control",public=""`,
         },
       });

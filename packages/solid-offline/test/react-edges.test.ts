@@ -34,6 +34,46 @@ describe('useOfflineResource edges', () => {
     expect(String(result.current.error)).toContain('no fetch available');
   });
 
+  it('clears previous data, staleness and errors before rendering another URL', async () => {
+    let fail!: (reason: Error) => void;
+    const pending = new Promise<Response>((_, reject) => {
+      fail = reject;
+    });
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('first', { headers: { 'x-offline': 'stale' } }))
+      .mockReturnValueOnce(pending);
+    const seen: unknown[] = [];
+    const initialProps: { url: string | undefined } = { url: 'https://pod.example/a' };
+    const { result, rerender } = renderHook(
+      ({ url }) => {
+        const resource = useOfflineResource(url, {
+          fetch: fetcher,
+          select: (response) => response.text(),
+        });
+        if (url !== 'https://pod.example/a') seen.push(resource.data);
+        return resource;
+      },
+      { initialProps },
+    );
+    await waitFor(() => expect(result.current.data).toBe('first'));
+    expect(result.current.stale).toBe(true);
+    rerender({ url: 'https://pod.example/b' });
+    expect(result.current).toMatchObject({ state: 'loading', data: undefined, stale: false });
+    const error = new Error('offline');
+    fail(error);
+    await waitFor(() => expect(result.current.error).toBe(error));
+    expect(result.current.data).toBeUndefined();
+    rerender({ url: undefined });
+    expect(result.current).toMatchObject({
+      state: 'idle',
+      data: undefined,
+      stale: false,
+      error: undefined,
+    });
+    expect(seen).not.toContain('first');
+  });
+
   it('drops a pending manual reload when the URL changes under skip', async () => {
     let release: (() => void) | undefined;
     const fetcher = vi.fn(

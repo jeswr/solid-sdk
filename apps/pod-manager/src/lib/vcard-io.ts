@@ -15,7 +15,7 @@
  * and writes.
  */
 import type { Contact } from "./contacts.js";
-import { foldContentLine } from "./line-fold.js";
+import { foldContentLine, splitContentLine } from "./line-fold.js";
 
 /** Escape a vCard TEXT value (RFC 6350 §3.4): backslash, comma, semicolon, newline. */
 function escapeText(value: string): string {
@@ -72,7 +72,7 @@ function unescapeText(value: string): string {
 
 /**
  * Unfold raw text into logical lines. Joins the two continuation forms seen in
- * `.vcf` files: RFC 6350 folding (a line starting with space/tab) and vCard 3.0
+ * `.vcf` files: RFC 6350 folding (a line starting with space/tab) and vCard 2.1/3.0
  * QUOTED-PRINTABLE soft line-breaks (a line ending in `=`, where the next line
  * continues the encoded run with no leading space).
  */
@@ -93,9 +93,9 @@ function unfold(text: string): string[] {
     } else {
       lines.push(line);
     }
-    // A trailing `=` on an ENCODING=QUOTED-PRINTABLE line means "continue".
+    // A trailing `=` only continues a quoted-printable value.
     const tail = lines[lines.length - 1] ?? "";
-    qpOpen = /quoted-printable/i.test(tail) && tail.endsWith("=");
+    qpOpen = tail.endsWith("=") && isQuotedPrintable(splitContentLine(tail));
   }
   return lines;
 }
@@ -144,33 +144,9 @@ function decodeQuotedPrintable(value: string, charset?: string): string {
   }
 }
 
-/**
- * Split a content line into property name (upper, sans params), the raw value,
- * and the (lower-cased) parameter segment so callers can honour `ENCODING`.
- */
-function splitLine(line: string): { name: string; params: string; value: string } | undefined {
-  const idx = line.indexOf(":");
-  if (idx < 0) return undefined;
-  const namePart = line.slice(0, idx);
-  const value = line.slice(idx + 1);
-  const segs = namePart.split(";");
-  // A property may carry a group prefix (`item1.EMAIL`); the actual property is
-  // the segment after the last `.`. Strip it so grouped exports still match.
-  const nameToken = segs[0].trim();
-  const name = (nameToken.includes(".") ? nameToken.slice(nameToken.lastIndexOf(".") + 1) : nameToken).toUpperCase();
-  // Keep the parameter segment in its original case; callers match case-
-  // insensitively only on the parameter names/known values they care about.
-  const params = segs.slice(1).join(";");
-  return { name, params, value };
-}
-
-/** Decode a property value per its parameters (quoted-printable + charset). */
-function decodeValue(value: string, params: string): string {
-  if (/quoted-printable/i.test(params)) {
-    const charset = /charset=([^;]+)/i.exec(params)?.[1];
-    return decodeQuotedPrintable(value, charset);
-  }
-  return value;
+function isQuotedPrintable(line: ReturnType<typeof splitContentLine>): boolean {
+  return line?.flags.has("QUOTED-PRINTABLE") === true ||
+    line?.params.get("ENCODING")?.toUpperCase() === "QUOTED-PRINTABLE";
 }
 
 // ── export ───────────────────────────────────────────────────────────────
@@ -246,10 +222,13 @@ export function importVCard(text: string): Contact[] {
   };
 
   for (const line of unfold(text)) {
-    const parsed = splitLine(line);
+    const parsed = splitContentLine(line);
     if (!parsed) continue;
-    const { name, params } = parsed;
-    const value = decodeValue(parsed.value, params);
+    // Strip the optional group prefix in properties such as item1.EMAIL.
+    const name = parsed.name.slice(parsed.name.lastIndexOf(".") + 1);
+    const value = isQuotedPrintable(parsed)
+      ? decodeQuotedPrintable(parsed.value, parsed.params.get("CHARSET"))
+      : parsed.value;
 
     if (name === "BEGIN" && value.trim().toUpperCase() === "VCARD") {
       inCard = true;

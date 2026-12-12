@@ -16,7 +16,7 @@
 | SC-ERR-common | pass | pass | pass | pass | not-run | not-run |
 | SC-ERR-input-media | pass | pass | pass | pass | not-run | not-run |
 | SC-ERR-move-capability | pass | skip (target-lacks:move) | pass | pass | not-run | not-run |
-| SC-ERR-move-capability:absence:move | not-run | pass | not-run | not-run | not-run | not-run |
+| SC-ERR-move-capability:absence:move | not-run | pass (unknown) | not-run | not-run | not-run | not-run |
 | SC-LIST-0 | pass | pass | pass | pass | not-run | not-run |
 | SC-LIST-1 | pass | pass | pass | pass | not-run | not-run |
 | SC-LIST-1500 | pass | pass | pass | pass | not-run | not-run |
@@ -24,18 +24,25 @@
 | SC-LIST-kinds-types | pass | pass | pass | pass | not-run | not-run |
 | SC-META-links | pass | pass | pass | pass | not-run | not-run |
 | SC-MOVE-container-cycle | pass | skip (target-lacks:move) | pass | pass | not-run | not-run |
-| SC-MOVE-container-cycle:absence:move | not-run | pass | not-run | not-run | not-run | not-run |
+| SC-MOVE-container-cycle:absence:move | not-run | pass (unknown) | not-run | not-run | not-run | not-run |
 | SC-MOVE-resource | pass | skip (target-lacks:move) | pass | pass | not-run | not-run |
-| SC-MOVE-resource:absence:move | not-run | pass | not-run | not-run | not-run | not-run |
+| SC-MOVE-resource:absence:move | not-run | pass (unknown) | not-run | not-run | not-run | not-run |
 | SC-NOTIFY-container-events | pass | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | not-run | not-run |
-| SC-NOTIFY-container-events:absence:liveUpdates | not-run | pass | pass | pass | not-run | not-run |
+| SC-NOTIFY-container-events:absence:liveUpdates | not-run | pass (unknown, HTTP 405) | pass (unknown, HTTP 405) | pass (unknown, HTTP 405) | not-run | not-run |
+| SC-NOTIFY-members-depth | pass | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | not-run | not-run |
+| SC-NOTIFY-members-depth:absence:liveUpdates | not-run | pass (unknown, HTTP 405) | pass (unknown, HTTP 405) | pass (unknown, HTTP 405) | not-run | not-run |
+| SC-NOTIFY-reconnect | pass | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | not-run | not-run |
+| SC-NOTIFY-reconnect:absence:liveUpdates | not-run | pass (unknown, HTTP 405) | pass (unknown, HTTP 405) | pass (unknown, HTTP 405) | not-run | not-run |
 | SC-NOTIFY-resource-update-delete | pass | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | not-run | not-run |
-| SC-NOTIFY-resource-update-delete:absence:liveUpdates | not-run | pass | pass | pass | not-run | not-run |
+| SC-NOTIFY-resource-update-delete:absence:liveUpdates | not-run | pass (unknown, HTTP 405) | pass (unknown, HTTP 405) | pass (unknown, HTTP 405) | not-run | not-run |
+| SC-NOTIFY-webhook-relay | skip (not-applicable:solid) | skip (target-lacks:liveUpdates) | skip (not-applicable:solid) | skip (not-applicable:solid) | not-run | not-run |
+| SC-NOTIFY-webhook-relay:absence:liveUpdates | not-run | pass (unknown, HTTP 405) | not-run | not-run | not-run | not-run |
 | SC-PATCH-json | pass | pass | pass | pass | not-run | not-run |
 | SC-PATCH-rdf | pass | pass | pass | pass | not-run | not-run |
 | SC-PATCH-where | pass | pass | pass | pass | not-run | not-run |
 | SC-PREFS-create-update-412 | pass | pass | pass | pass | not-run | not-run |
 | SC-RDF-jsonld | pass | pass | pass | pass | not-run | not-run |
+| SC-RDF-jsonld-dataset | pass | pass | pass | pass | not-run | not-run |
 | SC-RDF-not-rdf | pass | pass | pass | pass | not-run | not-run |
 | SC-RDF-turtle | pass | pass | pass | pass | not-run | not-run |
 | SC-ROLES-commenter | pass | pass | pass | pass | not-run | not-run |
@@ -43,26 +50,27 @@
 | SC-ROLES-inherited | pass | pass | pass | pass | not-run | not-run |
 | SC-ROLES-manager | pass | pass | pass | pass | not-run | not-run |
 | SC-ROLES-movePreservingAccess | pass | skip (target-lacks:move) | pass | pass | not-run | not-run |
-| SC-ROLES-movePreservingAccess:absence:move | not-run | pass | not-run | not-run | not-run | not-run |
+| SC-ROLES-movePreservingAccess:absence:move | not-run | pass (unknown) | not-run | not-run | not-run | not-run |
 | SC-RW-create | pass | pass | pass | pass | not-run | not-run |
 | SC-RW-etag | pass | pass | pass | pass | not-run | not-run |
 | SC-RW-range-head-binary | pass | pass | pass | pass | not-run | not-run |
 | SC-RW-wildcard | pass | pass | pass | pass | not-run | not-run |
 | SC-SYNC-compaction | pass | pass | pass | pass | not-run | not-run |
 | SC-SYNC-live | skip (target-lacks:realtimeCollab) | skip (target-lacks:realtimeCollab) | skip (target-lacks:realtimeCollab) | skip (target-lacks:realtimeCollab) | not-run | not-run |
-| SC-SYNC-live:absence:realtimeCollab | pass | pass | pass | pass | not-run | not-run |
+| SC-SYNC-live:absence:realtimeCollab | pass (unknown, HTTP 404) | pass (unknown, HTTP 405) | pass (unknown, HTTP 405) | pass (unknown, HTTP 405) | not-run | not-run |
 | SC-SYNC-log-converge | pass | pass | pass | pass | not-run | not-run |
 | SC-TRASH-roundtrip | skip (target-lacks:trash) | pass | pass | pass | not-run | not-run |
-| SC-TRASH-roundtrip:absence:trash | pass | not-run | not-run | not-run | not-run | not-run |
+| SC-TRASH-roundtrip:absence:trash | pass (unknown) | not-run | not-run | not-run | not-run | not-run |
 | SC-TYPEINDEX-register-find | pass | pass | pass | pass | not-run | not-run |
 | SC-VERSIONS-roundtrip | skip (target-lacks:versioning) | pass | pass | pass | not-run | not-run |
-| SC-VERSIONS-roundtrip:absence:versioning | pass | not-run | not-run | not-run | not-run | not-run |
+| SC-VERSIONS-roundtrip:absence:versioning | pass (unknown) | not-run | not-run | not-run | not-run | not-run |
 | SQ-1-durable-restart | not-run | not-run | not-run | not-run | not-run | not-run |
 | SQ-10-acp | not-run | not-run | not-run | not-run | not-run | not-run |
 | SQ-2-deployment | not-run | not-run | not-run | not-run | not-run | not-run |
 | SQ-3-advertisement | not-run | not-run | not-run | not-run | not-run | not-run |
 | SQ-4a-sse-revoke | not-run | not-run | not-run | not-run | not-run | not-run |
 | SQ-4b-sparql-grants | not-run | not-run | not-run | not-run | not-run | not-run |
+| SQ-5-read-only | not-run | not-run | not-run | not-run | not-run | not-run |
 | SQ-5-yjs-live | not-run | not-run | not-run | not-run | not-run | not-run |
 | SQ-6-rfc9728 | not-run | not-run | not-run | not-run | not-run | not-run |
 | SQ-7-npm-lws-flag | not-run | not-run | not-run | not-run | not-run | not-run |

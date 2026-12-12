@@ -24,9 +24,9 @@ before(async () => {
   otherApi = await startApi(provider);
 });
 after(async () => {
-  await otherApi.close();
-  await api.close();
-  await provider.close();
+  await otherApi?.close();
+  await api?.close();
+  await provider?.close();
 });
 
 function oauthClient(sourceOptions = {}, { resources = [`${api.url}/`], boundary } = {}) {

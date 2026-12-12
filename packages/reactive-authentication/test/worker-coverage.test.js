@@ -50,6 +50,79 @@ function windowSide(options = {}) {
   return { manager, serviceWorker, registration, listeners, port, event, dispose };
 }
 
+test("registration failure releases only listeners no other registration needs", async () => {
+  const w = windowSide();
+  w.serviceWorker.register.mockRejectedValueOnce(new Error("offline"));
+  await assert.rejects(w.manager.register(), /offline/);
+  assert.equal(w.listeners.has("message"), false);
+  const registration = Promise.withResolvers();
+  w.serviceWorker.register
+    .mockReturnValueOnce(registration.promise)
+    .mockRejectedValueOnce(new Error("second"));
+  const pending = w.manager.register();
+  await assert.rejects(w.manager.register(), /second/);
+  assert.equal(w.listeners.has("message"), true);
+  registration.resolve(w.registration);
+  assert.equal(await pending, w.registration);
+  w.serviceWorker.register.mockRejectedValueOnce(new Error("third"));
+  await assert.rejects(w.manager.register(), /third/);
+  assert.equal(w.listeners.has("message"), true);
+  w.manager.unregisterListener();
+  assert.equal(w.listeners.has("message"), false);
+});
+
+for (const cause of ["abort", "timeout"]) {
+  test(`window bridge handles ${cause} during client lookup without posting later`, async () => {
+    vi.useFakeTimers();
+    try {
+      const lookup = Promise.withResolvers();
+      const client = { postMessage: vi.fn() };
+      const controller = new AbortController();
+      const scope = { clients: { get: () => lookup.promise, matchAll: () => lookup.promise } };
+      const bridge = new WindowBridge(scope, { timeoutMs: 100 });
+      const target = cause === "abort" ? bridge.forClient("one") : bridge;
+      const failure = new Error("cancelled");
+      const rejected = vi.fn();
+      const done = target
+        .request("issuer", "https://pod.example/", controller.signal)
+        .catch(rejected);
+      if (cause === "abort") controller.abort(failure);
+      await vi.advanceTimersByTimeAsync(cause === "timeout" ? 100 : 0);
+      assert.equal(rejected.mock.calls.length, 1);
+      if (cause === "abort") assert.equal(rejected.mock.calls[0][0], failure);
+      else assert.match(rejected.mock.calls[0][0].message, /No answer/);
+      await done;
+      lookup.resolve(cause === "abort" ? client : [client]);
+      await vi.advanceTimersByTimeAsync(0);
+      assert.equal(client.postMessage.mock.calls.length, 0);
+      assert.equal(vi.getTimerCount(), 0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+}
+
+test("a stale registration failure leaves a new listener in place", async () => {
+  const w = windowSide();
+  const registration = Promise.withResolvers();
+  w.serviceWorker.register.mockReturnValueOnce(registration.promise);
+  const stale = w.manager.register();
+  w.manager.unregisterListener();
+  await w.manager.register();
+  registration.reject(new Error("old"));
+  await assert.rejects(stale, /old/);
+  assert.equal(w.listeners.has("message"), true);
+  w.manager.unregisterListener();
+});
+
+test("a lookup rejecting without a reason cannot complete a bridge request", async () => {
+  const scope = { clients: { matchAll: () => Promise.reject() } };
+  await assert.rejects(
+    new WindowBridge(scope).request("issuer", "https://pod.example/", new AbortController().signal),
+    /Page interaction failed/,
+  );
+});
+
 test("page bridge registers scoped modules, validates worker origin, and disposes authorization responses", async () => {
   const w = windowSide({ scope: "/app/" });
   assert.equal(await w.manager.register(), w.registration);

@@ -430,8 +430,9 @@ function jsonLdSubject(subject: CredentialSubject): Record<string, unknown> {
 
 /**
  * Build the VC 2.0 JSON-LD document for a credential's claim graph (no proof): a
- * deterministic projection kept in lock-step with the RDF quads, with the pinned
- * inline `@context`. A consumer can parse it back via `@jeswr/fetch-rdf`.
+ * projection with the pinned inline `@context`. For bare keys such as `name`,
+ * context expansion can differ from the historical RDF predicate. Prefer absolute
+ * predicate IRIs. A consumer can parse it back via `@jeswr/fetch-rdf`.
  */
 export function credentialToJsonLd(credential: Credential): Record<string, unknown> {
   // Canonical emission is deferred to phase 2: pinned verifiers would reject it.

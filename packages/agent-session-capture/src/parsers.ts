@@ -55,14 +55,18 @@ function rows(jsonl: string): Record<string, unknown>[] {
   });
 }
 
-function time(value: unknown): string | undefined {
+/** Validate the local calendar day before applying the zone. Date.parse rolls over February 30. */
+export function parseTimestamp(value: unknown): string | undefined {
   if (
     typeof value !== "string" ||
-    !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value) ||
-    !Number.isFinite(Date.parse(value))
+    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(
+      value,
+    ) ||
+    new Date(value.slice(0, 10)).getUTCDate() !== Number(value.slice(8, 10))
   )
     return undefined;
-  return new Date(value).toISOString();
+  const stamp = Date.parse(value);
+  return Number.isFinite(stamp) ? new Date(stamp).toISOString() : undefined;
 }
 
 function codexSessionId(entries: Record<string, unknown>[], source: string): string {
@@ -154,7 +158,7 @@ export function parseClaudeTranscript(
     if (entry.type !== "user" && entry.type !== "assistant") return;
     const message = record(entry.message);
     const role = message.role;
-    const createdAt = time(entry.timestamp);
+    const createdAt = parseTimestamp(entry.timestamp);
     if ((role !== "user" && role !== "assistant") || !createdAt) return;
     const key = entry.uuid ?? message.id ?? line;
     const blocks = Array.isArray(message.content)
@@ -199,7 +203,7 @@ export function parseCodexTranscript(
       return;
     }
     if (entry.type !== "response_item") return;
-    const createdAt = time(entry.timestamp);
+    const createdAt = parseTimestamp(entry.timestamp);
     if (!createdAt) return;
     let key = payload.id ?? payload.call_id ?? undefined;
     if (key === undefined) {

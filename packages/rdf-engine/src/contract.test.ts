@@ -18,6 +18,29 @@ const sources: [RdfMediaType, string][] = [
   ["application/n-quads", triple + named],
 ];
 
+test("fake snapshots preserve shared blank nodes in quoted triples", async () => {
+  const { gunzipSync } = await import("node:zlib");
+  const engine = createFakeRdfEngine();
+  try {
+    const index = await engine.createIndex();
+    const terms = await engine.parse(
+      "_:z <urn:p> <<( _:z <urn:s> <urn:o> )>> . <urn:a> <urn:p> <<( _:z <urn:s> <urn:o> )>> .",
+      "text/turtle",
+    );
+    await index.put("urn:doc", terms);
+    const parsed = await engine.parse(gunzipSync(await index.snapshot()), "application/n-quads");
+    const data = [...parsed];
+    const subject = data.find((q) => q.subject.termType === "BlankNode")?.subject;
+    expect(data).toHaveLength(2);
+    for (const q of data) {
+      if (q.object.termType !== "Quad") throw new Error("Expected a quoted triple");
+      expect(q.object.subject.equals(subject)).toBe(true);
+    }
+  } finally {
+    engine.dispose();
+  }
+});
+
 for (const [name, factory] of [
   ["fake", createFakeRdfEngine],
   ["real Node wasm", createRdfEngine],

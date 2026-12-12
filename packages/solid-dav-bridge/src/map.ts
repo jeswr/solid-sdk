@@ -263,11 +263,11 @@ function toMailto(raw: string): string | undefined {
  * digits is dropped.
  */
 function toTel(raw: string): string | undefined {
-  let v = raw.trim().replace(/^tel:/i, "").trim();
-  const plus = v.startsWith("+");
-  v = v.replace(/[^0-9]/g, "");
-  if (v.length === 0) return undefined;
-  return `tel:${plus ? "+" : ""}${v}`;
+  const [subscriber = "", ...parameters] = raw.trim().replace(/^tel:/i, "").trim().split(";");
+  const digits = subscriber.replace(/[^0-9]/g, "");
+  if (digits.length === 0) return undefined;
+  const extension = parameters.find((param) => /^ext=\d+$/i.test(param));
+  return `tel:${subscriber.startsWith("+") ? "+" : ""}${digits}${extension ? `;${extension.toLowerCase()}` : ""}`;
 }
 
 /** The result of mapping one vCard. */

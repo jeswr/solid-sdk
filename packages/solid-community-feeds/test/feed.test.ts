@@ -29,6 +29,74 @@ function combinedStub() {
 }
 
 describe("CommunityFeed.getFeed", () => {
+  it("uses the latest alias marker in either order unless the room has its own marker", async () => {
+    const { fetch } = combinedStub();
+    const feed = new CommunityFeed({
+      matrix: new MatrixFeedSource({ homeserverUrl: HS, accessToken: "t" }, { fetch }),
+    });
+    const aliases = ["#a:matrix.org", "#b:matrix.org"];
+    const markers = { "#a:matrix.org": "0", "#b:matrix.org": "1780000200000" };
+    for (const matrixRooms of [aliases, [...aliases].reverse()]) {
+      const latest = await feed.getFeed({ matrixRooms }, markers);
+      expect(latest.threads.map((t) => t.unreadCount)).toEqual([0]);
+      const explicit = await feed.getFeed({ matrixRooms }, { ...markers, [ROOM]: "1780000100000" });
+      expect(explicit.threads.map((t) => t.unreadCount)).toEqual([1]);
+    }
+  });
+  it("counts and downloads each subscription once, retaining an alias-only marker", async () => {
+    const { fetch, calls } = combinedStub();
+    const alias = "#solid_project:matrix.org";
+    const feed = new CommunityFeed({
+      matrix: new MatrixFeedSource({ homeserverUrl: HS, accessToken: "t" }, { fetch }),
+      discourse: new DiscourseFeedSource({ baseUrl: FORUM }, { fetch }),
+    });
+    const result = await feed.getFeed(
+      { matrixRooms: [ROOM, alias, alias], discourseTopicIds: [9856, 9856] },
+      { [alias]: "1780000100000", "discourse:t:9856": "1" },
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.threads).toHaveLength(3);
+    expect(result.totalUnread).toBe(2);
+    for (const path of ["/messages", "/directory/room/", "/t/9856.json"]) {
+      expect(calls.filter((c) => c.url.includes(path))).toHaveLength(1);
+    }
+  });
+
+  it("leaves unread unknown for whitespace and nondecimal markers", async () => {
+    const { fetch } = combinedStub();
+    const result = await new CommunityFeed({
+      matrix: new MatrixFeedSource({ homeserverUrl: HS, accessToken: "t" }, { fetch }),
+      discourse: new DiscourseFeedSource({ baseUrl: FORUM }, { fetch }),
+    }).getFeed(
+      { matrixRooms: [ROOM], discourseTopicIds: [9856], includeDiscourseLatest: false },
+      { [ROOM]: " ", "discourse:t:9856": "0x8" },
+    );
+    expect(result.threads.map((t) => t.unreadCount)).toEqual([undefined, undefined]);
+  });
+
+  it("keeps the latest unique headers and orders timezone offsets by instant", async () => {
+    const topic = DISCOURSE_LATEST.topic_list.topics[0];
+    const older = {
+      ...topic,
+      id: 1,
+      bumped_at: "2026-01-01T12:00:00+06:00",
+      last_posted_at: null,
+      created_at: null,
+    };
+    const newer = { ...older, id: 2, bumped_at: "2026-01-01T08:00:00Z" };
+    const { fetch } = stubFetch([
+      {
+        match: () => true,
+        body: { topic_list: { topics: [older, newer, newer, { ...older, id: 3, bumped_at: 5 }] } },
+      },
+    ]);
+    const result = await new CommunityFeed({
+      discourse: new DiscourseFeedSource({ baseUrl: FORUM }, { fetch }),
+    }).getFeed({});
+    expect(result.errors).toEqual([]);
+    expect(result.threads.map((t) => t.id)).toEqual(["discourse:t:2", "discourse:t:1"]);
+  });
+
   it("merges Matrix + Discourse threads newest-first across sources", async () => {
     const { fetch } = combinedStub();
     const feed = new CommunityFeed({

@@ -257,6 +257,12 @@ export function nextDate(date: string): string {
   return new Date(t).toISOString().slice(0, 10);
 }
 
+export function validWindow(timeWindow: Slot): boolean {
+  const start = parseRfc3339(timeWindow.start);
+  const end = parseRfc3339(timeWindow.end);
+  return start !== undefined && end !== undefined && start < end;
+}
+
 /** Clip to a window and drop empty intervals. */
 export function clip(busy: readonly Slot[], timeWindow: Slot): Slot[] {
   const a = Date.parse(timeWindow.start);

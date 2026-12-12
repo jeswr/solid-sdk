@@ -11,6 +11,30 @@ import {
 import { MULTI_SEGMENT_GPX, NOT_GPX, PARTIAL_GPX, SAMPLE_GPX, SPARSE_GPX } from "./fixtures.js";
 
 describe("parseGpxTrackPoints", () => {
+  it("keeps GPX boundary coordinates and skips impossible fixes", () => {
+    const pts = parseGpxTrackPoints(`<gpx><trk><trkseg>
+      <trkpt lat="-90" lon="-180"/><trkpt lat="91" lon="1"/>
+      <trkpt lat="0" lon="-181"/><trkpt lat="0" lon="180"/>
+      <trkpt lat="-91" lon="1"/><trkpt lat="90" lon="179.99"/>
+    </trkseg></trk></gpx>`);
+    expect(pts).toEqual([
+      { lat: -90, long: -180 },
+      { lat: 90, long: 179.99 },
+    ]);
+    expect(routeDistanceMetres(pts)).toBeCloseTo(Math.PI * 6_371_000);
+  });
+
+  it("treats CDATA as text and ignores comments before scanning markup", () => {
+    expect(
+      parseGpxTrackPoints(`<gpx>
+      <!-- <trkseg><trkpt lat="1" lon="2"/></trkseg> -->
+      <trkseg><desc><![CDATA[<trkpt lat="3" lon="4"/>]]></desc>
+      <trkpt lat="5" lon="6"><ele><![CDATA[23]]></ele></trkpt></trkseg>
+    </gpx>`),
+    ).toEqual([{ lat: 5, long: 6, elevation: 23 }]);
+    expect(() => parseGpxTrackPoints("<!-- <gpx/> -->")).toThrow(/missing root/);
+  });
+
   it("parses three timed, elevated points in document order", () => {
     const pts = parseGpxTrackPoints(SAMPLE_GPX);
     expect(pts).toHaveLength(3);

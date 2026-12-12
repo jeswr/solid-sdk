@@ -1,14 +1,62 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 import { expect, test } from '../fixtures';
-import { addDemoProfiles, clickClosingControl, openOriginConsent } from './helpers';
+import {
+  addDemoProfiles,
+  clickClosingControl,
+  openOriginConsent,
+  signInAccountId,
+} from './helpers';
 import {
   checkPermissionAccessibility,
   permissionViewports,
   setPermissionViewport,
 } from './permission-a11y';
 
-test('popup sign-in and the populated profile switcher reflow and pass axe in both themes', async ({
+const containers =
+  '.container, .topbar, #pin-nudge, #content, #login-panel, [part="panel"], ' +
+  '.account-card, #profiles, #profile-list li, .profile-identity, .profile-text, .profile-actions, #profiles button, ' +
+  '.surface-footer, #open-settings';
+
+for (const surface of ['popup', 'sidepanel']) {
+  test(`${surface} sign-in reflows and passes axe in both themes`, async ({
+    context,
+    extensionId,
+  }) => {
+    test.setTimeout(90_000);
+    await context
+      .serviceWorkers()[0]
+      .evaluate(() => chrome.storage.local.set({ 'solid:show-pin-nudge': true }));
+    const page = await context.newPage();
+    await page.goto(`chrome-extension://${extensionId}/${surface}/${surface}.html`);
+    if (surface === 'popup') await expect(page.locator('#pin-nudge')).toBeVisible();
+    await expect(page.locator('#profiles-empty')).toBeVisible();
+    const panel = page.locator('jeswr-login-panel');
+    const input = signInAccountId(page);
+    const signIn = panel.getByRole('button', { name: 'Sign in', exact: true });
+    for (const { width, theme } of permissionViewports) {
+      await test.step(`${width}px in ${theme}`, async () => {
+        await setPermissionViewport(page, width, theme);
+        await expect(panel.getByText('Account ID', { exact: true })).toBeVisible();
+        await expect(panel.getByText('Your account ID is a URL.', { exact: true })).toBeVisible();
+        await expect(panel.getByText(/\bWebID\b/i)).toHaveCount(0);
+        await expect(input).toBeEditable();
+        await expect(input).toBeInViewport();
+        await expect(signIn).toBeDisabled();
+        await checkPermissionAccessibility(
+          page,
+          'body',
+          containers,
+          `${surface}-signed-out-${width}-${theme}`,
+        );
+      });
+    }
+    await input.fill('https://example.test/profile#me');
+    await expect(signIn).toBeEnabled();
+  });
+}
+
+test('the populated profile switcher reflows and passes axe in both themes', async ({
   context,
   extensionId,
 }) => {
@@ -18,11 +66,6 @@ test('popup sign-in and the populated profile switcher reflow and pass axe in bo
     .evaluate(() => chrome.storage.local.set({ 'solid:show-pin-nudge': true }));
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup/popup.html`);
-  const containers =
-    '.container, .topbar, #pin-nudge, #content, #login-panel, [part="panel"], ' +
-    '.account-card, #profiles, #profile-list li, .profile-identity, .profile-text, .profile-actions, #profiles button, ' +
-    '.surface-footer, #open-settings';
-
   async function checkPopup(state: string, exclude?: string) {
     for (const { width, theme } of permissionViewports) {
       await test.step(`${state} at ${width}px in ${theme}`, async () => {
@@ -37,11 +80,6 @@ test('popup sign-in and the populated profile switcher reflow and pass axe in bo
       });
     }
   }
-
-  await expect(popup.getByLabel('Your WebID')).toBeVisible();
-  await expect(popup.locator('#pin-nudge')).toBeVisible();
-  await expect(popup.locator('#profiles-empty')).toBeVisible();
-  await checkPopup('signed-out');
 
   await popup.getByRole('button', { name: 'Got it' }).click();
   await addDemoProfiles(context, popup);

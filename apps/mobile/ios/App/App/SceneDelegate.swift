@@ -11,7 +11,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let response = connectionOptions.notificationResponse { SuitePushCoordinator.shared.tap(response) }
 
         window = UIWindow(windowScene: windowScene)
+        #if DEBUG && targetEnvironment(simulator) && SUITE_REAL_E2E
+        if let window { RealSuiteController.install(in: window) }
+        #else
         window?.rootViewController = MainViewController()
+        #endif
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)

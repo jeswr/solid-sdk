@@ -186,6 +186,34 @@ describe("Node/Web scaffold adapter", () => {
     expect(response.chunks).toEqual([]);
   });
 
+  it("finishes a HEAD response even when its unused body rejects cancellation", async () => {
+    const cancel = vi.fn().mockRejectedValue(new Error("cleanup failed"));
+    vi.mocked(handler).mockResolvedValueOnce(new Response(new ReadableStream({ cancel })));
+    const response = await invoke(requestFixture("HEAD"));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(response.status).toBe(200);
+    expect(response.writableFinished).toBe(true);
+    expect(response.chunks).toEqual([]);
+  });
+
+  it("releases a disconnected request without waiting for the producer's cleanup", async () => {
+    const cleanup = Promise.withResolvers<void>();
+    const cancel = vi.fn(() => cleanup.promise);
+    vi.mocked(handler).mockResolvedValueOnce(new Response(new ReadableStream({ cancel })));
+    const response = new ResponseFixture();
+    response.destroy();
+    const request = requestFixture();
+    const pending = invoke(request, response);
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(request.listenerCount("aborted")).toBe(0);
+    } finally {
+      cleanup.resolve();
+      await pending;
+    }
+  });
+
   it("closes a failed response stream after headers have been sent", async () => {
     vi.mocked(handler).mockResolvedValueOnce(
       new Response(

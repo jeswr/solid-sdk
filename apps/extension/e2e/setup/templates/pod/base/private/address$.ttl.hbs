@@ -5,3 +5,6 @@
   vcard:locality "Oxford";
   vcard:postal-code "OX1 1AA";
   vcard:country-name "United Kingdom".
+{{#if nanpPhone}}<{{webId}}> vcard:hasTelephone "+1 (202) 555-0142".{{/if}}
+{{#if ukPhone}}<{{webId}}> vcard:hasTelephone "(+44) 20 7946 0000".{{/if}}
+{{#if internationalDialPrefix}}<{{webId}}> vcard:hasTelephone "011 44 20 7946 0001".{{/if}}

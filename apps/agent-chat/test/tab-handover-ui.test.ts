@@ -8,7 +8,60 @@ import type { EngineHost } from "../src/engine/host/host.js";
 import { Session } from "../src/engine/session.js";
 import type { EngineState } from "../src/engine/types.js";
 import { App } from "../src/ui/App.js";
+import { Composer } from "../src/ui/chat.js";
 import { sessionStorage } from "./helpers/session-storage.js";
+
+it("lets the input method commit text before Enter submits the message", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const send = vi.fn<Session["send"]>(async (_input, accepted) => accepted?.());
+  try {
+    act(() => {
+      root.render(
+        createElement(Composer, {
+          session: { send } as unknown as Session,
+          state: { core: "scripted" } as EngineState,
+          starting: false,
+        }),
+      );
+    });
+    const input = container.querySelector("textarea");
+    if (!input) throw new Error("Expected composer");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        input,
+        "東京",
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const enter = async (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      });
+      await act(async () => {
+        input.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    for (const init of [{ isComposing: true }, { keyCode: 229 }, { shiftKey: true }]) {
+      expect(await enter(init)).toBe(false);
+      expect(send).not.toHaveBeenCalled();
+      expect(input.value).toBe("東京");
+    }
+    expect(await enter({})).toBe(true);
+    expect(send).toHaveBeenCalledExactlyOnceWith("東京", expect.any(Function));
+    expect(input.value).toBe("");
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
 
 it("keeps a reopened approval sheet closed while the tab is confirming its handover", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -51,7 +104,16 @@ it("keeps a reopened approval sheet closed while the tab is confirming its hando
   try {
     await act(async () => root.render(createElement(App, { session })));
     expect(sheet()).not.toBeNull();
+    const current = () =>
+      [...container.querySelectorAll('nav button[aria-current="page"]')].map((b) =>
+        b.textContent?.trim(),
+      );
+    expect(current()).toEqual([
+      expect.stringContaining("Saved chat"),
+      expect.stringContaining("Chat"),
+    ]);
     navigate("Activity");
+    expect(current()).toEqual(["Activity", "Activity"]);
     expect(sheet()).toBeNull();
     act(() => {
       state = { ...state, handoverPending: true };

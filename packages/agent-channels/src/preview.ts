@@ -133,8 +133,7 @@ export function withSignedMessage(text: string, compactJws: string, maxBytes: nu
 
 /** Closed-world objects: an unreviewed field could change what is sent. */
 export function exactKeys(value: Record<string, unknown>, keys: readonly string[], what: string) {
-  const own = Object.keys(value).sort();
-  if (own.join("\u0000") !== [...keys].sort().join("\u0000"))
+  if (Object.keys(value).length !== keys.length || !keys.every((key) => Object.hasOwn(value, key)))
     throw new ChannelParseError(`unsupported ${what} preview fields`);
 }
 

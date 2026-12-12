@@ -339,7 +339,8 @@ export function publishRepository(
           });
         if (
           error instanceof InvalidDocumentError ||
-          (error instanceof StorageError && ["not-rdf", "forbidden"].includes(error.code))
+          (error instanceof StorageError &&
+            ["not-rdf", "forbidden", "payload-too-large"].includes(error.code))
         )
           invalid.push({ url });
         else throw error;
@@ -372,7 +373,8 @@ export function publishRepository(
           });
         if (
           error instanceof InvalidDocumentError ||
-          (error instanceof StorageError && ["not-rdf", "forbidden"].includes(error.code))
+          (error instanceof StorageError &&
+            ["not-rdf", "forbidden", "payload-too-large"].includes(error.code))
         )
           invalid.push({ url: entry.url });
         else throw error;

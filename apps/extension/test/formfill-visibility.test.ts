@@ -948,22 +948,26 @@ describe('fields inside same-origin frames', () => {
     expect(fieldRefusalReason(control)).toBe('hidden-frame');
   });
 
-  it('judges nothing above a frame whose parent it cannot read', () => {
+  it('refuses an unreadable intermediate frame', () => {
     const { frames, control } = framed();
     frames[0].setAttribute('style', 'opacity:0');
     // What a frame under a parent of another origin sees.
     Object.defineProperty(control.ownerDocument.defaultView, 'frameElement', { value: null });
-    expect(fieldRefusalReason(control)).toBeNull();
+    expect(fieldRefusalReason(control)).toBe('hidden-frame');
+    expect(writeValue(control, 'alex@example.test')).toBe(false);
+    expect(control.value).toBe('');
   });
 
-  it('stops at a frame element that has no window of its own', () => {
+  it('refuses a frame element that has no window of its own', () => {
     const { frames, control } = framed();
     const detached = new DOMParser().parseFromString('<iframe></iframe>', 'text/html');
     Object.defineProperty(control.ownerDocument.defaultView, 'frameElement', {
       value: detached.querySelector('iframe'),
     });
     frames[0].setAttribute('style', 'opacity:0');
-    expect(fieldRefusalReason(control)).toBeNull();
+    expect(fieldRefusalReason(control)).toBe('hidden-frame');
+    expect(writeValue(control, 'alex@example.test')).toBe(false);
+    expect(control.value).toBe('');
   });
 
   it('judges the frame once for every field in it during a pass', () => {

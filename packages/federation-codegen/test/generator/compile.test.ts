@@ -25,6 +25,16 @@ const shapes = parseShapes(
 );
 
 describe("compileManifest — config validation", () => {
+  it("rejects a spare flat entity without a corresponding shape", () => {
+    const config = structuredClone(baseConfig);
+    config.entities.push({
+      name: "Lost",
+      targetClass: "https://example.org/Lost",
+      subject: { convention: "self" },
+    });
+    expect(() => compileManifest(shapes, config)).toThrow(/no NodeShape.*example.org\/Lost/);
+  });
+
   it("rejects a config with no entity for a shape's target class", () => {
     const config: CodegenConfig = { ...baseConfig, entities: [] };
     expect(() => compileManifest(shapes, config)).toThrow(/no codegen config entity/);

@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
-import { mediaType, OAuthError, object, readBody, secureUrl } from "./protocol.js";
+import { discardBody, mediaType, OAuthError, object, readBody, secureUrl } from "./protocol.js";
 import type { Client, RecordStore } from "./types.js";
 
 export function clientMetadata(value: unknown, id: string, now: number): Client {
@@ -92,6 +92,7 @@ export class Clients {
         response.status !== 200 ||
         (type !== "application/json" && !/^application\/.+\+json$/u.test(type))
       ) {
+        discardBody(response);
         throw new OAuthError("invalid_client");
       }
       const data = object(JSON.parse(await readBody(response)));

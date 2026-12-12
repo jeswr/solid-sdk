@@ -46,9 +46,12 @@ function entries(value: unknown): [string, never][] {
         entry.length === 2 &&
         typeof entry[0] === "string" &&
         typeof entry[1] === "object" &&
-        entry[1] !== null,
+        entry[1] !== null &&
+        !Array.isArray(entry[1]),
     )
   )
+    throw new Error("Corrupt relay state");
+  if (new Set(value.map(([id]) => id)).size !== value.length)
     throw new Error("Corrupt relay state");
   return value;
 }
@@ -170,8 +173,10 @@ export class RedisRelayStore implements RelayStore {
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
       const reply = await this.send(["HMGET", key, "version", "state"]);
       if (!Array.isArray(reply) || reply.length !== 2) throw new Error("Unexpected Redis reply");
-      const version: unknown = reply[0] ?? "0";
-      const raw: unknown = reply[1] ?? EMPTY;
+      // Only a wholly absent hash is a new store. A partial read cannot seed a commit.
+      const empty = reply[0] === null && reply[1] === null;
+      const version: unknown = empty ? "0" : reply[0];
+      const raw: unknown = empty ? EMPTY : reply[1];
       if (typeof version !== "string" || !/^\d{1,15}$/u.test(version) || typeof raw !== "string")
         throw new Error("Corrupt relay state");
       const draft = decode(raw);

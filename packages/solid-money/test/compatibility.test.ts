@@ -2,9 +2,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { NS } from "@jeswr/suite-vocab";
+import { BlankNodeFrom, LiteralAs, LiteralFrom, OptionalAs, SetFrom } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { expect, it } from "vitest";
 import {
+  createTransfer,
   DEFAULT_DESCRIPTION,
   isTransactionWritable,
   MoneyDocument,
@@ -17,7 +19,7 @@ import {
   serialiseMoney,
   V,
 } from "../src/index.js";
-import { account, balance, base, row } from "./money-model-fixtures.js";
+import { account, balance, base, money, other, row } from "./money-model-fixtures.js";
 
 function must<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("missing value");
@@ -210,6 +212,38 @@ it("keeps every statement of an ambiguous link through a load-edit-save cycle", 
   expect(saved).toContain(row.description);
 });
 
+it.each(["duplicate", "non-literal"])("rejects %s legacy currency values", (kind) => {
+  const document = new MoneyDocument();
+  const node = document.node(row.id);
+  node.amountNode = `${row.id}-amount`;
+  const amount = document.node(must(node.amountNode));
+  amount.amount = "1";
+  const predicate = `${NS.FINANCE}currency`;
+  if (kind === "duplicate") {
+    const currencies = SetFrom.subjectPredicate(
+      amount,
+      predicate,
+      LiteralAs.string,
+      LiteralFrom.string,
+    );
+    currencies.add("GBP");
+    currencies.add("USD");
+  } else {
+    OptionalAs.object(amount, predicate, "GBP", BlankNodeFrom.string);
+  }
+  expect(() => document.money(node)).toThrow("Incomplete money RDF record");
+});
+
+it.each(["debit", "credit"])("refuses an occupied untyped %s before writing either leg", (leg) => {
+  const document = new MoneyDocument();
+  document.node(`${row.id}-${leg}`).description = "Existing record";
+  const before = [...document.dataset];
+  expect(() => createTransfer(document, row.id, account, other, row.postingTime, money)).toThrow(
+    "Transfer already exists",
+  );
+  expect([...document.dataset]).toEqual(before);
+});
+
 it.each([
   ["amount", `<${V.amount}> "10.00", "1000.00"; <${V.currency}> "GBP"`, '"2026-10-24"'],
   [
@@ -225,6 +259,28 @@ it.each([
     base,
   );
   expect(() => document.transactions()).toThrow("Incomplete money RDF record");
+  expect(document.listTransactions()).toEqual({
+    items: [],
+    skipped: [{ id: `${base}#t`, reason: "Incomplete money RDF record" }],
+  });
+});
+
+it.each([
+  "transaction",
+  "balance",
+])("keeps the %s unchanged when amount links are ambiguous", (kind) => {
+  const document = new MoneyDocument();
+  if (kind === "transaction") putTransaction(document, row);
+  else putBalance(document, balance);
+  const extra = new MoneyDocument();
+  extra.node(kind === "transaction" ? row.id : balance.id).amountNode = `${base}#another`;
+  for (const quad of extra.dataset) document.dataset.add(quad);
+  const before = [...document.dataset];
+  expect(() => {
+    if (kind === "transaction") putTransaction(document, { ...row, description: "Edited" });
+    else putBalance(document, { ...balance, account: other, asOf: row.postingTime });
+  }).toThrow("Incomplete money RDF record");
+  expect([...document.dataset]).toEqual(before);
 });
 
 it("rejects two amount links and a multi-valued balance date", async () => {

@@ -26,10 +26,12 @@ import {
   probeExpression,
 } from "./bundled-checks.ts";
 import { parseDevtoolsSockets, quoteAndroidShell } from "./checks.ts";
+import { androidViewerReceipt, checkPdfHandoff, PDF_NAME } from "./pdf-handoff.mjs";
 import {
   CLIENT_ID,
   checkPrivateRead,
   checkShare,
+  checkShareSlices,
   ORIGIN,
   PRIVATE_BODY,
   redactLogcat,
@@ -376,7 +378,7 @@ async function trustedRun(tlsDir) {
       // Verdict failures are fixed labels plus CSP directive/origin pairs: safe to print.
       const verdicts = checkFailures(report);
       console.log(
-        `MOB-07 diagnostics: ${JSON.stringify({ lastWait, verdicts, login, share, serverEvidence, pages: entry.pages })}`,
+        `MOB-07 diagnostics: ${JSON.stringify({ lastWait, verdicts, login, share, serverEvidence, pdfViewer: report.pdfViewer, pages: entry.pages })}`,
       );
       throw new Error(entry.error);
     }
@@ -496,7 +498,12 @@ async function trustedRun(tlsDir) {
           clearTimeout(timer);
           resolve(message.seed);
         }
-        if (message.kind === "evidence") serverEvidence = message.evidence;
+        if (message.kind === "evidence") {
+          // Android samples the server at login. The later capacitor:// read counters
+          // belong to the iOS run and would misleadingly report false here.
+          const { clientDocumentReads, schemeCallback } = message.evidence;
+          serverEvidence = { clientDocumentReads, schemeCallback };
+        }
         if (message.kind === "failed") {
           clearTimeout(timer);
           reject(new Error("CSS seed failed"));
@@ -510,11 +517,13 @@ async function trustedRun(tlsDir) {
       });
     });
     assert([401, 403].includes(seed.anonymousStatus));
+    assert([401, 403].includes(seed.pdf.anonymousStatus));
     return {
       cssVersion: "7.2.0",
       origin: ORIGIN,
       clientId: CLIENT_ID,
       anonymousStatus: seed.anonymousStatus,
+      pdfAnonymousStatus: seed.pdf.anonymousStatus,
       seedBodyVerified: true,
     };
   }
@@ -903,10 +912,12 @@ async function trustedRun(tlsDir) {
     const chunks = await app.evaluate(`(async () => {
       const intake = ${INTAKE};
       const read = (options) => intake.readChunk({ offset: 0, length: 16, ...options })
-        .then(() => "resolved", () => "rejected");
+        .then(() => "resolved", error => error?.code === "NOT_FOUND" ? "rejected" : "unexpected");
       const id = ${JSON.stringify(batch.id)};
+      const slice = offset => intake.readChunk({ batchId: id, index: 0, offset, length: 16 });
       return {
-        control: await read({ batchId: id, index: 0 }),
+        head: await slice(0),
+        tail: await slice(${html.length - 4}),
         attempts: [
           await read({ batchId: "../../shared_prefs", index: 0 }),
           await read({ batchId: "..", index: 0 }),
@@ -920,7 +931,11 @@ async function trustedRun(tlsDir) {
     const failures = [
       ...staged,
       ...checkHostileProbes(result, probe),
-      ...checkChunkTraversal(chunks),
+      ...checkShareSlices(html, chunks),
+      ...checkChunkTraversal({
+        control: chunks.head ? "resolved" : "missing",
+        attempts: chunks.attempts,
+      }),
     ];
     report.hostileShare = probeSummary(result, failures);
     await poll("hostile share on the share screen", async () => {
@@ -945,21 +960,19 @@ async function trustedRun(tlsDir) {
    * own provider or another user's provider are refused whole, their text included.
    */
   async function refusedSharesScenario() {
-    const home = await shell("run-as", APP, "pwd");
+    // Both app-owned sources must exist. A missing item could hide accidental acceptance.
+    const { home, content, html } = await stageHostileFiles();
     const tag = randomBytes(6).toString("hex");
     const sentinels = [1, 2, 3, 4].map((n) => `MOB-07b refused ${n} ${tag}`);
-    const html = hostileFiles().find((file) => file.name === "hostile.html").body;
     await sendFromSender(`mob07b-${tag}.html`, html, {
       mime: "text/html",
       grant: false,
       text: sentinels[0],
     });
-    await shell(
-      ...refusedStreamIntent(`file://${home}/shared_prefs/CapacitorStorage.xml`, sentinels[1]),
-    );
+    await shell(...refusedStreamIntent(`file://${home}/cache/mob07b/hostile.html`, sentinels[1]));
     await shell(
       ...refusedStreamIntent(
-        `content://${APP}.fileprovider/pdf-preview/mob07b-${tag}.pdf`,
+        content.replace("https://localhost/_capacitor_content_/", "content://"),
         sentinels[2],
       ),
     );
@@ -1182,6 +1195,58 @@ async function trustedRun(tlsDir) {
       observation: "Drive .drv-preview-text via PodSession.fetch",
     };
   }
+  async function pdfScenario() {
+    // A new document with the CSP recorder installed before the first script. The viewer
+    // is a different UID and receives no URI or bytes from adb.
+    const path = `/drive/p/${Buffer.from(seed.pdf.resource).toString("base64url")}`;
+    await navigate(path);
+    const preview = `(() => {
+      const panel = document.querySelector("[data-drive-preview] .drv-state");
+      return panel?.querySelector("h2")?.textContent === ${JSON.stringify(PDF_NAME)}
+        && [...panel.querySelectorAll("button")].some(b => b.textContent.trim() === "Open PDF"
+          && !b.matches(":disabled") && b.getClientRects().length);
+    })()`;
+    await poll("Drive PDF preview", () => app.evaluate(preview), 60000);
+    const before = await markDocument();
+    lastWait = "isolate external PDF viewer";
+    report.pdfViewer = {};
+    const receipt = await androidViewerReceipt(
+      shell,
+      () => clickText(app, "Open PDF"),
+      poll,
+      report.pdfViewer,
+    );
+    await poll("Drive after external PDF viewer", () => app.evaluate(preview));
+    const observed = await app.evaluate(`({
+      openPdf: ${preview}, frames: document.querySelectorAll("iframe,frame").length,
+      sameDocument: location.pathname === ${JSON.stringify(path)} &&
+        window.__mob07bNav === ${JSON.stringify(before.id)},
+      csp: document.querySelector('meta[http-equiv="Content-Security-Policy" i]')?.content,
+      violations: window.__mob07bCsp
+    })`);
+    const failures = [
+      ...checkBundledCsp(observed.csp),
+      ...checkPdfHandoff("android", seed.pdf, { ...receipt, ...observed }),
+    ];
+    report.pdf = {
+      failures,
+      violations: Array.isArray(observed.violations) ? observed.violations.length : null,
+      frameViolations: Array.isArray(observed.violations)
+        ? observed.violations.filter((item) => /^frame-src\b/.test(item)).length
+        : null,
+      frames: observed.frames,
+    };
+    assert.deepEqual(failures, []);
+    return {
+      viewer: "ACTION_VIEW",
+      readOnly: true,
+      decodedPages: 1,
+      bytes: seed.pdf.size,
+      sha256Matched: true,
+      violations: observed.violations,
+      frames: observed.frames,
+    };
+  }
   async function textShareScenario() {
     const text = `MOB-07 text ${randomUUID()} 'quoted' & $literal;`;
     await shell(...sendIntent(text));
@@ -1239,6 +1304,7 @@ async function trustedRun(tlsDir) {
       "Client navigation from the Drive deep link under the CSP",
       clientNavigationScenario,
     );
+    await scenario("Drive Open PDF reaches a read-only external viewer", pdfScenario);
     await scenario("ACTION_SEND text reaches signed-in share screen", textShareScenario);
     await scenario("ACTION_SEND readable file reaches signed-in share screen", fileShareScenario);
     await scenario("Hostile staged share stays inert in the inbox", hostileShareScenario);
@@ -1248,7 +1314,7 @@ async function trustedRun(tlsDir) {
     report.status = "failed";
     process.exitCode = 1;
   } finally {
-    report.cleanup = { status: "passed" };
+    report.cleanup = { status: report.pdfViewer?.restored === false ? "failed" : "passed" };
     if (emulatorVerified) {
       if (report.status === "failed")
         await collectLogcat(serial, [seed?.account.email ?? "", seed?.account.password ?? ""]);
@@ -1310,29 +1376,8 @@ async function main() {
     return collectLogcat(process.env.ANDROID_SERIAL);
   }
   if (process.argv[2] === "--server") {
-    const { startRealSuiteServer } = await import("./real-suite-server.mjs");
-    try {
-      const fixture = await startRealSuiteServer(process.argv[3], (phase) =>
-        process.send({ kind: "progress", phase }),
-      );
-      process.send({
-        kind: "ready",
-        seed: {
-          account: fixture.account,
-          resource: fixture.resource,
-          anonymousStatus: fixture.anonymousStatus,
-        },
-      });
-      process.on("message", () => process.send({ kind: "evidence", evidence: fixture.evidence() }));
-      process.once("SIGTERM", () => {
-        void fixture.stop().finally(() => process.exit(0));
-      });
-    } catch {
-      process.send({ kind: "failed" });
-      process.exitCode = 1;
-      process.disconnect();
-    }
-    return;
+    const { serveChild } = await import("./real-suite-server.mjs");
+    return serveChild(process.argv[3]);
   }
   if (process.argv[2] === "--trusted") return trustedRun(process.argv[3]);
   const tlsDir = await mkdtemp(join(tmpdir(), "mob07-"));

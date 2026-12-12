@@ -38,6 +38,8 @@
  * explicit fetch scoped by its caller.
  */
 
+import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
+
 /** A DAV authentication credential, turned into an `Authorization` header. */
 export type DavAuth =
   | { readonly type: "basic"; readonly username: string; readonly password: string }
@@ -157,14 +159,19 @@ export async function fetchDavWithFetch(
   }
 
   if (res.status < 200 || res.status >= 300) {
+    void Promise.allSettled([res.body?.cancel()]);
     throw new DavFetchError(`DAV endpoint returned ${res.status}`, url, { status: res.status });
   }
 
-  const text = await res.text();
-  // Count ENCODED utf-8 bytes (not utf-16 code units) so a multi-byte payload
-  // cannot slip past the byte-named cap.
-  if (new TextEncoder().encode(text).length > maxBytes) {
-    throw new DavFetchError(`DAV payload exceeds ${maxBytes} bytes`, url, { status: res.status });
+  let text: string;
+  try {
+    text = await readBoundedText(res, maxBytes, signal);
+  } catch (cause) {
+    const message =
+      cause instanceof ResponseBodyLimitError
+        ? `DAV payload exceeds ${maxBytes} bytes`
+        : "DAV response could not be read";
+    throw new DavFetchError(message, url, { status: res.status, cause });
   }
   return text;
 }

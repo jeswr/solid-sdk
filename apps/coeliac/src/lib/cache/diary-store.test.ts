@@ -187,7 +187,7 @@ describe("DiaryStore", () => {
     const pending = await s.pending();
     expect(pending.protocols).toHaveLength(1);
     expect(pending.conclusions).toHaveLength(0);
-    await s.markProtocolSync("01ARZ3NDEKTSV4RRFFQ69G5FAV", "synced");
+    await s.markProtocolSync(pending.protocols[0], "synced");
     expect((await s.pending()).protocols).toHaveLength(0);
   });
 

@@ -103,7 +103,12 @@ function integerValue(
   const literal = optionalLiteral(dataset, subject, predicate);
   if (literal === undefined) return undefined;
   const value = Number(literal.value);
-  if (!Number.isSafeInteger(value) || value < 0) {
+  if (
+    !literal.datatype.equals(XSD.integer) ||
+    !/^[+-]?\d+$/.test(literal.value) ||
+    !Number.isSafeInteger(value) ||
+    value < 0
+  ) {
     throw new Error(`${predicate.value} on ${termKey(subject)} must be a non-negative integer`);
   }
   return value;

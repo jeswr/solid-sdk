@@ -156,6 +156,21 @@ describe("SessionProvider + useSolidSession", () => {
     expect(latest?.webId).toBe("https://a.example/#me");
   });
 
+  it.each([
+    null,
+    "https://b.example/#me",
+  ])("keeps a newer session event (%s) after restore settles", async (current) => {
+    const auth = new FakeAuth();
+    mount(auth);
+    await act(async () => {
+      auth.resolveRestore({ outcome: "restored", webId: "https://a.example/#me" });
+      if (current === null) await auth.logout();
+      else await auth.login(current);
+    });
+    expect(latest?.webId).toBe(current);
+    expect(latest?.status).toBe(current === null ? "unauthenticated" : "authenticated");
+  });
+
   it("login() transitions to authenticated via the core session-change event", async () => {
     const auth = new FakeAuth();
     mount(auth);

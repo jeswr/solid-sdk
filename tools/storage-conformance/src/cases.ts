@@ -9,6 +9,7 @@ import { appCases } from "./app-cases.js";
 import { authCases } from "./auth-cases.js";
 import { container, entries, etag, text } from "./case-helpers.js";
 import { extendedCases } from "./extended-cases.js";
+import { jsonLdDataset, roundTripJsonLd } from "./jsonld.js";
 import { notifyCases } from "./notify-cases.js";
 import { optionalServiceCases } from "./optional-cases.js";
 import { roleCases } from "./role-cases.js";
@@ -282,32 +283,11 @@ const rdf: ConformanceCase[] = [
         });
         assert.equal(cached.notModified, true);
         assert.equal(cached.dataset.size, 0);
-        const before = await etag(target.storage, written.url);
-        const writeJsonLd = () =>
-          target.storage.writeRdf(written.url, expected, {
-            contentType: "application/ld+json",
-            ifMatch: before,
-          });
-        // Memory implements JSON-LD serialization; the HTTP backends still refuse it.
-        if (target.jsonLdWrites) {
-          const jsonLd = await writeJsonLd();
-          assert.equal(jsonLd.created, false);
-          assert.notEqual(jsonLd.etag, before);
-          const raw = await target.storage.read(jsonLd.url);
-          assert.equal(raw.contentType, "application/ld+json");
-          assertIsomorphic(await parseRdf(await raw.text(), "application/ld+json"), expected);
-          assertIsomorphic((await target.storage.readRdf(jsonLd.url)).dataset, expected);
-          await expectStorageError(writeJsonLd(), "precondition-failed", 412);
-          assert.equal(await etag(target.storage, jsonLd.url), jsonLd.etag);
-          assertIsomorphic((await target.storage.readRdf(jsonLd.url)).dataset, expected);
-        } else {
-          await expectStorageError(writeJsonLd(), "unsupported");
-          assert.equal(await etag(target.storage, written.url), before);
-          assertIsomorphic((await target.storage.readRdf(written.url)).dataset, expected);
-        }
+        await roundTripJsonLd(target, written.url, expected);
       },
     }),
   ),
+  jsonLdDataset,
   {
     id: "SC-RDF-not-rdf",
     requires: [],

@@ -417,6 +417,32 @@ it("fails closed when publishing a saved draft fails after widening", async () =
   expect(publicGrants(await aclPolicy(storage, draft.url))).toEqual([]);
   expect(publicGrants(await aclPolicy(storage, new URL("rsvps/", draft.url).href))).toEqual([]);
 });
+it("keeps a newer edit when the post-publication read fails", async () => {
+  const { storage, fetch } = harness();
+  const url = `${ROOT}events/race/index.ttl`;
+  const repository = createEventsRepository({
+    storageRoot: ROOT,
+    owner: OWNER,
+    fetch: async (input, init) => {
+      if (String(input) !== url || (init?.method ?? "GET") !== "GET") return fetch(input, init);
+      await storage.write(
+        url,
+        await entities.Event.serialize(url, { ...eventData(), name: "Newer" }),
+        {
+          ifMatch: (await storage.head(url)).etag as string,
+          contentType: "text/turtle",
+        },
+      );
+      return new Response(null, { status: 500 });
+    },
+  });
+  await expect(repository.create(eventData(), [], "race")).rejects.toMatchObject({
+    name: "PublicationError",
+    draftRestored: false,
+    message: expect.stringContaining("Reload"),
+  });
+  expect(entities.Event.parse(url, (await storage.readRdf(url)).dataset)?.name).toBe("Newer");
+});
 it("fails closed when the post-publication read fails", async () => {
   const { storage, fetch } = harness();
   const flaky: typeof globalThis.fetch = async (input, init) =>
@@ -486,6 +512,24 @@ it("names each document by the location the server assigned", async () => {
   expect(entities.Invitee.parse(guest, (await storage.readRdf(guest)).dataset)?.webId).toBe(CLEO);
   // The stored subject matches the assigned location, and the invitation is shared by that URL.
   expect(entities.Event.parse(event.url, (await storage.readRdf(event.url)).dataset)).toBeTruthy();
+  expect((await repository.list()).map((entry) => entry.url)).toEqual([event.url]);
+  await storage.create(new URL(".", event.url).href, "extra", {
+    name: "other.ttl",
+    contentType: "text/turtle",
+  });
+  expect(await repository.list()).toEqual([]);
+});
+it("ignores a vanished folder during assigned-name discovery", async () => {
+  const { storage, repository } = harness();
+  const event = await repository.create(eventData(), [], "vanished");
+  const list = storage.listAll.bind(storage);
+  storage.listAll = (url, opts) => {
+    if (url === new URL(".", event.url).href)
+      throw new StorageError("not-found", { url, method: "GET" });
+    return list(url, opts);
+  };
+  await storage.delete(event.url, { ifMatch: event.etag as string });
+  expect(await repository.list()).toEqual([]);
 });
 it("refuses a server-assigned location that is not a plain document in the folder", async () => {
   const { repository, storage } = harness();
@@ -542,25 +586,104 @@ it("keeps a private draft usable when its Type Index registration fails", async 
   expect(draft).toMatchObject({ publication: "draft", registrationWarning: expect.any(String) });
   expect((await repository.update(draft, { ...draft, name: "Renamed" })).name).toBe("Renamed");
 });
-it("does not restore a draft when the event has no version to restore against", async () => {
+it.each([
+  "create",
+  "update",
+])("restores a failed %s publication using the matching GET version", async (operation) => {
   const { repository, storage } = harness();
+  const url = `${ROOT}events/noversion/index.ttl`;
+  const draft =
+    operation === "update"
+      ? await repository.create({ ...eventData(), publication: "draft" }, [], "noversion")
+      : undefined;
   breakAccessAt(storage, "/events/noversion/index.ttl");
+  const input = eventData();
   const write = storage.write.bind(storage);
-  const head = storage.head.bind(storage);
-  let failed = false;
-  storage.write = async (url, ...rest) => {
-    try {
-      return await write(url, ...rest);
-    } catch (error) {
-      failed = true;
-      throw error;
+  const conditions: string[] = [];
+  let publishedTag: string | null = null;
+  storage.write = async (target, body, options) => {
+    if (target !== url) return write(target, body, options);
+    conditions.push(options.ifMatch);
+    const result = await write(target, body, options);
+    if (conditions.length === 1) {
+      publishedTag = result.etag;
+      // The organiser continued editing while the publication was in flight.
+      input.name = "Unsaved edit";
+      input.startDate.setUTCFullYear(2040);
     }
+    return { ...result, etagSource: "follow-up", etag: '"stale-head"' };
   };
-  storage.head = async (url, opts) => {
-    const result = await head(url, opts);
-    return failed && url.endsWith("index.ttl") ? { ...result, etag: null } : result;
+  const publish = draft
+    ? repository.update(draft, input)
+    : repository.create(input, [], "noversion");
+  await expect(publish).rejects.toMatchObject({
+    name: "PublicationError",
+    sharingWithdrawn: true,
+    draftRestored: true,
+  });
+  expect(publishedTag).toBeTruthy();
+  expect(conditions[1]).toBe(publishedTag);
+  expect(entities.Event.parse(url, (await storage.readRdf(url)).dataset)).toMatchObject({
+    ...eventData(),
+    publication: "draft",
+  });
+  expect(publicGrants(await aclPolicy(storage, url))).toEqual([]);
+});
+it.each([
+  "edit",
+  "extra RDF",
+  "race",
+  "offline",
+  "empty",
+  "weak",
+  "missing",
+])("preserves the publication after a failed restore check (%s)", async (failure) => {
+  const { repository, storage } = harness();
+  const url = `${ROOT}events/changed/index.ttl`;
+  breakAccessAt(storage, "/events/changed/index.ttl");
+  const write = storage.write.bind(storage);
+  const read = storage.read.bind(storage);
+  let writes = 0;
+  let checked = false;
+  const newer = await entities.Event.serialize(url, { ...eventData(), name: "Newer" });
+  storage.write = async (target, body, options) => {
+    if (target !== url) return write(target, body, options);
+    writes++;
+    if (writes === 2 && failure === "race") await write(url, newer, options);
+    let result = await write(url, body, options);
+    if (writes === 1 && (failure === "edit" || failure === "extra RDF")) {
+      let changed = newer;
+      if (failure === "extra RDF") {
+        const graph = entities.Event.build(url, eventData());
+        graph.addQuads([...entities.Event.build(`${url}.other`, eventData())]);
+        changed = await entities.Event.storeToTurtle(graph);
+      }
+      result = await write(url, changed, { ...options, ifMatch: result.etag as string });
+    }
+    return { ...result, etagSource: "follow-up" };
   };
-  await expect(repository.create(eventData(), [], "noversion")).rejects.toBeInstanceOf(
-    PublicationError,
-  );
+  storage.read = async (target, options) => {
+    const result = await read(target, options);
+    if (target !== url || !writes) return result;
+    checked = true;
+    if (failure === "offline") throw new Error("offline");
+    if (failure === "empty") return { ...result, body: null };
+    if (failure === "weak") return { ...result, etag: 'W/"weak"' };
+    if (failure === "missing") return { ...result, etag: null };
+    return result;
+  };
+  await expect(repository.create(eventData(), [], "changed")).rejects.toMatchObject({
+    name: "PublicationError",
+    sharingWithdrawn: true,
+    draftRestored: false,
+  });
+  expect(checked).toBe(true);
+  expect(writes).toBe(failure === "race" ? 2 : 1);
+  storage.read = read;
+  const { dataset } = await storage.readRdf(url);
+  expect(entities.Event.parse(url, dataset)).toMatchObject({
+    name: failure === "edit" || failure === "race" ? "Newer" : "Supper",
+    publication: "published",
+  });
+  if (failure === "extra RDF") expect(entities.Event.parse(`${url}.other`, dataset)).toBeDefined();
 });

@@ -7,8 +7,7 @@
  * and stops — the 5-second scan path. Progressive enhancement: if the camera is
  * unavailable / denied, `error` is set and the caller falls back to manual entry.
  *
- * Camera + wasm are browser-only, so this hook is not unit-tested; the scan flow
- * is exercised in tests via the manual-entry path (same `onDetect` sink).
+ * A scan may be stopped while acquisition, playback or a decode is pending.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -34,34 +33,42 @@ export function useBarcodeScanner(
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const detectedRef = useRef(false);
+  const generation = useRef(0);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const onDetectRef = useRef(onDetect);
   onDetectRef.current = onDetect;
 
   const stop = useCallback(() => {
+    generation.current++;
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
+    const video = videoRef.current;
+    if (video && video.srcObject === streamRef.current) video.srcObject = null;
     streamRef.current = null;
     setScanning(false);
   }, []);
 
   useEffect(() => {
     if (!options.active) return;
-    detectedRef.current = false;
-    let cancelled = false;
+    const scan = ++generation.current;
+    const active = () => scan === generation.current;
+    const unavailable = () => {
+      if (!active()) return;
+      stop();
+      setError("Couldn't open the camera — check permissions, or enter the barcode by hand.");
+    };
     let readBarcodes: typeof import("zxing-wasm/reader").readBarcodes;
 
     /** Schedule the next frame only while the loop is still active. */
     function scheduleNext() {
-      if (!cancelled && !detectedRef.current) rafRef.current = requestAnimationFrame(tick);
+      if (active()) rafRef.current = requestAnimationFrame(tick);
     }
 
     async function tick() {
       // Stop rescheduling once cancelled (unmount / stop) or a code was detected.
-      if (cancelled || detectedRef.current) return;
+      if (!active()) return;
       const video = videoRef.current;
       if (!video || video.readyState < 2) {
         scheduleNext();
@@ -76,20 +83,24 @@ export function useBarcodeScanner(
       }
       canvas.width = w;
       canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(video, 0, 0, w, h);
-      const image = ctx.getImageData(0, 0, w, h);
+      let image: ImageData;
+      try {
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return unavailable();
+        ctx.drawImage(video, 0, 0, w, h);
+        image = ctx.getImageData(0, 0, w, h);
+      } catch {
+        return unavailable();
+      }
       try {
         const results = await readBarcodes(image, {
           formats: [...FORMATS],
           tryHarder: true,
         });
         const hit = results.find((r) => r.isValid && r.text);
-        if (hit && !detectedRef.current) {
-          detectedRef.current = true;
-          onDetectRef.current(hit.text);
+        if (hit && active()) {
           stop();
+          onDetectRef.current(hit.text);
           return;
         }
       } catch {
@@ -105,31 +116,29 @@ export function useBarcodeScanner(
           return;
         }
         ({ readBarcodes } = await import("zxing-wasm/reader"));
+        if (!active()) return;
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: "environment" },
         });
-        if (cancelled) {
+        if (!active()) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
         const video = videoRef.current;
-        if (video) {
-          video.srcObject = stream;
-          await video.play().catch(() => {});
-        }
+        if (!video) return unavailable();
+        video.srcObject = stream;
+        await video.play();
+        if (!active()) return;
         setScanning(true);
         setError(null);
         rafRef.current = requestAnimationFrame(tick);
       } catch {
-        setError("Couldn't open the camera — check permissions, or enter the barcode by hand.");
+        unavailable();
       }
     })();
 
-    return () => {
-      cancelled = true;
-      stop();
-    };
+    return stop;
   }, [options.active, stop]);
 
   return { videoRef, scanning, error, stop };

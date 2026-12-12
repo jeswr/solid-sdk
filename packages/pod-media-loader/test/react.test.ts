@@ -328,6 +328,23 @@ describe.each([
 });
 
 describe("purge reaches mounted hooks", () => {
+  test("a cache hit settling after purge releases its handle and stays purged", async () => {
+    const { loader, holds, urls } = tracked();
+    const warm = await loader.acquire(at("a"));
+    if (!warm.ok) throw new Error("Expected the image to load");
+    warm.value.release();
+    const { result } = renderHook(() => useMedia(loader, at("a")));
+    act(() => loader.purge());
+    await act(async () => {});
+    expect(urls.revoked).toContain(warm.value.url);
+    expect(result.current).toMatchObject({
+      status: "error",
+      error: { code: "purged" },
+      url: undefined,
+    });
+    expect(holds.size).toBe(0);
+  });
+
   test("a purge moves a ready hook to an error state without ever rendering a revoked URL", async () => {
     const { loader, urls, holds } = tracked();
     const renders: UseMediaResult[] = [];
@@ -509,11 +526,14 @@ describe("useMedia over-budget", () => {
     const { loader, acquires, emit } = scripted(["over-budget", "ok"]);
     const { result } = renderHook(() => useMedia(loader, at("a")));
     await settle();
+    expect(result.current.status).toBe("over-budget");
+    act(() => emit("capacity"));
     act(() => emit("purge"));
     expect(result.current.error?.code).toBe("purged");
     act(() => emit("capacity"));
     await settle(RETRY_DELAY_MS * 2);
     expect(acquires()).toBe(1);
+    expect(result.current.error?.code).toBe("purged");
   });
 
   test("a new URL starts with a fresh retry allowance", async () => {

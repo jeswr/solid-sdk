@@ -110,10 +110,13 @@ describe("resolvePhotosRoot", () => {
     expect(root).toEqual({ rootUrl: container, isFallback: false });
   });
 
-  it("normalises a non-slash instanceContainer to a trailing slash", async () => {
+  it.each([
+    "gallery",
+    "gallery?view=recent#x",
+  ])("normalises the container pathname of %s", async (path) => {
     const fetchImpl = stubFetch({
       [WEBID]: profileTtl({ privateIndex: PRIVATE_INDEX }),
-      [PRIVATE_INDEX]: photographIndexTtl(`${POD}gallery`), // no trailing slash
+      [PRIVATE_INDEX]: photographIndexTtl(`${POD}${path}`),
     });
     const root = await resolvePhotosRoot({ webId: WEBID, podRoot: POD, fetchImpl });
     expect(root.rootUrl).toBe(`${POD}gallery/`);
@@ -480,5 +483,19 @@ describe("isInsidePodRoot — a scheme-only address on another host (round 3 rev
     expect(isInsidePodRoot("https://pod.example/alice/data/", "https://pod.example/alice/")).toBe(
       true,
     );
+  });
+});
+
+it("continues to the next gallery registration in the same Type Index", async () => {
+  const fetchImpl = stubFetch({
+    [WEBID]: profileTtl({ privateIndex: PRIVATE_INDEX }),
+    [PRIVATE_INDEX]: [
+      photographIndexTtl("https://other.example/photos/"),
+      photographIndexTtl(`${POD}gallery/`).replace("#reg", "#second"),
+    ].join("\n"),
+  });
+  expect(await resolvePhotosRoot({ webId: WEBID, podRoot: POD, fetchImpl })).toEqual({
+    rootUrl: `${POD}gallery/`,
+    isFallback: false,
   });
 });

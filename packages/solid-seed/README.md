@@ -41,6 +41,10 @@ const manifest = await seedPods({
 or an in-browser pod can satisfy them without this package importing any server implementation.
 The main entry contains no Node built-ins.
 
+An `instance` or `dataset` source must use the default graph and the `text/turtle` media
+type. The writer orders terms by UTF-16 code units for reproducible output across locales.
+Use a pre-serialized `body` with an explicit `contentType` for other formats.
+
 ## Modes and groups
 
 - `create` uses `If-None-Match: *` and treats existing state as an error.
@@ -62,6 +66,10 @@ The main entry contains no Node built-ins.
   write. Delete the container first, or grant that access by hand. Grants on a container this run
   created apply only once a Turtle read of it lists no members, since a 201 alone does not prove it
   new.
+
+For containers without an access spec, `ensure` and `replace` report a skipped
+description when the server returns 409 and a read confirms the container exists.
+A missing parent still fails the write.
 
 One `ResourceExpander` is called once per run and becomes a stable `group-<layout-index>` unit.
 Because LDP has no multi-resource transaction, a mid-group failure rejects with `SeedError`. Its

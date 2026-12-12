@@ -1,9 +1,11 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # 3. Signing people in
 
-`@jeswr/pod-auth` handles sign-in for both Solid-OIDC and LWS. It gives you one thing to use
-everywhere: `auth.fetch`, a fetch that adds credentials only inside storage roots it trusts.
+`@jeswr/pod-auth` handles sign-in for both Solid-OIDC and LWS. Choose a single session,
+[several WebIDs](#switch-between-accounts) or [React integration](#react). Each path gives
+you a fetch that limits where credentials go.
 
 The package skill, [pod-auth](../../packages/pod-auth/SKILL.md), has the full contract. This
 chapter covers what an app author needs.
@@ -107,7 +109,7 @@ function show(pending: SignInCardProps['pending'], error: string | null = null) 
     // Or your own list, home provider first. Check each provider works before you ship.
     providers: [...KNOWN_PROVIDERS],
     recentProviders: recentProviders.list(),
-    // remembered() holds at most one account today (the last one used).
+    // This single-session auth object remembers at most one account.
     recentAccounts: remembered.map((account) => ({
       webId: account.webId,
       name: account.displayName,
@@ -195,31 +197,24 @@ still succeed.
 
 ## Find the user's pod
 
-Signing in tells you who the user is, not where their data lives. On Solid, the WebID profile
-lists the user's storages (`pim:storage`). Read it with the shared RDF tools:
+Use the verified and configured roots returned after login or restore. Pod-auth reads
+`pim:storage` for the signed-in WebID. With a bare profile it can also verify a storage
+containing that document on the same origin.
 
 ```ts
-import { fetchRdf } from '@jeswr/fetch-rdf';
 import type { PodAuth } from '@jeswr/pod-auth';
-import { Agent } from '@solid/object';
-import { DataFactory } from 'n3';
 
 export async function findStorages(auth: PodAuth): Promise<string[]> {
   const identity = await auth.identity();
   if (identity === null) throw new Error('Not signed in');
-  if (identity.webId === null) return [...identity.storages]; // Agents without a WebID.
-  const { dataset } = await fetchRdf(identity.webId, { fetch: auth.fetch });
-  return [...new Agent(identity.webId, dataset, DataFactory).storageUrls];
+  return [...identity.storages];
 }
 ```
 
-Use the only storage when there is one, and let the user choose when there are several. When
-there are none (a new account on some servers starts with a bare profile), ask the user for their
-storage URL and remember it. `auth.fetch` sends credentials only to storages the profile lists or
-you configure, and the configured list is fixed when the auth object is made: create a new one with
-that URL in `boundary.roots`, then call `restore()`. `identity.storages` lists every root
-`auth.fetch` trusts, including any you configured, so read the profile rather than that list to
-find the user's pod.
+Let the user choose when there are several. An entry in `identity.storages` can be a configured
+root, so do not infer ownership. If the list is empty, inspect `identity.storageDiscovery`.
+Explain how to declare the pod on the profile or explicitly configure a trusted root in
+`boundary.roots` when creating the auth object. Retry restore before connecting.
 
 ## Listen for session changes
 
@@ -241,21 +236,39 @@ On `logout`, drop every client, subscription and cache you built for that accoun
 session and key, and always emits `logout`, even if revocation fails. It does not sign the user
 out of the provider's own website.
 
-To switch accounts, call `logout()` first, then `login()` again. Several accounts at once are
-**not ready yet**.
+## Switch between accounts
+
+With one `createPodAuth` instance, log out before changing accounts. For several signed-in
+WebIDs, create one manager instead. WebID-less agents use the [Node entry](#server-side-agents).
+
+```ts
+import type { PodAuthOptions } from '@jeswr/pod-auth';
+import { createAccountManager } from '@jeswr/pod-auth/accounts';
+
+declare const options: PodAuthOptions;
+const manager = createAccountManager(options);
+await manager.restoreAll();
+
+// Call from the account picker for a signed-in account.
+export async function selectAccount(webId: string) {
+  await manager.switchTo(webId);
+  return manager.fetchFor(webId, { interactive: false });
+}
+```
+
+Use `manager.accounts()` for the picker and `manager.add(hint)` for a new sign-in.
+`switchTo` changes the active WebID locally. `manager.fetch` uses whoever is active at
+the time of each call. Use `manager.fetchFor(webId)` for a multi-step action so it stays
+with that account. Stop old subscriptions and clear the previous view before switching.
+`manager.remove(webId)` signs out one account. `manager.dispose()` releases the manager
+and keeps remembered sessions. See the [account tests](../../packages/pod-auth/src/accounts.test.ts).
 
 ## The safe fetch
 
-Use `auth.fetch` for every pod request, and pass it to the other SDK packages. It attaches
-credentials only to URLs inside two kinds of storage root:
-
-- roots you list in `boundary.roots`, and
-- the storages the signed-in user's own WebID profile lists (`pim:storage`), loaded when they sign
-  in or the session is restored, and dropped on logout.
-
-Nothing a server sends back adds a root. A site that says it is a storage, or answers 401, gets no
-credentials unless the user's profile names it or you listed it. A request anywhere else goes out
-without credentials.
+Use `auth.fetch` when a user action can prompt for consent. Pass `auth.nonInteractiveFetch`
+to clients used for background reads or sync. It can refresh credentials, but returns a
+challenge that needs interaction as a 401. Both respect the session's credential boundary.
+A 401 alone never adds a trusted destination.
 
 To send credentials only to pods you list, for example in an app tied to one pod, turn the profile
 roots off:
@@ -332,7 +345,34 @@ explicit list of storage roots the agent may touch.
 
 ## React
 
-`@jeswr/pod-auth/react` has a `PodAuthProvider` and a `usePodAuth()` hook that mirror the auth
-object's state. Mount one provider at the top of the app.
+For just the sign-in lifecycle, `PodAuthProvider` and `usePodAuth()` from
+`@jeswr/pod-auth/react` mirror one auth object. To add account switching to those components,
+wrap them in [`AccountsProvider`](../../packages/suite-sdk/src/accounts.test.ts) from
+`@jeswr/suite-sdk` and manage `restoreAll()` and `dispose()` yourself.
+
+For the full data layer, mount
+`SuiteSdkProvider` from `@jeswr/suite-sdk/react` with `clientId`, `redirectUri` and `ui`,
+or supply your own `manager`. The provider handles restore and connects one storage
+(`storageUrl` or the active account's first root). Dispose a caller-owned manager yourself.
+
+| In a component | Use |
+| --- | --- |
+| Sign in, sign out, handle expiry | `useSession()`. On `expired`, let the user sign in again or choose an account. |
+| Add, switch or remove accounts | `useAccounts()`. The provider includes the account context. |
+| Display a name and photo | `useProfile(webId)`. Other people's profiles are fetched without credentials. |
+| Discover support | `useCapabilities()`. Wait for the relevant capability before enabling a control. |
+| Locate a collection | `useTypeIndex()` for the active storage. See [Type Index limits](04-reading-and-writing.md#find-and-register-data-with-the-type-index). |
+| Read a file or folder | `useResource(url, parse)` passes a `ReadResult` to your parser. `useContainer(url)` supplies `listing`. Both expose `refresh` and `error`. |
+| Keep the view current | `useSubscription(url, handler, { onResync })`. Refresh after changes and after a gap, including when the tab becomes visible again. |
+| Run a user action | `useStorage()`. A retained handle rejects after an account switch. See [queued writes](06-live-updates-and-offline.md#work-offline). |
+
+Render-time reads are non-interactive. When `category` is `reauth`, offer a button to retry
+through `useStorage().read` if signed in, or to sign in otherwise. The React storage wrapper
+collects `listAll` into an array. For code expecting the underlying `StorageClient`, use
+its `client` property once connected.
+
+See the [provider example](../../packages/suite-sdk/README.md#react-façade-react-sdk-app-01),
+[session tests](../../packages/suite-sdk/src/react/facade.test.ts) and
+[resource and subscription tests](../../packages/suite-sdk/src/react/hooks.test.ts).
 
 Next: [reading and writing data](04-reading-and-writing.md).

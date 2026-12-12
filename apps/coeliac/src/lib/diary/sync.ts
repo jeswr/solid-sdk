@@ -22,6 +22,7 @@ import type {
   StoredProtocol,
   StoredSymptom,
 } from "../cache/diary-store";
+import { serializeWrite } from "../serialize-write";
 import type { PodStorage } from "../pod/client";
 import { writeGeneticSummary } from "../genetics/summary";
 import { podErrorMessage } from "../pod/errors";
@@ -72,6 +73,24 @@ export async function syncProtocol(ctx: SyncContext, protocol: StoredProtocol): 
   const data = storedProtocolToData(protocol);
   const body = await serializeProtocol(protocol.url, { ...data, patient: data.patient ?? ctx.webId });
   await putResource(ctx.storage, protocol.url, body);
+}
+
+/** Immediate edits and the outbox share one queue per resource in this page. */
+export function flushProtocol(ctx: SyncContext, store: DiaryStore, protocol: StoredProtocol) {
+  return serializeWrite(protocol.url, async () => {
+    // An outbox pass may have paused on an earlier record. Re-read at the
+    // head of the queue instead of sending its potentially obsolete phase.
+    const current = await store.getProtocol(protocol.ulid);
+    if (!current || store.isPurged()) return "superseded";
+    if (current.sync === "synced") return "already-synced";
+    try {
+      await syncProtocol(ctx, current);
+      return (await store.markProtocolSync(current, "synced")) ? "synced" : "superseded";
+    } catch (err) {
+      await store.markProtocolSync(current, "error", podErrorMessage(err));
+      throw err;
+    }
+  });
 }
 
 /** Serialise + PUT one tolerance conclusion to the pod (ACL ensured first). */
@@ -151,12 +170,11 @@ export async function flushOutbox(ctx: SyncContext, store: DiaryStore): Promise<
   const unsyncedProtocolUlids = new Set(protocols.map((p) => p.ulid));
   for (const protocol of protocols) {
     try {
-      await syncProtocol(ctx, protocol);
-      await store.markProtocolSync(protocol.ulid, "synced");
+      const result = await flushProtocol(ctx, store, protocol);
+      if (result === "superseded") continue;
       unsyncedProtocolUlids.delete(protocol.ulid);
-      synced += 1;
-    } catch (err) {
-      await store.markProtocolSync(protocol.ulid, "error", podErrorMessage(err));
+      if (result === "synced") synced += 1;
+    } catch {
       failed += 1;
     }
   }

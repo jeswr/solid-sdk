@@ -20,7 +20,7 @@
  *   D5 template location -> scaffold.ts resolveTemplateDir() (only seam to swap)
  */
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_DATA_MODEL, dataModelKeys, findDataModel } from "./src/data-models.ts";
 import { scaffold } from "./src/scaffold.ts";
@@ -243,7 +243,16 @@ async function main(): Promise<void> {
 // Run only when invoked as the CLI entry point (not when imported by a test for `parseArgs`).
 // Compare normalised filesystem paths — a hand-built `file://${argv[1]}` URL would mismatch when the
 // path contains spaces or other URL-significant characters, silently skipping the CLI body.
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+export function isCli(entry?: string): boolean {
+  if (!entry) return false;
+  try {
+    return fileURLToPath(import.meta.url) === realpathSync(entry);
+  } catch {
+    // The importing process may supply a synthetic or missing argv[1].
+    return false;
+  }
+}
+if (isCli(process.argv[1])) {
   main().catch((err: unknown) => {
     process.stderr.write(`✗ ${(err as Error).message}\n`);
     process.exit(1);

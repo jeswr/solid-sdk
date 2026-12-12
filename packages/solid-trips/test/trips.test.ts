@@ -46,6 +46,35 @@ function booking(
   };
 }
 describe("generated graph facade", () => {
+  it.each([
+    "RentalCarReservation",
+    "BusReservation",
+    "TrainReservation",
+    "FlightReservation",
+  ] as const)("keeps address-only endpoints for %s", (kind) => {
+    const input = { kind, fromAddress: "1 Main Road", toAddress: "2 High Street" };
+    expect(parseReservations(buildReservation(`${root}manual`, input))).toMatchObject([input]);
+  });
+  it("uses the first flight to detect a return home even after an earlier train", () => {
+    const bookings = [
+      booking("train", "2026-12-01", { kind: "TrainReservation" }),
+      booking("out", "2026-12-02"),
+      booking("back", "2026-12-03", { fromCode: "LIS", toCode: "LHR" }),
+      booking("next", "2026-12-04", { toCode: "CDG" }),
+    ];
+    expect(groupIntoTrips(bookings, [])).toHaveLength(2);
+    expect(groupIntoTrips(bookings, [], { homeAirport: "SYD" })).toHaveLength(1);
+  });
+  it("orders local clocks independent of offset and keeps fractional precision", () => {
+    const items = [
+      booking("z", "2026-12-01T09:01Z"),
+      booking("y", "2026-12-01T09:01:00.100+04:00"),
+      booking("x", "2026-12-01T09:01:00.200-02:00"),
+    ];
+    expect(itinerary({ reservations: items.map((item) => item.id) }, items)[0]?.items).toEqual(
+      items,
+    );
+  });
   for (const kind of reservationKinds)
     it(`round-trips ${kind} with source-local times and linked generated nodes`, async () => {
       const input = {
@@ -63,7 +92,6 @@ describe("generated graph facade", () => {
         trust: "verified" as const,
         source: `${root}mail/message#it`,
       };
-      if (kind === "EventReservation") input.end = undefined as unknown as string;
       const ttl = await serializeReservation(`${root}manual`, input);
       const data = parseReservations(await parseRdf(ttl, "text/turtle"));
       expect(data).toHaveLength(1);
@@ -75,7 +103,7 @@ describe("generated graph facade", () => {
         trust: "verified",
         reservationNumber: "source",
       });
-      if (kind !== "EventReservation") expect(data[0]?.end).toBe(input.end);
+      expect(data[0]?.end).toBe(input.end);
       expect(ttl).toContain(kind);
     });
   it("round-trips trip dates, notes, flags and reservation links", async () => {

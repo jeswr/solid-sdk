@@ -37,7 +37,10 @@ beforeEach(() => {
   vi.mocked(executeMigration).mockResolvedValue(structuredClone(result));
   vi.mocked(finalizePlan).mockImplementation((plan, resolutions) => ({ plan, resolutions }));
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
 
 async function options() {
   const connections = fakeConnections();
@@ -64,6 +67,15 @@ function chooseAll() {
 }
 
 describe("review gating", () => {
+  it("keeps the brand link inside the configured deployment path", async () => {
+    vi.stubEnv("BASE_URL", "/solid-sdk/pod-migrator/");
+    await options();
+    expect(screen.getByRole("link", { name: "Pod Migrator" })).toHaveAttribute(
+      "href",
+      "/solid-sdk/pod-migrator/",
+    );
+  });
+
   it("passes the detected implementations with both physical sessions, including after swapping", async () => {
     const essRoot = "https://storage.inrupt.com/bob/";
     const connections = fakeConnections();
@@ -176,7 +188,9 @@ describe("review gating", () => {
 
   it("swaps credentials and roots together, persists direction, and resets destination options", async () => {
     const connections = await options();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Update links/ }));
     fireEvent.click(screen.getByRole("button", { name: /Swap source and target/ }));
+    expect(screen.getByRole("checkbox", { name: /Update links/ })).not.toBeChecked();
     await waitFor(() =>
       expect(screen.getByRole("textbox", { name: "Target folder URL" })).toHaveValue(sourceRoot),
     );
@@ -250,6 +264,27 @@ describe("review gating", () => {
 });
 
 describe("running and results", () => {
+  it("starts another migration with fresh options for the same connections", async () => {
+    await options();
+    const folder = `${targetRoot}old/`;
+    fireEvent.change(screen.getByRole("textbox", { name: "Target folder URL" }), {
+      target: { value: folder },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Update links/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Create migration plan/ }));
+    const start = await screen.findByRole("button", { name: "Start migration" });
+    expect(planMigration).toHaveBeenCalledWith(
+      expect.objectContaining({ targetContainer: folder, rewriteIris: true }),
+    );
+    chooseAll();
+    fireEvent.click(start);
+    fireEvent.click(await screen.findByRole("button", { name: "Plan another migration" }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue to target/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue to options/ }));
+    expect(screen.getByRole("textbox", { name: "Target folder URL" })).toHaveValue(targetRoot);
+    expect(screen.getByRole("checkbox", { name: /Update links/ })).not.toBeChecked();
+  });
+
   it("finalizes before execution and displays actual counts and verification", async () => {
     await review();
     chooseAll();

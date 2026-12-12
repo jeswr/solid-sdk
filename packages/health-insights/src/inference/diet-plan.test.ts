@@ -178,6 +178,15 @@ describe("deriveCurrentPlan — latest-conclusion collapse (stale-guidance fix)"
     expect(plan.exclusions).toHaveLength(0); // the later test cleared it
   });
 
+  it("preserves the most recent settled result through an inconclusive result", () => {
+    const history = [
+      dated("lactose", "reacts", "2026-01-01T00:00:00.000Z"),
+      dated("lactose", "tolerated", "2026-02-01T00:00:00.000Z"),
+      dated("lactose", "inconclusive", "2026-03-01T00:00:00.000Z"),
+    ];
+    expect(deriveCurrentPlan(history, [], NOW).exclusions).toEqual([]);
+    expect(deriveCurrentPlan(history.reverse(), [], NOW).exclusions).toEqual([]);
+  });
   it("a NEWER inconclusive does NOT clear a prior reacts (reacts → inconclusive stays excluded)", () => {
     const plan = deriveCurrentPlan(
       [

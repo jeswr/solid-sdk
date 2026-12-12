@@ -73,7 +73,8 @@ export function usePhotoGallery(
   const normalizedRoot = ensureTrailingSlash(rootUrl);
   const [currentUrl, setCurrentUrl] = useState(normalizedRoot);
   const [listing, setListing] = useState<GalleryListing | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [requestedUrl, setRequestedUrl] = useState(normalizedRoot);
   const [error, setError] = useState<string | null>(null);
   const [isAccessError, setIsAccessError] = useState(false);
   // Bumped to force a re-fetch of the same URL (refresh) without a URL change.
@@ -99,6 +100,9 @@ export function usePhotoGallery(
   if (prevRoot !== normalizedRoot) {
     setPrevRoot(normalizedRoot);
     setCurrentUrl(normalizedRoot);
+    // Re-fetch even if the user had already navigated into this folder.
+    setReloadToken((n) => n + 1);
+    setLoading(true);
     setListing(null);
     setError(null);
     setIsAccessError(false);
@@ -112,6 +116,7 @@ export function usePhotoGallery(
   useEffect(() => {
     const requestId = ++requestIdRef.current;
     const controller = new AbortController();
+    setRequestedUrl(currentUrl);
     setLoading(true);
     setError(null);
     setIsAccessError(false);
@@ -173,11 +178,14 @@ export function usePhotoGallery(
     setReloadToken((n) => n + 1);
   }, []);
 
+  // The first commit after navigation precedes the fetch effect. Neither
+  // results nor errors from the previous folder belong under this breadcrumb.
+  const navigating = requestedUrl !== currentUrl;
   return {
-    listing,
-    loading,
-    error,
-    isAccessError,
+    listing: navigating ? null : listing,
+    loading: navigating || loading,
+    error: navigating ? null : error,
+    isAccessError: !navigating && isAccessError,
     currentUrl,
     navigate,
     refresh,

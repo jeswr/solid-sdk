@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+import { defineModel } from "@jeswr/model-runtime";
 import { checkOwnerOnly, createOwnerOnlyDestinationVerifier } from "@jeswr/pod-access";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import {
@@ -10,7 +11,7 @@ import {
   type WriteResult,
 } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
-import { entities, nodes } from "./generated/model.js";
+import model, { entities, nodes } from "./generated/model.js";
 import { normalizeWeek } from "./meal-plan.js";
 import {
   DAYS,
@@ -63,7 +64,19 @@ export class RecipePrivacyError extends Error {
   }
 }
 
+// Keep the existing unprefixed Turtle representation for edited, potentially mixed graphs.
+function recipeUpdateModel() {
+  const recipe = defineModel({ ...model.manifest, prefixes: {} }).entities.Recipe;
+  if (!recipe) throw new Error("Generated model is missing the Recipe entity");
+  return recipe;
+}
+const updateModel = recipeUpdateModel();
 const MAX_DOCUMENT_BYTES = 1_048_576;
+function boundedDocument(body: string): string {
+  if (new TextEncoder().encode(body).byteLength > MAX_DOCUMENT_BYTES)
+    throw new RangeError("Recipe or meal plan exceeds the 1 MiB limit");
+  return body;
+}
 const MAX_LIST_BYTES = 4_000_000;
 const READ_TIMEOUT_MS = 10_000;
 const CHECK_URL = "https://recipe.invalid/check";
@@ -286,7 +299,7 @@ export function recipeStore(
       validateRecipe(data);
       const key = JSON.stringify([
         name,
-        await serializeRecipe(CHECK_URL, { ...data, modified: undefined }),
+        boundedDocument(await serializeRecipe(CHECK_URL, { ...data, modified: undefined })),
       ]);
       await requirePrivate(storage, container, ownerWebId);
       if (name !== undefined && storage.protocol === "solid") {
@@ -320,7 +333,7 @@ export function recipeStore(
       const ifMatch = validator(current.etag);
       if (reservation.etag !== null && reservation.etag !== ifMatch) throw stale(url);
       reservation.etag = ifMatch;
-      const body = await serializeRecipe(url, data);
+      const body = boundedDocument(await serializeRecipe(url, data));
       const parsed = await parseRecipe(url, body);
       if (!parsed) throw new Error("Couldn't prepare the recipe");
       reservation.attemptedBody = body;
@@ -342,7 +355,14 @@ export function recipeStore(
       });
       if (current.url !== url || current.etag !== ifMatch) throw stale(url);
       const parsed = updateRecipeDataset(current, data);
-      const written = await storage.writeRdf(url, current.dataset, { ifMatch });
+      // The generated Turtle serializer validates the complete edited graph, including
+      // foreign annotations. Write those exact bytes so the read budget also applies here.
+      const body = boundedDocument(
+        await updateModel.storeToTurtle(
+          current.dataset as Parameters<typeof updateModel.storeToTurtle>[0],
+        ),
+      );
+      const written = await storage.write(url, body, { ifMatch, contentType: "text/turtle" });
       rememberRecipe(url);
       return { url, etag: receipt(written), data: parsed };
     },
@@ -397,7 +417,7 @@ export function recipeStore(
         validateReferences(before);
         const next = before ? { ...before } : { name: data.name, startDate: data.startDate };
         for (const day of changes) next[day] = data[day];
-        const body = await serializeMealPlan(url, next);
+        const body = boundedDocument(await serializeMealPlan(url, next));
         const parsed = await parseMealPlan(url, body);
         if (!parsed) throw new Error("Couldn't prepare the meal plan");
         try {

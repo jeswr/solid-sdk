@@ -16,8 +16,8 @@ before(async () => {
   rs = await startSolidStorage(op);
 });
 after(async () => {
-  await rs.close();
-  await op.close();
+  await rs?.close();
+  await op?.close();
 });
 
 test("authenticates reactively with PKCE, state, nonce and per-request DPoP proofs; storages are separate contexts", async () => {

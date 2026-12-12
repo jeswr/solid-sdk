@@ -5,6 +5,7 @@ import {
   MAX_CSV_HEADER_CHARS,
   parseCsvRows,
 } from "@jeswr/pod-connectors/core/csv";
+import { goodreadsStatus } from "./goodreads.js";
 import { isMediaDate, type MediaEntry, mediaUrl, validateEntry } from "./model.js";
 
 export interface ImportIssue {
@@ -51,12 +52,14 @@ export interface MediaImportIndex {
 /** Build identity keys once: large CSVs and complete libraries need linear indexing. */
 export function mediaImportIndex(entries: Iterable<MediaEntry> = []): MediaImportIndex {
   const dates = new Map<string, Set<string>>();
+  const abandoned = new Set<string>();
   const unfinished = new Map<string, MediaEntry>();
   let building = true;
   const index: MediaImportIndex = {
     has(entry) {
-      const known = dates.get(mediaImportKey(entry));
-      if (entry.status !== "finished") return !!known || unfinished.has(mediaImportKey(entry));
+      const key = mediaImportKey(entry);
+      const known = dates.get(key);
+      if (entry.status !== "finished") return !!known || unfinished.has(key) || abandoned.has(key);
       return !!known && (!entry.finished || known.has("") || known.has(entry.finished));
     },
     completionTarget(entry) {
@@ -66,6 +69,10 @@ export function mediaImportIndex(entries: Iterable<MediaEntry> = []): MediaImpor
     },
     add(entry) {
       const key = mediaImportKey(entry);
+      if (entry.status === "abandoned") {
+        abandoned.add(key);
+        return;
+      }
       if (!entry.finished && (entry.status === "want" || entry.status === "in-progress")) {
         if (!unfinished.has(key)) unfinished.set(key, entry);
         return;
@@ -207,19 +214,7 @@ export function parseLetterboxdCsv(
 /** Goodreads zero ratings mean unrated. Date Added is never treated as Date Read. */
 export function parseGoodreadsCsv(text: string): MediaImport {
   return parse(text, ["Title", "Author", "Exclusive Shelf"], (row) => {
-    const shelf = row["Exclusive Shelf"];
-    const status =
-      shelf === "read"
-        ? "finished"
-        : shelf === "currently-reading"
-          ? "in-progress"
-          : shelf === "to-read"
-            ? "want"
-            : shelf === "did-not-finish" || shelf === "dnf"
-              ? "abandoned"
-              : shelf === "paused"
-                ? "in-progress"
-                : "want";
+    const status = goodreadsStatus(row["Exclusive Shelf"]);
     const rating = number(row["My Rating"]);
     const count = number(row["Read Count"]);
     if (count !== undefined && (!Number.isSafeInteger(count) || count < 0))

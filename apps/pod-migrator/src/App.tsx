@@ -341,6 +341,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setBusy(null);
     setCancelling(false);
     setTargetContainer(target?.root ?? "");
+    setRewriteIris(false);
     setStep((current) =>
       current === 5 ? current : source ? (target ? Math.min(current, 2) : Math.min(current, 1)) : 0,
     );
@@ -533,7 +534,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         Skip to migration
       </a>
       <header className="app-header">
-        <a href="/" className="brand">
+        <a href={import.meta.env.BASE_URL} className="brand">
           <span className="brand-mark" aria-hidden="true">
             ↗
           </span>
@@ -841,6 +842,9 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                   onClick={() => {
                     setPlan(null);
                     setReport(null);
+                    setResolutions({});
+                    setTargetContainer(target?.root ?? "");
+                    setRewriteIris(false);
                     setStep(0);
                   }}
                 >

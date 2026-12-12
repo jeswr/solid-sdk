@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # @jeswr/agent-channels
 
@@ -9,7 +10,8 @@
 Channel contracts, carriage profiles, capability RDF and origin enforcement for DESIGN §3
 (A-005 / sst-31t), plus email MIME and Gmail REST (A-006 / sst-dez), shared metadata carriage
 (A-014 / sst-wxu), Microsoft Graph mail (A-024 / sst-1zu), Graph Teams (A-025 / sst-688)
-and Discord (A-030 / sst-r57).
+and Discord (A-030 / sst-r57). Slack, Bluesky, Telegram and local Messages have
+[fixture-backed adapters](#slack-bluesky-telegram-and-messages) with explicit host seams.
 The `ChannelBinding` and `CarriageProfile` declarations follow §3.1.
 
 Every implemented send half exposes `preview(wire): Promise<string>`. It parses the
@@ -51,6 +53,10 @@ when deploying; the owner approves the new digest.
 | Graph Teams | `Microsoft Teams account: <account>` and `Microsoft Teams chat: <chat>`, then the signed message from the card data, then the card's single `TextBlock.text`. The HTML chat body must equal that text, escaped, plus the attachment marker; extra card, request or attachment fields refuse |
 | Mastodon | `Mastodon instance: <origin>` and `Mastodon account: <sender>`, then exact `request.status` (which starts with the pinned recipient mention); the request must be exactly a `direct` status (no spoiler, poll or media) |
 | Discord | `Discord channel: <snowflake>`, then exact `content`, LF, then the embed `footer.text`; no components, polls or mention changes. The wire is `{ channel, request }` and only `request` is posted |
+| Slack | Account, workspace, sender, channel and client message ID, then the signed message, visible summary and context footer |
+| Bluesky | Account, PDS and conversation, then the message including the linked footer |
+| Telegram | Account and owner chat, then the exact text including the linked footer |
+| iMessage/SMS | Account, service and recipient handle hash, then the exact footer-bearing text |
 | Direct | The signed message as canonical JSON, decoded from the JWS payload: native carriage has no human text, so the owner approves the message itself |
 | A2A, MCP | `A2A endpoint the operator pinned: <endpoint>` (or `MCP`), then the signed message: the owner approves where it goes and exactly what the peer receives |
 
@@ -63,10 +69,6 @@ carriages that applies to the whole signed message. Emoji sequences survive: a
 variation selector directly after a pictograph or keycap base, and a zero-width joiner
 only between pictographs. Markdown is not interpreted: Discord and Teams may render
 markup in the text differently from the plain preview.
-
-Reserved send scaffolds (Slack, Telegram, Bluesky) have no renderer or send capability
-yet. When implemented, their wire must name the destination and their preview must show
-it with `withDestination`, then decode the wire's visible text and footer.
 
 The root exports the shared legacy `BridgeMessage`, email projection helpers,
 `ChannelAdapter`, explicit-parser `InMemoryChannelAdapter`, `TokenProvider`, profile
@@ -133,7 +135,7 @@ All DESIGN §3.2 rows have frozen constants in `CARRIAGE_PROFILES`. Only email's
 64 KiB local ceiling; Discord uses an 8 KiB local JSON request ceiling with separate
 2000-character content and 2048-character footer limits; Signal/WhatsApp use the
 64 KiB local ceiling over Matrix. Other footer-only profiles
-conservatively cap at 256 bytes pending their binding tasks. LinkedIn/X have zero-byte read-only profiles. No profile
+conservatively cap visible text at 256 bytes. LinkedIn/X have zero-byte read-only profiles. No profile
 constant implements sending. The direct descriptor advertises zero owner rate
 limits by default; it is a capability statement, never permission to send.
 
@@ -256,7 +258,10 @@ retains page tokens, pending IDs and the baseline until every page is drained;
 item and aggregate raw-byte bounds never drop pending messages. Duplicate IDs
 within a page are fetched once, deleted-message 404s are skipped, and other
 failures leave the caller's previous cursor usable. A page holds at most 512
-pending IDs; the next item must fit the byte bound to make progress.
+pending IDs. A successful message response over the transport cap or a valid raw message
+over the local MIME ceiling produces one body-free `bounds-exceeded` refusal, counted
+against the item budget and identified by the digest of the binding, account and
+message ID. A message over only the caller's poll budget stays pending until it fits.
 
 `./gmail/send` exports `createGmailSend`, combining the MIME render options with
 `{ account, tokens, parseEmail, verifyApproval, transport? }`. The executor must
@@ -753,3 +758,106 @@ The reference bindings make no idempotency guarantee, so neither send half adver
 the operator, and any retry the executor makes resends identical bytes under the same
 message ID. The base64 copy is bounded at 16 KiB (the reference string bound), so larger
 signed messages refuse before rendering.
+
+### Slack, Bluesky, Telegram and Messages
+
+These adapters require injected transports. No default network, socket, database or
+Messages integration is configured. Each HTTP binding requires both `transport.createTransport`
+and `transport.dnsLookup` and uses the existing scoped fetch with redirect refusal.
+Never log credentials or Telegram request URLs. Use a separate instance and private
+cursor per account and configuration. Cursors can contain pending messages. Persist
+them only after processing the batch and deduplicate stable IDs on replay. Provider
+pages and cursors are bounded, individual JSON messages cap at 64 KiB, and a smaller
+caller byte limit cannot silently discard the next item.
+
+Each executor-only `./<binding>/send` factory accepts `account`, a pure local signed
+message `verify`, a current `verifyApproval(wire, account)` and optional `now`.
+The local canonical wire binds the sender account, route, exact request and compact
+JWS. Only the request reaches the transport. The destination-first preview is derived
+from the bounded wire and rejects extra fields, incorrect links and mismatched copies.
+Validation and transmission verify and rederive the approved bytes. Only explicit
+`dryRun: false` allows dispatch. Approval must return true, and the synchronous
+executor fence and freshness check run immediately before the effect. HTTP sends
+use only `io.tokens.send`. No adapter retries a send or asserts final absence.
+The three footer-only services limit visible text, including `AGENT_FOOTER`, to 256
+UTF-8 bytes. Larger messages require a different carriage.
+
+#### Slack (A-029)
+
+Use `./slack`'s `createSlackReader` once per workspace with `teamId`, `userId`,
+`channels`, `account`, `transport`, `tokens`, `sleep(ms)`, optional `now`, a
+`SlackSocketSource` and the injected legacy `slackEventToBridgeMessage` as
+`parseSlack`. Supply `ownAppId` and `ownBotId` if accepting foreign app messages.
+Uncomparable or own app identities retain the legacy loop-prevention refusal.
+The host owns `apps.connections.open`, WebSocket pinning, acknowledgements and
+replayable buffering. The `socket` grant from `@jeswr/agent-credentials/slack` is
+only for the host to open Socket Mode. History uses the workspace read grant.
+
+On disconnect the reader waits one second, requests one reconnect at the previous
+checkpoint and scans history again. It reads up to 50 socket frames and one
+50-message `conversations.history` page per poll. The history cursor advances its
+per-channel timestamp only after the newest-first scan completes. Read HTTP 429s
+with integer `Retry-After` allow two retries within 30 seconds per page.
+The raw inbox projection is the JSON message row with the pinned channel. It combines
+matching metadata notifications with their human copy within a batch. Extracted
+JSON-LD remains unverified. A Slack Connect sender from another team, or copies
+of one message with conflicting senders, text or metadata, produce one body-free
+`malformed` refusal for that ID. Refusals count toward the item limit and advance
+the checkpoint alongside other messages. The Socket Mode callback itself must
+still identify the configured workspace.
+
+`createSlackSend` takes the same workspace pins, timing and history credentials,
+plus `recipients` mapping signed actors to channels. `chat.postMessage` carries the
+shared metadata field, matching plain text blocks and a context footer. Its stable
+`client_msg_id` binds the sender, workspace, channel, message and exact request.
+Lookup checks up to five read-only history pages for the matching sender, ID, visible
+content and metadata, even after expiry. A miss or unverifiable copy remains unknown.
+
+#### Bluesky (A-031)
+
+`createBlueskyReader` on `./bluesky` takes `account`, the signed-in account's
+`ownerDid`, `tokens`, `transport`, a canonical HTTPS `pds` origin and configured
+`conversations`. Supply the DID separately from the opaque account ID. Start with a
+fresh cursor when upgrading from the reader without this pin. A scan pages
+`app.bsky.notification.listNotifications` followed by `chat.bsky.convo.getMessages`
+per conversation, one page per call. Each stream scans newest first until it
+reaches the previous scan's first notification (`indexedAt` plus ID) or chat
+message ID. The cursor saves that position after all pending items drain.
+The owner's own notifications and sent messages advance the scan without
+entering the inbox. If a previous position disappears, the scan can replay
+older items, so deduplicate by stable ID.
+
+Both reads and `createBlueskySend` use the pinned PDS. Only chat requests set the
+`atproto-proxy` header for `did:web:api.bsky.chat#bsky_chat`. The sender's
+`recipients` pins actors to existing conversations. The `sendMessage` link facet
+covers the card URL in the footer using UTF-8 byte offsets.
+
+#### Telegram (A-034)
+
+`createTelegramReader` on `./telegram` requires `account`, `tokens`, `transport`,
+a positive numeric `ownerChatId` and an idempotent `onTurn` callback. Bot API
+`getUpdates` long-polls for five seconds. Only text in the owner's private chat from
+that same non-bot user reaches the control conversation. No items enter the generic
+inbox. A failed callback prevents checkpoint advancement. Persist turns by message ID.
+`createTelegramSend` pins the signed `ownerActor` and the same `ownerChatId`.
+It uses `sendMessage` with a UTF-16 `text_link` entity. No MTProto access is provided.
+
+#### Messages (A-043)
+
+`createIMessageReader` on `./imessage` and `createIMessageSend` refuse construction
+outside macOS. Tests inject `platform`. Pin one `service` per instance (`iMessage`
+or `SMS`). The host provides `source.readOnly` over a private read-only chat.db
+snapshot, with direct conversations joined to handle.id, filtered by service and
+ordered by increasing message ROWID. Return at most the requested limit after
+`afterRowId`. Use decimal strings for Apple epoch nanoseconds. The fixture exercises
+plain text and one bounded NSAttributedString typedstream layout, including short
+and extended UTF-8 lengths. Unknown archives produce body-free refusals.
+
+Inject `hashHandle` bound to the registry's private HMAC salt. Only the redacted
+projection reaches the raw item, with a lowercase 64-hex-digit handle hash and no
+archive attributes. Sender `recipients` pins actors to these hashes. The local
+`dispatch` callback receives only service, hash and visible text. A future host
+must pre-pin the private address mapping, initiate the effect synchronously on entry,
+pass arguments as data and return an opaque acknowledgement. The adapter opens no
+files or processes and acquires no network grant. Full Disk Access and Automation
+remain host responsibilities.

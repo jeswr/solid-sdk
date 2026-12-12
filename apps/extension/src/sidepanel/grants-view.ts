@@ -67,7 +67,6 @@ export function mountGrantsView(root: HTMLElement, controller: GrantsController)
   let currentConfirmation: Confirmation | null = null;
   let restoreKey: string | undefined;
   let dialogConfirm: HTMLButtonElement | undefined;
-  let wasSaving = false;
   let disposed = false;
 
   // A control disabled while loading parks focus on the heading; remember it so the next
@@ -75,7 +74,7 @@ export function mountGrantsView(root: HTMLElement, controller: GrantsController)
   let parkedKey: string | undefined;
   const focusedKey = () => {
     const active = doc.activeElement as HTMLElement | null;
-    const key = active?.dataset?.focusKey;
+    const key = root.contains(active) ? active?.dataset?.focusKey : undefined;
     if (key) return key;
     if (active !== heading && active !== doc.body && active !== null) parkedKey = undefined;
     return parkedKey;
@@ -367,8 +366,6 @@ export function mountGrantsView(root: HTMLElement, controller: GrantsController)
     }
     if (key && !dialog.open) restoreFocus(key);
     renderDialog(state, key);
-    if (wasSaving && state.phase === 'ready') restoreFocus(restoreKey);
-    wasSaving = state.phase === 'saving';
   });
   void controller.refresh();
 

@@ -132,6 +132,12 @@
     "reason": null
   },
   {
+    "test": "SC-RDF-jsonld-dataset",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
     "test": "SC-RDF-not-rdf",
     "status": "pass",
     "feature": null,
@@ -291,7 +297,11 @@
     "test": "SC-NOTIFY-container-events:absence:liveUpdates",
     "status": "pass",
     "feature": "liveUpdates",
-    "reason": null
+    "reason": null,
+    "evidence": {
+      "state": "unknown",
+      "httpStatus": 405
+    }
   },
   {
     "test": "SC-NOTIFY-container-events",
@@ -303,13 +313,55 @@
     "test": "SC-NOTIFY-resource-update-delete:absence:liveUpdates",
     "status": "pass",
     "feature": "liveUpdates",
-    "reason": null
+    "reason": null,
+    "evidence": {
+      "state": "unknown",
+      "httpStatus": 405
+    }
   },
   {
     "test": "SC-NOTIFY-resource-update-delete",
     "status": "skip",
     "feature": "liveUpdates",
     "reason": "target-lacks:liveUpdates"
+  },
+  {
+    "test": "SC-NOTIFY-members-depth:absence:liveUpdates",
+    "status": "pass",
+    "feature": "liveUpdates",
+    "reason": null,
+    "evidence": {
+      "state": "unknown",
+      "httpStatus": 405
+    }
+  },
+  {
+    "test": "SC-NOTIFY-members-depth",
+    "status": "skip",
+    "feature": "liveUpdates",
+    "reason": "target-lacks:liveUpdates"
+  },
+  {
+    "test": "SC-NOTIFY-reconnect:absence:liveUpdates",
+    "status": "pass",
+    "feature": "liveUpdates",
+    "reason": null,
+    "evidence": {
+      "state": "unknown",
+      "httpStatus": 405
+    }
+  },
+  {
+    "test": "SC-NOTIFY-reconnect",
+    "status": "skip",
+    "feature": "liveUpdates",
+    "reason": "target-lacks:liveUpdates"
+  },
+  {
+    "test": "SC-NOTIFY-webhook-relay",
+    "status": "skip",
+    "feature": "liveUpdates",
+    "reason": "not-applicable:solid"
   },
   {
     "test": "SC-ACCESS-share-revoke:absence:secondIdentity",
@@ -339,7 +391,11 @@
     "test": "SC-SYNC-live:absence:realtimeCollab",
     "status": "pass",
     "feature": "realtimeCollab",
-    "reason": null
+    "reason": null,
+    "evidence": {
+      "state": "unknown",
+      "httpStatus": 405
+    }
   },
   {
     "test": "SC-SYNC-live",

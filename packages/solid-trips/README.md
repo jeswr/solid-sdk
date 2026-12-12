@@ -121,11 +121,19 @@ is `registered`, `skipped` (shared folder), or `failed` with a user-facing `mess
 The tolerant open for a WebID outside the storage is `tripsTypeIndex` (this package's local
 read-only shim); `@jeswr/pod-type-index` has no shared tolerant constructor yet.
 
+Saved trips and manual bookings return the text stored by the generated model. When the PUT
+response lacks a strong ETag, `saveTrip` reads the trip back once. It uses the GET's strong
+ETag only if the entire RDF graph matches the saved trip. This lets the next edit or move
+rollback proceed conditionally even on pods that omit PUT validators. A HEAD alone cannot
+confirm the contents. If the read fails, the graph differs or the GET lacks a strong ETag,
+the save succeeds with `etag: null`. Reload before editing that trip again.
+
 Scan discovers the connector's per-reservation-class trips/ registrations. EmailMessage
 registrations point at messages/ and are never used to guess a trips/ path. It does not crawl messages or modify connector data. Reads are bounded
 by 30 seconds, 16 sources, 200 documents, eight pages per container, 1 MiB listing pages and
 512 KiB/10,000 quads per RDF document and 200 parsed reservations. Scans retain partial
 results and return `{ notice: { skipped, capped } }` when sources fail or limits are reached.
+Trip and manual booking writes enforce the same 512 KiB document limit before saving.
 Own Trips/manual containers skip the scan's 200-document/eight-page caps but have a generous
 `loadBudget` (default 100 pages per container and 60 seconds per load); exceeding it returns
 the partial result with a capped notice. Per-document failures are skipped and counted.
@@ -148,7 +156,7 @@ Known generator/profile gaps:
 - Blank nodes cannot be projected by the IRI-only link profile; omit those children.
 - DateTime maps to Date and loses lexical offsets; typed wrapper accessors retain validated
   original times, without changing the generator or runtime.
-Event end times are outside this first-cut profile; only event start time is projected.
+- The facade preserves both start and end times on Event nodes.
 
 The app has no calendar exporter: needs extraction: calendar ics writer. Deferred features:
 flight status; maps; sharing with companions; calendar sync; automatic email extraction.

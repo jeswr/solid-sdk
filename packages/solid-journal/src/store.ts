@@ -37,6 +37,12 @@ export interface JournalStore {
 const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 const ENTRY_MAX_BYTES = 16 * 1024 * 1024;
+async function entryBody(url: string, data: EntryData): Promise<string> {
+  const body = await serializeEntry(url, data);
+  if (new TextEncoder().encode(body).byteLength > ENTRY_MAX_BYTES)
+    throw new RangeError("Journal entry exceeds the 16 MiB limit");
+  return body;
+}
 export function validatePhoto(file: Blob): void {
   if (!PHOTO_TYPES.has(file.type) || file.size === 0 || file.size > PHOTO_MAX_BYTES)
     throw new TypeError("Choose a JPG, PNG, WebP or GIF photo up to 10 MB");
@@ -156,11 +162,10 @@ export function createJournalStore(
         owned(existing.url);
         await verifyJournalResource(storage, existing.url, owner, acpDialect);
         if (!existing.etag) throw new Error("Reload this entry before editing it");
-        const result = await storage.write(
-          existing.url,
-          await serializeEntry(existing.url, clean),
-          { contentType: "text/turtle", ifMatch: existing.etag },
-        );
+        const result = await storage.write(existing.url, await entryBody(existing.url, clean), {
+          contentType: "text/turtle",
+          ifMatch: existing.etag,
+        });
         return {
           ...clean,
           url: result.url,
@@ -170,12 +175,17 @@ export function createJournalStore(
       // Retain the returned URL after an interrupted write so retry cannot duplicate a
       // committed entry whose response was lost. Successful saves release this identity.
       let reservation = interrupted.get(data);
+      // Check size before reserving a URL. Re-serialize if the pod assigns another name.
+      const name = `${crypto.randomUUID()}.ttl`;
+      const proposed = reservation?.url ?? new URL(name, container).href;
+      let turtle = await entryBody(proposed, clean);
       if (!reservation) {
         const created = await storage.create(container, "", {
-          name: `${crypto.randomUUID()}.ttl`,
+          name,
           contentType: "text/turtle",
         });
         owned(created.url);
+        if (created.url !== proposed) turtle = await entryBody(created.url, clean);
         reservation = {
           url: created.url,
           etag: created.etagSource === "response" ? created.etag : null,
@@ -203,7 +213,6 @@ export function createJournalStore(
             throw changed(error);
           throw error;
         });
-      const turtle = await serializeEntry(url, clean);
       if (!etag) throw new Error("Couldn't create an empty journal entry safely");
       if (body.length) {
         const recovered = await entryEntity

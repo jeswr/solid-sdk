@@ -16,6 +16,28 @@ function parse(body: string, subject = "Meeting"): ReturnType<typeof parseEmail>
 }
 
 describe("extractIsoDateTimes", () => {
+  it("accepts a colon introducing a meeting description after either time format", () => {
+    expect(extractIsoDateTimes("2026-07-08T14:00Z: planning")).toEqual([
+      "2026-07-08T14:00:00.000Z",
+    ]);
+    expect(extractRelativeMeetings("tomorrow at 2pm: planning", NOW)[0]?.iso).toBe(
+      "2026-07-05T14:00:00.000Z",
+    );
+  });
+  it.each([
+    "2026-02-29T10:00Z",
+    "2026-02-30T11:00+0200",
+    "2026-03-31T24:00",
+    "2026-03-31T10:00:1Z",
+    "2026-03-31T10:00+02",
+  ])("rejects the entire malformed instant %s", (value) => {
+    expect(extractIsoDateTimes(value)).toEqual([]);
+  });
+  it("honours offsets after fractions and across a leap-day boundary", () => {
+    expect(extractIsoDateTimes("2024-02-29 00:30:00.500 +0200.")).toEqual([
+      "2024-02-28T22:30:00.000Z",
+    ]);
+  });
   it("extracts + canonicalises valid ISO datetimes", () => {
     expect(extractIsoDateTimes("Let's meet 2026-07-08T14:00:00Z ok?")).toEqual([
       "2026-07-08T14:00:00.000Z",
@@ -32,6 +54,9 @@ describe("extractIsoDateTimes", () => {
 });
 
 describe("extractRelativeMeetings", () => {
+  it.each(["17pm", "0am", "123", "12:3"])("rejects invalid and partial clock times %s", (time) => {
+    expect(extractRelativeMeetings(`tomorrow at ${time}`, NOW)).toEqual([]);
+  });
   it("resolves 'tomorrow at 2pm' against now (UTC)", () => {
     const out = extractRelativeMeetings("can we do tomorrow at 2pm", NOW);
     expect(out[0]?.iso).toBe("2026-07-05T14:00:00.000Z");
@@ -48,6 +73,26 @@ describe("extractRelativeMeetings", () => {
 });
 
 describe("DeterministicInterpreter", () => {
+  it.each([
+    "2026-07-08T14:00 and 2026-07-08T14:00Z",
+    "2026-07-08T14:00Z and 2026-07-08T14:00",
+  ])("prefers explicit evidence when deduplicating %s", (body) => {
+    const times = deterministicInterpreter
+      .interpret(parse(body), { docIri: DOC, now: NOW })
+      .filter((i) => i.predicate === SCHEMA_START_TIME);
+    expect(times).toMatchObject([{ confidence: 0.95, calibration: "Calibrated" }]);
+  });
+  it("labels assumed UTC times as ambiguous", () => {
+    const out = deterministicInterpreter.interpret(parse("Meet at 2026-07-08T14:00"), {
+      docIri: DOC,
+      now: NOW,
+    });
+    expect(out.find((i) => i.predicate === SCHEMA_START_TIME)).toMatchObject({
+      confidence: 0.6,
+      calibration: "SelfReported",
+      note: expect.stringMatching(/timezone/),
+    });
+  });
   it("emits high-confidence, CALIBRATED interpretations for explicit ISO times", () => {
     const out = deterministicInterpreter.interpret(parse("Meet at 2026-07-08T14:00:00Z"), {
       docIri: DOC,

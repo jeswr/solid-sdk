@@ -262,11 +262,12 @@ describe("SQ scenarios on synthetic targets", () => {
 /** A scripted SDK client: events follow the storage operations the scenario performs. */
 function scriptedNotifications(
   target: RunningTarget,
-  { silent = false, channel = "websocket" } = {},
+  { recursive = false, channel = "websocket" } = {},
 ) {
+  let topic = "";
   const handlers = new Set<(event: ChangeEvent) => void>();
   const emit = (type: ChangeEvent["type"], object: string) => {
-    if (silent) return;
+    if (!recursive && object !== topic && new URL(".", object).href !== topic) return;
     for (const handler of [...handlers]) handler({ type, object, via: "websocket" } as ChangeEvent);
   };
   const storage = Object.create(target.storage) as StorageClient;
@@ -302,7 +303,10 @@ function scriptedNotifications(
   const factory = (() =>
     ({
       plan: () => ({ channel, reason: "scripted" }),
-      subscribe: async () => {
+      subscribe: async ([url]: [string], opts: { depth: string; pollIntervalMs: number }) => {
+        topic = url;
+        expect(opts.depth).toBe(url.endsWith("/") ? "members" : "resource");
+        expect(opts.pollIntervalMs).toBe(0);
         state = "live";
         return subscription;
       },
@@ -313,15 +317,26 @@ function scriptedNotifications(
 describe("SC-NOTIFY scenarios", () => {
   test("container and resource events arrive for create, update and delete", async () => {
     const { target, factory } = scriptedNotifications(await memoryTarget("solid").start());
-    for (const scenario of notifyScenarios(factory)) await scenario.run(target);
+    for (const scenario of notifyScenarios(factory).filter((item) => !item.channel))
+      await scenario.run(target);
   });
 
-  test("a polling plan or a silent channel fails", async () => {
+  test("Solid members depth rejects a recursive subscription", async () => {
+    const { target, factory } = scriptedNotifications(await memoryTarget("solid").start(), {
+      recursive: true,
+    });
+    const depth = notifyScenarios(factory).find(
+      (item) => item.id === "SC-NOTIFY-members-depth",
+    ) as ConformanceCase;
+    await expect(depth.run(target)).rejects.toThrow();
+  });
+
+  test("a polling plan fails", async () => {
     const base = await memoryTarget("solid").start();
     const polling = scriptedNotifications(base, { channel: "poll" });
     await expect(
       (notifyScenarios(polling.factory)[0] as ConformanceCase).run(polling.target),
-    ).rejects.toThrow("push channel");
+    ).rejects.toThrow("notify-failed:no-push");
   });
 });
 

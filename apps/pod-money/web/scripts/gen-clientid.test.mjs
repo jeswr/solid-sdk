@@ -17,10 +17,14 @@
 // This is a `.test.mjs` (not `.test.ts`) on purpose: the generator is a plain
 // `.mjs` script and `tsconfig` has `allowJs:false`, so co-locating a `.mjs` test
 // keeps it OUT of `tsc` while vitest still runs it.
-import { describe, expect, it } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
   clientIdDocument,
   DEV_DEFAULT,
+  generateClientFiles,
   normaliseOrigin,
   resolveOriginValue,
 } from "./gen-clientid.mjs";
@@ -136,4 +140,23 @@ describe("GitHub Pages client identity", () => {
   ])("rejects an invalid client base: %s", (path) => {
     expect(() => clientIdDocument("https://jeswr.github.io", path)).toThrow("CLIENT_BASE_PATH");
   });
+});
+
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+it("writes matching HTTPS client and popup files for an isolated build", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "money-client-"));
+  try {
+    const origin = "https://127.0.0.1:4173";
+    vi.stubEnv("APP_ORIGIN", origin);
+    vi.stubEnv("CLIENT_BASE_PATH", "/");
+    await generateClientFiles(directory);
+    const document = JSON.parse(await readFile(join(directory, "clientid.jsonld"), "utf8"));
+    expect(document.client_id).toBe(`${origin}/clientid.jsonld`);
+    expect(document.redirect_uris).toEqual([`${origin}/callback.html`]);
+    const html = await readFile(join(directory, "callback.html"), "utf8");
+    expect(html).toContain(`window.opener.postMessage(location.href, "${origin}")`);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

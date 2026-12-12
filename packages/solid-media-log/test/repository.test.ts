@@ -34,6 +34,29 @@ function pending<T>() {
   });
   return { promise, resolve };
 }
+it("does not start discovery for a load cancelled before it was called", async () => {
+  const index = typeIndex();
+  const repo = mediaRepository(
+    createMemoryStorage({ root, protocol: "solid" }),
+    index,
+    verifiedFixture,
+  );
+  await expect(repo.load({ signal: AbortSignal.abort() })).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  expect(index.find).not.toHaveBeenCalled();
+});
+it("rejects an oversized serialised edit before replacing a readable entry", async () => {
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  const repo = mediaRepository(storage, typeIndex(), verifiedFixture);
+  const saved = await repo.save(entry);
+  const writes = vi.spyOn(storage, "write");
+  await expect(
+    repo.save({ ...entry, origin: root + "a".repeat(2 * 1024 * 1024) }, saved),
+  ).rejects.toThrow(/2 MiB/);
+  expect(writes).not.toHaveBeenCalled();
+  expect((await repo.load()).records).toMatchObject([{ etag: saved.etag, data: entry }]);
+});
 for (const protocol of ["solid", "lws"] as const)
   describe(`repository / ${protocol}`, () => {
     it("initialises a container, registers it, saves at returned URLs and edits conditionally", async () => {

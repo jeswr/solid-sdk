@@ -6,12 +6,75 @@
 // invariant #2 — act immediately, persist async, revert + surface on failure),
 // agent labels (profile-resolved names), mode badges, and the public-access flag.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { publicFetchFor, useSession } from "../auth/SessionContext.js";
 import type { WacMode } from "../lib/acl.js";
 import { AUTHENTICATED_AGENT, PUBLIC_AGENT } from "../lib/grants.js";
 import type { SolidFetch } from "../lib/http.js";
 import { resolveAgentDisplay } from "../lib/profile.js";
+
+/** Horizontal tabs with a single tab stop and automatic activation. */
+export function useTabs<T extends string>(
+  label: string,
+  tabs: readonly (readonly [T, string])[],
+  selected: T,
+  onSelect: (key: T) => void,
+) {
+  const id = useId();
+  const buttons = useRef(new Map<T, HTMLButtonElement>());
+  const tabList = (
+    <div role="tablist" aria-label={label}>
+      {tabs.map(([key, title], index) => (
+        <button
+          type="button"
+          key={key}
+          id={`${id}-${key}`}
+          ref={(node) => {
+            if (node) buttons.current.set(key, node);
+            else buttons.current.delete(key);
+          }}
+          role="tab"
+          aria-selected={selected === key}
+          aria-controls={id}
+          tabIndex={selected === key ? 0 : -1}
+          onClick={() => onSelect(key)}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            let next: number;
+            switch (event.key) {
+              case "ArrowLeft":
+                next = (index + tabs.length - 1) % tabs.length;
+                break;
+              case "ArrowRight":
+                next = (index + 1) % tabs.length;
+                break;
+              case "Home":
+                next = 0;
+                break;
+              case "End":
+                next = tabs.length - 1;
+                break;
+              default:
+                return;
+            }
+            event.preventDefault();
+            const target = tabs[next];
+            if (target) {
+              onSelect(target[0]);
+              buttons.current.get(target[0])?.focus();
+            }
+          }}
+        >
+          {title}
+        </button>
+      ))}
+    </div>
+  );
+  return {
+    tabList,
+    panelProps: { id, role: "tabpanel", "aria-labelledby": `${id}-${selected}`, tabIndex: 0 },
+  };
+}
 
 export type SavingState = "idle" | "saving" | "saved" | "error";
 
@@ -46,14 +109,13 @@ export function useOptimistic(): {
 } {
   const [state, setState] = useState<SavingState>("idle");
   const [error, setError] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pending = useRef(0);
 
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    if (state !== "saved") return;
+    const timer = setTimeout(() => setState("idle"), 2000);
+    return () => clearTimeout(timer);
+  }, [state]);
 
   const run = async (mutation: {
     apply: () => void;
@@ -61,19 +123,25 @@ export function useOptimistic(): {
     revert: () => void;
   }): Promise<boolean> => {
     mutation.apply();
-    setState("saving");
-    setError(null);
+    if (pending.current === 0) {
+      setState("saving");
+      setError(null);
+    }
+    pending.current++;
     try {
       await mutation.persist();
-      setState("saved");
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setState("idle"), 2000);
+      // A failure in an overlapping write must remain visible.
+      if (pending.current === 1) {
+        setState((previous) => (previous === "error" ? previous : "saved"));
+      }
       return true;
     } catch (e) {
       mutation.revert();
       setState("error");
       setError(e instanceof Error ? e.message : "The change could not be saved.");
       return false;
+    } finally {
+      pending.current--;
     }
   };
 

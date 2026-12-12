@@ -57,6 +57,28 @@ describe("ChapterPlayer — keyboard stepper", () => {
     expect(dot2.getAttribute("aria-current")).toBe("step");
   });
 
+  test("arrow keys move focus to the current step", () => {
+    render(<ChapterPlayer chapter={firstChapter} registry={registry} />);
+    const first = screen.getByRole("button", { name: /^Step 1:/ });
+    const second = screen.getByRole("button", { name: /^Step 2:/ });
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(second);
+    expect(second.getAttribute("aria-current")).toBe("step");
+    fireEvent.keyDown(second, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(first);
+  });
+
+  test("starts at the first step when the chapter changes", () => {
+    const { rerender } = render(<ChapterPlayer chapter={firstChapter} registry={registry} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next step →" }));
+    expect(screen.getByText("Step 2 of 2")).toBeTruthy();
+    rerender(<ChapterPlayer chapter={{ ...firstChapter, slug: "another" }} registry={registry} />);
+    expect(screen.getByRole("button", { name: /^Step 1:/ }).getAttribute("aria-current")).toBe(
+      "step",
+    );
+  });
+
   test("arrow keys drive the stepper", () => {
     render(<ChapterPlayer chapter={firstChapter} registry={registry} />);
     const stepper = screen.getByRole("navigation", { name: "Steps in this chapter" });

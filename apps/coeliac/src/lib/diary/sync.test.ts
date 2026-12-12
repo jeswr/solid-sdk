@@ -105,6 +105,66 @@ describe("flushOutbox", () => {
     expect(s.puts().some((p) => p.url === symptom.url)).toBe(true);
   });
 
+  it.each([false, true])("keeps a newer protocol pending when an old PUT settles (failure=%s)", async (fail) => {
+    const store = new DiaryStore(new MemoryKv(), WEBID);
+    const proto = newProtocolRecord({ targetTrigger: "lactose", phase: "baseline" }, ROOT);
+    await store.putProtocol(proto);
+    const { storage } = recordingStorage(ROOT, async (call) => {
+      if (call.method !== "PUT" || call.url !== proto.url) return;
+      // Even a same-millisecond change must survive either completion.
+      await store.putProtocol({ ...proto, phase: "eliminate" });
+      if (fail) throw new TypeError("Offline");
+    });
+    await flushOutbox({ storage, webId: WEBID, storageRoot: ROOT }, store);
+    expect(await store.getProtocol(proto.ulid)).toMatchObject({ phase: "eliminate", sync: "pending" });
+    expect((await store.pending()).protocols).toHaveLength(1);
+  });
+
+  it("does not re-send a stale protocol snapshot after a faster flush", async () => {
+    const store = new DiaryStore(new MemoryKv(), WEBID);
+    const proto = newProtocolRecord({ targetTrigger: "lactose", phase: "baseline" }, ROOT);
+    const meal = newMealRecord({ storageRoot: ROOT, items: [{ name: "Rice" }] });
+    await store.putProtocol(proto);
+    await store.putMeal(meal);
+    let first = true;
+    const { storage, puts } = recordingStorage(ROOT, async (call) => {
+      if (call.method !== "PUT" || call.url !== meal.url || !first) return;
+      first = false;
+      await store.putProtocol({ ...proto, phase: "eliminate" });
+      await flushOutbox({ storage, webId: WEBID, storageRoot: ROOT }, store);
+    });
+    await flushOutbox({ storage, webId: WEBID, storageRoot: ROOT }, store);
+    const writes = puts().filter((call) => call.url === proto.url);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body).toContain("eliminate");
+  });
+
+  it("serializes overlapping writes for the same protocol and leaves the latest on the pod", async () => {
+    const store = new DiaryStore(new MemoryKv(), WEBID);
+    const proto = newProtocolRecord({ targetTrigger: "lactose", phase: "baseline" }, ROOT);
+    await store.putProtocol(proto);
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const { storage, puts } = recordingStorage(ROOT, async (call) => {
+      if (call.url === proto.url && call.body?.includes("baseline")) {
+        started.resolve();
+        await gate.promise;
+      }
+    });
+    const ctx = { storage, webId: WEBID, storageRoot: ROOT };
+    const older = flushOutbox(ctx, store);
+    await started.promise;
+    await store.putProtocol({ ...proto, phase: "eliminate" });
+    const newer = flushOutbox(ctx, store);
+    // Let the second flush reach the write queue before settling the first.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    gate.resolve();
+    await Promise.all([older, newer]);
+    expect(puts().filter((call) => call.url === proto.url)).toHaveLength(2);
+    expect(await (await storage.read(proto.url)).text()).toContain("eliminate");
+    expect((await store.pending()).protocols).toHaveLength(0);
+  });
+
   it("syncs a protocol + conclusion to their containers, ACL-first, owner-only", async () => {
     const s = scenario();
     const store = new DiaryStore(new MemoryKv(), WEBID);

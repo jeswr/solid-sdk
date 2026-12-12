@@ -211,6 +211,9 @@ function compositeFieldLines(entity: AnyManifestEntity): {
 
 function entityDts(entity: AnyManifestEntity): string {
   const name = entity.name;
+  if (name === "Entity") {
+    throw new TypeError("Generated type collision with the runtime's EntityWrapper");
+  }
   const { dataLines, wrapperLines } = compositeFieldLines(entity);
   return (
     `export interface ${name}Data {\n${dataLines}\n}\n\n` +

@@ -199,6 +199,9 @@ export function transition(
   }
 
   const { direction, message, at } = event;
+  if (message.conversation !== state.id) {
+    return fail("protocol-violation", "message belongs to another conversation");
+  }
   const by: Side = direction === "out" ? "self" : "peer";
   const withdrawal = message.kind === "refuse" && message.body.termsDigest !== undefined;
   const crossing =

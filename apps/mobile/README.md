@@ -4,7 +4,8 @@
 
 Capacitor iOS and Android shells around the suite origin. Native plugins use the existing
 D3 bridge-origin guard. Run `pnpm run sync:android` / `pnpm run sync:ios` before native builds.
-See [the emulator fixture guide](e2e/README.md) for share, sign-in and bridge isolation checks.
+See [the native test guide](e2e/README.md) for fixture checks and the
+[real iOS export run](e2e/README.md#real-suite-ios-simulator) for sign-in, Drive, PDF and share intake.
 
 ## Push (MOB-P2c)
 
@@ -37,11 +38,11 @@ Chat routes contain one unreserved ID segment; percent escapes and dot segments 
 Challenges put the **installation ID in `registrationId`** and a base64url 16-byte nonce in
 `nonce`; this lets activation correlate an early challenge before any topic map exists.
 
-P3 specifies signed fields but no proof serialization. The local contract is compact ES256
-JWS: protected header `{"alg":"ES256"}`, sorted JSON payload `{bodyHash, method, timestamp, url}`,
-64-byte JOSE signature. `timestamp` is native Unix seconds; `bodyHash` is base64url SHA-256 of
-the exact UTF-8 `body` string (default empty). The caller sends `sign()`'s `{proof}` value as
-`Installation-Proof`. The relay implementation must agree on this encoding.
+Both platforms send `sign()`’s `{proof}` as `Installation-Proof`. The compact ES256 JWS uses
+`{"alg":"ES256","typ":"installation-proof+jwt"}`, sorted claims
+`{body_sha256, htm, htu, iat, jti}`, and a 64-byte JOSE signature. The claims bind the exact
+UTF-8 body (base64url SHA-256, including empty bodies), method and public URL. Each proof
+uses native Unix seconds and a fresh ID. Both signers share a fixture with the relay.
 
 `disable()` synchronously silences every registration before invalidating pending permission/token
 callbacks; late callbacks cannot finish the cancelled enable. It retains keys/maps/token for cleanup retries.
@@ -80,8 +81,8 @@ Local callbacks consume their own one-use permit and revalidate content and curr
 NSE fallback placeholders strip `p` and native presentation metadata, including on duplicate rejection
 and timeout. Foreground deliveries without NSE processing use the same dedupe and count updates.
 
-The relay (P2a/b), `@jeswr/suite-native/push` registrar and UI (P2d), end-to-end push fixtures
-(P2e), and Firebase/APNs credentials and signed provisioning (P2f/P1) remain separate work.
+The relay, `@jeswr/suite-native/push` registrar and host push fixtures live alongside the shell.
+Device delivery and signed provisioning still require separate verification.
 No production credentials are included.
 
 Test from this directory with `pnpm run lint`, `pnpm run typecheck`, `pnpm run test`.

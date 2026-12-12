@@ -25,6 +25,7 @@ import {
   parseWallClock,
   type SourceResult,
   tokenFor,
+  validWindow,
   zonedToUtcChecked,
 } from "./common.js";
 import { isTimeZone, type Slot } from "./time.js";
@@ -140,6 +141,7 @@ export async function microsoftCalendarView(
   },
   fetchedAt: () => string,
 ): Promise<SourceResult> {
+  if (!validWindow(input.window)) return failure("blocked", "Invalid calendar window");
   let token: string;
   try {
     token = await tokenFor(

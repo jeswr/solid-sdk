@@ -9,7 +9,7 @@ credential cleanup. No mirror repository is configured.
 | --- | --- |
 | `@jeswr/app-session` | `createAppPodAuth`, `publicFetch`, `isLoopbackHost`, `allowInsecureLoopback`, `appUrl`, `authFlowHolder`, `lazyElementGetCode`, `getCodeThroughHolder`, `AUTH_FLOW_ELEMENT`, `IssuerChoiceRequiredError`, `readProfile`, `deriveSession`, `signInError`, `consumeAutologinAccount`, `clearLegacyCredentials`; associated option, profile, session and legacy-key types |
 | `@jeswr/app-session/react` | `SessionProvider`, `useSession`, `SessionGate`, `LoginScreen`, `signInProviders`, `issuerChoiceProviders`, `LOOKUP_TIMEOUT_MS`, `PROFILE_TIMEOUT_MS`, `IDENTITY_RECHECK_MS`, `LINK_SUGGESTED_ACCOUNT_NAME`; associated props (including `SessionGateProps`) and `SessionContextValue` |
-| `@jeswr/app-session/testing` | Vitest-only `fakePodAuth`, `deferred` and public identity fixtures (`identity`, `WEB_ID`, `ISSUER`, `POD_ROOT`) |
+| `@jeswr/app-session/testing` | Vitest-only `describeSessionHeader`, `fakePodAuth`, `deferred` and public identity fixtures (`identity`, `WEB_ID`, `ISSUER`, `POD_ROOT`) |
 
 Create the getter once at the application boundary. The package reads no bundler environment
 variables; pass the app's base URL, client ID, development flag and provider settings explicitly.
@@ -113,3 +113,11 @@ one store or key is unavailable.
 
 Build dependencies first, then run `pnpm --filter @jeswr/app-session build`, `typecheck`, `lint`
 and `test`. Tests run in jsdom with per-file 100% lines, branches, functions and statements for `src/`.
+
+`describeSessionHeader({ appName, loginName, act, renderApp })` registers four Vitest
+checks for a standalone host. Pass the header title and sign-in name separately,
+Testing Library's `act`, and a renderer that spreads its argument onto `SessionProvider`
+around the themed app. Mock the private view with `data-testid="browser"` and the
+host's loading element with `role="status" data-testid="loading"` and its supplied
+label. See the Docs and Drive `App.header.test.tsx` files for examples. The suite
+uses jsdom, jest-dom matchers and Testing Library cleanup.

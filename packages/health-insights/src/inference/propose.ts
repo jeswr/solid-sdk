@@ -143,6 +143,7 @@ function runCorrelation(diary: DiaryData, options: CorrelateOptions): SuspicionS
     triggerClasses: options.triggerClasses ?? diary.triggerClasses,
     thresholds: options.thresholds,
     triggers: options.triggers,
+    observedUntil: options.observedUntil,
   });
 }
 

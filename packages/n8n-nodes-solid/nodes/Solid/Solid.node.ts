@@ -254,14 +254,8 @@ export class Solid implements INodeType {
           }
         } else if (resource === "container") {
           if (operation === "list") {
-            const { members, containerUrl } = await listContainer(base);
-            if (members.length === 0) {
-              pushOne(out, { containerUrl, members: [] }, i);
-            } else {
-              for (const m of members) {
-                pushOne(out, m, i);
-              }
-            }
+            const { members } = await listContainer(base);
+            for (const member of members) pushOne(out, member, i);
           } else {
             throw new NodeOperationError(
               this.getNode(),

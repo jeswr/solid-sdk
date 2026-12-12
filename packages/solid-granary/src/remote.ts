@@ -16,6 +16,8 @@
  * (which hardens every field on the map). This helper does NOT write to any pod.
  */
 
+import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
+
 import type { GranaryAs2 } from "./granary.js";
 
 /** Options for {@link fetchGranary}. */
@@ -104,6 +106,7 @@ export async function fetchGranary(
 
   // Fail closed on a redirect an injected fetch was told not to follow.
   if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+    if (res.type !== "opaqueredirect") void Promise.allSettled([res.body?.cancel()]);
     throw new GranaryFetchError(
       `granary endpoint returned a redirect (${res.type || res.status}); not followed`,
       url,
@@ -111,21 +114,22 @@ export async function fetchGranary(
     );
   }
   if (res.status < 200 || res.status >= 300) {
+    void Promise.allSettled([res.body?.cancel()]);
     throw new GranaryFetchError(`granary endpoint returned ${res.status}`, url, {
       status: res.status,
     });
   }
 
-  const text = await res.text();
-  // Count ENCODED UTF-8 bytes, not UTF-16 code units (`text.length`): a multi-byte
-  // payload could otherwise slip past a byte-named cap. `TextEncoder` is a WHATWG
-  // global (Node + browser), so this stays portable (no Node-only `Buffer`).
-  if (new TextEncoder().encode(text).length > maxBytes) {
-    throw new GranaryFetchError(`granary payload exceeds ${maxBytes} bytes`, url, {
-      status: res.status,
-    });
+  let text: string;
+  try {
+    text = await readBoundedText(res, maxBytes, signal);
+  } catch (cause) {
+    const message =
+      cause instanceof ResponseBodyLimitError
+        ? `granary payload exceeds ${maxBytes} bytes`
+        : "granary response could not be read";
+    throw new GranaryFetchError(message, url, { status: res.status, cause });
   }
-
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -135,7 +139,7 @@ export async function fetchGranary(
       cause: err,
     });
   }
-  if (!parsed || typeof parsed !== "object") {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new GranaryFetchError(`granary payload is not an AS2 object/collection: ${url}`, url, {
       status: res.status,
     });

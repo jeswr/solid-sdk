@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { defineConfig } from "@playwright/test";
 
 // Each lane checkout sets its own SUITE_E2E_PORT so parallel runs never share a server.
@@ -22,6 +23,11 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     browserName: "chromium",
+    // Full Chromium in new headless mode, not the default chrome-headless-shell. The shell
+    // registers no OnDeviceSpeechRecognition binder, so the browser kills the renderer as a
+    // bad Mojo message when the Tasks composer probes SpeechRecognition.available() for
+    // on-device dictation. Shipping Chrome binds it; testing the shell crashed every quick-add.
+    channel: "chromium",
     contextOptions: { reducedMotion: "reduce" },
     ...(executablePath ? { launchOptions: { executablePath } } : {}),
     trace: "retain-on-failure",

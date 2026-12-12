@@ -9,12 +9,13 @@ import {
   isUnsafeLwsCreatePath,
   normalizePercentEncoding,
 } from "./auxiliary.js";
-import { StorageError, storageErrorFrom } from "./errors.js";
-import { discard, mediaTypeOf, readResultFrom, scoped, send } from "./http.js";
+import { StorageError } from "./errors.js";
+import { discard, failed, mediaTypeOf, readResultFrom, scoped, send } from "./http.js";
 import { paginate, throwIfAborted, unverifiedCreate } from "./internal.js";
 import { jsonBody, type LwsBackendOptions, linksetOf } from "./lws-backend.js";
 import {
   applyQuadPatch,
+  RDF_WRITE_FORMATS,
   type RdfPatchError,
   rebuildQuads,
   serializeQuads,
@@ -238,11 +239,7 @@ export function lwsWrites(
     );
     inspect(method, url, response);
     if (response.status >= 400) {
-      const error = await storageErrorFrom(method, url, response);
-      throwIfAborted(method, url, signal);
-      throw body instanceof ReadableStream
-        ? new StorageError(error.code, { ...error, message: error.message, retryable: false })
-        : error;
+      return failed(method, url, response, signal, body);
     }
     const accepted = method === "POST" ? [201] : [200, 204, 205];
     if (!accepted.includes(response.status)) {
@@ -317,7 +314,7 @@ export function lwsWrites(
       conditional(opts?.ifMatch, true);
       const type = opts.contentType ?? "text/turtle";
       contentType(type);
-      if (!WRITABLE_RDF.has(type)) throw unsupported("PUT", dest, "rdfConneg");
+      if (!RDF_WRITE_FORMATS.has(type)) throw unsupported("PUT", dest, "rdfConneg");
       return writes.write(dest, await serializeQuads(dataset, type, opts.prefixes), {
         ...opts,
         contentType: type,

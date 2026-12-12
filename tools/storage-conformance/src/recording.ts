@@ -19,6 +19,12 @@ export function recordingSession(
   let current: typeof fetch;
   const select = (scenario: string) => {
     if (!/^[A-Za-z0-9-]+$/.test(scenario)) throw new TypeError("Invalid fixture scenario");
+    // Ticket URLs, subscription responses and inbox capabilities are credentials even in
+    // response bodies. Do not capture live scenarios (including their absence probes).
+    if (/^(?:SC-NOTIFY-|SC-SYNC-live|SQ-(?:3|4a|5)-)/.test(scenario)) {
+      current = transport;
+      return;
+    }
     current = createRecordingFetch({ fetch: transport, directory: join(directory, run, scenario) });
   };
   select("setup");

@@ -83,6 +83,7 @@ describe("compareExactDecimals — value order without a JS number", () => {
     ["-1.5", "-1.49", -1],
     ["-1.49", "-1.5", 1],
     ["+2", "2", 0],
+    ["-1.00", "-1.0", 0],
     ["0.5", "1", -1],
     // Beyond the safe-integer range and float precision.
     ["9007199254740993", "9007199254740992", 1],

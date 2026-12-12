@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (workspace import edits) -->
 
 # @jeswr/solid-listening
@@ -102,16 +103,18 @@ await writeOwnerOnlyAcl(
 
 A document that holds many scrobbles (a monthly history shard, say) cannot use the
 one-per-resource `#it`/`#track`/… fragments. `addScrobble(dataset, iris, data)` describes
-one scrobble at caller-chosen node subjects in an existing dataset: the generated composite
-builds it in a scratch store and it is moved onto `iris` term for term, so
+one scrobble at caller-chosen subjects. It reads the five IRIs once and requires distinct,
+safe absolute IRIs. One scratch store holds the generated composite for validation before
+the first live write. The facade remaps node links and preserves the generated terms, so
 `addScrobble(store, scrobbleNodeIris(url), data)` adds exactly the quads of
-`buildScrobble(url, data)` and each call costs the same however large the dataset is. The
-five subjects must be distinct safe absolute IRIs. A track, artist or album subject (or
-any other) may already be in the dataset only with exactly the description this scrobble
-gives it, so plays can share recording nodes; anything else throws before writing.
-Build into a fresh store and merge it into stored data afterwards: a document read back
-from a pod carries extra quads (such as provenance) on its subjects, so re-adding to it
-throws:
+`buildScrobble(url, data)`.
+
+The caller's dataset receives one subject match per used node, at most five. Match time
+depends on the dataset's indexes. Plays can share identical recording descriptions.
+The writer leaves matching descriptions untouched and rejects differences in graph,
+predicate, datatype, language or lexical value before adding any quads. Even an extra
+provenance statement counts as a difference. For annotated pod data, build into a
+fresh store and merge the result afterwards.
 
 ```ts
 import { addScrobble } from "@jeswr/solid-listening";
@@ -222,6 +225,14 @@ git-pinned runtime `8c7f78e`), `parseScrobble` differs as follows, pinned in
   media:Track` is accepted (SHACL `sh:class` semantics). Field values are still read only
   from the scrobble's own `#track` node.
 
+The public scrobble writer drops negative fractional milliseconds before truncating.
+The low-level `Track` and `PlayedAtInstant` views use the same XSD writers as the
+generated model. Small decimals now use plain decimal notation, and expanded years
+use XSD spelling. Assigning `NaN`, `Infinity` or `-Infinity` to `Track.durationSeconds`
+now throws `RangeError` and leaves the previous value intact. Assign `undefined` to
+clear it. `buildScrobble` continues to omit non-finite durations. The view behaviour
+is covered by `test/compatibility.test.ts`.
+
 ## Suite Music library
 
 The Suite Music app (`apps/suite`, `src/apps/music/lib/model`) writes its library and
@@ -244,8 +255,9 @@ section of `codegen/media.shapes.ttl`; its header lists every mapping and narrow
   subject, field, value)` returns the quads one generated field writes, throwing
   `RangeError` when the model rejects a defined value. Writes run on a scratch store
   and return quads, so the app validates a value before it touches the live dataset and
-  clears the field's legacy predicates itself. This is no longer needed for size: the
-  runtime skips its alias-migration audit (and its 10,000-read budget) for a model
+  clears the field's legacy predicates itself. Singleton writes go straight to the
+  generated setter without reading the empty field. The runtime skips its
+  alias-migration audit (and its 10,000-read budget) for a model
   without aliases, so a generated wrapper also writes directly to a large live dataset
   (pinned in `test/library.test.ts`).
 

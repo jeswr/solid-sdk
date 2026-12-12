@@ -13,7 +13,7 @@ import {
 } from "@jeswr/suite-ui";
 
 export default function MyDataPage() {
-  const { data: summaries, loading, error } = useCategorySummaries();
+  const { data: summaries, loading, error, reload } = useCategorySummaries();
 
   const byId = new Map((summaries ?? []).map((s) => [s.category.id, s]));
 
@@ -28,7 +28,7 @@ export default function MyDataPage() {
       </header>
 
       {error ? (
-        <ErrorState error={error} />
+        <ErrorState error={error} onRetry={reload} />
       ) : (
         <>
           <CategoryTier

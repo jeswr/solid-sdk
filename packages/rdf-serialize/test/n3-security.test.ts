@@ -225,6 +225,13 @@ describe.each(FORMATS)("N3 term and prefix safety (%s)", (format) => {
     await expect(serialize([rawQuad(fields)], { format })).rejects.toThrow(TypeError);
   });
 
+  it.each(["ltr", "rtl"])("round-trips language literals with %s direction", async (direction) => {
+    const input = [quad(s, p, literal("مرحبا", `ar--${direction}`))];
+    const output = await serialize(input, { format });
+    expect(output).toContain(`"مرحبا"@ar--${direction}`);
+    await expectRoundTrip(input, format, {});
+  });
+
   it("preserves typed literals whose datatype contains -- despite N3's direction getter", async () => {
     await expectRoundTrip(
       [quad(s, p, literal("example", namedNode("urn:example:datatype--item")))],

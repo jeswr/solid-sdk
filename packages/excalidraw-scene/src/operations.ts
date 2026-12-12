@@ -188,6 +188,43 @@ export function moveElements(
 ) {
   return updateElements(scene, ids, (e) => ({ x: e.x + dx, y: e.y + dy }), revision);
 }
+function checkSize(width: number, height: number) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0)
+    throw new TypeError("Invalid dimensions");
+}
+
+function resizePatch(
+  e: SceneElement,
+  width: number,
+  height: number,
+  slope = 1,
+): Partial<SceneElement> {
+  const patch: Partial<SceneElement> = { width, height };
+  if (e.points?.length) {
+    const bounds = localBounds(e);
+    const [x0, y0] = e.points[0] as Point;
+    // Scale around the first point. On a flat axis use progress along the
+    // other axis, keeping arrow direction even on a reversed path.
+    const segments = Math.max(1, e.points.length - 1);
+    patch.points = e.points.map(([x, y], i) => {
+      const dy = bounds.height ? (y - y0) / bounds.height : undefined;
+      const dx = bounds.width
+        ? (x - x0) / bounds.width
+        : dy === undefined
+          ? i / segments
+          : slope * dy;
+      return [x0 + dx * width, y0 + (dy ?? slope * dx) * height];
+    });
+  }
+  if (e.type === "text") {
+    patch.fontSize = Math.min(
+      1000,
+      Math.max(1, (e.fontSize ?? 24) * (e.height ? height / e.height : 1)),
+    );
+  }
+  return patch;
+}
+
 export function resizeElement(
   scene: Scene,
   id: string,
@@ -195,36 +232,8 @@ export function resizeElement(
   height: number,
   revision: Revision = {},
 ): Scene {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0)
-    throw new TypeError("Invalid dimensions");
-  return updateElements(
-    scene,
-    [id],
-    (e) => ({
-      width,
-      height,
-      ...(e.points
-        ? {
-            points: e.points.map(
-              ([x, y]) =>
-                [
-                  e.width ? (x * width) / e.width : x,
-                  e.height ? (y * height) / e.height : y,
-                ] as Point,
-            ),
-          }
-        : {}),
-      ...(e.type === "text"
-        ? {
-            fontSize: Math.min(
-              1000,
-              Math.max(1, (e.fontSize ?? 24) * (e.height ? height / e.height : 1)),
-            ),
-          }
-        : {}),
-    }),
-    revision,
-  );
+  checkSize(width, height);
+  return updateElements(scene, [id], (e) => resizePatch(e, width, height), revision);
 }
 export function reorderElements(
   scene: Scene,
@@ -326,14 +335,15 @@ export function resizeFromHandle(
   ];
   const width = Math.abs(p[0] - anchor[0]),
     height = Math.abs(p[1] - anchor[1]);
-  const scaled = resizeElement(scene, id, width, height, { ...revision, preview: true });
-  const resized = scaled.elements.find((item) => item.id === id) as SceneElement;
-  const rb = localBounds(resized);
+  checkSize(width, height);
+  const slope = (p[0] - anchor[0]) * (p[1] - anchor[1]) < 0 ? -1 : 1;
+  const patch = resizePatch(e, width, height, slope);
+  const rb = localBounds({ ...e, ...patch });
   const nextCentre = rotatePoint([(p[0] + anchor[0]) / 2, (p[1] + anchor[1]) / 2], centre, e.angle);
   return updateElements(
-    scaled,
+    scene,
     [id],
-    { x: nextCentre[0] - rb.x - rb.width / 2, y: nextCentre[1] - rb.y - rb.height / 2 },
+    { ...patch, x: nextCentre[0] - rb.x - rb.width / 2, y: nextCentre[1] - rb.y - rb.height / 2 },
     revision,
   );
 }

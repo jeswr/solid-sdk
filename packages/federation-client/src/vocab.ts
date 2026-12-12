@@ -51,7 +51,7 @@ export const VALID_ACCESS_MODE_IRIS: ReadonlySet<string> = new Set(Object.values
 export type AccessMode = keyof typeof ACL_MODES;
 
 /**
- * The canonical sector slugs (the path segment under {@link SECTOR_BASE}).
+ * The canonical sector paths, including Core and nested sectors.
  * Mirrors the sectors published in jeswr/solid-federation-vocab `sectors/`.
  */
 export const KNOWN_SECTOR_SLUGS = [
@@ -62,14 +62,22 @@ export const KNOWN_SECTOR_SLUGS = [
   "health",
   "scheduling",
   "core",
+  "bookmarks",
+  "collectibles",
+  "drawing",
+  "environment",
+  "equine",
+  "futures",
+  "health/diet",
+  "social",
 ] as const;
 
 /** A known sector slug. */
 export type SectorSlug = (typeof KNOWN_SECTOR_SLUGS)[number];
 
-/** The full IRI of a known sector (`https://jeswr.org/ns/sectors/<slug>`). */
+/** The published ontology IRI for a known sector or the shared Core. */
 export function sectorIri(slug: SectorSlug): string {
-  return `${SECTOR_BASE}${slug}`;
+  return slug === "core" ? "https://jeswr.org/ns/core" : `${SECTOR_BASE}${slug}`;
 }
 
 /** Map an access-mode IRI back to its short name, or `undefined` if unknown. */

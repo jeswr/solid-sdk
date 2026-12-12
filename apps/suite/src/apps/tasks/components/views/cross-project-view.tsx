@@ -3,6 +3,7 @@
 "use client";
 import { Button, EmptyState, LoadingSkeleton, renderAsync } from "@jeswr/suite-ui";
 import { type ReactNode, type Ref, useEffect } from "react";
+import { setDocumentTitle } from "../../../../shell/lib/document-title";
 import { flatRows } from "../../lib/views/project-groups";
 import type { TaskView } from "../../lib/views/types";
 import { openAddTask } from "../../state/add-focus";
@@ -45,7 +46,7 @@ export function CrossProjectView({
   const tasks = useTasks();
   const { query } = useViewSearch();
   useEffect(() => {
-    document.title = `${title} · Tasks · Solid Suite`;
+    setDocumentTitle(`${title} · Tasks · Solid Suite`);
   }, [title]);
   const failures = Object.entries(tasks.tasks).filter(([, load]) => load.status === "error");
   const loading =

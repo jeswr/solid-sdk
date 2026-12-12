@@ -62,7 +62,7 @@ export function CategoryView({ categoryId }: { categoryId: string }) {
       </header>
 
       {error ? (
-        <ErrorState error={error} onRetry={itemsState.reload} />
+        <ErrorState error={error} onRetry={summaryState.error ? summaryState.reload : itemsState.reload} />
       ) : loading ? (
         <ul className="flex flex-col gap-2">
           {Array.from({ length: 4 }).map((_, i) => (

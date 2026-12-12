@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 # @jeswr/solid-events
 
 Solid-native invitations with an independent, reusable RSVP model. `codegen/events.ontology.ttl`,
@@ -40,11 +41,11 @@ validation and date ordering are facade policy because closed admission cannot e
 `invitees/` stores independent InviteAction resources. Event instances are registered in the private
 Type Index. The base, per-event folders and invitee records inherit owner-only access. Drafts remain
 private. Existing content writes use observed ETags and reject conflicts without retrying stale edits.
-Containers and documents this package creates are sealed owner-only through `@jeswr/pod-access`
-(`ensurePrivateContainerAccess`, `setGrants`); anything that already existed is only verified with
-`checkOwnerOnly` and never rewritten. The package never writes an `.acl`/`.acr` document itself, and the
-access-control dialect comes from the client's storage features, never from pod data. New reply/event
-resources are protected before publishing.
+During setup, Events protects new containers and invitation documents through `@jeswr/pod-access`
+using `setGrants` with a pinned model. It verifies existing containers with `checkOwnerOnly`
+and leaves their policies intact. On WAC, invitee records inherit the private folder policy.
+On ACP, each invitee record also gets its own policy. The storage client supplies the access
+model and the host supplies the ACP dialect from trusted deployment settings.
 
 Publishing grants invitees (or the public for link invitations) Read on the invitation and **Append only
 on the reply container**. The public, or anyone holding a link, **never gets Read on `rsvps/` or on a
@@ -59,19 +60,53 @@ also covers another agent is refused rather than revoked whole, and nothing is w
 to withdraw. Append is never inherited to individual replies. Replies are immutable, so
 changing a response writes a fresh resource. Hidden lists are readable only by the organiser. There is no
 guest Write grant.
-The first cut supports Solid WAC. Unsupported discovery/access models fail closed; ACP and LWS are
-future work. The explicit `demo: true` adapter requires the in-browser fixture's non-enforcement header;
-it is never selected automatically for real storage and does not establish actual access enforcement.
+
+Solid WAC works without a dialect. When an ACP dialect is configured and the client reports WAC,
+Events requires positive WAC evidence at the storage root before creation or registration and on
+both the invitation and reply container before edits or sharing. An anonymous HEAD response alone
+cannot confirm WAC. For WAC-only hosts, omit the dialect to keep support for public link invitations
+whose HEAD requests are answered anonymously.
+
+On CSS 7.2 with ACP, a bare OPTIONS probe returns no access-control Link. Discovery reports
+an `unknown` access-control state and model `none`. The `rel="acl"` link on HEAD does not
+distinguish WAC from ACP. A host with trusted knowledge of this deployment can pass
+`createEventsRepository({ fetch, storageRoot, owner, storage, acpDialect: "css" })`. Use the same
+account and storage root for the authenticated fetch and the optional `StorageClient`. Supplying
+the client skips discovery. For ACP, its `features.accessControl` must have state `available` and
+`detail.model` set to `acp`. The dialect alone cannot override discovery.
+Events refuses changes to the access model, unknown or mixed models, LWS and unconfigured ACP.
+ESS uses separate ACR management policies that the sharing editor cannot preserve, so Events
+refuses that dialect on ACP before creation or sharing.
+
+On ACP, Events reserves empty documents and verifies the assigned file and its ancestors before
+writing the draft or invitee data conditionally. `invitees(event)` checks the folder and each file
+for owner-only access before reading them, just as publishing does. An unconfirmed empty version
+or failed cleanup can leave an empty document. The organiser retains Read, Write and Control.
+Before publishing or resharing, Events checks the invitation and reply policies and verifies the private event folder
+and inherited organiser Control. Existing guest Append must be confined to the reply container.
+After publication, Events checks that the active grants cover the intended audience and modes.
+Revocation unlinks policies and may leave detached definitions. Events checks active grants for
+withdrawal and separately verifies the parent. If the scope reader cannot distinguish existing
+Append from inherited Append after a prior revocation, reshare refuses before changing access.
+Policy checks, content writes and grant changes are separate requests. No check locks an ancestor.
+
+The explicit `demo: true` adapter ignores any supplied client and requires the in-browser fixture's
+non-enforcement header. It is never selected automatically for real storage and does not establish
+actual access enforcement.
 
 Sharing settings are fixed after creation. Saved drafts can be published after confirmation.
 Cancellation and postponement revoke guest Append grants before writing the new status;
 separate guest Read grants and the organiser's access remain. Reopening replies is deferred.
 Publishing is a multi-resource operation and commits state before it widens access: the `published`
-state is written first, then the audience's grants. On any failure after widening the grants are revoked,
-re-read to confirm, and the invitation is restored to a private draft; the call throws `PublicationError`
+state is written first, then the audience's grants. On failure the repository attempts to revoke
+the grants and reads them back to confirm withdrawal. It builds the draft from the original
+PUT body and restores it conditionally using the publish response's strong ETag.
+If the response lacks one, the repository reads
+the invitation again and uses the GET's strong ETag only if the complete RDF graph matches
+the original publication. A later HEAD alone cannot authorize rollback. The call throws `PublicationError`
 (`sharingWithdrawn` is false only if that confirmation itself failed, which the message tells the organiser
 to check; `draftRestored` is false when the draft state could not be written back, and the message then says
-the invitation is still marked published with nobody able to open it). `reshare(invitation)` explicitly
+to reload because a newer edit may have changed the publication state). `reshare(invitation)` explicitly
 shares such a published invitation again; an edit never widens access by itself. `reshare` decides from
 the stored invitation, read with `cache: "no-store"` before and after widening: it refuses a missing or
 stale ETag with `precondition-failed` before any access change, and never rewrites the document. If it
@@ -97,7 +132,7 @@ detail and invite page, with lazy loading and no referrer.
 ## Reply trust model
 
 An Append grant authenticates access to the container, **not the WebID in a submitted reply**.
-The default WAC flow cannot prove authorship, so WebID and anonymous claims appear under
+Neither WAC nor ACP proves authorship, so WebID and anonymous claims appear under
 **Unverified replies**, separately from the verified tally. Unverified revisions are grouped by claimed WebID, or by guest receipt hash when there is no WebID.
 The latest claim is counted only in a separately labelled unverified tally; superseded claims appear
 as earlier replies. A claimed WebID or copied guest hash cannot replace any verified reply.
@@ -142,7 +177,8 @@ six requests active, in listing order. Solid listings are unordered and can chan
 first call's eligible file list: pass `{ offset: nextOffset, members }` to read the next page of
 that snapshot without re-listing or re-fetching earlier files (every snapshot URL is still
 scope-checked). The UI keeps the snapshot until a refresh, which lists the container again. The UI shows loaded/total files and a Load more control; counts apply
-only to loaded replies. Listings are capped at 2 MiB. Parser/transport safety-limit refusals return
+only to loaded replies. Invitation and reply writes are limited to 2 MiB and 64 KiB respectively,
+matching their readers. Listings are capped at 2 MiB. Parser/transport safety-limit refusals return
 `listingLimited: true`, `total: null` and no replies, with a notice instead of an error state.
 Access denials and ordinary listing failures still reject. The organiser view also uses `publicEventFetch` outside demo.
 Invitation folders are isolated per read, and the app displays a notice when any fails. Queued
@@ -158,7 +194,7 @@ The first cut has no durable outbox and cannot guarantee writes after browser te
   solid-dav-bridge supplies a parser, not a writer. `eventToIcs` is deferred with the UI action.
 - All-day date/dateTime choice: generator closed admission rejects sh:or.
 - Audience changes and reopening cancelled/postponed replies.
-- ACP/LWS sharing, own-pod authorship verification and cross-device anonymous receipts.
+- ESS ACP and LWS sharing, own-pod authorship verification and cross-device anonymous receipts.
 - Durable offline writes and transactional capacity reservations.
 - Email invitations.
 - Reminders.

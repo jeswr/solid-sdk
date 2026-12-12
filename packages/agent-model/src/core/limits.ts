@@ -93,7 +93,10 @@ export class BoundsError extends Error {
  * the parser's stack; the node/string/array bounds are checked on the parsed value.
  */
 export function parseBoundedJson(text: string, limits: PilotLimits = DEFAULT_LIMITS): unknown {
-  if (Buffer.byteLength(text, "utf8") > limits.maxEnvelopeBytes) {
+  if (
+    text.length > limits.maxEnvelopeBytes ||
+    new TextEncoder().encode(text).byteLength > limits.maxEnvelopeBytes
+  ) {
     throw new BoundsError("too-large", `JSON exceeds ${limits.maxEnvelopeBytes} bytes`);
   }
   let depth = 0;

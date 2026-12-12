@@ -241,6 +241,9 @@ async function materializePod(
     if (resource.instance !== undefined) quads = resource.instance.quads;
     else if ("dataset" in resource.spec.source) quads = [...resource.spec.source.dataset];
     if (quads !== undefined) {
+      const type = resource.spec.contentType ?? DEFAULT_CONTENT_TYPE;
+      if (type.split(";")[0]?.trim().toLowerCase() !== DEFAULT_CONTENT_TYPE)
+        throw new TypeError(`RDF source for ${resource.spec.path} requires text/turtle`);
       resource.body = await serializeRdf(
         rebaseQuads(quads, replacements, placeholderBase),
         resource.outcome.url,
@@ -658,7 +661,16 @@ async function writeResource(
       conditional,
     );
   } catch (error) {
-    if (mode === "ensure" && error instanceof HttpFailure && error.status === 412) {
+    if (
+      error instanceof HttpFailure &&
+      ((mode === "ensure" && error.status === 412) ||
+        // CSS can refuse PUT before evaluating a precondition. A missing parent
+        // also returns 409, so confirm this exact container exists.
+        (mode !== "create" &&
+          error.status === 409 &&
+          resource.outcome.url.endsWith("/") &&
+          (await exists(pod.target, resource.outcome.url))))
+    ) {
       outcome = "skipped";
     } else {
       throw error;

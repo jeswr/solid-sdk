@@ -278,6 +278,11 @@ async function main(): Promise<void> {
     error.hidden = true;
     error.textContent = '';
     container.setAttribute('aria-busy', 'true');
+    selectedProfileId = undefined;
+    selections.clear();
+    container.replaceChildren();
+    document.getElementById('webid')!.textContent = '';
+    document.getElementById('empty-note')!.hidden = true;
     updateSelection();
     try {
       const view = (await chrome.runtime.sendMessage({

@@ -155,12 +155,24 @@ describe("discoverMailbox", () => {
     expect(requested).toEqual([PRIVATE, PUBLIC]);
   });
 
-  it("uses a single-instance registration's parent when it is inside the pod", async () => {
+  it.each([
+    "post/folders/inbox.ttl",
+    "custom/mailbox.ttl",
+  ])("uses the registered document %s", async (path) => {
     const { fetchImpl } = serve({
-      [PRIVATE]: registers("instance", `${POD_ROOT}post/folders/inbox.ttl`),
+      [PRIVATE]: registers("instance", `${POD_ROOT}${path}`),
     });
     const mb = await discoverMailbox(WEBID, POD_ROOT, bothIndexes(), fetchImpl);
-    expect(mb.mailboxUrl).toBe(`${POD_ROOT}post/folders/folders/inbox.ttl`);
+    expect(mb.mailboxUrl).toBe(`${POD_ROOT}${path}`);
+    expect(mb.isFallback).toBe(false);
+  });
+
+  it("resolves folders inside the container path even with a query and fragment", async () => {
+    const { fetchImpl } = serve({
+      [PRIVATE]: registers("instanceContainer", `${POD_ROOT}post?view=recent#x`),
+    });
+    const mb = await discoverMailbox(WEBID, POD_ROOT, bothIndexes(), fetchImpl);
+    expect(mb.mailboxUrl).toBe(`${POD_ROOT}post/folders/inbox.ttl`);
     expect(mb.isFallback).toBe(false);
   });
 

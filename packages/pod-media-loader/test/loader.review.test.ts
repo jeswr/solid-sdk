@@ -194,6 +194,35 @@ describe("M5: a hard budget and a bounded number of reads", () => {
 
 describe("L1/L2: inert never fails for type or pixels", () => {
   test.each([
+    undefined,
+    { contentType: "image/png" },
+  ])("an inert caller joining just after strict classification retries once (%j)", async (sniffed) => {
+    let late: Promise<MediaHandle> | undefined;
+    const { loader, reads } = rig(
+      {
+        maxPixels: 1,
+        sniff() {
+          if (reads.length === 1) {
+            queueMicrotask(() => {
+              late = must(loader.acquire(at("a"), { inert: true }));
+            });
+          }
+          return sniffed;
+        },
+      },
+      () => served(png(2, 2)),
+    );
+    expect(await loader.acquire(at("a"))).toMatchObject({
+      ok: false,
+      error: { code: sniffed ? "too-large" : "unsupported-type" },
+    });
+    const handle = await late;
+    expect(handle?.contentType).toBe(INERT_TYPE);
+    handle?.release();
+    expect(reads).toHaveLength(2);
+  });
+
+  test.each([
     0, 1, 2, 3, 4, 5, 6, 7, 8,
   ])("an inert caller joining a strict read %i ticks in", async (ticks) => {
     const { loader } = rig({}, () => served(svg()));
@@ -214,12 +243,18 @@ describe("L1/L2: inert never fails for type or pixels", () => {
     expect(other.ok && other.value.contentType).toBe(INERT_TYPE);
   });
 
-  test("inert is still bound by the byte limit", async () => {
-    const { loader } = rig({ maxBytes: 10 }, () => served(svg()));
+  test.each([
+    undefined,
+    100,
+  ])("inert reads over the byte limit only once (length %s)", async (contentLength) => {
+    const { loader, reads } = rig({ maxBytes: 10 }, () =>
+      served(svg(), contentLength === undefined ? {} : { contentLength }),
+    );
     expect(await loader.acquire(at("a"), { inert: true })).toMatchObject({
       ok: false,
       error: { code: "too-large" },
     });
+    expect(reads).toHaveLength(1);
   });
 });
 

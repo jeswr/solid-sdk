@@ -1473,6 +1473,42 @@ it("acknowledges writes and reconciles details per calendar while another calend
   expect(context.selected?.data.name).toBe("Remote rename");
   expect(latest.status === "ready" && latest.warnings).toHaveLength(1);
 });
+// A range load can commit just before a click; React then runs that render's reconcile effect
+// after the click's own selection change. The late reconcile must not undo that change.
+it("a reconcile from an earlier render keeps the selection the user changed since", async () => {
+  let context!: ReturnType<typeof useCalendarState>;
+  let latest!: ReturnType<typeof useEventsInRange>;
+  function Probe() {
+    context = useCalendarState();
+    latest = useEventsInRange("2026-11-01", "2026-11-02");
+    return null;
+  }
+  await mount(h(CalendarProvider, { children: h(Probe) }));
+  await settle();
+  if (latest.status !== "ready") throw new Error("Events not ready");
+  const events = latest.events;
+  const [first, second] = events as [Occurrence, Occurrence];
+  expect(second).toBeDefined();
+  await act(() => context.openEvent(first, document.body));
+  const whileOpen = context.reconcile;
+  await act(() => context.closeEvent());
+  await act(() => whileOpen(events, "2026-11-01", "2026-11-02", []));
+  expect(context.selected).toBeUndefined();
+  const whileClosed = context.reconcile;
+  await act(() => context.openEvent(second, document.body));
+  await act(() => whileClosed(events, "2026-11-01", "2026-11-02", []));
+  expect(context.selected?.id).toBe(second.id);
+  // A reconcile that drops the selected event still closes it.
+  await act(() =>
+    whileClosed(
+      events.filter((event) => event.id !== second.id),
+      "2026-11-01",
+      "2026-11-02",
+      [],
+    ),
+  );
+  expect(context.selected).toBeUndefined();
+});
 
 async function changeField(input: HTMLInputElement | HTMLSelectElement, value: string) {
   await act(() => {

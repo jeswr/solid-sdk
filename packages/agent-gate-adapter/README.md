@@ -175,8 +175,15 @@ approvals. Answers that name another request or issuance, unreadable or non-cano
 answer entries, already-submitted answers and answers the engine does not accept are
 removed with a notice; the request keeps waiting for a new answer. Claims, answers and
 answer markers for actions that are neither pending nor awaited are removed.
-Notices go to the gate's standard error when they first appear and again whenever they
-recur. `list` skips unreadable, symlinked, unsigned, malformed or misnamed entries and
+
+The CLI polls every 500 ms and writes notices to standard error when they first
+appear and when they recur after a poll without them. If you embed the adapter,
+call `pollApprovals()` to collect notices. It returns the latest 128 notices retained
+from startup, `status()` checks or failed polls, plus all notices from the current poll.
+An initial message counts any older notices omitted. Separate rejected answers can
+produce identical notices. A persistent failure appears once per poll.
+
+`list` skips unreadable, symlinked, unsigned, malformed or misnamed entries and
 reports them on standard error. File names come only from checked digests and final
 components are never followed as symlinks. On Linux both commands open the folder once
 and work through that open handle, so a later swap of the folder or a parent for a

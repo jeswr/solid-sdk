@@ -4,7 +4,7 @@
 // AUTHORED-BY Claude Fable 5.2
 import { NS } from "@jeswr/suite-vocab";
 import type { BlankNode, DatasetCore, Quad, Term } from "@rdfjs/types";
-import { LiteralAs, OptionalFrom, TermAs } from "@rdfjs/wrapper";
+import { LiteralAs, TermAs } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { entities } from "./generated/model.js";
 import { categoryTree } from "./helpers.js";
@@ -95,7 +95,9 @@ export class MoneyDocument {
       currency: required(
         this.dataset.match(TermAs.term(amount), DataFactory.namedNode(V.currency)).size
           ? amount.currency
-          : OptionalFrom.subjectPredicate(amount, `${NS.FINANCE}currency`, LiteralAs.string),
+          : singleValue(amount, `${NS.FINANCE}currency`, (term) =>
+              term.termType === "Literal" ? LiteralAs.string(term) : undefined,
+            ),
       ),
     };
     validateMoney(value);

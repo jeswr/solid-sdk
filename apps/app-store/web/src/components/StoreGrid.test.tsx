@@ -72,9 +72,23 @@ describe("StoreGrid", () => {
 
   it("search filters by description token", () => {
     render(<StoreGrid apps={APPS} webId={null} />);
-    fireEvent.change(screen.getByLabelText(/search apps/i), {
-      target: { value: "container" },
-    });
+    fireEvent.click(screen.getByLabelText(/live only/i));
+    expect(screen.getByText("AccessRadar")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/search apps/i), { target: { value: "container" } });
     expect(screen.getByText("Pod Drive")).toBeInTheDocument();
+    expect(screen.queryByText("AccessRadar")).not.toBeInTheDocument();
+  });
+
+  it("clears both filters and restores keyboard focus from an empty search", () => {
+    render(<StoreGrid apps={APPS} webId={null} />);
+    const search = screen.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "unknown" } });
+    expect(screen.getByRole("status")).toHaveTextContent("No apps match");
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
+    expect(screen.getByLabelText(/live only/i)).not.toBeChecked();
+    expect(screen.getAllByRole("article")).toHaveLength(APPS.length);
   });
 });

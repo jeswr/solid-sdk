@@ -13,6 +13,7 @@ import { Inbox, ListTodo } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { useRoutePathname } from "@/lib/route-params";
+import { setDocumentTitle } from "../../../../shell/lib/document-title";
 import { useConnectionState } from "../../../../shell/sync/connection-state";
 import { classifyError } from "../../lib/model/errors";
 import { replaceQuery } from "../../lib/route/replace-query";
@@ -60,7 +61,7 @@ export function ProjectView({
     if (project) void tasks.cache.loadTasks(project);
   }, [project, tasks.cache]);
   useEffect(() => {
-    document.title = `${title} · Tasks · Solid Suite`;
+    setDocumentTitle(`${title} · Tasks · Solid Suite`);
   }, [title]);
   // A project opens in its persisted layout (06-tasks §2.5); the Inbox is always a list.
   const viewMode = useViewMode(inbox ? undefined : url);

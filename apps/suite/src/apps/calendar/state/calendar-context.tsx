@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
@@ -136,6 +137,13 @@ function SessionCalendarProvider({
   const calendarRef = useRef(calendars);
   calendarRef.current = calendars;
   const [selected, setSelected] = useState<Occurrence>();
+  // The latest selection, read by reconcile: a range effect committed before a click can run
+  // after it, and must reconcile the click's selection, not the one its render saw.
+  const selectedRef = useRef<Occurrence | undefined>(undefined);
+  const select = useCallback((next: Occurrence | undefined) => {
+    selectedRef.current = next;
+    setSelected(next);
+  }, []);
   const trigger = useRef<HTMLElement>(null);
   const returnDay = useRef<HTMLElement | null>(null);
   const focusRequest = useRef<{ view: CalendarView; date: string; slot: number } | undefined>(
@@ -293,16 +301,19 @@ function SessionCalendarProvider({
     },
     [session, reload],
   );
-  const openEvent = useCallback((event: Occurrence, element: HTMLElement, day?: HTMLElement) => {
-    trigger.current = element;
-    returnDay.current = day ?? element.closest<HTMLElement>("[data-day]");
-    setSelected(event);
-  }, []);
+  const openEvent = useCallback(
+    (event: Occurrence, element: HTMLElement, day?: HTMLElement) => {
+      trigger.current = element;
+      returnDay.current = day ?? element.closest<HTMLElement>("[data-day]");
+      select(event);
+    },
+    [select],
+  );
   useEffect(() => {
-    if (selected && prefs.hidden.includes(selected.calendar.url)) setSelected(undefined);
-  }, [selected, prefs.hidden]);
+    if (selected && prefs.hidden.includes(selected.calendar.url)) select(undefined);
+  }, [selected, prefs.hidden, select]);
   const closeEvent = useCallback(() => {
-    setSelected(undefined);
+    select(undefined);
     requestAnimationFrame(() => {
       const day = returnDay.current;
       const fallback = day?.isConnected
@@ -312,14 +323,15 @@ function SessionCalendarProvider({
       trigger.current = target;
       target?.focus();
     });
-  }, []);
+  }, [select]);
   const reconcile = useCallback(
     (events: Occurrence[], from: string, to: string, failedCalendars: string[]) => {
-      const next = reconcileOccurrence(selected, events, from, to, failedCalendars);
-      if (selected && !next) closeEvent();
-      else setSelected(next);
+      const current = selectedRef.current;
+      const next = reconcileOccurrence(current, events, from, to, failedCalendars);
+      if (current && !next) closeEvent();
+      else select(next);
     },
-    [selected, closeEvent],
+    [closeEvent, select],
   );
   // Previews go first so real writes for the same event take precedence once they exist.
   const visibleWrites = useMemo(

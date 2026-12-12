@@ -19,6 +19,11 @@ Readers accept `https://jeswr.org/ns/solid-vc#`, legacy and mixed authorization 
 conflicting singleton claims and differing action alias sets are rejected. Authorization
 readers require one RDF subject and reject malformed aliases. Existing signed payloads, historical bare
 type/claim expansion, W3C context URLs and cryptosuite identifiers remain unchanged.
+
+Use absolute predicate IRIs for custom subject claims shared between RDF and JSON-LD.
+For example, `"https://schema.org/name": "Rowan"` identifies the same predicate in both.
+The bare key `name` expands to `https://w3id.org/jeswr/solid-vc#name` in the historical RDF
+projection and to `https://schema.org/name` in the VC 2.0 JSON-LD context.
 Explicit input IRIs are preserved; rebasing signed data requires a new proof.
 
 New proofs encode `cryptosuite` as `sec:cryptosuiteString`. Both bundled suites also

@@ -129,8 +129,15 @@ export function alignDailyPoints(
   const { lagDays = 0, missing = "omit" } = options;
   if (!Number.isInteger(lagDays) || Math.abs(lagDays) > 365)
     throw new RangeError("Lag must be within 365 days");
-  const left = new Map(x.map((p) => [p.day, p.value]));
-  const right = new Map(y.map((p) => [shiftDay(p.day, -lagDays), p.value]));
+  const index = (points: readonly DailyPoint[], offset: number) =>
+    new Map(
+      points.map(({ day, value }) => [
+        shiftDay(day, offset),
+        Number.isFinite(value) ? value : null,
+      ]),
+    );
+  const left = index(x, 0);
+  const right = index(y, -lagDays);
   const keys = [...new Set([...left.keys(), ...right.keys()])].sort();
   if (!keys.length) return [];
   const result: AlignedPoint[] = [];

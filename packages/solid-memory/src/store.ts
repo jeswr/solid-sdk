@@ -200,7 +200,8 @@ export class MemoryStore {
    * Update the memory at `url`. Sets `dct:modified` to now in the written data,
    * serialises, and PUTs. Passes `If-Match: <etag>` when `opts.ifMatch` is given
    * (an optimistic-concurrency conditional write — fails if the resource changed
-   * since that ETag).
+   * since that ETag). Routine updates also require the version used for tombstone
+   * preservation, or conditional creation if the resource was absent.
    *
    * **STICKY-field preservation (`dct:created`, `prov:invalidatedAtTime`) — `created`
    * best-effort, the tombstone FAIL-CLOSED.** A PUT replaces the whole resource, and
@@ -249,6 +250,8 @@ export class MemoryStore {
     // per field; an explicit value is authoritative and is never overridden by the read.
     let created = data.created;
     let invalidatedAt = data.invalidatedAt;
+    const headers: Record<string, string> = { "content-type": "text/turtle" };
+    if (opts?.ifMatch) headers["if-match"] = opts.ifMatch;
     // `assumeNotForgotten` is the explicit write-only escape hatch: the caller asserts
     // the target carries no tombstone, so we neither read nor preserve one (it is treated
     // as already-resolved, like an explicit invalidatedAt).
@@ -278,14 +281,24 @@ export class MemoryStore {
       // existing is null for a clean 404/410 (no tombstone to preserve) — leaving
       // invalidatedAt undefined is correct: a non-existent resource cannot be forgotten.
       // When assumeNotForgotten is set, we intentionally do NOT carry a tombstone forward.
-      if (invalidatedAt === undefined && !opts?.assumeNotForgotten) {
+      if (!tombstoneResolved) {
+        // A forget between the read and the PUT must win over a stale edit.
+        if (existing) {
+          if (!existing.etag || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(existing.etag))
+            throw new Error("[solid-memory] A strong ETag is required to preserve the tombstone");
+          if (opts?.ifMatch && opts.ifMatch !== "*" && opts.ifMatch !== existing.etag)
+            throw new Error(`[solid-memory] update ${url} failed: 412 Precondition Failed`);
+          headers["if-match"] = existing.etag;
+        } else {
+          if (opts?.ifMatch)
+            throw new Error(`[solid-memory] update ${url} failed: 412 Precondition Failed`);
+          headers["if-none-match"] = "*";
+        }
         invalidatedAt = existing?.data.invalidatedAt;
       }
     }
     const withModified: MemoryData = { ...data, created, invalidatedAt, modified: new Date() };
     const body = await this.serialize(url, withModified);
-    const headers: Record<string, string> = { "content-type": "text/turtle" };
-    if (opts?.ifMatch) headers["if-match"] = opts.ifMatch;
     const res = await this.request(url, { method: "PUT", headers, body });
     if (!res.ok) {
       throw new Error(`[solid-memory] update ${url} failed: ${res.status} ${res.statusText}`);

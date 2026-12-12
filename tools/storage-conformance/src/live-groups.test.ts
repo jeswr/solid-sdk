@@ -10,14 +10,7 @@ import { container, text } from "./case-helpers.js";
 import { storageCases } from "./cases.js";
 import { facilityPresent, SECOND_IDENTITY } from "./facilities.js";
 import { ConformanceGap, evaluateCase, runTarget } from "./harness.js";
-import {
-  live,
-  nextEvent,
-  notifyCases,
-  notifyProbe,
-  probeSubscription,
-  pushSubscription,
-} from "./notify-cases.js";
+import { live, nextEvent, notifyCases, notifyProbe, probeSubscription } from "./notify-cases.js";
 import { casesFor, sparqCases } from "./sparq-cases.js";
 import { realtimeProbe, StorageUpdateStore, syncCases } from "./sync-cases.js";
 import { memoryTarget } from "./targets/memory.js";
@@ -123,7 +116,7 @@ describe("facilities", () => {
         test: "X-auth",
         status: "fail",
         feature: "authentication",
-        reason: "target-lacks:authentication",
+        reason: "facility-undeclared:authentication",
       },
     ]);
     const broken = { ...target, anonymousFetch: async () => new Response(null, { status: 500 }) };
@@ -292,7 +285,9 @@ describe("SC-NOTIFY helpers", () => {
     s.emit({ object: "a" });
     s.emit({ object: "b" });
     expect((await pending).object).toBe("b");
-    await expect(nextEvent(s.subscription, () => true, 5)).rejects.toThrow("in time");
+    await expect(nextEvent(s.subscription, () => true, 5)).rejects.toThrow(
+      "notify-failed:delivery",
+    );
   });
 
   test("live resolves, rejects on close and times out", async () => {
@@ -343,28 +338,10 @@ describe("SC-NOTIFY helpers", () => {
     }
   });
 
-  test("a webhook-only target reports the relay gap", async () => {
-    const target = await memory();
-    const liveUpdates = target.storage.features.liveUpdates;
-    const webhookOnly = {
-      ...target,
-      storage: {
-        ...target.storage,
-        features: {
-          ...target.storage.features,
-          liveUpdates: { ...liveUpdates, detail: { ...liveUpdates.detail, channels: ["webhook"] } },
-        },
-      },
-    } as unknown as RunningTarget;
-    await expect(pushSubscription(webhookOnly, [target.root], "resource")).rejects.toMatchObject({
-      reason: "sdk-gap:notify-relay",
-    });
-  });
-
   test("advertised push without a working channel fails instead of polling", async () => {
     const target = await memory();
     const run = (notifyCases[0] as ConformanceCase).run;
-    await expect(run(target)).rejects.toThrow();
+    await expect(run(target)).rejects.toThrow("notify-failed:no-push");
   });
 });
 
@@ -438,10 +415,10 @@ describe("SC-SYNC", () => {
     });
   });
 
-  test("live mode on an advertising target fails with its SDK gap", async () => {
+  test("a target missing a profiled ticket service cannot pass a direct live run", async () => {
     const live = syncCases.find((item) => item.id === "SC-SYNC-live") as ConformanceCase;
     await expect(live.run(await memory())).rejects.toMatchObject({
-      reason: "sdk-gap:live-provider",
+      reason: "sync-failed:missing-service",
     });
   });
 });

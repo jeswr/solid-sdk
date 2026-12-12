@@ -46,6 +46,7 @@ export function decodeDeck(value: string): Deck {
 export function deckFromMarkdown(markdown: string, now = new Date()): Deck {
   const chunks = markdown.replace(/\r\n?/g, "\n").split(/^---$/m);
   const deck = newDeck("Untitled presentation", now);
+  let hasDeckMetadata = false;
   deck.slides = chunks.map((chunk, index) => {
     const cleanChunk = chunk.replace(/^\n/, "").replace(/\n$/, "");
     let lines = cleanChunk.split("\n");
@@ -63,6 +64,7 @@ export function deckFromMarkdown(markdown: string, now = new Date()): Deck {
         ) {
           metadata = parsed.slide;
           if (index === 0 && parsed.deck) {
+            hasDeckMetadata = true;
             const d = parsed.deck;
             Object.assign(deck, {
               name: d.name,
@@ -81,10 +83,10 @@ export function deckFromMarkdown(markdown: string, now = new Date()): Deck {
         /* An invalid comment remains ordinary Markdown. */
       }
     }
-    const titleAt = lines.findIndex((line) => /^# /.test(line));
-    const title = titleAt < 0 ? "" : (lines.splice(titleAt, 1)[0] as string).slice(2);
     const notesAt = lines.findIndex((line) => line === "???" || /^Note:(?: |$)/.test(line));
     const bodyLines = notesAt < 0 ? lines : lines.slice(0, notesAt);
+    const titleAt = bodyLines.findIndex((line) => /^# /.test(line));
+    const title = titleAt < 0 ? "" : (bodyLines.splice(titleAt, 1)[0] as string).slice(2);
     const noteLines =
       notesAt < 0
         ? []
@@ -107,7 +109,7 @@ export function deckFromMarkdown(markdown: string, now = new Date()): Deck {
       notes: restore(noteLines.join("\n").replace(/^\n/, "")),
     };
   });
-  if (!markdown.startsWith(META)) deck.name = deck.slides[0]?.title || deck.name;
+  if (!hasDeckMetadata) deck.name = deck.slides[0]?.title || deck.name;
   return decodeDeck(JSON.stringify(deck));
 }
 export function deckToMarkdown(deck: Deck): string {

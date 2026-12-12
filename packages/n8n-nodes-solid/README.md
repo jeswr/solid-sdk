@@ -36,6 +36,18 @@ delimiters, cross-origin URLs, and redirects are refused before credentials can 
 - Resource Delete: reports missing resources without crashing the workflow.
 - Container List: parses `ldp:contains` and emits one n8n item per member.
 
+### Upgrading workflows that list empty containers
+
+**Container List now emits zero items for an empty container.** This also applies when
+the pod returns 404 or 410. The old `{ containerUrl, members: [] }` placeholder is gone.
+If all inputs produce zero items, downstream nodes skip that branch by default.
+
+To keep the branch running, enable [Always Output Data](https://docs.n8n.io/workflows/components/nodes/#node-settings)
+in the Solid node's **Settings**. n8n then supplies one empty item when the entire node
+has no output. Update checks for `members.length` to handle an empty item. In a batch
+with both empty and populated containers, only the members of populated containers
+produce items. Process one container per execution if each empty listing needs a branch.
+
 ## Links
 
 - [Source](https://github.com/jeswr/n8n-nodes-solid)

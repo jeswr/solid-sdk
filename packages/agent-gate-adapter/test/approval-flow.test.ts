@@ -985,14 +985,117 @@ test("an answer filed again in another encoding is still a duplicate", async () 
   expect(await h.adapter.status(asked.id)).toEqual(asked);
 });
 
+test("separate answers rejected during status checks each leave a notice even with identical text", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  for (const raw of ["first", "second"]) {
+    h.writeAnswer(D1, raw);
+    expect(await h.adapter.status(asked.id)).toEqual(asked);
+    expect(existsSync(h.answerFile(D1))).toBe(false);
+  }
+  const notice = `${D1}.answer.jws: removed an answer that is not a compact JWS`;
+  expect(await h.adapter.pollApprovals()).toEqual([notice, notice]);
+  expect(await h.adapter.pollApprovals()).toEqual([]);
+  expect(h.submitted).toEqual([]);
+});
+
+test("repeated status checks report a persistent publication failure once per poll", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  unlinkSync(h.requestFile(D1));
+  mkdirSync(join(h.requestFile(D1), "keep"), { recursive: true });
+  await h.adapter.status(asked.id);
+  await h.adapter.status(asked.id);
+  const failure = `${D1}.request.json: the approval request could not be published`;
+  expect(await h.adapter.pollApprovals()).toEqual([failure]);
+  expect(await h.adapter.pollApprovals()).toEqual([failure]);
+});
+
+test("an unremovable answer is one persistent failure until it is actually removed", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  // Both the current answer (claimed before reading) and a stale answer are nonempty directories.
+  for (const id of [D1, D2]) mkdirSync(join(h.answerFile(id), "keep"), { recursive: true });
+  await h.adapter.status(asked.id);
+  await h.adapter.status(asked.id);
+  expect(await h.adapter.pollApprovals()).toEqual([
+    `${D2}.answer.jws: could not be removed`,
+    `${D1}.answer.jws: could not be removed`,
+  ]);
+  expect(h.claimed()).toHaveLength(1);
+  for (const entry of [h.answerFile(D2), join(h.approvals, h.claimed()[0] as string)])
+    rmSync(join(entry, "keep"), { recursive: true });
+  expect(await h.adapter.pollApprovals()).toEqual([
+    `${D2}.answer.jws: removed an answer for an action that is not waiting`,
+    `${D1}.answer.jws: removed an unreadable answer entry`,
+  ]);
+  expect(h.claimed()).toEqual([]);
+  expect(h.submitted).toEqual([]);
+});
+
+test("status retains the latest 128 notices and reports omissions without truncating the poll itself", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  const stale = (id: string) =>
+    `${id}.answer.jws: removed an answer for an action that is not waiting`;
+  h.writeAnswer(D2, "stale");
+  await h.adapter.status(asked.id);
+  for (let n = 3; n <= 130; n++) h.writeAnswer(digest(n), "stale");
+  await h.adapter.status(asked.id);
+  h.writeAnswer(digest(131), "stale");
+  await h.adapter.status(asked.id);
+  h.writeAnswer(digest(132), "stale");
+  const notices = await h.adapter.pollApprovals();
+  expect(notices[0]).toBe("2 earlier approval notices omitted");
+  expect(notices).toHaveLength(1 + 128 + 1);
+  expect(notices).not.toContain(stale(D2));
+  expect(notices.slice(-2)).toEqual([stale(digest(131)), stale(digest(132))]);
+  expect(await h.adapter.pollApprovals()).toEqual([]);
+});
+
+test("startup also bounds notices about unrecoverable legacy statuses", async () => {
+  const h = await harness();
+  for (let n = 1; n <= 129; n++) {
+    const id = `urn:uuid:${randomUUID()}`;
+    const result = { id, outcome: "ask-principal", requestId: digest(n) };
+    writeFileSync(join(h.stateDir, "proposals", id), JSON.stringify({ conversation: id, result }));
+  }
+  const restarted = await harness({ root: h.root, engine: h.engine });
+  await restarted.adapter.ready;
+  const notices = await restarted.adapter.pollApprovals();
+  expect(notices[0]).toBe("1 earlier approval notice omitted");
+  expect(notices).toHaveLength(129);
+  for (const notice of notices.slice(1)) expect(notice).toContain("the status is unknown");
+  expect(await restarted.adapter.pollApprovals()).toEqual([]);
+});
+
+test("a failed poll keeps notices for entries already removed", async () => {
+  const h = await harness();
+  await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.writeAnswer(D2, "stale");
+  // Reading the private marker directory fails after the stale answer is swept.
+  const markers = join(h.stateDir, "answers");
+  renameSync(markers, `${markers}.bak`);
+  await expect(h.adapter.pollApprovals()).rejects.toMatchObject({ code: "ENOENT" });
+  expect(existsSync(h.answerFile(D2))).toBe(false);
+  renameSync(`${markers}.bak`, markers);
+  expect(await h.adapter.pollApprovals()).toEqual([
+    `${D2}.answer.jws: removed an answer for an action that is not waiting`,
+  ]);
+  expect(await h.adapter.pollApprovals()).toEqual([]);
+});
+
 test("an approved action that the engine holds again gets a new request and the right notice", async () => {
   const h = await harness();
   const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
   const before = await h.request(D1);
   h.approve(D1, "reheld");
+  expect(await h.adapter.status(asked.id)).toEqual(asked);
+  expect(await h.adapter.status(asked.id)).toEqual(asked);
   expect(await h.adapter.pollApprovals()).toEqual([
     `${D1}.answer.jws: the action was approved and held again; answer the new request`,
   ]);
+  expect(await h.adapter.pollApprovals()).toEqual([]);
   expect(await h.adapter.status(asked.id)).toEqual({
     id: asked.id,
     outcome: "ask-principal",
@@ -1087,6 +1190,7 @@ test("an earlier version's status is not migrated when its digest was held twice
   const file = join(h.stateDir, "proposals", second.id);
   writeFileSync(file, JSON.stringify({ conversation, result: second }));
   const restarted = await harness({ root: h.root, engine: h.engine });
+  expect(await restarted.adapter.status(second.id)).toMatchObject({ outcome: "unknown" });
   expect(await restarted.adapter.pollApprovals()).toEqual([
     `${second.id}: an earlier version's status cannot be tied to one hold of ${D1}; the status is unknown`,
   ]);

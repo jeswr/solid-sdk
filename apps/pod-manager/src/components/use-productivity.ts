@@ -94,7 +94,12 @@ export function useItem<T>(
     store
       .read(url)
       .then((item) => {
-        if (!cancelled) setState({ loading: false, data: item });
+        if (cancelled) return;
+        if (item === undefined) {
+          setState({ loading: false, error: new Error("This resource no longer contains the requested item.") });
+          return;
+        }
+        setState({ loading: false, data: item });
       })
       .catch((e: unknown) => {
         if (!cancelled) {

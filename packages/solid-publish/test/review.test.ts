@@ -292,7 +292,13 @@ describe("fail-closed source and repair error branches", () => {
       contentType: "text/turtle",
     });
     expect((await pod.repo.listPages(pod.site)).invalid).toEqual([{ url: pod.page.url }]);
-    for (const code of ["forbidden", "unauthenticated", "not-found", "network"] as const) {
+    for (const code of [
+      "payload-too-large",
+      "forbidden",
+      "unauthenticated",
+      "not-found",
+      "network",
+    ] as const) {
       const repo = publishRepository(
         pod.wrap({
           readRdf: async (url, options) => {

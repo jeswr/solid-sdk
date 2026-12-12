@@ -2,5 +2,12 @@
 export * from "./deck.js";
 export * from "./image.js";
 export * from "./markdown.js";
-export * from "./model.js";
+export {
+  buildDeck,
+  entities,
+  PRESENTATION_CLASS,
+  parseDeck,
+  parseDeckDocument,
+  serializeDeck,
+} from "./model.js";
 export * from "./repository.js";

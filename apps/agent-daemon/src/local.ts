@@ -18,7 +18,10 @@ export async function syncDirectory(directory: string) {
     await file.close();
   }
 }
-export async function readPrivate(path: string): Promise<string | undefined> {
+export async function readPrivate(
+  path: string,
+  maxBytes = 1024 * 1024,
+): Promise<string | undefined> {
   let file: Awaited<ReturnType<typeof open>>;
   try {
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -32,7 +35,7 @@ export async function readPrivate(path: string): Promise<string | undefined> {
       !stat.isFile() ||
       stat.mode & 0o077 ||
       stat.uid !== process.getuid?.() ||
-      stat.size > 1024 * 1024
+      stat.size > maxBytes
     )
       throw new Error("Unsafe local state");
     return await file.readFile("utf8");
@@ -91,12 +94,10 @@ export async function acquireLocalLease(directory: string, name: string, attempt
   let released = false;
   return async () => {
     if (released) return;
-    const current = await lstat(path);
-    if (current.ino !== identity.ino || current.dev !== identity.dev) {
-      await file.close();
-      throw new Error("Process lease replaced");
-    }
     try {
+      const current = await lstat(path);
+      if (current.ino !== identity.ino || current.dev !== identity.dev)
+        throw new Error("Process lease replaced");
       await unlink(path);
       await syncDirectory(directory);
     } finally {
@@ -166,17 +167,24 @@ export function createLocalState(directory: string) {
       );
     },
   };
+  // Matrix and Teams can return 1 MiB cursors. A JSON string can take six
+  // bytes per control character plus its two surrounding quotes.
+  const maxCursorBytes = 1024 * 1024;
+  const validCursor = (value: unknown): value is string =>
+    typeof value === "string" && Buffer.byteLength(value) <= maxCursorBytes;
   const checkpoints: Checkpoints = {
     async get(account) {
-      const text = await readPrivate(join(directory, `cursor-${key(account)}.json`));
+      const text = await readPrivate(
+        join(directory, `cursor-${key(account)}.json`),
+        maxCursorBytes * 6 + 2,
+      );
       if (text === undefined) return undefined;
       const cursor: unknown = JSON.parse(text);
-      if (typeof cursor !== "string") throw new Error("Invalid cursor state");
+      if (!validCursor(cursor)) throw new Error("Invalid cursor state");
       return cursor;
     },
     async put(account, cursor) {
-      if (typeof cursor !== "string" || Buffer.byteLength(cursor) > 512 * 1024)
-        throw new Error("Invalid cursor");
+      if (!validCursor(cursor)) throw new Error("Invalid cursor");
       await writePrivate(directory, `cursor-${key(account)}.json`, JSON.stringify(cursor));
     },
   };

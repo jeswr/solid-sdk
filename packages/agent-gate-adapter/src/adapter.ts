@@ -212,6 +212,41 @@ export interface InboxReceipt {
   content: JsonObject;
 }
 
+const MAX_PENDING_NOTICES = 128;
+
+/** Keep separate events in observation order, but report a persistent failure once per poll. */
+class ApprovalNotices {
+  private readonly entries = new Map<symbol | string, string>();
+  private omitted = 0;
+
+  push(message: string) {
+    this.entries.set(Symbol(), message);
+  }
+
+  condition(message: string) {
+    this.entries.set(message, message);
+  }
+
+  trim() {
+    for (const key of this.entries.keys()) {
+      if (this.entries.size <= MAX_PENDING_NOTICES) break;
+      this.entries.delete(key);
+      this.omitted++;
+    }
+  }
+
+  drain(): string[] {
+    const messages = [...this.entries.values()];
+    if (this.omitted) {
+      const noun = this.omitted === 1 ? "notice" : "notices";
+      messages.unshift(`${this.omitted} earlier approval ${noun} omitted`);
+    }
+    this.entries.clear();
+    this.omitted = 0;
+    return messages;
+  }
+}
+
 export class Adapter {
   readonly ready: Promise<void>;
   private queue: Promise<unknown> = Promise.resolve();
@@ -232,8 +267,8 @@ export class Adapter {
    * the snapshot that verified; any change of key verifies the whole prefix again.
    */
   private cached?: { key: string; value?: Committed };
-  /** Notices about statuses that could not be recovered at startup, given at the next poll. */
-  private readonly startupNotices: string[] = [];
+  /** Startup and status checks can observe an event before the operator polls. */
+  private readonly pendingNotices = new ApprovalNotices();
   /** Legacy holds whose shared request cannot be matched to the saved prompt and scope. */
   private readonly withheld = new Set<string>();
 
@@ -272,7 +307,7 @@ export class Adapter {
       const status = this.readStatus(id);
       if (!status) continue;
       const unknown = (why: string) => {
-        this.startupNotices.push(`${id}: ${why}; the status is unknown`);
+        this.pendingNotices.push(`${id}: ${why}; the status is unknown`);
         this.saveStatus(status.conversation, {
           id,
           outcome: "unknown",
@@ -311,9 +346,11 @@ export class Adapter {
       if (from !== undefined) this.saveStatus(status.conversation, status.result, { digest, from });
       else unknown(`an earlier version's status cannot be tied to one hold of ${digest}`);
     }
-    this.ready = options.prompts
-      ? Promise.resolve()
-      : this.serial(() => this.publishApprovals(this.startupNotices));
+    this.ready = (
+      options.prompts
+        ? Promise.resolve()
+        : this.serial(() => this.publishApprovals(this.pendingNotices))
+    ).finally(() => this.pendingNotices.trim());
   }
 
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -545,11 +582,12 @@ export class Adapter {
     if (isDeepStrictEqual(legacy, { ...scope, text: sidecar })) return sidecar;
   }
 
-  private removeShared(file: string, what: string, notices: string[]) {
+  private removeShared(file: string, what: string, notices: ApprovalNotices, onSuccess?: string) {
     try {
       removeEntry(file);
+      if (onSuccess) notices.push(`${what}: ${onSuccess}`);
     } catch {
-      notices.push(`${what}: could not be removed`);
+      notices.condition(`${what}: could not be removed`);
     }
   }
 
@@ -561,7 +599,7 @@ export class Adapter {
    * prompt or a new payment binding. A request entry that differs from the signed request is
    * replaced, never followed or trusted.
    */
-  private async publishApprovals(notices: string[] = [], renewedDigest?: string) {
+  private async publishApprovals(notices = new ApprovalNotices(), renewedDigest?: string) {
     const { runtime, approvals, prompts, requestKey } = this.options;
     try {
       for (const { actionDigest: digest, conversation, intent } of runtime.pendingApprovals()) {
@@ -644,7 +682,7 @@ export class Adapter {
         } catch {
           // Keep any previously signed request inactive until publication fully succeeds.
           this.withheld.add(digest);
-          notices.push(`${name}: the approval request could not be published`);
+          notices.condition(`${name}: the approval request could not be published`);
         }
       }
     } finally {
@@ -836,7 +874,7 @@ export class Adapter {
 
   status(id: string): Promise<Outcome> {
     return this.serial(async () => {
-      await this.consumeAnswers();
+      await this.consumeAnswers("status");
       return this.readStatus(id)?.result ?? { id, outcome: "stop", reason: "proposal-not-found" };
     });
   }
@@ -874,7 +912,7 @@ export class Adapter {
 
   /** Consume answers. Returns notices about approvals-folder entries and refused answers. */
   pollApprovals(): Promise<string[]> {
-    return this.serial(() => this.consumeAnswers());
+    return this.serial(() => this.consumeAnswers("poll"));
   }
 
   /**
@@ -887,7 +925,7 @@ export class Adapter {
    * prompts, claims, answers and answer markers of digests that are neither pending nor awaited
    * are then retired.
    */
-  private reconcile(notices: string[]) {
+  private reconcile(notices: ApprovalNotices) {
     const pending = new Set(this.pendingDigests());
     for (const [id, link] of [...this.awaiting]) {
       const status = this.readStatus(id);
@@ -957,7 +995,7 @@ export class Adapter {
   }
 
   /** Retire everything kept for digests that are neither pending nor awaited. */
-  private sweep(pending: ReadonlySet<string>, notices: string[]) {
+  private sweep(pending: ReadonlySet<string>, notices: ApprovalNotices) {
     const { approvals, stateDir } = this.options;
     const awaited = new Set([...this.awaiting.values()].map((link) => link.digest));
     const live = (digest: string) => pending.has(digest) || awaited.has(digest);
@@ -970,7 +1008,7 @@ export class Adapter {
         setRequestWithheld(approvals, digest, false);
         this.withheld.delete(digest);
       } catch {
-        notices.push(`${digest}.withheld: could not be removed`);
+        notices.condition(`${digest}.withheld: could not be removed`);
       }
     }
     // A request or prompt that a claimed answer still names is kept with it.
@@ -999,8 +1037,12 @@ export class Adapter {
     }
     for (const digest of answeredDigests(approvals)) {
       if (live(digest)) continue;
-      notices.push(`${digest}.answer.jws: removed an answer for an action that is not waiting`);
-      this.removeShared(answerPath(approvals, digest), `${digest}.answer.jws`, notices);
+      this.removeShared(
+        answerPath(approvals, digest),
+        `${digest}.answer.jws`,
+        notices,
+        "removed an answer for an action that is not waiting",
+      );
     }
     for (const name of readdirSync(this.answersDir)) {
       const marker = this.marker(name);
@@ -1039,8 +1081,17 @@ export class Adapter {
     writeLocal(join(this.answersDir, name), JSON.stringify({ digest, state }));
   }
 
-  private async consumeAnswers(): Promise<string[]> {
-    const notices: string[] = this.startupNotices.splice(0);
+  private async consumeAnswers(source: "status" | "poll"): Promise<string[]> {
+    try {
+      await this.collectAnswers(this.pendingNotices);
+      return source === "poll" ? this.pendingNotices.drain() : [];
+    } finally {
+      // Bound what survives a status check or failed poll, never a successful poll's own output.
+      this.pendingNotices.trim();
+    }
+  }
+
+  private async collectAnswers(notices: ApprovalNotices): Promise<void> {
     const { runtime, approvals } = this.options;
     await this.publishApprovals(notices);
     this.reconcile(notices);
@@ -1054,28 +1105,28 @@ export class Adapter {
       if (!this.isPending(digest) || !this.activeRequest(digest)) continue;
       await this.consume(digest, conversation, claimAnswer(approvals, digest), notices);
     }
-    return notices;
   }
 
   private async consume(
     digest: string,
     conversation: string,
     claimed: ClaimedAnswer,
-    notices: string[],
+    notices: ApprovalNotices,
   ) {
     const { runtime, approvals } = this.options;
     const name = `${digest}.answer.jws`;
     if (claimed.state === "none") return;
     if (claimed.state === "unreadable") {
-      notices.push(`${name}: removed an unreadable answer entry`);
-      this.removeShared(claimed.claim ?? answerPath(approvals, digest), name, notices);
+      this.removeShared(
+        claimed.claim ?? answerPath(approvals, digest),
+        name,
+        notices,
+        "removed an unreadable answer entry",
+      );
       return;
     }
     const { claim } = claimed;
-    const refuse = (why: string) => {
-      notices.push(`${name}: ${why}`);
-      this.removeShared(claim, name, notices);
-    };
+    const refuse = (why: string) => this.removeShared(claim, name, notices, why);
     const active = this.activeRequest(digest);
     const from = this.occurrence(digest);
     const jws = canonicalCompact(claimed.jws);
@@ -1112,7 +1163,7 @@ export class Adapter {
     const uncertain = (why: string) => {
       // The claim and the in-flight marker stay: the next poll submits the answer again while
       // the same hold waits, or the saved record settles it.
-      notices.push(`${name}: ${why}; the answer is kept and retried`);
+      notices.condition(`${name}: ${why}; the answer is kept and retried`);
       for (const id of ids)
         this.saveStatus(
           conversation,

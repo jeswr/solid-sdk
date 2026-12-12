@@ -96,6 +96,16 @@ does not prove the original resource is readable. The caller controls any retry;
 the helper never reads data or calls login. Extension rejections propagate, and
 a missing callable capability rejects with `RequestAccessUnavailableError`.
 
+## Saving an editable form
+
+Keep the inputs to `jeswr-shacl-form` stable while `save()` validates the draft. Replacing
+`shapes`, `values` or `resolveOptions` with an equivalent object still reloads the graphs.
+The task, contact and bookmark forms supply fresh graph sources each time they rerender.
+
+If the graphs reload or the `mergeSave` callback changes during validation, `save()` resolves
+to `false` without starting a write. A write that has already started can still complete
+against its original target.
+
 ## Key API
 
 - Reads: `DataController`, conditional `read`, `listContainer`, and four typed error classes.

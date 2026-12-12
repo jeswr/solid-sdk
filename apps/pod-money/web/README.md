@@ -81,8 +81,21 @@ pnpm exec biome check apps/pod-money/web/src apps/pod-money/web/scripts apps/pod
 pnpm --filter @jeswr/app-pod-money run coverage
 ```
 
-`npm run test:e2e` starts a fresh local CSS and Vite, seeds an account, Type Index
-and private finance ledger, drives the real popup sign-in, checks the account and
-transaction rows, and verifies that ambient fetch still receives 401/403. It
-requires the local CSS package and a Playwright Chromium installation. Seeded
-credentials and Playwright output are ignored by git.
+Run `pnpm --filter @jeswr/pod-money-web test:e2e` from the workspace root for
+the loopback development flow. Vite and an in-memory Community Solid Server
+(CSS) use ports 5173 and 3000. The test signs in through the popup, checks the
+synthetic account and twelve transactions, reloads as the same WebID, signs out
+and reloads again. Each private ledger read must receive one challenge and one
+successful DPoP retry. Ambient fetch must always receive 401.
+
+`pnpm --filter @jeswr/pod-money-web test:e2e:https` builds Money into a
+temporary directory and serves it and CSS over HTTPS on loopback ports 4173
+and 3443. It checks that CSS resolves the generated client document, verifies
+the popup callback and rejects dynamic registration. The one-day certificate
+is local to this test. No system trust settings change.
+
+Both projects require Playwright Chromium, Unix sockets and the workspace's
+pinned CSS 7.2.0 installation in `tools/storage-conformance`. The HTTPS project
+also needs OpenSSL. The tests use disposable accounts and disable tracing to
+keep the sign-in exchange out of saved traces. Run the development project
+separately from Health because they share ports.

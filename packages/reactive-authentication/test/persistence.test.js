@@ -12,8 +12,8 @@ before(async () => {
   rs = await startSolidStorage(op);
 });
 after(async () => {
-  await rs.close();
-  await op.close();
+  await rs?.close();
+  await op?.close();
 });
 
 /** A "page load": fresh providers over the same IndexedDB namespace; records what reaches the session store. */
