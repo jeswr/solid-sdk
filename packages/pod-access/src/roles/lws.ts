@@ -6,12 +6,14 @@ import { StorageError } from "@jeswr/storage-client";
 import { iri, type ListedRecord, lwsCore } from "../lws.js";
 import type { Notify } from "../notify.js";
 import { agentUrl } from "../requests-solid/http.js";
-import type { AccessGrant, AccessMode, AccessRequest } from "../types.js";
+import type { AccessGrant, AccessMode, AccessRequest, LwsReadEvidence } from "../types.js";
 import { type Announcement, deliver } from "./announce.js";
 import { roleError } from "./errors.js";
 import { rolesToModes } from "./mapping.js";
-import { endpointPrefix, foldTarget, isCanonicalTarget } from "./targets.js";
+import { isCanonicalTarget, isReservedTarget, reservedTargets } from "./targets.js";
 import type { AgentRef, ResourceKind, Role, RoleGrant, SetGrantsResult } from "./types.js";
+
+export { isReservedTarget, reservedTargets } from "./targets.js";
 
 const PUBLIC = "http://xmlns.com/foaf/0.1/Agent";
 
@@ -36,7 +38,7 @@ export interface LwsKeptGrant {
   reason: "comments-only" | "unprojected";
 }
 /** Grants on one resource as roles, with an opaque version token over the records read. */
-export interface LwsGrantSnapshot {
+export interface LwsGrantSnapshot extends Partial<LwsReadEvidence> {
   readonly url: string;
   grants: RoleGrant[];
   readonly version: string;
@@ -75,29 +77,6 @@ interface Group {
   expires?: Date;
 }
 
-/**
- * The storage's own access grant and request service endpoints, when advertised, as
- * `endpointPrefix` forms (no query, fragment, path parameters or trailing slash; unreserved
- * escapes decoded; case folded).
- */
-export function reservedTargets(storage: StorageClient): string[] {
-  const out: string[] = [];
-  for (const kind of ["accessGrants", "accessRequests"] as const) {
-    const feature = storage.features[kind];
-    if (feature.state === "available" && feature.detail.endpoint !== undefined)
-      out.push(endpointPrefix(feature.detail.endpoint));
-  }
-  return out;
-}
-/**
- * A service endpoint (with or without its trailing slash) or anything under it: a grant there
- * could create or alter grants. Pass canonical targets (`isCanonicalTarget`); the comparison is
- * case-insensitive, as on case-insensitive backends.
- */
-export function isReservedTarget(target: string, reserved: readonly string[]): boolean {
-  const lower = foldTarget(target);
-  return reserved.some((endpoint) => lower === endpoint || lower.startsWith(`${endpoint}/`));
-}
 /** Refuse a target spelled other than canonically (see `isCanonicalTarget`). */
 export function canonicalTarget(target: string): void {
   if (!isCanonicalTarget(target))
@@ -261,25 +240,55 @@ function unshown(s: State, options: LwsRolesOptions): LwsKeptGrant[] {
   return result;
 }
 
-async function load(c: Core, url: string, options: LwsRolesOptions): Promise<State> {
+function validateScope(c: Core, url: string, options: LwsRolesOptions): void {
   c.service("accessGrants");
   c.scoped(url);
   if (options.commentsContainer !== undefined) c.scoped(options.commentsContainer);
-  return state((await c.records("AccessGrant")) as Strict[], url, options);
+}
+
+async function load(c: Core, url: string, options: LwsRolesOptions): Promise<State> {
+  validateScope(c, url, options);
+  return state(await c.records("AccessGrant"), url, options);
 }
 
 /**
  * Read one resource's LWS grants as roles. Every record targets exact resources, so rows are
  * never inherited; `source` is the grant record. Modes that fit no role (Delete, Create alone,
  * Modify without Create) are omitted, never rounded up. `unshown` names each agent holding such
- * access, or comments-container access its rows do not account for.
+ * access, or comments-container access its rows do not account for. With `allowPartial`, a
+ * partial listing keeps the known rows for display and has no usable write version.
  */
+export function readLwsGrants(
+  url: string,
+  options: LwsRolesOptions & { allowPartial: true },
+): Promise<LwsGrantSnapshot & LwsReadEvidence>;
+export function readLwsGrants(
+  url: string,
+  options: LwsRolesOptions & { allowPartial?: boolean },
+): Promise<LwsGrantSnapshot>;
 export async function readLwsGrants(
   url: string,
-  options: LwsRolesOptions,
+  options: LwsRolesOptions & { allowPartial?: boolean },
 ): Promise<LwsGrantSnapshot> {
-  const s = await load(core(options), url, options);
-  return { url, grants: project(s, options), version: s.version, unshown: unshown(s, options) };
+  const c = core(options);
+  validateScope(c, url, options);
+  const { records, ...evidence } =
+    options.allowPartial === true
+      ? await c.listRecords("AccessGrant")
+      : { records: await c.records("AccessGrant") };
+  const s = state(
+    records.filter((record): record is Strict => record.grants !== null),
+    url,
+    options,
+  );
+  return {
+    url,
+    grants: project(s, options),
+    // A strict version is always a JSON array, so even a version-only baseline cannot match.
+    version: "partial" in evidence && evidence.partial ? "partial" : s.version,
+    unshown: unshown(s, options),
+    ...evidence,
+  };
 }
 
 interface Desired {

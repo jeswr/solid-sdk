@@ -2,7 +2,7 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { Term } from "@rdfjs/types";
 import { DataFactory } from "n3";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   bob,
   fixture,
@@ -379,11 +379,15 @@ for (const model of ["wac", "acp"] as const)
     expect((await addGrant([resource], selection("commenter"), options)).failed).toEqual([]);
     expect(mem.writes().filter((w) => w.url === endpoint)).toHaveLength(1);
     failComments = true;
+    const notifier = vi.fn(async () => ({ delivered: true, inbox: "https://bob.example/inbox/" }));
+    const notifying = { ...options, notify: true, notifier };
     expect(
-      (await removeGrant([resource], selection().agent, options)).failed[0]?.error,
+      (await removeGrant([resource], selection().agent, notifying)).failed[0]?.error,
     ).toMatchObject({ code: "conflict" });
     failComments = false;
-    expect((await removeGrant([resource], selection().agent, options)).failed).toEqual([]);
+    expect((await removeGrant([resource], selection().agent, notifying)).failed).toEqual([]);
+    // The failed URL never announces, and a retry only cleans up comments.
+    expect(notifier).not.toHaveBeenCalled();
     expect(mem.writes().filter((w) => w.url === endpoint)).toHaveLength(2);
     const count = mem.writes().length;
     expect((await removeGrant([resource], selection().agent, options)).failed).toEqual([]);
@@ -480,7 +484,23 @@ it("keeps inherited comments while removing direct Read, and refuses to discard 
   properties(auth, inherited).add(`${ACL}mode`, `${ACL}Append`);
   mem.attach(parent, await serialize(inherited));
   const options = { ...mem.options, webId: owner, commentsContainer: comments };
-  expect((await removeGrant([resource], selection().agent, options)).failed).toEqual([]);
+  const notifier = vi.fn(async () => ({ delivered: true, inbox: "https://bob.example/inbox/" }));
+  const result = await removeGrant([resource], selection().agent, {
+    ...options,
+    notify: true,
+    notifier,
+  });
+  expect(result.failed).toEqual([]);
+  expect(result.notification.deliveries).toMatchObject([
+    { outcome: "removed", role: "commenter", inheritedComments: true },
+  ]);
+  expect(notifier).toHaveBeenCalledWith(
+    bob,
+    expect.objectContaining({
+      summary:
+        "Your direct commenter role on this resource was removed. You still have inherited access to comments.",
+    }),
+  );
   expect(mem.writes()).toHaveLength(1);
   expect(mem.writes()[0]?.url).toBe(`${resource}.acl`);
   const own = memoryAccess();

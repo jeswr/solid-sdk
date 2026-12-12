@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.3-Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
@@ -92,9 +93,9 @@ export interface RolesOptions extends RoleContext {
   root?: string;
 }
 /**
- * `notify: true` announces each new or changed WebID role on a resource whose writes completed
- * (`setGrants`, `addGrant`), after all writes, through the required `notifier`. `message` becomes
- * the notification's content.
+ * `notify: true` announces new or changed WebID roles (setGrants, addGrant), direct role
+ * removals (removeGrant) and changes per folder scope (setScopedGrants). Delivery through the
+ * required notifier follows all writes, for applied URLs only. `message` becomes the content.
  */
 export interface GrantMutationOptions extends RolesOptions {
   webId: string;
@@ -111,7 +112,16 @@ export interface GrantMutationOptions extends RolesOptions {
 export interface ShareDelivery {
   url: string;
   agent: string;
+  /** The granted role, or the former direct role for a removal. */
   role: Role;
+  /** Present on removeGrant and setScopedGrants. "inherited" means a direct role was
+   * removed but the same WebID still has inherited permissions in that scope. */
+  outcome?: "granted" | "removed" | "inherited";
+  scope?: "resource" | "folder-and-contents" | "folder" | "contents";
+  /** The remaining inherited role, when those permissions express a role. */
+  inheritedRole?: Role;
+  /** The WebID still has inherited access to the separate comments container. */
+  inheritedComments?: true;
   result: NotifyResult;
 }
 /** Optional read-modify-write baseline; a version map must cover every selected URL. */
@@ -141,7 +151,7 @@ export interface SetGrantsResult {
     message?: string;
     /** True only when at least one announcement was sent and every one was delivered. */
     delivered: boolean;
-    /** Present when `notify` was requested: one entry per announced (agent, resource). */
+    /** Present when requested, one entry per announced (agent, resource, scope). */
     deliveries?: ShareDelivery[];
   };
 }

@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.3-Astra -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 
@@ -26,6 +27,18 @@ selected records before any deletion; refuse envelopes spanning other resources,
 for agent/public selector revocation. Preserve public/modify/create/delete distinctions and
 snapshot mutable inputs before the first await. No retry or automatic request approval.
 
+The factory overload taking a definite `storageId` returns `AccessClientWithListings`.
+Keep `requests()` strict. Its opt-in
+`requests({ allowPartial: true })` reports complete envelopes and `LwsReadEvidence`
+(`partial`, `issues`, `truncated`). `listLwsRequests` always includes the same evidence.
+Each request reader in this display mode stops at MAX_LWS_REQUESTS records or issues.
+Report bad records, containers, duplicates, unsafe or self-referencing members and late
+page errors. Never echo an unsafe URL. Failure to open the service still rejects.
+`readLwsGrants(url, { ...options, allowPartial: true })` returns known roles and unshown
+agents with the same evidence. A partial result leaves access unknown, even when empty.
+Its version must never match a complete snapshot. Keep defaults, effective access,
+revocation and all grant and approval planning on the strict decoder.
+
 LWS roles (`./roles`): `readLwsGrants`/`setLwsGrants` map viewer=read, editor=read+modify+create
 (chatroom read+create), commenter=read plus create on the comments container; manager is
 unsupported. Never round Delete or partial actions up to a role or delete them silently; revoke
@@ -37,6 +50,9 @@ same agents at read time (`comments-only`, `unprojected`), so a UI can show them
 access services (`reserved-target`, slash and slashless), on non-canonical targets
 (`isCanonicalTarget`, `non-canonical`: also path parameters and Windows aliases; endpoints are
 compared via `endpointPrefix`), or to agent classes (reuse `agentUrl`, http and https).
+Compare both endpoints and targets with whole `~` path segments removed, including
+encoded spellings, even for direct `share`. Never rewrite the I/O URL. Apply the same
+reservation to comments containers, request listing and decisions.
 `listLwsRequests` is tolerant and capped (the request service is attacker-writable: bad records
 and containers are `unreadable`, never a thrown listing; `truncated` past MAX_LWS_REQUESTS);
 `decideLwsRequest(entry, …)` reads only that record and must re-check the listed `version` and refuse `conflict` on any change, never

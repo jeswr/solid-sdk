@@ -1,0 +1,232 @@
+// AUTHORED-BY Codex GPT-6.3-Astra
+import { type AuthFetch, StorageError } from "@jeswr/storage-client";
+import { createLwsBackend } from "@jeswr/storage-client/lws";
+import { describe, expect, it, vi } from "vitest";
+import { lwsSetup } from "../../test/lws-roles-helpers.js";
+import { required } from "../../test/roles-helpers.js";
+import { createAccessClient } from "../index.js";
+import {
+  decideLwsRequest,
+  listLwsRequests,
+  MAX_LWS_REQUESTS,
+  readLwsGrants,
+  setLwsGrants,
+} from "./index.js";
+
+const bob = "https://id.example/bob";
+const carol = "https://id.example/carol";
+const allowPartial = { allowPartial: true } as const;
+
+describe("explicit partial LWS listings", () => {
+  it("preserves both sides of a malformed request and flags containers without granting from them", async () => {
+    const s = await lwsSetup();
+    const client = createAccessClient(s.options);
+    const ask = (access: unknown[]) => s.seed(s.doc(access, "AccessRequest"), s.requests);
+    const first = await ask([s.policy(bob, [s.target, s.other])]);
+    const bad = await ask([s.policy(), s.policy(carol, [s.other], ["unknown"])]);
+    const box = (await s.memory.create(s.requests, null, { kind: "container" })).url;
+    const last = await ask([s.policy(carol, [s.other], ["modify"])]);
+    await expect(client.requests()).rejects.toBeInstanceOf(StorageError);
+    const listing = await client.requests(allowPartial);
+    expect(listing.partial).toBe(true);
+    expect(listing.truncated).toBe(false);
+    expect(listing.requests).toHaveLength(3);
+    expect(listing.requests).toEqual(
+      expect.arrayContaining([
+        { id: first, target: s.target, agent: bob, modes: ["read"] },
+        { id: first, target: s.other, agent: bob, modes: ["read"] },
+        { id: last, target: s.other, agent: carol, modes: ["write"] },
+      ]),
+    );
+    expect(listing.issues).toHaveLength(2);
+    expect(listing.issues).toEqual(
+      expect.arrayContaining([
+        { id: bad, reason: "unreadable" },
+        { id: box, reason: "container" },
+      ]),
+    );
+    const roles = await listLwsRequests(s.options);
+    expect(roles.partial).toBe(true);
+    expect(roles.issues).toEqual(listing.issues);
+    expect(roles.requests).toContainEqual(
+      expect.objectContaining({ id: bad, status: "unreadable" }),
+    );
+    expect(s.storage.create).not.toHaveBeenCalled();
+    expect(s.storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("caps the opt-in raw listing and reports the omitted records", async () => {
+    const s = await lwsSetup();
+    for (let i = 0; i <= MAX_LWS_REQUESTS; i++)
+      await s.seed(s.doc([s.policy()], "AccessRequest"), s.requests);
+    const listing = await createAccessClient(s.options).requests(allowPartial);
+    expect(listing).toMatchObject({ partial: true, truncated: true, issues: [] });
+    expect(listing.requests).toHaveLength(MAX_LWS_REQUESTS);
+    expect(s.storage.read).toHaveBeenCalledTimes(MAX_LWS_REQUESTS);
+  });
+
+  it("distinguishes a duplicate at the record limit from another unread request", async () => {
+    const s = await lwsSetup();
+    for (let i = 0; i < MAX_LWS_REQUESTS; i++)
+      await s.seed(s.doc([s.policy()], "AccessRequest"), s.requests);
+    s.storage.listAll.mockImplementation(async function* (url) {
+      yield* s.memory.listAll(url);
+      for await (const entry of s.memory.listAll(url)) {
+        yield entry;
+        break;
+      }
+    });
+    const listing = await listLwsRequests(s.options);
+    expect(listing.requests).toHaveLength(MAX_LWS_REQUESTS);
+    expect(listing).toMatchObject({
+      partial: true,
+      truncated: false,
+      issues: [{ id: listing.requests[0]?.id, reason: "duplicate" }],
+    });
+    expect(s.storage.read).toHaveBeenCalledTimes(MAX_LWS_REQUESTS);
+  });
+
+  it("bounds invalid members even when they would never consume the read budget", async () => {
+    const s = await lwsSetup();
+    await s.seed(s.doc([s.policy()], "AccessRequest"), s.requests);
+    s.storage.listAll.mockImplementation(async function* (url) {
+      for await (const entry of s.memory.listAll(url)) {
+        for (let i = 0; i < MAX_LWS_REQUESTS; i++) yield { ...entry, url };
+        yield entry;
+      }
+    });
+    const listing = await listLwsRequests(s.options);
+    expect(listing).toMatchObject({ partial: true, truncated: true, requests: [] });
+    expect(listing.issues).toHaveLength(MAX_LWS_REQUESTS);
+    expect(s.storage.read).not.toHaveBeenCalled();
+  });
+
+  it("does not fetch invalid members or repeat reads, and never echoes an unsafe URL", async () => {
+    const s = await lwsSetup();
+    const good = await s.seed(s.doc([s.policy()], "AccessRequest"), s.requests);
+    const foreign = "https://elsewhere.example/foreign";
+    s.storage.listAll.mockImplementation(async function* (url) {
+      for await (const entry of s.memory.listAll(url)) {
+        yield { ...entry, url: foreign };
+        yield { ...entry, url };
+        yield entry;
+        yield entry;
+      }
+    });
+    const listing = await listLwsRequests(s.options);
+    expect(listing.requests).toMatchObject([{ id: good, status: "pending" }]);
+    expect(listing).toMatchObject({
+      partial: true,
+      truncated: false,
+      issues: [
+        { reason: "invalid-member" },
+        { reason: "invalid-member" },
+        { id: good, reason: "duplicate" },
+      ],
+    });
+    expect(JSON.stringify(listing)).not.toContain(foreign);
+    expect(s.storage.read.mock.calls.map(([url]) => url)).toEqual([good]);
+    await expect(createAccessClient(s.options).requests()).rejects.toMatchObject({ code: "scope" });
+  });
+
+  it("keeps earlier pages when a real backend rejects a malformed next page", async () => {
+    const s = await lwsSetup();
+    const member = `${s.requests}valid`;
+    const next = `${s.requests}?page=2`;
+    const fetch = vi.fn<AuthFetch>(async (input) => {
+      const url = String(input);
+      const headers = new Headers({ "content-type": "application/lws+json" });
+      if (url === member) return Response.json(s.doc([s.policy()], "AccessRequest"), { headers });
+      if (url === s.requests) headers.set("link", `<${next}>; rel="next"`);
+      return Response.json(
+        { type: "Container", items: url === next ? [{ id: 3 }] : [{ id: member }] },
+        { headers },
+      );
+    });
+    const storage = createLwsBackend({
+      root: s.storage.root,
+      storage: s.options.storageId,
+      features: s.storage.features,
+      fetch,
+    });
+    const options = { ...s.options, storage };
+    const listing = await listLwsRequests(options);
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([s.requests, member, next]);
+    expect(listing).toMatchObject({
+      requests: [{ id: member, status: "pending" }],
+      partial: true,
+      truncated: false,
+      issues: [{ reason: "listing-failed" }],
+    });
+    await expect(createAccessClient(options).requests()).rejects.toMatchObject({
+      code: "invalid-response",
+    });
+  });
+
+  it("propagates failure to open the service even for a display read", async () => {
+    const s = await lwsSetup();
+    s.storage.listAll.mockImplementation(() => {
+      throw new Error("service offline");
+    });
+    await expect(listLwsRequests(s.options)).rejects.toThrow("service offline");
+    await expect(readLwsGrants(s.target, { ...s.options, ...allowPartial })).rejects.toThrow(
+      "service offline",
+    );
+  });
+
+  it("keeps known roles and unshown agents, but never uses an incomplete grant listing to edit", async () => {
+    const s = await lwsSetup();
+    const good = await s.seed();
+    const bad = await s.seed({ bad: true });
+    await s.seed(s.doc([s.policy(carol, [s.comments], ["create"])]));
+    const options = { ...s.options, commentsContainer: s.comments };
+    const client = createAccessClient({ ...options, identity: () => bob });
+    await expect(readLwsGrants(s.target, options)).rejects.toBeInstanceOf(StorageError);
+    const snapshot = await readLwsGrants(s.target, { ...options, ...allowPartial });
+    expect(snapshot).toMatchObject({
+      partial: true,
+      issues: [{ id: bad, reason: "unreadable" }],
+      grants: [{ source: good, role: "viewer", agent: { type: "webid", id: bob } }],
+      unshown: [{ agent: { type: "webid", id: carol }, reason: "comments-only" }],
+    });
+    await expect(client.effective(s.target)).rejects.toBeInstanceOf(StorageError);
+    await expect(client.revoke(s.target, bob)).rejects.toBeInstanceOf(StorageError);
+    expect((await setLwsGrants([s.target], [], options)).failed).toHaveLength(1);
+    await s.seed(s.doc([s.policy()], "AccessRequest"), s.requests);
+    const [request] = (await listLwsRequests(options)).requests;
+    await expect(
+      decideLwsRequest(required(request), { approve: true }, options),
+    ).rejects.toBeInstanceOf(StorageError);
+    expect(s.storage.create).not.toHaveBeenCalled();
+    expect(s.storage.delete).not.toHaveBeenCalled();
+
+    // A fresh complete read can have exactly the same relevant validators as the partial one.
+    await s.memory.delete(bad, { ifMatch: required((await s.memory.read(bad)).etag ?? undefined) });
+    const full = await readLwsGrants(s.target, { ...options, ...allowPartial });
+    expect(full).toMatchObject({
+      partial: false,
+      issues: [],
+      grants: snapshot.grants,
+      unshown: snapshot.unshown,
+    });
+    expect(full.version).toBe((await readLwsGrants(s.target, options)).version);
+    expect(snapshot.version).not.toBe(full.version);
+    for (const expected of [snapshot, { [s.target]: snapshot.version }]) {
+      const write = await setLwsGrants([s.target], [], { ...options, expected });
+      expect(write.failed).toMatchObject([{ error: { code: "conflict" } }]);
+    }
+    expect(s.storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("marks an empty projection unknown when the only grant record could not be read", async () => {
+    const s = await lwsSetup();
+    const id = await s.seed();
+    s.storage.read.mockRejectedValueOnce(new Error("offline"));
+    expect(await readLwsGrants(s.target, { ...s.options, ...allowPartial })).toMatchObject({
+      partial: true,
+      grants: [],
+      unshown: [],
+      issues: [{ id, reason: "unreadable" }],
+    });
+  });
+});

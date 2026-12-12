@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.3-Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
@@ -661,11 +662,9 @@ export async function setGrants(
     if (seen.has(key)) throw roleError("invalid-response", "", "Duplicate role grant");
     seen.add(key);
   }
-  const announcements: Announcement[] = [];
-  const result = await applyBatch(urls, options, (url) =>
+  return applyBatch(urls, options, (url, announcements) =>
     prepare(url, grants, options, undefined, (a) => announcements.push(a)),
   );
-  return announced(result, announcements, options);
 }
 /** Deliver the batch's announcements once every write has run; failures stay values. */
 async function announced(
@@ -689,6 +688,7 @@ async function prepareAgent(
   agent: AgentRef,
   options: GrantMutationOptions,
   grant?: RoleGrant,
+  announcements: Announcement[] = [],
 ): Promise<Write[]> {
   const snapshot = await load(url, options);
   requireFolderScope(snapshot, options);
@@ -737,6 +737,24 @@ async function prepareAgent(
   const writes: Write[] = [];
   const write = await plan(snapshot, desired, options, agent);
   if (write) writes.push(write);
+  const inheritedComments =
+    !grant && comments
+      ? rows(
+          comments,
+          comments.documents.filter((doc) => doc !== comments.own),
+        ).get(key)
+      : undefined;
+  // Only a resource role removed by this call warrants a resource notice. A retry that
+  // just cleans up an orphan comments permission must not announce a second removal.
+  if (!grant && write && beforeRole && announceable(agent, options.webId))
+    announcements.push({
+      url,
+      agent: agent.id,
+      role: beforeRole,
+      scope: folderScope(snapshot, options) ? "folder-and-contents" : "resource",
+      outcome: "removed",
+      ...(inheritedComments && { inheritedComments: true }),
+    });
   if (
     comments &&
     (grant?.role === "commenter" ||
@@ -748,15 +766,7 @@ async function prepareAgent(
     const modes = new Set(previous?.modes);
     if (grant) modes.add("append");
     else {
-      if (
-        rows(
-          comments,
-          comments.documents.filter((doc) => doc !== comments.own),
-        )
-          .get(key)
-          ?.modes.has("append")
-      )
-        return writes;
+      if (inheritedComments?.modes.has("append")) return writes;
       if (modes.has("write"))
         throw roleError(
           "unsupported",
@@ -779,15 +789,13 @@ export async function addGrant(
 ): Promise<SetGrantsResult> {
   validateMetadata(grant);
   requireNotifier(options);
-  const announcements: Announcement[] = [];
-  const result = await applyBatch(urls, options, async (url) => {
+  return applyBatch(urls, options, async (url, announcements) => {
     const writes = await prepareAgent(url, grant.agent, options, grant);
     // addGrant only writes when it adds or raises this agent's role.
     if (writes.length && announceable(grant.agent, options.webId))
       announcements.push({ url, agent: grant.agent.id, role: grant.role });
     return writes;
   });
-  return announced(result, announcements, options);
 }
 /**
  * Plan `addGrant` for each URL without writing: throws the first refusal (`owner-lockout`,
@@ -808,7 +816,12 @@ export async function removeGrant(
   agent: AgentRef,
   options: GrantMutationOptions,
 ): Promise<SetGrantsResult> {
-  return applyBatch(urls, options, (url) => prepareAgent(url, agent, options));
+  requireNotifier(options);
+  const principal = { ...agent };
+  const mutation = { ...options };
+  return applyBatch(urls, mutation, (url, announcements) =>
+    prepareAgent(url, principal, mutation, undefined, announcements),
+  );
 }
 type Scope = "folder" | "contents";
 const SCOPES: readonly Scope[] = ["folder", "contents"];
@@ -926,6 +939,7 @@ async function prepareScoped(
   url: string,
   selection: ScopedGrantSelection,
   options: GrantMutationOptions & { expected?: ScopedGrantSnapshot },
+  announcements: Announcement[],
 ): Promise<Write[]> {
   requireScopedFolder(url, options);
   const snapshot = await load(url, options);
@@ -1051,6 +1065,30 @@ async function prepareScoped(
           snapshot.ownUrl,
           "Serialized roles differ from the plan",
         );
+    if (options.notify !== true) continue;
+    for (const key of changed) {
+      const agent = agentOf(key);
+      const before = plans[scope].current.get(key);
+      const next = after.get(key);
+      if (
+        !announceable(agent, options.webId) ||
+        sameModes(before?.modes ?? empty, next?.modes ?? empty)
+      )
+        continue;
+      // Project direct and ancestor modes separately. The role on a displayed inherited
+      // row includes the direct contribution that this edit may just have removed.
+      const remaining = !next && inherited.get(key);
+      const inheritedRole = remaining && role(remaining, snapshot.model, options);
+      announcements.push({
+        url,
+        agent: agent.id,
+        scope,
+        // desiredScope refuses changes to unprojectable direct rules.
+        role: role((next ?? before) as Row, snapshot.model, options) as Role,
+        outcome: next ? "granted" : remaining ? "inherited" : "removed",
+        ...(inheritedRole && { inheritedRole }),
+      });
+    }
   }
   return [
     {
@@ -1072,12 +1110,15 @@ export async function setScopedGrants(
   selection: ScopedGrantSelection,
   options: GrantMutationOptions & { expected?: ScopedGrantSnapshot },
 ): Promise<SetGrantsResult> {
+  requireNotifier(options);
   if ("securing" in options || "ownOnly" in options)
     throw roleError("unsupported", url, "Scoped edits do not accept securing or ownOnly");
-  // Refuse malformed selections before any request, as setGrants does.
+  // Bind the validated recipients and baseline to this edit before the first read.
+  const selected: ScopedGrantSelection = { folder: [], contents: [] };
   for (const scope of SCOPES) {
     const seen = new Set<string>();
-    for (const grant of selection[scope]) {
+    for (const input of selection[scope]) {
+      const grant = { ...input, agent: { ...input.agent } };
       validateMetadata(grant);
       // Comments need a comments container, which this path refuses.
       if (grant.role === "commenter" && !grant.inherited)
@@ -1085,15 +1126,20 @@ export async function setScopedGrants(
       const id = `${agentKey(grant.agent)}:${grant.inherited}:${grant.inherited ? grant.source : ""}`;
       if (seen.has(id)) throw roleError("invalid-response", url, "Duplicate role grant");
       seen.add(id);
+      selected[scope].push(grant);
     }
   }
-  return applyBatch([url], options, (target) => prepareScoped(target, selection, options));
+  const mutation = { ...options, ...(options.expected && { expected: { ...options.expected } }) };
+  return applyBatch([url], mutation, (target, announcements) =>
+    prepareScoped(target, selected, mutation, announcements),
+  );
 }
 async function applyBatch(
   urls: string[],
   options: GrantMutationOptions,
-  prepareUrl: (url: string) => Promise<Write[]>,
+  prepareUrl: (url: string, announcements: Announcement[]) => Promise<Write[]>,
 ): Promise<SetGrantsResult> {
+  const announcements: Announcement[] = [];
   const result: SetGrantsResult = {
     applied: [],
     failed: [],
@@ -1106,7 +1152,7 @@ async function applyBatch(
   const plans: { url: string; writes: Write[] }[] = [];
   for (const url of new Set(urls)) {
     try {
-      plans.push({ url, writes: await prepareUrl(url) });
+      plans.push({ url, writes: await prepareUrl(url, announcements) });
     } catch (error) {
       if (
         typeof error === "object" &&
@@ -1141,5 +1187,5 @@ async function applyBatch(
       result.failed.push({ url, error });
     }
   }
-  return result;
+  return announced(result, announcements, options);
 }

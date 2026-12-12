@@ -4,7 +4,7 @@
 import { StorageError } from "@jeswr/storage-client";
 import type { ListedRecord } from "../lws.js";
 import { agentUrl } from "../requests-solid/http.js";
-import type { AccessMode } from "../types.js";
+import type { AccessMode, LwsReadEvidence } from "../types.js";
 import { roleError } from "./errors.js";
 import {
   core,
@@ -17,8 +17,7 @@ import {
 import { isCanonicalTarget } from "./targets.js";
 import type { ResourceKind, Role, RoleError } from "./types.js";
 
-/** Most request records one listing reads; more are reported as `truncated`. */
-export const MAX_LWS_REQUESTS = 100;
+export { MAX_LWS_REQUESTS } from "../lws.js";
 
 const PUBLIC = "http://xmlns.com/foaf/0.1/Agent";
 
@@ -58,9 +57,9 @@ export type LwsRequestEntry =
       version: string;
     };
 /** A bounded listing of the request service. */
-export interface LwsRequestListing {
+export interface LwsRequestListing extends Partial<LwsReadEvidence> {
   requests: LwsRequestEntry[];
-  /** More than MAX_LWS_REQUESTS members are listed; only the first were read. */
+  /** The reader stopped at the record or issue limit (MAX_LWS_REQUESTS each). */
   truncated: boolean;
 }
 export interface LwsDecision {
@@ -167,11 +166,13 @@ function entry(record: ListedRecord, reserved: readonly string[]): LwsRequestEnt
  * different constraints is listed as `unreadable` instead of failing the listing: anyone may
  * write to the request service. When `truncated`, reach a known request with `readLwsRequest`.
  */
-export async function listLwsRequests(options: LwsRolesOptions): Promise<LwsRequestListing> {
+export async function listLwsRequests(
+  options: LwsRolesOptions,
+): Promise<LwsRequestListing & LwsReadEvidence> {
   const c = core(options);
-  const { records, truncated } = await c.listRequestRecords(MAX_LWS_REQUESTS);
+  const { records, ...evidence } = await c.listRecords("AccessRequest");
   const reserved = reservedTargets(options.storage);
-  return { requests: records.map((r) => entry(r, reserved)), truncated };
+  return { requests: records.map((r) => entry(r, reserved)), ...evidence };
 }
 
 /**

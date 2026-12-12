@@ -1,7 +1,8 @@
+// AUTHORED-BY Codex GPT-6.3-Astra
 // AUTHORED-BY Codex GPT-6
 import { policyFromRdf } from "@jeswr/solid-odrl";
-import { termsEqual } from "@jeswr/suite-vocab";
-import type { DatasetCore } from "@rdfjs/types";
+import { canonicalize } from "@jeswr/suite-vocab";
+import type { DatasetCore, Term } from "@rdfjs/types";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import type { RecordedChoices } from "./approval.js";
@@ -17,7 +18,7 @@ import {
   transport,
 } from "./http.js";
 import { values } from "./rdf.js";
-import { ACCM, DCT, DPV, FOAF, LDP } from "./vocab.js";
+import { ACCM, DCT, DPV, FOAF, LDP, ODRL, RDF } from "./vocab.js";
 
 export type RequestMode = "read" | "write" | "append";
 export type RequestStatus = "pending" | "approving" | "approved" | "denied";
@@ -32,7 +33,14 @@ export type AccessRequestEntry =
       purpose?: string;
       /** The requester's note to the owner (dct:description), notification-local text. */
       message?: string;
+      /** Existing approval candidates: declared classes, falling back to ODRL targets. */
       dataTypes: string[];
+      /** Explicit accm:dataClass values only. Present on all new listings. */
+      declaredDataTypes?: string[];
+      /** Original ODRL targets other than declared classes. Never resolved by listing. */
+      targets?: string[];
+      /** Recognised modes per original ODRL target, including class IRIs, before projection. */
+      modesByTarget?: Record<string, RequestMode[]>;
       /** Every requested mode, across all data types. */
       modes: RequestMode[];
       /**
@@ -90,6 +98,27 @@ export interface ParsedRequest {
   targets: string[];
 }
 
+// The ODRL reader picks the first policy, action and target. Reject ambiguous documents
+// before projection so RDF iteration order can never hide a target or select a mode.
+function ambiguousOffer(dataset: DatasetCore): boolean {
+  const iri = DataFactory.namedNode;
+  let subject: Term | undefined;
+  for (const type of ["Policy", "Set", "Offer", "Agreement"]) {
+    for (const q of dataset.match(null, iri(RDF.type), iri(ODRL.ns + type))) {
+      if (subject && !subject.equals(q.subject)) return true;
+      subject = q.subject;
+    }
+  }
+  for (const permission of dataset.match(subject, iri(`${ODRL.ns}permission`))) {
+    for (const field of ["target", "action"]) {
+      const terms = dataset.match(permission.object, iri(ODRL.ns + field));
+      if (terms.size > 1) return true;
+      for (const q of terms) if (q.object.termType !== "NamedNode") return true;
+    }
+  }
+  return false;
+}
+
 /** The lenient foreign-RDF projection from access-manager, with explicit work limits. */
 export function project(id: string, dataset: DatasetCore, etag: string | null): ParsedRequest {
   const unreadable: ParsedRequest = {
@@ -99,11 +128,12 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
     targets: [],
   };
   try {
+    if (ambiguousOffer(dataset)) return unreadable;
     const policy = policyFromRdf(dataset);
     if (policy === undefined) return unreadable;
     const modes = new Set<RequestMode>();
     const rules: { mode: RequestMode; target: string }[] = [];
-    const targets = new Set<string>();
+    const targets = new Map<string, Set<RequestMode>>();
     const assignees = new Set<string>();
     let purpose: string | undefined;
     let expiresAt: string | undefined;
@@ -112,11 +142,16 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
       const assignee = rule.assignee ?? policy.assignee;
       if (assignee !== undefined) assignees.add(assignee);
       const mode = ACTIONS[rule.action];
-      if (rule.target !== undefined) targets.add(httpUrl(rule.target));
-      if (mode !== undefined) {
-        modes.add(mode);
-        if (rule.target !== undefined) rules.push({ mode, target: rule.target });
+      if (rule.target !== undefined) {
+        const target = httpUrl(rule.target);
+        const requested = targets.get(target) ?? new Set<RequestMode>();
+        if (mode !== undefined) {
+          requested.add(mode);
+          rules.push({ mode, target: canonicalize(target) });
+        }
+        targets.set(target, requested);
       }
+      if (mode !== undefined) modes.add(mode);
       for (const constraint of rule.constraints ?? []) {
         if (constraint.leftOperand === "purpose" && typeof constraint.rightOperand === "string") {
           purpose = constraint.rightOperand;
@@ -150,13 +185,17 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
     purpose ??= values(dataset, id, DPV.hasPurpose)[0];
     expiresAt ??= values(dataset, id, DPV.hasExpiryTime)[0];
     const message = values(dataset, id, DCT.description)[0];
-    const dataTypes = [...new Set(explicit.length ? explicit : targets)];
+    const declaredDataTypes = [...new Set(explicit)];
+    const allTargets = [...targets.keys()];
+    const declared = new Set(declaredDataTypes.map(canonicalize));
+    const dataTypes = declaredDataTypes.length ? [...declaredDataTypes] : [...allTargets];
     const modesByType: Record<string, RequestMode[]> = {};
     for (const type of dataTypes) {
+      const canonical = canonicalize(type);
       const own = new Set<RequestMode>();
       for (const rule of rules) {
-        const typed = dataTypes.some((candidate) => termsEqual(candidate, rule.target));
-        if (!typed || termsEqual(type, rule.target)) own.add(rule.mode);
+        const typed = declared.size === 0 || declared.has(rule.target);
+        if (!typed || canonical === rule.target) own.add(rule.mode);
       }
       if (own.size > 0) modesByType[type] = [...own];
     }
@@ -165,6 +204,9 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
       status,
       requester,
       dataTypes,
+      declaredDataTypes,
+      targets: allTargets.filter((target) => !declared.has(canonicalize(target))),
+      modesByTarget: Object.fromEntries([...targets].map(([target, own]) => [target, [...own]])),
       modes: [...modes],
       modesByType,
       ...(requesterName !== undefined && { requesterName }),
@@ -179,7 +221,7 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
         decidedAt: values(dataset, id, `${ACCM.ns}decidedAt`)[0],
       }),
     };
-    return { entry, dataset, etag, targets: [...targets] };
+    return { entry, dataset, etag, targets: allTargets };
   } catch {
     return unreadable;
   }

@@ -25,6 +25,7 @@ import {
   DecisionPreviewConflictError,
   type DecisionTarget,
   decide,
+  listRequests,
   ODRL,
   previewDecision,
   RDF,
@@ -44,10 +45,15 @@ const opts = (pod: ReturnType<typeof buildPod>) => ({
 const writes = (pod: ReturnType<typeof buildPod>, from = 0) =>
   pod.log.slice(from).filter(({ method }) => method !== "GET" && method !== "HEAD");
 
-async function offer(rules: [string, string[]][], agent = REQUESTER): Promise<string> {
+async function offer(
+  rules: [string, string[]][],
+  agent = REQUESTER,
+  classes: string[] = [],
+): Promise<string> {
   const dataset = new Store();
   const root = properties(nn(REQUEST), dataset);
   root.add(RDF.type, ODRL.Offer);
+  for (const type of classes) root.add(ACCM.dataClass, type);
   for (const [type, modes] of rules) {
     for (const mode of modes) {
       const permission = properties(DataFactory.blankNode(), dataset);
@@ -72,6 +78,113 @@ function index(registrations: [string, string[]][]) {
 }
 
 describe("decision previews and bound consent", () => {
+  it("lists distinct offer targets and their own modes without making them selectable classes", async () => {
+    const pod = buildPod();
+    const report = `${POD}docs/report.ttl`;
+    pod.seed(
+      REQUEST,
+      await offer(
+        [
+          [CONTACTS_CLASS, ["read", "read"]],
+          [CALENDAR, ["write"]],
+          [report, ["append", "read"]],
+          [report, ["append"]],
+        ],
+        REQUESTER,
+        [CONTACTS_CLASS, CALENDAR, CONTACTS_CLASS],
+      ),
+    );
+    const options = {
+      ...opts(pod),
+      typeIndex: index([
+        [CONTACTS_CLASS, [ALICE]],
+        [CALENDAR, [CAROL]],
+        [report, [report]],
+      ]),
+    };
+    const [listed] = await listRequests(options);
+    expect(listed).toMatchObject({
+      status: "pending",
+      dataTypes: [CONTACTS_CLASS, CALENDAR],
+      declaredDataTypes: [CONTACTS_CLASS, CALENDAR],
+      targets: [report],
+      // The existing class projection and decision record keys are independent of the
+      // exact-target display. Non-class rules still apply across the requested classes.
+      modesByType: {
+        [CONTACTS_CLASS]: ["read", "append"],
+        [CALENDAR]: ["write", "append", "read"],
+      },
+      modesByTarget: {
+        [CONTACTS_CLASS]: ["read"],
+        [CALENDAR]: ["write"],
+        [report]: ["append", "read"],
+      },
+    });
+    await expect(
+      decide({ id: REQUEST }, { approve: true, dataTypes: [report] }, options),
+    ).rejects.toThrow("subset");
+    const preview = await previewDecision({ id: REQUEST }, { approve: true }, options);
+    expect(preview.targets.map(({ url, role }) => [url, role])).toEqual([
+      [ALICE, "viewer"],
+      [CAROL, "editor"],
+    ]);
+    expect(writes(pod)).toEqual([]);
+  });
+
+  it("keeps malformed and ambiguous offers unreadable alongside a valid offer", async () => {
+    const pod = buildPod();
+    const bad = `${REQUEST}-bad`;
+    const duplicate = `${REQUEST}-duplicate`;
+    const original = await offer([[CONTACTS_CLASS, ["read"]]]);
+    pod.seed(
+      bad,
+      await offer([
+        [CONTACTS_CLASS, ["read"]],
+        ["urn:bad", ["write"]],
+      ]),
+    );
+    pod.seed(
+      duplicate,
+      original + (await offer([[ALICE, ["write"]]])).replaceAll(REQUEST, duplicate),
+    );
+    const sibling = `${REQUEST}-sibling`;
+    pod.seed(
+      sibling,
+      original +
+        (await offer([[ALICE, ["write"]]]))
+          .replaceAll(REQUEST, sibling)
+          .replace(ODRL.Offer, `${ODRL.ns}Set`),
+    );
+    const entries = await listRequests(opts(pod));
+    expect(entries).toHaveLength(4);
+    expect(entries).toContainEqual({ id: bad, status: "unreadable" });
+    expect(entries).toContainEqual({ id: duplicate, status: "unreadable" });
+    expect(entries).toContainEqual({ id: sibling, status: "unreadable" });
+    expect(entries).toContainEqual(expect.objectContaining({ id: REQUEST, targets: [] }));
+  });
+
+  it.each([
+    ["a second target", "target", nn(CAROL)],
+    ["a literal target", "target", DataFactory.literal(CAROL)],
+    ["a second action", "action", nn(`${ODRL.ns}write`)],
+  ] as const)("refuses a permission with %s", async (_, field, extra) => {
+    const pod = buildPod();
+    const data = await parseRdf(
+      await offer([
+        [ALICE, ["read"]],
+        [CONTACTS_CLASS, ["write"]],
+      ]),
+      "text/turtle",
+    );
+    const [permission] = properties(nn(REQUEST), data).terms(`${ODRL.ns}permission`);
+    const terms = properties(permission as Term, data).terms(ODRL.ns + field);
+    if (extra.termType === "Literal") terms.clear();
+    terms.add(extra);
+    pod.seed(REQUEST, await turtle(data));
+    expect(await listRequests(opts(pod))).toEqual([{ id: REQUEST, status: "unreadable" }]);
+    expect(writes(pod)).toEqual([]);
+  });
+
   it("previews the exact WAC grants, retains source classes and writes nothing", async () => {
     const pod = buildPod();
     const preview = await previewDecision({ id: REQUEST }, { approve: true }, opts(pod));
