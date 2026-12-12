@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { sameIssuer } from "@jeswr/reactive-authentication";
 import { storageDiscoveryOf } from "./boundary.js";
 import { accountMatches, extraResourceOrigins } from "./options.js";
@@ -20,9 +21,10 @@ export function createAgentAuth(policy: AgentPolicy, config: AgentConfiguration)
 export async function restoreAgentAuth(
   policy: AgentPolicy,
   config: AgentConfiguration,
+  signal?: AbortSignal,
 ): Promise<PodAuth | null> {
   const { auth, restore } = compose(policy, config);
-  return (await restore()) ? auth : null;
+  return (await restore(signal)) ? auth : null;
 }
 
 function compose(policy: AgentPolicy, config: AgentConfiguration) {

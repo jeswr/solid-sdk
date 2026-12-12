@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   type Identity as Claims,
   contextKey,
@@ -28,7 +29,13 @@ interface Account {
   issuer: string;
   clientId: string;
   superseded?: true;
+  /** Native cleanup aliases record which context replaced them. */
+  replacedFor?: string;
+  /** An accepted replacement left a token to retry before another authorization. */
+  deferred?: true;
 }
+/** True for confirmed revocation, false for a terminal OAuth refusal. Other failures reject. */
+type RevokeDisplaced = (record: RefreshSessionRecord) => Promise<boolean>;
 /**
  * A login's observed ownership no longer holds: another sign-in changed the remembered account or the
  * stored grant owner. Nothing from the rejected attempt remains stored.
@@ -67,6 +74,9 @@ interface Attempt {
   expected: { pointer: string; owner: string };
   /** The engine key whose stored credential a reauthorization authorizes instead of redeeming. */
   bypass?: string;
+  /** A native replacement is catalogued for logout but cannot displace the last usable
+   * credential until its owner and pointer are accepted. */
+  staged?: { account: Account; grantId: string; previous: Account };
   installs: Install[];
   /** The owner each grant this attempt owned replaced, captured immediately before its write. */
   owners: Map<string, unknown>;
@@ -131,6 +141,9 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
   const knownGrants = new Set<string>();
   const claimsGrants = new WeakMap<Claims, string>();
   const exclusive = <T>(work: () => Promise<T>) => withLock(namespace + ":mutation", work);
+  const sessionLock = (credential: string) => `${namespace}:session:${credential}`;
+  const catalogLock = `${namespace}:catalog`;
+  const supersededKey = (credential: string) => `superseded:${credential}`;
   let attempt: Attempt | undefined;
   /** Logout and retirement read every stored credential, including one a reauthorization bypasses. */
   let rawReads = 0;
@@ -179,11 +192,10 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
     await contextKey("pod-auth-grant", [await credentialOf(record), String(record.generation)]);
   const own = async (record: RefreshSessionRecord | DPoPTokenCacheEntry, grantId: string) => {
     await check();
-    const owner = {
-      webId: record.identity?.webId ?? null,
-      issuer: record.authorizationServer.issuer,
-      grantId,
-    };
+    await writeOwner(record.identity?.webId ?? null, record.authorizationServer.issuer, grantId);
+  };
+  const writeOwner = async (webId: string | null, issuer: string, grantId: string) => {
+    const owner = { webId, issuer, grantId };
     // A rejection restores exactly this value, never one observed when the attempt began.
     const replaced = (await store.getItem("owner")) ?? null;
     await store.setItem("owner", owner);
@@ -303,7 +315,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
    * keeps its token, and the read that needs it moves it (or reports why not).
    */
   const migrateAll = async (to: RefreshTokenStore) => {
-    migration ??= withLock(namespace + ":catalog", async () => {
+    migration ??= withLock(catalogLock, async () => {
       const seen = new Set<string>();
       for (const account of await catalog()) {
         if (seen.has(account.credential)) continue;
@@ -370,7 +382,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
   const sessions: KvStore<RefreshSessionRecord> = {
     getItem: async (key) => await load(key, true),
     setItem: async (key, record) =>
-      await withLock(namespace + ":catalog", async () => {
+      await withLock(catalogLock, async () => {
         const webId = record.identity?.webId;
         // Issuer-only identities cannot supply the WebID-scoped restore guarantee.
         if (webId === undefined) {
@@ -396,14 +408,30 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
         const grantId = await grantOf(record);
         const accounts = new Map((await catalog()).map((a) => [a.key, a]));
         const installing = ![...accounts.values()].some((a) => a.credential === credential);
-        if (installing || (await store.getItem("owner")) === null) await own(record, grantId);
         const previous = accounts.get(key);
-        let alias: string | undefined;
-        if (previous !== undefined && previous.credential !== credential) {
-          // Engine keys use oidc:<hash>; keep a separate alias solely for logout cleanup.
-          const cleanupKey = "superseded:" + previous.credential;
-          alias = cleanupKey;
-          accounts.set(cleanupKey, { ...previous, key: cleanupKey, superseded: true });
+        const next = { ...account, credential };
+        const displaced =
+          previous !== undefined && previous.credential !== credential
+            ? { ...previous, key: supersededKey(previous.credential), superseded: true as const }
+            : undefined;
+        if (
+          tokens !== undefined &&
+          installing &&
+          attempt?.bypass === key &&
+          previous !== undefined
+        ) {
+          // A concurrent reader must still see the previous grant, even if set() pauses
+          // or fails. Two overlapping replacements therefore both displace the last
+          // accepted grant, never each other's tentative credential.
+          await check();
+          attempt.staged = { account: next, grantId, previous };
+          const pendingKey = supersededKey(credential);
+          accounts.set(pendingKey, { ...next, key: pendingKey, superseded: true });
+        } else {
+          if (installing || (await store.getItem("owner")) === null) await own(record, grantId);
+          if (displaced !== undefined) accounts.set(displaced.key, displaced);
+          accounts.delete(supersededKey(credential));
+          accounts.set(key, next);
         }
         if (installing)
           installed({
@@ -412,13 +440,17 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
             credential,
             account: { webId, issuer, clientId },
             ...(previous === undefined ? {} : { previous }),
-            ...(alias === undefined ? {} : { alias }),
+            ...(displaced === undefined ? {} : { alias: displaced.key }),
           });
-        accounts.delete("superseded:" + credential);
-        accounts.set(key, { ...account, credential });
-        // Catalog first: a failed credential write is discoverable for later cleanup, never usable.
-        await store.setItem("accounts", [...accounts.values()]);
-        await persist({ ...account, credential }, record);
+        // Catalog first so even an interrupted write is discoverable for logout. A failed
+        // native install must restore the old mapping before another tab can observe the failure.
+        try {
+          await store.setItem("accounts", [...accounts.values()]);
+          await persist({ ...account, credential }, record);
+        } catch (error) {
+          if (tokens !== undefined && installing && attempt !== undefined) await discardLocked();
+          throw error;
+        }
         knownGrants.add(grantId);
         transient.delete(key);
       }),
@@ -428,9 +460,11 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
       const account = accounts.find((a) => a.key === key);
       if (account === undefined) return;
       if (attempt?.bypass === key) {
+        // An access-only response cannot replace the last usable native refresh grant.
+        if (tokens !== undefined) throw new Error("Native replacement requires a refresh token");
         // A reauthorization without a refresh token replaces this grant: keep it catalogued under a
         // cleanup alias so logout still revokes it, instead of deleting its record unrevoked.
-        const alias = "superseded:" + account.credential;
+        const alias = supersededKey(account.credential);
         const next = new Map(accounts.map((a) => [a.key, a]));
         next.delete(key);
         next.set(alias, { ...account, key: alias, superseded: true });
@@ -446,12 +480,11 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
     const current = attempt!;
     if (current.installs.length === 0) return;
     const accounts = new Map((await catalog()).map((a) => [a.key, a]));
+    let cleanupFailure: unknown;
     for (const install of [...current.installs].reverse()) {
       // Memory copies only; a durable record the attempt displaced is restored below.
       transient.delete(install.key);
       await cache.removeItem(install.key);
-      if (install.credential !== undefined)
-        await drop({ ...install.account!, credential: install.credential });
       if (install.credential !== undefined || install.previous !== undefined) {
         // Another context may have replaced this key since; never restore over its newer grant.
         // The displaced grant's cleanup alias goes only once the grant is reachable by its key again.
@@ -460,7 +493,25 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
           else accounts.set(install.key, install.previous);
           if (install.alias !== undefined) accounts.delete(install.alias);
         }
-        accounts.delete("superseded:" + install.credential);
+        if (install.credential !== undefined) {
+          const rejected = { ...install.account!, credential: install.credential };
+          const key = supersededKey(install.credential);
+          try {
+            await drop(rejected);
+            accounts.delete(key);
+          } catch (error) {
+            // A failed delete must not interrupt rollback of the mapping and owner.
+            // Keep the rejected grant reachable only for cleanup, even after a restart.
+            cleanupFailure = error;
+            accounts.set(key, {
+              ...rejected,
+              key,
+              superseded: true,
+              replacedFor: install.key,
+              deferred: true,
+            });
+          }
+        }
       }
       if (install.grantId !== undefined) knownGrants.delete(install.grantId);
     }
@@ -480,7 +531,75 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
     }
     current.installs = [];
     current.owners.clear();
+    if (cleanupFailure !== undefined) throw cleanupFailure;
   }
+
+  /**
+   * Under the mutation lock, after successful login, retire only the chain displaced at
+   * this exact key. A different tab may have installed a newer grant since publication.
+   * Never touch a sibling context, a rollback candidate there or a shared credential.
+   * Keep the catalog and mutation locks through the engine's bounded revocation request
+   * so logout cannot race deletion. An unlock refusal or transient failure defers cleanup.
+   */
+  const retire = async (key: string, revoke: RevokeDisplaced, committed?: string) => {
+    await withLock(catalogLock, async () => {
+      const accounts = await catalog();
+      if (
+        committed !== undefined &&
+        !accounts.some((a) => a.key === key && a.credential === committed)
+      )
+        return;
+      const remaining = new Set(accounts);
+      for (const old of accounts) {
+        if (
+          old.replacedFor !== key ||
+          !old.superseded ||
+          (committed === undefined && !old.deferred) ||
+          accounts.some((a) => a !== old && a.credential === old.credential)
+        )
+          continue;
+        try {
+          const record = (await store.getItem(old.credential)) as RefreshSessionRecord | null;
+          const grant = await tokenGrant(old);
+          let confirmed = false;
+          if (
+            record !== null &&
+            (await valid(record, old)) &&
+            (await credentialOf(record)) === old.credential &&
+            record.authorizationServer.revocation_endpoint !== undefined
+          ) {
+            const refreshToken = record.refreshToken ?? (await tokens!.get(grant));
+            if (refreshToken !== null) confirmed = await revoke({ ...record, refreshToken });
+          }
+          await tokens!.delete(grant);
+          await store.removeItem(old.credential);
+          remaining.delete(old);
+          if (!confirmed) {
+            // Never expose the token, protocol response or a possibly sensitive cause.
+            const warning = new Error(
+              "Previous grant removed locally without confirmed issuer revocation",
+            );
+            void Promise.resolve()
+              .then(() => options.onError?.(warning))
+              .catch(() => {});
+          }
+        } catch (error) {
+          // Retry before spending another code. A repeated failure then leaves the current
+          // grant in place and consumes no additional secure-store slot.
+          if (committed === undefined) {
+            // Persist completed deletions even when a later alias is still blocked.
+            if (remaining.size !== accounts.length) await store.setItem("accounts", [...remaining]);
+            throw error;
+          }
+          remaining.delete(old);
+          remaining.add({ ...old, deferred: true });
+          await store.setItem("accounts", [...remaining]);
+          return;
+        }
+      }
+      if (remaining.size !== accounts.length) await store.setItem("accounts", [...remaining]);
+    });
+  };
 
   return {
     sessions,
@@ -509,6 +628,25 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
         installs: [],
         owners: new Map(),
       };
+    },
+    /** Retry previously deferred retirement before authorizing another replacement. */
+    retryRetirement: async (key: string, revoke: RevokeDisplaced) => {
+      if (tokens === undefined) return;
+      await exclusive(async () => {
+        await check();
+        await retire(key, revoke);
+      });
+    },
+    /** Only a successful durable replacement permits retirement. */
+    retireReplaced: async (revoke: RevokeDisplaced) => {
+      const staged = attempt!.staged;
+      if (staged === undefined) return;
+      // The new login is already accepted. Cleanup failure must not roll it back.
+      try {
+        await exclusive(() => retire(staged.account.key, revoke, staged.account.credential));
+      } catch {
+        // The durable alias remains discoverable for logout.
+      }
     },
     /** Scopes a reauthorization's bypass to the engine key of its own login context. */
     bypass: (key: string) => {
@@ -541,7 +679,20 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
       return { retired: true };
     },
     lock: async (key: string) =>
-      namespace + ":session:" + ((await catalog()).find((a) => a.key === key)?.credential ?? key),
+      sessionLock((await catalog()).find((a) => a.key === key)?.credential ?? key),
+    // The engine released the old grant's lock after saving the candidate. A refresh
+    // that started in the meantime must finish rotating it before the mapping changes.
+    // Keep the engine's lock order (session, namespace, fence, catalog).
+    withPublicationLock: (
+      publishing: boolean,
+      signal: AbortSignal,
+      commit: () => Promise<void>,
+    ) => {
+      const staged = publishing && attempt?.staged;
+      return staged
+        ? withLock(sessionLock(staged.previous.credential), commit, { signal })
+        : commit();
+    },
     active,
     present: async (account: ActiveAccount) => {
       for (const entry of await catalog()) {
@@ -563,6 +714,30 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
       if (publishing) await check(value);
       // The attempt can end (outside the namespace lock) while the pointer write is pending.
       const current = attempt;
+      if (publishing && current?.staged !== undefined) {
+        const { account, previous, grantId } = current.staged;
+        await withLock(catalogLock, async () => {
+          const entries = new Map((await catalog()).map((a) => [a.key, a]));
+          const alias = supersededKey(previous.credential);
+          entries.set(alias, {
+            ...previous,
+            key: alias,
+            superseded: true,
+            replacedFor: account.key,
+          });
+          entries.delete(supersededKey(account.credential));
+          entries.set(account.key, account);
+          try {
+            await writeOwner(account.webId, account.issuer, grantId);
+            await store.setItem("accounts", [...entries.values()]);
+            await store.setItem("active", value);
+          } catch (error) {
+            await discardLocked();
+            throw error;
+          }
+        });
+        return;
+      }
       await store.setItem("active", value);
       if (!publishing && current !== undefined) current.expected.pointer = pointerKey(value);
     },
