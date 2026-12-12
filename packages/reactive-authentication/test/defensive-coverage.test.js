@@ -30,8 +30,8 @@ beforeAll(async () => {
   uma = await startUma(op);
 });
 afterAll(async () => {
-  await uma.close();
-  await op.close();
+  await uma?.close();
+  await op?.close();
 });
 afterEach(() => vi.restoreAllMocks());
 

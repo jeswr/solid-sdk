@@ -16,9 +16,9 @@ import {
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { isAuxiliaryResource } from "./auxiliary.js";
-import { StorageError, type StorageErrorCode, storageErrorFrom } from "./errors.js";
+import { StorageError, type StorageErrorCode } from "./errors.js";
 import { exactCreateSegment } from "./exact-create.js";
-import { discard, linksOf, scoped, send } from "./http.js";
+import { discard, failed, linksOf, scoped, send } from "./http.js";
 import { pathParent, throwIfAborted, unverifiedCreate } from "./internal.js";
 import { serializeQuads, WRITABLE_RDF } from "./rdf.js";
 import { isTrashEndpoint, postTrash } from "./services.js";
@@ -252,12 +252,7 @@ export function solidWrites(
     );
     if (![200, 201, 204, 205].includes(response.status)) {
       if (response.status < 200 || response.status >= 400) {
-        const cause = await storageErrorFrom(method, url, response);
-        // Reading the error body can be cut short by an abort; never report that as retryable.
-        throwIfAborted(method, url, signal);
-        throw body instanceof ReadableStream
-          ? new StorageError(cause.code, { ...cause, message: cause.message, retryable: false })
-          : cause;
+        return failed(method, url, response, signal, body);
       }
       discard(response.body);
       throw new StorageError("invalid-response", { method, url, status: response.status });

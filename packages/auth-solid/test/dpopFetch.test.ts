@@ -368,6 +368,60 @@ describe("solidDpopFetch — pod (resource) requests", () => {
     expect(captured?.body).toBe("<a> <b> <c> .");
   });
 
+  it("does not block a retry on an unfinished stream cancellation", async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const first = new Response(new ReadableStream({ cancel }), {
+      status: 401,
+      headers: { "dpop-nonce": "n" },
+    });
+    const fetch = vi.fn(async () => new Response("done")).mockResolvedValueOnce(first);
+    const f = buildSolidDpopFetch(await stateFor(), { fetch });
+    const result = await f(POD);
+    expect(await result.text()).toBe("done");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  }, 2000);
+
+  it.each([null, undefined])("inherits a Request payload with body %s", async (body) => {
+    const op = await createMockOp({ issuer: ISSUER, clientId: CLIENT_ID, webId: WEBID });
+    const f = buildSolidDpopFetch(await stateFor(), { fetch: op.fetch });
+    const request = new Request(POD, { method: "PUT", body: "draft" });
+    await f(request, { body } as RequestInit);
+    expect(op.captured.find((c) => c.url === POD)?.body).toBe("draft");
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  it("keeps the Request signal when an undefined override is passed", async () => {
+    let seen: AbortSignal | null | undefined;
+    const f = buildSolidDpopFetch(await stateFor(), {
+      fetch: async (_input, init) => {
+        seen = init?.signal;
+        return new Response();
+      },
+    });
+    const request = new Request(POD);
+    await f(request, { signal: undefined } as unknown as RequestInit);
+    expect(seen).toBe(request.signal);
+  });
+
+  it("merges headers once at invocation", async () => {
+    let seen = new Headers();
+    const f = buildSolidDpopFetch(await stateFor(), {
+      fetch: async (_input, init) => {
+        seen = new Headers(init?.headers);
+        return new Response();
+      },
+    });
+    const request = new Request(POD, { headers: { "x-base": "first", "x-init": "old" } });
+    const headers = new Headers({ "x-init": "second" });
+    const pending = f(request, { headers });
+    request.headers.set("x-base", "later");
+    headers.set("x-init", "later");
+    await pending;
+    expect(seen.get("x-base")).toBe("first");
+    expect(seen.get("x-init")).toBe("second");
+  });
+
   it("does NOT drop the body when a Request with its own body is passed (regression)", async () => {
     const op = await createMockOp({ issuer: ISSUER, clientId: CLIENT_ID, webId: WEBID });
     const st = await stateFor();

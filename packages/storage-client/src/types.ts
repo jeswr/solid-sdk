@@ -70,7 +70,7 @@ export interface ReadResult {
   contentLength?: number | null;
   /** Memento-Datetime on an immutable version, when supplied by the server. */
   mementoDatetime?: Date | null;
-  /** null on 304 / HEAD. */
+  /** Null on 304 or HEAD. Consume the body fully or cancel it to release the source and abort listener. */
   body: ReadableStream<Uint8Array> | null;
   bytes(): Promise<Uint8Array>;
   text(): Promise<string>;

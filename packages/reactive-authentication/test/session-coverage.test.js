@@ -31,8 +31,8 @@ beforeAll(async () => {
   rs = await startSolidStorage(op);
 });
 afterAll(async () => {
-  await rs.close();
-  await op.close();
+  await rs?.close();
+  await op?.close();
 });
 afterEach(() => vi.unstubAllGlobals());
 

@@ -81,7 +81,10 @@ export function createIssuerKeyResolver(options: IssuerKeyResolverOptions): Reso
     });
     const load = async (signal: AbortSignal) => {
       const response = await transport(uri, { signal, headers: { accept: "application/json" } });
-      if (!response.ok) throw new Error("Discovery unavailable");
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error("Discovery unavailable");
+      }
       return {
         keys: createLocalJWKSet((await response.json()) as JSONWebKeySet),
         fetchedAt: now(),

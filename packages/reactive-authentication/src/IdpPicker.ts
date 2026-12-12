@@ -3,13 +3,14 @@ import { IssuerRequestCancelledError } from "./IssuerRequestCancelledError.js";
 import { ReactiveAuthenticationError } from "./ReactiveAuthenticationError.js";
 import type { HttpOptions } from "./transport.js";
 import type { WebIdPicker } from "./WebIdPicker.js";
+import { WebIdRequestCancelledError } from "./WebIdRequestCancelledError.js";
 import { issuersFromWebId } from "./webId.js";
 
 const onlyOnce = { once: true };
 const html = `
-<dialog>
+<dialog aria-labelledby="picker-title">
     <fieldset>
-        <legend>
+        <legend id="picker-title">
             <slot name="legend">Authorization Server URI required</slot>
         </legend>
         <p>
@@ -41,6 +42,7 @@ const html = `
                 <slot name="cancel-button">Cancel</slot>
             </button>
         </form>
+        <p id="lookup-error" role="alert"></p>
         <slot name="webid-picker"></slot>
     </fieldset>
 </dialog>
@@ -59,6 +61,7 @@ export class IdpPicker extends HTMLElement implements IssuerProvider {
   #input!: HTMLInputElement;
   #code!: HTMLElement;
   #webIdButton!: HTMLButtonElement;
+  #lookupError!: HTMLElement;
   #webIdPicker: WebIdPicker | null = null;
   #suggestion = "";
   #request: Request | undefined;
@@ -68,6 +71,7 @@ export class IdpPicker extends HTMLElement implements IssuerProvider {
 
   /** @ignore */
   connectedCallback() {
+    if (this.#dialog) return;
     const template = this.ownerDocument.createElement("template");
     template.innerHTML = html;
 
@@ -78,11 +82,12 @@ export class IdpPicker extends HTMLElement implements IssuerProvider {
     this.#input = shadow.querySelector("input")!;
     this.#code = shadow.querySelector("code")!;
     this.#webIdPicker = this.querySelector(":scope > webid-picker[slot='webid-picker']");
+    this.#lookupError = shadow.querySelector<HTMLElement>("#lookup-error")!;
     this.#webIdButton = shadow.querySelector<HTMLButtonElement>("#webid")!;
 
     shadow
       .querySelector("form")!
-      .addEventListener("submit", (e) => (this.#dialog.returnValue = this.#input.value));
+      .addEventListener("submit", () => (this.#dialog.returnValue = this.#input.value));
     shadow.querySelector("#cancel")!.addEventListener("click", () => this.#dialog.close());
     this.#webIdButton.addEventListener("click", this.#useWebId.bind(this));
 
@@ -110,6 +115,7 @@ export class IdpPicker extends HTMLElement implements IssuerProvider {
           signal: AbortSignal.any([request.signal, controller.signal]),
         });
         try {
+          this.#lookupError.textContent = "";
           this.#input.value = this.#suggestion;
           this.#code.innerText = request.url;
           this.#dialog.returnValue = "";
@@ -148,6 +154,7 @@ export class IdpPicker extends HTMLElement implements IssuerProvider {
     const request = this.#request;
     if (request === undefined || request.signal.aborted) return;
     this.#webIdButton.disabled = true;
+    this.#lookupError.textContent = "";
     try {
       const webid = await this.#webIdPicker!.getWebId(request);
       if (request.signal.aborted) return;
@@ -157,7 +164,10 @@ export class IdpPicker extends HTMLElement implements IssuerProvider {
         throw new ReactiveAuthenticationError("WebID profile lacks OIDC issuer");
       this.#input.value = issuer.href;
     } catch (error) {
-      if (!request.signal.aborted) throw error;
+      if (!request.signal.aborted && !(error instanceof WebIdRequestCancelledError)) {
+        this.#lookupError.textContent =
+          "Could not find a sign-in provider. Try again or enter the issuer URL.";
+      }
     } finally {
       if (!request.signal.aborted) {
         this.#webIdButton.disabled = false;

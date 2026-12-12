@@ -9,8 +9,8 @@ import {
   isUnsafeLwsCreatePath,
   normalizePercentEncoding,
 } from "./auxiliary.js";
-import { StorageError, storageErrorFrom } from "./errors.js";
-import { discard, mediaTypeOf, readResultFrom, scoped, send } from "./http.js";
+import { StorageError } from "./errors.js";
+import { discard, failed, mediaTypeOf, readResultFrom, scoped, send } from "./http.js";
 import { paginate, throwIfAborted, unverifiedCreate } from "./internal.js";
 import { jsonBody, type LwsBackendOptions, linksetOf } from "./lws-backend.js";
 import {
@@ -238,11 +238,7 @@ export function lwsWrites(
     );
     inspect(method, url, response);
     if (response.status >= 400) {
-      const error = await storageErrorFrom(method, url, response);
-      throwIfAborted(method, url, signal);
-      throw body instanceof ReadableStream
-        ? new StorageError(error.code, { ...error, message: error.message, retryable: false })
-        : error;
+      return failed(method, url, response, signal, body);
     }
     const accepted = method === "POST" ? [201] : [200, 204, 205];
     if (!accepted.includes(response.status)) {

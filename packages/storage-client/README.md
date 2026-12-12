@@ -51,6 +51,12 @@ reads, this error surfaces when consuming `body`, `bytes()`, `text()` or `blob()
 backend can reject in `read()` itself because the byte length is already available. Conditional
 304 responses have no body budget cost. Use an abort signal with a deadline for stalled reads.
 
+Consume each HTTP `read()` body to completion through the stream or one of `bytes()`, `text()`
+or `blob()`. If you skip the body, call `await result.body?.cancel()`. If you stop partway
+through a read with a locked stream, call `await reader.cancel()` on its reader. Otherwise
+a long-lived abort signal can retain the reader and source stream until it aborts, even
+without a byte cap.
+
 `wacAllowOf(header)` (root export; `header` is a `Headers`, a `WAC-Allow` value or null) is the one
 rule for reading `WAC-Allow`, and `allow` is its result for the response. It returns
 `{ read, write, append, control }` or null. `user` describes whoever sent the request, and
