@@ -20,7 +20,7 @@
 import { Store } from "n3";
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
-import { ItemReadError, ResourceWriteError } from "./errors.js";
+import { ItemReadError, MissingEtagError } from "./errors.js";
 import {
   deleteResource,
   listContainer,
@@ -79,7 +79,13 @@ export interface StoreConfig<T> {
   /** Serialise a payload into a fresh dataset rooted at `${itemUrl}#it`. */
   build(itemUrl: string, data: T): Store;
   /** Edit a shared document in place, keeping fields owned by other apps. */
-  edit?(itemUrl: string, data: T, dataset: DatasetCore, current: T): void;
+  edit?(
+    itemUrl: string,
+    data: T,
+    dataset: DatasetCore,
+    current: T,
+    context: { podRoot: string; fetchImpl?: typeof fetch },
+  ): void | Promise<void>;
 }
 
 /**
@@ -254,8 +260,11 @@ export class ProductivityStore<T> {
       if (current === undefined) throw new ItemReadError(url, 422);
       // Never upgrade a stale editor to the fresh read's validator.
       if (etag === undefined) etag = document.etag;
-      if (!etag || etag === "*") throw new ResourceWriteError(url, 412);
-      this.cfg.edit(url, data, dataset, current);
+      if (!etag?.trim() || etag.trim() === "*") throw new MissingEtagError();
+      await this.cfg.edit(url, data, dataset, current, {
+        podRoot: this.podRoot,
+        fetchImpl: this.fetchImpl,
+      });
     } else {
       this.assertInContainer(url);
       dataset = this.cfg.build(url, data);

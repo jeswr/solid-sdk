@@ -117,9 +117,15 @@ from an unreadable profile (`ProfileUnreadableError`, retaining the HTTP status 
 ## Shared issues and contacts
 
 The Issues editor saves changes to the original task document under `issues/`.
-It preserves the reporter, tracker, comments, labels and other fields the editor
-doesn't own. A task in a custom column can still be edited here. Use its Issues
-board to move it between custom columns.
+It preserves unchanged fields, including their original RDF terms, along with
+the reporter, tracker, comments and labels. A tracker column takes precedence
+over Pod Manager's fallback in-progress marker.
+
+Before moving a tracked task, Pod Manager checks the standard workflow in
+`tracker.ttl` beside `issues/`. If the workflow is custom or cannot be verified,
+use the Issues board to move the task. You can still edit other fields here.
+Both Issues and Contacts need a version tag (ETag) from the pod to save an edit
+without overwriting concurrent changes.
 
 After an explicit save, a new assignee and people selected in **Mention people**
 receive the title and a link via their Solid inbox, when available. A selection

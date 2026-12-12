@@ -1,6 +1,7 @@
 import { buildPerson, parsePerson } from "@jeswr/solid-task-model/contacts";
 import { readResource, writeResource } from "./pod-data.js";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { MissingEtagError } from "./errors.js";
 import {
   parseContact,
   buildContact,
@@ -133,4 +134,19 @@ describe("contact organizations", () => {
     expect(cleared?.phones).toBeUndefined();
     expect(cleared?.webId).toBeUndefined();
   });
+});
+
+it("refuses a save without a version tag even if the caller omits the ETag argument", async () => {
+  const pod = createMemoryPod();
+  await writeResource(url, buildContact(url, { fn: "Original" }), { fetchImpl: pod.fetch, createOnly: true });
+  const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+    const response = await pod.fetch(input, init);
+    response.headers.delete("etag");
+    return response;
+  });
+  const store = contactsStore({ podRoot: TEST_POD_ROOT, webId: TEST_WEBID, fetchImpl });
+  const initial = await store.read(url);
+  expect(initial?.etag).toBeNull();
+  await expect(store.update(url, { fn: "New" })).rejects.toBeInstanceOf(MissingEtagError);
+  expect(fetchImpl.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["GET", "GET"]);
 });

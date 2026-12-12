@@ -4,13 +4,22 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { toast } from "sonner";
+import { MissingEtagError, ResourceWriteError } from "@/lib/errors";
+import { CustomWorkflowError, WorkflowError } from "@/lib/issues";
 import { deferred } from "@/lib/test-utils-fake-pod-auth";
 import IssueEditorPage from "./page";
 
 const url = "https://pod.example/issues/one.ttl";
 const person = "https://ada.example/card#me";
 const assignee = "https://bea.example/card#me";
-const previous = { url, etag: '"v1"', data: { title: "Existing", state: "open", priority: "high" } };
+const previous = {
+  url,
+  etag: '"v1"',
+  data: {
+    title: " Existing ", state: "open", priority: "high", description: "    code block\n",
+    assignee: "http://a%zz/",
+  },
+};
 const store = {};
 const session = {
   issueAssignments: {
@@ -46,6 +55,11 @@ it.each(["create", "edit"])("sends only selected mentions to the %s operation", 
   };
   try {
     await act(() => root.render(<IssueEditorPage />));
+    const title = container.querySelector<HTMLInputElement>("#issue-title")!;
+    const assigneeField = container.querySelector<HTMLInputElement>("#issue-assignee")!;
+    expect(assigneeField.type).toBe(action === "edit" ? "text" : "url");
+    await input("#issue-title", "");
+    expect(title.validity.valueMissing).toBe(true);
     const priority = container.querySelector<HTMLSelectElement>("#issue-priority")!;
     expect(priority.value).toBe(action === "edit" ? "high" : "");
     await act(() => {
@@ -54,6 +68,7 @@ it.each(["create", "edit"])("sends only selected mentions to the %s operation", 
     });
     await input("#issue-title", "Triage");
     await input("#issue-assignee", assignee);
+    expect(assigneeField.type).toBe("url");
     await input("#issue-description", "@https://unselected.example/card#me");
     const picker = '[role="combobox"][aria-label="Mention people"]';
     await input(picker, "Ada");
@@ -103,6 +118,67 @@ it("does not navigate away from a new editor when an older save completes", asyn
     expect(toast.success).not.toHaveBeenCalled();
   } finally {
     await act(() => root.unmount());
+    params.delete("id");
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  [new MissingEtagError(), /version tag \(ETag\).*safely/],
+  [new ResourceWriteError(url, 412), /changed elsewhere/],
+  [new WorkflowError(), /verify this task’s workflow.*Issues board/],
+  [new CustomWorkflowError(), /Issues board.*custom workflow/],
+] as const)("keeps the editor open and explains %s", async (error, message) => {
+  vi.clearAllMocks();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  params.set("id", url);
+  session.issueAssignments.updateFromUser.mockRejectedValueOnce(error);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(() => root.render(<IssueEditorPage />));
+    expect(container.querySelector("form")!.checkValidity()).toBe(true);
+    await act(async () => {
+      container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(message));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(session.issueAssignments.updateFromUser).toHaveBeenCalledWith(
+      store, previous, expect.objectContaining(previous.data), [],
+    );
+  } finally {
+    await act(() => root.unmount());
+    params.delete("id");
+    vi.unstubAllGlobals();
+  }
+});
+
+it("allows a state change without replacing an imported title the model couldn't read", async () => {
+  vi.clearAllMocks();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  params.set("id", url);
+  const original = previous.data.title;
+  previous.data.title = "";
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(() => root.render(<IssueEditorPage />));
+    const state = container.querySelector<HTMLSelectElement>("#issue-state")!;
+    await act(() => {
+      state.value = "closed";
+      state.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const form = container.querySelector("form")!;
+    expect(form.checkValidity()).toBe(true);
+    await act(async () => { form.requestSubmit(); });
+    expect(session.issueAssignments.updateFromUser).toHaveBeenCalledWith(
+      store, previous, expect.objectContaining({ ...previous.data, state: "closed" }), [],
+    );
+    expect(router.push).toHaveBeenCalledWith("/issues");
+  } finally {
+    await act(() => root.unmount());
+    previous.data.title = original;
     params.delete("id");
     vi.unstubAllGlobals();
   }

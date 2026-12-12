@@ -1,15 +1,17 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { Task } from "@jeswr/solid-task-model/task";
-import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
-import { DataFactory } from "n3";
-import { expect, it } from "vitest";
+import { buildTracker, DEFAULT_WORKFLOW, Tracker, trackerSubject } from "@jeswr/solid-task-model/tracker";
+import { LiteralAs, LiteralFrom, NamedNodeAs, NamedNodeFrom, OptionalAs, OptionalFrom, SetFrom } from "@rdfjs/wrapper";
+import { DataFactory, Store } from "n3";
+import { expect, it, vi } from "vitest";
+import { Issue as BoardIssue } from "../../../issues/src/lib/issue";
 import { ConflictError } from "../../../issues/src/lib/errors";
 import { Repository } from "../../../issues/src/lib/repository";
 import { registerTracker, resolveTaskContainersFromTypeIndex } from "../../../issues/src/lib/type-index";
 import { listProjects } from "../../../issues/src/lib/workspaces";
 import { createCssAccount } from "../../e2e/css-account";
 import { createMemoryPod, TEST_POD_ROOT, TEST_WEBID } from "./integrations/core/testing";
-import { issuesStore, WF_CLOSED, WF_OPEN, WF_IN_PROGRESS_CLASS } from "./issues";
+import { buildIssue, issuesStore, parseIssue, WF_CLOSED, WF_OPEN, WF_IN_PROGRESS_CLASS } from "./issues";
 import { readResource, writeResource } from "./pod-data";
 
 // Run the same assertions in the fast suite and against a freshly seeded private
@@ -172,8 +174,10 @@ it("refuses an unvalidated editor or a non-issue without replacing the document"
   const store = issuesStore({ podRoot: TEST_POD_ROOT, webId: TEST_WEBID, fetchImpl });
   const { url, etag } = await store.create({ title: "Original", state: "open" });
   const edit = { title: "Overwrite", state: "closed" } as const;
-  for (const unsafe of [null, "*", ""]) {
-    await expect(store.update(url, edit, unsafe)).rejects.toMatchObject({ status: 412 });
+  for (const unsafe of [null, "*", "", "  "]) {
+    await expect(store.update(url, edit, unsafe)).rejects.toMatchObject({
+      name: "MissingEtagError", message: expect.stringContaining("ETag"),
+    });
   }
   expect((await store.read(url))?.data.title).toBe("Original");
   const { dataset } = await readResource(url, fetchImpl);
@@ -200,4 +204,152 @@ it("keeps custom tracker columns on edits and refuses an ambiguous move", async 
   const saved = await store.update(url, { ...item.data, title: "Edited" }, item.etag);
   await expect(store.update(url, { ...item.data, state: "closed" }, saved.etag)).rejects.toThrow("custom workflow");
   expect((await repo.list()).issues[0]).toMatchObject({ title: "Edited", status: "doing" });
+});
+
+const trackerUrl = `${TEST_POD_ROOT}tracker.ttl`;
+const itemUrl = `${TEST_POD_ROOT}issues/imported.ttl`;
+const subject = `${itemUrl}#it`;
+
+it.each([
+  ["todo", "open"],
+  ["review", "open"],
+  ["in-progress", "in-progress"],
+] as const)("prefers tracker status %s to the PM fallback on both reads and edits", async (slug, state) => {
+  const fetchImpl = createMemoryPod().fetch;
+  const store = issuesStore({ podRoot: TEST_POD_ROOT, webId: TEST_WEBID, fetchImpl });
+  const dataset = buildIssue(itemUrl, { title: "Imported", state: "in-progress" });
+  const task = new Task(subject, dataset, DataFactory);
+  task.project = trackerSubject(trackerUrl);
+  task.types.add(`${trackerUrl}#status-${slug}`);
+  expect(new BoardIssue(subject, dataset, DataFactory).status).toBe(slug);
+  expect(parseIssue(itemUrl, dataset)?.state).toBe(state);
+  await writeResource(itemUrl, dataset, { fetchImpl, createOnly: true });
+  const item = (await store.read(itemUrl))!;
+  await store.update(itemUrl, { ...item.data, title: "Renamed" }, item.etag);
+  const saved = (await readResource(itemUrl, fetchImpl)).dataset;
+  expect(new BoardIssue(subject, saved, DataFactory).status).toBe(slug);
+  expect(parseIssue(itemUrl, saved)).toMatchObject({ state, title: "Renamed" });
+});
+
+it("uses the PM marker when only a different tracker's column is present", () => {
+  const dataset = buildIssue(itemUrl, { title: "Imported", state: "in-progress" });
+  const task = new Task(subject, dataset, DataFactory);
+  task.project = trackerSubject(trackerUrl);
+  task.types.add(`${TEST_POD_ROOT}other.ttl#status-todo`);
+  expect(new BoardIssue(subject, dataset, DataFactory).status).toBe("in-progress");
+  expect(parseIssue(itemUrl, dataset)?.state).toBe("in-progress");
+});
+
+async function trackedItem(project = trackerSubject(trackerUrl), slug?: string) {
+  const pod = createMemoryPod();
+  const dataset = buildIssue(itemUrl, { title: "Imported", state: "open" });
+  const task = new Task(subject, dataset, DataFactory);
+  task.project = project;
+  if (slug) task.types.add(`${trackerUrl}#status-${slug}`);
+  await writeResource(itemUrl, dataset, { fetchImpl: pod.fetch, createOnly: true });
+  const fetchImpl = vi.fn(pod.fetch);
+  const store = issuesStore({ podRoot: TEST_POD_ROOT, webId: TEST_WEBID, fetchImpl });
+  const item = (await store.read(itemUrl))!;
+  fetchImpl.mockClear();
+  return { pod, fetchImpl, store, item };
+}
+
+it.each([undefined, "todo"])("checks the declared workflow before a move with initial status %s", async (slug) => {
+  const { pod, fetchImpl, store, item } = await trackedItem(undefined, slug);
+  const tracker = buildTracker(trackerUrl, {
+    title: "Custom",
+    workflow: {
+      statuses: [
+        { slug: "todo", label: "To Do", terminal: false },
+        { slug: "shipped", label: "Shipped", terminal: true },
+      ],
+      transitions: { todo: ["shipped"], shipped: [] },
+    },
+  });
+  await writeResource(trackerUrl, tracker, { fetchImpl: pod.fetch, createOnly: true });
+  const renamed = await store.update(itemUrl, { ...item.data, title: "Edited" }, item.etag);
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([itemUrl, itemUrl]);
+  fetchImpl.mockClear();
+  await expect(store.update(itemUrl, { ...item.data, state: "closed" }, renamed.etag)).rejects.toThrow("custom workflow");
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([itemUrl, trackerUrl]);
+  expect(fetchImpl.mock.calls[1][1]?.redirect).toBe("error");
+  expect((await store.read(itemUrl))?.data).toMatchObject({ title: "Edited", state: "open" });
+});
+
+it("checks custom transitions even when column names match and revalidates on retry", async () => {
+  const { pod, store, item } = await trackedItem();
+  const workflow = {
+    ...DEFAULT_WORKFLOW,
+    transitions: { ...DEFAULT_WORKFLOW.transitions, todo: ["in-progress"] },
+  };
+  const custom = buildTracker(trackerUrl, { title: "Restricted", workflow });
+  const { etag } = await writeResource(trackerUrl, custom, { fetchImpl: pod.fetch, createOnly: true });
+  const closed = { ...item.data, state: "closed" as const };
+  await expect(store.update(itemUrl, closed, item.etag)).rejects.toThrow("custom workflow");
+  await writeResource(trackerUrl, buildTracker(trackerUrl, { title: "Default" }), { fetchImpl: pod.fetch, etag });
+  await store.update(itemUrl, closed, item.etag);
+  const saved = new BoardIssue(subject, (await readResource(itemUrl, pod.fetch)).dataset, DataFactory);
+  expect(saved.status).toBe("done");
+  expect(saved.state).toBe("closed");
+});
+
+it.each(["https://other.example/tracker.ttl#this", `${TEST_POD_ROOT}unrelated.ttl#this`])(
+  "refuses to look up a task-provided tracker outside its expected location (%s)", async (project) => {
+    const { store, item, fetchImpl } = await trackedItem(project);
+    await expect(store.update(itemUrl, { ...item.data, state: "closed" }, item.etag)).rejects.toThrow("Issues board");
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([itemUrl]);
+  },
+);
+
+it("refuses to invent a column when the tracker cannot be read", async () => {
+  const { store, item, fetchImpl } = await trackedItem();
+  await expect(store.update(itemUrl, { ...item.data, state: "closed" }, item.etag)).rejects.toThrow("Issues board");
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([itemUrl, trackerUrl]);
+  expect((await store.read(itemUrl))?.data.state).toBe("open");
+});
+
+it("does not accept the model's fallback workflow for a tracker without any declared columns", async () => {
+  const { pod, store, item, fetchImpl } = await trackedItem();
+  const dataset = new Store();
+  const tracker = new Tracker(trackerSubject(trackerUrl), dataset, DataFactory).mark();
+  tracker.title = "Unconfigured";
+  expect(tracker.workflow).toEqual(DEFAULT_WORKFLOW);
+  await writeResource(trackerUrl, dataset, { fetchImpl: pod.fetch, createOnly: true });
+  await expect(store.update(itemUrl, { ...item.data, state: "closed" }, item.etag)).rejects.toThrow("Issues board");
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([itemUrl, trackerUrl]);
+});
+
+it("keeps a retired column even if the board has reverted to the default workflow", async () => {
+  const { pod, store, item } = await trackedItem(undefined, "retired");
+  await writeResource(trackerUrl, buildTracker(trackerUrl, { title: "Default" }), { fetchImpl: pod.fetch, createOnly: true });
+  await expect(store.update(itemUrl, { ...item.data, state: "closed" }, item.etag)).rejects.toThrow("custom workflow");
+  const saved = new BoardIssue(subject, (await readResource(itemUrl, pod.fetch)).dataset, DataFactory);
+  expect(saved.status).toBe("retired");
+  expect(saved.state).toBe("open");
+});
+
+it("rejects custom terminal semantics even with matching columns and transitions", async () => {
+  const { pod, store, item } = await trackedItem();
+  const workflow = {
+    ...DEFAULT_WORKFLOW,
+    statuses: DEFAULT_WORKFLOW.statuses.map((status) => ({ ...status, terminal: false })),
+  };
+  await writeResource(trackerUrl, buildTracker(trackerUrl, { title: "Custom", workflow }), { fetchImpl: pod.fetch, createOnly: true });
+  await expect(store.update(itemUrl, { ...item.data, state: "closed" }, item.etag)).rejects.toThrow("custom workflow");
+  expect((await store.read(itemUrl))?.data.state).toBe("open");
+});
+
+it("does not treat conflicting tracker references as an untracked task", async () => {
+  const { pod, store, fetchImpl } = await trackedItem(undefined, "todo");
+  const { dataset, etag } = await readResource(itemUrl, pod.fetch);
+  const task = new Task(subject, dataset, DataFactory);
+  const trackers = SetFrom.subjectPredicate(task, "http://www.w3.org/2005/01/wf/flow#tracker", NamedNodeAs.string, NamedNodeFrom.string);
+  trackers.add("https://other.example/tracker.ttl#this");
+  await writeResource(itemUrl, dataset, { fetchImpl: pod.fetch, etag });
+  const item = (await store.read(itemUrl))!;
+  const saved = await store.update(itemUrl, { ...item.data, title: "Renamed" }, item.etag);
+  fetchImpl.mockClear();
+  await expect(store.update(itemUrl, { ...item.data, state: "closed" }, saved.etag)).rejects.toThrow("Issues board");
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([itemUrl]);
+  expect((await store.read(itemUrl))?.data).toMatchObject({ state: "open", title: "Renamed" });
 });

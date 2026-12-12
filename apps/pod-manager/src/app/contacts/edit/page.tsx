@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { contactsStore, type Contact } from "@/lib/contacts";
 import { useStore, useItem } from "@/components/use-productivity";
 import { ErrorState } from "@/components/states";
-import { ResourceWriteError } from "@/lib/errors";
+import { MissingEtagError, ResourceWriteError } from "@/lib/errors";
 import {
   Button,
   Input,
@@ -99,7 +99,9 @@ function ContactEditor() {
         router.push("/contacts");
       }
     } catch (err) {
-      if (err instanceof ResourceWriteError && err.status === 412) {
+      if (err instanceof MissingEtagError) {
+        toast.error(err.message);
+      } else if (err instanceof ResourceWriteError && err.status === 412) {
         toast.error("This contact changed elsewhere. Reopen it and try again.");
       } else {
         toast.error("Could not save this contact. Please try again.");

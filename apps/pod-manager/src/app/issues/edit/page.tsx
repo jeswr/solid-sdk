@@ -5,9 +5,9 @@
 /**
  * Issue editor — create (no `?id=`) or edit/delete an existing issue (`?id=` =
  * the issue's resource URL). A query parameter (not a path segment) so the page
- * prerenders under `output: "export"`. Title required; description / state /
- * assignee optional. A non-WebID assignee is rejected at the form so we never
- * write a malformed node. Conditional writes use the read ETag (412 → reopen).
+ * prerenders under `output: "export"`. New titles and assignees are validated
+ * on entry. An imported title or assignee the editor can't represent can be
+ * left untouched. Conditional writes use the read ETag (412 → reopen).
  * Mirrors the Task editor.
  */
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -15,12 +15,12 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Loader2, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { CustomWorkflowError, issuesStore, isWebId, type Issue, type IssuePriority, type IssueState } from "@/lib/issues";
+import { WorkflowError, issuesStore, isWebId, type Issue, type IssuePriority, type IssueState } from "@/lib/issues";
 import { useStore, useItem } from "@/components/use-productivity";
 import { PeoplePicker } from "@/components/people-picker";
 import { useSession } from "@/components/session-provider";
 import { ErrorState } from "@/components/states";
-import { ResourceWriteError } from "@/lib/errors";
+import { MissingEtagError, ResourceWriteError } from "@/lib/errors";
 import {
   Button,
   Input,
@@ -85,12 +85,14 @@ function IssueEditor({ url }: { url?: string }) {
   }, [item]);
 
   const ready = Boolean(store) && (isNew || Boolean(item) || !loading);
-  const assigneeInvalid = assignee.trim() !== "" && !isWebId(assignee.trim());
+  const titleChanged = title !== item?.data.title;
+  const assigneeChanged = assignee !== (item?.data.assignee ?? "");
+  const assigneeInvalid = assigneeChanged && assignee.trim() !== "" && !isWebId(assignee.trim());
 
   async function onSave(e: React.FormEvent) {
     e.preventDefault();
     if (!store || !issueAssignments || saving) return;
-    if (!title.trim()) {
+    if (titleChanged && !title.trim()) {
       toast.error("Please enter a title.");
       return;
     }
@@ -101,11 +103,13 @@ function IssueEditor({ url }: { url?: string }) {
     setSaving(true);
     try {
       const issue: Issue = {
-        title: title.trim(),
-        description: description.trim() || undefined,
+        // Preserve the exact original text (including Markdown indentation)
+        // so a different edit doesn't look like a title or description change.
+        title: titleChanged ? title.trim() : title,
+        description: description === item?.data.description ? description : description.trim() || undefined,
         state,
         created: item?.data.created, // preserve original open date on edit
-        assignee: assignee.trim() || undefined,
+        assignee: assigneeChanged ? assignee.trim() || undefined : item?.data.assignee,
         creator: item?.data.creator,
         priority: priority || undefined,
       };
@@ -126,7 +130,7 @@ function IssueEditor({ url }: { url?: string }) {
       if (!mounted.current) return;
       if (err instanceof ResourceWriteError && err.status === 412) {
         toast.error("This issue changed elsewhere. Reopen it and try again.");
-      } else if (err instanceof CustomWorkflowError) {
+      } else if (err instanceof WorkflowError || err instanceof MissingEtagError) {
         toast.error(err.message);
       } else {
         toast.error("Could not save this issue. Please try again.");
@@ -183,7 +187,7 @@ function IssueEditor({ url }: { url?: string }) {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Summarise the issue"
-              required
+              required={titleChanged || Boolean(title)}
               autoFocus={isNew}
             />
           </div>
@@ -222,7 +226,7 @@ function IssueEditor({ url }: { url?: string }) {
               <Label htmlFor="issue-assignee">Assignee WebID (optional)</Label>
               <Input
                 id="issue-assignee"
-                type="url"
+                type={!assigneeChanged && assignee && !isWebId(assignee) ? "text" : "url"}
                 inputMode="url"
                 value={assignee}
                 onChange={(e) => setAssignee(e.target.value)}

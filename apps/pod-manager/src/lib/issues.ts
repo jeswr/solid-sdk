@@ -39,10 +39,33 @@
  * a pod (house rule: never hand-build quads).
  */
 import { issueAnnounce } from "@jeswr/pod-access/notify";
-import { PRIORITIES, Task, type TaskPriority } from "@jeswr/solid-task-model/task";
-import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
+import {
+  canTransition,
+  DEFAULT_WORKFLOW,
+  PRIORITIES,
+  RDF_TYPE,
+  Task,
+  type TaskPriority,
+  Tracker,
+  trackerSubject,
+  WF_STATE,
+  type WorkflowDef,
+} from "@jeswr/solid-task-model";
+import {
+  LiteralAs,
+  LiteralFrom,
+  NamedNodeAs,
+  NamedNodeFrom,
+  OptionalAs,
+  OptionalFrom,
+  SetFrom,
+  TermAs,
+  TermFrom,
+  TermWrapper,
+} from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { sendNotification } from "./notify-send.js";
+import { readResource } from "./pod-data.js";
 import {
   ProductivityStore,
   type StoredItem,
@@ -84,7 +107,14 @@ const PREFIXES = { wf: WF, dct: DCT, prov: PROV, schema: SCHEMA } as const;
 /** Issue lifecycle states the UI offers. */
 export type IssueState = "open" | "in-progress" | "closed";
 
-export class CustomWorkflowError extends Error {
+export class WorkflowError extends Error {
+  constructor(message = "Pod Manager couldn’t verify this task’s workflow. Use the Issues board to change its state.") {
+    super(message);
+    this.name = new.target.name;
+  }
+}
+
+export class CustomWorkflowError extends WorkflowError {
   constructor() {
     super("Use the Issues board to change the state of a task with a custom workflow.");
   }
@@ -136,24 +166,26 @@ export class IssueDoc extends Task {
     return this.project?.split("#")[0];
   }
 
-  get issueState(): IssueState | undefined {
+  private get trackerStatuses(): string[] {
     const tracker = this.trackerDoc;
-    if (tracker && this.types.has(`${tracker}#status-in-progress`) && this.state !== "closed") {
-      return "in-progress";
-    }
-    return typesToState(this.types);
+    if (!tracker) return [];
+    const prefix = `${tracker}#status-`;
+    return [...this.types].filter((type) => type.startsWith(prefix)).map((type) => type.slice(prefix.length));
+  }
+
+  get issueState(): IssueState | undefined {
+    // Like Issues, consult the PM fallback only when no local column is present.
+    const [status] = this.trackerStatuses;
+    if (status === undefined) return typesToState(this.types);
+    return status === "in-progress" && this.state !== "closed" ? "in-progress" : this.state;
   }
 
   setIssueState(state: IssueState): void {
     const tracker = this.trackerDoc;
-    const changed = this.issueState !== state;
-    const prefix = `${tracker}#status-`;
-    const statuses = tracker ? [...this.types].filter((type) => type.startsWith(prefix)) : [];
-    // A custom board may not even have a "done" column. Never invent one
-    // or follow a tracker URL supplied by the issue to look up its workflow.
-    if (statuses.some((type) => !["todo", "in-progress", "done"].includes(type.slice(prefix.length)))) {
-      if (changed) throw new CustomWorkflowError();
-      return;
+    const statuses = this.trackerStatuses;
+    // Even a default tracker can have a task left in a retired custom column.
+    if (statuses.some((slug) => !DEFAULT_WORKFLOW.statuses.some((s) => s.slug === slug))) {
+      throw new CustomWorkflowError();
     }
     this.state = state === "closed" ? "closed" : "open";
     this.clearLegacyStateLiteral();
@@ -162,13 +194,10 @@ export class IssueDoc extends Task {
       if (state === "in-progress") this.types.add(WF_IN_PROGRESS_CLASS);
       return;
     }
-    // Preserve custom columns on unrelated edits. Only an explicit move
-    // replaces the tracker's status, never labels or other trackers' types.
-    if (changed || state === "in-progress") {
-      for (const type of statuses) this.types.delete(type);
-      const slug = state === "closed" ? "done" : state === "open" ? "todo" : "in-progress";
-      this.types.add(prefix + slug);
-    }
+    const prefix = `${tracker}#status-`;
+    for (const slug of statuses) this.types.delete(prefix + slug);
+    const slug = state === "closed" ? "done" : state === "open" ? "todo" : "in-progress";
+    this.types.add(prefix + slug);
   }
 
   override get priority(): IssuePriority | undefined {
@@ -288,22 +317,30 @@ export function parseIssue(
   return issue;
 }
 
-/** Apply only the editable issue fields to a new or previously fetched graph. */
-function applyIssue(doc: IssueDoc, issue: Issue): void {
-  doc.title = issue.title || undefined;
-  doc.description = issue.description || undefined;
-  doc.assignee = isWebId(issue.assignee) ? issue.assignee : undefined;
-  doc.priority = issue.priority;
-  doc.setIssueState(issue.state);
+/** Preserve the original RDF terms for fields the editor didn't change. */
+function applyIssue(doc: IssueDoc, issue: Issue, current?: Issue): void {
+  if (issue.title !== current?.title) doc.title = issue.title || undefined;
+  if ("description" in issue && issue.description !== current?.description) {
+    doc.description = issue.description || undefined;
+  }
+  if ("assignee" in issue && issue.assignee !== current?.assignee) {
+    doc.assignee = isWebId(issue.assignee) ? issue.assignee : undefined;
+  }
+  if ("priority" in issue && issue.priority !== current?.priority) doc.priority = issue.priority;
+  if (issue.state !== current?.state) {
+    doc.setIssueState(issue.state);
+  } else if (doc.legacyStateLiteral !== undefined) {
+    // Migrate a literal-only state without inventing a column on a tracked task.
+    if (current._legacyStateLiteral !== undefined) {
+      doc.state = issue.state === "closed" ? "closed" : "open";
+      if (issue.state === "in-progress") doc.types.add(WF_IN_PROGRESS_CLASS);
+    }
+    doc.clearLegacyStateLiteral();
+  }
 }
 
 /** Build a fresh issue. Legacy literals are always cleared by the state setter. */
-export function buildIssue(
-  itemUrl: string,
-  issue: Issue,
-  opts: { rewriteLegacy?: boolean } = {},
-): Store {
-  void opts.rewriteLegacy;
+export function buildIssue(itemUrl: string, issue: Issue): Store {
   const store = new Store();
   const doc = new IssueDoc(`${itemUrl}#it`, store, DataFactory);
   doc.created = issue.created ?? new Date();
@@ -341,6 +378,41 @@ export function openCount(items: readonly StoredItem<Issue>[]): number {
   return items.filter((i) => i.data.state !== "closed").length;
 }
 
+/** Labels can be translated and RDF transition order is immaterial. */
+function isDefaultWorkflow(workflow: WorkflowDef): boolean {
+  if (workflow.statuses.length !== DEFAULT_WORKFLOW.statuses.length) return false;
+  return DEFAULT_WORKFLOW.statuses.every(({ slug, terminal }, index) => {
+    const column = workflow.statuses[index];
+    return column.slug === slug && column.terminal === terminal &&
+      DEFAULT_WORKFLOW.transitions[slug].every((to) => canTransition(workflow, slug, to));
+  });
+}
+
+/** A tracked task can move here only when its board declares the standard workflow. */
+async function checkWorkflowForMove(doc: IssueDoc, podRoot: string, fetchImpl = globalThis.fetch): Promise<void> {
+  // The generated scalar can also be absent for ambiguous or unreadable values.
+  const references = SetFrom.subjectPredicate(doc, `${WF}tracker`, TermAs.term, TermFrom.itself);
+  if (references.size === 0) return;
+  // The pod root determines the only eligible tracker. Never dereference an
+  // arbitrary IRI from imported task data with the session's credentials.
+  const url = new URL("tracker.ttl", podRoot).href;
+  const project = trackerSubject(url);
+  if (references.size !== 1 || doc.project !== project) throw new WorkflowError();
+  try {
+    const { dataset } = await readResource(url, (input, init) => fetchImpl(input, { ...init, redirect: "error" }));
+    const tracker = new Tracker(project, dataset, DataFactory);
+    if (!tracker.isTracker) throw new WorkflowError();
+    if (!isDefaultWorkflow(tracker.workflow)) throw new CustomWorkflowError();
+    // Tracker.workflow supplies defaults when no statuses were declared.
+    const todo = new TermWrapper(`${url}#status-todo`, dataset, DataFactory);
+    const types = SetFrom.subjectPredicate(todo, RDF_TYPE, NamedNodeAs.string, NamedNodeFrom.string);
+    if (!types.has(WF_STATE)) throw new WorkflowError();
+  } catch (error) {
+    if (error instanceof WorkflowError) throw error;
+    throw new WorkflowError();
+  }
+}
+
 /** The store config — wires the typed parse/build into the shared CRUD. */
 export const ISSUES_CONFIG: StoreConfig<Issue> = {
   containerSlug: ISSUES_SLUG,
@@ -353,10 +425,11 @@ export const ISSUES_CONFIG: StoreConfig<Issue> = {
   prefixes: PREFIXES,
   parse: parseIssue,
   build: buildIssue,
-  edit(url, data, dataset) {
+  async edit(url, data, dataset, current, { podRoot, fetchImpl }) {
     // Creator and creation date belong to the original reporter.
     const doc = new IssueDoc(`${url}#it`, dataset, DataFactory);
-    applyIssue(doc, data);
+    if (data.state !== current.state) await checkWorkflowForMove(doc, podRoot, fetchImpl);
+    applyIssue(doc, data, current);
     doc.modified = new Date();
   },
 };
