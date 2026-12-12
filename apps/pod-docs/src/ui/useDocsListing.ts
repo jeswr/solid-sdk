@@ -14,7 +14,7 @@
 // This hook is DELIBERATELY unaware of how the session was created.
 // Do NOT hard-wire a login flow here.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { documentSnapshot } from "../document.js";
 import {
   createDocsStore,
@@ -51,10 +51,31 @@ interface PendingSave {
   requestId: number;
 }
 
+interface FailedSave {
+  url: string;
+  title: string;
+  body: string;
+  message: string;
+}
+
+function saveFailureMessage(err: unknown): string {
+  if (!isAccessFailure(err)) return errorMessage(err);
+  return err.status === 401
+    ? "You need to log in to save changes."
+    : "You don't have permission to save changes here.";
+}
+
+/** Optimistic rows are local until the store returns a document URL. */
+export const PENDING_URL_PREFIX = "pod-docs:pending:";
+
 /** What the view needs to render the listing + the open document + states. */
 export interface DocsListingState {
   /** Resets local draft state when switching to a different collection. */
   collectionKey: number;
+  /** Reset the create form after persistence even if navigation prevented opening the document. */
+  createdCount: number;
+  /** Submitted edits available for retry within this collection, independent of navigation. */
+  failedSaves: readonly FailedSave[];
   /** The documents in the store's container; `[]` until the first load resolves. */
   entries: DocumentEntry[];
   /** The currently open document, or `null` when browsing the list. */
@@ -217,6 +238,8 @@ export function useDocsListing(
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaveAccessError, setIsSaveAccessError] = useState(false);
+  const [failedSaves, setFailedSaves] = useState<FailedSave[]>([]);
+  const [createdCount, setCreatedCount] = useState(0);
   // Bumped to force a re-fetch of the listing (refresh) without a store change.
   const [reloadToken, setReloadToken] = useState(0);
   // Monotonic id for the in-flight async op; bumped on every navigation action
@@ -226,26 +249,31 @@ export function useDocsListing(
   // use a render-mutated ref; this guard is only ever read/written in effects
   // and event handlers, never during render.
   const requestRef = useRef(0);
-  // Monotonic seed for the temporary URL of an optimistic create placeholder —
-  // kept separate from the request guard so the two concerns don't conflate.
-  const tempIdRef = useRef(0);
+  // A refresh may cancel auto-opening a new document while its form is still mounted.
+  const formRequest = useRef<number | null>(null);
   // A different store must never inherit a previous editor's in-flight saves.
-  const { inFlight } = selection;
+  const { inFlight, collectionKey } = selection;
+  // A write outlives editor navigation and refreshes, but never the collection.
+  const activeCollection = useRef<number | null>(collectionKey);
+  useLayoutEffect(() => {
+    activeCollection.current = collectionKey;
+    return () => {
+      activeCollection.current = null;
+    };
+  }, [collectionKey]);
 
   const clearSaveStatus = useCallback(() => {
     setSaveStatus("idle");
     setSaveError(null);
     setIsSaveAccessError(false);
   }, []);
-  // Tracks the store the navigation state currently belongs to, kept in STATE
-  // (not a ref) so the store-change reset is concurrent-rendering safe.
-  const [prevStore, setPrevStore] = useState(store);
+  // A host may reuse a store instance across identities.
+  const [prevCollectionKey, setPrevCollectionKey] = useState(collectionKey);
 
-  // Reset the navigation state DURING render when the store identity changes
+  // Reset the navigation state DURING render when the collection changes
   // (React's documented "adjusting state when a prop changes" pattern — applies
   // in the same commit, so the view never flashes the previous pod's open
-  // document). The load effect below then lists the new store. The mount case is
-  // excluded because `prevStore` is seeded with the initial store.
+  // document). The load effect below then lists the new store.
   //
   // `opening` MUST be reset here too: if a store dep (podRoot/webId/fetch/
   // createStore) changes while an open `store.read()` is in flight, that read's
@@ -257,9 +285,10 @@ export function useDocsListing(
   // above) — but in the load effect that re-runs on the store change AND in the
   // old effect's cleanup, both of which invalidate the in-flight read so it can
   // never later flip state for the old store.
-  if (prevStore !== store) {
-    setPrevStore(store);
+  if (prevCollectionKey !== collectionKey) {
+    setPrevCollectionKey(collectionKey);
     setEntries([]);
+    setFailedSaves([]);
     setLoading(true);
     setOpenDocument(null);
     setOpening(false);
@@ -272,9 +301,7 @@ export function useDocsListing(
     setIsSaveAccessError(false);
   }
 
-  // `reloadToken` is a deliberate re-fetch TRIGGER (bumped by refresh()): it is
-  // not read in the body, but its change must re-run the effect to list again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadToken is an intentional refetch trigger
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadToken and collectionKey trigger re-listing even with a reused store
   useEffect(() => {
     // Bumping the request id here invalidates any in-flight open `read()` (its
     // captured id is now stale), so a load starting (store change or refresh)
@@ -285,7 +312,7 @@ export function useDocsListing(
     let stale = false;
     // The list may still be loading when the author creates a document.
     // Only a change of store or a refresh supersedes this listing.
-    setEntries([]);
+    setEntries((rows) => rows.filter((row) => row.url.startsWith(PENDING_URL_PREFIX)));
     clearSaveStatus();
     setLoading(true);
     setOpening(false);
@@ -294,7 +321,7 @@ export function useDocsListing(
     setOpenDocument(null);
 
     store
-      .list({ reportForbidden: true })
+      .list({ reportForbidden: "known" })
       .then((result) => {
         if (stale) return;
         const listed = new Set(result.map((entry) => entry.url));
@@ -322,11 +349,12 @@ export function useDocsListing(
       stale = true;
       requestRef.current++;
     };
-  }, [store, reloadToken, clearSaveStatus]);
+  }, [store, collectionKey, reloadToken, clearSaveStatus]);
 
   const open = useCallback(
     (url: string) => {
       const requestId = ++requestRef.current;
+      formRequest.current = null;
       clearSaveStatus();
       setOpening(true);
       setError(null);
@@ -389,21 +417,9 @@ export function useDocsListing(
     setReloadToken((n) => n + 1);
   }, []);
 
-  // Classify a write failure into the user-facing save indicator. Mirrors the
-  // read path's 401/403 handling so a create/save surfaces the same login-vs-
-  // permission message; any other failure (412 clobber, network, …) is generic.
   const reportSaveFailure = useCallback((err: unknown) => {
-    if (isAccessFailure(err)) {
-      setIsSaveAccessError(true);
-      setSaveError(
-        err.status === 401
-          ? "You need to log in to save changes."
-          : "You don't have permission to save changes here.",
-      );
-    } else {
-      setIsSaveAccessError(false);
-      setSaveError(errorMessage(err));
-    }
+    setIsSaveAccessError(isAccessFailure(err));
+    setSaveError(saveFailureMessage(err));
     setSaveStatus("failed");
   }, []);
 
@@ -425,9 +441,10 @@ export function useDocsListing(
       // temp URL is never sent to the pod and is replaced by the real persisted
       // URL on success. Don't override a later navigation when it settles.
       const requestId = ++requestRef.current;
+      formRequest.current = requestId;
       setOpening(false);
       const now = new Date();
-      const tempUrl = `pod-docs:pending:${++tempIdRef.current}`;
+      const tempUrl = `${PENDING_URL_PREFIX}${requestId}`;
       const placeholder: DocumentEntry = {
         url: tempUrl,
         name: title || "Untitled",
@@ -442,6 +459,8 @@ export function useDocsListing(
 
       try {
         const { url, etag } = await store.create({ title, body, now });
+        if (activeCollection.current !== collectionKey) return;
+        setCreatedCount((count) => count + 1);
         // Swap the placeholder for the persisted entry (real URL keeps the row
         // stable for React + makes it openable). Then open the new document so
         // the author lands in it.
@@ -457,13 +476,14 @@ export function useDocsListing(
         setOpenDocument({ url, etag, data: documentSnapshot(url, { title, body, now }) });
         setOpening(false);
       } catch (err) {
+        if (activeCollection.current !== collectionKey) return;
         // Revert: drop the optimistic placeholder so the listing reflects the
         // pod's true (unchanged) state, and surface the failure.
         setEntries((prev) => prev.filter((e) => e.url !== tempUrl));
-        if (requestId === requestRef.current) reportSaveFailure(err);
+        if (formRequest.current === requestId) reportSaveFailure(err);
       }
     },
-    [store, reportSaveFailure],
+    [store, collectionKey, reportSaveFailure],
   );
 
   const saveOpenDocument = useCallback(
@@ -484,6 +504,7 @@ export function useDocsListing(
       const data = documentSnapshot(current.url, input);
       const pending = { optimistic: { ...current, data }, requestId: requestRef.current };
       inFlight.set(current.url, pending);
+      setFailedSaves((failures) => failures.filter((failure) => failure.url !== current.url));
       setOpenDocument(pending.optimistic);
       setSaveStatus("saving");
       setSaveError(null);
@@ -491,13 +512,22 @@ export function useDocsListing(
 
       try {
         const { etag } = await store.save(current.url, input, current.etag);
-        if (pending.requestId !== requestRef.current) return;
-        setOpenDocument({ url: current.url, etag, data });
+        if (activeCollection.current !== collectionKey) return;
         setEntries((rows) =>
           rows.map((row) => (row.url === current.url ? { ...row, modified: data.modified } : row)),
         );
+        if (pending.requestId !== requestRef.current) return;
+        setOpenDocument({ url: current.url, etag, data });
         setSaveStatus("saved");
       } catch (err) {
+        if (activeCollection.current !== collectionKey) return;
+        const failure = {
+          url: current.url,
+          title: data.title || nameFromUrl(current.url),
+          body,
+          message: saveFailureMessage(err),
+        };
+        setFailedSaves((failures) => [...failures, failure]);
         if (pending.requestId !== requestRef.current) return;
         setOpenDocument(current);
         reportSaveFailure(err);
@@ -506,11 +536,13 @@ export function useDocsListing(
         inFlight.delete(current.url);
       }
     },
-    [store, openDocument, reportSaveFailure, inFlight],
+    [store, collectionKey, openDocument, reportSaveFailure, inFlight],
   );
 
   return {
-    collectionKey: selection.collectionKey,
+    collectionKey,
+    createdCount,
+    failedSaves,
     entries,
     openDocument,
     loading,
@@ -520,7 +552,10 @@ export function useDocsListing(
     open,
     close,
     refresh,
-    saveStatus,
+    saveStatus:
+      !openDocument && entries.some((entry) => entry.url.startsWith(PENDING_URL_PREFIX))
+        ? "saving"
+        : saveStatus,
     saveError,
     isSaveAccessError,
     createDocument,

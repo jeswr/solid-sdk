@@ -26,7 +26,12 @@
 
 import { useState } from "react";
 import { displayTitle, formatModified } from "./format.js";
-import { type SaveStatus, type UseDocsListingOptions, useDocsListing } from "./useDocsListing.js";
+import {
+  PENDING_URL_PREFIX,
+  type SaveStatus,
+  type UseDocsListingOptions,
+  useDocsListing,
+} from "./useDocsListing.js";
 
 /**
  * The "Saving…/Saved/failed" indicator shared by the create + save-edit flows.
@@ -90,6 +95,8 @@ export function DocumentBrowser({
 }: DocumentBrowserProps) {
   const {
     collectionKey,
+    createdCount,
+    failedSaves,
     entries,
     openDocument,
     loading,
@@ -111,26 +118,38 @@ export function DocumentBrowser({
   });
 
   const heading = title ?? "Pod Docs";
+  const alerts = failedSaves
+    .filter((failure) => failure.url !== openDocument?.url)
+    .map((failure) => (
+      <p key={failure.url} className="pod-docs-save-failed" role="alert">
+        Couldn’t save “{failure.title}”. {failure.message} Reopen the document to retry.
+      </p>
+    ));
 
   // ── Open-document mode: a single document with a minimal body editor. ───────
   if (openDocument) {
+    const failure = failedSaves.find((item) => item.url === openDocument.url);
     return (
-      <OpenDocumentView
-        // Remount the editor when the open resource changes so its draft state
-        // resets to the new document's body (a stale draft must not leak across
-        // documents).
-        key={openDocument.url}
-        body={openDocument.data.body}
-        docTitle={openDocument.data.title}
-        format={openDocument.data.format}
-        modified={openDocument.data.modified}
-        creator={openDocument.data.creator}
-        heading={heading}
-        saveStatus={saveStatus}
-        saveError={saveError}
-        onBack={close}
-        onSave={saveOpenDocument}
-      />
+      <>
+        {alerts}
+        <OpenDocumentView
+          // Remount the editor when the open resource changes so its draft state
+          // resets to the new document's body (a stale draft must not leak across
+          // documents).
+          key={openDocument.url}
+          body={openDocument.data.body}
+          initialDraft={failure?.body}
+          docTitle={openDocument.data.title}
+          format={openDocument.data.format}
+          modified={openDocument.data.modified}
+          creator={openDocument.data.creator}
+          heading={heading}
+          saveStatus={failure ? "failed" : saveStatus}
+          saveError={failure?.message ?? saveError}
+          onBack={close}
+          onSave={saveOpenDocument}
+        />
+      </>
     );
   }
 
@@ -138,9 +157,10 @@ export function DocumentBrowser({
   return (
     <section className="pod-docs-browser" aria-label={heading}>
       <h2 className="pod-docs-title">{heading}</h2>
+      {alerts}
 
       <NewDocumentForm
-        key={collectionKey}
+        key={`${collectionKey}-${createdCount}`}
         saveStatus={saveStatus}
         saveError={saveError}
         onCreate={createDocument}
@@ -205,13 +225,6 @@ export function DocumentBrowser({
   );
 }
 
-/**
- * Local-only URL prefix for an optimistic create placeholder (kept in sync with
- * `useDocsListing`'s `createDocument`). A row with this prefix is a pending,
- * not-yet-persisted document — never a real pod resource.
- */
-const PENDING_URL_PREFIX = "pod-docs:pending:";
-
 /** Props for {@link NewDocumentForm}. */
 interface NewDocumentFormProps {
   saveStatus: SaveStatus;
@@ -222,7 +235,7 @@ interface NewDocumentFormProps {
 /**
  * The "New document" control: a collapsed button that expands to a title + body
  * form. On submit it delegates to the optimistic `createDocument`; the hook
- * inserts the row + opens the new doc, so this form only resets + closes itself.
+ * inserts the row and resets the form key on successful persistence.
  * The Saving…/Saved/failed indicator renders inline.
  */
 function NewDocumentForm({ saveStatus, saveError, onCreate }: NewDocumentFormProps) {
@@ -251,8 +264,7 @@ function NewDocumentForm({ saveStatus, saveError, onCreate }: NewDocumentFormPro
       onSubmit={(e) => {
         e.preventDefault();
         if (isBlank) return;
-        // Success opens the document and unmounts this form. Leave the
-        // draft intact on a failed write so the author can retry.
+        // Keep the draft mounted until the write succeeds.
         if (saveStatus !== "saving") void onCreate({ title: draftTitle, body: draftBody });
       }}
     >
@@ -306,6 +318,7 @@ function NewDocumentForm({ saveStatus, saveError, onCreate }: NewDocumentFormPro
 /** Props for {@link OpenDocumentView}. */
 interface OpenDocumentViewProps {
   body: string;
+  initialDraft?: string;
   docTitle: string;
   format: string;
   modified: string | undefined;
@@ -326,6 +339,7 @@ interface OpenDocumentViewProps {
  */
 function OpenDocumentView({
   body,
+  initialDraft,
   docTitle,
   format,
   modified,
@@ -336,7 +350,7 @@ function OpenDocumentView({
   onBack,
   onSave,
 }: OpenDocumentViewProps) {
-  const [draft, setDraft] = useState(body);
+  const [draft, setDraft] = useState(initialDraft ?? body);
   const dirty = draft !== body;
   const canSave = dirty && saveStatus !== "saving";
 

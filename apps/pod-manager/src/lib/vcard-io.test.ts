@@ -88,6 +88,21 @@ describe("vCard round-trip", () => {
     expect(c.note).toBe("a\nb\nc");
   });
 
+  it("decodes bare QUOTED-PRINTABLE and its soft breaks in vCard 2.1", () => {
+    const vcf = [
+      "BEGIN:VCARD",
+      "VERSION:2.1",
+      "FN;CHARSET=UTF-8;QUOTED-PRINTABLE:Caf=C3=A9",
+      "NOTE;quoted-printable;CHARSET=UTF-8:Cr=C3=",
+      "=A8me=20br=C3=BBl=C3=A9e",
+      "EMAIL;HOME;INTERNET:sam@example.org",
+      "END:VCARD",
+    ].join("\r\n");
+    expect(importVCard(vcf)).toMatchObject([
+      { fn: "Café", note: "Crème brûlée", email: "sam@example.org" },
+    ]);
+  });
+
   it("decodes ENCODING=QUOTED-PRINTABLE values (vCard 3.0)", () => {
     // "Café" encoded as UTF-8 quoted-printable: C3 A9 for é.
     const vcf = [

@@ -74,6 +74,7 @@ export class DocsStore {
   private pending: Promise<StorageClient> | undefined;
   private preparation: Promise<StorageClient> | undefined;
   private readonly explicitContainer: boolean;
+  private containerKnown: boolean;
   constructor(
     private readonly podRoot: string,
     private readonly webId: string,
@@ -86,6 +87,7 @@ export class DocsStore {
     private readonly allowInsecureLoopback = false,
   ) {
     this.explicitContainer = container !== undefined;
+    this.containerKnown = this.explicitContainer;
     this.containerUrl = container ?? new URL(DOCS_SLUG, podRoot).href;
   }
   get container(): string {
@@ -147,9 +149,10 @@ export class DocsStore {
 
   /**
    * List all SDK pages, omitting subcontainers, non-documents and unreadable children.
-   * Pass `reportForbidden` to distinguish a forbidden collection from an empty one.
+   * Set `reportForbidden` to true to propagate 403s, or "known" to tolerate a
+   * hidden default container until it has been listed, located or created.
    */
-  async list(options: { reportForbidden?: boolean } = {}): Promise<DocumentEntry[]> {
+  async list(options: { reportForbidden?: boolean | "known" } = {}): Promise<DocumentEntry[]> {
     const storage = await this.client();
     const out: DocumentEntry[] = [];
     let observedEntry = false;
@@ -173,6 +176,8 @@ export class DocsStore {
         });
       }
     } catch (error) {
+      const reportForbidden =
+        options.reportForbidden === "known" ? this.containerKnown : options.reportForbidden;
       // StorageClient reports cursor failures at the cursor URL and rejects a
       // cursor equal to the initial container. Even an empty first page must not
       // turn a continuation failure into a successful empty collection.
@@ -180,11 +185,12 @@ export class DocsStore {
         error instanceof StorageError &&
         !observedEntry &&
         error.url === this.containerUrl &&
-        (error.code === "not-found" || (error.code === "forbidden" && !options.reportForbidden))
+        (error.code === "not-found" || (error.code === "forbidden" && !reportForbidden))
       )
         return [];
       throw error;
     }
+    this.containerKnown = true;
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -216,6 +222,7 @@ export class DocsStore {
       ).url;
       this.onContainerChange?.(this.containerUrl);
     }
+    this.containerKnown = true;
     return storage;
   }
 

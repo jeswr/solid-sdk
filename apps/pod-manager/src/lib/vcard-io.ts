@@ -72,7 +72,7 @@ function unescapeText(value: string): string {
 
 /**
  * Unfold raw text into logical lines. Joins the two continuation forms seen in
- * `.vcf` files: RFC 6350 folding (a line starting with space/tab) and vCard 3.0
+ * `.vcf` files: RFC 6350 folding (a line starting with space/tab) and vCard 2.1/3.0
  * QUOTED-PRINTABLE soft line-breaks (a line ending in `=`, where the next line
  * continues the encoded run with no leading space).
  */
@@ -93,9 +93,9 @@ function unfold(text: string): string[] {
     } else {
       lines.push(line);
     }
-    // A trailing `=` on an ENCODING=QUOTED-PRINTABLE line means "continue".
+    // A trailing `=` only continues a quoted-printable value.
     const tail = lines[lines.length - 1] ?? "";
-    qpOpen = tail.endsWith("=") && isQuotedPrintable(splitContentLine(tail)?.params);
+    qpOpen = tail.endsWith("=") && isQuotedPrintable(splitContentLine(tail));
   }
   return lines;
 }
@@ -144,8 +144,9 @@ function decodeQuotedPrintable(value: string, charset?: string): string {
   }
 }
 
-function isQuotedPrintable(params: ReadonlyMap<string, string> | undefined): boolean {
-  return params?.get("ENCODING")?.toUpperCase() === "QUOTED-PRINTABLE";
+function isQuotedPrintable(line: ReturnType<typeof splitContentLine>): boolean {
+  return line?.flags.has("QUOTED-PRINTABLE") === true ||
+    line?.params.get("ENCODING")?.toUpperCase() === "QUOTED-PRINTABLE";
 }
 
 // ── export ───────────────────────────────────────────────────────────────
@@ -225,7 +226,7 @@ export function importVCard(text: string): Contact[] {
     if (!parsed) continue;
     // Strip the optional group prefix in properties such as item1.EMAIL.
     const name = parsed.name.slice(parsed.name.lastIndexOf(".") + 1);
-    const value = isQuotedPrintable(parsed.params)
+    const value = isQuotedPrintable(parsed)
       ? decodeQuotedPrintable(parsed.value, parsed.params.get("CHARSET"))
       : parsed.value;
 

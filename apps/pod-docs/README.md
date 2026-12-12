@@ -38,8 +38,11 @@ pass that canonical identifier as `storageId`; it may differ from `storage.root`
 ACP sharing requires an independently established `acpDialect: 'css' | 'ess'`;
 unknown dialects and unsupported policy shapes fail closed.
 By default, a missing or forbidden initial collection request produces an empty listing.
-The browser uses `store.list({ reportForbidden: true })` to display a permission error
-on a 403. Continuation-page failures always propagate, including after an empty first page.
+Use `store.list({ reportForbidden: true })` to surface all 403s. The browser uses
+`reportForbidden: "known"` because some pods return 403 for a missing container.
+It shows an empty first-run listing until the store has listed, located or created
+the default collection. A 403 on a known or explicitly selected collection shows
+a permission error. Continuation-page failures always propagate, including after an empty first page.
 Solid Type Index registration resolves `pim:preferencesFile` and its private index before
 falling back to a profile-linked public index, while retaining legacy private profile links.
 Linked preferences and their private index must be inside a storage the WebID vouches for
@@ -146,7 +149,10 @@ It lists the documents in the pod's `pod-docs/` container (title + modified), op
 **saves body edits** to the open document — both **optimistic**: the change appears immediately,
 persists asynchronously through the data layer's scope-guarded `create` / `save` (a new PROV
 revision), shows a "Saving…/Saved/failed" indicator, and **reverts on failure**.
-A failed write leaves the draft available for retry. Each save retains the previous
+A failed write leaves the draft available for retry. If you go back before a save
+finishes, the list updates on success or shows which document failed. Reopen that
+document to review the submitted draft alongside the current pod content and retry.
+Drafts stay in memory only while the same collection is mounted. Each save retains the previous
 revisions and creation time, including when an author reopens a pending edit. The
 `useDocsListing` hook (exposing `createDocument` / `saveOpenDocument` / `saveStatus`) is exported
 for a custom view. The rich-text editor *engine* is a follow-up.

@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { ScanLog } from "@/components/scan-log";
 import { useBarcodeScanner } from "./use-barcode-scanner";
 
 const decode = vi.hoisted(() => vi.fn());
@@ -20,7 +21,7 @@ function camera() {
     const { videoRef, scanning, error, stop } = useBarcodeScanner(detect, { active });
     return (
       <>
-        <video ref={videoRef} muted />
+        <video ref={videoRef} muted playsInline />
         <button onClick={stop}>Stop</button>
         <p>{error ?? (scanning ? "Scanning" : "Stopped")}</p>
       </>
@@ -76,14 +77,22 @@ it("releases a camera acquired after stop", async () => {
   expect(screen.getByText("Stopped")).toBeInTheDocument();
 });
 
-it("releases the stream and offers manual entry if playback fails", async () => {
+it.each(["hook", "ScanLog"])("%s uses a muted inline preview and handles blocked playback", async (target) => {
   const { Scanner, play, raf, stopTrack } = camera();
-  play.mockRejectedValue(new Error("Playback failed"));
-  render(<Scanner active />);
-  await waitFor(() => expect(play).toHaveBeenCalledOnce());
+  play.mockRejectedValue(new DOMException("Playback blocked", "NotAllowedError"));
+  const view = render(target === "hook" ? <Scanner active /> : <ScanLog />);
+  await screen.findByText(/couldn't open the camera/i);
+  const video = view.container.querySelector("video")!;
+  expect(play).toHaveBeenCalledOnce();
+  expect(play.mock.contexts[0]).toBe(video);
+  expect(video.muted).toBe(true);
+  expect(video.playsInline).toBe(true);
+  expect(video.srcObject).toBeNull();
   expect(stopTrack).toHaveBeenCalledOnce();
   expect(raf).not.toHaveBeenCalled();
-  expect(screen.getByText(/enter the barcode by hand/i)).toBeInTheDocument();
+  if (target === "ScanLog") {
+    expect(screen.getByRole("textbox", { name: /by hand/i })).toBeEnabled();
+  }
 });
 
 it("stops scanning when a video frame cannot be captured", async () => {
