@@ -177,6 +177,19 @@ describe("createShareInbox", () => {
     expect(remove).toHaveBeenCalledOnce();
   });
 
+  test("an event queued at unsubscribe stays available for the next consumer", async () => {
+    const { plugin, emit } = fakePlugin();
+    const shared = batch([file()]);
+    plugin.getPending.mockResolvedValue({ batches: [shared] });
+    const inbox = createShareInbox(plugin);
+    const handler = vi.fn();
+    const unsubscribe = await inbox.onReceived(handler);
+    emit(shared);
+    await unsubscribe();
+    expect(handler).not.toHaveBeenCalled();
+    expect((await inbox.takePending()).map(({ id }) => id)).toEqual(["b-1"]);
+  });
+
   test("hands each batch out once until it is acknowledged", async () => {
     const { plugin, emit } = fakePlugin();
     const shared = batch([{ kind: "text", text: "hi" }]);

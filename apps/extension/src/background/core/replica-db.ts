@@ -34,7 +34,7 @@ export interface ReplicaMetadata {
   readonly contentType?: string;
   /** HTTP status of the cached response. */
   readonly status: number;
-  /** Epoch ms the entry was last confirmed fresh (set on 200, touched on 304). */
+  /** Epoch ms when these bytes were fetched. Revalidation leaves the original timestamp intact. */
   readonly fetchedAt: number;
 }
 

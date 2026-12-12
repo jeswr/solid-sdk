@@ -76,21 +76,35 @@ async function main(): Promise<void> {
     return;
   }
   async function load(selected?: string): Promise<void> {
+    if (decided) return;
     const generation = ++version;
     loading = true;
-    fill.disabled = true;
+    profileId = undefined;
+    const container = document.getElementById('categories')!;
+    container.replaceChildren();
+    boxes.clear();
+    remember.checked = false;
+    remember.disabled = true;
+    updateFill();
     error.hidden = true;
-    document.getElementById('address-notice')!.hidden = true;
+    document.getElementById('empty')!.hidden = true;
+    const notice = document.getElementById('address-notice')!;
+    notice.hidden = true;
+    notice.textContent = '';
     error.textContent = '';
     try {
       const view = (await chrome.runtime.sendMessage({
         type: 'SOLID_FORMFILL_PREVIEW',
         requestId: requestId!,
         profileId: selected,
-      } satisfies FormFillPreviewRequest)) as FormFillPreview | null;
+      } satisfies FormFillPreviewRequest)) as FormFillPreview | { error: string } | null;
       if (generation !== version || decided) return;
       if (!view) {
         showError('This fill request has expired or your account is no longer available.');
+        return;
+      }
+      if ('error' in view) {
+        showError('Could not load your account. Please try again.');
         return;
       }
       profileId = view.profileId;
@@ -105,9 +119,7 @@ async function main(): Promise<void> {
       picker.value = profileId;
       picker.disabled = false;
       remember.checked = view.selected.length > 0;
-      const container = document.getElementById('categories')!;
-      container.replaceChildren();
-      boxes.clear();
+      remember.disabled = false;
       for (const category of ['contact', 'address'] as const) {
         const values = view.values.filter((v) => v.category === category);
         if (!values.length) continue;
@@ -148,7 +160,6 @@ async function main(): Promise<void> {
         group.append(list);
         container.append(group);
       }
-      const notice = document.getElementById('address-notice')!;
       notice.textContent = view.addressNotice ? ADDRESS_NOTICES[view.addressNotice] : '';
       notice.hidden = !view.addressNotice;
       document.getElementById('empty')!.hidden = view.values.length > 0;

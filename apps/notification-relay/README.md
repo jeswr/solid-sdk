@@ -111,7 +111,7 @@ installation IDs are generated as 128-bit hex. Push tokens are nonempty strings 
 characters. The decryption key is a canonical base64url uncompressed P-256 point (65 bytes),
 `authSecret` is canonical base64url (16 bytes), and `deviceSigningKey` is a public P-256 JWK
 with exactly `kty`, `crv`, `x`, `y`. URL fields pass `safeUrl`; topic indices are distinct
-nonnegative safe integers; expiry timestamps are positive integer Unix **milliseconds**.
+integers from 0 through 15. Expiry timestamps are positive integer Unix **milliseconds**.
 At most four registrations attach to an installation and sixteen topics to a registration.
 Registration expiry is thirty days from the last PUT. A minute sweep and request-time checks
 expire registrations; removal of the last registration deletes its installation atomically.
@@ -131,22 +131,26 @@ requires P2. The two DELETE routes work after offline sign-out without a token.
 
 ### Push sink and delivery (MOB-P2b)
 
-The relay hands every push to `pushSink: { send(installation, payload) }` as a plaintext
-payload: `{ v: 1, id, kind: "challenge", nonce, sentAt }` for activation, or
+The relay hands every push to `pushSink: { send(installation, payload) }` in plaintext.
+It sends `{ v: 1, id, kind: "challenge", registrationId: installationId, topicIndex: 0, nonce, sentAt }`
+for activation, or
 `{ v: 1, id, kind: "inbox" | "chat", registrationId, topicIndex, sentAt }` for an accepted
 webhook (`kind` and `topicIndex` come from the stored topic, never from the webhook body).
 Challenge nonces are random 128-bit values and only their hashes are stored. No activity push
 is sent to an inactive installation. Without a sink, installation creation and challenge
-retries return 503.
+retries return 503. If encryption or queue admission fails, the response reports
+`challengeSent: false`. A new challenge supersedes pending retries for that installation.
 
 The delivery sink (`createDeliverySink`) encrypts each payload to the installation's device key
 with RFC 8291 (`aes128gcm`) and sends it through FCM HTTP v1 or token-authenticated APNs over
-HTTP/2, both with a 24-hour TTL. It applies the per-registration limits (10 a minute, 60 an
-hour, then coalescing to the latest activity per topic), retries 429/5xx and network failures
+HTTP/2. The 24-hour lifetime includes queue time and retries. The sink applies per-registration
+limits (10 a minute, 60 an hour, then coalescing to the latest activity per topic). It retries
+429/5xx and network failures
 with exponential backoff (at most six attempts, `Retry-After` as a minimum), drops permanent
 payload errors, pauses a platform on provider auth errors, and reports dead tokens to
-`invalidatePush`, which removes the installation only if its `tokenVersion` (and, for APNs,
-the provider timestamp) still matches. Outcome logs hold ids, kinds and outcomes only.
+`invalidatePush`. Removal requires the current `tokenVersion` plus FCM `UNREGISTERED` on
+400 or 404, or APNs 410 with a timestamp newer than the last token update.
+Outcome logs hold ids, kinds and outcomes only.
 
 `configuredRelay` builds that sink when provider variables are present; a partly configured
 provider refuses startup:

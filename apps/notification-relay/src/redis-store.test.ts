@@ -228,6 +228,21 @@ test("refuses a snapshot it did not write", async () => {
   const store = new RedisRelayStore(fake.redis);
   const valid = JSON.stringify({ v: 1, installations: [], registrations: [] });
   const snapshots: [version: unknown, state: unknown][] = [
+    [null, valid],
+    ["1", null],
+    [undefined, undefined],
+    ["1", JSON.stringify({ v: 1, installations: [["id", []]], registrations: [] })],
+    [
+      "1",
+      JSON.stringify({
+        v: 1,
+        installations: [
+          ["id", {}],
+          ["id", {}],
+        ],
+        registrations: [],
+      }),
+    ],
     ["one", valid],
     ["-1", valid],
     ["1234567890123456", valid],

@@ -1449,3 +1449,31 @@ describe("inject — sst-5mya: credentials 'omit' never reaches authenticated eg
     expect(nativeFetch).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ['/data', 'https://app.example/data'],
+  ['//pod.example/resource', 'https://pod.example/resource'],
+  ['note', 'https://pod.example/notes/note'],
+])('resolves explicit fetch %s against the document base before forwarding', async (input, url) => {
+  if (input === 'note')
+    dom.window.document.head.innerHTML = '<base href="https://pod.example/notes/">';
+  await importInject();
+  const result = solidApi().fetch(input);
+  const message = await fetchMessage();
+  finishFetch(message);
+  expect((await result).status).toBe(204);
+  expect(message.url).toBe(url);
+});
+
+it('resolves a diverted relative URL once even when the base changes before passthrough', async () => {
+  dom.window.document.head.innerHTML = '<base href="https://pod.example/notes/">';
+  await importInject();
+  nativeFetch.mockResolvedValueOnce(new Response('native'));
+  const result = dom.window.fetch('note');
+  const message = await fetchMessage();
+  expect(message.url).toBe('https://pod.example/notes/note');
+  dom.window.document.head.innerHTML = '<base href="https://pod.example/other/">';
+  deliverToPage({ type: 'SOLID_FETCH_RESPONSE', requestId: message.requestId, passthrough: true });
+  expect(await (await result).text()).toBe('native');
+  expect(nativeFetch.mock.calls[0]?.[0]).toBe(message.url);
+});

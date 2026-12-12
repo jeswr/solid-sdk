@@ -204,16 +204,22 @@ export function createPushRegistrar(options: PushRegistrarOptions): PushRegistra
   const attempts = new Map<string, AbortController>();
   const stopped = new Set<string>();
   const state = () => {
-    pendingState ??= options.store.load().then((saved) => {
-      const value = saved ?? {
-        version: 1,
-        relayUrl: origin,
-        installationId: null,
-        registrations: [],
-      };
-      validateState(value, origin);
-      return structuredClone(value);
-    });
+    pendingState ??= options.store
+      .load()
+      .then((saved) => {
+        const value = saved ?? {
+          version: 1,
+          relayUrl: origin,
+          installationId: null,
+          registrations: [],
+        };
+        validateState(value, origin);
+        return structuredClone(value);
+      })
+      .catch((error) => {
+        pendingState = undefined;
+        throw error;
+      });
     return pendingState;
   };
   const save = (value: PushRegistrarState) => {
@@ -272,9 +278,13 @@ export function createPushRegistrar(options: PushRegistrarOptions): PushRegistra
       }),
       signal,
     );
-    requirePush(!response.redirected && !response.headers.has("location"));
-    if (cleanup && response.status === 404) return null;
-    if (!response.ok) throw new RelayFailure(response.status);
+    const redirected = response.redirected || response.headers.has("location");
+    if (redirected || !response.ok) {
+      void response.body?.cancel().catch(() => {});
+      requirePush(!redirected);
+      if (cleanup && response.status === 404) return null;
+      throw new RelayFailure(response.status);
+    }
     if (response.status === 204) return null;
     requirePush(response.body);
     const reader = response.body.getReader();
@@ -364,6 +374,42 @@ export function createPushRegistrar(options: PushRegistrarOptions): PushRegistra
     storage: entry.storage,
     topics: entry.topics,
   });
+  async function removeChannels(
+    entry: PushRegistration,
+    topics: BoundPushTopic[],
+    parent?: AbortSignal,
+  ) {
+    const timeout = AbortSignal.timeout(10_000);
+    const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
+    signal.throwIfAborted();
+    await abortable(
+      options.subscriptions.remove({
+        accountId: entry.accountId,
+        protocol: entry.protocol,
+        storage: entry.storage,
+        topics,
+        signal,
+      }),
+      signal,
+    );
+  }
+
+  // A pod may renew a channel in place, including a single channel shared by all LWS topics.
+  function retired(entry: PushRegistration) {
+    const active = new Set(entry.topics.map(({ channel }) => channel));
+    return entry.cleanupTopics.filter(({ channel }) => !active.has(channel));
+  }
+  async function drainRetired(
+    value: PushRegistrarState,
+    entry: PushRegistration,
+    signal: AbortSignal,
+  ) {
+    if (!entry.cleanupTopics.length) return;
+    const channels = retired(entry);
+    if (channels.length) await removeChannels(entry, channels, signal);
+    entry.cleanupTopics = [];
+    await save(value);
+  }
   async function refresh(
     value: PushRegistrarState,
     entry: PushRegistration,
@@ -372,18 +418,6 @@ export function createPushRegistrar(options: PushRegistrarOptions): PushRegistra
   ) {
     signal.throwIfAborted();
     requirePush(!entry.removing);
-    // Drain the previously retained batch before an inbox change can retire the current one.
-    if (entry.cleanupTopics.length) {
-      await options.subscriptions.remove({
-        accountId: entry.accountId,
-        protocol: entry.protocol,
-        storage: entry.storage,
-        topics: entry.cleanupTopics,
-        signal,
-      });
-      entry.cleanupTopics = [];
-      await save(value);
-    }
     const originalInbox = entry.inbox;
     const raw = await request(
       entry.accountId,
@@ -394,8 +428,17 @@ export function createPushRegistrar(options: PushRegistrarOptions): PushRegistra
     );
     const result = pushObject(raw, ["registrationId", "inbox"]);
     requirePush(result.registrationId === entry.registrationId);
-    if (result.inbox !== undefined)
-      entry.inbox = inboxUrl(result.inbox, origin, entry.registrationId);
+    const issuedInbox =
+      result.inbox === undefined ? null : inboxUrl(result.inbox, origin, entry.registrationId);
+    // Only a successful PUT confirms a replacement. Keep the previously bound channels
+    // until then. If the relay recreated the inbox, a failed cleanup must force recovery
+    // on restart, since a repeated PUT will not return the new secret.
+    if (issuedInbox && issuedInbox !== originalInbox && entry.cleanupTopics.length) {
+      entry.inbox = null;
+      await save(value);
+    }
+    await drainRetired(value, entry, signal);
+    if (issuedInbox) entry.inbox = issuedInbox;
     if (!entry.inbox) {
       const rotated = pushObject(
         await request(
@@ -448,6 +491,7 @@ export function createPushRegistrar(options: PushRegistrarOptions): PushRegistra
         );
       entry.cleanupTopics.push(...entry.topics);
       entry.topics = structuredClone(topics);
+      entry.cleanupTopics = retired(entry);
       await save(value);
       signal.throwIfAborted();
       await request(
@@ -459,17 +503,7 @@ export function createPushRegistrar(options: PushRegistrarOptions): PushRegistra
       );
     }
     // The adapter owns orphan cleanup if it fails part-way through creating a batch.
-    if (entry.cleanupTopics.length) {
-      await options.subscriptions.remove({
-        accountId: entry.accountId,
-        protocol: entry.protocol,
-        storage: entry.storage,
-        topics: entry.cleanupTopics,
-        signal,
-      });
-      entry.cleanupTopics = [];
-      await save(value);
-    }
+    await drainRetired(value, entry, signal);
     signal.throwIfAborted();
     requirePush(!entry.removing);
     const topics = entry.requestedTopics.map(({ topic: _topic, ...local }) => local);
@@ -494,16 +528,7 @@ export function createPushRegistrar(options: PushRegistrarOptions): PushRegistra
       // A pod failure never prevents the device-proof relay deletion. Retain failures for retry.
       let podDeleted = false;
       try {
-        await abortable(
-          options.subscriptions.remove({
-            accountId: entry.accountId,
-            protocol: entry.protocol,
-            storage: entry.storage,
-            topics: [...entry.topics, ...entry.cleanupTopics],
-            signal: AbortSignal.timeout(10_000),
-          }),
-          AbortSignal.timeout(10_000),
-        );
+        await removeChannels(entry, [...entry.topics, ...entry.cleanupTopics]);
         entry.topics = [];
         entry.cleanupTopics = [];
         podDeleted = true;
@@ -602,13 +627,7 @@ export function createPushRegistrar(options: PushRegistrarOptions): PushRegistra
           requirePush(entry.webId === copy.webId && entry.protocol === copy.protocol);
           if (JSON.stringify(entry.requestedTopics) !== JSON.stringify(copy.topics)) {
             await options.push.silence({ registrationId: entry.registrationId });
-            await options.subscriptions.remove({
-              accountId: entry.accountId,
-              protocol: entry.protocol,
-              storage: entry.storage,
-              topics: [...entry.topics, ...entry.cleanupTopics],
-              signal,
-            });
+            await removeChannels(entry, [...entry.topics, ...entry.cleanupTopics], signal);
             entry.topics = [];
             entry.cleanupTopics = [];
             entry.requestedTopics = copy.topics;
@@ -640,7 +659,8 @@ export function createPushRegistrar(options: PushRegistrarOptions): PushRegistra
         await options.push.silence({ registrationId: entry.registrationId });
       }
       await save(value);
-      await schedule(value);
+      // The cleanup pass schedules again. A reminder failure must not prevent deletion.
+      await schedule(value).catch(() => {});
       return serial(() => cleanup(value));
     },
     retryCleanup: () => serial(async () => cleanup(await state())),

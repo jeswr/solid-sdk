@@ -652,3 +652,28 @@ it('registers an editable menu and routes its click to exactly the clicked tab a
   click({ menuItemId: 'other' } as chrome.contextMenus.OnClickData, { id: 3 } as chrome.tabs.Tab);
   expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(1);
 });
+
+it('forgetting a remembered profile affects only this site after a successful fill', async () => {
+  const other = { ...grant('2'), origin: 'https://other.example' };
+  storage['solid:formfill-grants'] = [grant(), other];
+  const first = await open();
+  expect((await read(first.requestId))?.selected).toEqual(['contact', 'address']);
+  await decide(first.requestId, '1', ['contact'], false);
+  expect((await first.response).values).toHaveLength(1);
+  expect(storage['solid:formfill-grants']).toEqual([other]);
+  const next = await open();
+  expect((await read(next.requestId))?.selected).toEqual([]);
+  await decide(next.requestId, '1', []);
+  await next.response;
+});
+
+it('retries a transient preview failure and leaves a different remembered profile alone', async () => {
+  storage['solid:formfill-grants'] = [grant()];
+  const { requestId, response } = await open();
+  load.mockRejectedValueOnce(new Error('offline'));
+  await expect(read(requestId, '2')).rejects.toThrow('offline');
+  expect((await read(requestId, '2'))?.profileId).toBe('2');
+  await decide(requestId, '2');
+  expect((await response).values).toHaveLength(1);
+  expect(storage['solid:formfill-grants']).toEqual([grant()]);
+});
