@@ -146,7 +146,10 @@ The Garmin note that sends nested FIT archives to `activity-files` therefore lan
 equally protected adapter.
 
 Suite and Pod Manager use `createSessionPrivateDestinationChecks({ fetch, storageUrl, webId, signal })`.
-It discovers storage with the authenticated session fetch. For a legacy root without a
+It discovers storage with the authenticated session fetch. If discovery succeeds but the
+access model is unknown (for example, CSS returns only CORS headers on OPTIONS), the
+session checks the advertised access document for WAC before using the same owner-only
+checks. A known model is never overridden. For a legacy root without a
 storage-description link, it requires WAC and a typed storage root before verifying the
 destination policy. The two existing `*Verifier` factories still return the pre-write check.
 

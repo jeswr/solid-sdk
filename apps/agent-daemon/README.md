@@ -1006,6 +1006,24 @@ Owner UIs that re-enable a connection must write `enabled: true`, drop `status` 
 `enabledAt` to the current ISO instant; any daemon process then clears the needs-reauth
 latch, because the value differs from the one the latch recorded (no clock comparison). The job itself never enables connections.
 
+An explicit privacy refusal blocks writes to that store until a successful recheck.
+After fixing the WAC policy, an authenticated owner can ask the trusted host to call
+`await job.recheckPrivateDestination("settings", signal)` for the settings document or
+`await job.recheckPrivateDestination({ connectorId, account }, signal)` for a checkpoint
+on the **running** job returned by `createConnectorsJob`. With `composeDaemon`, that job
+is available as `composition.connectors` when connector sync is enabled. Custom jobs
+may omit this method. The checkpoint belongs to all accounts of that connector. The
+named connection must still be enabled with the same `enabledAt` before and after
+verification. Neither polling nor listing nor changing accounts clears the refusal.
+Hosts must expose this operation only to the owner.
+
+The recheck uses fresh checks and cannot create missing parent containers. A missing
+parent must be restored first. A cancellation, failed check, concurrent poll or superseding
+owner action returns `false` and leaves the refusal in place. On success, the job drops
+that store's cached ACL and validators. The next scheduled attempt still observes its
+back-off, verifies the destination again and confirms each JSON write. Recovery does
+not enable a connection, clear a reauthorization requirement or change a cursor.
+
 The default `pendingVaultTokenSource` deliberately throws `NoVaultError` ("no token vault
 on this host"). It is the sst-3erb vault integration stub: each due run is skipped without
 provider traffic, without latching `needs-reauth` and without changing the owner's shared
