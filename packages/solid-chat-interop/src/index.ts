@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * `@jeswr/solid-chat-interop` — a chat/conversation interop RECONCILER for the
  * Solid app suite.
@@ -91,6 +92,9 @@ export type {
   ChatProvider,
   ChatRedactionOptions,
   ChatRedactionReport,
+  ChatRepairPendingReason,
+  ChatRepairReset,
+  ChatRepairStatus,
   ChatRole,
   ChatSummary,
 } from "./chat-writer.js";
@@ -99,6 +103,7 @@ export {
   CHAT_CHANNELS,
   CHAT_PROVIDERS,
   CHAT_ROLES,
+  ChatRepairPendingError,
   ChatWriter,
   chatPortStatus,
   ownerOnlyChatAcl,

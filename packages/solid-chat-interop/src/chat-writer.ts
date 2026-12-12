@@ -1,10 +1,24 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { parseRdf } from "@jeswr/fetch-rdf";
-import type { DatasetCore } from "@rdfjs/types";
-import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
+import type { DatasetCore, Term } from "@rdfjs/types";
+import { NamedNodeAs, NamedNodeFrom, SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { AclResource, Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import {
+  derivedMessageId,
+  digest,
+  IDLE,
+  MAX_RECOVERY_BYTES,
+  planRepair,
+  planReset,
+  RedactionIssueError,
+  type RepairField,
+  readRecoveryRecord,
+  recoveryTurtle,
+  resultHash,
+} from "./archive-recovery.js";
 import { As2MessageDoc, buildAs2Message, parseAs2Message } from "./as2.js";
 import { normalizeChatAccount, redactChatAccount } from "./chat-account.js";
 import { buildConversation, parseConversation } from "./conversation.js";
@@ -12,12 +26,7 @@ import { ConversationProvenanceDoc } from "./conversation-provenance.js";
 import { entities } from "./generated/model.js";
 import { safeHttpIri } from "./iri.js";
 import { storeToTurtle } from "./reconcile.js";
-import {
-  hasUnprovenTies,
-  redactConversation,
-  redactSecretFields,
-  redactSecrets,
-} from "./redact.js";
+import { redactConversation, redactSecrets } from "./redact.js";
 import { PROV_ACTIVITY, PROV_AGENT, RDF_TYPE } from "./vocab.js";
 
 /** Structural subset of DESIGN §3 PodPort; implementations enforce pod scope. */
@@ -29,6 +38,9 @@ export interface ChatPodPort {
   /** Discover a unique, pod-scoped WAC ACL from the target's Link header, even on 404.
    * Reject unsupported models, unsafe targets, redirects and discovery failures. */
   discoverAcl(url: string): Promise<string>;
+  /** Accept caller-supplied If-None-Match on new ACLs. By default the port
+   * controls ACL preconditions (the MCP adapter rejects caller conditions). */
+  readonly supportsConditionalAclCreate?: boolean;
   /** Reject failed requests with an error carrying numeric `status` (notably 404/412). */
   write(
     url: string,
@@ -42,7 +54,7 @@ export interface ChatPodPort {
   /** True only when the resource's effective access (its own ACL, or the ancestor's it
    * inherits) is proven to grant every mode to the owner alone. False or a rejection when it
    * is shared or cannot be proven. Optional: without it {@link ChatWriter.migrateRedaction}
-   * does not audit access (sst-3aca). */
+   * does not audit access (sst-3aca). Required for recovery inspection and reset. */
   verifyOwnerOnly?(url: string): Promise<boolean>;
 }
 
@@ -100,9 +112,9 @@ export type ChatRedactionIssue =
   | "request-failed"
   /** A redacted copy left by a replay or a concurrent run does not match. */
   | "copy-mismatch"
-  /** A run of equal timestamps too large to redact as under any stored order. */
+  /** A timestamp tie exceeds the ordering budget or has lost context during reset. */
   | "unverified"
-  /** A write order that could not be proven recoverable did not converge. */
+  /** A recovery plan could not be verified, started, resumed or completed. */
   | "unconverged"
   /** Effective access is not proven owner-only (counted in `notOwnerOnly`, not `failed`). */
   | "not-owner-only";
@@ -133,9 +145,9 @@ export interface ChatRedactionReport {
   /** Conversations or messages that could not be checked or fixed (unreadable, malformed,
    * no ETag, or a failed request). The run carries on past them; fix and run again. */
   failed: number;
-  /** Conversations with a run of equal-timestamp messages too large to redact as under any
-   * stored order (also counted in `failed`, so a run is never clean). Their PEM blocks and
-   * stored neighbours are checked, other cross-message secrets may remain: check by hand. */
+  /** Conversations with timestamp ties requiring owner review. This includes
+   * oversized runs and any tie in a fresh repair after an explicit reset.
+   * Also counted in `failed` because cross-message secrets may remain. */
   unverified: number;
   /** Messages moved onto a redacted copy that another message of the same conversation
    * produced in this run: two legacy messages that differed only in a secret are now one.
@@ -177,11 +189,7 @@ function timestamp(value: string): string {
 }
 async function messageId(message: ChatMessage): Promise<string> {
   if (message.id !== undefined) return identifier(message.id);
-  const bytes = new TextEncoder().encode(
-    JSON.stringify([message.role, message.text, message.createdAt]),
-  );
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  return derivedMessageId(message.role, message.text, message.createdAt);
 }
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -200,6 +208,35 @@ export function ownerOnlyChatAcl(acl: string, target: string, owner: string): St
   auth.canWrite = true;
   auth.canReadWriteAcl = true;
   return store;
+}
+
+export type ChatRepairPendingReason = "repair-required" | "reset-required";
+
+/** Durable owner-only audit entry. No raw WebID, validator, URL or chat text. */
+export interface ChatRepairReset {
+  readonly action: "reset";
+  readonly at: string;
+  readonly ownerHash: string;
+  readonly previousHash: string;
+  readonly sourceHash: string;
+}
+
+/** Only the owner's inspection API exposes the pending record's strong ETag. */
+export type ChatRepairStatus =
+  | { state: "idle"; audit: readonly ChatRepairReset[] }
+  | { state: ChatRepairPendingReason; etag: string; audit: readonly ChatRepairReset[] };
+
+/** The conversation has unfinished archive edits. Saving can be retried after repair. */
+export class ChatRepairPendingError extends Error {
+  readonly code = "CHAT_REPAIR_PENDING";
+  constructor(readonly reason: ChatRepairPendingReason = "repair-required") {
+    super(
+      reason === "reset-required"
+        ? "Chat repair is stale. The owner can review it with inspectRedactionRecovery() and use resetRedactionRecovery() before running migrateRedaction()."
+        : "Chat repair pending. Run migrateRedaction() before retrying save().",
+    );
+    this.name = "ChatRepairPendingError";
+  }
 }
 
 /** Owner-only, create-only AS2 chat persistence, reusable by capture/import callers. */
@@ -234,8 +271,8 @@ export class ChatWriter {
       throw error;
     }
   }
-  private async createProtected(url: string, turtle: string): Promise<boolean> {
-    const acl = await this.pod.discoverAcl(url);
+  private async creationAcl(url: string, discovered?: string) {
+    const acl = discovered ?? (await this.pod.discoverAcl(url));
     // Existing documents must be recognizable WAC, never ACP or another model.
     try {
       const existing = await this.dataset(acl);
@@ -243,6 +280,14 @@ export class ChatWriter {
     } catch (error) {
       if (chatPortStatus(error) !== 404) throw error;
     }
+    return acl;
+  }
+  private async createProtected(
+    url: string,
+    turtle: string,
+    discovered?: string,
+  ): Promise<boolean> {
+    const acl = await this.creationAcl(url, discovered);
     const store = ownerOnlyChatAcl(acl, url, this.owner);
     // No content is written until the owner-only ACL PUT succeeds. In particular,
     // never swallow ACL errors or fall back to inherited/public permissions.
@@ -313,6 +358,24 @@ export class ChatWriter {
       agent.accountName = redactChatAccount(account);
     }
     const roomTurtle = await storeToTurtle(metadata);
+    // Preserve base ACL discovery errors before reading chat data. A concurrent
+    // save may still pass this check before the repair starts, so retries also
+    // have to handle appended messages.
+    const baseAcl = await this.pod.discoverAcl(this.base);
+    const recovery = await this.readRecovery(`${url}_redaction.ttl`, false).catch(() => {
+      // Repair diagnostics include the resource URL for the owner's callback.
+      // Keep that and any underlying port error out of capture diagnostics.
+      throw new Error("Cannot save because the chat repair status could not be verified.");
+    });
+    if (recovery && recovery.value !== IDLE) {
+      // Only inspect the transcript on a blocked save. A read failure is no
+      // evidence that the owner should give up the original recovery context.
+      const reason = await this.pendingRepair(url, conversation.conversationId, recovery).then(
+        ({ state }) => state,
+        () => "repair-required" as const,
+      );
+      throw new ChatRepairPendingError(reason);
+    }
     for (const container of [this.base, `${this.base}${conversation.provider}/`, url]) {
       const containerStore = new Store();
       // Container infrastructure is not part of the canonical message model.
@@ -322,7 +385,11 @@ export class ChatWriter {
         NamedNodeAs.string,
         NamedNodeFrom.string,
       ).add("http://www.w3.org/ns/ldp#BasicContainer");
-      await this.createProtected(container, await storeToTurtle(containerStore));
+      await this.createProtected(
+        container,
+        await storeToTurtle(containerStore),
+        container === this.base ? baseAcl : undefined,
+      );
     }
     await this.createProtected(`${url}_conversation.ttl`, roomTurtle);
     let saved = 0;
@@ -340,7 +407,7 @@ export class ChatWriter {
   private async repairDocument(url: string) {
     const result = await this.pod.read(url);
     try {
-      return await this.parseDocument(url, result);
+      return { ...(await this.parseDocument(url, result)), bodyHash: await digest(result.body) };
     } catch {
       throw new RedactionIssueError("invalid");
     }
@@ -487,6 +554,117 @@ export class ChatWriter {
     return { conversations };
   }
 
+  /** Inspect one conversation, including the validator needed for explicit
+   * reset. Only expose this result to the authenticated owner. */
+  async inspectRedactionRecovery(
+    provider: ChatProvider,
+    conversationId: string,
+  ): Promise<ChatRepairStatus> {
+    const url = this.conversationUrl(provider, conversationId);
+    try {
+      await this.requireOwnerOnly(url);
+      const record = await this.readRecovery(`${url}_redaction.ttl`, false);
+      if (!record || record.value === IDLE) return { state: "idle", audit: record?.audit ?? [] };
+      const { state } = await this.pendingRepair(url, conversationId, record);
+      return { state, etag: record.etag, audit: record.audit };
+    } catch {
+      throw new Error("Cannot verify owner-only chat recovery status.");
+    }
+  }
+
+  /**
+   * Explicitly abandon an unresolvable plan after owner review. The historical
+   * context of edited fields may be lost. One conditional PUT preserves the
+   * audit and starts a new repair. Run migrateRedaction() before saving again.
+   */
+  async resetRedactionRecovery(
+    provider: ChatProvider,
+    conversationId: string,
+    options: { ifMatch: string },
+  ): Promise<ChatRepairReset> {
+    const url = this.conversationUrl(provider, conversationId);
+    const ifMatch = options?.ifMatch;
+    if (!strongEtag(ifMatch))
+      throw new TypeError("Chat recovery reset requires a strong If-Match.");
+    const resource = `${url}_redaction.ttl`;
+    try {
+      await this.requireOwnerOnly(url);
+      const record = await this.readRecovery(resource, true);
+      if (!record || record.value === IDLE || record.etag !== ifMatch)
+        throw new RedactionIssueError("unconverged");
+      const { state, loaded } = await this.pendingRepair(url, conversationId, record);
+      if (state !== "reset-required") throw new RedactionIssueError("unconverged");
+      const { fields, scope, stored, metadata } = loaded;
+      if (metadata.document) await this.requireOwnerOnly(metadata.metadataUrl);
+      for (const entry of stored) await this.requireOwnerOnly(entry.resource);
+
+      // Validate a fresh projection and every conditional write before giving
+      // up the previous plan. No message, metadata or ACL changes on reset.
+      const entry: ChatRepairReset = {
+        action: "reset",
+        at: new Date().toISOString(),
+        ownerHash: await digest(this.owner),
+        previousHash: await digest(JSON.stringify([ifMatch, record.value, record.audit])),
+        sourceHash: await resultHash(scope, fields),
+      };
+      const audit = [...record.audit, entry];
+      const plan = await planReset(url, scope, fields, metadata.captureWritten, audit);
+      const metadataBody = await this.prepareMetadata(metadata, plan.targets[0]?.text ?? "");
+      if (metadataBody !== undefined && !strongEtag(metadata.document?.etag)) throw missingEtag();
+      if (plan.changes.some((i) => !strongEtag(fields[i]?.etag))) throw missingEtag();
+      if (stored.some((entry, i) => invalidLiterals(entry, plan.targets[i + 1]?.text)))
+        throw new RedactionIssueError("invalid");
+      await this.prepareMessages(url, stored, plan.changes, plan.targets);
+      // Preparation may take time. Recheck access and the requested version
+      // immediately before CAS. Never retry a conflict on a different version.
+      await this.requireOwnerOnly(url);
+      const current = await this.readRecovery(resource, true);
+      if (
+        current?.etag !== ifMatch ||
+        current.value !== record.value ||
+        JSON.stringify(current.audit) !== JSON.stringify(record.audit)
+      )
+        throw new RedactionIssueError("unconverged");
+      await this.beginRecovery(resource, plan.value, current, false, audit);
+      return entry;
+    } catch {
+      // A lost acknowledgement may mean the reset already landed.
+      throw new Error("Chat recovery reset refused or unconfirmed. Inspect recovery again.");
+    }
+  }
+
+  private async requireOwnerOnly(url: string) {
+    if (this.pod.webId !== this.owner || (await this.pod.verifyOwnerOnly?.(url)) !== true)
+      throw new RedactionIssueError("not-owner-only");
+  }
+
+  /** Only a deterministic failure of a recognized pending program, after a
+   * complete read, can justify a reset. Never infer staleness from port errors. */
+  private async pendingRepair(url: string, id: string, record: RecoveryDocument) {
+    const loaded = await this.loadConversation(
+      { url, id },
+      () => {
+        throw new RedactionIssueError("unreadable");
+      },
+      true,
+    );
+    if (!loaded) throw new RedactionIssueError("unreadable");
+    const { scope, fields, metadata } = loaded;
+    try {
+      const plan = await planRepair(url, scope, fields, metadata.captureWritten, record.value);
+      if ("expected" in plan && plan.value !== record.value)
+        await recoveryTurtle(`${url}_redaction.ttl`, plan.value, record.audit);
+      return { state: "repair-required" as const, loaded };
+    } catch (error) {
+      if (
+        !(error instanceof RedactionIssueError) ||
+        (error.issue !== "unconverged" && error.issue !== "copy-mismatch")
+      )
+        throw error;
+      return { state: "reset-required" as const, loaded };
+    }
+  }
+
   /**
    * Owner-run repair for chats stored before every save path redacted (sst-5ax.39).
    * Redacts each conversation as a whole, like {@link ChatWriter.save}: the title and all
@@ -494,13 +672,11 @@ export class ChatWriter {
    * It equals `save` only when stored order equals submit order. Messages sharing a
    * timestamp are stored in an arbitrary order, so each run of them is redacted as if in any
    * order (more than `save` would redact, never less); a replayed `save` can then derive
-   * different IDs and duplicate a repaired message. Uses `If-Match` on every write and
-   * delete. Fields are written in an order checked to be recoverable (context last, title
-   * last); a write that fails stops its conversation and the next run resumes, so a partly
-   * failed run does not hide half a secret from the next, except in a conversation whose
-   * order cannot be proven recoverable (see the README). Such a conversation whose order cannot be
-   * proven recoverable counts one `failed` unless every write lands and a re-read
-   * of the stored state needs no further change. A message named by a hash of its unredacted text
+   * different IDs and duplicate a repaired message. Both dry and live runs preflight
+   * the final state. A bounded check proves short write sequences directly. Other repairs
+   * first persist a conditional owner-only recovery record (see README). The next run
+   * resumes its outstanding changes or refuses a stale or unverifiable record.
+   * A message named by a hash of its unredacted text
    * moves to the ID a redacted save derives: the redacted copy is created owner-only (or a
    * replay's matching copy is kept), then the legacy message is deleted. Other messages are
    * rewritten in place under their ID. Metadata that cannot be read or validated counts as
@@ -535,19 +711,61 @@ export class ChatWriter {
       report.conversations++;
       const loaded = await this.loadConversation(candidate, failed);
       if (loaded === undefined) continue;
-      const { stored, metadata, listed, labels, before, after } = loaded;
-      // Field 0 is the title, field n the nth message. Writes are ordered so an interrupted
-      // run can always be finished by the next one (see safeWriteOrder).
-      const plan = dryRun
-        ? { order: after.map((_, index) => index).reverse(), proven: true }
-        : safeWriteOrder(before, after, loaded.redact, hasTies(labels));
-      // No proven order: the run still repairs (last field first), but an interruption of it
-      // would not be recoverable. If every write lands, the stored state is re-read below and
-      // the run is clean only when redacting it again changes nothing.
-      const unproven = hasUnprovenTies([-1, ...labels]);
-      if (unproven) {
+      const { stored, metadata, listed, fields, scope } = loaded;
+      const recoveryUrl = `${candidate.url}_redaction.ttl`;
+      let plan: Awaited<ReturnType<typeof planRepair>>;
+      let metadataBody: string | undefined;
+      let recovery: RecoveryDocument | undefined;
+      try {
+        recovery = await this.readRecovery(recoveryUrl, loaded.hasRecovery);
+        plan = await planRepair(
+          candidate.url,
+          scope,
+          fields,
+          metadata.captureWritten,
+          recovery?.value,
+        );
+        metadataBody = await this.prepareMetadata(metadata, plan.targets[0]?.text ?? "");
+      } catch (error) {
+        if (error instanceof RedactionIssueError)
+          failed(error.resource ?? candidate.url, error.issue);
+        else failed(candidate.url, "unconverged");
+        continue;
+      }
+      // Redaction only sees content. Never rewrite, drop or silently keep a secret
+      // in a different literal (e.g. a task title or a later writer's summary).
+      let refused = false;
+      for (const [i, entry] of stored.entries()) {
+        if (invalidLiterals(entry, plan.targets[i + 1]?.text)) {
+          failed(entry.resource, "invalid");
+          refused = true;
+        }
+      }
+      if (refused) continue;
+      if (plan.unverified) {
         report.unverified++;
         failed(candidate.url, "unverified");
+      }
+      const steps = plan.changes;
+      if (metadataBody !== undefined && !steps.includes(0)) steps.push(0);
+      const missing = steps.find((i) => !strongEtag(fields[i]?.etag));
+      if (missing !== undefined) {
+        failed(stored[missing - 1]?.resource ?? metadata.metadataUrl, "missing-etag");
+        report.conflicts += steps.length - 1;
+        continue;
+      }
+      // No archive mutation, including copy ACLs, until the entire plan is
+      // recoverable. Validate the same plan, ACL and byte bounds on a dry run.
+      try {
+        await this.prepareMessages(candidate.url, stored, steps, plan.targets);
+        if ("expected" in plan)
+          recovery = await this.beginRecovery(recoveryUrl, plan.value, recovery, dryRun);
+      } catch (error) {
+        failed(
+          error instanceof RedactionIssueError ? (error.resource ?? recoveryUrl) : recoveryUrl,
+          issueOf(error),
+        );
+        continue;
       }
       // Owner-only audit (sst-3aca): the container and every resource rewritten or kept.
       let exposed = false;
@@ -564,88 +782,178 @@ export class ChatWriter {
         exposed = true;
         options.onIssue?.({ url, issue: "not-owner-only" });
       };
-      if (after.some((text, index) => text !== before[index])) await audit(candidate.url);
-      // Redacted copies this run produced, to tell a merge of two messages apart (F8).
+      if (steps.length) await audit(candidate.url);
       const claimed = new Set<string>();
       let completed = true;
-      const steps = plan.order.includes(0) ? plan.order : [...plan.order, 0];
       for (const [position, index] of steps.entries()) {
         let fixed = true;
-        const entry = index === 0 ? undefined : (stored[index - 1] as StoredMessage);
+        const entry = stored[index - 1];
         try {
-          if (entry === undefined)
-            await this.migrateMetadata(
-              metadata,
-              after[0] as string,
-              dryRun,
-              audit,
-              (ok, key) => {
-                count(ok, key);
-                fixed &&= ok;
-              },
-              (issue) => {
-                failed(metadata.metadataUrl as string, issue);
-                fixed = false;
-              },
-            );
-          else
+          if (entry === undefined) {
+            await audit(metadata.metadataUrl);
+            fixed =
+              dryRun ||
+              (await this.replace(
+                metadata.metadataUrl,
+                metadataBody as string,
+                metadata.document?.etag,
+              ));
+            count(fixed, "titles");
+          } else {
             await this.migrateMessage(
               candidate.url,
               entry,
-              after[index] as string,
-              { listed, claimed, captureWritten: metadata.captureWritten, dryRun, audit },
+              plan.targets[index] as RepairField,
+              { listed, claimed, dryRun, audit },
               (ok, key) => {
                 count(ok, key);
-                fixed &&= ok;
+                fixed = ok;
               },
               () => {
                 report.messagesMerged = (report.messagesMerged ?? 0) + 1;
               },
             );
+          }
+          if (!fixed && "expected" in plan) failed(candidate.url, "unconverged");
         } catch (error) {
-          failed(entry?.resource ?? candidate.url, issueOf(error));
+          failed(entry?.resource ?? metadata.metadataUrl, issueOf(error));
           fixed = false;
         }
-        if (fixed || dryRun) continue;
-        // A write that did not land stops the conversation: replacing the remaining fields
-        // could destroy the context their redaction still needs. The next run resumes.
+        if (fixed) continue;
         completed = false;
-        for (const rest of steps.slice(position + 1))
-          if (after[rest] !== before[rest]) report.conflicts++;
+        report.conflicts += steps.length - position - 1;
         break;
       }
       if (exposed) report.notOwnerOnly = (report.notOwnerOnly ?? 0) + 1;
-      if (!plan.proven && !unproven && !dryRun && completed) {
-        // The order could not be proven recoverable. Nothing was interrupted, so the result
-        // is complete when a fresh read of the stored state needs no further change.
-        let readable = true;
-        const again = await this.loadConversation(candidate, () => {
-          readable = false;
-        });
-        if (!readable || again?.after.some((text, index) => text !== again.before[index]))
+      if ("expected" in plan && !dryRun && completed) {
+        // Exact state, including moves/merges. A second failure to read metadata
+        // already unavailable on the initial load is not another issue (D4).
+        const again = await this.loadConversation(candidate, () => {});
+        try {
+          if (
+            !again ||
+            !recovery ||
+            (await resultHash(again.scope, again.fields)) !== plan.expected ||
+            (await this.prepareMetadata(again.metadata, again.metadata.title ?? "")) !==
+              undefined ||
+            again.stored.some((entry) =>
+              entry.extraLiterals.some((text) => redactSecrets(text) !== text),
+            ) ||
+            !(await this.replace(
+              recoveryUrl,
+              await recoveryTurtle(recoveryUrl, IDLE, recovery.audit),
+              recovery.etag,
+            ))
+          )
+            failed(candidate.url, "unconverged");
+        } catch {
           failed(candidate.url, "unconverged");
+        }
       }
     }
     return report;
   }
-  /** Read a conversation for repair and work out what its redaction would be. Undefined
+  /** The recovery record authorizes edits. Only accept our exact dedicated ACL.
+   * Never repair an unexpected ACL or overwrite an unknown file at this path. */
+  private async recoveryAcl(url: string, creating: boolean) {
+    const acl = await this.pod.discoverAcl(url);
+    const expected = ownerOnlyChatAcl(acl, url, this.owner);
+    let current: DatasetCore;
+    try {
+      current = await this.dataset(acl);
+    } catch (error) {
+      if (creating && chatPortStatus(error) === 404) return { acl, expected };
+      throw new RedactionIssueError("unconverged");
+    }
+    if (current.size !== expected.size || ![...expected].every((q) => current.has(q)))
+      throw new RedactionIssueError("unconverged");
+    return { acl, expected: undefined };
+  }
+
+  private async readRecovery(url: string, listed: boolean): Promise<RecoveryDocument | undefined> {
+    let raw: Awaited<ReturnType<ChatPodPort["read"]>>;
+    try {
+      raw = await this.pod.read(url);
+    } catch (error) {
+      if (!listed && chatPortStatus(error) === 404) return;
+      throw new RedactionIssueError("unreadable", url);
+    }
+    if (!strongEtag(raw.etag)) throw new RedactionIssueError("missing-etag", url);
+    if (raw.body.length > MAX_RECOVERY_BYTES) throw new RedactionIssueError("unconverged", url);
+    try {
+      // Keep a live access check on every save, including for an unchanged
+      // IDLE validator. The ACL and effective permissions can change separately.
+      const [{ dataset }, , owned] = await Promise.all([
+        this.parseDocument(url, raw),
+        this.recoveryAcl(url, false),
+        this.pod.verifyOwnerOnly ? this.pod.verifyOwnerOnly(url) : true,
+      ]);
+      if (owned !== true) throw new RedactionIssueError("unconverged");
+      return { ...readRecoveryRecord(url, dataset), etag: raw.etag };
+    } catch {
+      throw new RedactionIssueError("unconverged", url);
+    }
+  }
+
+  private async beginRecovery(
+    url: string,
+    value: string,
+    current: RecoveryDocument | undefined,
+    dryRun: boolean,
+    audit: readonly ChatRepairReset[] = current?.audit ?? [],
+  ): Promise<RecoveryDocument | undefined> {
+    if (current?.value === value && current.audit === audit) return current;
+    const body = await recoveryTurtle(url, value, audit);
+    if (current) {
+      if (dryRun) return;
+      if (!(await this.replace(url, body, current.etag)))
+        throw new RedactionIssueError("unconverged");
+    } else {
+      const { acl, expected } = await this.recoveryAcl(url, true);
+      if (dryRun) return;
+      // Never retry a failed conditional create as an unconditional write.
+      // An interrupted ACL-only creation is reusable after verification.
+      if (expected)
+        await this.pod.write(
+          acl,
+          encoder.encode(await storeToTurtle(expected)),
+          "text/turtle",
+          this.pod.supportsConditionalAclCreate ? { ifNoneMatch: "*" } : {},
+        );
+      const bound = await this.recoveryAcl(url, true);
+      if (
+        bound.acl !== acl ||
+        bound.expected ||
+        !(await this.create(url, body)) ||
+        (await this.pod.discoverAcl(url)) !== acl
+      )
+        throw new RedactionIssueError("unconverged");
+    }
+    const saved = await this.readRecovery(url, true);
+    if (saved?.value !== value || JSON.stringify(saved.audit) !== JSON.stringify(audit))
+      throw new RedactionIssueError("unconverged");
+    return saved;
+  }
+  /** Read a conversation for repair. Undefined
    * (counted by `failed`) when its messages cannot be listed, or when one of them cannot be
    * read: the redaction would then lack that message's context (a PEM END, a token's other
    * half), so nothing in the conversation is written until it can be read (sst-0ruv N9). */
   private async loadConversation(
-    candidate: { id: string; url: string; provider: string },
+    candidate: { id: string; url: string },
     failed: (url: string, issue: ChatRedactionIssue) => void,
+    strict = false,
   ) {
     let children: { url: string; isContainer: boolean }[];
     try {
-      children = (await this.children(candidate.url)).filter((child) =>
-        isMessageChild(candidate.url, child),
-      );
+      children = strict ? await this.pod.list(candidate.url) : await this.children(candidate.url);
     } catch {
       failed(candidate.url, "unreadable");
       return undefined;
     }
-    const listed = new Set(children.map((child) => child.url));
+    const hasRecovery = children.some((child) => child.url === `${candidate.url}_redaction.ttl`);
+    const listedMetadata =
+      strict && children.some((child) => child.url === `${candidate.url}_conversation.ttl`);
+    children = children.filter((child) => isMessageChild(candidate.url, child));
     const stored: StoredMessage[] = [];
     let incomplete = false;
     for (const child of children) {
@@ -653,7 +961,7 @@ export class ChatWriter {
         stored.push(await this.readStoredMessage(candidate.url, child.url));
       } catch (error) {
         // Deleted since listing, for example by a concurrent migration.
-        if (chatPortStatus(error) === 404) continue;
+        if (!strict && chatPortStatus(error) === 404) continue;
         failed(child.url, readIssue(error));
         incomplete = true;
       }
@@ -662,37 +970,38 @@ export class ChatWriter {
     stored.sort(
       (a, b) => a.createdAt.localeCompare(b.createdAt) || a.message.id.localeCompare(b.message.id),
     );
-    const metadata = await this.readMigrationMetadata(candidate, failed);
-    if (incomplete) return undefined;
-    // Stored order is only reliable between different timestamps: messages sharing one
-    // sort by hash ID, so each run of equal timestamps may be in any order.
-    let tie = -1;
-    const labels = stored.map((entry, index) => {
-      if (entry.createdAt !== stored[index - 1]?.createdAt) tie++;
-      return tie;
+    let metadataIssue: ChatRedactionIssue | undefined;
+    const metadata = await this.readMigrationMetadata(candidate, (url, issue) => {
+      metadataIssue = issue;
+      failed(url, issue);
     });
-    const before = [metadata.title ?? "", ...stored.map(({ message }) => message.text)];
-    const keys = ["", ...stored.map(({ message, createdAt }) => `${message.role}\n${createdAt}`)];
-    const redact = (fields: readonly string[]) => redactStored(fields, [-1, ...labels], keys);
-    const after = redact(before);
-    // Redaction sees only the content and the title. A message carrying any other literal
-    // (a task title, a later writer's summary) is refused when it would be written, or when
-    // that literal holds a secret on its own: an in-place rewrite would keep it unredacted,
-    // and a replacement would drop it. Both paths then agree: nothing is written, and the
-    // owner learns the message's URL as `invalid` (r4 M2).
-    let refused = false;
-    for (const [index, entry] of stored.entries()) {
-      if (
-        entry.extraLiterals.length > 0 &&
-        (after[index + 1] !== before[index + 1] ||
-          entry.extraLiterals.some((text) => redactSecrets(text) !== text))
-      ) {
-        failed(entry.resource, "invalid");
-        refused = true;
-      }
-    }
-    if (refused) return undefined;
-    return { stored, metadata, listed, labels, before, after, redact };
+    if (listedMetadata && !metadata.document) throw new RedactionIssueError("unreadable");
+    if (incomplete) return undefined;
+    const fields: RepairField[] = [
+      {
+        id: "",
+        role: "",
+        createdAt: "",
+        text: metadata.title ?? "",
+        etag: metadata.document?.etag,
+        bodyHash: metadata.document?.bodyHash,
+      },
+      ...stored.map(({ message, createdAt, etag, bodyHash }) => ({
+        ...message,
+        createdAt,
+        etag,
+        bodyHash,
+      })),
+    ];
+    const scope = JSON.stringify([
+      candidate.url,
+      this.owner,
+      metadata.captureWritten,
+      metadata.title !== undefined,
+      metadataIssue,
+    ]);
+    const listed = new Set(stored.map((entry) => entry.resource));
+    return { stored, metadata, listed, fields, scope, hasRecovery };
   }
   private async readStoredMessage(url: string, resource: string): Promise<StoredMessage> {
     const stored = await this.repairDocument(resource);
@@ -702,6 +1011,7 @@ export class ChatWriter {
       return {
         resource,
         etag: stored.etag,
+        bodyHash: stored.bodyHash,
         dataset: stored.dataset,
         message,
         createdAt: timestamp(message.createdAt),
@@ -720,7 +1030,7 @@ export class ChatWriter {
   ): Promise<MigrationMetadata> {
     const metadataUrl = `${candidate.url}_conversation.ttl`;
     const fallback = { captureWritten: isHashName(candidate.id), metadataUrl };
-    let document: Awaited<ReturnType<ChatWriter["document"]>>;
+    let document: Awaited<ReturnType<ChatWriter["repairDocument"]>>;
     try {
       document = await this.repairDocument(metadataUrl);
     } catch (error) {
@@ -759,16 +1069,8 @@ export class ChatWriter {
         (channel === undefined && isHashName(candidate.id)),
     };
   }
-  /** Write the redacted title and account label back. An account label that fails
-   * validation may still hold a secret, so it is replaced by a bare marker. */
-  private async migrateMetadata(
-    metadata: MigrationMetadata,
-    redactedTitle: string,
-    dryRun: boolean,
-    audit: (url: string) => Promise<void>,
-    count: (fixed: boolean, key: "titles") => void,
-    failed: (issue: ChatRedactionIssue) => void,
-  ): Promise<void> {
+  /** Prepare the conditional title/account rewrite before any writes. */
+  private async prepareMetadata(metadata: MigrationMetadata, redactedTitle: string) {
     const { document, metadataUrl, title } = metadata;
     if (document === undefined || title === undefined) return;
     const room = new entities.Conversation.Wrapper(
@@ -805,55 +1107,65 @@ export class ChatWriter {
         changed = true;
       }
     }
-    if (!changed) return;
-    await audit(metadataUrl);
-    try {
-      count(
-        dryRun ||
-          (await this.replace(metadataUrl, await storeToTurtle(document.dataset), document.etag)),
-        "titles",
-      );
-    } catch (error) {
-      // A failed metadata write must not stop the conversation's messages being repaired.
-      failed(issueOf(error));
+    if (changed) return storeToTurtle(repairGraph(document.dataset, metadataUrl));
+  }
+  /** Move the original graph, including reply links and author, to the new subject.
+   * A replay/merge may replace it only if all its triples will survive. Prepare the
+   * datasets in memory and preflight new copy ACLs in both modes, before any PUT. */
+  private async prepareMessages(
+    url: string,
+    stored: StoredMessage[],
+    steps: number[],
+    targets: RepairField[],
+  ) {
+    const copies = new Map(stored.map((entry) => [entry.message.id, entry.dataset]));
+    for (const index of steps) {
+      const entry = stored[index - 1];
+      if (!entry) continue;
+      const target = targets[index] as RepairField;
+      const replay = `${url}m-${target.id}.ttl`;
+      const { resource } = entry;
+      entry.dataset = repairGraph(entry.dataset, resource, replay);
+      const doc = new As2MessageDoc(`${replay}#it`, entry.dataset, DataFactory);
+      doc.content = target.text;
+      if (entry.message.id === target.id) continue;
+      doc.identifier = target.id;
+      const existing = copies.get(target.id);
+      if (existing) {
+        const copy = repairGraph(existing, replay);
+        if (![...entry.dataset].every((q) => copy.has(q)))
+          throw new RedactionIssueError("copy-mismatch", resource);
+      } else {
+        try {
+          await this.creationAcl(replay);
+        } catch {
+          throw new RedactionIssueError("request-failed", resource);
+        }
+        copies.set(target.id, entry.dataset);
+      }
     }
   }
   private async migrateMessage(
     url: string,
     entry: StoredMessage,
-    text: string,
+    target: RepairField,
     context: {
       listed: Set<string>;
       claimed: Set<string>;
-      captureWritten: boolean;
       dryRun: boolean;
       audit: (url: string) => Promise<void>;
     },
     count: (fixed: boolean, key: "messagesRewritten" | "messagesReplaced") => void,
     merged: () => void,
   ): Promise<void> {
-    const { listed, claimed, captureWritten, dryRun, audit } = context;
+    const { listed, claimed, dryRun, audit } = context;
     const { message, resource, etag } = entry;
-    if (text === message.text) return;
+    const { text, id: replayId } = target;
     if (etag === undefined) throw missingEtag();
     const redacted = { role: message.role, text, createdAt: entry.createdAt };
-    const derived =
-      (await messageId({ role: message.role, text: message.text, createdAt: entry.createdAt })) ===
-        message.id ||
-      (await messageId({
-        role: message.role,
-        text: message.text,
-        createdAt: message.createdAt,
-      })) === message.id;
-    // Before control characters were stripped first, an ID-less message's name hashed its raw
-    // text, which the serializer then cleaned, so the name no longer matches the stored text.
-    // Any hash-shaped name outside capture is treated as such a legacy name.
-    if (!derived && (captureWritten || !isHashName(message.id))) {
+    if (message.id === replayId) {
       await audit(resource);
       if (!dryRun) {
-        // Change only the content literal, keeping every other stored triple (F7): a reply
-        // link, the original author, fields a later writer added.
-        new As2MessageDoc(`${resource}#it`, entry.dataset, DataFactory).content = text;
         count(
           await this.replace(resource, await storeToTurtle(entry.dataset), etag),
           "messagesRewritten",
@@ -861,28 +1173,32 @@ export class ChatWriter {
       } else count(true, "messagesRewritten");
       return;
     }
-    const replayId = await messageId(redacted);
     const replay = `${url}m-${replayId}.ttl`;
     if (claimed.has(replay)) {
       // Another message of this conversation already moved onto this copy: the two differed
       // only in what redaction removed, and are now one message.
-      if (!dryRun) await this.requireCopy(url, replay, redacted);
+      if (!dryRun) await this.requireCopy(url, replay, redacted, entry.dataset);
       merged();
     } else if (listed.has(replay)) {
       // A replay already wrote the redacted copy; check it before deleting the original.
-      await this.requireCopy(url, replay, redacted);
+      await this.requireCopy(url, replay, redacted, entry.dataset);
     } else if (!dryRun) {
-      const next = await this.messageDocument(url, { ...redacted, id: replayId });
       // false means a concurrent writer created it first; check that copy too.
-      if (!(await this.createProtected(next.resource, next.turtle)))
-        await this.requireCopy(url, replay, redacted);
+      if (!(await this.createProtected(replay, await storeToTurtle(entry.dataset))))
+        await this.requireCopy(url, replay, redacted, entry.dataset);
     }
     claimed.add(replay);
     if (!dryRun || listed.has(replay)) await audit(replay);
     count(dryRun || (await this.remove(resource, etag)), "messagesReplaced");
   }
-  private async requireCopy(url: string, resource: string, expected: Omit<ChatMessage, "id">) {
-    const { dataset } = await this.repairDocument(resource);
+  private async requireCopy(
+    url: string,
+    resource: string,
+    expected: Omit<ChatMessage, "id">,
+    required: DatasetCore,
+  ) {
+    const stored = await this.repairDocument(resource);
+    const dataset = repairGraph(stored.dataset, resource);
     let copy: ChatMessage;
     try {
       copy = storedMessage(url, resource, dataset);
@@ -892,7 +1208,8 @@ export class ChatWriter {
     if (
       copy.role !== expected.role ||
       copy.text !== expected.text ||
-      copy.createdAt !== expected.createdAt
+      copy.createdAt !== expected.createdAt ||
+      ![...required].every((q) => dataset.has(q))
     )
       throw new RedactionIssueError("copy-mismatch");
   }
@@ -925,15 +1242,61 @@ export class ChatWriter {
   }
 }
 
+/** Parser-generated blank node labels vary between reads. Number them in
+ * document order so an interrupted rewrite produces the same bytes and a
+ * matching replay copy can be recognized. Preserve blank-node references.
+ * A Turtle rewrite cannot retain a named graph. */
+function repairGraph(dataset: Store, resource: string, destination = resource) {
+  const moving = resource !== destination;
+  let rebuild = moving;
+  for (const quad of dataset) {
+    if (quad.graph.termType !== "DefaultGraph") throw new RedactionIssueError("invalid", resource);
+    if (moving && quad.subject.value === `${destination}#it`)
+      throw new RedactionIssueError("copy-mismatch", resource);
+    rebuild ||= quad.subject.termType === "BlankNode" || quad.object.termType === "BlankNode";
+  }
+  if (!rebuild) return dataset;
+  const output = new Store();
+  const blanks = new Map<string, Term>();
+  const stable = (term: Term) => {
+    if (term.termType !== "BlankNode") return term;
+    const known = blanks.get(term.value);
+    if (known) return known;
+    const node = DataFactory.blankNode(`chat${blanks.size}`);
+    blanks.set(term.value, node);
+    return node;
+  };
+  for (const quad of dataset) {
+    const subject =
+      moving && quad.subject.value === `${resource}#it`
+        ? DataFactory.namedNode(`${destination}#it`)
+        : stable(quad.subject);
+    const doc = new TermWrapper(subject, output, DataFactory);
+    SetFrom.subjectPredicate(doc, quad.predicate.value, TermAs.term, TermFrom.itself).add(
+      stable(quad.object),
+    );
+  }
+  return output;
+}
+
 interface StoredMessage {
   resource: string;
   etag: string | undefined;
+  bodyHash: string;
   dataset: Awaited<ReturnType<ChatWriter["document"]>>["dataset"];
   message: ChatMessage & { id: string };
   /** Canonical timestamp, as save() hashes it. */
   createdAt: string;
   /** Literals other than those {@link ChatWriter.save} writes; redaction never sees them. */
   extraLiterals: string[];
+}
+
+function invalidLiterals(entry: StoredMessage, target: string | undefined) {
+  return (
+    entry.extraLiterals.length > 0 &&
+    (target !== entry.message.text ||
+      entry.extraLiterals.some((text) => redactSecrets(text) !== text))
+  );
 }
 
 let savedLiteralPredicates: ReadonlySet<string> | undefined;
@@ -972,124 +1335,27 @@ function extraLiterals(subject: string, dataset: DatasetCore): string[] {
   );
 }
 interface MigrationMetadata {
-  document?: Awaited<ReturnType<ChatWriter["document"]>>;
+  document?: Awaited<ReturnType<ChatWriter["repairDocument"]>>;
   metadataUrl: string;
   /** Validated stored title; unset when the metadata is missing or invalid. */
   title?: string;
   captureWritten: boolean;
 }
 
-/** Most changed fields whose write order is checked when runs of equal timestamps exist. */
-const MAX_ORDER_CHECKS = 48;
-/** The same budget without ties, where a redaction is linear in the conversation. */
-const MAX_UNTIED_ORDER_CHECKS = 1000;
-
-function hasTies(labels: readonly number[]): boolean {
-  return labels.some((label, index) => label === labels[index - 1]);
+interface RecoveryDocument {
+  value: string;
+  etag: string;
+  audit: readonly ChatRepairReset[];
 }
 
-/**
- * Order in which to write the fields (0 = title, n = nth message) that redaction changes,
- * so that stopping after ANY number of writes leaves a state the next run finishes with
- * the same result. The next run sees the stored state, where a written field has lost the
- * context a still-raw field may need (a PEM header, a token prefix), and a field whose
- * partner is gone can redact further than it should (an END without its BEGIN wipes what
- * follows). A field is written only when re-redacting the state after that write still
- * gives `after` for every field, which the check proves by running the redaction itself,
- * for every conversation (no shortcut for fields that redact alone). Later fields are
- * preferred, so context normally goes last, and the title ends up last. When no remaining
- * field can be written that way (two fields that each need the other raw, such as a
- * repeated unterminated quote), the rest follow last-first and `proven` is false. Each
- * step costs one redaction of the conversation, so a run costs
- * O(changed fields x conversation size).
- */
-function safeWriteOrder(
-  before: readonly string[],
-  after: readonly string[],
-  redact: (fields: readonly string[]) => string[],
-  tied: boolean,
-): { order: number[]; proven: boolean } {
-  const state = [...before];
-  const pending = after.flatMap((text, index) => (text === state[index] ? [] : [index])).reverse();
-  // Each check costs a redaction of the whole conversation; past the budget, no proof.
-  if (pending.length > (tied ? MAX_ORDER_CHECKS : MAX_UNTIED_ORDER_CHECKS))
-    return { order: pending, proven: false };
-  const order: number[] = [];
-  while (pending.length) {
-    const at = pending.findIndex((index) => {
-      const next = [...state];
-      next[index] = after[index] as string;
-      return redact(next).every((text, field) => text === after[field]);
-    });
-    if (at < 0) break;
-    const [index] = pending.splice(at, 1) as [number];
-    state[index] = after[index] as string;
-    order.push(index);
-  }
-  return { order: [...order, ...pending], proven: pending.length === 0 };
-}
-
-/**
- * Redact a conversation's fields (0 = title, n = nth message) together, as `save()` does,
- * but treating each run of equal `groups` labels as stored in any order (see
- * `redactSecretFields`). A message that is already the redacted copy of a sibling with the
- * same role and time (what an interrupted move leaves behind) is kept as it is and left out
- * of the redaction, so it neither widens the sibling's redaction nor is widened by it.
- * `keys` holds each message's role and time. A message is only trusted as a copy when
- * redaction does nothing to it alone and a sibling redacts to exactly its text. An identical
- * earlier message is its twin: it receives the twin's redaction, so it is never skipped.
- */
-function redactStored(
-  fields: readonly string[],
-  groups: readonly number[],
-  keys: readonly string[],
-): string[] {
-  const redact = (kept: readonly number[]) =>
-    redactSecretFields(
-      kept.map((index) => fields[index] as string),
-      kept.map((index) => groups[index] as number),
-    );
-  const all = fields.map((_, index) => index);
-  const suspects = all.filter(
-    (index) =>
-      (groups[index] === groups[index - 1] || groups[index] === groups[index + 1]) &&
-      (fields[index] as string).includes("[REDACTED") &&
-      redactSecrets(fields[index] as string) === fields[index],
-  );
-  if (!suspects.length) return redact(all);
-  const rest = all.filter((index) => !suspects.includes(index));
-  const first = redact(rest);
-  // The earlier identical suspect of each one, if any. An identical later message is
-  // redacted exactly as that twin is (never skipped), and left out of the redaction itself.
-  const twin = (index: number) =>
-    suspects.find(
-      (other) => other < index && keys[other] === keys[index] && fields[other] === fields[index],
-    );
-  const copies = suspects.filter(
-    (index) =>
-      twin(index) !== undefined ||
-      rest.some((other, at) => keys[other] === keys[index] && first[at] === fields[index]),
-  );
-  const kept = all.filter((index) => !copies.includes(index));
-  const result = [...fields];
-  for (const [at, text] of redact(kept).entries()) result[kept[at] as number] = text;
-  for (const index of copies) {
-    const other = twin(index);
-    if (other !== undefined) result[index] = result[other] as string;
-  }
-  return result;
+function strongEtag(etag?: string): etag is string {
+  return typeof etag === "string" && /^"[\x21\x23-\x7e\x80-\xff]*"(?![\s\S])/u.test(etag);
 }
 
 function isHashName(value: string): boolean {
   return /^[a-f0-9]{64}$/.test(value);
 }
 
-/** A content-free repair failure that names its cause. */
-class RedactionIssueError extends Error {
-  constructor(readonly issue: ChatRedactionIssue) {
-    super(`Chat redaction migration: ${issue}`);
-  }
-}
 /** A failed read: the port's own errors are `unreadable`, bad stored data is `invalid`. */
 function readIssue(error: unknown): ChatRedactionIssue {
   return error instanceof RedactionIssueError ? error.issue : "unreadable";
