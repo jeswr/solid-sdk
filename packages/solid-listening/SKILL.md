@@ -2,6 +2,7 @@
 name: solid-listening
 description: Use when reading or writing Solid listening-history scrobbles through @jeswr/solid-listening, writing Suite Music library or history data through its library facade, changing its codegen inputs or SHACL, regenerating its model core, or maintaining its facades over the generated media-sector entities.
 ---
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # Solid listening-history model
@@ -18,13 +19,14 @@ out the ISRC pattern and `media:playedVia`, and narrows `playedWork` to `media:T
 the reasons are in its header. `listening.shacl.ttl` is the published, complete profile
 validated in `src/shape.test.ts`.
 
-`addScrobble` writes one scrobble at caller-chosen subjects (many per document): it runs
-the generated composite build in a scratch store and moves the quads onto the caller's
-subjects with `@rdfjs/wrapper`. Never write generated views directly into a large target:
-every generated write rescans its whole dataset against the runtime's 10,000-read
-migration budget. A written subject may pre-exist only with an identical description
-(shared recording nodes). `src/add-scrobble.test.ts` pins equality with the composite
-build, sharing, and 1,000 calls into one store.
+`addScrobble` runs the generated composite build in one scratch store and remaps the
+links to caller-chosen subjects. Validate the complete descriptions before writing
+through `@rdfjs/wrapper`. Check only the used subjects (up to five indexed matches).
+A written subject may pre-exist only with an identical description, including the
+graph and exact RDF terms. This lets plays share recording nodes. The runtime skips
+the migration audit for this alias-free model. `src/add-scrobble.test.ts` pins equality
+with the composite build, sharing and 1,000 calls into one store. `test/write-cost.test.ts`
+covers atomicity and operation counts.
 
 Parse behaviour: required links (`playedWork`, `atTime`) and the track title fail
 closed on any non-conforming value (a language-tagged title rejects the scrobble; README
