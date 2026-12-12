@@ -151,8 +151,23 @@ export function refusedStreamIntent(stream: string, sentinel: string): string[] 
   ];
 }
 
-/** Scenario count of a complete real-suite run (MOB-07 seven, plus the MOB-P3c/MOB-07b six). */
-export const REAL_SUITE_STEPS = 13;
+/** Two successful reads of the staged HTML must respect length, offset and EOF. */
+export function checkShareSlices(
+  source: Uint8Array,
+  result: { head?: { data?: string; eof?: boolean }; tail?: { data?: string; eof?: boolean } },
+): string[] {
+  const bytes = Buffer.from(source);
+  return bytes.length > 16 &&
+    result?.head?.data === bytes.subarray(0, 16).toString("base64") &&
+    result.head.eof === false &&
+    result.tail?.data === bytes.subarray(-4).toString("base64") &&
+    result.tail.eof === true
+    ? []
+    : ["The native share reader returned the wrong slice or EOF"];
+}
+
+/** MOB-07 seven, MOB-P3c/MOB-07b six and the external PDF viewer. */
+export const REAL_SUITE_STEPS = 14;
 
 export interface ShareObservation {
   path: string;
