@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { createAgentAuth, restoreAgentAuth } from "./agent.js";
 import { secureUrl, validateCid } from "./options.js";
 import type { AgentConfiguration } from "./providers.js";
 import type { CidSubject, KvStore, PodAuth } from "./types.js";
 
-/** Static credential roots for an in-memory Node agent. */
+/** Static credential roots for a Node agent. */
 export interface AgentOptions {
   boundary: string[];
   /** Trusted pristine transport; captured without changing global fetch. */
@@ -39,9 +40,13 @@ export interface ClientCredentialsOptions extends AgentOptions {
 
 export interface CidAgentOptions extends AgentOptions, CidSubject {
   privateKey: CryptoKey;
+  /** Opt in to a signed, 24-hour login record. The signing key and Bearer tokens stay out of the store. */
+  sessionStore?: KvStore;
+  /** Reports storage failures, including abandoned calls, as for client credentials. */
+  onSessionStoreError?: (error: unknown) => void;
 }
 
-function policy(options: AgentOptions) {
+function policy(options: ClientCredentialsOptions | CidAgentOptions) {
   if (!Array.isArray(options.boundary) || options.boundary.length === 0)
     throw new TypeError("Agent boundary requires at least one root");
   if (options.fetch !== undefined && typeof options.fetch !== "function")
@@ -52,18 +57,6 @@ function policy(options: AgentOptions) {
     throw new TypeError("allowInsecureLoopback is for local development only");
   for (const root of options.boundary)
     secureUrl(root, options.allowInsecureLoopback === true, "boundary root");
-  return {
-    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-    boundary: { roots: [...options.boundary], automatic: false },
-    ...(options.allowInsecureLoopback === undefined
-      ? {}
-      : { allowInsecureLoopback: options.allowInsecureLoopback }),
-    ...(options.clock === undefined ? {} : { clock: options.clock }),
-  };
-}
-
-function clientCredentials(options: ClientCredentialsOptions) {
-  const boundary = policy(options);
   const store = options.sessionStore as Partial<KvStore> | null | undefined;
   if (
     store !== undefined &&
@@ -78,6 +71,22 @@ function clientCredentials(options: ClientCredentialsOptions) {
     typeof options.onSessionStoreError !== "function"
   )
     throw new TypeError("onSessionStoreError must be a function");
+  return {
+    ...(options.sessionStore === undefined ? {} : { sessionStore: options.sessionStore }),
+    ...(options.onSessionStoreError === undefined
+      ? {}
+      : { onSessionStoreError: options.onSessionStoreError }),
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    boundary: { roots: [...options.boundary], automatic: false },
+    ...(options.allowInsecureLoopback === undefined
+      ? {}
+      : { allowInsecureLoopback: options.allowInsecureLoopback }),
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
+  };
+}
+
+function clientCredentials(options: ClientCredentialsOptions) {
+  const boundary = policy(options);
   const issuer = secureUrl(options.issuer, options.allowInsecureLoopback === true, "issuer");
   if (issuer.hash || issuer.search)
     throw new TypeError("issuer must not contain a query or fragment");
@@ -94,16 +103,7 @@ function clientCredentials(options: ClientCredentialsOptions) {
     clientId: options.clientId,
     clientSecret: options.clientSecret,
   };
-  return {
-    policy: {
-      ...boundary,
-      ...(options.sessionStore === undefined ? {} : { sessionStore: options.sessionStore }),
-      ...(options.onSessionStoreError === undefined
-        ? {}
-        : { onSessionStoreError: options.onSessionStoreError }),
-    },
-    config,
-  };
+  return { policy: boundary, config };
 }
 
 /**
@@ -126,26 +126,45 @@ export async function forClientCredentials(options: ClientCredentialsOptions): P
  * come from these options exactly as for a new login.
  */
 export async function restoreClientCredentials(
-  options: ClientCredentialsOptions,
+  options: ClientCredentialsOptions & { signal?: AbortSignal },
 ): Promise<PodAuth | null> {
   const agent = clientCredentials(options);
   if (agent.policy.sessionStore === undefined)
     throw new TypeError("restoreClientCredentials requires a sessionStore");
-  return await restoreAgentAuth(agent.policy, agent.config);
+  return await restoreAgentAuth(agent.policy, agent.config, options.signal);
+}
+
+function cidAgent(options: CidAgentOptions) {
+  const boundary = policy(options);
+  const cid = {
+    documentUrl: options.documentUrl,
+    keyId: options.keyId,
+    privateKey: options.privateKey,
+  };
+  validateCid(cid);
+  return { policy: boundary, config: { kind: "cid" as const, cid } };
 }
 
 /** Resolve an existing CID authentication method and establish its self-issued LWS identity. */
 export async function forCid(options: CidAgentOptions): Promise<PodAuth> {
-  if ((options as { sessionStore?: unknown }).sessionStore !== undefined)
-    throw new TypeError("CID agents do not persist sessions");
-  const boundary = policy(options);
-  validateCid(options);
-  const auth = createAgentAuth(boundary, {
-    kind: "cid",
-    cid: { documentUrl: options.documentUrl, keyId: options.keyId, privateKey: options.privateKey },
-  });
+  const agent = cidAgent(options);
+  const auth = createAgentAuth(agent.policy, agent.config);
   await auth.login();
   return auth;
+}
+
+/**
+ * Verify a saved CID login against the live document and caller-owned signing key.
+ * No usable record resolves null. A store read failure or cancellation rejects.
+ * The first authenticated storage request obtains a fresh LWS token.
+ */
+export async function restoreCid(
+  options: CidAgentOptions & { signal?: AbortSignal },
+): Promise<PodAuth | null> {
+  const agent = cidAgent(options);
+  if (agent.policy.sessionStore === undefined)
+    throw new TypeError("restoreCid requires a sessionStore");
+  return await restoreAgentAuth(agent.policy, agent.config, options.signal);
 }
 
 // Split worker-safe OIDC protocol; encrypted persistence and CAS belong to the broker.

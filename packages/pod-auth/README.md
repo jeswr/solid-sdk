@@ -3,6 +3,7 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # @jeswr/pod-auth
 
@@ -829,6 +830,35 @@ const agent = await forCid({
 Node factories accept an optional trusted `fetch`, captured at construction without changing
 `globalThis.fetch`. Protocol endpoint and loopback checks still apply on every hop.
 
+### Restoring a CID agent across processes
+
+`forCid` defaults to memory. Pass a `sessionStore` to record an explicit login. Supply the same
+caller-owned, non-extractable ES256 key on restart. The two Node agent types can share a store.
+
+```ts
+import { fileSessionStore, forCid, restoreCid } from '@jeswr/pod-auth/node';
+
+const options = {
+  documentUrl: 'https://agent.example/id', keyId: 'https://agent.example/id#key-1',
+  privateKey, boundary: ['https://storage.example/agent/'],
+  sessionStore: fileSessionStore('/var/lib/my-agent/session.json'),
+};
+const agent = (await restoreCid(options)) ?? (await forCid(options));
+```
+
+The signed login record binds the document URL, key ID and expiry to a dedicated CID session
+identifier. It contains a version, kind, expiry and signature. Private keys and Bearer tokens
+stay out of the store. Restore checks the signature, the live document's authentication method
+and possession of the caller's key. The boundary comes from the caller. Token exchange still
+requires a trusted LWS challenge.
+
+`restoreCid` requires a store and returns `null` for a missing, expired or unverifiable login,
+including a failed document lookup. It leaves the slot alone so a concurrent login survives.
+A fresh login replaces the record. Restore never extends the 24-hour lifetime. Logout removes
+the record, though a copy can be replayed until expiry by someone with the authorized key.
+Both Node restore factories accept an optional `signal` in their options and reject on cancellation.
+An already started store operation may finish. Neither factory falls back to login on its own.
+
 ### Keeping a client-credentials session across processes (`sessionStore`)
 
 By default a Node agent keeps everything in memory and its DPoP key is generated non-extractable,
@@ -904,12 +934,13 @@ It never requests a token: the only network request it makes is issuer discovery
 is then just not restorable. A store call that has not settled after 5 seconds is abandoned and
 treated as failed, so a stalled store delays a login by at most two such waits.
 `onSessionStoreError(error)` is called with the store's own error each time (a fixed `Error` when
-a record could not be sealed). A read that fails makes `restoreClientCredentials` reject with that
+a record could not be sealed). A failed read makes either restore factory reject with that
 error, and a removal that fails during `logout()` makes it reject after the in-memory session is
 gone and the `logout` event was emitted. pod-auth never puts token or key text in an error; a
 custom store must not either.
 
-**Order of store calls.** One agent's calls reach the store one at a time, in the order it issued
+**Order of store calls.** The queue includes signing and sealing in the same 5-second budget
+as the write. One agent's calls reach the store one at a time, in the order it issued
 them, and an abandoned call still runs to its end before the next one starts. So a slow write
 that lands after its 5 seconds can never land after a removal issued later: `logout()` resolves
 only once its removal has run behind that write, or rejects if that takes more than 5 seconds
@@ -965,7 +996,7 @@ only the agent's user can write, such as a 0700 directory of its own:
 Any other `KvStore` (the same `getItem`/`setItem`/`removeItem` shape as `storage.sessions`) works;
 it receives a plain JSON object. Protect it against writers as well as readers, and remember that
 its backups hold a usable token for anyone who also has the client secret, until the token
-expires. CID agents (`forCid`) do not persist sessions and reject a `sessionStore`.
+expires.
 
 The same Node entry exports `createNodeOidcClient`, `ServerAuthorizationState`,
 `exportServerDpopKey`, `importServerDpopKey` and `SERVER_MAX_REPLAY_BODY_BYTES` for trusted

@@ -1,9 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SessionFence } from "@jeswr/reactive-authentication";
 import { afterEach, expect, test, vi } from "vitest";
 import { createPodAuth, type PodAuthOptions } from "./index.js";
-import { forCid, forClientCredentials } from "./node.js";
+import {
+  fileSessionStore,
+  forCid,
+  forClientCredentials,
+  restoreCid,
+  restoreClientCredentials,
+} from "./node.js";
 import { createAgentProviders } from "./providers.js";
 import { createMockLwsAs, createMockOp } from "./testing.js";
 
@@ -790,4 +800,278 @@ test("Node credentials capture an injected transport without replacing global fe
       fetch: "invalid" as unknown as typeof fetch,
     }),
   ).rejects.toThrow("fetch must be a function");
+});
+
+async function storedCid() {
+  const f = await cidFixture();
+  const values = new Map<string, {}>();
+  const store = {
+    getItem: vi.fn(async (key: string) => values.get(key) ?? null),
+    setItem: vi.fn(async (key: string, value: {}) => {
+      values.set(key, structuredClone(value));
+    }),
+    removeItem: vi.fn(async (key: string) => {
+      values.delete(key);
+    }),
+  };
+  const fetch = vi.fn(f.transport);
+  const options = { ...f.cid, boundary: [f.as.root], sessionStore: store, fetch };
+  return { ...f, options, values, store, fetch };
+}
+
+test("CID opt-in restores a signed identity, without persisting a signing key or Bearer tokens", async () => {
+  const f = await storedCid();
+  const { sessionStore, ...plain } = f.options;
+  const resource = `${f.as.root}private`;
+  expect((await f.transport(resource)).status).toBe(401);
+  const exported = vi.spyOn(crypto.subtle, "exportKey");
+  await forCid(plain);
+  await expect(restoreCid(plain)).rejects.toThrow("sessionStore");
+  expect(await restoreCid(f.options)).toBeNull();
+  const first = await forCid(f.options);
+  expect((await first.fetch(resource)).status).toBe(200);
+  expect(f.as.stats.exchanges).toBe(1);
+  expect(f.values.size).toBe(1);
+  const [key, record] = [...f.values][0]!;
+  expect(key).not.toContain(documentUrl);
+  expect(record).toEqual({
+    version: 1,
+    kind: "cid",
+    expiresAt: expect.any(Number),
+    signature: expect.stringMatching(/^[a-zA-Z0-9_-]{86}$/),
+  });
+  f.fetch.mockClear();
+  const restored = (await restoreCid({ ...f.options, sessionStore: { ...sessionStore } }))!;
+  expect(await restored.identity()).toEqual(await first.identity());
+  expect(f.fetch).toHaveBeenCalledTimes(1);
+  expect(f.fetch.mock.calls[0]![0]).toMatchObject({
+    url: documentUrl,
+    redirect: "error",
+    credentials: "omit",
+  });
+  expect(f.as.stats.exchanges).toBe(1);
+  expect((await restored.fetch(resource)).status).toBe(200);
+  expect(f.as.stats.exchanges).toBe(2);
+  expect(f.store.setItem).toHaveBeenCalledOnce();
+  expect(exported.mock.calls.some(([, key]) => key.type === "private")).toBe(false);
+  expect(f.keys.privateKey.extractable).toBe(false);
+  const narrowed = (await restoreCid({ ...f.options, boundary: ["https://elsewhere.example/"] }))!;
+  expect((await narrowed.fetch(resource)).status).toBe(401);
+  await restored.logout();
+  expect(await restored.identity()).toBeNull();
+  expect(await restoreCid(f.options)).toBeNull();
+});
+
+test("CID restore requires the same document, authorized method, signing key and an authentic record", async () => {
+  const f = await storedCid();
+  await forCid(f.options);
+  const [key, record] = [...f.values][0]! as [string, { expiresAt: number }];
+  const other = await cidFixture();
+  // The supplied key must match the document, even with an authentic saved record.
+  expect(await restoreCid({ ...f.options, privateKey: other.keys.privateKey })).toBeNull();
+  expect(
+    await restoreCid({ ...f.options, fetch: async () => new Response(null, { status: 503 }) }),
+  ).toBeNull();
+  const authentication = f.document.authentication;
+  f.document.authentication = [];
+  expect(await restoreCid(f.options)).toBeNull();
+  f.document.authentication = authentication;
+  expect(await restoreCid(f.options)).not.toBeNull();
+  f.fetch.mockClear();
+  expect(await restoreCid({ ...f.options, keyId: `${documentUrl}#other` })).toBeNull();
+  expect(
+    await restoreCid({
+      ...f.options,
+      documentUrl: "https://other.example/id",
+      keyId: "https://other.example/id#key",
+    }),
+  ).toBeNull();
+  expect(f.fetch).not.toHaveBeenCalled();
+  // A new key under the same method cannot authenticate the previous login.
+  expect(
+    await restoreCid({ ...f.options, privateKey: other.keys.privateKey, fetch: other.transport }),
+  ).toBeNull();
+  for (const bad of [
+    42,
+    { ...record, version: 2 },
+    { ...record, kind: "client-credentials" },
+    { ...record, expiresAt: "tomorrow" },
+    { ...record, signature: null },
+    { ...record, signature: "?" },
+    { ...record, expiresAt: record.expiresAt - 1 },
+  ]) {
+    f.values.set(key, bad);
+    expect(await restoreCid(f.options)).toBeNull();
+  }
+  expect(f.as.stats.exchanges).toBe(0);
+});
+
+test("CID restore checks the 24-hour expiry before and after live resolution", async () => {
+  const f = await storedCid();
+  let now = 10;
+  const options = { ...f.options, clock: () => now };
+  await forCid(options);
+  const [key, record] = [...f.values][0]!;
+  now += 86_400_000 - 1;
+  expect(await restoreCid(options)).not.toBeNull();
+  expect(
+    await restoreCid({
+      ...options,
+      fetch: async (input, init) => {
+        now++;
+        return f.transport(input, init);
+      },
+    }),
+  ).toBeNull();
+  f.fetch.mockClear();
+  for (const time of [9, 10 + 86_400_000]) {
+    now = time;
+    f.values.set(key, record);
+    expect(await restoreCid(options)).toBeNull();
+  }
+  expect(f.fetch).not.toHaveBeenCalled();
+});
+
+test("CID store failures report failed reads, saves and logout without losing in-memory usability", async () => {
+  const f = await storedCid();
+  const observe = vi.fn();
+  const options = { ...f.options, onSessionStoreError: observe };
+  const failure = new Error("unavailable");
+  f.store.setItem.mockRejectedValueOnce(failure);
+  const auth = await forCid(options);
+  expect((await auth.fetch(`${f.as.root}private`)).status).toBe(200);
+  expect(await restoreCid(options)).toBeNull();
+  f.store.getItem.mockRejectedValueOnce(failure);
+  await expect(restoreCid(options)).rejects.toBe(failure);
+  f.store.removeItem.mockRejectedValueOnce(failure);
+  await expect(auth.logout()).rejects.toBe(failure);
+  expect(await auth.identity()).toBeNull();
+  expect(observe.mock.calls).toEqual([[failure], [failure], [failure]]);
+});
+
+test("cancelling CID restore during a pending read or resolution keeps the saved login", async () => {
+  const f = await storedCid();
+  await forCid(f.options);
+  f.fetch.mockClear();
+  await expect(restoreCid({ ...f.options, signal: AbortSignal.abort() })).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  expect(f.store.getItem).not.toHaveBeenCalled();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const controller = new AbortController();
+  f.store.getItem.mockImplementationOnce(async (key) => {
+    started.resolve();
+    await release.promise;
+    return f.values.get(key)!;
+  });
+  const reading = restoreCid({ ...f.options, signal: controller.signal });
+  await started.promise;
+  controller.abort();
+  await expect(reading).rejects.toMatchObject({ name: "AbortError" });
+  release.resolve();
+  expect(f.fetch).not.toHaveBeenCalled();
+  const request = Promise.withResolvers<Request>();
+  const pending = Promise.withResolvers<Response>();
+  const cancel = new AbortController();
+  const resolving = restoreCid({
+    ...f.options,
+    signal: cancel.signal,
+    fetch: (input, init) => {
+      request.resolve(new Request(input, init));
+      return pending.promise;
+    },
+  });
+  const sent = await request.promise;
+  cancel.abort();
+  await expect(resolving).rejects.toMatchObject({ name: "AbortError" });
+  expect(sent.signal.aborted).toBe(true);
+  pending.resolve(Response.json(f.document));
+  expect(await restoreCid(f.options)).not.toBeNull();
+  expect(f.store.setItem).toHaveBeenCalledOnce();
+  expect(f.store.removeItem).not.toHaveBeenCalled();
+});
+
+test("a late CID save cannot republish a logged-out session", async () => {
+  const f = await storedCid();
+  const auth = await forCid(f.options);
+  await auth.logout();
+  const event = vi.fn();
+  auth.on("login", event);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  f.store.setItem.mockImplementationOnce(async (key, value) => {
+    started.resolve();
+    await release.promise;
+    f.values.set(key, value);
+  });
+  const login = auth.login();
+  await started.promise;
+  const logout = auth.logout();
+  release.resolve();
+  await expect(login).rejects.toThrow();
+  await logout;
+  expect(event).not.toHaveBeenCalled();
+  expect(await auth.identity()).toBeNull();
+  expect(f.values.size).toBe(0);
+  expect(await restoreCid(f.options)).toBeNull();
+});
+
+test("CID restore drops a result when the transport aborts synchronously and never settles", async () => {
+  const f = await storedCid();
+  await forCid(f.options);
+  const abort = new AbortController();
+  await expect(
+    restoreCid({
+      ...f.options,
+      signal: abort.signal,
+      fetch: () => {
+        abort.abort();
+        return new Promise<Response>(() => {});
+      },
+    }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(await restoreCid(f.options)).not.toBeNull();
+});
+
+test("a CID login and client credentials share a file across restart and log out independently", async () => {
+  const f = await cidFixture();
+  const dir = await mkdtemp(join(tmpdir(), "pod-auth-restart-"));
+  try {
+    const path = join(dir, "sessions.json");
+    const op = createMockOp({
+      clientCredentials: { ...credentials, clientSecret: "file-fixture-secret" },
+    });
+    const client = {
+      ...credentials,
+      clientSecret: "file-fixture-secret",
+      issuer: op.issuer,
+      boundary: [op.root],
+      fetch: op.fetch,
+    };
+    const cid = { ...f.cid, boundary: [f.as.root], fetch: f.transport };
+    await forClientCredentials({ ...client, sessionStore: fileSessionStore(path) });
+    const original = await forCid({ ...cid, sessionStore: fileSessionStore(path) });
+    expect((await original.fetch(`${f.as.root}private`)).status).toBe(200);
+    const text = await readFile(path, "utf8");
+    expect(Object.keys(JSON.parse(text).entries)).toHaveLength(2);
+    expect(text).not.toContain(documentUrl);
+    expect(text).not.toContain("privateKey");
+    expect(text).not.toContain(client.clientSecret);
+    const restored = (await restoreCid({ ...cid, sessionStore: fileSessionStore(path) }))!;
+    expect((await restored.fetch(`${f.as.root}private`)).status).toBe(200);
+    expect(f.as.stats.exchanges).toBe(2);
+    await restored.logout();
+    expect(await restoreCid({ ...cid, sessionStore: fileSessionStore(path) })).toBeNull();
+    const service = (await restoreClientCredentials({
+      ...client,
+      sessionStore: fileSessionStore(path),
+    }))!;
+    expect((await service.fetch(`${op.root}private`)).status).toBe(200);
+    expect(op.stats.tokens).toBe(1);
+    await service.logout();
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

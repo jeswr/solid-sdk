@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   type ClientCredentialsToken,
   contextKey,
   importServerDpopKey,
   type Stamped,
 } from "@jeswr/reactive-authentication";
-import { protectStore, type StorageFailure } from "./kv.js";
+import { StorageFailure } from "./kv.js";
 import type { KvStore } from "./types.js";
 
 /**
@@ -67,17 +68,20 @@ export interface AgentSessionRecord {
   sealed: string;
 }
 
-export interface AgentSessionOptions {
+interface SessionStoreOptions {
   store: KvStore;
-  issuer: string;
-  clientId: string;
-  /** Used only to derive the sealing key; never written anywhere. */
-  clientSecret: string;
   clock: () => number;
   /** Told the store's own error on every store failure; its own exceptions are ignored. */
   onError?: ((error: unknown) => void) | undefined;
   /** Defaults to {@link SESSION_STORE_TIMEOUT_MS}. */
   storeTimeoutMs?: number;
+}
+
+export interface AgentSessionOptions extends SessionStoreOptions {
+  issuer: string;
+  clientId: string;
+  /** Used only to derive the sealing key; never written anywhere. */
+  clientSecret: string;
 }
 
 type EngineStore = KvStore<Stamped<ClientCredentialsToken>> & { clear(): Promise<void> };
@@ -207,7 +211,8 @@ export function agentSessionSeal(options: {
  * a write that is slow to land can therefore never land after a removal issued later, which is
  * what keeps a logout from being undone by the write of the session it ends.
  */
-function boundedStore(store: KvStore, timeoutMs: number): KvStore {
+function agentRecords(options: SessionStoreOptions, recordKey: Promise<string>) {
+  const { store, storeTimeoutMs: timeoutMs = SESSION_STORE_TIMEOUT_MS } = options;
   let last: Promise<unknown> = Promise.resolve();
   const bounded = <T>(operation: () => Promise<T>) =>
     new Promise<T>((resolve, reject) => {
@@ -218,10 +223,128 @@ function boundedStore(store: KvStore, timeoutMs: number): KvStore {
       // A call that settles after the timeout is ignored: its result has nowhere to go.
       settled.then(resolve, reject).finally(() => clearTimeout(timer));
     });
+  const report = (error: unknown) => {
+    try {
+      options.onError?.(error);
+    } catch {
+      /* Observers cannot interrupt credential policy. */
+    }
+  };
+  const attempt = async (work: () => Promise<void>) => {
+    try {
+      await bounded(work);
+      return undefined;
+    } catch (error) {
+      report(error);
+      return new StorageFailure(error);
+    }
+  };
+  const discard = () => attempt(async () => await store.removeItem(await recordKey));
   return {
-    getItem: (key) => bounded(() => store.getItem(key)),
-    setItem: (key, value) => bounded(() => store.setItem(key, value)),
-    removeItem: (key) => bounded(() => store.removeItem(key)),
+    report,
+    discard,
+    read: async () => {
+      try {
+        return await bounded(async () => await store.getItem(await recordKey));
+      } catch (error) {
+        report(error);
+        throw error;
+      }
+    },
+    // Take the queue position synchronously, before hashing, signing or sealing can yield.
+    save: async (build: (key: string) => Promise<object>) => {
+      await attempt(async () => {
+        const key = await recordKey;
+        let value: object;
+        try {
+          value = await build(key);
+        } catch {
+          throw new Error("Session record could not be sealed");
+        }
+        await store.setItem(key, value);
+      });
+    },
+  };
+}
+
+/**
+ * CID login has no grant or refresh token. Sign a short-lived acknowledgement of that login
+ * with the caller's key. The domain and exact configuration are part of the signed bytes.
+ * The live document must still authorize that same key on every restart.
+ */
+export function createCidSession(
+  options: SessionStoreOptions,
+  cid: {
+    documentUrl: string;
+    keyId: string;
+    privateKey: CryptoKey;
+  },
+) {
+  const key = contextKey("pod-auth-agent-session", ["cid", cid.documentUrl, cid.keyId]);
+  const records = agentRecords(options, key);
+  const algorithm = { name: "ECDSA", hash: "SHA-256" };
+  const message = (binding: string, expiresAt: number) =>
+    encoder.encode(JSON.stringify(["pod-auth CID login v1", binding, expiresAt]));
+  const usable = (expiresAt: number) => {
+    const left = expiresAt - options.clock();
+    return left > 0 && left <= MAX_SESSION_LIFETIME_MS;
+  };
+  return {
+    save: () => {
+      const expiresAt = options.clock() + MAX_SESSION_LIFETIME_MS;
+      return records.save(async (binding) => {
+        const signed = await crypto.subtle.sign(
+          algorithm,
+          cid.privateKey,
+          message(binding, expiresAt),
+        );
+        return {
+          version: 1,
+          kind: "cid",
+          expiresAt,
+          signature: toBase64Url(new Uint8Array(signed)),
+        };
+      });
+    },
+    restore: async (resolve: () => Promise<CryptoKey>, signal: AbortSignal) => {
+      const raw = await records.read();
+      signal.throwIfAborted();
+      if (raw === null) return false;
+      const { version, kind, expiresAt, signature } = raw as Record<string, unknown>;
+      if (
+        version === 1 &&
+        kind === "cid" &&
+        typeof expiresAt === "number" &&
+        usable(expiresAt) &&
+        typeof signature === "string" &&
+        // A raw ES256 signature is 64 bytes, with two significant bits in its last digit.
+        /^[A-Za-z0-9_-]{85}[AQgw]$/.test(signature)
+      ) {
+        try {
+          const publicKey = await resolve();
+          const valid = await crypto.subtle.verify(
+            algorithm,
+            publicKey,
+            fromBase64Url(signature),
+            message(await key, expiresAt),
+          );
+          signal.throwIfAborted();
+          if (valid && usable(expiresAt)) return true;
+        } catch {
+          signal.throwIfAborted();
+          // A resolution or key failure may be transient. No new login and no deletion.
+          return false;
+        }
+      }
+      // Verification may have raced a fresh login in another process. Never delete
+      // its record on the strength of an older read. The next save replaces this slot.
+      return false;
+    },
+    logout: async (logout: () => Promise<void>) => {
+      await logout();
+      const failure = await records.discard();
+      if (failure !== undefined) throw failure.cause;
+    },
   };
 }
 
@@ -235,44 +358,15 @@ function boundedStore(store: KvStore, timeoutMs: number): KvStore {
  */
 export function createAgentSession(options: AgentSessionOptions) {
   const { issuer, clientId, clock } = options;
-  const store = protectStore(
-    boundedStore(options.store, options.storeTimeoutMs ?? SESSION_STORE_TIMEOUT_MS),
-  );
   const seal = agentSessionSeal(options);
   const sealable = options.clientSecret.length >= MIN_SEALING_SECRET_LENGTH;
   // Two agents sharing a store never collide: the key is a hash of the issuer and client.
   const recordKey = contextKey("pod-auth-agent-session", ["client-credentials", issuer, clientId]);
+  const { read, save, discard, report } = agentRecords(options, recordKey);
   const tokens = new Map<string, Stamped<ClientCredentialsToken>>();
   const generated = new WeakMap<CryptoKeyPair, StoredDpopKey>();
   let logoutFailure: StorageFailure | undefined;
   const pendingLogoutFailure = () => logoutFailure;
-  /** As elsewhere in this package, callers see the store's own error, not the internal wrapper. */
-  const unwrap = async <T>(operation: () => Promise<T>): Promise<T> => {
-    try {
-      return await operation();
-    } catch (failure) {
-      throw (failure as StorageFailure).cause;
-    }
-  };
-
-  const report = (error: unknown) => {
-    try {
-      options.onError?.(error);
-    } catch {
-      /* Observers cannot interrupt credential policy. */
-    }
-  };
-  /** Store failures never interrupt authentication; the failure is reported and returned. */
-  const attempt = async (operation: () => Promise<void>): Promise<StorageFailure | undefined> => {
-    try {
-      await operation();
-      return undefined;
-    } catch (failure) {
-      report((failure as StorageFailure).cause);
-      return failure as StorageFailure;
-    }
-  };
-  const discard = () => attempt(async () => await store.removeItem(await recordKey));
   /** Restorable now: past neither the engine's renewal margin nor the longest lifetime accepted. */
   const usable = (expiresAt: number) => {
     const left = expiresAt - clock();
@@ -291,20 +385,15 @@ export function createAgentSession(options: AgentSessionOptions) {
         return;
       const secrets = { accessToken: token.accessToken, expiresAt: token.expiresAt, dpopKey };
       // Nor is a token stored that a restore would refuse (too long, or not a `b64token`).
-      if (parseAgentSessionSecrets(secrets) === null) return;
+      if (parseAgentSessionSecrets(secrets) === null) {
+        report(new Error("Access token cannot be stored"));
+        return;
+      }
       if (!sealable) {
         report(new Error("The client secret is too short to seal a stored session"));
         return;
       }
-      let record: AgentSessionRecord;
-      try {
-        record = await seal.seal(secrets);
-      } catch {
-        // Whatever failed may describe the secrets; the observer gets a fixed error.
-        report(new Error("Session record could not be sealed"));
-        return;
-      }
-      await attempt(async () => await store.setItem(await recordKey, record));
+      await save(() => seal.seal(secrets));
     },
     // The engine removes a token it found expired or that a server rejected.
     removeItem: async (key) => {
@@ -340,12 +429,14 @@ export function createAgentSession(options: AgentSessionOptions) {
      * claims too long a life, or whose key does not import is deleted. A failing store read
      * rejects with the store's own error.
      */
-    load: async (): Promise<ClientCredentialsToken | null> => {
+    load: async (signal?: AbortSignal): Promise<ClientCredentialsToken | null> => {
       // Nothing was stored under such a secret, and a record must not become a way to guess it.
       if (!sealable) return null;
-      const raw = await unwrap(async () => await store.getItem(await recordKey));
+      const raw = await read();
+      signal?.throwIfAborted();
       if (raw === null) return null;
       const secrets = await seal.open(raw);
+      signal?.throwIfAborted();
       if (secrets === null || !usable(secrets.expiresAt)) {
         await discard();
         return null;
@@ -354,6 +445,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         const { keys } = await importServerDpopKey(secrets.dpopKey);
         return { accessToken: secrets.accessToken, expiresAt: secrets.expiresAt, dpopKey: keys };
       } catch {
+        signal?.throwIfAborted();
         // The import error may describe key material; it is never surfaced.
         await discard();
         return null;
