@@ -9,6 +9,7 @@ import {
   isTransactionWritable,
   MoneyDocument,
   putCategories,
+  type Transaction,
   V,
 } from "@jeswr/solid-money";
 import { NS } from "@jeswr/suite-vocab";
@@ -89,6 +90,20 @@ async function writeCategories(
     // Explicit saves also persist the model's in-memory legacy vocabulary migration.
     false,
   );
+}
+/** A listed record that also carries the categories its unreadable category link names. */
+export type CategoryLinked = Transaction & { readonly categoryLinks?: readonly string[] };
+/**
+ * Lists a record with every category IRI it names when its category link is unreadable (for
+ * example two `pm:category` values): it lists as uncategorised but still uses each of them.
+ */
+export function withCategoryLinks(document: MoneyDocument, row: Transaction): CategoryLinked {
+  if (!row.unreadableLinks?.includes("category")) return row;
+  return { ...row, categoryLinks: document.linkIris(row.id, "category") };
+}
+/** True when the record files under the category, or its unreadable category link names it. */
+export function usesCategory(row: CategoryLinked, id: string): boolean {
+  return row.category === id || Boolean(row.categoryLinks?.includes(id));
 }
 export const CATEGORY_IN_UNREADABLE_RECORD =
   "A transaction that uses this category holds links Money can't read. Repair it in the pod first.";

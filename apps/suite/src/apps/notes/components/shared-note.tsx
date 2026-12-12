@@ -55,7 +55,9 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
         if (alive) setState({ grant, result });
       },
       (error: Error) => {
-        if (error instanceof PrivateNoteError && error.reason === "denied") grant?.handle.revoke();
+        // Any failed account read (denied, missing, unreadable, network) ends the grant rather
+        // than leaving it live; the reader can consent again from the prompt.
+        grant?.handle.revoke();
         if (alive) setState({ grant, result: { error } });
       },
     );

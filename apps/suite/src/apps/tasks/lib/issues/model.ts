@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 
 import { documentUrl, NS, node } from "../model/rdf";
 import type { StoredProject } from "../model/store";
@@ -6,10 +7,16 @@ import { TaskItem } from "../model/task";
 import { TaskTracker } from "../model/tracker";
 
 export const issuesContainer = (url: string) => new URL("issues/", documentUrl(url)).href;
+/**
+ * An Issues tracker: one with the standalone app's `#Priority` category, one in a folder named
+ * `issue-tracker` (the conventional location; only the tracker's own folder counts, not any
+ * ancestor), or one without a `wf:stateStore`, which a Tasks project always has (int10 581-F11).
+ */
 export function isIssuesProject(project: StoredProject): boolean {
+  const folder = new URL("./", project.url).pathname.split("/").filter(Boolean).at(-1);
   return (
     project.tracker.categories.has(`${project.url}#Priority`) ||
-    new URL(project.url).pathname.includes("/issue-tracker/") ||
+    folder === "issue-tracker" ||
     !node(project.tracker.id, project.dataset).iri(`${NS.WF}stateStore`)
   );
 }

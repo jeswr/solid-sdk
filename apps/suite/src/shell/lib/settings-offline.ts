@@ -84,7 +84,7 @@ export async function clearSavedCopies({
 }: {
   cacheStorage?: Pick<CacheStorage, "keys" | "delete">;
   databaseFactory?: Pick<IDBFactory, "databases" | "deleteDatabase">;
-  storage?: Pick<Storage, "length" | "key" | "removeItem">;
+  storage?: Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
   /** Signed-in accounts whose Tasks, Contacts, Notes and Calendar copies are removed. */
   webIds?: readonly string[];
   /** "blocked" only means another connection must close first; give it this long. */

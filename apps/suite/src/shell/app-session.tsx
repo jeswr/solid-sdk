@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, Toaster } from "@jeswr/suite-ui";
 import { type ComponentType, Fragment, type ReactNode, Suspense } from "react";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
-import { AppSessionGuard } from "./app-frame";
+import { AppSessionGuard, useAppShell } from "./app-frame";
 
 interface AppSessionProps {
   name: string;
@@ -17,6 +18,7 @@ interface AppSessionProps {
 
 function SessionGate({ name, className, signedOut, retry, children }: AppSessionProps) {
   const state = usePodSessionState();
+  const shell = useAppShell();
   if (state.status === "ready")
     return (
       <Fragment
@@ -32,7 +34,14 @@ function SessionGate({ name, className, signedOut, retry, children }: AppSession
       ) : state.status === "signed-out" ? (
         <>
           <h1>Sign in to open your {name}</h1>
-          {signedOut}
+          {/* Under the shell a signed-out page is not a preview: offer the way back in (#620 F13). */}
+          {shell ? (
+            <p>
+              <a href="/signin">Sign in</a>
+            </p>
+          ) : (
+            signedOut
+          )}
         </>
       ) : (
         <>
@@ -69,7 +78,8 @@ export function AppSession({ boundary: Boundary = Fragment, suspense, ...props }
           ) : (
             gate
           )}
-          <Toaster position="bottom-center" />
+          {/* The session's default region: an app that mounts its own Toaster outranks it. */}
+          <Toaster fallback position="bottom-center" />
         </Boundary>
       </PodSessionProvider>
     </AppSessionGuard>

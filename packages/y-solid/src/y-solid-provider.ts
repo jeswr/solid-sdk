@@ -51,6 +51,7 @@ import {
   MESSAGE_QUERY_AWARENESS,
   MESSAGE_SYNC,
   requestTicket,
+  roomTemplateProblem,
   type ServiceDescriptionLike,
   Y_PROTOCOL_V1,
   type YWebSocket,
@@ -108,7 +109,8 @@ export interface YSolidOptions {
   fetch?: typeof globalThis.fetch;
   /**
    * Extension: relay details. `endpoint` defaults to the `realtimeCollab` feature's endpoint;
-   * `roomTemplate` defaults to the template of that same service in `description`.
+   * `roomTemplate` defaults to the feature's validated template for that endpoint, or, for
+   * another endpoint, to the template of that service in `description`.
    */
   live?: Partial<LiveService> & {
     WebSocket?: YWebSocketConstructor;
@@ -124,8 +126,8 @@ export interface YSolidOptions {
     timeoutMs?: number;
   };
   /**
-   * Extension: the storage description (`createPodClient(...).description`), so auto mode can
-   * expand the `roomTemplate` of the service `features.realtimeCollab` chose.
+   * Extension: the storage description (`createPodClient(...).description`), for the
+   * `roomTemplate` of a relay endpoint other than the one `features.realtimeCollab` chose.
    */
   description?: ServiceDescriptionLike;
   /** Extension: cap on the bytes one load, sync or compaction pass buffers. Default 256 MiB. */
@@ -375,18 +377,26 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       feature.state === "available" && feature.detail.protocols.includes(Y_PROTOCOL_V1);
     if (requested === "auto" && !advertised) return {};
     const endpoint = options.live?.endpoint ?? (advertised ? feature.detail.endpoint : undefined);
+    // The template of the service the feature chose: storage-capabilities validates and carries
+    // it (sst-am9b). For that service the feature is authoritative: a template it dropped is never
+    // taken back from the description. The description serves only another endpoint.
+    const featured = advertised && endpoint === feature.detail.endpoint;
     const roomTemplate =
       options.live?.roomTemplate ??
-      (endpoint && options.description
-        ? liveServiceFrom(options.description, endpoint)?.roomTemplate
-        : undefined);
+      (featured
+        ? feature.detail.roomTemplate
+        : endpoint && options.description
+          ? liveServiceFrom(options.description, endpoint)?.roomTemplate
+          : undefined);
     const missing = !endpoint
       ? "no sync service endpoint"
       : !options.fetch
         ? "no fetch for the sync ticket"
         : !this.socketCtor
           ? "no WebSocket implementation"
-          : undefined;
+          : roomTemplate === undefined
+            ? undefined
+            : roomTemplateProblem(roomTemplate, endpoint);
     if (missing) return { reason: missing };
     return {
       service: {

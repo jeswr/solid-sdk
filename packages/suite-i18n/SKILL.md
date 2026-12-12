@@ -35,8 +35,10 @@ document `lang`/`dir` before paint, and wraps the tree in suite-ui's `DirectionP
 Radix menus and popovers follow RTL. Change the language only through `useLanguageChoice()` or
 `<LanguageSelect>` / `<LanguagePicker>` in `apps/suite/src/shell/i18n.tsx`; they write the
 account preference and the device key together. In the picker the empty string means automatic;
-the account stores that as `"auto"`. The root layout inlines `localeBootScript()` so the first
-paint already has the right direction; it validates the stored value exactly like
+the account stores that as `"auto"`. The root layout inlines `localeBootScript()` (via
+`apps/suite/src/shell/lib/locale-boot.ts`, with the accounts and preferences keys) so the first
+paint already has the right direction: the persisted active account's own stored language
+decides, the device key only when no account is active; it validates stored values exactly like
 `readDeviceLocale` and negotiates browser languages like `negotiateLocale`.
 
 String parameters are bidi-safe: embedded U+202A-U+202E, U+2066-U+2069 and the marks U+200E,

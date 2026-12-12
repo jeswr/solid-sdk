@@ -108,6 +108,8 @@ describe("skip occurrence", () => {
     expect(skipToastCopy(plan)).toBe("Series ended");
     expect(cache.getSnapshot().views).toHaveLength(1);
     expect((await store.readTask(item.url)).task.state).toBe("closed");
+    // Skipped, not completed: no completion time (int10 533-4).
+    expect((await store.readTask(item.url)).task.endedAt).toBeUndefined();
     await cache.undoSkip(item, plan);
     expect((await store.readTask(item.url)).task.state).toBe("open");
   });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { oklchToHex, tokens } from "@jeswr/suite-ui/tokens";
 import { cleanup, render } from "@testing-library/react";
@@ -30,6 +31,12 @@ function metas() {
   }
 }
 beforeEach(() => {
+  // The appearance effect also mounts the shell's fallback toast region (sonner).
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   state.theme = "system";
   state.pathname = "/home";
   metas();

@@ -13,7 +13,11 @@ export {
   setGrants,
   setScopedGrants,
 } from "./client.js";
-export type { RemoveCopiedGrantsOptions, RemoveCopiedGrantsResult } from "./copies.js";
+export type {
+  RemoveCopiedGrantsCursor,
+  RemoveCopiedGrantsOptions,
+  RemoveCopiedGrantsResult,
+} from "./copies.js";
 export { removeCopiedGrants } from "./copies.js";
 export type {
   LwsDecideOptions,

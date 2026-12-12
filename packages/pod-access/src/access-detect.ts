@@ -78,6 +78,51 @@ export function isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConf
   return typeof error === "object" && error !== null && conflicts.has(error);
 }
 
+/** Settle with `promise`, or reject with `signal.reason` as soon as it aborts. */
+export async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  let abort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+  });
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+/** A view of `storage` whose HEADs and reads carry `signal`. */
+export function signalled(storage: Storage, signal: AbortSignal): Storage {
+  return {
+    ...storage,
+    protocol: storage.protocol,
+    root: storage.root,
+    features: storage.features,
+    isWithinStorage: storage.isWithinStorage.bind(storage),
+    head: (url, options) => storage.head(url, { ...options, signal }),
+    read: (url, options) => storage.read(url, { ...options, signal }),
+  } as Storage;
+}
+
+/**
+ * Run `walk` over `storage`, or over a view whose requests carry `signal` when one is given:
+ * once the signal aborts this rejects with its reason, even when a request ignores it, and a
+ * request the signal cancelled (which the walk may read as a refusal) still reports the abort.
+ */
+export async function withSignal<T>(
+  storage: Storage,
+  signal: AbortSignal | undefined,
+  walk: (storage: Storage) => Promise<T>,
+): Promise<T> {
+  if (!signal) return walk(storage);
+  signal.throwIfAborted();
+  const result = await untilAborted(walk(signalled(storage, signal)), signal);
+  signal.throwIfAborted();
+  return result;
+}
+
 /**
  * Server-side evidence of WAC enforcement: storage-client reported a non-null `allow` for the
  * resource's HEAD. That needs a well-formed WAC-Allow header whose `user` group grants every mode
@@ -203,14 +248,20 @@ export function shownDialect(dataset: DatasetCore): "css" | "ess" | undefined {
  * ancestor access document when the resource has none (an absent WAC ACL is inherited; an
  * absent ACP access control resource is not). Every read goes through the storage view's
  * bounded, redirect-refusing, scope-checked HEAD/read. It never guesses from host names or URL
- * shapes, and decides WAC only when the resource's HEAD carried a WAC-Allow header and never throws: anything it cannot establish is `undecided` with a reason, a 401/403
- * as `no-permission`.
+ * shapes, and decides WAC only when the resource's HEAD carried a WAC-Allow header. It never
+ * throws: anything it cannot establish is `undecided` with a reason, a 401/403 as
+ * `no-permission`. The one exception is `signal`: every HEAD and access-document read carries it,
+ * and once it aborts detection rejects with its reason, even when a request ignores it.
  */
 export async function detectAccessControl(options: {
   storage: Storage;
   url: string;
+  signal?: AbortSignal | undefined;
 }): Promise<DetectedAccessControl> {
-  const { storage, url } = options;
+  return withSignal(options.storage, options.signal, (storage) => detect(storage, options.url));
+}
+
+async function detect(storage: Storage, url: string): Promise<DetectedAccessControl> {
   let evidence = false;
   const undecided = (reason: UndecidedReason): DetectedAccessControl => ({
     model: "undecided",

@@ -1,6 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import type { StorageClient } from "@jeswr/storage-client";
-import type { Outbox as DurableOutbox } from "@jeswr/suite-sdk/offline";
+import {
+  type Outbox as DurableOutbox,
+  discardQuarantined,
+  quarantinedRecords,
+} from "@jeswr/suite-sdk/offline";
 import type { Outbox, OutboxSnapshot } from "./outbox";
 
 function resourceName(url: string): string {
@@ -58,6 +63,8 @@ export function createRealOutbox({
           changedAt: item ? new Date(item.createdAt) : now(),
         };
       }),
+      // Only the surrogate ID and kind: a quarantined record's stored fields are never read.
+      unreadable: quarantinedRecords(outbox).map(({ id, conflict }) => ({ id, conflict })),
     };
     for (const listener of listeners) listener();
   };
@@ -100,6 +107,11 @@ export function createRealOutbox({
       client();
       await outbox.resolve(id, choice);
       await replay();
+    },
+    async discardUnreadable(id) {
+      // Local only: nothing is sent, so the storage need not be open.
+      signal.throwIfAborted();
+      await discardQuarantined(outbox, id);
     },
     async reconnected() {
       if (!signal.aborted && storage()) await replay();

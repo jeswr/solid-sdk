@@ -97,7 +97,8 @@ describe("one queue per storage root, however it is spelled (D8)", () => {
   ) {
     const outbox = await openFormer();
     const localId = crypto.randomUUID();
-    const at = new Date("2026-06-01T12:00:00Z");
+    // Recent: a chat intent written over a day ago waits for Retry instead of sending itself.
+    const at = new Date(Date.now() - 60_000);
     await outbox.enqueue({
       op: "write",
       url: messageSubject(room, at, localId).split("#")[0] as string,

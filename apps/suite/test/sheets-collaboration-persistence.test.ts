@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createRequire } from "node:module";
-import { SolidUpdateStore } from "@jeswr/y-solid";
+import { SolidStoreError, SolidUpdateStore } from "@jeswr/y-solid";
 import { afterEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
@@ -686,9 +686,18 @@ it("opens from the readable updates and warns when a log member is corrupt, over
     }
     override async readUpdate(url: string) {
       if (url.endsWith("huge"))
-        throw new Error(`[y-solid] resource ${url} exceeds max size (> 64 bytes); refused`);
+        throw new SolidStoreError(`[y-solid] resource ${url} exceeds max size (> 64 bytes)`, {
+          operation: "readUpdate",
+          reason: "too-large",
+          url,
+        });
       if (url.endsWith("forbidden"))
-        throw new Error(`[y-solid] readUpdate ${url} failed: 403 Forbidden`);
+        throw new SolidStoreError(`[y-solid] readUpdate ${url} failed: 403 Forbidden`, {
+          operation: "readUpdate",
+          reason: "status",
+          url,
+          status: 403,
+        });
       return super.readUpdate(url);
     }
   }
@@ -704,7 +713,13 @@ it("opens from the readable updates and warns when a log member is corrupt, over
   // Transient failures still fail the open instead of silently dropping updates.
   class Flaky extends t.FakeStore {
     override async readUpdate(url: string): Promise<Uint8Array | null> {
-      if (url.endsWith("empty")) throw new Error("[y-solid] readUpdate x failed: 503 Unavailable");
+      if (url.endsWith("empty"))
+        throw new SolidStoreError("[y-solid] readUpdate x failed: 503 Unavailable", {
+          operation: "readUpdate",
+          reason: "status",
+          url,
+          status: 503,
+        });
       return super.readUpdate(url);
     }
     override async loadUpdates() {
@@ -760,7 +775,12 @@ it("lets a viewer who cannot list the log open the snapshot alone (pr540 F7)", a
   const refusing = (status: number) =>
     class extends t.FakeStore {
       override async listUpdateUrls(): Promise<string[]> {
-        throw new Error(`[y-solid] list ${container} failed: ${status} Refused`);
+        throw new SolidStoreError(`[y-solid] list ${container} failed: ${status} Refused`, {
+          operation: "list",
+          reason: "status",
+          url: container,
+          status,
+        });
       }
     };
   for (const status of [401, 403]) {
@@ -776,4 +796,61 @@ it("lets a viewer who cannot list the log open the snapshot alone (pr540 F7)", a
   await expect(
     new WorkbookCollaboration(container, t.fetch, true, new (refusing(503))()).open(snapshot),
   ).rejects.toThrow("503");
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("classifies skips and refusals on y-solid's typed errors, never on message text", async () => {
+  const t = transport();
+  const seeded = await t.open();
+  await seeded.runtime.destroy();
+  const failingRead = (error: Error) =>
+    class extends t.FakeStore {
+      override async listUpdateUrls() {
+        return [...(await super.listUpdateUrls()), `${container}member`];
+      }
+      override async loadUpdates() {
+        const out = [];
+        for (const url of await this.listUpdateUrls()) {
+          const update = await this.readUpdate(url);
+          if (update) out.push({ url, update });
+        }
+        return out;
+      }
+      override async readUpdate(url: string): Promise<Uint8Array | null> {
+        if (url.endsWith("member")) throw error;
+        return super.readUpdate(url);
+      }
+    };
+  const open = (error: Error, readOnly = false) =>
+    new WorkbookCollaboration(container, t.fetch, readOnly, new (failingRead(error))()).open(
+      snapshot,
+    );
+  // A plain error carrying the old message text fails closed.
+  await expect(
+    open(new Error(`[y-solid] readUpdate ${container}member failed: 403 Forbidden`)),
+  ).rejects.toThrow("403");
+  // A typed refusal from another operation, or a redirect, is not a skippable read failure.
+  const typed = (operation: "list" | "readUpdate", reason: "status" | "redirected", status = 403) =>
+    new SolidStoreError(`typed ${operation} ${reason} ${status}`, {
+      operation,
+      reason,
+      url: `${container}member`,
+      status,
+    });
+  await expect(open(typed("list", "status"))).rejects.toThrow("typed list status");
+  await expect(open(typed("readUpdate", "redirected", 302))).rejects.toThrow("redirected");
+
+  const refusingList = (error: Error) =>
+    class extends t.FakeStore {
+      override async listUpdateUrls(): Promise<string[]> {
+        throw error;
+      }
+    };
+  const view = (error: Error) =>
+    new WorkbookCollaboration(container, t.fetch, true, new (refusingList(error))()).open(snapshot);
+  await expect(view(new Error(`[y-solid] list ${container} failed: 403 Refused`))).rejects.toThrow(
+    "403",
+  );
+  await expect(view(typed("readUpdate", "status"))).rejects.toThrow("typed readUpdate");
+  await expect(view(typed("list", "redirected", 0))).rejects.toThrow("typed list redirected");
 });

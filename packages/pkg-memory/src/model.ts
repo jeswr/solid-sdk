@@ -7,6 +7,7 @@ import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { NamedGraphDataset } from "@rdfjs/wrapper";
 import { DataFactory as df } from "n3";
 import { correspondenceBatches } from "./correspondence.js";
+import { TooManyNanopublicationsError } from "./errors.js";
 import { canonicalizeAssertion, messageId, pkgId } from "./ids.js";
 import { MAX_CLASSIFIED_NANOPUBLICATIONS, MAX_SKIPPED_TARGETS } from "./limits.js";
 import {
@@ -468,8 +469,19 @@ function nanopubIds(dataset: Store): string[] {
   }
   if (!ids.size) throw new Error("No nanopublications");
   // Refuse before any graph is read: every later step is per head.
-  if (ids.size > MAX_CLASSIFIED_NANOPUBLICATIONS) throw new Error("Too many nanopublications");
+  if (ids.size > MAX_CLASSIFIED_NANOPUBLICATIONS) throw new TooManyNanopublicationsError();
   return [...ids].sort();
+}
+/** Each nanopub gets its own arrays, so editing one never changes another (sst-b0ch M3). */
+function ownFields(fields: AssertionFields): AssertionFields {
+  return {
+    ...fields,
+    categories: [...fields.categories],
+    attributedTo: [...fields.attributedTo],
+    evidence: fields.evidence.map((item) => ({ ...item })),
+    supersedes: [...fields.supersedes],
+    contradicts: [...fields.contradicts],
+  };
 }
 interface AssertionFields {
   epistemic: EpistemicStatus;
@@ -580,7 +592,7 @@ function readNanopublication(
     assertionId,
     provenanceId,
     pubinfoId,
-    ...readAssertion(reader, assertionId, provenanceId),
+    ...ownFields(readAssertion(reader, assertionId, provenanceId)),
     batch: info.oneText(`${NS.pkg}batch`),
     identifier: info.oneText(`${NS.dcterms}identifier`),
     generatedAt: info.oneDateTime(`${NS.prov}generatedAtTime`),
@@ -602,7 +614,17 @@ export async function serializeNanopublications(value: Nanopublications): Promis
   validateLiterals(value.dataset);
   return serialize([...value.dataset], { format: "application/trig", prefixes: { ...NS } });
 }
-/** Opt-in tolerance applies to term/literal validation, never malformed TriG or metadata. */
+/** Skip class for a nanopub whose head, provenance or publication metadata is malformed. */
+export const MALFORMED_METADATA = "MalformedMetadata";
+const HEAD_LINKS = [
+  `${NS.np}hasAssertion`,
+  `${NS.np}hasProvenance`,
+  `${NS.np}hasPublicationInfo`,
+] as const;
+/**
+ * Opt-in tolerance skips nanopubs with unsafe terms, unsupported literals or malformed
+ * metadata. Malformed TriG, an empty file and the head cap still refuse the whole input.
+ */
 export interface ParseNanopublicationsOptions {
   invalid: "skip";
   baseIRI?: string;
@@ -693,18 +715,32 @@ export async function parseNanopublications(
       skipped.push({ id, errorClass: headError });
       continue;
     }
+    // Malformed metadata (a duplicated or missing head link, an unknown status, a
+    // malformed evidence annotation or correspondence batch) skips this nanopub with
+    // a fixed class; its update links are still scanned below.
     const head = new RdfNode(id, readGraph(id));
-    const assertionId = head.oneIri(`${NS.np}hasAssertion`);
-    const provenanceId = head.oneIri(`${NS.np}hasProvenance`);
-    const pubinfoId = head.oneIri(`${NS.np}hasPublicationInfo`);
-    const names = [id, assertionId, provenanceId, pubinfoId];
+    let names: string[];
+    try {
+      names = [id, ...HEAD_LINKS.map((link) => head.oneIri(link))];
+    } catch {
+      skipped.push({ id, errorClass: MALFORMED_METADATA });
+      continue;
+    }
     let errorClass = names.map(validate).find((name) => name !== undefined);
     if (errorClass) {
       skipped.push({ id, errorClass });
       continue;
     }
-    const np = readNanopublication(id, { head, assertionId, provenanceId, pubinfoId }, reader);
-    const batchGraphs = [...correspondenceBatches(np, dataset)].flatMap(batchGraphNames);
+    let np: Nanopublication;
+    let batchGraphs: string[];
+    try {
+      const [, assertionId, provenanceId, pubinfoId] = names as [string, string, string, string];
+      np = readNanopublication(id, { head, assertionId, provenanceId, pubinfoId }, reader);
+      batchGraphs = [...correspondenceBatches(np, dataset)].flatMap(batchGraphNames);
+    } catch {
+      skipped.push({ id, errorClass: MALFORMED_METADATA });
+      continue;
+    }
     errorClass = batchGraphs.map(validate).find((name) => name !== undefined);
     if (errorClass) {
       skipped.push({ id, errorClass });

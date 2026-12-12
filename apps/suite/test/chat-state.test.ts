@@ -336,6 +336,63 @@ it("keeps in-memory rows and sends through the rebuilt client when the session i
   expect(senders[1]).not.toBe(first);
 });
 
+it("passes the session identity to the queue: a send cut short by a rebuild is resent, not failed (E9)", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const foreign = "https://bob.example/chat/rooms/rebuild/";
+  const release = deferred<void>();
+  const senders: unknown[] = [];
+  vi.spyOn(ChatClient.prototype, "send").mockImplementation(async function (
+    this: ChatClient,
+    ...[room, text, input]: Parameters<ChatClient["send"]>
+  ) {
+    senders.push(this);
+    if (senders.length === 1) {
+      await release.promise;
+      // The old session's fetch refuses once it was replaced.
+      throw new Error("Sign in to continue");
+    }
+    return {
+      id: `${room}2026/01/01.ttl#${input?.id}`,
+      content: text,
+      author: ME,
+      mediaType: "text/plain",
+      updated: undefined,
+      tombstone: false,
+      deleted: false,
+      edited: false,
+      reactions: [],
+    };
+  });
+  let chat!: ReturnType<typeof useChat>;
+  function Probe() {
+    chat = useChat();
+    return null;
+  }
+  const active = session(pod);
+  const view = await mount(h(ChatProvider, { session: active, children: h(Probe) }));
+  await act(async () => {
+    void chat.send(foreign, "Across the rebuild");
+  });
+  await vi.waitFor(() => expect(senders).toHaveLength(1));
+  // A same-account rebuild: a new session object while the request is out. The account stays
+  // active, so only the session identity tells the queue the failure was not the message's.
+  await view.render(
+    h(ChatProvider, {
+      session: { ...active, fetch: pod.fetch.bind(pod) },
+      children: h(Probe),
+    }),
+  );
+  await act(async () => {
+    release.resolve();
+    await release.promise;
+  });
+  await vi.waitFor(() => expect(senders).toHaveLength(2));
+  expect(senders[1]).toBe(chat.client);
+  await vi.waitFor(() => expect(chat.outbox[0]?.status).toBeUndefined());
+  expect(chat.outbox.some((entry) => entry.status === "failed")).toBe(false);
+  await view.unmount();
+});
+
 it("leaves a row pending, not failed, when the session's own fence says it is no longer active (D5)", async () => {
   const pod = createDemoPod({ root: ROOT });
   const own = `${ROOT}chat/rooms/fence/`;

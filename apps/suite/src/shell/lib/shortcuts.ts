@@ -71,9 +71,14 @@ export function isShortcutLayerTarget(
   allowedDialogContent?: string,
 ): boolean {
   if (isEditableTarget(target)) return true;
-  if (!(target instanceof Element)) return false;
-  if (target.closest('[role="alertdialog"], [role="menu"], [role="listbox"]')) return true;
-  const dialog = target.closest('dialog, [role="dialog"]');
+  if (!target || typeof target !== "object") return false;
+  // Duck-typed like isEditableTarget: an element from another window (a same-origin frame
+  // or popout) fails `instanceof Element`, and a text node's layer is its parent's.
+  const element = target as Element;
+  if (typeof element.closest !== "function")
+    return isShortcutLayerTarget((target as Node).parentElement ?? null, allowedDialogContent);
+  if (element.closest('[role="alertdialog"], [role="menu"], [role="listbox"]')) return true;
+  const dialog = element.closest('dialog, [role="dialog"]');
   return !!dialog && !(allowedDialogContent && dialog.querySelector(allowedDialogContent));
 }
 

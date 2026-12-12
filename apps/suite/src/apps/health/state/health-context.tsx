@@ -14,7 +14,6 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
-import { DiaryPrivacyError } from "../lib/data/diary-confirm";
 import { PartialImportError, writeSamples } from "../lib/data/import";
 import {
   addMeasurement,
@@ -34,6 +33,7 @@ import {
 import { createHealthDataStore } from "../lib/data/store";
 import { PartialGpxImportError } from "../lib/data/workouts";
 import type { Measurement, MetricKind, Precondition } from "../lib/model";
+import { HealthPrivacyError } from "../lib/model/privacy";
 import { DiaryProvider } from "./diary-context";
 
 export type AsyncState<T> =
@@ -180,7 +180,7 @@ export function HealthProvider({
           "status" in underlying &&
           underlying.status === 412;
         toast.error(
-          error instanceof DiaryPrivacyError
+          error instanceof HealthPrivacyError
             ? error.message
             : error instanceof PartialGpxImportError
               ? error.message

@@ -1,14 +1,18 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { ModelError } from "../../src/apps/tasks/lib/model/errors";
 import { serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { createTask } from "../../src/apps/tasks/lib/model/task";
 import {
   clearTasksCache,
+  failureMessage,
+  OfflineRefusal,
   purgeStaleTasksCaches,
   TASKS_REPLAY,
   TasksOffline,
 } from "../../src/apps/tasks/state/offline";
+import { replayStateOnly } from "../../src/apps/tasks/state/offline-cache-key";
 import { storage, webId } from "./pod";
 import { setupOffline as setup } from "./tasks-offline-fixtures";
 
@@ -74,12 +78,63 @@ it("clears one account's cache, and stale accounts' caches, without Tasks mounte
       return values.size;
     },
     key: (index: number) => [...values.keys()][index] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
     removeItem: (key: string) => void values.delete(key),
   };
   purgeStaleTasksCaches([webId], store);
   expect([...values.keys()]).toEqual([cacheKey, "unrelated"]);
   clearTasksCache(webId, storage, store);
   expect([...values.keys()]).toEqual(["unrelated"]);
+});
+
+it("keeps only the replay state of queued changes when an account's cache is purged (sst-3j3j)", () => {
+  const bob = "https://other.test/bob#me";
+  const bobKey = `suite.tasks.cache.v1.${bob}\u0000https://other.test/`;
+  const record = (owner: string, extra: object) =>
+    JSON.stringify({ webId: owner, documents: { "https://other.test/a.ttl": {} }, ...extra });
+  const values = new Map<string, string>([
+    [bobKey, record(bob, { validators: { "a\u0000local": '"1"' }, applied: ["q1"] })],
+    [`${bobKey}\u0000archives`, "[]"],
+    [`suite.tasks.cache.v1.${bob}\u0000https://other.test/two/`, record(bob, {})],
+    [`suite.tasks.cache.v1.${bob}\u0000https://other.test/three/`, "not json"],
+  ]);
+  const store = {
+    get length() {
+      return values.size;
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
+  };
+  purgeStaleTasksCaches([webId], store);
+  expect([...values.keys()]).toEqual([bobKey]);
+  expect(JSON.parse(values.get(bobKey) ?? "")).toEqual({
+    webId: bob,
+    documents: {},
+    validators: { "a\u0000local": '"1"' },
+    applied: ["q1"],
+  });
+  // Purging again leaves the kept state as it is.
+  purgeStaleTasksCaches([webId], store);
+  expect([...values.keys()]).toEqual([bobKey]);
+  expect(replayStateOnly(JSON.stringify({ webId: bob, validators: null, applied: ["x"] }))).toBe(
+    JSON.stringify({ webId: bob, documents: {}, validators: {}, applied: ["x"] }),
+  );
+  expect(replayStateOnly(JSON.stringify({ validators: { a: "b" } }))).toBeUndefined();
+  expect(replayStateOnly(null)).toBeUndefined();
+});
+
+it("an offline refusal reads as itself, not as a transport failure (sst-3j3j)", () => {
+  const refusal = new OfflineRefusal("Reconnect to change this project's nesting or saved views");
+  expect(failureMessage(new ModelError(0, "https://pod.test/x", null, { cause: refusal }))).toBe(
+    refusal.message,
+  );
+  expect(failureMessage(new ModelError(0, "https://pod.test/x"))).toBe(
+    "Tasks resource request failed (0).",
+  );
+  expect(failureMessage("nope")).toBe("Couldn't save your changes");
 });
 
 it("does not cache a document over the per-document cap and passes it through", async () => {
@@ -196,4 +251,150 @@ it("never queues an edit to a shared project in another pod (sst-l9od, int10 591
     }),
   ).rejects.toMatchObject({ cause: { message: expect.stringContaining("Reconnect to edit") } });
   expect(f.outbox.pending()).toEqual([]);
+});
+
+it("a cleared session keeps the replay state its queued changes need (sst-3j3j)", async () => {
+  const f = await setup();
+  const url = `${storage}tasks/x.ttl`;
+  f.offline.confirm(url, '"tasks-offline-1"', '"7"');
+  f.offline.markApplied("entry-1");
+  f.offline.clear();
+  await expect(f.offline.fetch(url)).rejects.toThrow("no longer active");
+  const next = new TasksOffline(f.offlineOptions);
+  expect(next.baseEtag(url, '"tasks-offline-1"')).toBe('"7"');
+  expect(next.wasApplied("entry-1")).toBe(true);
+  // Nothing to keep: the record goes.
+  const empty = await setup();
+  empty.offline.clear();
+  expect(empty.offlineOptions.storage.getItem(cacheKey)).toBeNull();
+});
+
+it("drops the replay state (pod URLs, ETags) once no Tasks change is queued", async () => {
+  const f = await setup(false);
+  const url = `${storage}tasks/x.ttl`;
+  f.offline.confirm(url, '"tasks-offline-1"', '"7"');
+  const stop = f.offline.watchQueue(f.outbox);
+  await f.outbox.ready;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const record = () => JSON.parse(f.offlineOptions.storage.getItem(cacheKey) ?? "null");
+  expect(record().queued).toBe(false);
+  // A change queued offline marks the record; the replay state is then kept by a purge.
+  f.connect(false);
+  await f.cache.createTask(f.inbox, { title: "Queued" });
+  await vi.waitFor(() => expect(record().queued).toBe(true));
+  const kept = replayStateOnly(f.offlineOptions.storage.getItem(cacheKey));
+  expect(JSON.parse(kept ?? "null")).toMatchObject({ queued: true, documents: {} });
+  expect(replayStateOnly(kept ?? null)).toBe(kept);
+  // Once nothing is queued, a purge (sign-out, stale account) drops the record entirely.
+  for (const item of f.outbox.pending()) await f.outbox.discard(item.id);
+  await vi.waitFor(() => expect(record().queued).toBe(false));
+  expect(replayStateOnly(f.offlineOptions.storage.getItem(cacheKey))).toBeUndefined();
+  purgeStaleTasksCaches([], {
+    length: 1,
+    key: () => cacheKey,
+    ...f.offlineOptions.storage,
+  });
+  expect(f.offlineOptions.storage.getItem(cacheKey)).toBeNull();
+  // A stopped watch ignores later changes; clearing with nothing queued keeps nothing.
+  stop();
+  f.connect(false);
+  await f.cache.createTask(f.inbox, { title: "Unwatched" });
+  expect(record().queued).toBe(false);
+  f.offline.clear();
+  expect(f.offlineOptions.storage.getItem(cacheKey)).toBeNull();
+});
+
+it("records the queue only once the outbox has been read", async () => {
+  const f = await setup(false);
+  const listeners: (() => void)[] = [];
+  const ready = Promise.withResolvers<void>();
+  const outbox = {
+    ready: ready.promise,
+    pending: () => f.outbox.pending(),
+    on: (_event: string, listener: () => void) => {
+      listeners.push(listener);
+      return () => {};
+    },
+  } as unknown as typeof f.outbox;
+  f.offline.confirm(`${storage}tasks/x.ttl`, '"l"', '"r"');
+  f.offline.watchQueue(outbox);
+  // A change before hydration says nothing about the stored queue.
+  for (const listener of listeners) listener();
+  expect(JSON.parse(f.offlineOptions.storage.getItem(cacheKey) ?? "null").queued).toBeUndefined();
+  ready.reject(new Error("blocked"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  for (const listener of listeners) listener();
+  expect(JSON.parse(f.offlineOptions.storage.getItem(cacheKey) ?? "null").queued).toBeUndefined();
+  // Unknown queue: the replay state stays, as before.
+  f.offline.clear();
+  expect(f.offlineOptions.storage.getItem(cacheKey)).not.toBeNull();
+});
+
+it("a direct write updates the read cache, so offline never serves the old copy (int10 591-F6)", async () => {
+  const f = await setup();
+  const folder = `${storage}notes/`;
+  const doc = `${folder}note.ttl`;
+  const acl = `${folder}note.ttl.acl`;
+  f.pod.seed(folder, `<${folder}> a <http://www.w3.org/ns/ldp#BasicContainer>.`);
+  f.pod.seed(doc, `<${doc}> <http://purl.org/dc/terms/title> "Old".`);
+  const turtle = { "Content-Type": "text/turtle", "If-None-Match": "*" };
+  const update = (etag: string) => ({ "Content-Type": "text/turtle", "If-Match": etag });
+  await f.offline.fetch(folder);
+  await f.offline.fetch(doc);
+  // Not a task: the write goes straight to the pod and the old copy is dropped.
+  const body = `<${doc}> <http://purl.org/dc/terms/title> "New".`;
+  expect((await f.offline.fetch(doc, { method: "PUT", headers: update('"1"'), body })).ok).toBe(
+    true,
+  );
+  expect((await f.offline.fetch(acl, { method: "PUT", headers: turtle, body: "" })).ok).toBe(true);
+  const fresh = `${folder}fresh.ttl`;
+  await f.offline.fetch(fresh, { method: "PUT", headers: turtle, body });
+  f.connect(false);
+  await expect(f.offline.fetch(doc)).rejects.toThrow("Not available offline");
+  const listed = await (await f.offline.fetch(folder)).text();
+  expect(listed).toContain("fresh.ttl");
+  expect(listed).not.toContain("note.ttl.acl");
+  f.connect(true);
+  expect(
+    (await f.offline.fetch(doc, { method: "DELETE", headers: { "If-Match": '"2"' } })).ok,
+  ).toBe(true);
+  f.connect(false);
+  expect((await f.offline.fetch(doc)).status).toBe(404);
+  // A failed write, and a container write, leave the cache coherent too.
+  f.connect(true);
+  f.pod.intercept = (request) =>
+    request.method === "PUT" && request.url === fresh
+      ? new Response(null, { status: 500 })
+      : undefined;
+  expect((await f.offline.fetch(fresh, { method: "PUT", headers: turtle, body })).status).toBe(500);
+  f.pod.intercept = undefined;
+  const child = `${folder}child/`;
+  await f.offline.fetch(child, { method: "PUT", headers: turtle, body: "" });
+  f.offline.clear();
+  await expect(f.offline.fetch(doc, { method: "DELETE" })).rejects.toThrow("no longer active");
+});
+
+it("a landed write is not reported failed when its cached listing cannot be updated", async () => {
+  const f = await setup();
+  const folder = `${storage}notes/`;
+  const doc = `${folder}note.ttl`;
+  f.pod.seed(folder, `<${folder}> a <http://www.w3.org/ns/ldp#BasicContainer>.`);
+  await f.offline.fetch(folder);
+  // A cached listing that no longer parses: the write still succeeds, and the listing is
+  // dropped so the next read refetches it instead of serving a stale membership.
+  const documents = (f.offline as unknown as { documents: Map<string, { body: string }> })
+    .documents;
+  const corrupt = () => {
+    const listing = documents.get(folder);
+    if (!listing) throw new Error("Expected a cached listing");
+    documents.set(folder, { ...listing, body: "<unterminated" });
+  };
+  corrupt();
+  const headers = { "Content-Type": "text/turtle", "If-None-Match": "*" };
+  const body = `<${doc}> <http://purl.org/dc/terms/title> "New".`;
+  expect((await f.offline.fetch(doc, { method: "PUT", headers, body })).ok).toBe(true);
+  expect(f.pod.files.has(doc)).toBe(true);
+  expect(documents.has(folder)).toBe(false);
+  f.connect(false);
+  await expect(f.offline.fetch(folder)).rejects.toThrow("Not available offline");
 });

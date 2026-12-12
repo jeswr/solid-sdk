@@ -77,16 +77,28 @@ export async function editDemo(
 export async function accessible(page: Page) {
   await expect(page).toHaveTitle(/Calendar/);
   await page.evaluate(() => document.fonts.ready);
-  // Best-practice rules are on (review F13) except three the page fails outside Calendar's own
-  // markup: the shell and its preferences each mount a toast region with the same label
-  // (landmark-unique), the shared load-failure state is an h3 with no h2 above it
-  // (heading-order), and a Radix popper renders outside every landmark (region). The three
-  // stay off only until that product markup is fixed; turn them back on with the fix.
-  const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "best-practice"])
-    .disableRules(["landmark-unique", "heading-order", "region"])
-    .analyze();
+  // Every best-practice rule is on (review F13), including landmark-unique and heading-order,
+  // which stayed off until the shell's two toast regions and the load-failure heading level were
+  // fixed (sst-46o4). The popper outside every landmark was the suite-ui IconButton tooltip, which
+  // a focused icon button (Details focuses Close) portals to <body>: that transient tooltip alone
+  // is checked without the region rule, every other popper with it.
+  const tooltips = await page.evaluate(() => {
+    const wrappers = new Set<Element>();
+    for (const content of document.querySelectorAll('[data-slot="tooltip-content"]')) {
+      const wrapper = content.closest("[data-radix-popper-content-wrapper]");
+      if (wrapper) wrappers.add(wrapper);
+    }
+    for (const wrapper of wrappers) wrapper.setAttribute("data-axe-tooltip", "");
+    return wrappers.size;
+  });
+  const axe = () =>
+    new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "best-practice"]);
+  const results = await axe().exclude("[data-axe-tooltip]").analyze();
   expect(results.violations).toEqual([]);
+  if (tooltips) {
+    const tooltip = await axe().include("[data-axe-tooltip]").disableRules(["region"]).analyze();
+    expect(tooltip.violations).toEqual([]);
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 

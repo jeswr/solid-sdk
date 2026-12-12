@@ -259,13 +259,19 @@ export function useDiary(range?: Range) {
       live = false;
     };
   }, [load, revision, boot.status, busy.length, start, end, signature]);
-  let state: AsyncState<DiaryEntry[]> = loaded.status === "error" ? loaded : { status: "loading" };
-  let failures: DiaryReadFailure[] = [];
-  if (
-    (loaded.status === "ready" || loaded.status === "empty") &&
-    loaded.data.signature === signature
-  ) {
-    failures = loaded.data.failures;
+  // The same snapshot and edits give the same array, so consumers can memoise their analysis
+  // on it instead of rerunning it on every render (Diary F4).
+  const { state, failures } = useMemo(() => {
+    if (
+      !(loaded.status === "ready" || loaded.status === "empty") ||
+      loaded.data.signature !== signature
+    )
+      return {
+        state: (loaded.status === "error" ? loaded : { status: "loading" }) as AsyncState<
+          DiaryEntry[]
+        >,
+        failures: [] as DiaryReadFailure[],
+      };
     const entries = new Map(loaded.data.entries.map((entry) => [entry.url, entry]));
     for (const edit of edits)
       if (edit.generation > loaded.data.generation) {
@@ -274,10 +280,16 @@ export function useDiary(range?: Range) {
         else entries.delete(edit.url);
       }
     const data = [...entries.values()]
-      .filter((entry) => !range || (entry.at >= range.start && entry.at < range.end))
+      .filter(
+        (entry) =>
+          start === undefined ||
+          end === undefined ||
+          (entry.at.getTime() >= start && entry.at.getTime() < end),
+      )
       .sort((a, b) => b.at.getTime() - a.at.getTime() || a.url.localeCompare(b.url));
-    state = { status: data.length ? "ready" : "empty", data };
-  }
+    const state: AsyncState<DiaryEntry[]> = { status: data.length ? "ready" : "empty", data };
+    return { state, failures: loaded.data.failures };
+  }, [loaded, edits, signature, start, end]);
   return {
     state,
     failures,

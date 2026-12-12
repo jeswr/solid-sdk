@@ -199,6 +199,14 @@ export class ListItemDoc extends BlankListItem {
     if (doc) doc.position = value;
     else super.position = value;
   }
+  /**
+   * The position as any numeric literal, the reading blank ListItems always get. Album reads
+   * use it so a named item written `1.0` reads like the same blank item (pr531 F7); the
+   * album still requires a whole number of at least one.
+   */
+  get numericPosition(): number | undefined {
+    return super.position;
+  }
 }
 
 /**

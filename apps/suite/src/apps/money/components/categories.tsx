@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { type Category, type CategoryNode, categoryTree } from "@jeswr/solid-money";
 import { Button, EditableText, EmptyState, IconButton, Input } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useRef, useState } from "react";
-import { deleteCategory, reparent, saveCategories } from "../lib/data/categories";
+import { deleteCategory, reparent, saveCategories, usesCategory } from "../lib/data/categories";
 import { storeOf } from "../lib/data/container";
 import { useMoney } from "../state/money-context";
 import { Modal, MoneySelect } from "./money-forms";
@@ -66,7 +67,7 @@ export function CategoriesScreen() {
       if (node.dataset.id === id) node.focus();
     });
   };
-  const count = (id: string) => money.transactions.filter((row) => row.category === id).length;
+  const count = (id: string) => money.transactions.filter((row) => usesCategory(row, id)).length;
   const render = (nodes: CategoryNode[], level: number) =>
     nodes.map((node, index) => (
       <div

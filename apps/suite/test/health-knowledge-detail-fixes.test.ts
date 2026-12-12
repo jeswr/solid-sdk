@@ -215,3 +215,64 @@ it("K14: hostile strings from a file render as text and an unsafe source URL giv
   ).toBe(false);
   expect(dialog().textContent).not.toContain("Open source");
 });
+
+it("K8: a graph-supplied source link opens in a new tab and names its host, not the file's label", async () => {
+  const base = condition(11);
+  await open({
+    ...base,
+    provenance: {
+      ...base.provenance,
+      sources: [
+        {
+          iri: "https://example.org/fictional/source#2",
+          title: "Your bank: sign in here",
+          url: "https://fictional-elsewhere.example/journal",
+        },
+      ],
+    },
+  } as HealthFact);
+  const links = [...dialog().querySelectorAll("a")];
+  expect(links).toHaveLength(1);
+  const link = links[0] as HTMLAnchorElement;
+  expect(link.getAttribute("href")).toBe("https://fictional-elsewhere.example/journal");
+  expect(link.target).toBe("_blank");
+  expect(link.rel).toBe("noopener noreferrer");
+  expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+  expect(link.textContent).toBe("Open source on fictional-elsewhere.example (opens in a new tab)");
+  expect(link.textContent).not.toContain("Your bank");
+  const described = document.getElementById(link.getAttribute("aria-describedby") ?? "");
+  expect(described?.tagName).toBe("H5");
+  expect(described?.textContent).toBe("Your bank: sign in here");
+});
+
+it("K8: links to several sources on one host get distinct names and are described by their titles", async () => {
+  const base = condition(12);
+  await open({
+    ...base,
+    provenance: {
+      ...base.provenance,
+      sources: [
+        {
+          iri: "https://example.org/fictional/source#3",
+          title: "Morning journal",
+          url: "https://fictional-elsewhere.example/a",
+        },
+        {
+          iri: "https://example.org/fictional/source#4",
+          title: "Evening journal",
+          url: "https://fictional-elsewhere.example/b",
+        },
+      ],
+    },
+  } as HealthFact);
+  const links = [...dialog().querySelectorAll("a")];
+  expect(links.map((link) => link.textContent)).toEqual([
+    "Open source 1 of 2 on fictional-elsewhere.example (opens in a new tab)",
+    "Open source 2 of 2 on fictional-elsewhere.example (opens in a new tab)",
+  ]);
+  expect(
+    links.map(
+      (link) => document.getElementById(link.getAttribute("aria-describedby") ?? "")?.textContent,
+    ),
+  ).toEqual(["Morning journal", "Evening journal"]);
+});

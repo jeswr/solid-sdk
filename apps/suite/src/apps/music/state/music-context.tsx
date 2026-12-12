@@ -389,7 +389,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       const created = await mutate(
         (snapshot) => snapshot,
         async () => {
-          await provision(session.fetch, session.storageUrl);
+          await provision(session.fetch, session.storageUrl, session);
           const playlist = await createPlaylist(
             session.fetch,
             session.storageUrl,
@@ -502,7 +502,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       const ok = await mutate(
         (snapshot) => snapshot,
         async () => {
-          result = await uploadMusicFile(session.fetch, session.storageUrl, file);
+          result = await uploadMusicFile(session.fetch, session.storageUrl, file, session);
         },
         () =>
           result && result.status === "already-owned"
@@ -515,7 +515,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       return mutate(
         (snapshot) => snapshot,
         async () => {
-          await addDriveAudio(session.fetch, session.storageUrl, url);
+          await addDriveAudio(session.fetch, session.storageUrl, url, session);
         },
         "Added from Drive",
       );
@@ -526,7 +526,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     storage: session.storageUrl,
     async importListens(plan, onProgress) {
       try {
-        await provision(session.fetch, session.storageUrl);
+        await provision(session.fetch, session.storageUrl, session);
         return await saveScrobbles(session.fetch, session.storageUrl, plan, onProgress);
       } finally {
         // Months saved before a failure are kept, so show them either way.

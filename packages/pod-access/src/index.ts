@@ -11,8 +11,11 @@ export {
   type UndecidedReason,
 } from "./access-detect.js";
 export {
+  type AudienceResult,
+  checkAudienceWithin,
   checkOwnerOnly,
   checkOwnerOnlyAuto,
+  checkPresetAccess,
   type OwnerOnlyAutoResult,
   type OwnerOnlyOptions,
   type OwnerOnlyReason,

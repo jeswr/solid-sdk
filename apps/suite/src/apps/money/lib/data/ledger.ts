@@ -13,6 +13,7 @@ import {
   type Range,
   runningBalance,
   type Transaction,
+  V,
   validateTransaction,
 } from "@jeswr/solid-money";
 import { Container } from "@solid/object";
@@ -31,10 +32,22 @@ export const READ_ONLY_TRANSACTION =
 function assertWritable(row: Transaction) {
   if (!isTransactionWritable(row)) throw new Error(READ_ONLY_TRANSACTION);
 }
+/** Shown for any change to one leg of a transfer, including an older producer's standalone node. */
+export const TRANSFER_LEGS_TOGETHER =
+  "Transfer legs must be changed together. Editing transfers is not supported yet.";
+/** True when the stored node is typed as a transfer, with or without readable account links. */
+export function isStoredTransfer(document: MoneyDocument, id: string): boolean {
+  return document.node(id).types.has(V.transferClass);
+}
 function assertStoredWritable(document: MoneyDocument, id: string) {
   try {
     document.assertTransactionWritable(id);
   } catch (cause) {
+    // An older producer's transfer node without account links has no unreadable links: name
+    // what refused it instead (int6 money F2).
+    const row = document.transactions().find((value) => value.id === id);
+    if (isStoredTransfer(document, id) && !row?.unreadableLinks?.length)
+      throw new Error(TRANSFER_LEGS_TOGETHER, { cause });
     throw new Error(READ_ONLY_TRANSACTION, { cause });
   }
 }
@@ -131,20 +144,14 @@ export async function updateTransaction(
   value: Transaction,
 ) {
   assertWritable(original);
-  if (original.debitAccount || original.creditAccount)
-    throw new Error(
-      "Transfer legs must be changed together. Editing transfers is not supported yet.",
-    );
+  if (original.debitAccount || original.creditAccount) throw new Error(TRANSFER_LEGS_TOGETHER);
   parseMoney(value.currency, value.amount);
   validateTransaction(value);
   const store = storeOf(client);
   if (value.id !== original.id) throw new Error("A transaction ID cannot change");
   const source = await store.read(original.id.slice(0, original.id.indexOf("#")));
   const current = source.document.transactions().find((row) => row.id === original.id);
-  if (current?.debitAccount || current?.creditAccount)
-    throw new Error(
-      "Transfer legs must be changed together. Editing transfers is not supported yet.",
-    );
+  if (current?.debitAccount || current?.creditAccount) throw new Error(TRANSFER_LEGS_TOGETHER);
   // Check the stored source before any write: a move copies the listed snapshot to another
   // shard, where nothing would refuse it, and then deletes every quad of the source.
   if (current) assertStoredWritable(source.document, current.id);
@@ -233,24 +240,24 @@ async function deleteAtVersion(
       if (!loaded.document.transactions().some((value) => sameTransaction(value, row)))
         throw new MoneyIoError(412);
       const headers = conditionalHeaders(loaded.condition);
-      const store = storeOf({
-        ...client,
-        fetch: (input, init) =>
-          client.fetch(
-            input,
-            init?.method === "PUT"
-              ? {
-                  ...init,
-                  headers: { ...Object.fromEntries(new Headers(init.headers)), ...headers },
-                }
-              : init,
-          ),
-      });
+      const store = storeOf(client, (input, init) =>
+        client.fetch(
+          input,
+          init?.method === "PUT"
+            ? {
+                ...init,
+                headers: { ...Object.fromEntries(new Headers(init.headers)), ...headers },
+              }
+            : init,
+        ),
+      );
       await store.deleteTransaction(transactionKey(row.id), row.postingTime);
     },
     () => storeOf(client).read(loaded.url),
   );
 }
+const TRANSFERS_IN_SELECTION =
+  "Transfer legs must be changed together. Exclude transfers from your selection.";
 export async function bulkCategorise(
   client: MoneyClient,
   ids: readonly string[],
@@ -259,19 +266,26 @@ export async function bulkCategorise(
   const rows = (await allTransactions(client)).filter((row) => ids.includes(row.id));
   if (rows.length !== new Set(ids).size) throw new Error("A selected transaction no longer exists");
   if (rows.some((row) => row.debitAccount || row.creditAccount))
-    throw new Error(
-      "Transfer legs must be changed together. Exclude transfers from your selection.",
-    );
+    throw new Error(TRANSFERS_IN_SELECTION);
   // Refuse before any shard is written, so a selection never half-applies.
   if (!rows.every(isTransactionWritable))
     throw new Error(
       "A selected transaction holds links Money can't read. Exclude it from your selection.",
     );
   const store = storeOf(client);
-  const saved: string[] = [];
+  // Read every month first: an older producer's transfer node without account links lists as
+  // an ordinary row, and only its stored type refuses it. Finding it in a later month after an
+  // earlier one was written would leave the selection half-applied.
+  const months: { loaded: Awaited<ReturnType<typeof store.read>>; group: Transaction[] }[] = [];
   for (const key of new Set(rows.map((row) => monthKey(row.postingTime)))) {
     const loaded = await store.read(`transactions/${key}.ttl`);
     const group = rows.filter((row) => monthKey(row.postingTime) === key);
+    if (group.some((row) => isStoredTransfer(loaded.document, row.id)))
+      throw new Error(TRANSFERS_IN_SELECTION);
+    months.push({ loaded, group });
+  }
+  const saved: string[] = [];
+  for (const { loaded, group } of months) {
     await reconcileMutation(
       loaded,
       (value) => {

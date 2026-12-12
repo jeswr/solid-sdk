@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { fetchRdf } from "@jeswr/fetch-rdf";
+// AUTHORED-BY Claude Opus 5.5
+import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
@@ -26,6 +27,11 @@ export class CalendarHttpError extends Error {
   ) {
     super(`Calendar request failed (${status})`);
   }
+}
+function strongEtag(etag: string): string {
+  if (!etag || etag === "*" || etag.startsWith("W/"))
+    throw new TypeError("A strong ETag is required");
+  return etag;
 }
 /** Explicit scope + fetch; no authentication or ambient global fetch assumptions. */
 export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
@@ -61,11 +67,7 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
     document(url);
     const headers = new Headers({ "Content-Type": "text/turtle" });
     if ("create" in precondition) headers.set("If-None-Match", "*");
-    else {
-      if (!precondition.etag || precondition.etag === "*" || precondition.etag.startsWith("W/"))
-        throw new TypeError("A strong ETag is required");
-      headers.set("If-Match", precondition.etag);
-    }
+    else headers.set("If-Match", strongEtag(precondition.etag));
     const response = await scoped(url, {
       method: "PUT",
       redirect: "error",
@@ -93,11 +95,53 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
       data: Calendar,
       precondition: { create: true } | { etag: string },
     ) => put(url, buildCalendar(url, data), precondition),
-    saveEvent: (
+    /**
+     * An update re-reads the stored document first so objects the model cannot show (a Place
+     * node or IRI location) are kept (sst-j7vy). The update is refused unless that read
+     * returned exactly the `etag` version the If-Match PUT names: writing without it would
+     * silently drop those objects. A document that is gone or has moved on is a conflict
+     * (412, as the PUT would report); any other refusal (403, 5xx) keeps the server's status.
+     * A create with `retainFrom` copies those objects from the series it was split off.
+     */
+    async saveEvent(
       url: string,
       data: CalendarEvent,
       precondition: { create: true } | { etag: string },
-    ) => put(url, buildEvent(url, data), precondition),
+    ): Promise<string | null> {
+      if ("create" in precondition) {
+        // A document split off a series copies the series' retained objects (a Place
+        // location); a series that is already gone has none left to copy.
+        if (data.retainFrom === undefined) return put(url, buildEvent(url, data), precondition);
+        const source = document(data.retainFrom);
+        let series: DatasetCore | undefined;
+        try {
+          series = (
+            await fetchRdf(source, { fetch: scoped, headers: { "Cache-Control": "no-cache" } })
+          ).dataset;
+        } catch (error) {
+          if (!(error instanceof RdfFetchError && (error.status === 404 || error.status === 410)))
+            throw error;
+        }
+        return put(url, buildEvent(url, data, series, source), precondition);
+      }
+      const expected = strongEtag(precondition.etag);
+      let stored: Awaited<ReturnType<typeof fetchRdf>>;
+      try {
+        stored = await fetchRdf(document(url), {
+          fetch: scoped,
+          headers: { "Cache-Control": "no-cache" },
+        });
+      } catch (error) {
+        // Transport errors propagate as they are.
+        if (!(error instanceof RdfFetchError && error.status !== undefined)) throw error;
+        const gone = error.status === 404 || error.status === 410;
+        throw new CalendarHttpError(gone ? 412 : error.status, null);
+      }
+      // Never merge another document's objects, or another version's, into this one.
+      if (stored.url !== document(url) || stored.etag !== expected)
+        throw new CalendarHttpError(412, stored.etag ?? null);
+      return put(url, buildEvent(url, data, stored.dataset), precondition);
+    },
     listResources,
     async eventsInRange(
       containerUrl: string,
@@ -126,12 +170,10 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
     },
     async removeEvent(url: string, etag: string): Promise<void> {
       document(url);
-      if (!etag || etag === "*" || etag.startsWith("W/"))
-        throw new TypeError("A strong ETag is required");
       const response = await scoped(url, {
         method: "DELETE",
         redirect: "error",
-        headers: { "If-Match": etag },
+        headers: { "If-Match": strongEtag(etag) },
       });
       if (!response.ok) throw new CalendarHttpError(response.status, response.headers.get("etag"));
     },

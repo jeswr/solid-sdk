@@ -74,3 +74,26 @@ it("reads a record that is not a chat intent once, not on every refresh", async 
   // `remove` reads its first ID once on purpose; refreshes add no further read of the record.
   expect(reads.filter((id) => id === corrupt.id)).toHaveLength(1);
 });
+
+it("reads an intent again on the next refresh after its body read failed", async () => {
+  let fail = true;
+  const a = box(sender(), () => false, webId, {
+    onOpen: (opened) => {
+      const localBody = opened.localBody.bind(opened);
+      vi.spyOn(opened, "localBody").mockImplementation(async (id) => {
+        if (fail) throw new DOMException("read failed", "UnknownError");
+        return localBody(id);
+      });
+    },
+  });
+  const b = box();
+  await Promise.all([a.queue.ready, b.queue.ready]);
+  await b.queue.send(room, "one");
+  await vi.waitFor(() => expect(a.sdk.localBody).toHaveBeenCalled());
+  expect(a.queue.snapshot()).toEqual([]);
+  fail = false;
+  await b.queue.send(room, "two");
+  await vi.waitFor(() =>
+    expect(a.queue.snapshot().map((row) => row.draft)).toEqual(["one", "two"]),
+  );
+});

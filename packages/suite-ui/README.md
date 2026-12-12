@@ -513,6 +513,11 @@ Import `CapabilityProvider`, `CapabilityGate`, `OfflinePill` (also named `SyncSt
 or the package root. Import `@jeswr/suite-ui/styles/sync.css` after the shared component CSS.
 All sync state comes from a `SyncSnapshot` prop; these components do not start network requests.
 `SyncSheet` accepts optional `locale` and `now` props for locale-aware dates and a fixed clock.
+`SyncSnapshot.unreadable` lists records an outbox can neither show nor send (solid-offline's
+quarantined records), by ID and whether each was a conflict. The sheet lists them under
+"Can't be synced", and `syncStatus` counts them after conflicts. With an `onDiscard(id)` prop
+each gets a Discard button; the sheet only reports the request, so the caller confirms it and
+offers undo before deleting anything.
 
 Provide capabilities with `<CapabilityProvider capabilities={capabilities}>`.
 Missing capabilities are unsupported. Gate children must be controls that forward native

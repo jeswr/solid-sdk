@@ -27,29 +27,41 @@ it("keeps an in-flight queued send pending when a same-account rebuild cuts it s
 it("runs a flush requested during a fenced pass once that pass has ended", async () => {
   let session = {};
   let live = true;
+  let failed = false;
+  let second: Promise<void> | undefined;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
   const send = vi.fn(async (...args: Parameters<typeof result>): Promise<Message> => {
     if (send.mock.calls.length > 1) return result(...args);
+    // The account leaves while the request is out, and the request then fails.
     session = {};
     live = false;
     await gate;
+    failed = true;
     throw new Error("Sign in to continue");
   });
   const { queue, sdk } = box(send, () => true, webId, {
-    active: () => live,
+    active: () => {
+      const now = live;
+      if (failed && !second) {
+        // The fence is read once the send has failed (the pass is still running): React then
+        // commits the rebuilt, live session, whose effect flushes while that pass finishes.
+        live = true;
+        second = queue.flush();
+      }
+      return now;
+    },
     session: () => session,
   });
-  live = true;
   const first = queue.send(room, "held");
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
-  // React commits the rebuilt session, whose effect flushes while the fenced pass is running.
-  live = true;
-  const second = queue.flush();
   release();
-  await Promise.all([first, second]);
+  await first;
+  expect(second).toBeDefined();
+  await second;
+  // The fenced failure kept the row waiting, and the requested flush ran another pass.
   expect(texts(send)).toEqual(["held", "held"]);
   expect(sdk.pending()).toEqual([]);
   expect(queue.snapshot().some((row) => row.status === "failed")).toBe(false);

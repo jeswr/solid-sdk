@@ -21,7 +21,7 @@ import {
   MANUAL_EXPOSURE_NOTE,
   matchDiaryItems,
 } from "../lib/data/diary";
-import { DiaryPrivacyError } from "../lib/data/diary-confirm";
+import { HealthPrivacyError } from "../lib/model/privacy";
 import { useDiaryActions } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useSheetSide } from "./measurement-sheet";
@@ -216,9 +216,9 @@ export function DiarySheet({
               await save(draft, id, entry);
               onClose();
             } catch (error) {
-              setFailureAnnounced(error instanceof DiaryPrivacyError);
+              setFailureAnnounced(error instanceof HealthPrivacyError);
               setFailure(
-                error instanceof DiaryPrivacyError
+                error instanceof HealthPrivacyError
                   ? error.message
                   : typeof error === "object" &&
                       error !== null &&

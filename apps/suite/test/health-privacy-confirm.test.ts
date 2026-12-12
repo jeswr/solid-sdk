@@ -13,8 +13,8 @@ vi.mock("@jeswr/pod-access", () => ({
     },
   }),
 }));
-const { createPrivateWriteConfirmer, DiaryPrivacyError } = await import(
-  "../src/apps/health/lib/data/diary-confirm"
+const { createPrivateWriteConfirmer, HealthPrivacyError } = await import(
+  "../src/apps/health/lib/model/privacy"
 );
 const ROOT = "https://confirm.test/";
 const written = () => new Response(null, { status: 201, headers: { etag: '"v1"' } });
@@ -29,7 +29,7 @@ it("leaves the new file unconfirmed when the write has no ETag and HEAD fails", 
   const confirm = createPrivateWriteConfirmer(fetch, ROOT, `${ROOT}profile#me`);
 
   await expect(confirm(url, new Response(null, { status: 201 }))).rejects.toMatchObject({
-    name: "DiaryPrivacyError",
+    name: "HealthPrivacyError",
     removed: false,
   });
   expect(fetch.mock.calls).toEqual([[url, { method: "HEAD", redirect: "error" }]]);
@@ -43,7 +43,7 @@ it("does not cache a failed storage discovery, so the next write retries it", as
   const fetch = vi.fn(async () => new Response(null, { status: 204 }));
   const confirm = createPrivateWriteConfirmer(fetch, ROOT, `${ROOT}profile#me`);
   const url = `${ROOT}health/diary/2026-11/a.ttl`;
-  await expect(confirm(url, written())).rejects.toBeInstanceOf(DiaryPrivacyError);
+  await expect(confirm(url, written())).rejects.toBeInstanceOf(HealthPrivacyError);
   await expect(confirm(url, written())).resolves.toBeUndefined();
   expect(mocks.createPodClient).toHaveBeenCalledTimes(2);
   // Successful discovery is then reused for the life of the store.

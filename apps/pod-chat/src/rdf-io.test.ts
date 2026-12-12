@@ -171,7 +171,7 @@ describe("ensureContainer", () => {
 
   it("PUTs an empty container with the LDP type Link + If-None-Match:*", async () => {
     const { fetch, calls } = mockFetch({ [`PUT ${C}`]: { status: 201 } });
-    await expect(ensureContainer(C, fetch)).resolves.toBeUndefined();
+    await expect(ensureContainer(C, fetch)).resolves.toBe(true);
     expect(calls[0]?.method).toBe("PUT");
     expect(calls[0]?.headers["content-type"]).toBe("text/turtle");
     expect(calls[0]?.headers.link).toContain("ldp#Container");
@@ -180,7 +180,7 @@ describe("ensureContainer", () => {
 
   it("treats 412 (the conditional 'already exists') as success", async () => {
     const { fetch: f412 } = mockFetch({ [`PUT ${C}`]: { status: 412 } });
-    await expect(ensureContainer(C, f412)).resolves.toBeUndefined();
+    await expect(ensureContainer(C, f412)).resolves.toBe(false);
   });
 
   it("propagates a 409 Conflict (LDP 'cannot create here' — e.g. missing parent)", async () => {
@@ -205,7 +205,7 @@ describe("ensureContainer", () => {
       return new Response(null, { status: 201 });
     }) as typeof fetch;
     try {
-      await expect(ensureContainer(C)).resolves.toBeUndefined();
+      await expect(ensureContainer(C)).resolves.toBe(true);
       expect(called).toBe(C);
     } finally {
       globalThis.fetch = original;

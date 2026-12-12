@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -125,6 +126,32 @@ describe("SyncSheet", () => {
     expect(callbacks.onRetryAll).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Resolve Notes" }));
     expect(callbacks.onResolve).toHaveBeenCalledWith("notes");
+  });
+  it("lists unreadable records and reports a discard request without acting on it", () => {
+    const onDiscard = vi.fn();
+    const snapshot: SyncSnapshot = {
+      ...saved,
+      unreadable: [
+        { id: "invalid:1", conflict: false },
+        { id: "invalid:2", conflict: true },
+      ],
+    };
+    const { rerender } = render(
+      <SyncSheet open snapshot={snapshot} {...callbacks} onDiscard={onDiscard} now={now} />,
+    );
+    expect(screen.queryByText("Everything is saved")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Can't be synced" })).toBeTruthy();
+    expect(screen.getByText("Unreadable change")).toBeTruthy();
+    expect(screen.getByText("Unreadable conflict")).toBeTruthy();
+    expect(screen.getByText(/won't sync from this device until you discard it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Discard unreadable conflict 2 of 2" }));
+    expect(onDiscard).toHaveBeenCalledWith("invalid:2");
+    fireEvent.click(screen.getByRole("button", { name: "Discard unreadable change 1 of 2" }));
+    expect(onDiscard).toHaveBeenLastCalledWith("invalid:1");
+    // Without a handler the records are still listed, with no action offered.
+    rerender(<SyncSheet open snapshot={snapshot} {...callbacks} now={now} />);
+    expect(screen.getByText("Unreadable change")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Discard/ })).toBeNull();
   });
   it("offers Retry all only when a waiting change is not retried by the app that queued it", () => {
     const appQueued = { ...change, id: "app", label: "Delete Eve", appQueued: true };

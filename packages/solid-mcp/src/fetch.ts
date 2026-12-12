@@ -10,7 +10,7 @@ import {
   RDF_MEDIA_TYPES,
   resourceTitle,
 } from "./content.js";
-import { PodOutput } from "./output.js";
+import { PodOutput, withholdRegisteredContext } from "./output.js";
 import { withPodReadLimits, withPodReadMode } from "./pod-operation.js";
 import { asPodPort, isFetchPodRead, type PodSource } from "./pod-port.js";
 
@@ -43,6 +43,7 @@ export async function fetchDocument(source: PodSource, id: string): Promise<Fetc
       () => output.read(target, {}),
     );
     const finalUrl = requirePodScopedUrl({ podRoot: pod.root }, read.url ?? target);
+    await withholdRegisteredContext(pod, [target, finalUrl], source);
     const response = new Response(
       new ReadableStream<Uint8Array>({
         start(controller) {

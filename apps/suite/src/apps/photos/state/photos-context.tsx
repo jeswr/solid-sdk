@@ -26,7 +26,11 @@ import {
 } from "../lib/data/albums";
 import { preferenceStore, setFavourites } from "../lib/data/favourites";
 import { createKeywordWriter, type LibraryPhoto, listLibrary } from "../lib/data/library";
-import { destinationGuard, rememberVerifiedDestinations } from "../lib/data/private-destination";
+import {
+  destinationConfirmer,
+  destinationGuard,
+  rememberVerifiedDestinations,
+} from "../lib/data/private-destination";
 import { type Failure, statusOf } from "../lib/data/shared";
 import { photoDataStorage } from "../lib/data/storage";
 import type { TakeoutItem, TakeoutPlan } from "../lib/data/takeout";
@@ -69,14 +73,22 @@ const empty: Snapshot = {
 const Context = createContext<ReturnType<typeof usePhotosState> | null>(null);
 
 function usePhotosState(session: PodSession) {
-  const io = useMemo(() => photoDataStorage(session.fetch, session.storageUrl), [session]);
   // One upload per file: reuse a recent positive owner-only result instead of re-walking all
   // three containers for every file (Photos N12).
   const verifyDestination = useMemo(
     () => rememberVerifiedDestinations(destinationGuard(session)),
     [session],
   );
-  const preferences = useMemo(() => preferenceStore(session.fetch, session.storageUrl), [session]);
+  const confirmWrite = useMemo(() => destinationConfirmer(session), [session]);
+  // Album, trash, restore and keyword writes check their container first (Photos N8).
+  const io = useMemo(
+    () => photoDataStorage(session.fetch, session.storageUrl, { verifyDestination }),
+    [session, verifyDestination],
+  );
+  const preferences = useMemo(
+    () => preferenceStore(session.fetch, session.storageUrl, verifyDestination),
+    [session, verifyDestination],
+  );
   const writeKeywords = useMemo(() => createKeywordWriter(io), [io]);
   const writeAlbum = useMemo(() => createAlbumWriter(io), [io]);
   const trashOperations = useRef(new Map<string, string>());
@@ -176,7 +188,9 @@ function usePhotosState(session: PodSession) {
           toast.error(
             statusOf(error) === 412
               ? "This item changed elsewhere. Your photos have been refreshed."
-              : "Couldn't save this change. Please try again.",
+              : error instanceof PrivateDestinationError
+                ? "Photos couldn't confirm that your photo folders are private to you, so this change wasn't saved."
+                : "Couldn't save this change. Please try again.",
           );
         } finally {
           pending.current = pending.current.filter((item) => item.id !== id);
@@ -466,6 +480,7 @@ function usePhotosState(session: PodSession) {
                 encoder: browserEncoder,
                 stripLocation: input.stripLocation,
                 verifyDestination,
+                confirmWrite,
                 now: new Date().toISOString(),
                 id: () => id,
                 onProgress: (_index, percent) =>
@@ -508,7 +523,7 @@ function usePhotosState(session: PodSession) {
         },
       ).then(() => saved);
     },
-    [io, run, verifyDestination],
+    [io, run, verifyDestination, confirmWrite],
   );
   const upload = useCallback(
     (files: File[], stripLocation: boolean) => {
@@ -574,6 +589,7 @@ function usePhotosState(session: PodSession) {
                     encoder: browserEncoder,
                     stripLocation,
                     verifyDestination,
+                    confirmWrite,
                     now: new Date().toISOString(),
                     id: () => {
                       const item = items[next++] as TakeoutItem;
@@ -610,7 +626,7 @@ function usePhotosState(session: PodSession) {
         if (alive.current) await refresh();
       }
     },
-    [io, run, editAlbum, newAlbum, refresh, verifyDestination],
+    [io, run, editAlbum, newAlbum, refresh, verifyDestination, confirmWrite],
   );
   const cancelUpload = (id: string) => {
     // The model's atomic file pipeline cannot be interrupted safely. Queued files

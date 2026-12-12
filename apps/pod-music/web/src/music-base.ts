@@ -93,7 +93,7 @@ export function musicBaseFromTracksContainer(tracksContainer: string): string | 
  * a server or parse error) is `unreadable`, not "no registration". The fallback
  * always yields a usable base, never an error to the user.
  *
- * The registered container comes from the PUBLIC Type Index, which other apps
+ * The registered container comes from the Type Index (private or public), which other apps
  * (or, with a loose ACL, other people) can write, and the library then reads it
  * with the session's authenticated fetch as "Your music library". A base is
  * therefore accepted only inside `session.podRoot`.

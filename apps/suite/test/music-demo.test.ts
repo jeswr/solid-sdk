@@ -23,7 +23,7 @@ const seededPod = async () =>
   createDemoPod({ root, seed: await buildDemoSeed(Date.now(), { calendar: false }) });
 it("seeds a realistic idempotent sample with different period leaders", async () => {
   const pod = createDemoPod({ root });
-  const session = { mode: "demo" as const, fetch: pod.fetch, storageUrl: root };
+  const session = { mode: "demo" as const, fetch: pod.fetch, storageUrl: root, webId };
   await Promise.all([ensureSample(session, now), ensureSample(session, now)]);
   const library = await loadLibrary(pod.fetch, root);
   expect(library.tracks).toHaveLength(40);
@@ -52,6 +52,7 @@ it("does not seed after storage errors, and can retry", async () => {
   let fail = true;
   const session = {
     mode: "demo" as const,
+    webId,
     storageUrl: root,
     fetch: ((input, init) =>
       fail
@@ -65,7 +66,7 @@ it("does not seed after storage errors, and can retry", async () => {
 });
 it("runs the real Spotify mapping entirely against recorded JSON and the pod", async () => {
   const pod = await seededPod();
-  await importSpotifyFixture({ fetch: pod.fetch, storageUrl: root, webId });
+  await importSpotifyFixture({ fetch: pod.fetch, storageUrl: root, webId, mode: "demo" });
   const library = await loadLibrary(pod.fetch, root);
   expect(search(library, "Blinding Lights").length).toBeGreaterThan(0);
   expect(search(library, "Rick Astley").length).toBeGreaterThan(0);
@@ -76,7 +77,7 @@ it("runs the real Spotify mapping entirely against recorded JSON and the pod", a
   expect(await loadHistory(pod.fetch, root, now)).toHaveLength(1);
   expect(await loadHistory(pod.fetch, root, now, 1)).toEqual([]);
   const before = pod.snapshot();
-  await importSpotifyFixture({ fetch: pod.fetch, storageUrl: root, webId });
+  await importSpotifyFixture({ fetch: pod.fetch, storageUrl: root, webId, mode: "demo" });
   expect(pod.snapshot()).toEqual(before);
 });
 
@@ -84,7 +85,7 @@ it("runs the real Spotify mapping entirely against recorded JSON and the pod", a
 it("imports the Spotify fixture through a budgeted runner context", async () => {
   const pod = await seededPod();
   await expect(
-    importSpotifyFixture({ fetch: pod.fetch, storageUrl: root, webId }),
+    importSpotifyFixture({ fetch: pod.fetch, storageUrl: root, webId, mode: "demo" }),
   ).resolves.toBeUndefined();
   expect(
     pod
@@ -107,7 +108,7 @@ it("refuses the Spotify import, writing nothing, when its destination is readabl
   });
   expect(seed.ok).toBe(true);
   await expect(
-    importSpotifyFixture({ fetch: pod.fetch, storageUrl: root, webId }),
+    importSpotifyFixture({ fetch: pod.fetch, storageUrl: root, webId, mode: "demo" }),
   ).rejects.toBeInstanceOf(PrivateDestinationError);
   expect(
     pod
@@ -128,6 +129,7 @@ it.each([
   let fail = true;
   const session = {
     mode: "demo" as const,
+    webId,
     storageUrl: root,
     fetch: (async (input, init) => {
       if (fail && String(input) === `${musicRoot(root)}${path}` && init?.method === "PUT")

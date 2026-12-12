@@ -20,8 +20,8 @@ import {
   type SymptomData,
   type SymptomType,
 } from "@jeswr/solid-health-diary";
-import { NS } from "@jeswr/suite-vocab";
-import type { DatasetCore } from "@rdfjs/types";
+import { canonicalize, NS } from "@jeswr/suite-vocab";
+import type { DatasetCore, Quad } from "@rdfjs/types";
 import {
   LiteralAs,
   LiteralFrom,
@@ -36,7 +36,7 @@ import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { diaryDay } from "../diary-time";
 import { emptyHealthDocument, HealthIoError, type Range } from "../model";
-import { createPrivateWriteConfirmer, type DiaryPrivacyError } from "./diary-confirm";
+import type { HealthPrivacyError } from "../model/privacy";
 import { sameQuadsByValue } from "./quad-value";
 import { createHealthDataStore } from "./store";
 
@@ -133,6 +133,50 @@ function packageDataset(document: DatasetCore) {
   }
   return copy;
 }
+/** The diary model's reading of a stored document, written back out. */
+function modelled(url: string, dataset: DatasetCore): DatasetCore {
+  const meal = parseMeal(url, dataset);
+  if (meal) return buildMeal(url, meal);
+  const symptom = parseSymptom(url, dataset);
+  return symptom ? buildSymptom(url, symptom) : new Store();
+}
+/**
+ * Copies the statements of a stored diary document that the diary model does not read or
+ * write onto its replacement `next`, so an edit or an undone delete keeps them (F5). Kept:
+ * the entry's statements whose predicate the model writes neither before nor after the save,
+ * and statements about any node the model does not write. Statements the model owns, its food
+ * items and exposures (renumbered on every save) and the entry's tags and duration are
+ * rewritten from the draft. The entry moves from `from` to `to` with its statements.
+ */
+export function keepUnmodelled(previous: DatasetCore, from: string, to: string, next: DatasetCore) {
+  const model = modelled(from, packageDataset(previous));
+  const entry = { from: `${from}#it`, to: DataFactory.namedNode(`${to}#it`) };
+  const known = new Set([`${NS.SCHEMA}keywords`, `${NS.SCHEMA}duration`]);
+  for (const [dataset, subject] of [
+    [model, entry.from],
+    [next, entry.to.value],
+  ] as const)
+    for (const quad of dataset.match(DataFactory.namedNode(subject)))
+      known.add(canonicalize(quad.predicate.value));
+  const owned = new Set([...model].map((quad) => quad.subject.value));
+  // Every fragment of the source document moves with it, so no kept node is left under the
+  // URL of a document the move deletes.
+  const moved = (term: Quad["subject"] | Quad["object"]) =>
+    term.termType === "NamedNode" && term.value.startsWith(`${from}#`)
+      ? DataFactory.namedNode(`${to}#${term.value.slice(from.length + 1)}`)
+      : term;
+  for (const quad of previous) {
+    const unknown =
+      quad.subject.value === entry.from
+        ? !known.has(canonicalize(quad.predicate.value))
+        : !owned.has(quad.subject.value);
+    if (!unknown) continue;
+    const subject = new TermWrapper(moved(quad.subject), next, DataFactory);
+    SetFrom.subjectPredicate(subject, quad.predicate.value, TermAs.term, TermFrom.itself).add(
+      moved(quad.object),
+    );
+  }
+}
 function missing(error: unknown) {
   return error instanceof RdfFetchError && error.status === 404;
 }
@@ -213,9 +257,8 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     return fetch(input, init);
   };
   const store = createHealthDataStore(transport, storage, owner);
-  // The shared after-write contract (also used for diary settings).
-  const confirm = createPrivateWriteConfirmer(fetch, storage, owner);
   const base = `${store.base}diary/`;
+  const originals = new WeakMap<DiaryEntry, DatasetCore>();
   const scoped = (url: string) => {
     const safe = assertWithinPodScope(base, url);
     if (!/^\d{4}-\d{2}\/[A-Za-z0-9_-]+\.ttl$/.test(safe.slice(base.length)))
@@ -229,6 +272,17 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     );
     if (!legacy) scoped(url);
     const { document, etag } = await readDocument(url, priority);
+    const entry = parseEntry(url, document, etag, legacy);
+    // Undoing a delete restores the document as it was read, not only the draft fields (F5).
+    if (entry && !legacy) originals.set(entry, document);
+    return entry;
+  }
+  function parseEntry(
+    url: string,
+    document: DatasetCore,
+    etag: string | null,
+    legacy: boolean,
+  ): DiaryEntry | null {
     const fields = new DiaryFields(`${url}#it`, document, DataFactory);
     const compatible = packageDataset(document);
     const meal = parseMeal(url, compatible);
@@ -482,7 +536,7 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
   }
   async function confirmPrivate(url: string, written: Response | undefined) {
     try {
-      await confirm(url, written);
+      await store.confirm(url, written);
     } catch (error) {
       invalidateSuite();
       throw error;
@@ -514,7 +568,10 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     const condition = existing && !moving ? { etag: etag as string } : { create: true as const };
     const current = existing ? await readDocument(source as string, true) : null;
     if (moving && current?.etag !== etag) throw new HealthIoError(412, "move diary entry");
-    const previous = packageDataset(current ? current.document : emptyHealthDocument());
+    const prior =
+      current?.document ??
+      (restoreUrl === undefined ? undefined : originals.get(draft as DiaryEntry));
+    const previous = packageDataset(prior ?? emptyHealthDocument());
     const previousMeal = parseMeal(source ?? url, previous);
     const previousSymptom = parseSymptom(source ?? url, previous);
     if (previousSymptom) delete previousSymptom.severity;
@@ -559,6 +616,7 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
       }
     else
       fields.duration = draft.durationMinutes === null ? undefined : `PT${draft.durationMinutes}M`;
+    if (prior) keepUnmodelled(prior, source ?? url, url, document);
     await store.initialize();
     await container(base);
     await container(new URL(".", url).href);
@@ -575,7 +633,8 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     };
     let written: Response | undefined;
     try {
-      written = await store.write(url, document, condition);
+      // Confirmed below, so that an unconfirmed move can still be finished first.
+      written = await store.write(url, document, condition, { confirm: false });
     } catch (error) {
       if (!conflict(error) || !(await storedAsIntended())) throw error;
     }
@@ -586,7 +645,7 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
       // A refused move whose new copy could not be removed would list the entry twice (D4).
       // The copy stays either way, so finish the move and then report it as unconfirmed.
       // The confirmer only ever throws its privacy error, which says whether it removed the copy.
-      if (!moving || (error as Partial<DiaryPrivacyError>).removed) throw error;
+      if (!moving || (error as Partial<HealthPrivacyError>).removed) throw error;
       unconfirmed = { error };
     }
     // Without the write's own strong ETag the confirmation is bound to a later HEAD, which
@@ -650,7 +709,7 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
   const restore = (entry: DiaryEntry) => save(entry, "restore", undefined, entry.url);
   return { base, list, read, save, remove, restore, invalidate };
 }
-export { DiaryPrivacyError } from "./diary-confirm";
+export { HealthPrivacyError } from "../model/privacy";
 export type DiaryStore = ReturnType<typeof createDiaryStore>;
 
 export interface DiaryPattern {

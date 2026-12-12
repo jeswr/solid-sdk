@@ -10,6 +10,7 @@ import {
   classifyNanopublications,
   createFactAssertion,
   createNanopubProvenanceReader,
+  MALFORMED_METADATA,
   parseNanopublications,
   parseNanopublicationsTolerant,
   pkgId,
@@ -194,7 +195,7 @@ it.each([
   expect(allSkipped.nanopubs).toEqual([]);
   expect(allSkipped.dataset.size).toBe(0);
 });
-it("preserves the atomic default/baseIRI overload and refuses syntax, missing heads, and malformed metadata", async () => {
+it("preserves the atomic default/baseIRI overload and refuses syntax and missing heads", async () => {
   const value = await fixture();
   const trig = await serializeNanopublications(value);
   expect(await parseNanopublications(trig, "https://example.org/export")).toMatchObject({
@@ -209,9 +210,11 @@ it("preserves the atomic default/baseIRI overload and refuses syntax, missing he
   value.dataset.removeQuads(
     value.dataset.getQuads(np.assertionId, `${NS.pkg}epistemicStatus`, null, np.provenanceId),
   );
-  await expect(
-    parseNanopublications(await raw(value.dataset), { invalid: "skip" }),
-  ).rejects.toThrow();
+  const malformed = await raw(value.dataset);
+  await expect(parseNanopublications(malformed)).rejects.toThrow();
+  const result = await parseNanopublications(malformed, { invalid: "skip" });
+  expect(result.skipped).toEqual([{ id: np.id, errorClass: MALFORMED_METADATA }]);
+  expect(result.nanopubs).toEqual(value.nanopubs.slice(1));
 });
 it("the provenance reader caches batch graphs per invocation and remains fresh on later projections", async () => {
   const value = await fixture();
@@ -407,15 +410,17 @@ it.each([
 it.each([
   df.namedNode("https://example.org/batch"),
   df.literal("42", df.namedNode(`${NS.xsd}integer`)),
-])("refuses malformed correspondence metadata during tolerant parsing: %s", async (term) => {
+])("skips malformed correspondence metadata during tolerant parsing: %s", async (term) => {
   const value = await fixture();
   const np = required(value.nanopubs[0]);
   const provenance = graph(value.dataset, np.provenanceId);
   new RdfNode(np.id, provenance).add(`${NS.pkg}correspondenceBatch`, term);
   putGraph(value.dataset, np.provenanceId, provenance);
-  await expect(parseNanopublicationsTolerant(await raw(value.dataset))).rejects.toThrow(
-    "Expected a correspondence batch string",
-  );
+  const trig = await raw(value.dataset);
+  await expect(parseNanopublications(trig)).resolves.toBeDefined();
+  const result = await parseNanopublicationsTolerant(trig);
+  expect(result.skipped).toEqual([{ id: np.id, errorClass: MALFORMED_METADATA }]);
+  expect(result.nanopubs).toEqual(value.nanopubs.slice(1));
 });
 
 it.each([
@@ -572,4 +577,46 @@ it("leaves no skipped term reachable from the returned store's internal indexes"
   };
   walk(result);
   expect(found).toEqual([]);
+});
+
+it.each([
+  ["a duplicated assertion link", "assertion"],
+  ["a missing provenance link", "provenance"],
+  ["an unknown status", "status"],
+  ["a non-nanopub head type", "type"],
+] as const)("skips one nanopub with %s and keeps the rest of the import", async (_, defect) => {
+  const value = await fixture();
+  const [bad, target] = [required(value.nanopubs[0]), required(value.nanopubs[1])];
+  const head = df.namedNode(bad.id);
+  if (defect === "assertion")
+    value.dataset.addQuad(
+      head,
+      df.namedNode(`${NS.np}hasAssertion`),
+      df.namedNode("https://example.org/second-assertion"),
+      head,
+    );
+  else if (defect === "provenance")
+    value.dataset.removeQuads(value.dataset.getQuads(head, `${NS.np}hasProvenance`, null, head));
+  else if (defect === "status") {
+    const subject = df.namedNode(bad.assertionId);
+    const predicate = df.namedNode(`${NS.pkg}validityStatus`);
+    const provenance = df.namedNode(bad.provenanceId);
+    value.dataset.removeQuads(value.dataset.getQuads(subject, predicate, null, provenance));
+    value.dataset.addQuad(subject, predicate, df.namedNode(`${NS.pkg}Fictional`), provenance);
+  } else value.dataset.removeQuads(value.dataset.getQuads(head, `${NS.rdf}type`, null, head));
+  // The malformed nanopub's revision link is still read as an update target.
+  value.dataset.addQuad(
+    head,
+    df.namedNode(`${NS.prov}wasRevisionOf`),
+    df.namedNode(target.id),
+    defect === "provenance" ? head : df.namedNode(bad.provenanceId),
+  );
+  const trig = await raw(value.dataset);
+  await expect(parseNanopublications(trig)).rejects.toThrow();
+  const result = await parseNanopublicationsTolerant(trig);
+  expect(result.skipped).toEqual([{ id: bad.id, errorClass: MALFORMED_METADATA }]);
+  expect(result.nanopubs.map((np) => np.id)).toEqual(value.nanopubs.slice(1).map((np) => np.id));
+  expect(result.affected).toEqual([target.id]);
+  expect(result.dataset.match(null, null, null, head).size).toBe(0);
+  expect(JSON.stringify(result.skipped)).not.toContain("Fictional");
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { NamedGraphDataset } from "@rdfjs/wrapper";
 import { DataFactory as df } from "n3";
 import { expect, it } from "vitest";
@@ -187,4 +188,38 @@ it("exposes the store's supplied owner identity without I/O", () => {
     createMemoryPodPort({ root: "https://example.org/pod/", webId: options.owner }),
   );
   expect(store.ownerWebId).toBe(options.owner);
+});
+
+it("orders sources by code point, independent of the runtime locale", async () => {
+  const options = exampleBuildOptions();
+  const value = await buildNanopublications(
+    {
+      batch_id: "provenance-order",
+      worker: { agent_id: "https://example.org/agents/client", agent_label: "Fictional reader" },
+      sources: ["a", "B"].map((id) => ({
+        id,
+        kind: "document" as const,
+        url: `https://example.org/documents/${id}`,
+      })),
+      claims: [
+        {
+          id: "one",
+          assertion: createFactAssertion(options.owner, {
+            template: "allergy",
+            value: { id: "https://example.org/entities/allergy", name: "Fictional allergy" },
+          }),
+          epistemic: "SelfReportedExplicit",
+          evidence: [{ source: "a" }, { source: "B" }],
+        },
+      ],
+    },
+    options,
+  );
+  const np = value.nanopubs[0];
+  if (!np) throw new Error("Missing fictional fixture");
+  // localeCompare would put "a" before "B"; code-point order puts "B" (U+0042) first.
+  expect(readNanopubProvenance(value, np).sources.map((s) => s.iri)).toEqual([
+    "https://example.org/documents/B",
+    "https://example.org/documents/a",
+  ]);
 });

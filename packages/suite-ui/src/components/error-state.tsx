@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
 import { AlertCircle } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type ErrorAction, type ErrorCategory, errorStateCopy } from "./async-copy.js";
+import type { AsyncHeadingLevel } from "./empty-state.js";
 import { type LoadingPreset, LoadingSkeleton } from "./loading-skeleton.js";
 import { RecoveryAction } from "./recovery-action.js";
 
@@ -20,6 +22,11 @@ export interface ErrorStateProps {
   loadingPreset?: LoadingPreset | undefined;
   /** Session/conflict dialog supplied by the application; raw error details never render. */
   children?: ReactNode;
+  /**
+   * Heading level of the title (default 3). Pass 2 where the state replaces a page's whole
+   * content directly below its h1, so the outline does not skip a level.
+   */
+  headingLevel?: AsyncHeadingLevel | undefined;
 }
 
 function RetryAction({
@@ -55,7 +62,9 @@ export function ErrorState({
   accessRequests = false,
   loadingPreset = "list",
   children,
+  headingLevel = 3,
 }: ErrorStateProps) {
+  const Heading = `h${headingLevel}` as const;
   const category = typeof error === "string" ? error : error.category;
   const delay = typeof error === "string" ? 0 : (error.retryAfterMs ?? 0);
   const copy = errorStateCopy[category];
@@ -66,7 +75,7 @@ export function ErrorState({
         <span className="suite-async-tile" aria-hidden="true">
           <AlertCircle size={24} strokeWidth={1.5} aria-hidden="true" />
         </span>
-        <h3>{copy.title}</h3>
+        <Heading>{copy.title}</Heading>
         <div className="suite-async-actions">
           {copy.actions.map((name) => {
             const action = actions[name];

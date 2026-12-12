@@ -19,6 +19,9 @@ import {
   webId,
 } from "./chat-outbox-helpers";
 
+/** Written a minute ago: older intents wait for the user's Retry (#601 F7). */
+const RECENT = new Date(Date.now() - 60_000).toISOString();
+
 /** An IndexedDB whose open request errors, as with blocked site data or a corrupt profile. */
 function brokenIndexedDb(): IDBFactory {
   return {
@@ -262,7 +265,7 @@ describe("legacy import (L2, L3, M1) and body reads (L4)", () => {
   const key = (target: string) => `solid-suite:chat:v1:outbox:${JSON.stringify([webId, target])}`;
   const entry = {
     localId: "old",
-    at: "2026-06-01T12:00:00Z",
+    at: RECENT,
     draft: "restored",
     status: "sending",
   };
@@ -383,7 +386,7 @@ describe("edge cases", () => {
   const Tag = "chat.message.v1";
   const legacy = {
     localId: "old",
-    at: "2026-06-01T12:00:00Z",
+    at: RECENT,
     draft: "restored",
     status: "sending",
   };
@@ -693,7 +696,7 @@ describe("replay that keeps failing after IndexedDB opened (L5)", () => {
 describe("legacy localStorage entries without a working IndexedDB (F3)", () => {
   const entry = (localId: string, status: string) => ({
     localId,
-    at: "2026-06-01T12:00:00Z",
+    at: RECENT,
     draft: `draft ${localId}`,
     status,
     owner: "closed-tab",

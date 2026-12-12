@@ -7,6 +7,7 @@ export { classifyNanopublications } from "./belief.js";
 export { CARD_REDACTION, containsCardNumber, findCardNumbers, redactCardNumbers } from "./cards.js";
 export { SPECIAL_CATEGORIES } from "./categories.js";
 export {
+  TooManyNanopublicationsError,
   UnsupportedBlankNodeLabelError,
   UnsupportedLiteralCharacterError,
   UnsupportedLiteralDatatypeError,
@@ -49,6 +50,7 @@ export {
   buildNanopublications,
   CLINICAL_TYPES,
   EPISTEMIC_STATUSES,
+  MALFORMED_METADATA,
   parseAssertion,
   parseNanopublications,
   parseNanopublicationsTolerant,

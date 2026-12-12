@@ -13,7 +13,7 @@ import type { TaskStore } from "../lib/model/store";
 import { createTask, TaskItem, taskDetails, validateTask } from "../lib/model/task";
 import { TaskTracker } from "../lib/model/tracker";
 import { archiveJournalKey } from "./archive-journal";
-import { CACHE_PREFIX, cacheKey } from "./offline-cache-key";
+import { CACHE_PREFIX, cacheKey, purgeCacheKey, replayStateOnly } from "./offline-cache-key";
 
 export const TASKS_REPLAY = "tasks.intent.v1";
 export const DEPENDENCY_MESSAGE = "An earlier Tasks change must sync first";
@@ -38,7 +38,9 @@ export function clearTasksCache(
 /** Remove cached Tasks documents of every account that is no longer signed in. */
 export function purgeStaleTasksCaches(
   knownWebIds: Iterable<string>,
-  storage: Pick<Storage, "key" | "length" | "removeItem"> | undefined = safeStorage(),
+  storage:
+    | Pick<Storage, "key" | "length" | "getItem" | "setItem" | "removeItem">
+    | undefined = safeStorage(),
 ) {
   if (!storage) return;
   const known = new Set(knownWebIds);
@@ -49,7 +51,7 @@ export function purgeStaleTasksCaches(
       if (!key?.startsWith(CACHE_PREFIX)) continue;
       if (!known.has(key.slice(CACHE_PREFIX.length).split("\u0000")[0] ?? "")) stale.push(key);
     }
-    for (const key of stale) storage.removeItem(key);
+    for (const key of stale) purgeCacheKey(storage, key);
   } catch {
     /* Unavailable storage. */
   }
@@ -101,6 +103,22 @@ const intentSchema = z.object({
   revision: z.string(),
 });
 type Saved = z.infer<typeof savedSchema>;
+/**
+ * A write Tasks refuses to queue while offline. Its message is for the person: the model's
+ * transport wraps it as a network ModelError, and `failureMessage` unwraps it again.
+ */
+export class OfflineRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OfflineRefusal";
+  }
+}
+/** The text of a failed change's toast (sst-3j3j: never the generic transport text for a refusal). */
+export function failureMessage(error: unknown): string {
+  if (error instanceof ModelError && error.cause instanceof OfflineRefusal)
+    return error.cause.message;
+  return error instanceof Error ? error.message : "Couldn't save your changes";
+}
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const networkError = (error: unknown) => error instanceof TypeError;
 const conflictError = (url: string, etag: string | null = null) =>
@@ -209,31 +227,70 @@ export class TasksOffline {
       /* Missing, corrupt or unavailable cache is a miss. */
     }
   }
+  /**
+   * Whether this account's outbox holds Tasks changes, once it has been read. Recorded with the
+   * cache so a purge keeps the replay state only while a queued change needs it.
+   */
+  private queued: boolean | undefined;
+  /**
+   * Follow this account's outbox. Only Tasks queues Tasks changes, so a record saying none are
+   * queued stays true while Tasks is not running; one saying some are is kept conservatively.
+   */
+  readonly watchQueue = (outbox: Outbox): (() => void) => {
+    let read = false;
+    const check = () => {
+      if (!read) return;
+      const queued = outbox.pending().some((item) => item.guard?.tag === TASKS_REPLAY);
+      if (queued === this.queued) return;
+      this.queued = queued;
+      this.save();
+    };
+    const stop = outbox.on("change", check);
+    void outbox.ready.then(
+      () => {
+        read = true;
+        check();
+      },
+      () => {},
+    );
+    return () => {
+      read = false;
+      stop();
+    };
+  };
+  private replayRecord() {
+    return {
+      webId: this.options.webId,
+      validators: Object.fromEntries(this.validators),
+      applied: [...this.applied].slice(-APPLIED_LIMIT),
+      ...(this.queued === undefined ? {} : { queued: this.queued }),
+    };
+  }
   private save() {
     if (this.cleared) return;
     try {
       this.options.storage?.setItem(
         this.key,
-        JSON.stringify({
-          webId: this.options.webId,
-          documents: Object.fromEntries(this.documents),
-          validators: Object.fromEntries(this.validators),
-          applied: [...this.applied].slice(-APPLIED_LIMIT),
-        }),
+        JSON.stringify({ ...this.replayRecord(), documents: Object.fromEntries(this.documents) }),
       );
     } catch {
       /* Read caching is best effort; writes are durable in the shell outbox. */
     }
   }
+  /**
+   * Drop the cached documents. The replay state of queued changes stays in storage: the shell
+   * keeps them across a switch or sign-out, and their replay needs it (sst-3j3j). It goes too
+   * when the outbox is known to hold no Tasks change.
+   */
   clear() {
     this.cleared = true;
     this.documents.clear();
     this.versions.clear();
-    this.validators.clear();
-    this.applied.clear();
     this.changes.clear();
     try {
-      this.options.storage?.removeItem(this.key);
+      const kept = replayStateOnly(JSON.stringify(this.replayRecord()));
+      if (kept === undefined) this.options.storage?.removeItem(this.key);
+      else this.options.storage?.setItem(this.key, kept);
     } catch {
       /* Unavailable storage. */
     }
@@ -294,15 +351,47 @@ export class TasksOffline {
     this.keepVersion(url, this.documents.get(url));
     if (body === null) this.documents.set(url, { body: "", etag, local, deleted: true });
     else this.documents.set(url, { body, etag, local, ...(wacAllow ? { wacAllow } : {}) });
+    await this.relist(parent, url, body !== null);
+    this.save();
+  }
+  /**
+   * Follow a landed write in the cached parent listing. Best effort: the write has already
+   * succeeded, so a listing that cannot be updated is dropped (the next read refetches it)
+   * rather than reported as the write's failure.
+   */
+  private async relist(parent: string, url: string, present: boolean) {
     const listing = this.documents.get(parent);
-    if (listing) {
+    if (!listing) return;
+    try {
       const dataset = await parse(parent, listing.body);
       const members = node(parent, dataset).iris(`${NS.LDP}contains`);
-      if (body === null) members.delete(url);
-      else members.add(url);
+      if (present) members.add(url);
+      else members.delete(url);
       this.documents.set(parent, { ...listing, body: await serialize(dataset) });
+    } catch {
+      this.documents.delete(parent);
     }
+  }
+  /**
+   * A write that goes straight to the pod (Issues, other pods, non-task documents). On success
+   * the cached copy is dropped and the parent listing follows, so going offline next never
+   * serves the old document or a deleted one (int10 591-F6).
+   */
+  private async passThrough(
+    input: Parameters<typeof fetch>[0],
+    init: Parameters<typeof fetch>[1],
+    url: string,
+    method: string,
+  ): Promise<Response> {
+    const response = await this.options.fetch(input, init);
+    if (!response.ok || !["PUT", "DELETE"].includes(method) || this.cleared) return response;
+    const parent = new URL(url.endsWith("/") ? ".." : ".", url).href;
+    for (const key of [url, parent]) this.changes.set(key, (this.changes.get(key) ?? 0) + 1);
+    this.documents.delete(url);
+    // Auxiliary resources (ACLs, metadata) are never listed.
+    if (!/\.(acl|meta)$/.test(url)) await this.relist(parent, url, method !== "DELETE");
     this.save();
+    return response;
   }
   private async overlay(url: string, body: string): Promise<string> {
     if (!url.endsWith("/")) return body;
@@ -384,21 +473,22 @@ export class TasksOffline {
       }
     }
     if (!outbox || !["PUT", "DELETE"].includes(method) || this.direct(url))
-      return this.options.fetch(input, init);
+      return this.passThrough(input, init, url, method);
     // The outbox confines every delivery to this account's storage, so a shared project in another
     // pod can never replay: write it directly online, and refuse offline instead of queueing an
     // entry that would fail permanently (sst-l9od, int10 591-F8).
     if (!this.ownStorage(url)) {
       // A move whose earlier step queued must not run this step ahead of it.
-      if (this.options.online() && !this.scope?.length) return this.options.fetch(input, init);
-      throw new Error("Reconnect to edit a project shared from another pod");
+      if (this.options.online() && !this.scope?.length)
+        return this.passThrough(input, init, url, method);
+      throw new OfflineRefusal("Reconnect to edit a project shared from another pod");
     }
     const after = method === "PUT" ? String(init?.body ?? "") : null;
     const dataset =
       after === null ? (cached ? await parse(url, cached.body) : null) : await parse(url, after);
     const task = dataset ? new TaskItem(`${url}#it`, dataset, DataFactory) : null;
     const tracker = dataset ? new TaskTracker(`${url}#this`, dataset, DataFactory) : null;
-    if (!task?.isTask && !tracker?.isTracker) return this.options.fetch(input, init);
+    if (!task?.isTask && !tracker?.isTracker) return this.passThrough(input, init, url, method);
     const headers = new Headers(init?.headers);
     const creating = headers.get("If-None-Match") === "*";
     // Once a write in this scope is queued, later writes in it queue behind it.
@@ -429,7 +519,7 @@ export class TasksOffline {
         from.isTracker &&
         (!equal(from.parent, tracker.parent) || !equal(from.savedViews, tracker.savedViews))
       )
-        throw new Error("Reconnect to change this project's nesting or saved views");
+        throw new OfflineRefusal("Reconnect to change this project's nesting or saved views");
     }
     const intent = {
       url,
@@ -767,7 +857,7 @@ export class OfflineTaskStore extends IssuesTaskStore {
   }
   /** A half-queued delete replays task DELETEs after the UI rolled back; refuse before any write. */
   override async deleteProject(...args: Parameters<TaskStore["deleteProject"]>) {
-    if (!this.online()) throw new Error("Reconnect to delete this project");
+    if (!this.online()) throw new OfflineRefusal("Reconnect to delete this project");
     return super.deleteProject(...args);
   }
   override async bootstrapInbox() {

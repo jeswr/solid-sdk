@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import { relativeTime } from "../src/sync/lib/time.js";
 import { syncStatus } from "../src/sync/status.js";
@@ -58,6 +59,21 @@ describe("syncStatus", () => {
             expect(value.pending).toHaveLength(pending);
           });
         }
+  it("asks for attention for unreadable records, after conflicts", () => {
+    const one = { id: "invalid:1", conflict: false };
+    expect(syncStatus({ ...snapshot(false, true, 2, 0), unreadable: [one] })).toEqual({
+      kind: "conflict",
+      label: "1 unreadable change",
+    });
+    expect(syncStatus({ ...snapshot(true, false, 0, 0), unreadable: [one, one] })).toEqual({
+      kind: "conflict",
+      label: "2 unreadable changes",
+    });
+    expect(syncStatus({ ...snapshot(true, false, 0, 2), unreadable: [one] }).label).toBe(
+      "2 conflicts",
+    );
+    expect(syncStatus({ ...snapshot(true, false, 0, 0), unreadable: [] }).kind).toBe("hidden");
+  });
 });
 describe("relative sync times", () => {
   it.each([

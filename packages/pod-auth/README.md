@@ -39,7 +39,9 @@ sign-in window per account rather than only per attempt: `issuer` is the issuer 
 endpoint the URL is, as its metadata names it (null when two issuers advertise the same endpoint);
 `webId` is the WebID the account was selected with (the hint or `ui.getWebId` answer during
 `login()`, otherwise the signed-in or restored account's selection; null for an issuer-only
-selection or before any account is selected); `sessionScope` is the core's `sessionScope` (each
+selection or before any account is selected; a reactive or LWS authorization names the selection of
+its own upgrade, matched by issuer, and null when upgrades for different WebIDs run at once for the
+same issuer, since the URL alone cannot tell them apart); `sessionScope` is the core's `sessionScope` (each
 account manager account has its own) or null. It is context, not proof: the engine still validates
 the callback's `state` and `iss`. Hooks that ignore it keep working. To let the user cancel a
 sign-in, pass `auth.login(hint, { signal })`: on abort the popup's signal and the attempt's requests
@@ -98,9 +100,13 @@ root stays a storage with its own grant.
 returns an account-bound fetch for explicitly trusted resource servers such as the mobile push
 relay. Configure these origins in the application build; never take them from a pod document or
 challenge. Each must be a canonical HTTPS origin, without a trailing slash, credentials, path,
-query, fragment or wildcard host. The account must already be signed in. Token and registration
-endpoints advertised by its OIDC issuer are excluded, including endpoints on other origins and
-requests with query parameters. Extra resources reuse its existing
+query, fragment or wildcard host. The account must already be signed in. The OIDC issuer's own
+server and the server of every endpoint it advertises (`*_endpoint`, `*_uri` and every
+value of `mtls_endpoint_aliases` (RFC 8705), compared by scheme,
+host without a DNS trailing dot, and port) are refused as extra resources, whatever the path. A
+401 from an extra origin does not emit the application `challenge` event. The selector may also
+carry the session's `subject`, which must then match; give it when `webId` is null. Extra
+resources reuse its existing
 Solid-OIDC access token, DPoP key and refresh rotation, refuse redirects and omit cookies; they
 never start sign-in or perform LWS/UMA exchange. No tokens are returned to the application.
 Ordinary pod URLs retain their usual provider routing, but non-interactively, as

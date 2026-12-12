@@ -205,18 +205,18 @@ unpadded nonzero digits. Decimals use unpadded fixed-point notation, retaining
 fractional scale and signed zero (`2.00`, `-0`, `-0.00` are supported). Booleans
 use exactly `true` or `false`. Whitespace, plus signs, integer negative zero,
 exponents, shorthand fractions, `1`/`0` booleans and invalid scalar values throw
-the exported `UnsupportedLiteralLexicalFormError` (a `TypeError` with a `datatype`
-IRI property). These are RDFlib's stable scalar spellings, including its decimal
+the exported `UnsupportedLiteralLexicalFormError` (a `TypeError` whose `datatype`
+property is always one of the supported scalar datatype IRIs, never the rejected value). These are RDFlib's stable scalar spellings, including its decimal
 scale, rather than coercions of additional lexical forms.
 
 All other literal datatypes, including derived integer
 types, floating-point types, `xsd:time`, `xsd:duration`, `xsd:token`, binary types
 and custom datatypes, throw the exported `UnsupportedLiteralDatatypeError`
-(a `TypeError` with a `datatype` IRI property).
+(a `TypeError` with a fixed message; the rejected datatype IRI is not carried).
 
 Literals containing U+2028, U+2029, U+0085, U+000B, U+000C or U+001C–U+001E
-throw the exported `UnsupportedLiteralCharacterError` (a `TypeError` with the
-numeric `codePoint` property). These characters are rejected before normalization
+throw the exported `UnsupportedLiteralCharacterError` (a `TypeError` whose numeric
+`codePoint` is always one of these eight separators). These characters are rejected before normalization
 or hashing because Python's line splitting changes the reference hash input.
 Ordinary newlines, carriage returns and tabs remain supported. Literal validation
 applies to raw RDF/JS assertions, Turtle parsing, templates, batch metadata, TriG
@@ -277,6 +277,9 @@ occurs. Unknown categories require an explicit policy permit.
 Offline fixtures contain only fictional identities. See
 [test/fixtures/README.md](test/fixtures/README.md) for the independent Python oracle.
 `@jeswr/pkg-memory/testing` exposes fixed fictional build options for consumer tests.
+Shipped demo code imports the same fictional options and in-memory port from
+`@jeswr/pkg-memory/demo`, which `./testing` re-exports, so applications never import a
+`/testing` entry point.
 
 The parity contract is checked against the five synthetic Python facts and the
 committed canonicalization edge cases. RDFlib 7.1.4 itself can choose different
@@ -443,13 +446,16 @@ including the string baseIRI overload, retain atomic behaviour. Each complete
 head/assertion/provenance/pubinfo envelope is validated once per graph; invalid shared
 assertions drop every user. Referenced batch source/entity graphs must also validate,
 including retraction context declared by `pkg:correspondenceBatch`, read with the
-same typed helper as the store. Malformed correspondence declarations still throw.
+same typed helper as the store. A nanopub with malformed metadata (a duplicated or
+missing head link, a head without the nanopub type, an unknown status, a malformed
+evidence annotation or correspondence declaration) is skipped with the exported fixed
+class `MALFORMED_METADATA` (`"MalformedMetadata"`); its IRI update links are still read.
 Only graphs referenced by retained nanopubs survive, including their batch graphs.
 Envelopes referencing a skipped nanopub ID as any graph name are also dropped with
 `SharedGraphWithSkipped`, transitively. No skipped head survives via sharing, so a
 nonempty retained result round-trips through the atomic serializer/parser.
 All-skipped input returns an empty dataset and nanopub list. Malformed TriG, absent
-heads and malformed metadata still throw. Reports contain only nanopub IDs and error
+heads and more heads than the cap still throw. Reports contain only nanopub IDs and error
 class names, never rejected values, datatypes or diagnostic messages. The
 validation error name defaults to `Error` for a non-Error throw or a falsy Error name.
 The supported literal parity set is unchanged (double/dateTimeStamp remain excluded).
@@ -477,7 +483,11 @@ matching fact held by another. Keep `skippedTargets` beside `affected`: like `af
 it is derived context, not serialized into RDF, so it is lost by serializing and parsing
 again or by copying fields by name. The list holds at most `MAX_SKIPPED_TARGETS`
 (10,000) IRIs; above that it is truncated, `skippedTargetsOverflow: true` is set and
-every retained nanopub counts as affected, in the parse and in any merge. It holds IRIs
+every retained nanopub counts as affected, in the parse and in any merge. A merge caps the
+union the same way: when it exceeds the maximum it is truncated (smallest first) and the
+overflow flag set. A merge applies the list to every nanopub of both inputs, including
+assertion-wide targets that a single parse applied only to the envelope it named, so
+`merge(a, a)` can mark more than `a.affected` did; this errs toward "might". It holds IRIs
 from skipped graphs, so treat it as untrusted data.
 
 Reports never echo a rejected IRI: a skipped head whose own IRI fails validation is
@@ -492,12 +502,20 @@ assertion), emptiness is tested on the cached snapshot, and classification store
 replacements per assertion, so work is linear in envelopes plus links however many
 envelopes share an assertion (assertion IDs are content hashes, so a restated fact
 always shares one). `replacedBy` lists at most `MAX_REPLACED_BY` (64) replacing IDs,
-the smallest in code-unit order; belief never depends on the truncated list. The only
-size cap is `MAX_CLASSIFIED_NANOPUBLICATIONS` (20,000 heads): the parsers refuse more
-before reading any graph and `classifyNanopublications` refuses more, both with the
-fixed error `Too many nanopublications`. `mergeNanopublications` has no cap, so a merge
+the smallest in code-unit order (a merge of each replacing group's sorted list that stops
+at the limit); belief never depends on the truncated list. Classification reads
+`supersedes` and `contradicts` once per (provenance graph, assertion) group, from its
+first member, ignoring repeated targets: every parsed or built member carries the same
+lists, but a hand-edited value whose members differ is classified by the first. Each
+nanopub still gets its own field arrays. The only size cap is
+`MAX_CLASSIFIED_NANOPUBLICATIONS` (20,000 heads): the parsers and builders refuse more
+before reading any graph and `classifyNanopublications` refuses more, all with
+`TooManyNanopublicationsError` (`code: "too-many-nanopublications"`, fixed message
+`Too many nanopublications`); match on the class or code, not the message. `mergeNanopublications` has no cap, so a merge
 of two parses can exceed it and then be refused by classification and projection.
-`ReferenceStore.addQuad` keeps language-tag de-duplication in a constant-time index.
+`ReferenceStore.addQuad` keeps language-tag de-duplication in a constant-time index. Every
+n3 add path goes through it except `Store.addAll` between two stores that share an
+entity index, which merges indexes directly; do not use that to combine reference stores.
 
 `createNanopubProvenanceReader(value)` returns a provenance lookup with a per-invocation
 batch graph cache. Use it when projecting many nanopubs; the uncached

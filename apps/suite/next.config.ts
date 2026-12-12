@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6.2-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { resolve } from "node:path";
 import type { NextConfig } from "next";
 
@@ -17,6 +18,20 @@ if (
   (process.env.VERCEL === "1" || process.env.GITHUB_WORKFLOW === "pages")
 )
   throw new Error("Sign-in diagnostics are for the MOB-07 test build only");
+
+/** pkg-memory (the Health knowledge view) is the only client code that imports these. */
+const PKG_MEMORY = /[\\/](?:pkg-memory|@jeswr[\\/]pkg-memory)[\\/]/;
+/**
+ * Maps pkg-memory's `node:crypto` to the sha1/sha256-only hash shim and its `node:url` to the
+ * `url` package. Any other client module that imports either keeps the `node:` request, so the
+ * build fails instead of handing it a partial shim (sst-21o7).
+ */
+export function browserNodeShims(browserCrypto: string) {
+  return (resource: { request: string; context?: string }) => {
+    if (!PKG_MEMORY.test(resource.context ?? "")) return;
+    resource.request = resource.request === "node:crypto" ? browserCrypto : "url";
+  };
+}
 
 const config: NextConfig = {
   // The live OIDC harness needs next dev for HTTP loopback. Keep its warmed route
@@ -42,19 +57,12 @@ const config: NextConfig = {
     if (!isServer) {
       config.plugins.push(new webpack.IgnorePlugin({ resourceRegExp: /^node:fs\/promises$/ }));
       // Webpack's scheme reader runs before aliases for Node-prefixed imports.
-      const browserCrypto = resolve(config.context, "src/lib/browser-node-crypto.ts");
       config.plugins.push(
         new webpack.NormalModuleReplacementPlugin(
           /^node:(crypto|url)$/,
-          (resource: { request: string }) => {
-            resource.request = resource.request === "node:crypto" ? browserCrypto : "url";
-          },
+          browserNodeShims(resolve(config.context, "src/lib/browser-node-crypto.ts")),
         ),
       );
-      config.resolve.alias = {
-        ...config.resolve.alias,
-        "node:url": "url",
-      };
     }
     // Univer lazy-loads one hyphenation pattern chunk per language (134 chunks, 10.8 MB). The
     // Suite never enables auto-hyphenation and Univer bundles en-us inline, so the bundled native

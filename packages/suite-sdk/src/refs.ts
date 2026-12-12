@@ -61,22 +61,40 @@ export interface DecodeRefOptions {
    * URL inside it: the same origin (scheme, host and port, so `http:` never passes for an
    * `https:` root), a path at or below the root's path on a segment boundary, no userinfo, and
    * no remaining segment that is a percent-encoded dot segment or contains an encoded `/` or `\`.
-   * A missing trailing slash on the root is added, so `/alice` scopes to `/alice/`.
+   * The root must already be in normal form (`new URL(within).href === within`, apart from a
+   * missing trailing slash): `https://pod.example/alice/../` or `https://POD.example/` throws
+   * rather than being silently normalised (here to the origin root, widening the scope), and
+   * so does a root segment holding `%2F` or `%5C`. A missing trailing slash on the root is added,
+   * so `/alice` scopes to `/alice/`.
+   *
+   * The check assumes the server percent-decodes a request path at most once, and strictly.
+   * Forms such as `..;`, overlong UTF-8 (`%c0%ae`) or double encoding (`%252e`) are ordinary
+   * names to such a server and are accepted; a server that decodes twice or loosely needs its
+   * own guard.
    */
   within?: string;
 }
 
-/** Normalises a storage root for `within`. @throws {TypeError} For anything but an http(s) root. */
+/** A path segment a server could read as `.`/`..` or as more than one segment once decoded. */
+const unsafeSegment = /^(?:\.|%2e){1,2}$|%2f|%5c/i;
+
+/**
+ * Parses a storage root for `within`. Only a root already in normal form is accepted (a bare
+ * origin may omit its `/`); a missing trailing slash is then added.
+ * @throws {TypeError} For anything but a normal-form http(s) root without userinfo, query,
+ *   fragment or a segment holding an encoded `/` or `\`.
+ */
 function storageRoot(within: string): URL {
   const root = assertHttpUrl(within);
   if (root.username || root.password || root.search || root.hash)
     throw new TypeError("within must be a storage root without userinfo, query or fragment");
+  if (root.href !== within && root.href !== `${within}/`)
+    throw new TypeError("within must be in normal form (new URL(within).href)");
+  if (root.pathname.split("/").some((segment) => unsafeSegment.test(segment)))
+    throw new TypeError("within must not hold an encoded slash or backslash");
   if (!root.pathname.endsWith("/")) root.pathname = `${root.pathname}/`;
   return root;
 }
-
-/** A path segment a server could read as `.`/`..` or as more than one segment once decoded. */
-const unsafeSegment = /^(?:\.|%2e){1,2}$|%2f|%5c/i;
 
 function isWithin(url: URL, root: URL): boolean {
   if (url.origin !== root.origin || url.username || url.password) return false;
@@ -93,7 +111,8 @@ function isWithin(url: URL, root: URL): boolean {
  * reference. URLs with userinfo never decode. Without `within`, a decoded URL can name any http(s) origin and scoping it to the
  * user's storage is the route's job; with `within`, a URL outside that storage root is refused.
  * @throws {RefError} For anything else, including a URL outside `within`; routes render 404.
- * @throws {TypeError} When `within` is not an http(s) URL, or has userinfo, a query or a fragment.
+ * @throws {TypeError} When `within` is not a normal-form http(s) URL, or has userinfo, a query,
+ *   a fragment or a segment holding an encoded `/` or `\`.
  */
 export function decodeRef(ref: string, options: DecodeRefOptions = {}): string {
   const root = options.within === undefined ? undefined : storageRoot(options.within);

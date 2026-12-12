@@ -40,6 +40,9 @@ import {
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const ROOT = "https://alice.demo.pod/";
 const NOW = "2026-10-29T12:00:00.000Z";
 const photo: Photo = {
@@ -74,11 +77,18 @@ function setup() {
     if (failure) return new Response(null, { status: failure });
     return pod.fetch(input, init);
   };
-  return { pod, failures, writes, fetch, io: photoDataStorage(fetch, ROOT) };
+  return {
+    pod,
+    failures,
+    writes,
+    fetch,
+    io: photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly }),
+  };
 }
 async function upload(io: ReturnType<typeof photoDataStorage>, id = "one", stripLocation = true) {
   const outcomes = await uploadFiles(io, [{ name: `${id}.png`, original: png }], {
     verifyDestination: async () => true,
+    confirmWrite: async () => true,
     encoder,
     stripLocation,
     now: NOW,
@@ -189,7 +199,7 @@ describe("Photos library and shared reads", () => {
     for (const value of [null, "", 'W/"weak"']) expect(() => requireEtag(value)).toThrow("ETag");
     expect(requireEtag('"strong"')).toBe('"strong"');
     expect(dayGroups([])).toEqual([]);
-    expect(await listLibrary(photoStorage(fetch, ROOT))).toEqual({
+    expect(await listLibrary(photoStorage(fetch, ROOT, { verifyDestination: ownerOnly }))).toEqual({
       items: [],
       failures: [],
       groups: [],
@@ -262,7 +272,7 @@ describe("Photos album operations", () => {
 describe("Photos preference adapter", () => {
   it("creates, deduplicates and conditionally updates favourites and isolates accounts", async () => {
     const { io, fetch, pod, failures, writes } = setup();
-    const store = preferenceStore(fetch, ROOT);
+    const store = preferenceStore(fetch, ROOT, ownerOnly);
     expect(await store.read()).toEqual({ favourites: [], etag: null, exists: false });
     await io.ensureContainers([""]);
     const ref = `${io.root}items/one.ttl#it`;
@@ -275,7 +285,7 @@ describe("Photos preference adapter", () => {
     await expect(store.write({ ...stale, etag: null })).rejects.toThrow("ETag");
     const second = createDemoPod({ root: "https://bob.demo.pod/" });
     expect(
-      (await preferenceStore(second.fetch, "https://bob.demo.pod/").read()).favourites,
+      (await preferenceStore(second.fetch, "https://bob.demo.pod/", ownerOnly).read()).favourites,
     ).toEqual([]);
     const prefUrl = `${io.root}preferences.json`;
     await pod.fetch(prefUrl, {
@@ -316,7 +326,7 @@ describe("Photos trash adapter", () => {
     const { io, fetch } = setup();
     expect(await listTrash(io)).toEqual({ items: [], failures: [] });
     const url = await upload(io);
-    const store = preferenceStore(fetch, ROOT);
+    const store = preferenceStore(fetch, ROOT, ownerOnly);
     await setFavourites(store, [`${url}#it`], true);
     const album = await createAlbum(io, "Garden", NOW);
     await saveAlbum(io, changeMembers(album, [`${url}#it`], true));
@@ -367,6 +377,7 @@ describe("Photos upload orchestration", () => {
       ],
       {
         verifyDestination: async () => true,
+        confirmWrite: async () => true,
         encoder,
         now: NOW,
         stripLocation: true,
@@ -380,6 +391,7 @@ describe("Photos upload orchestration", () => {
     expect(
       await uploadFiles(io, [], {
         verifyDestination: async () => true,
+        confirmWrite: async () => true,
         encoder,
         now: NOW,
         stripLocation: false,
@@ -395,6 +407,7 @@ describe("Photos upload orchestration", () => {
       (
         await uploadFiles(io, [{ name: "a.png", original: png }], {
           verifyDestination: async () => true,
+          confirmWrite: async () => true,
           encoder,
           now: NOW,
           stripLocation: false,
@@ -408,6 +421,7 @@ describe("Photos upload orchestration", () => {
       (
         await uploadFiles(io, [{ name: "b.png", original: png }], {
           verifyDestination: async () => true,
+          confirmWrite: async () => true,
           encoder,
           now: NOW,
           stripLocation: false,
@@ -421,6 +435,7 @@ describe("Photos upload orchestration", () => {
       (
         await uploadFiles(io, [{ name: "collision.png", original: png }], {
           verifyDestination: async () => true,
+          confirmWrite: async () => true,
           encoder,
           now: NOW,
           stripLocation: false,
@@ -435,6 +450,7 @@ describe("Photos upload orchestration", () => {
       (
         await uploadFiles(io, [{ name: "c.png", original: png }], {
           verifyDestination: async () => true,
+          confirmWrite: async () => true,
           encoder,
           now: NOW,
           stripLocation: false,
@@ -454,6 +470,7 @@ describe("Photos upload orchestration", () => {
       (
         await uploadFiles(io, [{ name: "d.png", original: png }], {
           verifyDestination: async () => true,
+          confirmWrite: async () => true,
           encoder,
           now: NOW,
           stripLocation: false,
@@ -487,7 +504,7 @@ it("seeds a small realistic demo through the adapters once and preserves a user'
     "Garden",
     "Ghent trip",
   ]);
-  expect((await preferenceStore(fetch, ROOT).read()).favourites).toHaveLength(2);
+  expect((await preferenceStore(fetch, ROOT, ownerOnly).read()).favourites).toHaveLength(2);
   expect(library.items.some((item) => item.exif.location)).toBe(true);
   await ensureSample({ ...session });
   expect((await listLibrary(io)).items).toHaveLength(13);
@@ -510,10 +527,11 @@ it("does not delete binary writes without ownership validators or after an unkno
       return new Response(null, { status: 500 });
     return response;
   };
-  const io = photoDataStorage(fetch, ROOT);
+  const io = photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly });
   for (const id of ["missing-validator", "weak-validator"]) {
     const result = await uploadFiles(io, [{ name: "photo.png", original: png }], {
       verifyDestination: async () => true,
+      confirmWrite: async () => true,
       encoder,
       stripLocation: false,
       now: NOW,
@@ -531,6 +549,7 @@ it("does not delete binary writes without ownership validators or after an unkno
   another.failures.set(`PUT ${another.io.root}originals/pre-existing.png`, 500);
   const result = await uploadFiles(another.io, [{ name: "photo.png", original: png }], {
     verifyDestination: async () => true,
+    confirmWrite: async () => true,
     encoder,
     stripLocation: false,
     now: NOW,

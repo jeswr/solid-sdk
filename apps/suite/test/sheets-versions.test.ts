@@ -281,6 +281,83 @@ describe("JSON spreadsheet versions", () => {
   });
 });
 
+// AUTHORED-BY Claude Opus 5.5
+describe("deleting a version (pr564 F7)", () => {
+  it("deletes the sidecar then the snapshot, both conditionally, and refuses a renamed one", async () => {
+    const h = await fixture();
+    await h.history.capture("Keep");
+    await h.history.capture("Drop");
+    const versions = await h.history.list();
+    const drop = required(versions.find((v) => v.name === "Drop"));
+    // A rename elsewhere changes the sidecar ETag: the listed one no longer matches.
+    await h.history.name(drop, "Renamed");
+    await expect(h.history.remove(drop)).rejects.toThrow("412");
+    const renamed = required((await h.history.list()).find((v) => v.name === "Renamed"));
+    h.calls.length = 0;
+    await h.history.remove(renamed);
+    const deletes = h.calls.filter((c) => c.method === "DELETE");
+    expect(deletes.map((c) => c.url)).toEqual([
+      renamed.url,
+      renamed.url.replace(".meta.json", ".json"),
+    ]);
+    expect(deletes.every((c) => c.headers.has("if-match"))).toBe(true);
+    expect((await h.history.list()).map((v) => v.name)).toEqual(["Keep"]);
+  });
+
+  it.each([
+    404, 410,
+  ])("deletes just the sidecar when the snapshot is already gone (%i)", async (status) => {
+    const h = await fixture();
+    await h.history.capture("Keep");
+    await h.history.capture("Orphaned");
+    const orphaned = required((await h.history.list()).find((v) => v.name === "Orphaned"));
+    const snapshotUrl = orphaned.url.replace(".meta.json", ".json");
+    h.setHook((call) =>
+      call.method === "HEAD" && call.url === snapshotUrl
+        ? new Response(null, { status })
+        : undefined,
+    );
+    h.calls.length = 0;
+    await h.history.remove(orphaned);
+    h.setHook(() => undefined);
+    const deletes = h.calls.filter((c) => c.method === "DELETE");
+    expect(deletes.map((c) => c.url)).toEqual([orphaned.url]);
+    expect(deletes[0]?.headers.get("if-match")).toBe(orphaned.etag);
+    expect((await h.history.list()).map((v) => v.name)).toEqual(["Keep"]);
+  });
+
+  it("keeps the sidecar when the snapshot check fails for another reason", async () => {
+    const h = await fixture();
+    await h.history.capture("One");
+    const version = required((await h.history.list())[0]);
+    h.setHook((call) => (call.method === "HEAD" ? new Response(null, { status: 503 }) : undefined));
+    await expect(h.history.remove(version)).rejects.toThrow("503");
+    h.setHook(() => undefined);
+    expect(h.calls.filter((c) => c.method === "DELETE")).toEqual([]);
+    expect((await h.history.list()).map((v) => v.name)).toEqual(["One"]);
+  });
+
+  it("refuses view-only histories, foreign URLs and versions without a strong ETag", async () => {
+    const h = await fixture();
+    await h.history.capture("One");
+    const version = required((await h.history.list())[0]);
+    const viewer = createVersionHistory({
+      fetch: h.fetch,
+      container: h.book.container,
+      readOnly: true,
+    });
+    await expect(viewer.remove(version)).rejects.toThrow("View-only");
+    await expect(
+      h.history.remove({ ...version, url: `${h.book.container}workbook.json` }),
+    ).rejects.toThrow("Invalid spreadsheet version URL");
+    await expect(h.history.remove({ ...version, etag: 'W/"weak"' })).rejects.toThrow("strong ETag");
+    h.setHook((call) => (call.method === "HEAD" ? new Response(null, { status: 200 }) : undefined));
+    await expect(h.history.remove(version)).rejects.toThrow("strong ETag");
+    h.setHook(() => undefined);
+    expect(h.calls.filter((c) => c.method === "DELETE")).toEqual([]);
+  });
+});
+
 describe("orphan snapshot sweep (pr564 F7)", () => {
   const Day = 24 * 60 * 60 * 1000;
   const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -432,7 +509,7 @@ describe("workbook save hooks", () => {
       h.service.save(h.book.container, snapshot("Failed"), h.book.version),
     ).rejects.toMatchObject({ status: 503 });
     expect(h.calls.filter((c) => c.method === "PUT" && c.url.startsWith(h.root))).toHaveLength(2);
-    expect(h.calls.some((c) => c.url === h.root)).toBe(false);
+    expect(h.calls.some((c) => c.method === "GET" && c.url === h.root)).toBe(false);
 
     h.calls.length = 0;
     h.setHook(() => undefined);
@@ -452,6 +529,21 @@ describe("workbook save hooks", () => {
     expect(h.calls.filter((c) => c.method === "PUT" && c.url.startsWith(h.root))).toHaveLength(2);
     await settlePrune(h);
     expect(h.calls.filter((c) => c.method === "GET" && c.url === h.root)).toHaveLength(1);
+  });
+
+  it("keeps a save that captured a version when its background prune fails", async () => {
+    const h = await fixture();
+    h.calls.length = 0;
+    // The prune's listing of versions/ fails; the save has already returned by then.
+    h.setHook((c) =>
+      c.method === "GET" && c.url === h.root ? new Response(null, { status: 500 }) : undefined,
+    );
+    const saved = await h.service.save(h.book.container, snapshot("Saved"), h.book.version);
+    expect(h.calls.filter((c) => c.method === "PUT" && c.url.startsWith(h.root))).toHaveLength(2);
+    await settlePrune(h);
+    h.setHook(() => undefined);
+    expect(saved.metadata.title).toBeDefined();
+    expect(await h.history.list()).toHaveLength(1);
   });
 
   it("never prunes the copy it just captured, even when a skewed clock makes it the oldest (pr564 F6)", async () => {
@@ -548,7 +640,7 @@ describe("workbook save hooks", () => {
     const saved = await h.service.save(h.book.container, current, h.book.version);
     h.setHook(() => undefined);
     expect((await h.storage.loadSnapshot(h.book.container)).value).toEqual(current);
-    expect(h.calls.some((c) => c.url === h.root)).toBe(false);
+    expect(h.calls.some((c) => c.method === "GET" && c.url === h.root)).toBe(false);
 
     h.calls.length = 0;
     const history = required(h.service.versions?.(h.book.container));

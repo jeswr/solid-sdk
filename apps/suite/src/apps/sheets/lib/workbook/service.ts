@@ -75,6 +75,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         author: options.webId,
         now,
         readOnly: !own,
+        verifyAccess: own,
       });
       histories.set(container, history);
     }
@@ -506,6 +507,14 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         ? options.fetch
         : (input, init) => publicFetch(input, { ...init, credentials: "omit" });
       const instanceId = isInstanceId(snapshot.id) ? snapshot.id : undefined;
+      // A shared workbook lives in another pod: read its snapshot over the same transport
+      // as the log, or the pod-scoped storage refuses it and a restore is never noticed
+      // (sst-yb8x D4).
+      const currencyStorage = own ? storage : createSheetStorage(transport, container);
+      const snapshotUrl = workbookLayout(container).snapshot;
+      // The ETag of the last snapshot that named this instance: a HEAD that still answers
+      // it skips the full GET, parse and validation (sst-yb8x D3).
+      let currentEtag: string | null = null;
       const collaboration = new WorkbookCollaboration(
         new URL(instanceId ? `collab/${encodeURIComponent(instanceId)}/` : "collab/", container)
           .href,
@@ -517,8 +526,16 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
           workbook: container,
           async currency() {
             try {
-              const { id } = (await storage.loadSnapshot(container)).value;
-              return id === instanceId ? "current" : "replaced";
+              if (currentEtag !== null) {
+                const etag = await currencyStorage.headEtag(snapshotUrl);
+                if (etag === currentEtag) return "current";
+              }
+              const loaded = await currencyStorage.loadSnapshot(container);
+              const current = loaded.value.id === instanceId;
+              // Only a strong ETag identifies the bytes; a weak one is never trusted here.
+              currentEtag =
+                current && /^"[^"\r\n]*"$/.test(String(loaded.etag)) ? loaded.etag : null;
+              return current ? "current" : "replaced";
             } catch (error) {
               if (hasStatus(error, 404) || hasStatus(error, 410)) return "missing";
               throw error;

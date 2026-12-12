@@ -1,11 +1,20 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
-import { toast } from "@jeswr/suite-ui";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+  toast,
+} from "@jeswr/suite-ui";
 /** The shell's SyncSheet and ConflictDialog, wired to the active account's outbox. */
 import { ConflictDialog, type SyncConflict, SyncSheet } from "@jeswr/suite-ui/sync";
 import { useState } from "react";
-import { useOutbox } from "./offline-provider";
+import { useDeferredDiscard, useOutbox } from "./offline-provider";
 import { useSyncSnapshot } from "./online";
 
 export function ShellSyncSheet({
@@ -15,10 +24,13 @@ export function ShellSyncSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  // Records waiting out their discard Undo window are already left out (see useDeferredDiscard).
   const snapshot = useSyncSnapshot();
   const outbox = useOutbox();
   const [conflict, setConflict] = useState<SyncConflict | null>(null);
   const [deciding, setDeciding] = useState(false);
+  const [discarding, setDiscarding] = useState<{ id: string; conflict: boolean } | null>(null);
+  const { schedule } = useDeferredDiscard();
   const failed = () => toast("Couldn't sync this change. It is still saved on this device.");
   return (
     <>
@@ -34,6 +46,10 @@ export function ShellSyncSheet({
           setConflict(found);
           setDeciding(true);
         }}
+        onDiscard={(id) => {
+          const found = snapshot.unreadable?.find((record) => record.id === id);
+          if (found) setDiscarding(found);
+        }}
       />
       <ConflictDialog
         open={deciding}
@@ -44,6 +60,33 @@ export function ShellSyncSheet({
           if (conflict) void outbox.resolve(conflict.id, strategy).catch(failed);
         }}
       />
+      {discarding && (
+        // Controlled with no trigger: it only ever asks to close.
+        <AlertDialog open onOpenChange={() => setDiscarding(null)}>
+          <AlertDialogContent>
+            <AlertDialogTitle>
+              {discarding.conflict
+                ? "Discard this unreadable conflict?"
+                : "Discard this unreadable change?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Its saved details can't be read, so it can't be sent to your storage. Discarding
+              removes it from this device. Nothing in your storage changes.
+            </AlertDialogDescription>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep it</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  schedule(discarding.id, discarding.conflict);
+                  setDiscarding(null);
+                }}
+              >
+                Discard
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </>
   );
 }
