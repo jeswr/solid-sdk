@@ -143,6 +143,65 @@ describe("share notifications", () => {
     expect(mem.calls).toEqual([]);
   });
 
+  for (const operation of ["setGrants", "addGrant"] as const) {
+    it(`${operation} keeps the original notifier, message, principal and role during I/O`, async () => {
+      const mem = memoryAccess();
+      mem.attach(resource, await fixture("wac"));
+      const grant = selection();
+      const notifier = vi.fn(async () => ok);
+      const replacement = vi.fn(async () => ok);
+      const expected = { ...(await readGrants(resource, mem.options)) };
+      const options = {
+        ...mem.options,
+        webId: owner,
+        notify: true,
+        message: "Original",
+        notifier,
+        expected,
+      };
+      mem.intercept(() => {
+        options.notifier = replacement;
+        options.message = "Changed";
+        expected.version = "different" as typeof expected.version;
+        Object.assign(grant.agent, { id: carol });
+        grant.role = "editor";
+      });
+      const result =
+        operation === "setGrants"
+          ? await setGrants([resource], [manager, grant], options)
+          : await addGrant([resource], grant, options);
+      expect(result.applied).toEqual([resource]);
+      expect(notifier).toHaveBeenCalledExactlyOnceWith(
+        bob,
+        expect.objectContaining({
+          actor: owner,
+          content: "Original",
+          summary: "Shared with you as viewer",
+        }),
+      );
+      expect(replacement).not.toHaveBeenCalled();
+      const after = await readGrants(resource, mem.options);
+      expect(after.grants).toContainEqual(
+        expect.objectContaining({ agent: selection().agent, role: "viewer" }),
+      );
+    });
+
+    it(`${operation} ignores a late opt-in`, async () => {
+      const mem = memoryAccess();
+      mem.attach(resource, await fixture("wac"));
+      const options = { ...mem.options, webId: owner, notify: false };
+      mem.intercept(() => {
+        options.notify = true;
+      });
+      const result =
+        operation === "setGrants"
+          ? await setGrants([resource], [manager, selection()], options)
+          : await addGrant([resource], selection(), options);
+      expect(result.applied).toEqual([resource]);
+      expect(result.notification).toEqual({ requested: false, delivered: false });
+    });
+  }
+
   it("delivers a removal only after the batch, separating a committed write from delivery failure", async () => {
     const mem = memoryAccess();
     const stale = `${folder}stale`;
@@ -271,6 +330,49 @@ describe("share notifications", () => {
   });
 
   for (const model of ["wac", "acp"] as const) {
+    it(`${model} reports a scoped downgrade as a change to an existing direct role`, async () => {
+      const mem = memoryAccess(model);
+      mem.attach(folder, await fixture(model, folder, [manager, selection("manager")], true));
+      const notifier = vi.fn(async () => ok);
+      const options = {
+        ...mem.options,
+        kind: "folder" as const,
+        webId: owner,
+        notify: true,
+        notifier,
+      };
+      const expected = await readScopedGrants(folder, options);
+      const result = await setScopedGrants(
+        folder,
+        { folder: expected.folder, contents: [manager, selection("viewer")] },
+        { ...options, expected },
+      );
+      expect(result.applied).toEqual([folder]);
+      expect(result.notification.deliveries).toMatchObject([
+        {
+          agent: bob,
+          scope: "contents",
+          outcome: "changed",
+          previousRole: "manager",
+          role: "viewer",
+        },
+      ]);
+      expect(notifier).toHaveBeenCalledExactlyOnceWith(
+        bob,
+        expect.objectContaining({
+          summary:
+            "Shared with you as viewer (direct role on this folder’s contents changed from manager)",
+        }),
+      );
+      const after = await readScopedGrants(folder, options);
+      expect(after.folder).toContainEqual(
+        expect.objectContaining({ agent: selection().agent, role: "manager" }),
+      );
+      expect(after.contents).toContainEqual(
+        expect.objectContaining({ agent: selection().agent, role: "viewer" }),
+      );
+    });
+
     it(`${model} announces only changed scopes, including two different outcomes for one person`, async () => {
       const mem = memoryAccess(model);
       mem.attach(folder, await fixture(model, folder, [manager], true));

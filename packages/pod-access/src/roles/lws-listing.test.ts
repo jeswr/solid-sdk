@@ -65,6 +65,45 @@ describe("explicit partial LWS listings", () => {
     expect(s.storage.read).toHaveBeenCalledTimes(MAX_LWS_REQUESTS);
   });
 
+  it("caps the grant display without limiting a strict read or accepting a truncated baseline", async () => {
+    const s = await lwsSetup();
+    for (let i = 0; i <= MAX_LWS_REQUESTS; i++) await s.seed();
+    const snapshot = await readLwsGrants(s.target, { ...s.options, ...allowPartial });
+    expect(snapshot).toMatchObject({ partial: true, truncated: true, issues: [] });
+    expect(snapshot.grants).toHaveLength(MAX_LWS_REQUESTS);
+    expect(s.storage.read).toHaveBeenCalledTimes(MAX_LWS_REQUESTS);
+    const strict = await readLwsGrants(s.target, s.options);
+    expect(strict.grants).toHaveLength(MAX_LWS_REQUESTS + 1);
+    expect(strict.version).not.toBe(snapshot.version);
+    const result = await setLwsGrants([s.target], [], { ...s.options, expected: snapshot });
+    expect(result.failed).toMatchObject([{ error: { code: "conflict" } }]);
+    expect(s.storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("stops a stream of duplicate grants at the issue limit and preserves the known role", async () => {
+    const s = await lwsSetup();
+    const id = await s.seed();
+    let yielded = 0;
+    s.storage.listAll.mockImplementation(async function* (url) {
+      for await (const entry of s.memory.listAll(url)) {
+        for (let i = 0; i < MAX_LWS_REQUESTS + 5; i++) {
+          yielded++;
+          yield entry;
+        }
+      }
+    });
+    const snapshot = await readLwsGrants(s.target, { ...s.options, ...allowPartial });
+    expect(snapshot).toMatchObject({
+      partial: true,
+      truncated: true,
+      grants: [{ source: id, role: "viewer" }],
+    });
+    expect(snapshot.issues).toHaveLength(MAX_LWS_REQUESTS);
+    expect(snapshot.issues[0]).toEqual({ id, reason: "duplicate" });
+    expect(yielded).toBe(MAX_LWS_REQUESTS + 2);
+    expect(s.storage.read).toHaveBeenCalledTimes(1);
+  });
+
   it("distinguishes a duplicate at the record limit from another unread request", async () => {
     const s = await lwsSetup();
     for (let i = 0; i < MAX_LWS_REQUESTS; i++)
@@ -84,6 +123,23 @@ describe("explicit partial LWS listings", () => {
       issues: [{ id: listing.requests[0]?.id, reason: "duplicate" }],
     });
     expect(s.storage.read).toHaveBeenCalledTimes(MAX_LWS_REQUESTS);
+  });
+
+  it("reports truncation if a page fails just as the issue budget is exhausted", async () => {
+    const s = await lwsSetup();
+    await s.seed();
+    s.storage.listAll.mockImplementation(async function* (url) {
+      for await (const entry of s.memory.listAll(url))
+        for (let i = 0; i <= MAX_LWS_REQUESTS; i++) yield entry;
+      throw new Error("page failed");
+    });
+    const snapshot = await readLwsGrants(s.target, { ...s.options, ...allowPartial });
+    expect(snapshot).toMatchObject({
+      partial: true,
+      truncated: true,
+      grants: [{ role: "viewer" }],
+    });
+    expect(snapshot.issues).toHaveLength(MAX_LWS_REQUESTS);
   });
 
   it("bounds invalid members even when they would never consume the read budget", async () => {

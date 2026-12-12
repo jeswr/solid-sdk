@@ -26,8 +26,9 @@ const LWS = "https://www.w3.org/ns/lws#";
 const CONTEXT = "https://www.w3.org/ns/lws/v1";
 const PUBLIC = "http://xmlns.com/foaf/0.1/Agent";
 const MEDIA = "application/lws+json";
-/** Maximum members read from the requester-writable service by either tolerant API. */
-export const MAX_LWS_REQUESTS = 100;
+/** Separate bounds on member reads and issues for both service display listings. */
+const MAX_LWS_RECORDS = 100;
+export const MAX_LWS_REQUESTS = MAX_LWS_RECORDS;
 const ACTIONS = { read: "read", modify: "write", create: "append", delete: "delete" } as const;
 const BUILD_ACTIONS = {
   read: "read",
@@ -308,7 +309,7 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
     try {
       for await (const entry of storage.listAll(endpoint)) {
         // Unusable members must also be bounded, even when no records can be read.
-        if (type === "AccessRequest" && issues.length >= MAX_LWS_REQUESTS) {
+        if (issues.length >= MAX_LWS_RECORDS) {
           truncated = true;
           break;
         }
@@ -327,7 +328,7 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
           issues.push({ id, reason: "duplicate" });
           continue;
         }
-        if (type === "AccessRequest" && records.length >= MAX_LWS_REQUESTS) {
+        if (records.length >= MAX_LWS_RECORDS) {
           truncated = true;
           break;
         }
@@ -339,7 +340,8 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
       }
     } catch (error) {
       if (!records.length) throw error;
-      issues.push({ reason: "listing-failed" });
+      if (issues.length >= MAX_LWS_RECORDS) truncated = true;
+      else issues.push({ reason: "listing-failed" });
     }
     return { records, issues, truncated, partial: truncated || issues.length > 0 };
   }

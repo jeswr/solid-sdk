@@ -19,6 +19,11 @@ function notice(change: Announcement): NotificationDraft {
   const scope = scopes[change.scope];
   if (change.outcome === "granted")
     return shareNotification(change.url, `${change.role} (direct role on ${scope})`);
+  if (change.outcome === "changed")
+    return shareNotification(
+      change.url,
+      `${change.role} (direct role on ${scope} changed from ${change.previousRole})`,
+    );
   // A direct removal says nothing about group/public access or descendants' own documents.
   let summary = `Your direct ${change.role} role on ${scope} was removed.`;
   if (change.outcome === "inherited")

@@ -41,12 +41,9 @@ export type AccessRequestEntry =
       targets?: string[];
       /** Recognised modes per original ODRL target, including class IRIs, before projection. */
       modesByTarget?: Record<string, RequestMode[]>;
-      /** Every requested mode, across all data types. */
+      /** All requested modes, including those on explicit resources. */
       modes: RequestMode[];
-      /**
-       * Modes per requested data type. A rule that targets a data type applies to that type
-       * only; a rule with any other target applies to every requested type.
-       */
+      /** Only rules targeting this type (including known aliases) authorize its registrations. */
       modesByType: Record<string, RequestMode[]>;
       requestedDuration?: string;
       expiresAt?: string;
@@ -193,10 +190,8 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
     for (const type of dataTypes) {
       const canonical = canonicalize(type);
       const own = new Set<RequestMode>();
-      for (const rule of rules) {
-        const typed = declared.size === 0 || declared.has(rule.target);
-        if (!typed || canonical === rule.target) own.add(rule.mode);
-      }
+      // Resource permissions are display-only. Never spread them across a class's instances.
+      for (const rule of rules) if (canonical === rule.target) own.add(rule.mode);
       if (own.size > 0) modesByType[type] = [...own];
     }
     const entry: AccessRequestEntry = {

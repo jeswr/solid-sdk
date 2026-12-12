@@ -21,6 +21,7 @@ import {
   type GrantSnapshot,
   grantsWithRoles,
   isRoleError,
+  readAccessModes,
   readGrants,
   removeGrant,
   setGrants,
@@ -381,12 +382,22 @@ for (const model of ["wac", "acp"] as const)
     failComments = true;
     const notifier = vi.fn(async () => ({ delivered: true, inbox: "https://bob.example/inbox/" }));
     const notifying = { ...options, notify: true, notifier };
-    expect(
-      (await removeGrant([resource], selection().agent, notifying)).failed[0]?.error,
-    ).toMatchObject({ code: "conflict" });
+    const partial = await removeGrant([resource], selection().agent, notifying);
+    expect(partial.failed[0]?.error).toMatchObject({ code: "conflict" });
+    expect(partial.applied).toEqual([]);
+    expect(partial.notification.deliveries).toEqual([]);
+    // The direct resource role is already gone, while the container still allows Append.
+    expect((await readAccessModes(resource, mem.options)).resource).not.toContainEqual(
+      expect.objectContaining({ agent: selection().agent }),
+    );
+    const append = { agent: selection().agent, modes: ["append"] };
+    expect((await readAccessModes(comments, mem.options)).resource).toContainEqual(append);
     failComments = false;
-    expect((await removeGrant([resource], selection().agent, notifying)).failed).toEqual([]);
-    // The failed URL never announces, and a retry only cleans up comments.
+    const retry = await removeGrant([resource], selection().agent, notifying);
+    expect(retry.applied).toEqual([resource]);
+    expect(retry.notification.deliveries).toEqual([]);
+    expect((await readAccessModes(comments, mem.options)).resource).not.toContainEqual(append);
+    // An Append-only row alone cannot establish a prior role on this resource.
     expect(notifier).not.toHaveBeenCalled();
     expect(mem.writes().filter((w) => w.url === endpoint)).toHaveLength(2);
     const count = mem.writes().length;

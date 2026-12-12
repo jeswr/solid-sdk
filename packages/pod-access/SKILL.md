@@ -117,7 +117,11 @@ Share notifications run after all writes, for applied URLs and changed WebID rol
 fetch (foreign origins). `setGrants` and `addGrant` report new or changed roles. For
 `removeGrant` and `setScopedGrants`, also check `ShareDelivery.scope` and `outcome`.
 `role` names the new direct grant for `granted` or the former direct role for `removed`
-and `inherited`. Report any remaining inherited access from ancestor modes, including
+and `inherited`. Use `changed` with `previousRole` and the replacement `role` for direct
+role changes, including downgrades. Copy options, expected versions and recipients
+before the first read. If a removal commits before the comments write fails, neither
+the failed URL nor a comments-only retry announces a resource role. Never infer one
+from comments access alone. Report any remaining inherited access from ancestor modes, including
 partial modes without a role. Keep folder and contents notices separate, and unchanged
 or inherited-only rows silent. Delivery failures are values in `notification.deliveries`.
 `./requests-solid` `request()` is the only request sender: session `fetch` only inside the targets'
@@ -304,9 +308,10 @@ later one. A finish racing a revoke can still re-apply one target: revoke again 
 
 Readable `listRequests` entries carry `declaredDataTypes` for explicit classes, `targets`
 for the other original ODRL targets, and `modesByTarget` for each original IRI, including
-classes. Use them for display. Keep the existing `dataTypes` fallback and `modesByType`
-projection for approval, record matching and Type Index resolution. Never add mixed-offer
-resource URLs to the approvable classes. Reject ambiguous policies and ambiguous target or
+classes. Use them for display. Keep the `dataTypes` fallback for offers without declarations.
+For approval and record matching, `modesByType` includes only rules targeting that class
+or a known alias. Never spread explicit resource permissions onto declared classes or add
+mixed-offer resource URLs to the approvable classes. Reject ambiguous policies and ambiguous target or
 action values on one permission. Deduplicate repeated rules for display.
 
 Public profile UIs reuse exported `publicHttpsUrl(url)` and `publicTransport(publicFetch, signal?)`.

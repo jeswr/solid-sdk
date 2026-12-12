@@ -654,16 +654,18 @@ export async function setGrants(
   grants: RoleGrant[],
   options: SetGrantsOptions,
 ): Promise<SetGrantsResult> {
-  requireNotifier(options);
+  const mutation = { ...options };
+  if (mutation.expected) mutation.expected = { ...mutation.expected };
+  requireNotifier(mutation);
+  const selected = grants.map(copyGrant);
   const seen = new Set<string>();
-  for (const grant of grants) {
-    validateMetadata(grant);
+  for (const grant of selected) {
     const key = `${agentKey(grant.agent)}:${grant.inherited}:${grant.inherited ? grant.source : ""}`;
     if (seen.has(key)) throw roleError("invalid-response", "", "Duplicate role grant");
     seen.add(key);
   }
-  return applyBatch(urls, options, (url, announcements) =>
-    prepare(url, grants, options, undefined, (a) => announcements.push(a)),
+  return applyBatch(urls, mutation, (url, announcements) =>
+    prepare(url, selected, mutation, undefined, (a) => announcements.push(a)),
   );
 }
 /** Deliver the batch's announcements once every write has run; failures stay values. */
@@ -682,6 +684,12 @@ async function announced(
 function validateMetadata(grant: RoleGrant): void {
   if (grant.expiresAt !== undefined || grant.purpose !== undefined)
     throw roleError("unsupported", "", "WAC/ACP cannot express expiresAt or purpose");
+}
+/** Bind role and recipient before the first read. No mutable metadata is supported. */
+function copyGrant(input: RoleGrant): RoleGrant {
+  const grant = { ...input, agent: { ...input.agent } };
+  validateMetadata(grant);
+  return grant;
 }
 async function prepareAgent(
   url: string,
@@ -787,13 +795,14 @@ export async function addGrant(
   grant: RoleGrant,
   options: GrantMutationOptions,
 ): Promise<SetGrantsResult> {
-  validateMetadata(grant);
-  requireNotifier(options);
-  return applyBatch(urls, options, async (url, announcements) => {
-    const writes = await prepareAgent(url, grant.agent, options, grant);
+  const mutation = { ...options };
+  const selected = copyGrant(grant);
+  requireNotifier(mutation);
+  return applyBatch(urls, mutation, async (url, announcements) => {
+    const writes = await prepareAgent(url, selected.agent, mutation, selected);
     // addGrant only writes when it adds or raises this agent's role.
-    if (writes.length && announceable(grant.agent, options.webId))
-      announcements.push({ url, agent: grant.agent.id, role: grant.role });
+    if (writes.length && announceable(selected.agent, mutation.webId))
+      announcements.push({ url, agent: selected.agent.id, role: selected.role });
     return writes;
   });
 }
@@ -1079,13 +1088,15 @@ async function prepareScoped(
       // row includes the direct contribution that this edit may just have removed.
       const remaining = !next && inherited.get(key);
       const inheritedRole = remaining && role(remaining, snapshot.model, options);
+      const previousRole = before && next && role(before, snapshot.model, options);
       announcements.push({
         url,
         agent: agent.id,
         scope,
         // desiredScope refuses changes to unprojectable direct rules.
         role: role((next ?? before) as Row, snapshot.model, options) as Role,
-        outcome: next ? "granted" : remaining ? "inherited" : "removed",
+        outcome: previousRole ? "changed" : next ? "granted" : remaining ? "inherited" : "removed",
+        ...(previousRole && { previousRole }),
         ...(inheritedRole && { inheritedRole }),
       });
     }
@@ -1118,8 +1129,7 @@ export async function setScopedGrants(
   for (const scope of SCOPES) {
     const seen = new Set<string>();
     for (const input of selection[scope]) {
-      const grant = { ...input, agent: { ...input.agent } };
-      validateMetadata(grant);
+      const grant = copyGrant(input);
       // Comments need a comments container, which this path refuses.
       if (grant.role === "commenter" && !grant.inherited)
         throw roleError("unsupported", url, "Folder and contents roles cannot grant Commenter");

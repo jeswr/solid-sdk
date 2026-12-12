@@ -116,7 +116,9 @@ export interface ShareDelivery {
   role: Role;
   /** Present on removeGrant and setScopedGrants. "inherited" means a direct role was
    * removed but the same WebID still has inherited permissions in that scope. */
-  outcome?: "granted" | "removed" | "inherited";
+  outcome?: "granted" | "changed" | "removed" | "inherited";
+  /** Former direct role when an existing scoped grant changes to another role. */
+  previousRole?: Role;
   scope?: "resource" | "folder-and-contents" | "folder" | "contents";
   /** The remaining inherited role, when those permissions express a role. */
   inheritedRole?: Role;

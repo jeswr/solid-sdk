@@ -108,11 +108,9 @@ describe("decision previews and bound consent", () => {
       dataTypes: [CONTACTS_CLASS, CALENDAR],
       declaredDataTypes: [CONTACTS_CLASS, CALENDAR],
       targets: [report],
-      // The existing class projection and decision record keys are independent of the
-      // exact-target display. Non-class rules still apply across the requested classes.
       modesByType: {
-        [CONTACTS_CLASS]: ["read", "append"],
-        [CALENDAR]: ["write", "append", "read"],
+        [CONTACTS_CLASS]: ["read"],
+        [CALENDAR]: ["write"],
       },
       modesByTarget: {
         [CONTACTS_CLASS]: ["read"],
@@ -129,6 +127,61 @@ describe("decision previews and bound consent", () => {
       [CAROL, "editor"],
     ]);
     expect(writes(pod)).toEqual([]);
+  });
+
+  it("keeps an explicit resource Write out of preview, committed class grants and replay", async () => {
+    const pod = buildPod();
+    const report = `${POD}docs/report.ttl`;
+    const originalAcl = pod.body(`${report}.acl`);
+    expect(originalAcl).toBeDefined();
+    pod.seed(
+      REQUEST,
+      await offer(
+        [
+          [report, ["write"]],
+          [CONTACTS_CLASS, ["read"]],
+        ],
+        REQUESTER,
+        [CONTACTS_CLASS, CALENDAR],
+      ),
+    );
+    const options = {
+      ...opts(pod),
+      typeIndex: index([
+        [CONTACTS_CLASS, [ALICE, CAROL]],
+        [CALENDAR, [report]],
+      ]),
+    };
+    const [listed] = await listRequests(options);
+    expect(listed).toMatchObject({
+      targets: [report],
+      modesByTarget: { [report]: ["write"], [CONTACTS_CLASS]: ["read"] },
+    });
+    const empty = { approve: true, dataTypes: [CALENDAR] };
+    await expect(previewDecision({ id: REQUEST }, empty, options)).rejects.toThrow(
+      "no requested modes",
+    );
+    await expect(decide({ id: REQUEST }, empty, options)).rejects.toThrow("no requested modes");
+    const decision = { approve: true };
+    const expected = await previewDecision({ id: REQUEST }, decision, options);
+    expect(expected.targets).toEqual(
+      [ALICE, CAROL].map((url) => ({
+        url,
+        role: "viewer",
+        modes: ["read"],
+        dataTypes: [CONTACTS_CLASS],
+      })),
+    );
+    expect(writes(pod)).toEqual([]);
+    const result = await decide({ id: REQUEST }, decision, { ...options, expected });
+    expect(result.choices?.targetRoles).toEqual({ [ALICE]: "viewer", [CAROL]: "viewer" });
+    for (const url of [ALICE, CAROL])
+      expect(await grantsWithRoles(url, { fetch: pod.fetch, root: POD })).toContainEqual(
+        expect.objectContaining({ agent: { type: "webid", id: REQUESTER }, role: "viewer" }),
+      );
+    const replay = await decide({ id: REQUEST }, decision, options);
+    expect(replay.choices).toEqual(result.choices);
+    expect(pod.body(`${report}.acl`)).toBe(originalAcl);
   });
 
   it("keeps malformed and ambiguous offers unreadable alongside a valid offer", async () => {

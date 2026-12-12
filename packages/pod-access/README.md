@@ -1062,12 +1062,14 @@ that fetch may carry the session's credentials. Build the notifier from a transp
 on foreign origins. `movePreservingAccess` never notifies.
 
 `removeGrant` and `setScopedGrants` now use that same explicit opt-in and require a notifier
-before any I/O. Their `ShareDelivery` entries also carry `scope` and `outcome`. Read the
-outcome before interpreting `role`.
+before any I/O. All four Solid mutations capture the notification settings and selected
+principals before the first read. `removeGrant` and `setScopedGrants` deliveries also carry
+`scope` and `outcome`. Read the outcome before interpreting `role`.
 
 | Outcome | Meaning of the notice and delivery |
 | --- | --- |
-| `granted` | A new or changed direct role in this scope. `role` names that direct grant. |
+| `granted` | A new direct role in this scope. `role` names that direct grant. |
+| `changed` | An existing direct role changed, including a downgrade. `previousRole` names the former role and `role` names its replacement. |
 | `removed` | The former direct `role` was removed. Other access may still apply. `inheritedComments: true` reports remaining inherited comments access. |
 | `inherited` | The former direct `role` was removed and the same WebID still has inherited access in this scope. `inheritedRole` names the remaining role when those modes express one. |
 
@@ -1080,6 +1082,12 @@ permissions with no projectable resource role and comments-only cleanup produce 
 notice. A direct removal makes no promise about groups, public access, or copies on children.
 Only fully applied URLs announce, so an auxiliary write failure, stale snapshot or 412 stays
 silent. A delivery failure leaves the committed permissions in place.
+
+**Interrupted removals can go unannounced.** If the resource ACL or ACR write succeeds
+but the comments-container write fails, `removeGrant` reports the URL in `failed` and
+sends no notice. Re-read both resources before retrying. A retry that only removes Append
+on the comments container sends no resource notice either. That permission alone cannot
+establish which role the recipient previously held on the resource.
 
 All requests use the required injected guarded/authenticated fetch, disable redirects and
 caching, and restrict discovery to `root` (default the origin root). Supply the actual pod
@@ -1197,8 +1205,9 @@ reason `unreadable`, `container` or `duplicate`. Invalid member URLs and self-li
 as `invalid-member` without exposing the URL. A later page failure keeps prior records with
 `listing-failed`. Failure to discover or open the service still rejects. Evidence covers
 entries and errors exposed by `StorageClient.listAll`. Entries filtered inside a backend
-cannot be reported. Request listings mark `truncated` if they stop for the record or issue
-budget (100 each). Role-specific refusals such as a reserved request target still appear as
+cannot be reported. Tolerant request and grant listings each read up to 100 records and
+report up to 100 issues. If either limit prevents a complete listing, both `truncated`
+and `partial` are true. Strict reads have no such cap. Role-specific refusals such as a reserved request target still appear as
 unreadable rows even when every record was successfully decoded.
 
 `decideLwsRequest(entry, { approve, role?, expiresAt? }, options)` finds the record in the service
@@ -1363,8 +1372,8 @@ missing, or non-request member becomes `{ id, status: "unreadable" }`; container
 Other statuses are `pending`, `approving`, `approved`, and `denied`. Entries carry `requester`,
 notification-local `requesterName?`, `purpose?` (IRI or label), `message?` (the requester's
 `dct:description` note), `dataTypes`, `modes`
-(`read`, `write`, `append`), `modesByType` (a rule targeting a data type applies to that type
-only; a rule with any other target applies to every requested type), `requestedDuration?`, `expiresAt?`, `created?`, `decidedAt?`,
+(`read`, `write`, `append` across the entire offer), `modesByType` (only the rules targeting each
+type, including known aliases), `requestedDuration?`, `expiresAt?`, `created?`, `decidedAt?`,
 and `recorded?`. Foreign dates and durations retain lexical strings. Listing never dereferences requesters or purposes.
 
 Each readable entry also has `declaredDataTypes` (only explicit `accm:dataClass` values),
@@ -1375,9 +1384,12 @@ make it unreadable, as do multiple or non-IRI targets or actions on a single per
 These fields are optional in the type for older stored entries.
 Class-only offers have empty `targets`. Without declarations, `declaredDataTypes` is empty
 and `dataTypes` keeps its legacy target fallback. In mixed offers only declared classes
-enter `dataTypes`. Use `modesByTarget` to display the individual rules. The existing
-`modesByType` class projection, Type Index resolution and approval subset checks still
-govern decisions. No listed URL is granted directly.
+enter `dataTypes`. Use `modesByTarget` to display the individual rules, `modesByType`
+for class permissions and `previewDecision` for the actual resolved grants. A Write rule
+on an explicit document cannot elevate a class with only Read. A class with no rule of
+its own receives no modes. Approving only such classes fails before any write. No listed
+URL is granted directly. Older decisions pinned with wider class modes have different
+record keys and cannot be resumed as the narrower approval. Existing grants are unchanged.
 
 A pending or Approving entry carries `recorded: RecordedChoices` (`{ dataTypes, grantedTypes,
 role?, expiresAt? }`) when the owner's own records already pin an approval of it, for example one
