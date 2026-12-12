@@ -90,16 +90,25 @@ describe('telephoneParts', () => {
   it.each([
     // Stored in national form: usable as it is.
     ['020 7946 0000', null, '020 7946 0000'],
+    ['0114 234 5678', null, '0114 234 5678'],
+    ['(0115) 912 3456', null, '(0115) 912 3456'],
+    ['0116 851 2345', null, '0116 851 2345'],
+    ['0117-234-5678', null, '0117-234-5678'],
+    ['01189123456', null, '01189123456'],
     [' (617) 253-5702 ', null, '(617) 253-5702'],
     ['5550100', null, '5550100'],
     // +1: no trunk prefix, so the rest is the national number.
     ['+1 (617) 253-5702', '+1', '(617) 253-5702'],
     ['+1-617-253-5702', '+1', '617-253-5702'],
     ['+16172535702', '+1', '6172535702'],
+    ['(+1) (617) 253-5702', '+1', '(617) 253-5702'],
     ['+(1) 617 253 5702', '+1', '617 253 5702'],
     ['+ 1.617.253.5702', '+1', '617.253.5702'],
     // Elsewhere the national form needs a country's trunk prefix: not offered.
     ['+44 20 7946 0000', '+44', null],
+    ['(+44) 20 7946 0000', '+44', null],
+    [' ( +44 ) 20-7946-0000 ', '+44', null],
+    ['(+353) 1 234 5678', '+353', null],
     ['+44 (0)20 7946 0000', '+44', null],
     ['+7 495 123-45-67', '+7', null],
     ['+33 1 23 45 67 89', '+33', null],
@@ -120,6 +129,21 @@ describe('telephoneParts', () => {
     // International dialling prefix instead of "+": which country is not certain.
     '0044 20 7946 0000',
     '(00) 44 20 7946 0000',
+    '011 44 20 7946 0000',
+    // Same digits as the 0116 national number above, but 011 is a separate prefix.
+    '011 685 12345',
+    '011-685-12345',
+    '(011) 685 12345',
+    '(011) 1 617 555 0100',
+    '0-11-44-20-7946-0000',
+    '011441234567890',
+    // A plus sign in any other position cannot make the number national.
+    '020 +44 7946 0000',
+    '++1 617 555 0100',
+    '+1 617+555 0100',
+    '(+44)',
+    '(+44 20 7946 0000',
+    '(+123) 555 0100',
     // Unassigned zones and codes with nothing after them.
     '+0 123 456',
     '+28 123 456',
@@ -189,6 +213,17 @@ describe('formFillValues', () => {
     expect(values(data('+44 20 7946 0000', null, null), ...parts)).toEqual({
       tel: '+44 20 7946 0000',
       'tel-country-code': '+44',
+    });
+    expect(values(data('(+44) 20 7946 0000', null, null), ...parts)).toEqual({
+      tel: '(+44) 20 7946 0000',
+      'tel-country-code': '+44',
+    });
+    expect(values(data('011 44 20 7946 0000', null, null), ...parts)).toEqual({
+      tel: '011 44 20 7946 0000',
+    });
+    expect(values(data('0114 234 5678', null, null), ...parts)).toEqual({
+      tel: '0114 234 5678',
+      'tel-national': '0114 234 5678',
     });
     expect(values(data('020 7946 0000', null, null), ...parts)).toEqual({
       tel: '020 7946 0000',

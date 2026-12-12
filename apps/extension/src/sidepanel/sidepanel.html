@@ -34,7 +34,11 @@
            The panel's OWN auto-restore is disabled via the `.autoRestore = false` PROPERTY
            in account-surface.ts (NOT a markup attribute); the surface owns the restore flow. -->
       <section id="signed-out" hidden>
-        <div id="login-form"><jeswr-login-panel id="login-panel"></jeswr-login-panel></div>
+        <div id="login-form">
+          <jeswr-login-panel id="login-panel" webid-label="Account ID"
+            subtitle="Your account ID is a URL."
+            add-account-label="Use a different account"></jeswr-login-panel>
+        </div>
       </section>
 
       <!-- Restoring / signing in -->
