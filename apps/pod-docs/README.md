@@ -37,8 +37,9 @@ Discovery retains `description.id` for LWS sharing. When injecting a storage cli
 pass that canonical identifier as `storageId`; it may differ from `storage.root`.
 ACP sharing requires an independently established `acpDialect: 'css' | 'ess'`;
 unknown dialects and unsupported policy shapes fail closed.
-Only a missing or forbidden initial collection request produces an empty listing;
-continuation-page failures propagate, including after an empty first page.
+By default, a missing or forbidden initial collection request produces an empty listing.
+The browser uses `store.list({ reportForbidden: true })` to display a permission error
+on a 403. Continuation-page failures always propagate, including after an empty first page.
 Solid Type Index registration resolves `pim:preferencesFile` and its private index before
 falling back to a profile-linked public index, while retaining legacy private profile links.
 Linked preferences and their private index must be inside a storage the WebID vouches for
@@ -144,7 +145,9 @@ It lists the documents in the pod's `pod-docs/` container (title + modified), op
 (401 login vs 403 permission) states. It also **creates** documents (a title + body form) and
 **saves body edits** to the open document — both **optimistic**: the change appears immediately,
 persists asynchronously through the data layer's scope-guarded `create` / `save` (a new PROV
-revision), shows a "Saving…/Saved/failed" indicator, and **reverts on failure**. The
+revision), shows a "Saving…/Saved/failed" indicator, and **reverts on failure**.
+A failed write leaves the draft available for retry. Each save retains the previous
+revisions and creation time, including when an author reopens a pending edit. The
 `useDocsListing` hook (exposing `createDocument` / `saveOpenDocument` / `saveStatus`) is exported
 for a custom view. The rich-text editor *engine* is a follow-up.
 
@@ -152,7 +155,7 @@ for a custom view. The rich-text editor *engine* is a follow-up.
 
 These are the deliberate next steps for Pod Docs — tracked, not bundled into this core:
 
-- **Next.js app shell via `create-solid-app`.** The read-only document browser already ships as
+- **Next.js app shell via `create-solid-app`.** The document browser already ships as
   `@jeswr/pod-docs/ui`; the surrounding app shell (interactive login + the rich-text **editor**
   surface) is built on `create-solid-app` once it lands. This package stays the headless data
   layer + the optional render-only view.

@@ -112,7 +112,7 @@ export function newestFirst(messages: MessageView[]): MessageView[] {
 export function useInbox(mailboxUrl: string, options: UseInboxOptions = {}): InboxState {
   const { fetch: authedFetch } = options;
   const [messages, setMessages] = useState<MessageView[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isAccessError, setIsAccessError] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -138,6 +138,7 @@ export function useInbox(mailboxUrl: string, options: UseInboxOptions = {}): Inb
   // rendering.
   if (prevUrl !== mailboxUrl) {
     setPrevUrl(mailboxUrl);
+    setLoading(true);
     setMessages([]);
     setError(null);
     setIsAccessError(false);

@@ -4,7 +4,7 @@
 //
 // The Pod Docs document-browser VIEW — a list of the documents in a pod's
 // Pod-Docs container (title / format / modified), click a row to open the
-// document read-only (its title, metadata and body), a "Back" control to return
+// document for viewing and editing, a "Back" control to return
 // to the list.
 //
 // This component is FRAMEWORK-AGNOSTIC React (no Next.js import, no "use client"
@@ -16,7 +16,7 @@
 //
 // BODY RENDERING — DELIBERATELY TEXT, NOT HTML. A Pod-Docs `pd:body` is opaque
 // rich text (text/html, text/markdown, …) whose interpreting *editor engine* is
-// a separate ADR (see the package README). This read-only view therefore renders
+// a separate ADR (see the package README). The preview therefore renders
 // the body as ESCAPED TEXT in a <pre>, never via dangerouslySetInnerHTML — so a
 // hostile document body can never inject script/markup into the host app. A real
 // editor surface is a follow-up that owns sanitisation for its chosen format.
@@ -75,8 +75,7 @@ export interface DocumentBrowserProps
 }
 
 /**
- * Render a pod's Pod-Docs documents as a navigable list with a read-only
- * document viewer. Documents are rows (click to open); the open document shows
+ * Render a pod's Pod-Docs documents as a navigable list with a body editor. Documents are rows (click to open); the open document shows
  * its title, metadata and body. All states — loading, empty, error, access
  * denied — are surfaced.
  */
@@ -90,6 +89,7 @@ export function DocumentBrowser({
   allowInsecureLoopback,
 }: DocumentBrowserProps) {
   const {
+    collectionKey,
     entries,
     openDocument,
     loading,
@@ -139,7 +139,12 @@ export function DocumentBrowser({
     <section className="pod-docs-browser" aria-label={heading}>
       <h2 className="pod-docs-title">{heading}</h2>
 
-      <NewDocumentForm saveStatus={saveStatus} saveError={saveError} onCreate={createDocument} />
+      <NewDocumentForm
+        key={collectionKey}
+        saveStatus={saveStatus}
+        saveError={saveError}
+        onCreate={createDocument}
+      />
 
       {loading || opening ? (
         <p className="pod-docs-loading" role="status">
@@ -151,7 +156,7 @@ export function DocumentBrowser({
         <div className="pod-docs-error" role="alert">
           <p>{error}</p>
           {!isAccessError ? (
-            <button type="button" onClick={refresh}>
+            <button type="button" onClick={refresh} disabled={saveStatus === "saving"}>
               Retry
             </button>
           ) : null}
@@ -183,7 +188,7 @@ export function DocumentBrowser({
                       type="button"
                       className="pod-docs-open-link"
                       onClick={() => open(entry.url)}
-                      disabled={pending}
+                      disabled={pending || saveStatus === "saving"}
                     >
                       <span aria-hidden="true">📄</span> {displayTitle(entry)}
                       {pending ? <span className="pod-docs-pending"> (pending)</span> : null}
@@ -246,13 +251,9 @@ function NewDocumentForm({ saveStatus, saveError, onCreate }: NewDocumentFormPro
       onSubmit={(e) => {
         e.preventDefault();
         if (isBlank) return;
-        // Fire-and-forget: the hook owns the optimistic insert + open. Reset the
-        // draft and collapse the form so the listing (now showing the new row)
-        // is in view.
-        void onCreate({ title: draftTitle, body: draftBody });
-        setDraftTitle("");
-        setDraftBody("");
-        setExpanded(false);
+        // Success opens the document and unmounts this form. Leave the
+        // draft intact on a failed write so the author can retry.
+        if (saveStatus !== "saving") void onCreate({ title: draftTitle, body: draftBody });
       }}
     >
       <label className="pod-docs-field">
@@ -260,6 +261,7 @@ function NewDocumentForm({ saveStatus, saveError, onCreate }: NewDocumentFormPro
         <input
           type="text"
           className="pod-docs-new-title"
+          disabled={saveStatus === "saving"}
           value={draftTitle}
           onChange={(e) => setDraftTitle(e.target.value)}
           placeholder="Untitled document"
@@ -269,18 +271,24 @@ function NewDocumentForm({ saveStatus, saveError, onCreate }: NewDocumentFormPro
         <span>Body</span>
         <textarea
           className="pod-docs-new-body"
+          disabled={saveStatus === "saving"}
           value={draftBody}
           onChange={(e) => setDraftBody(e.target.value)}
           rows={4}
         />
       </label>
       <div className="pod-docs-new-actions">
-        <button type="submit" className="pod-docs-new-submit" disabled={isBlank}>
+        <button
+          type="submit"
+          className="pod-docs-new-submit"
+          disabled={isBlank || saveStatus === "saving"}
+        >
           Create document
         </button>
         <button
           type="button"
           className="pod-docs-new-cancel"
+          disabled={saveStatus === "saving"}
           onClick={() => {
             setDraftTitle("");
             setDraftBody("");
@@ -330,6 +338,7 @@ function OpenDocumentView({
 }: OpenDocumentViewProps) {
   const [draft, setDraft] = useState(body);
   const dirty = draft !== body;
+  const canSave = dirty && saveStatus !== "saving";
 
   return (
     <section className="pod-docs-document" aria-label={heading}>
@@ -361,7 +370,7 @@ function OpenDocumentView({
           className="pod-docs-edit-form"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!dirty) return;
+            if (!canSave) return;
             void onSave(draft);
           }}
         >
@@ -375,10 +384,13 @@ function OpenDocumentView({
             />
           </label>
           <div className="pod-docs-edit-actions">
-            <button type="submit" className="pod-docs-save" disabled={!dirty}>
+            <button type="submit" className="pod-docs-save" disabled={!canSave}>
               Save
             </button>
-            <SaveIndicator status={saveStatus} error={saveError} />
+            <SaveIndicator
+              status={dirty && saveStatus === "saved" ? "idle" : saveStatus}
+              error={saveError}
+            />
           </div>
         </form>
 

@@ -70,7 +70,7 @@ export {
 // --- Pod I/O primitives ---
 // The suite's one reviewed pod-root confinement check, re-exported so the host shell uses the
 // same predicate as the gallery's thumbnail reads instead of a copy of its own.
-export { podScopedUrl } from '@jeswr/guarded-fetch';
+export { normalizePodBase, podScopedUrl } from '@jeswr/guarded-fetch';
 export type { ContainerEntry } from './pod/container.js';
 export { listContainer } from './pod/container.js';
 export { OutOfScopeError, ResourceDeleteError, ResourceWriteError } from './pod/errors.js';

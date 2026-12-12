@@ -463,7 +463,11 @@ describe("useDocsListing — createDocument (optimistic)", () => {
     expect(result.current.saveStatus).toBe("saving");
     expect(result.current.entries).toHaveLength(1);
     expect(result.current.entries[0]?.title).toBe("My Doc");
-    expect(create).toHaveBeenCalledWith({ title: "My Doc", body: "<p>hi</p>" });
+    expect(create).toHaveBeenCalledWith({
+      title: "My Doc",
+      body: "<p>hi</p>",
+      now: expect.any(Date),
+    });
 
     // Persist resolves → placeholder swapped for the real URL, Saved, opened.
     await act(async () => {
@@ -867,8 +871,11 @@ describe("useDocsListing — saveOpenDocument (optimistic)", () => {
     expect(save).toHaveBeenCalledTimes(3);
     expect(save).toHaveBeenLastCalledWith(
       DOC_URL,
-      expect.objectContaining({ body: "<p>A2</p>" }),
-      expect.anything(),
+      expect.objectContaining({
+        body: "<p>A2</p>",
+        priorRevisions: expect.arrayContaining([expect.objectContaining({ body: "<p>A1</p>" })]),
+      }),
+      '"v2"',
     );
 
     // B's marker was NOT cleared by A settling → a 2nd save to the still-in-flight
@@ -994,8 +1001,58 @@ describe("useDocsListing — saveOpenDocument (optimistic)", () => {
       rejectSave(new Error("late failure"));
       await Promise.resolve();
     });
+    expect(result.current.saveStatus).toBe("idle");
+    expect(result.current.saveError).toBeNull();
     // The second document is untouched by the first doc's stale rejection.
     expect(result.current.openDocument?.url).toBe(doc2Url);
     expect(result.current.openDocument?.data.title).toBe("Other");
   });
+});
+
+it.each([
+  true,
+  false,
+])("ignores a previous collection's late create (success %s)", async (success) => {
+  let settle!: () => void;
+  const createStore: typeof createDocsStore = (options) =>
+    stableFactory({
+      list: async () => [entry({ title: options.container })],
+      create: () =>
+        new Promise((resolve, reject) => {
+          settle = () =>
+            success ? resolve({ url: DOC_URL, etag: '"one"' }) : reject(new Error("late"));
+        }),
+    })(options);
+  const { result, rerender } = renderHook(
+    (container) => useDocsListing(POD, WEBID, { createStore, container }),
+    { initialProps: `${POD}old/` },
+  );
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  act(() => {
+    void result.current.createDocument({ title: "Old", body: "" });
+  });
+  rerender(`${POD}new/`);
+  await waitFor(() => expect(result.current.entries[0]?.title).toBe(`${POD}new/`));
+  await act(async () => settle());
+  expect(result.current.openDocument).toBeNull();
+  expect(result.current.saveStatus).toBe("idle");
+  expect(result.current.saveError).toBeNull();
+});
+
+it("does not wedge the listing when creating before its first read resolves", async () => {
+  let finish!: (rows: DocumentEntry[]) => void;
+  const createStore = stableFactory({
+    list: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    create: async () => ({ url: `${POD}new`, etag: '"one"' }),
+  });
+  const { result } = renderHook(() => useDocsListing(POD, WEBID, { createStore }));
+  await act(async () => result.current.createDocument({ title: "New", body: "  original  " }));
+  await act(async () => finish([entry()]));
+  expect(result.current.loading).toBe(false);
+  expect(result.current.openDocument?.data.body).toBe("  original  ");
+  act(() => result.current.close());
+  expect(result.current.entries.map((e) => e.url)).toEqual([DOC_URL, `${POD}new`]);
 });

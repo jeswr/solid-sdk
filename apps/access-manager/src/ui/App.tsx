@@ -12,6 +12,7 @@ import { LoginPanel } from "@jeswr/solid-elements/react";
 import { useEffect, useMemo, useState } from "react";
 import { type Session, SessionProvider, useSession } from "../auth/SessionContext.js";
 import { clearAgentDisplayCache } from "../lib/profile.js";
+import { useTabs } from "./bits.jsx";
 import { DashboardView } from "./DashboardView.jsx";
 import { DataClassView } from "./DataClassView.jsx";
 import { HistoryView } from "./HistoryView.jsx";
@@ -74,33 +75,24 @@ export function Shell({
   const [tab, setTab] = useState<Tab>(initialTab);
   const session = useSession();
   const data = useAccessData(session);
+  const choosingStorage = data.storages.length > 1 && !data.storageRoot;
+  const { tabList, panelProps } = useTabs<Tab>(
+    "Sections",
+    [
+      ["dashboard", "Shared"],
+      ["classes", "Data classes"],
+      ["inbox", "Requests"],
+      ["history", "History"],
+    ],
+    tab,
+    setTab,
+  );
 
   return (
     <div className="app-shell">
       <header className="app-header">
         <h1>Solid Access Manager</h1>
-        <nav aria-label="Sections">
-          <div role="tablist">
-            {(
-              [
-                ["dashboard", "Shared"],
-                ["classes", "Data classes"],
-                ["inbox", "Requests"],
-                ["history", "History"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={tab === key}
-                onClick={() => setTab(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </nav>
+        {!choosingStorage && <nav aria-label="Sections">{tabList}</nav>}
         <div className="header-actions">
           <FeedbackButton
             repo="jeswr/solid-access-manager"
@@ -112,7 +104,7 @@ export function Shell({
         </div>
       </header>
 
-      {data.storages.length > 1 && !data.storageRoot ? (
+      {choosingStorage ? (
         <main className="storage-picker">
           <h2>Choose a storage</h2>
           <p>Your profile advertises several storages — pick which one to manage:</p>
@@ -128,34 +120,36 @@ export function Shell({
         </main>
       ) : (
         <main>
-          {data.error ? (
-            <p role="alert" className="notice error">
-              {data.error}
-            </p>
-          ) : null}
-          {tab === "dashboard" ? (
-            <DashboardView
-              nodes={data.nodes}
-              storageRoot={data.storageRoot}
-              walking={data.walking}
-              onChanged={data.refresh}
-            />
-          ) : tab === "classes" ? (
-            <DataClassView
-              nodes={data.nodes}
-              registrations={data.registrations}
-              storageRoot={data.storageRoot}
-              walking={data.walking}
-            />
-          ) : tab === "inbox" ? (
-            <InboxView
-              inboxUrl={data.inboxUrl}
-              storageRoot={data.storageRoot}
-              onChanged={data.refresh}
-            />
-          ) : (
-            <HistoryView storageRoot={data.storageRoot} onChanged={data.refresh} />
-          )}
+          <div {...panelProps}>
+            {data.error ? (
+              <p role="alert" className="notice error">
+                {data.error}
+              </p>
+            ) : null}
+            {tab === "dashboard" ? (
+              <DashboardView
+                nodes={data.nodes}
+                storageRoot={data.storageRoot}
+                walking={data.walking}
+                onChanged={data.refresh}
+              />
+            ) : tab === "classes" ? (
+              <DataClassView
+                nodes={data.nodes}
+                registrations={data.registrations}
+                storageRoot={data.storageRoot}
+                walking={data.walking}
+              />
+            ) : tab === "inbox" ? (
+              <InboxView
+                inboxUrl={data.inboxUrl}
+                storageRoot={data.storageRoot}
+                onChanged={data.refresh}
+              />
+            ) : (
+              <HistoryView storageRoot={data.storageRoot} onChanged={data.refresh} />
+            )}
+          </div>
         </main>
       )}
     </div>

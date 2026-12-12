@@ -145,8 +145,11 @@ export class DocsStore {
     return `${this.containerUrl.replace(/\/?$/, "/")}${file}`;
   }
 
-  /** List all SDK pages, omitting subcontainers, non-documents and unreadable children. */
-  async list(): Promise<DocumentEntry[]> {
+  /**
+   * List all SDK pages, omitting subcontainers, non-documents and unreadable children.
+   * Pass `reportForbidden` to distinguish a forbidden collection from an empty one.
+   */
+  async list(options: { reportForbidden?: boolean } = {}): Promise<DocumentEntry[]> {
     const storage = await this.client();
     const out: DocumentEntry[] = [];
     let observedEntry = false;
@@ -177,7 +180,7 @@ export class DocsStore {
         error instanceof StorageError &&
         !observedEntry &&
         error.url === this.containerUrl &&
-        (error.code === "not-found" || error.code === "forbidden")
+        (error.code === "not-found" || (error.code === "forbidden" && !options.reportForbidden))
       )
         return [];
       throw error;

@@ -28,6 +28,7 @@
 
 import {
   freshRdf,
+  normalizePodBase,
   PHOTOGRAPH_CLASS,
   PHOTOS_SLUG,
   podScopedUrl,
@@ -134,45 +135,47 @@ export async function resolvePhotosRoot(opts: {
   }
   let reason: NonNullable<PhotosRoot["reason"]> = "unregistered";
   for (const indexUrl of indexUrls) {
-    const located = await locatePhotographContainer(
+    const located = await locatePhotographContainers(
       indexUrl,
       credentialRoots.some((root) => isInsidePodRoot(indexUrl, root)) ? fetchImpl : publicFetch,
     );
     if (located === "unreadable") {
       reason = "unreadable";
-    } else if (located !== undefined) {
-      if (isInsidePodRoot(located, podRoot))
-        return { rootUrl: asContainer(located), isFallback: false };
-      // Keep looking: the other index may hold a usable registration.
-      reason = "outside";
+    } else {
+      for (const candidate of located) {
+        if (isInsidePodRoot(candidate, podRoot)) {
+          return { rootUrl: normalizePodBase(candidate), isFallback: false };
+        }
+        reason = "outside";
+      }
     }
   }
   return fallback(reason);
 }
 
 /**
- * Locate the first registered `schema:Photograph` `solid:instanceContainer` in one
- * Type Index document. Returns `undefined` when the index has no usable
+ * Locate all registered `schema:Photograph` `solid:instanceContainer` in one
+ * Type Index document. Returns an empty list when the index has no usable
  * registration (or does not exist), and `"unreadable"` when it is forbidden / failing / unparseable —
  * so the caller can try the NEXT advertised index (an unreadable private index
  * must not stop the public index from being consulted) and still tell the user
  * the truth afterwards.
  */
-async function locatePhotographContainer(
+async function locatePhotographContainers(
   indexUrl: string,
   fetchImpl?: typeof fetch,
-): Promise<string | undefined> {
+): Promise<string[] | "unreadable"> {
   try {
     const { dataset: indexDs } = await freshRdf(indexUrl, fetchImpl);
     const index = new TypeIndexDataset(indexDs, DataFactory);
     return index
       .locate(PHOTOGRAPH_CLASS)
       .map((l) => l.container)
-      .find((c): c is string => typeof c === "string" && c.length > 0);
+      .filter((c): c is string => typeof c === "string" && c.length > 0);
   } catch (error) {
     // An advertised index that does not exist registers nothing; anything else (401, 403,
     // 5xx, network, parse) means we could not look.
     const status = (error as { status?: unknown } | null)?.status;
-    return status === 404 || status === 410 ? undefined : "unreadable";
+    return status === 404 || status === 410 ? [] : "unreadable";
   }
 }

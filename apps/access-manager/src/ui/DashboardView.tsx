@@ -28,7 +28,14 @@ import {
   type ShareLine,
 } from "../lib/grants.js";
 import type { WalkedNode } from "../lib/storage-walk.js";
-import { AgentLabel, ModeBadges, resourceLabel, SavingIndicator, useOptimistic } from "./bits.jsx";
+import {
+  AgentLabel,
+  ModeBadges,
+  resourceLabel,
+  SavingIndicator,
+  useOptimistic,
+  useTabs,
+} from "./bits.jsx";
 
 type ViewMode = "by-resource" | "by-agent";
 
@@ -62,6 +69,15 @@ export function DashboardView({
 }) {
   const session = useSession();
   const [view, setView] = useState<ViewMode>("by-resource");
+  const { tabList, panelProps } = useTabs<ViewMode>(
+    "Dashboard view",
+    [
+      ["by-resource", "By resource"],
+      ["by-agent", "By agent"],
+    ],
+    view,
+    setView,
+  );
   // Optimistic local overlay: lines removed / re-moded before the pod confirms.
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [modeOverrides, setModeOverrides] = useState<ReadonlyMap<string, WacMode[]>>(new Map());
@@ -188,79 +204,64 @@ export function DashboardView({
   return (
     <section aria-label="Grant dashboard">
       <div className="view-toolbar">
-        <div role="tablist" aria-label="Dashboard view">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === "by-resource"}
-            onClick={() => setView("by-resource")}
-          >
-            By resource
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === "by-agent"}
-            onClick={() => setView("by-agent")}
-          >
-            By agent
-          </button>
-        </div>
+        {tabList}
         {walking ? <span className="walking">Scanning your storage…</span> : null}
         <SavingIndicator state={state} error={error} />
       </div>
 
-      {view === "by-resource" ? (
-        resources.length === 0 && !walking ? (
-          <p className="empty">Nothing in your storage is shared beyond you.</p>
+      <div {...panelProps}>
+        {view === "by-resource" ? (
+          resources.length === 0 && !walking ? (
+            <p className="empty">Nothing in your storage is shared beyond you.</p>
+          ) : (
+            <ul className="resource-list">
+              {resources.map((r) => (
+                <li key={r.url} className={r.hasPublicAccess ? "resource public" : "resource"}>
+                  <div className="resource-head">
+                    <span className="resource-name">{resourceLabel(r.url, storageRoot)}</span>
+                    {r.hasPublicAccess ? <span className="public-flag">⚠ PUBLIC</span> : null}
+                    {r.aclError ? (
+                      <span className="acl-error">ACL unreadable ({r.aclError})</span>
+                    ) : null}
+                  </div>
+                  <ul className="share-lines">
+                    {r.shares.map((line) => renderLine(r.url, line, r.aclUrl))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : agents.length === 0 && !walking ? (
+          <p className="empty">No one else can access anything in your storage.</p>
         ) : (
-          <ul className="resource-list">
-            {resources.map((r) => (
-              <li key={r.url} className={r.hasPublicAccess ? "resource public" : "resource"}>
-                <div className="resource-head">
-                  <span className="resource-name">{resourceLabel(r.url, storageRoot)}</span>
-                  {r.hasPublicAccess ? <span className="public-flag">⚠ PUBLIC</span> : null}
-                  {r.aclError ? (
-                    <span className="acl-error">ACL unreadable ({r.aclError})</span>
-                  ) : null}
+          <ul className="agent-list">
+            {agents.map((a) => (
+              <li key={a.agent} className="agent-holding">
+                <div className="agent-head">
+                  <AgentLabel agent={a.agent} />
+                  <span className="count">{a.resources.length} resource(s)</span>
                 </div>
                 <ul className="share-lines">
-                  {r.shares.map((line) => renderLine(r.url, line, r.aclUrl))}
+                  {a.resources.map((r) => {
+                    const node = nodes.find((n) => n.url === r.url);
+                    return renderLine(
+                      r.url,
+                      {
+                        agent: a.agent,
+                        modes: r.modes,
+                        authIri: r.authIri,
+                        inherited: r.inherited,
+                      },
+                      node?.aclUrl,
+                      true,
+                    );
+                  })}
                 </ul>
               </li>
             ))}
           </ul>
-        )
-      ) : agents.length === 0 && !walking ? (
-        <p className="empty">No one else can access anything in your storage.</p>
-      ) : (
-        <ul className="agent-list">
-          {agents.map((a) => (
-            <li key={a.agent} className="agent-holding">
-              <div className="agent-head">
-                <AgentLabel agent={a.agent} />
-                <span className="count">{a.resources.length} resource(s)</span>
-              </div>
-              <ul className="share-lines">
-                {a.resources.map((r) => {
-                  const node = nodes.find((n) => n.url === r.url);
-                  return renderLine(
-                    r.url,
-                    {
-                      agent: a.agent,
-                      modes: r.modes,
-                      authIri: r.authIri,
-                      inherited: r.inherited,
-                    },
-                    node?.aclUrl,
-                    true,
-                  );
-                })}
-              </ul>
-            </li>
-          ))}
-        </ul>
-      )}
+        )}
+      </div>
     </section>
   );
 }

@@ -203,7 +203,10 @@ export async function discoverHealthResource(
   // A container-only registration → resolve the conventional record document
   // INSIDE it (the data layer reads a document, not a container listing).
   if (containerHit) {
-    return { resourceUrl: `${asContainer(containerHit)}${RECORD_DOC}`, isFallback: false };
+    return {
+      resourceUrl: new URL(RECORD_DOC, normalizePodBase(containerHit)).href,
+      isFallback: false,
+    };
   }
   return conventional(reason);
 }

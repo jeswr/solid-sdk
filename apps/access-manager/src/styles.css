@@ -55,7 +55,7 @@ body {
   margin: 0;
   margin-right: auto;
 }
-.app-header nav[role="tablist"] {
+.app-header nav [role="tablist"] {
   display: flex;
   gap: 0.25rem;
 }

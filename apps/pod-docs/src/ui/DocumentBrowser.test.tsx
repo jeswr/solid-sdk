@@ -7,8 +7,10 @@
 // are all exercised together — no store mock. The stub serves Turtle for the
 // container listing + each document, mirroring how a Solid server answers.
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { parseDocument } from "../document.js";
+import { turtleToStore } from "../test-helpers.js";
 import { DocumentBrowser } from "./DocumentBrowser.js";
 
 const POD = "https://alice.pod/";
@@ -239,6 +241,7 @@ function writeStub(opts: {
   containerChildren?: string[];
   putStatus?: number;
   onPut?: (url: string, body: string) => void;
+  waitForPut?: Promise<void>;
 }): typeof fetch {
   const documents = opts.documents ?? {};
   const indexBody = `
@@ -255,6 +258,7 @@ function writeStub(opts: {
     if (method === "PUT") {
       if (url.startsWith(CONTAINER) && url.endsWith(".ttl")) {
         opts.onPut?.(url, init?.body as string);
+        await opts.waitForPut;
         const status = opts.putStatus ?? 201;
         if (status >= 400) return new Response("err", { status });
         return new Response(null, { status, headers: { etag: 'W/"new"' } });
@@ -294,6 +298,39 @@ function writeStub(opts: {
 }
 
 describe("DocumentBrowser — creating a document", () => {
+  it("keeps the draft recoverable while creating and resets it on collection change", async () => {
+    let finish = () => {};
+    const waitForPut = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let started = false;
+    const fetch = writeStub({
+      containerChildren: [DOC],
+      documents: { [DOC]: { body: docTtl({ title: "My notes", body: "old" }) } },
+      onPut: () => {
+        started = true;
+      },
+      waitForPut,
+      putStatus: 500,
+    });
+    const { rerender } = render(
+      <DocumentBrowser podRoot={POD} webId={WEBID} container={CONTAINER} fetch={fetch} />,
+    );
+    const open = await screen.findByRole("button", { name: /My notes/ });
+    fireEvent.click(screen.getByRole("button", { name: /new document/i }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Work in progress" } });
+    fireEvent.click(screen.getByRole("button", { name: /create document/i }));
+    await waitFor(() => expect(started).toBe(true));
+    expect.soft(open).toBeDisabled();
+    rerender(
+      <DocumentBrowser podRoot={POD} webId={WEBID} container={`${POD}other/`} fetch={fetch} />,
+    );
+    finish();
+    await screen.findByText(/no documents yet/i);
+    expect(screen.queryByDisplayValue("Work in progress")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /new document/i })).toBeEnabled();
+  });
+
   it("expands the form, creates a document optimistically, shows Saved and opens it", async () => {
     const fetch = writeStub({ containerChildren: [] });
     render(<DocumentBrowser podRoot={POD} webId={WEBID} fetch={fetch} />);
@@ -325,6 +362,8 @@ describe("DocumentBrowser — creating a document", () => {
 
     // The failure surfaces and the optimistic row is reverted (back to empty).
     expect(await screen.findByRole("alert")).toHaveTextContent(/500|fail|write/i);
+    expect(screen.getByLabelText("Title")).toHaveValue("Doomed");
+    expect(screen.getByRole("button", { name: /create document/i })).toBeEnabled();
     expect(screen.queryByText("Doomed")).not.toBeInTheDocument();
     expect(screen.getByText(/no documents yet/i)).toBeInTheDocument();
   });
@@ -376,6 +415,36 @@ describe("DocumentBrowser — creating a document", () => {
 });
 
 describe("DocumentBrowser — saving an edit to an open document", () => {
+  it("keeps further edits dirty until their own save completes", async () => {
+    let finish = () => {};
+    const waitForPut = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const bodies: string[] = [];
+    const fetch = writeStub({
+      containerChildren: [DOC],
+      documents: { [DOC]: { body: docTtl({ title: "My notes", body: "original" }) } },
+      onPut: (_, body) => bodies.push(body),
+      waitForPut,
+    });
+    render(<DocumentBrowser podRoot={POD} webId={WEBID} fetch={fetch} />);
+    fireEvent.click(await screen.findByRole("button", { name: /My notes/ }));
+    const editor = await screen.findByLabelText("Body");
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.change(editor, { target: { value: "first" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    fireEvent.change(editor, { target: { value: "second" } });
+    expect.soft(save).toBeDisabled();
+    finish();
+    await waitFor(() => expect(screen.queryByText(/saving…/i)).not.toBeInTheDocument());
+    expect.soft(screen.queryByText(/^Saved$/)).not.toBeInTheDocument();
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await screen.findByText(/^Saved$/);
+    expect(bodies[1]).toContain("second");
+  });
+
   it("edits the body, saves optimistically and shows Saved", async () => {
     let putBody = "";
     const fetch = writeStub({
@@ -443,4 +512,33 @@ describe("DocumentBrowser — saving an edit to an open document", () => {
     fireEvent.change(screen.getByLabelText("Body"), { target: { value: "changed" } });
     expect(screen.getByRole("button", { name: /^Save$/ })).toBeEnabled();
   });
+});
+
+it("persists the original and both edits in order without reopening", async () => {
+  const writes: { url: string; body: string }[] = [];
+  const fetch = writeStub({ onPut: (url, body) => writes.push({ url, body }) });
+  render(<DocumentBrowser podRoot={POD} webId={WEBID} fetch={fetch} />);
+  await screen.findByText(/no documents yet/i);
+  fireEvent.click(screen.getByRole("button", { name: /new document/i }));
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "History" } });
+  fireEvent.change(screen.getByLabelText("Body"), { target: { value: "first" } });
+  fireEvent.click(screen.getByRole("button", { name: /create document/i }));
+  await screen.findByText(/^Saved$/);
+  for (const body of ["second", "third"]) {
+    fireEvent.change(screen.getByLabelText("Body"), { target: { value: body } });
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+    await screen.findByText(/^Saved$/);
+  }
+  expect(writes).toHaveLength(3);
+  const documents = writes.map(({ url, body }) => parseDocument(url, turtleToStore(body, url)));
+  expect(documents[2]?.revisions.map((rev) => rev.body)).toEqual(["third", "second", "first"]);
+  expect(documents[2]?.revisions.slice(1)).toEqual(documents[1]?.revisions);
+  expect(documents[2]?.created).toBe(documents[0]?.created);
+});
+
+it("reports a forbidden collection instead of an empty list", async () => {
+  const fetch = fetchStub({ [CONTAINER]: { status: 403 } });
+  render(<DocumentBrowser podRoot={POD} webId={WEBID} fetch={fetch} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/permission/i);
+  expect(screen.queryByText(/no documents yet/i)).not.toBeInTheDocument();
 });

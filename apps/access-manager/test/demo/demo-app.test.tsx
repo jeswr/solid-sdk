@@ -22,6 +22,29 @@ import { Shell } from "../../src/ui/App.jsx";
 
 const FIND = { timeout: 10_000 } as const;
 
+it.each([
+  ["Shared", "History", "ArrowLeft"],
+  ["Shared", "History", "End"],
+  ["By resource", "By agent", "ArrowRight"],
+] as const)("moves focus and selection from %s to %s with %s", async (from, to, key) => {
+  render(<DemoApp view="dashboard" />);
+  await screen.findByText("/health/", undefined, FIND);
+  const first = screen.getByRole("tab", { name: from, selected: true });
+  const last = screen.getByRole("tab", { name: to });
+  first.focus();
+  fireEvent.keyDown(first, { key });
+  expect(last).toHaveFocus();
+  expect(last.tabIndex).toBe(0);
+  expect(first.tabIndex).toBe(-1);
+  expect(last).toHaveAttribute("aria-selected", "true");
+  const panel = screen.getByRole("tabpanel", { name: to });
+  expect(last).toHaveAttribute("aria-controls", panel.id);
+  expect(panel).toHaveAttribute("aria-labelledby", last.id);
+  fireEvent.keyDown(last, { key: "Home" });
+  expect(first).toHaveFocus();
+  expect(first).toHaveAttribute("aria-selected", "true");
+});
+
 describe("DemoApp — the four ?demo views render the Ada & Bex fixtures", () => {
   it("dashboard: /health/ → Dr. Bex (direct), files inside → Dr. Bex (INHERITED), /profile/card → public; the pending Clinic App appears NOWHERE", async () => {
     render(<DemoApp view="dashboard" />);
@@ -207,4 +230,14 @@ describe("DemoApp — actions are inert (read-only fixture pod, no writes)", () 
     );
     expect(pod.body(`${HEALTH}.acl`)).toBe(aclBefore);
   });
+});
+
+it("leaves browser navigation shortcuts alone when a tab is focused", async () => {
+  render(<DemoApp view="dashboard" />);
+  await screen.findByText("/health/", undefined, FIND);
+  const tab = screen.getByRole("tab", { name: "Shared", selected: true });
+  tab.focus();
+  expect(fireEvent.keyDown(tab, { key: "ArrowLeft", altKey: true })).toBe(true);
+  expect(tab).toHaveFocus();
+  expect(tab).toHaveAttribute("aria-selected", "true");
 });

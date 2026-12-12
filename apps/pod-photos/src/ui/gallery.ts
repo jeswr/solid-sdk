@@ -59,16 +59,7 @@ export interface GalleryListing {
 export interface ListGalleryOptions {
   /** Authenticated transport for pod reads; defaults to unauthenticated global fetch. */
   fetch?: typeof fetch;
-  /**
-   * A cooperative cancellation signal. The data layer's `freshRdf` does not (yet)
-   * forward a signal to the underlying fetch, so this does NOT abort an in-flight
-   * GET mid-byte; instead it is checked before the container read and before each
-   * photo read, so an already-cancelled (or mid-walk cancelled) call rejects
-   * promptly with an `AbortError` rather than completing wasted work. The hook's
-   * request-id staleness guard is the real defence against stale state — this is
-   * a best-effort early-out on top of it. (If `freshRdf` gains signal support,
-   * thread it through here.)
-   */
+  /** Cancels the container read, parsing and all subsequent photo reads. */
   signal?: AbortSignal;
 }
 
@@ -131,15 +122,13 @@ export async function listGallery(
 
   // Early-out before doing any work if we were handed an already-aborted signal
   // (e.g. a navigation superseded this load before its effect even ran).
-  if (signal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
+  signal?.throwIfAborted();
 
   // ONE GET for the container listing, with our own WAC branch (the data layer's
   // `listContainer` would have swallowed a 401/403 into `[]`).
   let containerDataset: import('@rdfjs/types').DatasetCore;
   try {
-    ({ dataset: containerDataset } = await freshRdf(url, authedFetch));
+    ({ dataset: containerDataset } = await freshRdf(url, authedFetch, signal));
   } catch (error) {
     if (error instanceof RdfFetchError && (error.status === 401 || error.status === 403)) {
       throw new GalleryAccessError(error.status, url, error);
@@ -170,18 +159,13 @@ export async function listGallery(
   const photos: PhotoEntry[] = [];
   for (const photoUrl of photoUrls) {
     try {
-      const { dataset, etag } = await freshRdf(photoUrl, authedFetch);
-      // Abort cooperatively between reads (freshRdf doesn't take a signal; this
-      // stops the N+1 walk promptly when a newer navigation supersedes us).
-      if (signal?.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
+      const { dataset, etag } = await freshRdf(photoUrl, authedFetch, signal);
       const photo = parsePhoto(photoUrl, dataset);
       if (photo !== undefined) {
         photos.push({ url: photoUrl, etag, photo });
       }
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
+      if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
         throw error; // a real cancellation — let the caller's staleness guard see it
       }
       // otherwise skip this one photo and keep loading the rest
