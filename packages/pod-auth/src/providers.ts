@@ -25,6 +25,7 @@ import {
   interactionRequired,
   nonReactiveFetch,
   OidcIdTokenSource,
+  OidcSession,
   oidcSessionKey,
   ReactiveFetchManager,
   type RefreshSessionRecord,
@@ -766,6 +767,22 @@ export function createProviders(
     persistence.credentials,
     sessionOptions,
   );
+  // RFC 7009 belongs to the engine. A private copy and an isolated fence let forget()
+  // revoke just this grant without superseding the newly published session.
+  const revokeReplaced = async (record: RefreshSessionRecord) => {
+    const sessions = memoryStore<RefreshSessionRecord>();
+    await sessions.setItem("retired", record);
+    const isolated = new SessionFence(crypto.randomUUID(), { broadcast: false });
+    const session = new OidcSession(redirectUri, codeProvider, clientProvider, {
+      namespace: isolated.namespace,
+      fence: isolated,
+      sessionStore: sessions,
+      http,
+      serverQuirks: true,
+      revocationSignal: lifetime,
+    });
+    await session.forget(["retired"]);
+  };
   // Interpose on the shared session read, so the exact ID token selected by UMA is checked before exchange.
   const umaSession = boundProxy(solidProvider.session, {
     get: async (...args: Parameters<typeof solidProvider.session.get>) => {
@@ -1185,11 +1202,16 @@ export function createProviders(
       try {
         await persistence.exclusive(async () => await persistence.begin(ownership));
         await loginAttempt(value, signal, grant, ownership.reauthorize !== undefined);
+        await persistence.retireReplaced(revokeReplaced);
       } catch (error) {
-        // A host refusal after the grant arrived (verification or storage discovery) fails the login
+        // A host refusal or a failed native publication after the grant arrived fails the login
         // with no pointer written: discard only this attempt's new grant rather than orphan it. A
         // storage failure while discarding propagates, as storage failures do everywhere else.
-        if (obtained && !signal.aborted && injectedFetchFailure(error) !== undefined) {
+        if (
+          obtained &&
+          !signal.aborted &&
+          (options.refreshTokens !== undefined || injectedFetchFailure(error) !== undefined)
+        ) {
           boundary.clear();
           await persistence.discard();
         }
@@ -1270,7 +1292,9 @@ export function createProviders(
       // Bypass only this context's stored credential, keyed exactly as the engine's OidcSession keys it.
       // Other contexts still refresh normally.
       const as = await asProvider.getAuthorizationServer(request);
-      persistence.bypass(await oidcSessionKey(redirectUri, sessionOptions, as.issuer, context));
+      const key = await oidcSessionKey(redirectUri, sessionOptions, as.issuer, context);
+      await persistence.retryRetirement(key, revokeReplaced);
+      persistence.bypass(key);
     }
     await solidProvider.upgrade(request);
     granted();

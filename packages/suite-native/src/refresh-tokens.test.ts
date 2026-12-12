@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, test, vi } from "vitest";
 import {
   createRefreshTokenStore,
@@ -62,6 +63,11 @@ function native() {
         if (state.setError) return reject(state.setError);
         const current = items.get(key)?.version ?? 0;
         if (version !== current) return reject("stale");
+        if (
+          items.get(key)?.value == null &&
+          [...items.values()].filter((entry) => entry.value !== null).length >= 32
+        )
+          return reject("full");
         items.set(key, { value, version: current + 1, gated: userPresence });
         return { version: current + 1 };
       },
@@ -426,4 +432,31 @@ describe("isUnlockRefused", () => {
     expect(secureStoreFailure(deep)).toBeUndefined();
     expect(secureStoreFailure(new Error("x"))).toBeUndefined();
   });
+});
+
+test("a 32-key bridge reuses retired slots while retaining versions against late writes", async () => {
+  const s = setup();
+  const grant = (i: number) => ({ ...identity, grant: i.toString(16).padStart(64, "0") });
+  const live = () => [...s.items.values()].filter((entry) => entry.value !== null).length;
+  // Leave one free slot alongside a current grant and 30 unrelated live grants.
+  for (let i = 0; i <= 30; i++) await s.tokens.set(grant(i), "fixture-" + i);
+  const oldTab = s.open();
+  expect(await oldTab.get(grant(30))).toBe("fixture-30");
+  for (let i = 31; i <= 70; i++) {
+    await s.tokens.set(grant(i), "fixture-" + i);
+    expect(live()).toBe(32);
+    if (i === 31) {
+      expect(await code(s.tokens.set(grant(99), "overflow"))).toBe("full");
+      expect(await s.tokens.get(grant(30))).toBe("fixture-30");
+      await s.tokens.set(grant(i), "rotated");
+    }
+    await s.tokens.delete(grant(i - 1));
+    expect(live()).toBe(31);
+  }
+  expect(s.state.prompts).toBe(1);
+  expect(await code(oldTab.set(grant(30), "late"))).toBe("stale");
+  expect(await oldTab.get(grant(30))).toBeNull();
+  expect(await s.open().get(grant(70))).toBe("fixture-70");
+  await s.tokens.delete(grant(70));
+  expect(live()).toBe(30);
 });

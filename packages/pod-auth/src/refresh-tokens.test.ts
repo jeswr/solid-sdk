@@ -1,9 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // MOB-P4 S12: the refresh-token store seam. Native builds keep refresh tokens in the platform
 // secure store; the session record in `storage.sessions` keeps everything else.
-import type { RefreshSessionRecord } from "@jeswr/reactive-authentication";
+import { type RefreshSessionRecord, withLock } from "@jeswr/reactive-authentication";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import { createPodAuth, type PodAuthOptions, type RefreshTokenGrant } from "./index.js";
+import {
+  createPodAuth,
+  OwnershipChangedError,
+  type PodAuthOptions,
+  type RefreshTokenGrant,
+} from "./index.js";
 import { StorageFailure, scopedStore } from "./kv.js";
 import { memoryStore, sessionStorage } from "./sessions.js";
 import { createMemoryStore, createMockOp } from "./testing.js";
@@ -28,6 +34,7 @@ class Locked extends Error {
 function tokenStore() {
   const values = new Map<string, string>();
   const grants: RefreshTokenGrant[] = [];
+  let peak = 0;
   let failGet: Error | undefined;
   let failSet: Error | undefined;
   const store = {
@@ -39,7 +46,9 @@ function tokenStore() {
     set: vi.fn(async (grant: RefreshTokenGrant, token: string) => {
       grants.push(grant);
       if (failSet) throw failSet;
+      if (!values.has(grant.grant) && values.size >= 32) throw new Locked("full");
       values.set(grant.grant, token);
+      peak = Math.max(peak, values.size);
     }),
     delete: vi.fn(async (grant: RefreshTokenGrant) => {
       grants.push(grant);
@@ -50,6 +59,7 @@ function tokenStore() {
     store,
     values,
     grants,
+    peak: () => peak,
     failGet: (error?: Error) => {
       failGet = error;
     },
@@ -426,7 +436,7 @@ function fixture(config: Parameters<typeof createMockOp>[0] = {}) {
     [...values.values()].filter(
       (value) => typeof value === "object" && "dpopKey" in value,
     ) as RefreshSessionRecord[];
-  return { op, options, load, values, tokens, records };
+  return { op, options, load, values, tokens, records, sessions, hint: { webId: op.webId! } };
 }
 
 test("login and restore run on the token store; no stored record carries a refresh token", async () => {
@@ -537,4 +547,371 @@ test.each([
       refreshTokens: refreshTokens as never,
     }),
   ).toThrow("refreshTokens requires get, set and delete");
+});
+
+test("40 same-context replacements stay within a bounded native store, preserving an independent scope", async () => {
+  const f = fixture();
+  const { hint } = f;
+  const other = () => createPodAuth({ ...f.options, sessionScope: "other" });
+  const independent = await other().login(hint);
+  const first = await f.load().login(hint);
+  const ids = new Set([first.grantId]);
+  let current = first;
+  for (let i = 0; i < 40; i++) {
+    current = await f.load().login(hint, { reauthorize: true });
+    ids.add(current.grantId);
+    expect(f.tokens.values.size).toBe(2);
+    expect(f.op.stats.revocations).toBe(i + 1);
+  }
+  expect(f.op.stats.authorizations).toBe(42);
+  expect(ids.size).toBe(41);
+  expect(f.tokens.peak()).toBe(3);
+  expect(f.records()).toHaveLength(2);
+  const auth = f.load();
+  expect((await auth.restore())?.grantId).toBe(current.grantId);
+  expect((await auth.fetch(`${f.op.root}private`)).status).toBe(200);
+  expect(f.op.stats.reuse).toBe(0);
+  await auth.logout();
+  expect(f.tokens.values.size).toBe(1);
+  const remaining = other();
+  expect((await remaining.restore())?.grantId).toBe(independent.grantId);
+  await remaining.logout({ scope: "session" });
+  expect(f.tokens.values.size).toBe(0);
+  expect(f.records()).toHaveLength(0);
+  expect(f.op.stats.revocations).toBe(42);
+});
+
+test.each([
+  "full",
+  "token",
+  "record",
+  "pointer",
+  "catalog",
+])("a failed native replacement (%s) leaves the previous grant restorable", async (failure) => {
+  const f = fixture();
+  const { hint } = f;
+  const first = await f.load().login(hint);
+  const { sessions } = f;
+  const original = sessions.setItem;
+  if (failure === "full") for (let i = 0; i < 31; i++) f.tokens.values.set(`other${i}`, "other");
+  if (failure === "token") f.tokens.failSet(new Locked("failed"));
+  if (["record", "pointer", "catalog"].includes(failure))
+    sessions.setItem = async (key, value) => {
+      if (
+        (failure === "record" && "dpopKey" in value) ||
+        (failure === "pointer" && key.endsWith('"active"]')) ||
+        (failure === "catalog" && key.endsWith('"accounts"]'))
+      ) {
+        sessions.setItem = original;
+        throw new Error("store failure");
+      }
+      await original(key, value);
+    };
+  const before = [...f.tokens.values];
+  const replacing = f.load();
+  await expect(replacing.login(hint, { reauthorize: true })).rejects.toBeInstanceOf(StorageFailure);
+  f.tokens.failSet();
+  expect(await replacing.identity()).toBeNull();
+  expect([...f.tokens.values]).toEqual(before);
+  expect(f.records()).toHaveLength(1);
+  expect(f.op.stats.revocations).toBe(0);
+  const restored = f.load();
+  expect((await restored.restore())?.grantId).toBe(first.grantId);
+  expect((await restored.fetch(`${f.op.root}private`)).status).toBe(200);
+  await restored.logout();
+  expect(f.tokens.values.size).toBe(before.length - 1);
+});
+
+test.each([
+  "cancelled",
+  "revocation",
+  "delete",
+])("a deferred native retirement (%s) leaves a usable replacement and can finish on logout", async (failure) => {
+  const f = fixture();
+  const { hint } = f;
+  await f.load().login(hint);
+  if (failure === "cancelled") f.tokens.failGet(new Locked("cancelled"));
+  if (failure === "revocation") f.op.failRevocation(true);
+  if (failure === "delete") f.tokens.store.delete.mockRejectedValueOnce(new Locked("failed"));
+  const replacement = await f.load().login(hint, { reauthorize: true });
+  expect(f.tokens.store.get).toHaveBeenCalledOnce();
+  expect(f.tokens.values.size).toBe(2);
+  expect(f.records()).toHaveLength(2);
+  expect(f.op.stats.revocations).toBe(failure === "cancelled" ? 0 : 1);
+  f.tokens.failGet();
+  f.op.failRevocation(false);
+  const auth = f.load();
+  expect((await auth.restore())?.grantId).toBe(replacement.grantId);
+  expect((await auth.fetch(`${f.op.root}private`)).status).toBe(200);
+  await auth.logout();
+  expect(f.records()).toHaveLength(0);
+  expect(f.tokens.values.size).toBe(0);
+  expect(f.op.stats.revocations).toBe(failure === "cancelled" ? 2 : 3);
+});
+
+test("a provider without revocation needs no unlock to retire a superseded token", async () => {
+  const f = fixture({ revocation: false });
+  const { hint } = f;
+  await f.load().login(hint);
+  f.tokens.failGet(new Locked("cancelled"));
+  await f.load().login(hint, { reauthorize: true });
+  expect(f.tokens.store.get).not.toHaveBeenCalled();
+  expect(f.tokens.values.size).toBe(1);
+  expect(f.op.stats.revocations).toBe(0);
+  await f.load().logout();
+  expect(f.tokens.values.size).toBe(0);
+});
+
+test("concurrent tabs cannot retire the winning grant while one is between credential and pointer writes", async () => {
+  const f = fixture();
+  const { hint } = f;
+  await f.load().login(hint);
+  const paused = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let written = false;
+  const { sessions } = f;
+  const get = sessions.getItem;
+  const set = sessions.setItem;
+  sessions.setItem = async (key, value) => {
+    await set(key, value);
+    if (typeof value === "object" && "dpopKey" in value) written = true;
+  };
+  sessions.getItem = async (key) => {
+    if (written && key.includes("pod-auth:fence:")) {
+      sessions.getItem = get;
+      paused.resolve();
+      await resume.promise;
+    }
+    return await get(key);
+  };
+  const loser = f.load();
+  const pending = loser.login(hint, { reauthorize: true });
+  await paused.promise;
+  const winner = f.load();
+  const accepted = await winner.login(hint, { reauthorize: true }).finally(() => resume.resolve());
+  await expect(pending).rejects.toBeInstanceOf(OwnershipChangedError);
+  expect(await loser.identity()).toBeNull();
+  expect((await winner.fetch(`${f.op.root}private`)).status).toBe(200);
+  expect((await f.load().restore())?.grantId).toBe(accepted.grantId);
+  expect(f.tokens.values.size).toBe(1);
+  expect(f.records()).toHaveLength(1);
+  expect(f.op.stats.reuse).toBe(0);
+  await winner.logout();
+  expect(f.tokens.values.size).toBe(0);
+  // The rejected attempt was never published. Only the two accepted grants were revoked.
+  expect(f.op.stats.revocations).toBe(2);
+});
+
+test("another tab remains usable while a new native grant is being saved", async () => {
+  const f = fixture();
+  const { hint } = f;
+  const original = f.load();
+  await original.login(hint);
+  const expired = vi.fn();
+  original.on("expired", expired);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const write = f.tokens.store.set.getMockImplementation()!;
+  f.tokens.store.set.mockImplementationOnce(async (grant, token) => {
+    started.resolve();
+    await release.promise;
+    await write(grant, token);
+  });
+  const replacing = f.load().login(hint, { reauthorize: true });
+  await started.promise;
+  // Observe the other tab's unlocked presence check, then let the queued provider
+  // proceed. The complete fetch itself must wait for the engine's session lock.
+  const read = Promise.withResolvers<boolean>();
+  const { sessions } = f;
+  const get = sessions.getItem;
+  sessions.getItem = async (key) => {
+    const value = await get(key);
+    if (key.startsWith("[") && JSON.parse(key)[1].startsWith("[")) read.resolve(value !== null);
+    return value;
+  };
+  const request = original.fetch(`${f.op.root}private`);
+  const present = await read.promise;
+  release.resolve();
+  expect(present).toBe(true);
+  expect((await request).status).toBe(200);
+  expect(expired).not.toHaveBeenCalled();
+  const replacement = await replacing;
+  expect((await f.load().restore())?.grantId).toBe(replacement.grantId);
+  expect(f.tokens.values.size).toBe(1);
+});
+
+test("a failed pointer write restores the prior owner even when native deletion is unavailable", async () => {
+  const f = fixture();
+  const { hint } = f;
+  const initial = await f.load().login(hint);
+  const { sessions } = f;
+  const set = sessions.setItem;
+  sessions.setItem = async (key, value) => {
+    if (key.endsWith('"active"]')) {
+      sessions.setItem = set;
+      throw new Error("pointer unavailable");
+    }
+    await set(key, value);
+  };
+  const remove = f.tokens.store.delete.getMockImplementation()!;
+  f.tokens.store.delete.mockRejectedValue(new Locked("unavailable"));
+  await expect(f.load().login(hint, { reauthorize: true })).rejects.toBeInstanceOf(StorageFailure);
+  expect(f.tokens.values.size).toBe(2);
+  f.tokens.store.delete.mockImplementation(remove);
+  const auth = f.load();
+  expect((await auth.restore())?.grantId).toBe(initial.grantId);
+  expect(await auth.retireIfOwnedBy(initial)).toEqual({ retired: true });
+  expect(f.tokens.values.size).toBe(0);
+  expect(f.records()).toHaveLength(0);
+});
+
+test("a native store unavailable for both set and delete preserves the prior session for retry", async () => {
+  const f = fixture();
+  const { hint } = f;
+  const initial = await f.load().login(hint);
+  const remove = f.tokens.store.delete.getMockImplementation()!;
+  f.tokens.failSet(new Locked("unavailable"));
+  f.tokens.store.delete.mockRejectedValue(new Locked("unavailable"));
+  await expect(f.load().login(hint, { reauthorize: true })).rejects.toBeInstanceOf(StorageFailure);
+  f.tokens.failSet();
+  f.tokens.store.delete.mockImplementation(remove);
+  const auth = f.load();
+  expect((await auth.restore())?.grantId).toBe(initial.grantId);
+  await auth.logout();
+  expect(f.tokens.values.size).toBe(0);
+});
+
+test("a refused retirement is retried before another code can consume a secure-store slot", async () => {
+  const f = fixture();
+  const { hint } = f;
+  await f.load().login(hint);
+  f.tokens.failGet(new Locked("cancelled"));
+  const replacement = await f.load().login(hint, { reauthorize: true });
+  const failure = await f
+    .load()
+    .login(hint, { reauthorize: true })
+    .catch((error) => error);
+  expect(failure).toBeInstanceOf(StorageFailure);
+  expect(failure.cause).toEqual(new Locked("cancelled"));
+  expect(f.op.stats.authorizations).toBe(2);
+  expect(f.tokens.values.size).toBe(2);
+  f.tokens.failGet();
+  expect((await f.load().restore())?.grantId).toBe(replacement.grantId);
+  const another = await f.load().login(hint, { reauthorize: true });
+  expect(another.grantId).not.toBe(replacement.grantId);
+  expect(f.tokens.peak()).toBe(2);
+  expect(f.tokens.values.size).toBe(1);
+  expect(f.op.stats.revocations).toBe(2);
+  await f.load().logout();
+  expect(f.op.stats.revocations).toBe(3);
+});
+
+test("an access-only response cannot displace the last native refresh grant", async () => {
+  const f = fixture();
+  const { hint } = f;
+  const first = await f.load().login(hint);
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const result = await f.op.fetch(req);
+    if (req.url !== `${f.op.issuer}token`) return result;
+    const { refresh_token: _omitted, ...rest } = await result.json();
+    return Response.json(rest);
+  });
+  await expect(f.load().login(hint, { reauthorize: true })).rejects.toThrow(
+    "requires a refresh token",
+  );
+  vi.stubGlobal("fetch", f.op.fetch);
+  expect((await f.load().restore())?.grantId).toBe(first.grantId);
+  expect(f.tokens.values.size).toBe(1);
+});
+
+test("a lost old token is removed without revoking the replacement", async () => {
+  const f = fixture();
+  const { hint } = f;
+  await f.load().login(hint);
+  f.tokens.values.clear();
+  const accepted = await f.load().login(hint, { reauthorize: true });
+  expect(f.op.stats.revocations).toBe(0);
+  expect(f.records()).toHaveLength(1);
+  expect((await f.load().restore())?.grantId).toBe(accepted.grantId);
+});
+
+test("logout while retirement is waiting for unlock fences the login and completes cleanup", async () => {
+  const f = fixture();
+  const { hint } = f;
+  await f.load().login(hint);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  f.tokens.store.get.mockImplementationOnce(async () => {
+    entered.resolve();
+    await release.promise;
+    throw new Locked("cancelled");
+  });
+  const auth = f.load();
+  const pending = auth.login(hint, { reauthorize: true });
+  await entered.promise;
+  const logout = auth.logout();
+  release.resolve();
+  await expect(pending).rejects.toThrow();
+  await logout;
+  expect(await auth.identity()).toBeNull();
+  expect(f.tokens.values.size).toBe(0);
+  expect(f.records()).toHaveLength(0);
+  expect(await f.load().restore()).toBeNull();
+});
+
+test("native publication waits for a rotation of the grant being replaced and revokes its latest token", async () => {
+  const s = setup();
+  const rotating = s.load();
+  const old = {
+    ...record,
+    authorizationServer: { issuer, revocation_endpoint: `${issuer}revoke` },
+  };
+  await rotating.sessions.setItem("first", old);
+  const p = s.load();
+  await p.begin({ reauthorize: webId });
+  p.bypass("first");
+  await p.sessions.setItem("first", { ...old, refreshToken: "new", dpopKey: await keyPair() });
+  const order: string[] = [];
+  let published!: Promise<void>;
+  await withLock(await rotating.lock("first"), async () => {
+    published = p.withPublicationLock(true, new AbortController().signal, async () => {
+      order.push("publish");
+      await p.exclusive(() => p.remember(account));
+    });
+    await rotating.exclusive(() =>
+      rotating.sessions.setItem("first", { ...old, refreshToken: "rotated" }),
+    );
+    order.push("rotated");
+  });
+  await published;
+  expect(order).toEqual(["rotated", "publish"]);
+  const revoke = vi.fn();
+  await p.retireReplaced(revoke);
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ refreshToken: "rotated" }),
+  );
+  expect((await s.load().sessions.getItem("first"))?.refreshToken).toBe("new");
+  expect(s.tokens.values.size).toBe(1);
+});
+
+test("native retirement skips a newer mapping and a grant shared by a second context", async () => {
+  const s = setup();
+  const p = s.load();
+  await p.sessions.setItem("first", record);
+  await p.sessions.setItem("second", record);
+  await p.begin({ reauthorize: webId });
+  p.bypass("first");
+  const replacement = { ...record, refreshToken: "new", dpopKey: await keyPair() };
+  await p.sessions.setItem("first", replacement);
+  await p.remember(account);
+  const revoke = vi.fn();
+  await p.retireReplaced(revoke);
+  expect((await p.sessions.getItem("second"))?.refreshToken).toBe("test-refresh");
+  const newer = { ...record, refreshToken: "newer", dpopKey: await keyPair() };
+  await s.load().sessions.setItem("first", newer);
+  await p.retireReplaced(revoke);
+  expect((await p.sessions.getItem("first"))?.refreshToken).toBe("newer");
+  expect(s.tokens.store.delete).not.toHaveBeenCalled();
+  expect(revoke).not.toHaveBeenCalled();
 });

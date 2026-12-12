@@ -70,10 +70,11 @@ contexts still refresh, and logout or retirement during the attempt still revoke
 persistently fails refresh with an error other than `invalid_grant`, such as `invalid_client`, which
 restore and a plain login retry without reaching authorization. It rejects with
 `OwnershipChangedError` if the pointer or stored owner names another account. The new grant replaces
-the old one for that context; the old one stays catalogued so logout revokes it, also when the new
-grant has no refresh token. A rejected attempt restores the owner its own write replaced, and only
-while the stored owner is still that attempt's grant. A discarded grant is
-removed locally but not revoked, because per-grant revocation would supersede the shared fence.
+the old one for that context. Web grants stay catalogued for logout, even on an access-only
+replacement. With `refreshTokens`, replacement of a stored grant requires a refresh token and
+retires the previous grant after publication (see below). A rejected attempt restores the previous
+owner only while the stored owner is still that attempt's grant. Rejected attempts discard their new grants
+locally without revoking them.
 Outside a login attempt, an identity mismatch (a later upgrade authenticates someone else, or a
 restore's engine identity contradicts the pointer) signs out as `logout()` does: every catalogued grant
 is revoked before all grants, the owner and the pointer are cleared.
@@ -700,7 +701,7 @@ event timestamps; protocol expiry validation remains in the engine.
 interactive authorization. The same non-extractable ES256 private key and exportable public key are
 persisted beside the refresh token under `(issuer, WebID, actual client_id, DPoP public key)`, within
 the app namespace. Separate grants for the same account keep their own credentials and refresh locks;
-rotation updates only the matching grant. Superseded grants remain available for logout across reloads.
+rotation updates only the matching grant. Logout can find any remaining superseded grants across reloads.
 An unloadable, extractable, mismatched or non-ES256 key discards the credential before redemption.
 Access and ID tokens stay in memory. Rotation is persisted before an identity or restore event is exposed.
 Web Locks serialize refreshes across tabs; Node falls back to keyed FIFO locks within the current realm
@@ -733,9 +734,9 @@ rotation. Without the option nothing changes: records keep their refresh token, 
 
 With it, every record in `storage.sessions` is written without `refreshToken`. The token is written
 first, then the record, so a failed write never leaves a record whose token belongs to another write.
-The DPoP key pair is validated before the token is read, and only reads that need a refresh read it:
-`remembered()` and the restore presence check never do, so a refused unlock prompts at most once per
-restore.
+The DPoP key pair is validated before reading a token for refresh or revocation. Neither
+`remembered()` nor the restore presence check reads a migrated token, so a refused unlock
+prompts at most once per restore.
 
 Records that still carry a token (written before the option was set) are moved once per instance,
 before the first read (presence checks included). The move covers every catalogued grant, including
@@ -747,15 +748,23 @@ without the token. The check reads that grant's own, normally empty, entry, so i
 an interrupted move of a gated token. A record that cannot move keeps its token, and the read that
 needs it retries the move and reports any failure. Logout reads a token in place without moving it.
 
-If the token store cannot write a rotated token, the session ends, exactly as a failed
-`storage.sessions` write does: the issuer has already consumed the old token. Signing out revokes
-each grant, so it must read the token: a native store may ask to unlock first, and a cancelled
-unlock purges the grant locally without revoking it.
+With `refreshTokens`, an explicit `reauthorize: true` keeps the previous grant available while
+the new token and its record are saved. Each pending replacement needs one free key. A full store,
+a missing replacement refresh token or a failed publication leaves the previous grant available.
+After publication pod-auth revokes the displaced grant when the issuer advertises revocation,
+then deletes its token and record. It leaves other contexts and shared credentials alone. Reading
+the displaced token for revocation can prompt for unlock. A refused unlock or failed cleanup
+keeps the replacement usable and the old grant listed for logout. The next replacement in that
+context retries deferred cleanup before authorization and stops if the retry fails. Legacy
+superseded grants without a known replacement context stay listed until logout.
 
-A token store error propagates as a storage failure (`restore()` rejects with the store's own error)
-and deletes nothing: the pointer, record and token stay, and no `expired` event fires, so the user is
-signed out but can unlock and restore later. Logout and retirement still purge a grant whose token
-cannot be read, without revoking it. `get` resolving `null` means the token is gone: that grant is
+A failed write during refresh rotation ends the session because the issuer has already consumed
+the old token. Signing out may prompt for unlock to revoke each grant. A cancelled unlock during
+logout purges the grant locally without revoking it.
+
+A token read error during restore propagates as a storage failure. The pointer, record and token
+stay in place and no `expired` event fires, so the user can unlock and restore later. Logout and
+`retireIfOwnedBy` purge an unreadable grant locally without revoking it. `get` resolving `null` means the token is gone: that grant is
 discarded like any unusable credential. Deleting a grant (logout, `invalid_grant`, a rejected login,
 an invalid record) deletes its token too.
 

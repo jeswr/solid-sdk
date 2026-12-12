@@ -4,6 +4,7 @@ description: Use when working on @jeswr/suite-native, the Solid Suite's native-a
 ---
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # @jeswr/suite-native
 
@@ -119,6 +120,9 @@ Read `solid-suite-planning/specs/mobile/P4-SECURE-STORE.md` completely before ch
   from S12's per-account key, so that a write never reads (unlocks) sibling grants (S2), a
   delete never touches siblings, and no value grows with reauthorizations. Two accounts still
   never share a key. Keep `refreshTokenKey` for the spec's per-account form.
+  - Budget one free key per pending replacement within the 32-key cap. pod-auth retires only
+    displaced grants after publication. A refused unlock can defer that cleanup to the next
+    reauthorization or logout. Keep grant keys independent and preserve S3 versions.
   - S3 versions are threaded in memory: one prompt per grant read on a cold start, none per
     rotation. `stale` drops the memory copy.
   - A grant this instance deleted is refused on write.

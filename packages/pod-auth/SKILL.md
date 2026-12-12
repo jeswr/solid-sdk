@@ -316,15 +316,22 @@ in memory. Preserve credentials/pointers on transient network/discovery/refresh 
 storage errors. Retain the verbatim ported `decideSilentRestore` decision and tests with attribution.
 
 `refreshTokens` (MOB-P4 S12, native only) moves refresh tokens out of `storage.sessions`: records are
-stored without `refreshToken`, the token is written to the store before its record, read only when a
-refresh needs it (never for `remembered()` or the restore presence check). Legacy records that still
+stored without `refreshToken`, the token is written to the store before its record, read for refresh or
+revocation (never for `remembered()` or the restore presence check). Legacy records that still
 hold a token migrate eagerly, once per instance, before the first non-logout read: every catalogued
 credential, superseded and other contexts included. A token the store already holds for that grant
 wins, and the record is only stripped. Never delete anything on a token store error: restore
 rejects with the store's error and keeps pointer, record and token, so a refused unlock (`cancelled`,
-`background`, `lockout`) leaves the user signed out but restorable. Logout and retirement purge an
+`background`, `lockout`) leaves the user signed out but restorable. Logout and `retireIfOwnedBy` purge an
 unreadable grant without revoking it. Every credential deletion also deletes its token. Without the
-option, records must stay byte-identical to the web format. Tests: `src/refresh-tokens.test.ts`.
+option, records must stay byte-identical to the web format.
+
+Native `reauthorize: true` uses a spare grant key. Keep the old credential live until a new refresh
+token, record, owner, catalog mapping and pointer are accepted. Reject access-only replacements of
+stored grants. After success, revoke and delete only the displaced, unshared grant for that context.
+Use an isolated engine fence for revocation. A refused unlock or cleanup error leaves the new login
+usable and the old alias available for logout. Retry deferred retirement before another authorization
+in that context. Tests: `src/refresh-tokens.test.ts`.
 
 `remembered()` reads only public last-active metadata and currently returns zero or one records. It
 does not load credentials or contact the network. `logout()` revokes when advertised, purges stored
