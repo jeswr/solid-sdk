@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { DurationSequencer } from "./vitest.sequencer";
 import { externalWorkspaceDists } from "./vitest.workspace-deps";
 
 // Recurrence fixtures exercise browser-local calendar arithmetic over UK DST changes.
@@ -31,6 +32,8 @@ export default defineConfig({
     },
     include: ["test/**/*.test.{ts,mjs}", "test/**/*.test.tsx"],
     setupFiles: ["test/drive-locks.setup.ts", "test/setup-web-crypto.ts"],
+    // CI shards (SUITE_TEST_SHARD) split the files by measured duration; see the sequencer.
+    sequence: { sequencer: DurationSequencer },
     // CI safety net: budget tests run slowly under v8 coverage on shared runners (SUITE-T2 bounds them properly).
     testTimeout: 30_000,
     coverage: {
