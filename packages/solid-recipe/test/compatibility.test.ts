@@ -8,12 +8,23 @@ import {
   encodeOrdered,
   extractRecipeJsonLd,
   fromSchemaOrgJsonLd,
+  importRecipe,
   normalizeDuration,
   parseRecipe,
   serializeRecipe,
 } from "../src/index.js";
 
 const url = "https://pod.example/recipes/soup";
+it("continues to the first valid recipe inside a single JSON-LD block", () => {
+  const candidates = [
+    { "@type": "Recipe" },
+    { "@type": "Recipe", name: "Soup" },
+    { "@type": "Recipe", name: "Cake" },
+  ];
+  for (const value of [candidates, { "@graph": candidates }, { mainEntity: candidates }])
+    expect(importRecipe(JSON.stringify(value)).name).toBe("Soup");
+  expect(() => fromSchemaOrgJsonLd([candidates[0]])).toThrow("needs a name");
+});
 describe("clean schema.org values and private ordering", () => {
   it("exposes clean standard values while privately preserving duplicate ingredients and steps", async () => {
     const data = {

@@ -44,6 +44,26 @@ describe("offline credential contexts", () => {
     expect(credentialMetaFromNode(node).issuer).toBe("https://issuer.example/#me");
   });
 
+  it.each([
+    ["name", "https://w3id.org/jeswr/solid-vc#name"],
+    ["https://schema.org/name", "https://schema.org/name"],
+  ])("documents the expansion of %s in both formats", async (key, rdfPredicate) => {
+    const credential = {
+      id: "urn:uuid:example",
+      issuer: "https://issuer.example/#me",
+      credentialSubject: { id: "https://subject.example/#me", [key]: "Rowan" },
+    };
+    const rdf = credentialToRdf(credential);
+    const json = await parseCredentialRdf(
+      JSON.stringify(credentialToJsonLd(credential)),
+      "application/ld+json",
+    );
+    expect(rdf.find((q) => q.object.value === "Rowan")?.predicate.value).toBe(rdfPredicate);
+    expect([...json].find((q) => q.object.value === "Rowan")?.predicate.value).toBe(
+      "https://schema.org/name",
+    );
+  });
+
   it("round-trips the generated JSON-LD claim graph and digest offline", async () => {
     const credential = {
       id: "urn:uuid:offline-roundtrip",

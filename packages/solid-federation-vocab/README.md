@@ -34,9 +34,12 @@ Add federation metadata to a Solid Client Identifier Document:
   "client_id": "https://app.example/clientid.jsonld",
   "type": "App",
   "sector": "https://jeswr.org/ns/sectors/scheduling#sector",
-  "access": ["Read", "Write"]
+  "access": ["acl:Read", "acl:Write"]
 }
 ```
+
+The identity sector uses `id:` in Turtle and `identity:` in generated JSON-LD contexts.
+The JSON-LD `id` keyword alias identifies the subject.
 
 ## Key artifacts
 

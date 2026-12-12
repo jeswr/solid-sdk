@@ -78,11 +78,14 @@ export function readComment(
 /** Compose the conditional Web Annotation target without adding types to untyped targets. */
 export function buildComment(comment: DocumentComment): Store {
   const anchor = comment.anchor;
+  if ((comment.kind === "root") !== Boolean(anchor))
+    throw new TypeError("Only root comments require an anchor");
   const dataset = entities.Annotation.build(comment.url, {
     // Vocabulary constants keep their legacy public string type; SHACL narrows this field.
     motivation: (comment.kind === "root"
       ? OA.commenting
       : OA.replying) as AnnotationData["motivation"],
+    resolved: comment.resolved || undefined,
     text: comment.text,
     creator: comment.creator,
     created: new Date(comment.created),

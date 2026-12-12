@@ -176,6 +176,8 @@ with a `skipped` entry whose `reason: "rate-limited"` marks the collection incom
 children have not been read). Other child errors are skipped; `reason` is a storage error code
 or `unknown`.
 Untyped resources are ignored. Container listing and initialisation errors still propagate.
+Creates and edits enforce the 1 MiB document limit and return the generated model’s stored values.
+Edits must retain the required URL.
 Child RDF reads use a streaming 1 MiB byte limit and a 10-second deadline. Listings use a
 4 MB per-page limit. Failed creates attempt to delete an orphan only after a fresh read
 confirms it is empty, using that read's ETag or the creation response's own validator;

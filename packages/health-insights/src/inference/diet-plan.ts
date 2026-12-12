@@ -96,7 +96,7 @@ const AVOIDING_PHASES = new Set(["eliminate", "washout"]);
  * reactions win over active-elimination for the same trigger (a completed test is a
  * stronger "why" than a running one). Pure; `now` injectable for tests.
  *
- * Conclusions are FIRST collapsed to the single LATEST confirmed one per trigger
+ * Conclusions are FIRST collapsed to the latest settled, confirmed one per trigger
  * ({@link latestByTrigger}, deterministic tie-break) so stale guidance can never
  * surface: a newer `tolerated` supersedes an older `reacts`. How the latest is used
  * depends on whether the trigger can genuinely resolve:
@@ -124,29 +124,19 @@ export function deriveCurrentPlan(
     createdMsOf: (c: PlanConclusion) => Date.parse(c.createdAt),
     idOf: (c: PlanConclusion) => c.url,
   };
-  // The current confirmed conclusion per trigger (ANY verdict — so a latest
-  // `tolerated` is visible), and the current confirmed EXCLUSION conclusion per
-  // trigger (for the lifelong-sticky path).
-  const latest = latestByTrigger(confirmed, accessors);
-  const latestExclusion = latestByTrigger(
-    confirmed.filter((c) => isExclusionVerdict(c.verdict)),
+  // Inconclusive results leave the last settled outcome intact. For lifelong
+  // triggers only confirmed reactions enter the history, so they stay sticky.
+  const latest = latestByTrigger(
+    confirmed.filter(
+      (c) =>
+        isExclusionVerdict(c.verdict) ||
+        (c.verdict === "tolerated" && timeBoxedTriggers.includes(c.aboutTrigger)),
+    ),
     accessors,
   );
-
-  for (const [trigger, current] of latest) {
+  for (const [trigger, source] of latest) {
+    if (source.verdict === "tolerated") continue;
     const timeBoxed = timeBoxedTriggers.includes(trigger);
-    // ONLY a latest `tolerated` verdict shrinks the avoid-list — and only for a
-    // time-boxed (secondary) intolerance. Everything else preserves the most-recent
-    // prior confirmed exclusion (`latestExclusion`):
-    //  - latest `inconclusive` (e.g. an aborted re-test) is NOT a settled outcome —
-    //    it must NOT remove a food from the avoid-list (aligns with `settledTriggers`
-    //    in propose.ts, where `inconclusive` likewise does not settle a trigger);
-    //  - latest `reacts`/`dose-dependent` keeps it excluded (and equals `latest` here);
-    //  - a LIFELONG trigger (gluten/coeliac) is sticky: a later `tolerated`/`inconclusive`
-    //    can never clear a confirmed reaction (it is never time-boxed).
-    const clearedByTolerated = timeBoxed && current.verdict === "tolerated";
-    const source = clearedByTolerated ? undefined : latestExclusion.get(trigger);
-    if (!source) continue; // cleared (time-boxed latest tolerated) or never a reaction
     const reviewAfter = parseDate(source.reviewAfter);
     // Fail closed on the trigger set: a lifelong exclusion (e.g. gluten) is never
     // review-due, even if untrusted/legacy data stamped a `reviewAfter` on it.

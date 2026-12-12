@@ -42,6 +42,18 @@ import {
 } from "./model.js";
 import type { Reply } from "./summary.js";
 
+const INVITATION_BYTES = 2 * 1024 * 1024;
+const REPLY_BYTES = 64 * 1024;
+
+function boundedBody(body: string, maxBytes: number) {
+  if (new TextEncoder().encode(body).byteLength > maxBytes)
+    throw new RangeError(`Document exceeds the ${maxBytes / 1024} KiB limit`);
+  return body;
+}
+async function invitationBody(url: string, data: EventData) {
+  return boundedBody(await entities.Event.serialize(url, data), INVITATION_BYTES);
+}
+
 export interface Invitation extends EventData {
   url: string;
   etag: string | null;
@@ -54,9 +66,8 @@ export interface CreatedInvitation extends Invitation {
 }
 /** A failed publication. Access was widened only after the state was committed, and has been
  * revoked and re-read; `sharingWithdrawn` is false only when that confirmation itself failed.
- * `draftRestored` is false when the private draft state could not be written back: the stored
- * state is then still `published` with no audience, and `reshare` (or a fresh publish after a
- * fix) shares it again.
+ * When `draftRestored` is false, reload to see whether the invitation is still published
+ * or has been changed by another writer.
  * `operation` is `reshare` when sharing a published invitation again failed: no draft restore is
  * attempted then (`draftRestored` is always false) and the stored invitation is left as it is. */
 export class PublicationError extends Error {
@@ -90,7 +101,7 @@ function publicationMessage(withdrawn: boolean, restored: boolean): string {
   if (withdrawn && restored)
     return "Couldn't publish the invitation. Sharing was withdrawn and it is a private draft.";
   if (withdrawn)
-    return "Couldn't publish the invitation. Sharing was withdrawn, but it couldn't be set back to a private draft, so it is still marked published although nobody can open it. Share it again, or try later.";
+    return "Couldn't publish the invitation. Sharing was withdrawn. Reload to check if the invitation is still marked published.";
   return `Couldn't publish the invitation, and couldn't confirm that sharing was withdrawn.${restored ? "" : " It also couldn't be set back to a private draft."} Check its sharing settings.`;
 }
 export interface EventsRepositoryOptions {
@@ -117,7 +128,7 @@ export async function readInvitation(
 }
 export function publicEventFetch(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
   return refuseRedirects(
-    createGuardedFetch({ fetch, maxBytes: 2 * 1024 * 1024, timeoutMs: 12000 }),
+    createGuardedFetch({ fetch, maxBytes: INVITATION_BYTES, timeoutMs: 12000 }),
   );
 }
 
@@ -187,7 +198,7 @@ export async function readReplies(
   async function read(url: string, index: number) {
     try {
       assertWithinPodScope(container, url, { allowRoot: false });
-      const result = await fetchRdf(url, { fetch: transport, maxBytes: 64 * 1024 });
+      const result = await fetchRdf(url, { fetch: transport, maxBytes: REPLY_BYTES });
       // A POST Slug is a hint: the document URL and RDF subject may differ.
       // Discover subjects only; every field and type is read by the generated parser.
       const subjects = new Set(
@@ -268,7 +279,7 @@ export async function appendRsvp(
     method: "POST",
     redirect: "error",
     headers: { "content-type": "text/turtle", slug: `${encodeURIComponent(id)}.ttl` },
-    body: await entities.Rsvp.serialize(url, safeReply),
+    body: boundedBody(await entities.Rsvp.serialize(url, safeReply), REPLY_BYTES),
   });
   if (!response.ok) throw new Error("Couldn't send your reply");
   const location = response.headers.get("location");
@@ -396,7 +407,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     data: EventData,
     invitees: readonly InviteeData[],
     after: () => Promise<void>,
-    restoreDraft = true,
+    publication?: Awaited<ReturnType<StorageClient["write"]>>,
   ): Promise<void> {
     try {
       await publishAccess(storage, url, data, invitees);
@@ -408,22 +419,42 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       } catch {
         withdrawn = false;
       }
-      // A reshare only repairs access: it never rewrites the stored document.
-      let restored = restoreDraft;
-      try {
-        if (!restoreDraft) throw new Error("The stored document is left as it is");
-        const head = await storage.head(url);
-        if (!head.etag) throw new Error("No version to restore");
-        await storage.write(
-          url,
-          await entities.Event.serialize(url, { ...data, publication: "draft" }),
-          { contentType: "text/turtle", ifMatch: head.etag },
-        );
-      } catch {
-        restored = false;
+      // Only our own publication response identifies a version we can undo.
+      // A reshare has no write, and a follow-up HEAD may already see a later edit.
+      let restored = false;
+      if (publication?.etagSource === "response" && publication.etag) {
+        try {
+          await storage.write(url, await invitationBody(url, { ...data, publication: "draft" }), {
+            contentType: "text/turtle",
+            ifMatch: publication.etag,
+          });
+          restored = true;
+        } catch {
+          // Report the failed conditional restore alongside the original failure.
+        }
       }
-      throw new PublicationError(withdrawn, cause, restored, restoreDraft ? "publish" : "reshare");
+      throw new PublicationError(
+        withdrawn,
+        cause,
+        restored,
+        publication === undefined ? "reshare" : "publish",
+      );
     }
+  }
+  async function readFolder(folder: string): Promise<Invitation | undefined> {
+    try {
+      return await readInvitation(fetch, new URL("index.ttl", folder).href);
+    } catch (error) {
+      if (!(error instanceof RdfFetchError) || error.status !== 404) throw error;
+    }
+    // Servers may choose a different name. An invitation folder has one document.
+    const children = await readContainerMembers(fetch, folder, { scope: folder });
+    const files = children?.filter(
+      ({ url }) => !url.endsWith("/") && !url.endsWith(".acl") && !url.endsWith(".acr"),
+    );
+    if (!files?.[0]) return undefined;
+    if (files.length !== 1) throw new Error("Ambiguous invitation folder");
+    return readInvitation(fetch, files[0].url);
   }
   return {
     base,
@@ -434,9 +465,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       for (const { url: folder } of members) {
         if (folder.endsWith("/")) {
           try {
-            events.push(await readInvitation(fetch, new URL("index.ttl", folder).href));
-          } catch (e) {
-            if (!(e instanceof RdfFetchError) || e.status !== 404) options.onInvalidInvitation?.();
+            const event = await readFolder(folder);
+            if (event) events.push(event);
+          } catch {
+            options.onInvalidInvitation?.();
           }
         }
       }
@@ -464,7 +496,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       const guests = await container(storage, folder, "invitees");
       const draft = { ...data, publication: "draft" as const };
       const created = await createDocument(storage, folder, "index.ttl", (url) =>
-        entities.Event.serialize(url, draft),
+        invitationBody(url, draft),
       );
       await sealNewResource(storage, session, created.url, { created: true });
       const savedInvitees = invitees.map((i) => ({
@@ -482,14 +514,25 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         // Commit the published state first; widen access only afterwards, and revoke on failure.
         const current = created.etag ? created : await storage.head(created.url);
         if (!current.etag) throw new Error("A version is required to publish");
-        await storage.write(created.url, await entities.Event.serialize(created.url, data), {
-          contentType: "text/turtle",
-          ifMatch: current.etag,
-        });
+        const published = await storage.write(
+          created.url,
+          await invitationBody(created.url, data),
+          {
+            contentType: "text/turtle",
+            ifMatch: current.etag,
+          },
+        );
         let result: Invitation | undefined;
-        await widen(storage, created.url, data, savedInvitees, async () => {
-          result = await readInvitation(fetch, created.url);
-        });
+        await widen(
+          storage,
+          created.url,
+          data,
+          savedInvitees,
+          async () => {
+            result = await readInvitation(fetch, created.url);
+          },
+          published,
+        );
         return { ...(result as Invitation), ...(registrationWarning && { registrationWarning }) };
       }
       return {
@@ -524,6 +567,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
           method: "PUT",
           status: 412,
         });
+      const body = await invitationBody(existing.url, data);
       const publishing = existing.publication === "draft" && data.publication === "published";
       const invitees = publishing ? await this.invitees(existing) : [];
       // Narrowing is safe before the commit: close replies, and withdraw any public guest-list
@@ -532,7 +576,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         await closeReplies(storage, existing.url, owner);
       if (existing.publication === "published" && existing.visibility === "link")
         await withdrawReplyRead(storage, existing.url, data);
-      await storage.write(existing.url, await entities.Event.serialize(existing.url, data), {
+      const published = await storage.write(existing.url, body, {
         contentType: "text/turtle",
         ifMatch: existing.etag,
       });
@@ -544,9 +588,16 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       if (!publishing) return readInvitation(fetch, existing.url);
       // The published state is committed; widen access only now and revoke on any failure.
       let result: Invitation | undefined;
-      await widen(storage, existing.url, data, invitees, async () => {
-        result = await readInvitation(fetch, existing.url);
-      });
+      await widen(
+        storage,
+        existing.url,
+        data,
+        invitees,
+        async () => {
+          result = await readInvitation(fetch, existing.url);
+        },
+        published,
+      );
       return result as Invitation;
     },
     /** Share a published invitation again, e.g. after a failed publication could not restore its
@@ -574,23 +625,16 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         throw new Error("Only a published invitation can be shared again");
       const invitees = await this.invitees(stored);
       let result: Invitation | undefined;
-      await widen(
-        storage,
-        stored.url,
-        stored,
-        invitees,
-        async () => {
-          const again = await readInvitation(fresh, stored.url);
-          if (again.etag !== stored.etag || again.publication !== "published")
-            throw new StorageError("precondition-failed", {
-              url: stored.url,
-              method: "PUT",
-              status: 412,
-            });
-          result = again;
-        },
-        false,
-      );
+      await widen(storage, stored.url, stored, invitees, async () => {
+        const again = await readInvitation(fresh, stored.url);
+        if (again.etag !== stored.etag || again.publication !== "published")
+          throw new StorageError("precondition-failed", {
+            url: stored.url,
+            method: "PUT",
+            status: 412,
+          });
+        result = again;
+      });
       return result as Invitation;
     },
     async invitees(event: Invitation): Promise<InviteeData[]> {

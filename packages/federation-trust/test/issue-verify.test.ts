@@ -7,6 +7,7 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  buildMembershipCredential,
   generateKeyPairForSuite,
   issueMembershipCredential,
   type KeyPair,
@@ -66,6 +67,14 @@ describe("issue → verify round-trip (the happy path)", () => {
       status: "Active",
       assertedBy: AUTHORITY,
     });
+  });
+
+  it("builds the same membership class before and after issue", async () => {
+    const input = { claim: activeClaim(), key: authorityKey };
+    const unsigned = buildMembershipCredential(input);
+    const issued = await issueMembershipCredential(input);
+    expect(unsigned.type).toEqual(["https://w3id.org/jeswr/fedtrust#MembershipCredential"]);
+    expect(issued.type).toEqual(expect.arrayContaining(unsigned.type ?? []));
   });
 
   it("issues a fedtrust:MembershipCredential typed VC with an embedded proof", async () => {

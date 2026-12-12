@@ -33,6 +33,69 @@ const input = {
   start: "2026-12-01T12:00:00Z",
 };
 describe("load recovery and pagination", () => {
+  it("returns the same normalized trip that was stored", async () => {
+    const { store } = await fixture();
+    const saved = await store.saveTrip({ ...trip, name: "A\u0000B" });
+    expect(saved.name).toBe("AB");
+    expect((await store.load()).trips).toEqual([saved]);
+  });
+  it("returns the same normalized booking that was stored", async () => {
+    const { store } = await fixture();
+    const saved = await store.addReservation({ ...input, title: "A\u0000B" });
+    expect(saved.title).toBe("AB");
+    // Only the create receipt includes the validator for compensating this write.
+    const { etag, ...record } = saved;
+    expect(etag).toBeTruthy();
+    expect((await store.load()).reservations).toEqual([record]);
+  });
+  it.each(["trip", "booking"])("rejects a %s past the read budget before writing", async (kind) => {
+    const { store, storage } = await fixture();
+    const existing = await store.saveTrip(trip);
+    const write = vi.spyOn(storage, "write");
+    const large = "é".repeat(256 * 1024);
+    const attempted =
+      kind === "booking"
+        ? store.addReservation({ ...input, title: large })
+        : store.saveTrip({ ...existing, notes: large });
+    await expect(attempted).rejects.toThrow(RangeError);
+    expect(write).not.toHaveBeenCalled();
+    const loaded = await store.load();
+    expect(loaded.trips).toEqual([existing]);
+    expect(loaded.reservations).toEqual([]);
+  }, 30000);
+  it("does not attach a follow-up version to unseen content or fetch an unused edit body", async () => {
+    const { store, storage, original } = await fixture();
+    const saved = await store.saveTrip(trip);
+    const read = vi.spyOn(storage, "read");
+    storage.write = async (...args) => {
+      const result = await original.write(...args);
+      return { ...result, etagSource: "follow-up" };
+    };
+    const edited = await store.saveTrip({ ...saved, name: "Edit" });
+    expect(edited.etag).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    await expect(store.saveTrip(edited)).rejects.toThrow("version");
+  });
+  it("includes discovery in the scan deadline and retains manual records on timeout", async () => {
+    const { store, index } = await fixture();
+    const known = await store.addReservation(input);
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    try {
+      index.findAll.mockImplementationOnce(async () => {
+        controller.abort();
+        throw controller.signal.reason;
+      });
+      expect(await store.scan([], [known])).toMatchObject({
+        reservations: [known],
+        sources: 0,
+        notice: { skipped: 1, capped: true },
+      });
+      expect(index.findAll).toHaveBeenCalledWith(expect.any(Array), { signal: controller.signal });
+    } finally {
+      timeout.mockRestore();
+    }
+  });
   it("loads more than 200 trips and manual bookings across more than eight pages", async () => {
     const { store } = await fixture();
     for (let n = 0; n < 205; n++) {

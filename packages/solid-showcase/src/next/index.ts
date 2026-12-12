@@ -46,7 +46,7 @@ export async function zoneRewrites(
     .filter((app) => app.zoneEnv !== undefined)
     .flatMap((app) => {
       const fallback = `https://${app.slug}${suffix}`;
-      const zoneUrl = (env[app.zoneEnv as string] ?? fallback).replace(/\/+$/, "");
+      const zoneUrl = env[app.zoneEnv as string]?.trim().replace(/\/+$/, "") || fallback;
       return [
         { destination: `${zoneUrl}${app.path}`, source: app.path },
         { destination: `${zoneUrl}${app.path}/:path+`, source: `${app.path}/:path+` },

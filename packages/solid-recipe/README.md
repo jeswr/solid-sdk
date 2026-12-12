@@ -33,6 +33,9 @@ name is required; ingredients and steps can be added later.
 
 ## Exact divergences
 
+Create and update refuse documents over the 1 MiB read limit. Import continues past an
+invalid candidate to the first valid Recipe in the same JSON-LD block.
+
 RDF literal sets have no intrinsic order and collapse duplicates. Standard
 `schema:recipeIngredient` and `schema:recipeInstructions` now carry clean text,
 with private `recipe:orderedIngredient` and `recipe:orderedInstruction` copies

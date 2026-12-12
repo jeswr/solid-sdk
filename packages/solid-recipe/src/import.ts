@@ -41,16 +41,16 @@ function http(value: unknown): string | undefined {
   }
   return undefined;
 }
-function findRecipe(json: unknown): JsonObject | undefined {
+function* recipes(json: unknown): Generator<JsonObject> {
   // Iterative, bounded traversal prevents pathological @graph nesting from exhausting the stack.
   const pending = [json];
   const seen = new Set<unknown>();
-  for (let visited = 0; pending.length && visited < 10000; visited++) {
-    const value = pending.shift();
+  for (let visited = 0; visited < pending.length && visited < 10000; visited++) {
+    const value = pending[visited];
     if (seen.has(value)) continue;
     seen.add(value);
     if (Array.isArray(value)) {
-      pending.push(...value.slice(0, 10000));
+      pending.push(...value.slice(0, Math.max(0, 10000 - pending.length)));
       continue;
     }
     const row = object(value);
@@ -65,11 +65,10 @@ function findRecipe(json: unknown): JsonObject | undefined {
         ].includes(type),
       )
     )
-      return row;
+      yield row;
     if (row["@graph"]) pending.push(row["@graph"]);
     if (row.mainEntity) pending.push(row.mainEntity);
   }
-  return undefined;
 }
 function steps(value: unknown, depth = 0): string[] {
   if (depth > 30) throw new TypeError("Recipe instructions are nested too deeply");
@@ -93,8 +92,17 @@ function duration(value: unknown): string | undefined {
   return normalizeDuration(result);
 }
 export function fromSchemaOrgJsonLd(json: unknown): RecipeData {
-  const row = findRecipe(typeof json === "string" ? JSON.parse(json) : json);
-  if (!row) throw new TypeError("No schema.org Recipe found");
+  let firstError: unknown;
+  for (const row of recipes(typeof json === "string" ? JSON.parse(json) : json)) {
+    try {
+      return readRecipe(row);
+    } catch (error) {
+      firstError ??= error;
+    }
+  }
+  throw firstError ?? new TypeError("No schema.org Recipe found");
+}
+function readRecipe(row: JsonObject): RecipeData {
   const name = text(row.name);
   if (!name) throw new TypeError("The recipe needs a name");
   const recipe: RecipeData = {

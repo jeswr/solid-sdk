@@ -13,6 +13,7 @@ membership. Use a trusted signature layer for that decision.
 Readers accept canonical `https://jeswr.org/ns/` and legacy `https://w3id.org/jeswr/`
 vocabulary terms. Canonical properties take precedence per field; builders write canonical
 terms. Resource identifiers and caller-supplied spec-version IRIs retain their identity.
+`acceptsSpec` also preserves immutable `urn:concept:` snapshot identifiers.
 
 ## Install
 

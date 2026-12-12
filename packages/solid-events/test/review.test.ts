@@ -417,6 +417,32 @@ it("fails closed when publishing a saved draft fails after widening", async () =
   expect(publicGrants(await aclPolicy(storage, draft.url))).toEqual([]);
   expect(publicGrants(await aclPolicy(storage, new URL("rsvps/", draft.url).href))).toEqual([]);
 });
+it("keeps a newer edit when the post-publication read fails", async () => {
+  const { storage, fetch } = harness();
+  const url = `${ROOT}events/race/index.ttl`;
+  const repository = createEventsRepository({
+    storageRoot: ROOT,
+    owner: OWNER,
+    fetch: async (input, init) => {
+      if (String(input) !== url || (init?.method ?? "GET") !== "GET") return fetch(input, init);
+      await storage.write(
+        url,
+        await entities.Event.serialize(url, { ...eventData(), name: "Newer" }),
+        {
+          ifMatch: (await storage.head(url)).etag as string,
+          contentType: "text/turtle",
+        },
+      );
+      return new Response(null, { status: 500 });
+    },
+  });
+  await expect(repository.create(eventData(), [], "race")).rejects.toMatchObject({
+    name: "PublicationError",
+    draftRestored: false,
+    message: expect.stringContaining("Reload"),
+  });
+  expect(entities.Event.parse(url, (await storage.readRdf(url)).dataset)?.name).toBe("Newer");
+});
 it("fails closed when the post-publication read fails", async () => {
   const { storage, fetch } = harness();
   const flaky: typeof globalThis.fetch = async (input, init) =>
@@ -486,6 +512,24 @@ it("names each document by the location the server assigned", async () => {
   expect(entities.Invitee.parse(guest, (await storage.readRdf(guest)).dataset)?.webId).toBe(CLEO);
   // The stored subject matches the assigned location, and the invitation is shared by that URL.
   expect(entities.Event.parse(event.url, (await storage.readRdf(event.url)).dataset)).toBeTruthy();
+  expect((await repository.list()).map((entry) => entry.url)).toEqual([event.url]);
+  await storage.create(new URL(".", event.url).href, "extra", {
+    name: "other.ttl",
+    contentType: "text/turtle",
+  });
+  expect(await repository.list()).toEqual([]);
+});
+it("ignores a vanished folder during assigned-name discovery", async () => {
+  const { storage, repository } = harness();
+  const event = await repository.create(eventData(), [], "vanished");
+  const list = storage.listAll.bind(storage);
+  storage.listAll = (url, opts) => {
+    if (url === new URL(".", event.url).href)
+      throw new StorageError("not-found", { url, method: "GET" });
+    return list(url, opts);
+  };
+  await storage.delete(event.url, { ifMatch: event.etag as string });
+  expect(await repository.list()).toEqual([]);
 });
 it("refuses a server-assigned location that is not a plain document in the folder", async () => {
   const { repository, storage } = harness();
@@ -542,25 +586,17 @@ it("keeps a private draft usable when its Type Index registration fails", async 
   expect(draft).toMatchObject({ publication: "draft", registrationWarning: expect.any(String) });
   expect((await repository.update(draft, { ...draft, name: "Renamed" })).name).toBe("Renamed");
 });
-it("does not restore a draft when the event has no version to restore against", async () => {
+it("does not restore a draft against a version from a later HEAD", async () => {
   const { repository, storage } = harness();
   breakAccessAt(storage, "/events/noversion/index.ttl");
   const write = storage.write.bind(storage);
-  const head = storage.head.bind(storage);
-  let failed = false;
   storage.write = async (url, ...rest) => {
-    try {
-      return await write(url, ...rest);
-    } catch (error) {
-      failed = true;
-      throw error;
-    }
+    const result = await write(url, ...rest);
+    return { ...result, etagSource: "follow-up" };
   };
-  storage.head = async (url, opts) => {
-    const result = await head(url, opts);
-    return failed && url.endsWith("index.ttl") ? { ...result, etag: null } : result;
-  };
-  await expect(repository.create(eventData(), [], "noversion")).rejects.toBeInstanceOf(
-    PublicationError,
-  );
+  await expect(repository.create(eventData(), [], "noversion")).rejects.toMatchObject({
+    name: "PublicationError",
+    draftRestored: false,
+  });
+  expect(await stateOf(storage, `${ROOT}events/noversion/index.ttl`)).toBe("published");
 });

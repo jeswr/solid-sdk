@@ -68,10 +68,11 @@ Cancellation and postponement revoke guest Append grants before writing the new 
 separate guest Read grants and the organiser's access remain. Reopening replies is deferred.
 Publishing is a multi-resource operation and commits state before it widens access: the `published`
 state is written first, then the audience's grants. On any failure after widening the grants are revoked,
-re-read to confirm, and the invitation is restored to a private draft; the call throws `PublicationError`
+re-read to confirm, and restoration to a private draft is attempted only against the published
+version supplied in the write response. The call throws `PublicationError`
 (`sharingWithdrawn` is false only if that confirmation itself failed, which the message tells the organiser
 to check; `draftRestored` is false when the draft state could not be written back, and the message then says
-the invitation is still marked published with nobody able to open it). `reshare(invitation)` explicitly
+to reload because a newer edit may have changed the publication state). `reshare(invitation)` explicitly
 shares such a published invitation again; an edit never widens access by itself. `reshare` decides from
 the stored invitation, read with `cache: "no-store"` before and after widening: it refuses a missing or
 stale ETag with `precondition-failed` before any access change, and never rewrites the document. If it
@@ -142,7 +143,8 @@ six requests active, in listing order. Solid listings are unordered and can chan
 first call's eligible file list: pass `{ offset: nextOffset, members }` to read the next page of
 that snapshot without re-listing or re-fetching earlier files (every snapshot URL is still
 scope-checked). The UI keeps the snapshot until a refresh, which lists the container again. The UI shows loaded/total files and a Load more control; counts apply
-only to loaded replies. Listings are capped at 2 MiB. Parser/transport safety-limit refusals return
+only to loaded replies. Invitation and reply writes are limited to 2 MiB and 64 KiB respectively,
+matching their readers. Listings are capped at 2 MiB. Parser/transport safety-limit refusals return
 `listingLimited: true`, `total: null` and no replies, with a notice instead of an error state.
 Access denials and ordinary listing failures still reject. The organiser view also uses `publicEventFetch` outside demo.
 Invitation folders are isolated per read, and the app displays a notice when any fails. Queued

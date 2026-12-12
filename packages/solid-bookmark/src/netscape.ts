@@ -46,7 +46,7 @@ const latinNames =
   );
 for (const [index, name] of latinNames.entries()) named[name] = String.fromCodePoint(160 + index);
 function decode(text: string): string {
-  return text.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (whole, key: string) => {
+  return text.replace(/&(#x[\da-f]+|#\d+|[a-z][a-z0-9]*);/gi, (whole, key: string) => {
     if (!key.startsWith("#")) return Object.hasOwn(named, key) ? (named[key] as string) : whole;
     const value =
       key[1]?.toLowerCase() === "x" ? Number.parseInt(key.slice(2), 16) : Number(key.slice(1));
@@ -200,6 +200,7 @@ export function parseNetscapeBookmarks(html: string): NetscapeImport {
     const { name, text, attrs } = capture;
     capture = undefined;
     if (name === "h3") {
+      previous = undefined;
       folder = text.trim();
       return bytes(folder) <= MAX_FIELD_BYTES;
     }

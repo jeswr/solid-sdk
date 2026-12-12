@@ -56,6 +56,12 @@ test("zoneRewrites with env SET routes both rules to the zone URL, trailing slas
   });
 });
 
+test("zoneRewrites treats blank configuration like missing configuration", async () => {
+  const actual = await zoneRewrites(exampleWalkthrough, {
+    env: { TRAILS_VAULT_ZONE_URL: "  ", TRAILS_PERMITS_ZONE_URL: "" },
+  });
+  expect(actual).toEqual(await zoneRewrites(exampleWalkthrough, { env: {} }));
+});
 test("zoneRewrites honours a custom fallback suffix", async () => {
   const rewrites = await zoneRewrites(exampleWalkthrough, { env: {}, fallbackSuffix: ".test" });
   expect(rewrites).toContainEqual({

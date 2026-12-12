@@ -75,6 +75,28 @@ it("handles container creation races, and propagates non-404, failed create and 
   vi.mocked(protectJournal).mockRejectedValueOnce(new Error("shared"));
   await expect(store.list()).rejects.toThrow("shared");
 });
+it("serializes the server-assigned URL after the size preflight", async () => {
+  const { storage, store } = fixture();
+  await store.initialize();
+  const create = storage.create.bind(storage);
+  vi.spyOn(storage, "create").mockImplementationOnce((parent, body, opts) =>
+    create(parent, body, { ...opts, name: "assigned.ttl" }),
+  );
+  const saved = await store.save(data);
+  expect(saved.url).toBe(`${store.container}assigned.ttl`);
+  expect(await store.read(saved.url)).toEqual(saved);
+});
+it("prevents an entry from growing past its UTF-8 read budget", async () => {
+  const { store, storage } = fixture();
+  await store.initialize();
+  const original = await store.save(data);
+  const create = vi.spyOn(storage, "create");
+  const large = { ...data, text: "é".repeat(8 * 1024 * 1024) };
+  await expect(store.save(large, original)).rejects.toThrow(RangeError);
+  await expect(store.save(large)).rejects.toThrow(RangeError);
+  expect(create).not.toHaveBeenCalled();
+  expect((await store.read(original.url)).text).toBe(data.text);
+});
 it("passes a trusted ACP dialect to every privacy check, and none by default", async () => {
   const { storage, store } = fixture();
   await store.initialize();
@@ -136,6 +158,7 @@ it("rejects invalid records, empty placeholder races, missing validators and par
   await expect(store.save({ ...data, text: " " })).rejects.toThrow();
   vi.spyOn(storage, "read").mockResolvedValueOnce({
     ...(await storage.head(store.container)),
+    text: async () => "",
     etag: null,
   });
   await expect(store.save(data)).rejects.toThrow("safely");

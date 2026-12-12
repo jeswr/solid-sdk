@@ -81,6 +81,7 @@ export function analyze(
       triggerClasses,
       thresholds: options.thresholds,
       triggers: options.triggers,
+      observedUntil: options.observedUntil,
     }),
   );
 
@@ -107,7 +108,7 @@ export function analyze(
   if (contextCluster) result.contextCluster = contextCluster;
 
   // Reintroduction schedule for the ONE active challenge (one-active-challenge rule).
-  if (countActiveChallenges(protocols) >= 1) {
+  if (countActiveChallenges(protocols) === 1) {
     const active = protocols.find((p) => isActiveChallengePhase(p.phase));
     if (active) {
       result.reintroductionSchedule = scheduleReintroduction(active, { now, triggerClasses });

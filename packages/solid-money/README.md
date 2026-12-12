@@ -133,9 +133,11 @@ apart from import paths. The app oracle remains untouched.
   with "Invalid money resource IRI"; the oracle returned the IRI unchecked.
 - A blank-node balance or account root that the oracle projected is rejected even when its
   amount node is valid (pinned with a complete fixture).
-- Canonical `schema:currency` must be one `xsd:string`; language-tagged currencies no longer
-  project. When the canonical predicate is absent, `fin:currency` retains its historical
-  literal reads.
+- Canonical `schema:currency` must be one `xsd:string`. When absent, a single legacy
+  `fin:currency` literal remains readable, including language-tagged literals. Ambiguous
+  legacy currencies reject the record and appear in the skipped list.
+- A transfer requires both leg IDs to be unused as subjects, even by untyped data.
+  Ambiguous amount links abort edits before balance or transaction fields change.
 - Generated text builds/setters strip control characters. Required account labels,
   category labels and transaction descriptions are validated after that stripping, so a
   value made only of control characters is rejected before writing. Public `types.add` rejects an

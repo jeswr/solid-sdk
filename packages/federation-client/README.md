@@ -52,6 +52,10 @@ const result = await verify("https://app.example/clientid.jsonld", {
   `createPinningDispatcher` from `@jeswr/federation-client/node`.
 - Vocabulary: `FEDAPP`, `ACL_MODES`, `accessModeName`, `sectorIri`.
 
+`sectorIri("core")` resolves to `https://jeswr.org/ns/core`. The sector list includes
+`health/diet`. An app may declare multiple sectors directly. Each `SectorUse` describes
+one sector. Multiple sectors on a single block produce `sector-use-multiple-sectors`.
+
 ## Guard helper migration (breaking)
 
 The root entry no longer exports `createGuardedFetch`, `guardedFetch`, `isLoopbackAddress`,

@@ -10,11 +10,12 @@ import type { TypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import {
+  entities,
   parseReservations,
   parseTrip,
+  prepareReservation,
+  prepareTrip,
   SCHEMA,
-  serializeReservation,
-  serializeTrip,
 } from "./model.js";
 import { groupIntoTrips } from "./planning.js";
 import { TypeIndexSetupError, tripsTypeIndex } from "./type-index.js";
@@ -46,6 +47,13 @@ export interface StorePorts {
 export const DEFAULT_LOAD_BUDGET = { maxPages: 100, timeoutMs: 60_000 } as const;
 /** Scanned documents read and verified at once; the total number of requests is unchanged. */
 const SCAN_CONCURRENCY = 4;
+const DOCUMENT_BYTES = 512 * 1024;
+
+function checkDocumentSize(body: string): string {
+  if (new TextEncoder().encode(body).byteLength > DOCUMENT_BYTES)
+    throw new RangeError("Trips documents cannot exceed 512 KiB");
+  return body;
+}
 /**
  * Trips will not keep private data in a place it cannot prove is owner-only. `shared` means
  * the folder (pre-existing, so never rewritten) is readable by others or its access could not
@@ -182,7 +190,7 @@ export function createTripsStore(ports: StorePorts) {
     });
     const dataset = await parseRdf(response.body ?? "", response.contentType, {
       baseIRI: scoped,
-      maxBytes: 512 * 1024,
+      maxBytes: DOCUMENT_BYTES,
       maxQuads: 10000,
       signal,
     });
@@ -354,12 +362,14 @@ export function createTripsStore(ports: StorePorts) {
     });
     let cleanupTag = created?.etagSource === "response" ? created.etag : null;
     try {
-      if (creating) await protect(url, false, true);
-      const original = await storage.read(url);
-      if (creating && (await original.bytes()).length)
-        throw new Error("New trip is no longer empty");
-      if (creating) cleanupTag = original.etag;
-      const etag = creating ? original.etag : trip.etag;
+      let etag: Trip["etag"] = trip.etag;
+      if (creating) {
+        await protect(url, false, true);
+        const original = await storage.read(url);
+        if ((await original.bytes()).length) throw new Error("New trip is no longer empty");
+        cleanupTag = original.etag;
+        etag = original.etag;
+      }
       if (!etag) throw new Error("A version is required to save safely");
       const saved = {
         ...trip,
@@ -367,14 +377,16 @@ export function createTripsStore(ports: StorePorts) {
         modified: new Date().toISOString(),
         created: trip.created ?? new Date().toISOString(),
       };
-      const body = await serializeTrip(saved);
+      const prepared = prepareTrip(saved);
+      const body = checkDocumentSize(await entities.Trip.storeToTurtle(prepared.graph));
       let result: Awaited<ReturnType<StorageClient["write"]>>;
       try {
         result = await storage.write(url, body, { contentType: "text/turtle", ifMatch: etag });
       } catch (error) {
         throw definiteRefusal(error) ? error : new UnconfirmedWriteError(error);
       }
-      return { ...saved, etag: result.etag };
+      // A later HEAD may see another edit. Require a reload before editing again.
+      return { ...prepared.trip, etag: result.etagSource === "response" ? result.etag : null };
     } catch (error) {
       if (creating) await cleanup(url, cleanupTag);
       throw error;
@@ -391,16 +403,16 @@ export function createTripsStore(ports: StorePorts) {
       if ((await fresh.bytes()).length) throw new Error("New booking is no longer empty");
       cleanupTag = fresh.etag;
       if (!fresh.etag) throw new Error("A version is required to save safely");
-      const result = await storage.write(url, await serializeReservation(url, input), {
+      const { graph, reservation } = prepareReservation(url, input);
+      const body = checkDocumentSize(await entities[input.kind].storeToTurtle(graph));
+      const result = await storage.write(url, body, {
         contentType: "text/turtle",
         ifMatch: fresh.etag,
       });
       // Only response validators can authorise later compensation (follow-up HEADs can race).
       return {
-        ...input,
-        id: `${url}#it`,
+        ...reservation,
         etag: result.etagSource === "response" ? result.etag : null,
-        origin: "manual",
       };
     } catch (error) {
       await cleanup(url, cleanupTag);
@@ -414,8 +426,22 @@ export function createTripsStore(ports: StorePorts) {
   }
   async function scan(existing: Trip[], known: Reservation[] = []) {
     const signal = AbortSignal.timeout(30000);
-    signal.throwIfAborted();
-    const found = await index.findAll(reservationKinds.map((kind) => SCHEMA + kind));
+    let found: Map<string, string[]>;
+    try {
+      found = await index.findAll(
+        reservationKinds.map((kind) => SCHEMA + kind),
+        { signal },
+      );
+      signal.throwIfAborted();
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      return {
+        reservations: [...known],
+        suggestions: groupIntoTrips(known, existing),
+        sources: 0,
+        notice: { skipped: 1, capped: true },
+      };
+    }
     const sources = new Set(reservationKinds.flatMap((kind) => found.get(SCHEMA + kind) ?? []));
     const notice: ReadNotice = {
       skipped: Math.max(0, sources.size - 16),

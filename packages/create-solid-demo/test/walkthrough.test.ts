@@ -31,6 +31,18 @@ const singleAppSpec: DemoSpec = {
 };
 
 describe("buildWalkthrough", () => {
+  it("keeps long names and roles outside the chapter word budgets", () => {
+    const name = "Trail ".repeat(70).trim();
+    const role = "Guide ".repeat(70).trim();
+    const doc = parseWalkthrough(
+      buildWalkthrough({ ...singleAppSpec, apps: [{ name, role, slug: "vault" }] }),
+    );
+    expect(doc.registry.apps.vault?.appName).toBe(name);
+    expect(doc.registry.roles[0]?.role).toBe(role);
+    expect(doc.chapters[0]?.steps[0]?.tryLive?.label).toBe(`Open ${name}`);
+    expect(editorialFindings(doc)).toEqual([]);
+  });
+
   it("passes parseWalkthrough for a multi-app spec", () => {
     const doc = parseWalkthrough(buildWalkthrough(spec));
     expect(doc.chapters).toHaveLength(3);

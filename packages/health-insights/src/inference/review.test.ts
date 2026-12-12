@@ -136,6 +136,21 @@ describe("surfaceReviews — latest-conclusion collapse (stale-guidance fix)", (
     expect(due).toEqual([]);
   });
 
+  it("does not reopen a settled review after an inconclusive result", () => {
+    const history = [
+      dated("lactose", "reacts", 10, atDays(150)),
+      dated("lactose", "tolerated", 160),
+      dated("lactose", "inconclusive", 170),
+    ];
+    expect(surfaceReviews(history, now)).toEqual([]);
+    expect(surfaceReviews(history.reverse(), now)).toEqual([]);
+  });
+  it("omits reviews when the due date or clock is invalid", () => {
+    expect(surfaceReviews([dated("lactose", "reacts", 10, new Date(NaN))], now)).toEqual([]);
+    expect(surfaceReviews([dated("lactose", "reacts", 10, atDays(100))], new Date(NaN))).toEqual(
+      [],
+    );
+  });
   it("a NEWER inconclusive does NOT suppress a due reacts prompt (reacts → inconclusive)", () => {
     const due = surfaceReviews(
       [
