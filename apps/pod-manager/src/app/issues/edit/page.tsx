@@ -10,13 +10,14 @@
  * write a malformed node. Conditional writes use the read ETag (412 → reopen).
  * Mirrors the Task editor.
  */
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Loader2, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { CustomWorkflowError, issuesStore, isWebId, type Issue, type IssuePriority, type IssueState } from "@/lib/issues";
 import { useStore, useItem } from "@/components/use-productivity";
+import { PeoplePicker } from "@/components/people-picker";
 import { useSession } from "@/components/session-provider";
 import { ErrorState } from "@/components/states";
 import { ResourceWriteError } from "@/lib/errors";
@@ -37,13 +38,18 @@ const STATES: { value: IssueState; label: string }[] = [
 export default function IssueEditorPage() {
   return (
     <Suspense fallback={<Skeleton className="h-64 w-full" />}>
-      <IssueEditor />
+      <IssueEditorRoute />
     </Suspense>
   );
 }
 
-function IssueEditor() {
+function IssueEditorRoute() {
   const url = useSearchParams().get("id") ?? undefined;
+  const { webId, activeStorage } = useSession();
+  return <IssueEditor key={JSON.stringify([webId, activeStorage, url])} url={url} />;
+}
+
+function IssueEditor({ url }: { url?: string }) {
   const isNew = !url;
 
   const router = useRouter();
@@ -51,11 +57,18 @@ function IssueEditor() {
   const { issueAssignments } = useSession();
   const { data: item, loading, error } = useItem(store, url);
 
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [state, setState] = useState<IssueState>("open");
   const [priority, setPriority] = useState<IssuePriority | "">("");
   const [assignee, setAssignee] = useState("");
+  const [mentions, setMentions] = useState<string[]>([]);
   const [etag, setEtag] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -76,7 +89,7 @@ function IssueEditor() {
 
   async function onSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!store || !issueAssignments) return;
+    if (!store || !issueAssignments || saving) return;
     if (!title.trim()) {
       toast.error("Please enter a title.");
       return;
@@ -97,15 +110,20 @@ function IssueEditor() {
         priority: priority || undefined,
       };
       if (isNew) {
-        const { url: created } = await store.create(issue, title);
+        const { url: created } = await issueAssignments.createFromUser(store, issue, mentions);
+        if (!mounted.current) return;
+        setMentions([]);
         toast.success("Issue created");
         router.replace(`/issues/edit?id=${encodeURIComponent(created)}`);
       } else if (url && item) {
-        await issueAssignments.updateFromUser(store, { ...item, etag }, issue);
+        await issueAssignments.updateFromUser(store, { ...item, etag }, issue, mentions);
+        if (!mounted.current) return;
+        setMentions([]);
         toast.success("Issue saved");
         router.push("/issues");
       }
     } catch (err) {
+      if (!mounted.current) return;
       if (err instanceof ResourceWriteError && err.status === 412) {
         toast.error("This issue changed elsewhere. Reopen it and try again.");
       } else if (err instanceof CustomWorkflowError) {
@@ -114,7 +132,7 @@ function IssueEditor() {
         toast.error("Could not save this issue. Please try again.");
       }
     } finally {
-      setSaving(false);
+      if (mounted.current) setSaving(false);
     }
   }
 
@@ -123,9 +141,11 @@ function IssueEditor() {
     setDeleting(true);
     try {
       await store.remove(url);
+      if (!mounted.current) return;
       toast.success("Issue deleted");
       router.push("/issues");
     } catch {
+      if (!mounted.current) return;
       toast.error("Could not delete this issue. Please try again.");
       setDeleting(false);
     }
@@ -224,6 +244,15 @@ function IssueEditor() {
               placeholder="Add any details…"
             />
           </div>
+
+          <fieldset className="flex flex-col gap-1.5" disabled={saving}>
+            <legend className="mb-1.5 text-sm font-medium">Mention people (optional)</legend>
+            <PeoplePicker value={mentions} onChange={setMentions} label="Mention people" resolveOnPaste={false} />
+            <p className="text-sm text-muted-foreground">
+              When you save, new assignees and people selected here get the issue title and link.
+              This doesn’t grant access.
+            </p>
+          </fieldset>
 
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" disabled={saving}>

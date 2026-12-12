@@ -121,6 +121,11 @@ It preserves the reporter, tracker, comments, labels and other fields the editor
 doesn't own. A task in a custom column can still be edited here. Use its Issues
 board to move it between custom columns.
 
+After an explicit save, a new assignee and people selected in **Mention people**
+receive the title and a link via their Solid inbox, when available. A selection
+applies to one save. The editor never infers recipients from the description.
+Notifications grant no access. If delivery fails, the saved issue remains in the pod.
+
 ### Running the two-app task test
 
 Run from the workspace root with Node 24. The ordinary Vitest run uses the

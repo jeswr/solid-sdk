@@ -30,14 +30,15 @@
  * apps (e.g. solid-issues) that enumerate `wf:Task` registrations will discover
  * PM's issues container, and PM will discover theirs.
  *
- * CRUD stays on the owner's pod. Explicit user edits can additionally announce
- * assignment changes through the validated cross-pod notification sender.
+ * CRUD stays on the owner's pod. Explicit user saves can also notify people
+ * through the validated cross-pod notification sender.
  *
  * Mirrors `tasks.ts`/`bookmarks.ts`: a typed `@rdfjs/wrapper` doc, a pure
  * parse/build pair, a `StoreConfig`, and a store factory. Pure sort/group
  * helpers are separated from I/O so the list UI logic is unit-testable without
  * a pod (house rule: never hand-build quads).
  */
+import { issueAnnounce } from "@jeswr/pod-access/notify";
 import { PRIORITIES, Task, type TaskPriority } from "@jeswr/solid-task-model/task";
 import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
@@ -390,7 +391,7 @@ export function issuesStore(opts: IssuesStoreOptions): ProductivityStore<Issue> 
 /** Session-scoped options for best-effort issue assignment announcements. */
 export interface IssueAssignmentOptions {
   actorWebId: string;
-  /** Omit in production so the auth-patched global fetch runs. */
+  /** Session transport for guarded profile discovery and inbox delivery. */
   fetchImpl?: typeof fetch;
   /** The edit already succeeded; this hook only reports notification failures. */
   onError?: (message: string, detail: unknown) => void;
@@ -405,48 +406,74 @@ export class IssueAssignmentAnnouncer {
 
   constructor(private readonly opts: IssueAssignmentOptions) {}
 
+  /** Notify only after the server accepts the new resource and its final URL is known. */
+  async createFromUser(
+    store: ProductivityStore<Issue>,
+    issue: Issue,
+    mentions: readonly string[] = [],
+  ): Promise<{ url: string; etag: string | null }> {
+    const result = await store.create(issue, issue.title);
+    this.notify(result.url, issue, undefined, mentions);
+    return result;
+  }
+
   /** Save an existing issue, then start delivery without waiting for the inbox. */
   async updateFromUser(
     store: ProductivityStore<Issue>,
     previous: StoredItem<Issue>,
     issue: Issue,
+    mentions: readonly string[] = [],
   ): Promise<{ etag: string | null }> {
-    const { assignee, title } = issue;
-    const previousAssignee = previous.data.assignee;
-    const url = previous.url;
-    const result = await store.update(url, issue, previous.etag);
-    if (
-      !assignee || !isWebId(assignee) ||
-      assignee === previousAssignee || assignee === this.opts.actorWebId
-    ) {
-      return result;
-    }
+    const result = await store.update(previous.url, issue, previous.etag);
+    this.notify(previous.url, issue, previous.data.assignee, mentions);
+    return result;
+  }
 
-    const key = JSON.stringify([url, assignee]);
-    if (this.announced.has(key)) return result;
-    // Reserve before discovery awaits so overlapping saves cannot double-send.
-    this.announced.add(key);
+  private notify(url: string, issue: Issue, previous: string | undefined, mentions: readonly string[]) {
+    const actor = recipient(this.opts.actorWebId);
+    const assignee = recipient(issue.assignee);
+    const before = recipient(previous);
+    const title = issue.title.trim();
+    // Mentions are explicit selections for THIS save only. Text and imported
+    // RDF can never add recipients. Assignment wins when both select one person.
+    const selected = new Set(mentions.map(recipient));
+    selected.delete(actor);
+    if (assignee && assignee !== actor && assignee !== before) {
+      const key = JSON.stringify([url, before, assignee]);
+      if (!this.announced.has(key)) {
+        selected.delete(assignee);
+        this.announced.add(key);
+        this.deliver(url, assignee, title ? `You were assigned to "${title}"` : "You were assigned to an issue", key);
+      }
+    }
+    for (const target of selected) {
+      if (target) this.deliver(url, target, title ? `You were mentioned in "${title}"` : "You were mentioned in an issue");
+    }
+  }
+
+  private deliver(url: string, target: string, summary: string, assignmentKey?: string): void {
     void sendNotification(
       {
-        recipientWebId: assignee,
+        recipientWebId: target,
         actorWebId: this.opts.actorWebId,
-        type: "Announce",
-        object: `${url}#it`,
-        target: assignee,
-        summary: title.trim()
-          ? `You were assigned to "${title.trim()}"`
-          : "You were assigned to an issue",
+        ...issueAnnounce(`${url}#it`, target, summary),
       },
       this.opts.fetchImpl,
     ).catch((error: unknown) => {
-      // Failed delivery may be retried by a later user assignment transition.
-      this.announced.delete(key);
+      if (assignmentKey) this.announced.delete(assignmentKey);
       try {
-        this.opts.onError?.("Couldn't notify the assignee.", error);
+        this.opts.onError?.(
+          assignmentKey ? "Couldn't notify the assignee." : "Couldn't notify a mentioned collaborator.",
+          error,
+        );
       } catch {
         // A reporting hook must not turn background delivery into a rejection.
       }
     });
-    return result;
   }
+}
+
+/** Match the Task setter's normalized spelling when de-duplicating WebIDs. */
+function recipient(value: string | undefined): string | undefined {
+  return value && isWebId(value) ? new URL(value).href : undefined;
 }
