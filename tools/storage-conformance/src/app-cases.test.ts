@@ -47,6 +47,7 @@ test.each([
       status: "pass",
       feature,
       reason: null,
+      evidence: { state: "unknown" },
     });
     expect(report.results).toContainEqual({
       test: id,
@@ -228,7 +229,13 @@ test("memory LWS move roles skip only after proving move absence", async () => {
   if (!features) throw new Error("Missing features");
   const item = scenario("SC-ROLES-movePreservingAccess");
   expect(await evaluateCase(item, target, features)).toEqual([
-    { test: `${item.id}:absence:move`, status: "pass", feature: "move", reason: null },
+    {
+      test: `${item.id}:absence:move`,
+      status: "pass",
+      feature: "move",
+      reason: null,
+      evidence: { state: features.move.state },
+    },
     { test: item.id, status: "skip", feature: "move", reason: "target-lacks:move" },
   ]);
 });

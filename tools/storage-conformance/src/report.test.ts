@@ -40,6 +40,7 @@ test("writes per-target JSON and matrix, rejects traversal target names", async 
   };
   try {
     await writeReports([report], directory);
+    expect(generateMatrix([report])).toContain("Incomplete reports (memory-lws)");
     expect(
       JSON.parse(await readFile(join(directory, "reports", "memory-lws.json"), "utf8")),
     ).toEqual(report.results);

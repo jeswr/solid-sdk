@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import type { Features } from "@jeswr/storage-capabilities";
+import type { Features, StorageDescription } from "@jeswr/storage-capabilities";
 import type { AuthFetch, StorageClient } from "@jeswr/storage-client";
 
 /** Capability keys that can gate an operation (`protocol` is not a feature). */
@@ -50,9 +50,11 @@ export interface RunningTarget {
   anonymousFetch: typeof fetch;
   authFetchFor(webId: string): Promise<AuthFetch>;
   storage: StorageClient;
+  /** Retain the discovered storage id and sync room template for live clients. */
+  description?: StorageDescription;
   /** Independent expectations; compare state and detail, ignoring explanatory evidence. */
   claims: Partial<Features>;
-  /** SDK backend serialization support, independent of server RDF content negotiation. */
+  /** @deprecated All backends serialize JSON-LD. This flag no longer selects a weaker assertion. */
   jsonLdWrites?: boolean;
   /** Smallest fixture size this target is configured to paginate, when known. */
   paginationWitnessSize?: number;
@@ -96,7 +98,10 @@ export interface ConformanceTarget {
 }
 
 /** A probe returns whether the operation works, and must propagate unexpected failures. */
-export type SupportProbe = (target: RunningTarget) => Promise<boolean>;
+export type SupportProbe = (
+  target: RunningTarget,
+  observeStatus?: (status: number) => void,
+) => Promise<boolean>;
 
 /** Shared scenarios run unchanged against every target. */
 export interface ConformanceCase {
@@ -114,6 +119,8 @@ export interface ConformanceCase {
    * reports `skip (not-applicable:<protocol>)` without running, rather than a failure.
    */
   appliesTo?: readonly ("solid" | "lws")[];
+  /** A particular transport within an otherwise available liveUpdates feature. */
+  channel?: "websocket" | "webhook" | "sse";
 }
 
 /** Credential-free, stable report row. Reasons never include exception text or URLs. */
@@ -122,6 +129,8 @@ export interface ReportRow {
   status: "pass" | "fail" | "skip";
   feature: FeatureName | TargetFacility | null;
   reason: string | null;
+  /** Only the discovered state and observed status. No endpoints, request or error data. */
+  evidence?: { state: Features[FeatureName]["state"]; httpStatus?: number };
 }
 
 /** One JSON document per target. */

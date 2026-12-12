@@ -149,7 +149,10 @@ describe("LWS PUT and POST fixture replay", () => {
     expect(new Store(new Parser().parse(calls[0]?.body as string)).has(added)).toBe(true);
     expect(calls[0]?.headers.get("content-type")).toBe("text/turtle");
     await rejects(
-      storage.writeRdf(URL, [], { ifMatch: tag, contentType: "application/ld+json" }),
+      storage.writeRdf(URL, [], {
+        ifMatch: tag,
+        contentType: "application/rdf+xml" as "text/turtle",
+      }),
       "unsupported",
     );
     await storage.writeRdf(URL, [], { ifMatch: tag, contentType: "text/turtle" });

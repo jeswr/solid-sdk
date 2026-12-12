@@ -113,7 +113,7 @@ export function memoryTarget(
           // The reference fixture has no notification, CRDT or SPARQL service; its seam
           // answers these real requests with 405, which is the absence witness.
           notifications: `${root}.notifications/`,
-          realtimeCollab: `${root}.sync/`,
+          realtimeCollab: `${root}.sync/tickets`,
           sparql: `${root}.sparql`,
         },
         paginationWitnessSize: protocol === "lws" ? pageSize + 1 : undefined,

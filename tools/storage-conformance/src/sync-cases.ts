@@ -4,9 +4,9 @@ import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { SolidPersistence, SolidUpdateStore, UPDATE_CONTENT_TYPE } from "@jeswr/y-solid";
 import * as Y from "yjs";
 import { container, entries } from "./case-helpers.js";
-import { ConformanceGap } from "./harness.js";
+import { exerciseLive } from "./live-sync.js";
 import { serviceAbsent } from "./optional-cases.js";
-import type { ConformanceCase, RunningTarget, SupportProbe } from "./types.js";
+import type { ConformanceCase, SupportProbe } from "./types.js";
 
 const refuse: typeof fetch = async () => {
   throw new TypeError("The storage-backed update log performs no direct HTTP");
@@ -142,7 +142,7 @@ const compaction: ConformanceCase = {
 };
 
 /** A CRDT sync service ticket request; only 404/405/410/501 establish absence. */
-export const realtimeProbe: SupportProbe = async (target: RunningTarget) => {
+export const realtimeProbe: SupportProbe = async (target, observeStatus) => {
   const endpoint = target.serviceEndpoints?.realtimeCollab;
   assert(endpoint && target.storage.isWithinStorage(endpoint), "Missing realtime probe route");
   const response = await target.fetch(endpoint, {
@@ -151,6 +151,7 @@ export const realtimeProbe: SupportProbe = async (target: RunningTarget) => {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ room: target.root }),
   });
+  observeStatus?.(response.status);
   await response.body?.cancel();
   return response.ok ? true : serviceAbsent(response.status);
 };
@@ -159,11 +160,7 @@ const liveMode: ConformanceCase = {
   id: "SC-SYNC-live",
   requires: ["realtimeCollab"],
   checks: { realtimeCollab: realtimeProbe },
-  async run() {
-    // ADR-006's YSolidProvider live mode is not in the SDK yet; an advertising target must
-    // not pass silently. This becomes a real two-client live convergence test with it.
-    throw new ConformanceGap("sdk-gap:live-provider");
-  },
+  run: (target) => exerciseLive(target, false),
 };
 
 export const syncCases: readonly ConformanceCase[] = [logConverge, compaction, liveMode];

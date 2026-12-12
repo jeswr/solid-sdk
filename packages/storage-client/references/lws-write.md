@@ -16,7 +16,7 @@ Read with [storage-client guidance](../SKILL.md) and the [LWS read side](lws-rea
   require a non-wildcard ETag. Headers reject whitespace padding, CR/LF/NUL and non-ByteString
   values; media types must be syntactically valid. Root content cannot be PUT; other resource
   kinds are validated by the server, never inferred from an identifier's trailing slash.
-  RDF serialisation uses the shared serializer; JSON-LD writing remains unsupported.
+  RDF PUT uses the shared serializer, including context-free JSON-LD. The patch format list stays unchanged.
 - `create` always POSTs: optional decoded `name` is percent-encoded as the Slug hint, never an exact child name.
   Name hints reject empty values and control characters before any request; spaces are encoded. Emit Container
   or DataResource Link type plus each validated `opts.links` entry. Initial up/linkset metadata is

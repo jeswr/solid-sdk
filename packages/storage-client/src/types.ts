@@ -223,7 +223,7 @@ export interface StorageClient {
     opts?: { ifNoneMatch?: string; signal?: AbortSignal; maxBytes?: number },
   ): Promise<RdfReadResult>;
   write(url: string, body: Body, opts: WriteOptions): Promise<WriteResult>;
-  /** Serialise with rdf-serialize (Turtle) and write. `ifMatch` mandatory. */
+  /** Write Turtle (default) or expanded, context-free JSON-LD with rdf-serialize. `ifMatch` mandatory. */
   writeRdf(
     url: string,
     dataset: DatasetCore | Iterable<Quad>,

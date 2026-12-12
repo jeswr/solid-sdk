@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createAccessClient } from "@jeswr/pod-access";
 import { createNotifications } from "@jeswr/pod-notifications";
+import { createLwsSseChannel } from "@jeswr/pod-notifications/channels/lws-sse";
 import { capabilities, resolveStorageDescription } from "@jeswr/storage-capabilities";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
@@ -11,7 +12,9 @@ import { authRoundtrip } from "./auth-cases.js";
 import { container, etag, text } from "./case-helpers.js";
 import { storageCases } from "./cases.js";
 import { ConformanceGap } from "./harness.js";
-import { live, type NotificationsFactory, nextEvent, notifyProbe } from "./notify-cases.js";
+import { exerciseLive, readOnlyLive } from "./live-sync.js";
+import { live, type NotificationsFactory, notifyProbe, observe } from "./notify-cases.js";
+import { within } from "./observe.js";
 import { serviceAbsent, sq8Cases } from "./optional-cases.js";
 import { realtimeProbe, syncCases } from "./sync-cases.js";
 import { podFetch } from "./targets/sparq-solid.js";
@@ -168,6 +171,8 @@ const advertisement: ConformanceCase = {
 function sseRevokeCase(factory: NotificationsFactory): ConformanceCase {
   return {
     id: "SQ-4a-sse-revoke",
+    appliesTo: ["lws"],
+    channel: "sse",
     tags: ["@sparq"],
     requires: ["liveUpdates"],
     checks: { liveUpdates: notifyProbe },
@@ -186,31 +191,43 @@ function sseRevokeCase(factory: NotificationsFactory): ConformanceCase {
         storage: target.root,
         capabilities: createMemoryCache(),
       });
-      const client = factory({ fetch: bob.fetch, storage, allowInsecureLoopback: true });
-      assert.equal(client.plan().channel, "sse");
-      const subscription = await client.subscribe([parent], {
-        depth: "members",
-        pollIntervalMs: 0,
-      });
+      const deps = { fetch: bob.fetch, storage, allowInsecureLoopback: true };
+      const client = factory(deps);
+      // A mixed LWS service may prefer WebSocket. SQ-4a specifically measures SSE.
+      const subscription =
+        client.plan().channel === "sse"
+          ? await client.subscribe([parent], { depth: "members", pollIntervalMs: 0 })
+          : createLwsSseChannel({ ...deps, topics: [parent] });
       try {
         await live(subscription, 10_000);
-        const event = nextEvent(subscription, (change) => change.object.startsWith(parent), 2_000);
-        await text(target.storage, parent);
-        await event;
-        const closed = new Promise<string | undefined>((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error("Stream stayed open")), 30_000);
-          subscription.on("state", (state, reason) => {
-            if (state !== "closed") return;
-            clearTimeout(timer);
-            resolve(reason);
+        assert.equal(subscription.channel, "sse");
+        await observe(
+          subscription,
+          async () => (await text(target.storage, parent)).url,
+          ["Create", "Add"],
+          2_000,
+        );
+        let unsubscribe!: () => void;
+        const closed = new Promise<string | undefined>((resolve) => {
+          unsubscribe = subscription.on("state", (state, reason) => {
+            if (state === "closed") resolve(reason);
           });
         });
-        await owner.revoke(parent, grant.id as string);
         const leaked: string[] = [];
-        subscription.on("change", (change) => leaked.push(change.object));
-        const after = await text(target.storage, parent, "after-revoke.txt");
-        assert.equal(await closed, "forbidden", "Revocation must close the stream as forbidden");
-        assert(!leaked.includes(after.url), "No change after the revoke may reach the grantee");
+        const stop = subscription.on("change", (change) => leaked.push(change.object));
+        try {
+          await owner.revoke(parent, grant.id as string);
+          const after = await text(target.storage, parent, "after-revoke.txt");
+          assert.equal(
+            await within(closed, 30_000, "notify-failed:revoke"),
+            "forbidden",
+            "Revocation must close the stream as forbidden",
+          );
+          assert(!leaked.includes(after.url), "No change after the revoke may reach the grantee");
+        } finally {
+          unsubscribe();
+          stop();
+        }
       } finally {
         await subscription.close();
       }
@@ -357,7 +374,19 @@ export function sparqScenarios(
     advertisement,
     sseRevokeCase(factory),
     sparqlGrants,
-    { ...yjsLive, id: "SQ-5-yjs-live", tags: ["@sparq"] },
+    {
+      ...yjsLive,
+      id: "SQ-5-yjs-live",
+      tags: ["@sparq"],
+      run: (target) => exerciseLive(target, true),
+    },
+    {
+      ...yjsLive,
+      id: "SQ-5-read-only",
+      tags: ["@sparq"],
+      needs: ["secondIdentity"],
+      run: readOnlyLive,
+    },
     rfc9728,
     npmLwsFlag,
     ...sq8Cases.map((scenario) => ({ ...scenario, tags: ["@sparq"] as const })),

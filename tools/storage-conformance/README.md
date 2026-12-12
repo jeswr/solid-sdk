@@ -25,16 +25,23 @@ pnpm run conformance -- --target memory,sparq-solid
 pnpm run conformance -- --target memory --output /tmp/storage-conformance
 TARGET=memory pnpm --filter @jeswr/storage-conformance test
 pnpm run conformance -- --target css
+pnpm --filter @jeswr/storage-conformance run test:live
 RECORD=1 pnpm run conformance -- --target css,sparq-solid
 ```
 
 The root command builds dependencies first. `TARGET` is the fallback selection; `--target`
 takes precedence. Unknown names/flags fail. The default output is this tool's directory.
-Every run writes `reports/<target>.json` (an array of `{ test, status, feature, reason }`) and
-regenerates `MATRIX.md` from exactly the selected targets. Any failed assertion, target startup,
+Every run writes `reports/<target>.json` and regenerates `MATRIX.md` from exactly the selected
+targets. Each row gives `test`, `status`, `feature` and `reason`. An absence row for a storage
+feature also gives `evidence.state` and, for notification and sync probes, the observed
+`evidence.httpStatus` when a response reached the harness. Failure of an absence check fails
+its scenario with the same reason. Any failed assertion, target startup,
 discovery, capability claim or cleanup makes the command exit 1. Reports omit exception text,
 credentials and resource URLs. JSON reports and the full-target matrix are committed evidence;
-rerun all targets before committing the matrix to avoid overwriting it with a partial run.
+rerun all targets together when sockets are available. In a restricted environment preserve the
+previous HTTP reports and regenerate the matrix with `generateMatrix` over all saved JSON.
+The current CSS report predates the expanded JSON-LD and live checks. Its earlier results
+apply only to the old assertions. Missing results appear as `not-run`.
 
 `storageCases`, `optionalServiceCases`, `sq8Cases`, `runTarget`, `evaluateCase`, `compareClaims`, `selectTargets`, the built-in target
 factories, and report generators are exported from the root. `./testing` exports structured
@@ -66,8 +73,9 @@ here on Node 24; Vitest allows ten minutes. Independent fixture creates overlap 
 `RECORD=1` writes storage exchanges under
 `packages/storage-client/testing/fixtures/{css,sparq-solid}/<run-uuid>/<scenario>/`.
 `setup` contains client creation, `discovery` contains the runner's independent resolution,
-and every SC scenario gets its own sequence. Account creation, token exchange, and ACL seeding
-are outside the recorder. Captures use storage-client's header redaction and exclusive files;
+and recorded scenarios have separate sequences. Account creation, token exchange, and ACL seeding
+are outside the recorder. SC-NOTIFY, SC-SYNC-live, SQ-3, SQ-4a and SQ-5 bypass recording even
+with `RECORD=1`. Subscription and ticket bodies may contain credentials. Captures use storage-client's header redaction and exclusive files;
 normal runs write no fixtures. Inspect public URLs and decoded bodies before committing.
 Curated `baseline/` captures exercise six CSS scenarios offline in this tool, and CSS
 discovery/patch/metadata plus sparq's discovery failure in storage-client unit tests.
@@ -101,11 +109,12 @@ sets it from its configured `pageSize` (100 by default).
 Baseline read/write/RDF/delete tests have no optional prerequisite. Local RDF parsing of an
 opaque LWS body does not require server content negotiation, and recursive client traversal does
 not require the separate recursive-delete service. The RDF cases cover Turtle and inline-context
-JSON-LD input, Turtle `writeRdf`, and semantic prefix/blank-node preservation. Memory targets
-set `jsonLdWrites: true` and must round-trip JSON-LD writes with the correct media type and
-reject stale validators. This target setting describes SDK serialization support, independently
-of server content negotiation. HTTP backends still refuse JSON-LD serialization; the suite
-asserts their structured `unsupported` error and verifies that refusal leaves the resource intact.
+JSON-LD input, Turtle `writeRdf`, and semantic prefix/blank-node preservation. All targets must round-trip expanded,
+context-free JSON-LD PUTs independent of `rdfConneg`. `SC-RDF-jsonld-dataset` checks shared
+blank nodes across graphs, a language tag, a typed lexical form, empty data, invalid terms
+and stale validators. It compares both the parsed JSON-LD representation and `readRdf`
+isomorphically. A 415 fails the case with `server-rejected:jsonld`. The deprecated
+`jsonLdWrites` setting has no effect. Patch formats are unchanged.
 Non-RDF reads must return `not-rdf`. Malformed Turtle may instead be rejected during creation
 with HTTP 400 or 422 (`bad-request`); if stored, reading it as RDF must return `not-rdf`.
 
@@ -196,8 +205,14 @@ target and SQ-10 (ACP) on an LWS target.
   `serviceEndpoints.notifications` route, in the target protocol's own format (a WebSocket
   channel request as JSON-LD on Solid, an LWS `application/lws+json` SSE subscription on LWS).
   A 400/415/422 refusal of that body still proves the route exists; only 404/405/410/501 prove
-  absence. A target whose only advertised channel is `webhook` fails with
-  `sdk-gap:notify-relay` until the harness runs a relay inbox.
+  absence. The depth case brackets a nested write with direct membership changes. LWS
+  delivers the descendant event. Solid delivers only direct changes. The WebSocket case closes
+  the live socket and requires rediscovery, a new subscription, resync and another delivery.
+  The LWS webhook case runs a disposable loopback inbox and checks delivery over its SSE stream.
+  It uses synthetic registration credentials and an opaque inbox path. It tests local delivery
+  only and omits production signature verification, replay protection and durable storage.
+  Channel-specific cases record the advertised alternatives if their channel is inapplicable.
+  Disagreement between independent discovery and the storage client fails the case.
 - **SC-ACCESS** (`needs: secondIdentity`): Solid grants viewer through the role API; the
   grantee is refused before, reads after (WAC-Allow user modes include read, not write), and is
   refused again after revocation, with the listing following. LWS: the grantee files an access
@@ -209,8 +224,12 @@ target and SQ-10 (ACP) on an LWS target.
   compaction (write-before-delete) with a later append, over a StorageClient-backed
   `SolidUpdateStore` (`StorageUpdateStore`, the ADR-006 §D1 encoding on every protocol). On a
   Solid HTTP target a third client uses y-solid's native fetch store on the same container.
-  `SC-SYNC-live` requires `realtimeCollab` and fails with `sdk-gap:live-provider` where it is
-  advertised, until the SDK has a live provider.
+  When a target advertises `realtimeCollab`, `SC-SYNC-live` connects two real `YSolidProvider`
+  instances. Both must receive the other peer's fresh edits and converge while connected.
+  SQ-5 requires delivery in under 500 ms, matching state from a third log-only reader before
+  teardown and awareness appearance and removal within five seconds each. A separate SQ-5
+  case needs a second identity and verifies that a read-only update is sent, closes the
+  connection with 4403 and leaves the owner's log unchanged.
 - **SQ-1..SQ-10** (`tags: ["@sparq"]`, only on `sparq-*` targets): each declares the feature or
   facility its ask delivers, so it skips with a witnessed `target-lacks:<x>` until the ask lands,
   or fails with a stable reason: `sparq-gap:npm-lws-flag` (SQ-7, pinned wasm server has no LWS
@@ -242,15 +261,19 @@ target and SQ-10 (ACP) on an LWS target.
 
 T-082 limitations observed here:
 
-- **CSS SC-NOTIFY passes** over WebSocketChannel2023 since pod-notifications posts the
+- Earlier CSS container and resource checks passed over WebSocketChannel2023. The SDK posts the
   protocol's JSON-LD context `https://www.w3.org/ns/solid/notification/v1`, which CSS 7.2
   bundles. It previously sent `.../solid/notifications-context/v1`, which CSS had to
   dereference and, without outbound DNS, refused with 422.
 - The CSS session boundary includes the server-root `/.notifications/` service: without it the
   subscription POST is sent without credentials and refused.
-- Socket-kill reconnect (SC-NOTIFY), the LWS webhook relay, and live SQ-4a/4b/5 behaviour need a
-  server offering them; none runs here. A first real `sparq-lws-core` run must confirm the
-  variable names and routes above.
+- `test:live` needs permission to bind loopback sockets. It runs the relay with a local LWS
+  publisher and the depth and reconnect cases on disposable CSS. It needs no external account or
+  sparq binary. Node 24 needs `--experimental-eventsource`, supplied by the package scripts.
+- The unit suite connects two live providers through a local, in-process ticket and frame
+  transport. It also drops updates, awareness and connections and omits log persistence to
+  prove those faults fail SQ-5. These unit runs do not contribute passes to the target matrix.
+  A first real `sparq-lws-core` run must confirm the native service routes and capabilities.
 
 
 `pnpm --filter @jeswr/storage-conformance run test:registration` runs the separate SDK-APP-05
