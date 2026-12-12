@@ -34,6 +34,8 @@ interface Account {
   /** An accepted replacement left a token to retry before another authorization. */
   deferred?: true;
 }
+/** True for confirmed revocation, false for a terminal OAuth refusal. Other failures reject. */
+type RevokeDisplaced = (record: RefreshSessionRecord) => Promise<boolean>;
 /**
  * A login's observed ownership no longer holds: another sign-in changed the remembered account or the
  * stored grant owner. Nothing from the rejected attempt remains stored.
@@ -539,11 +541,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
    * Keep the catalog and mutation locks through the engine's bounded revocation request
    * so logout cannot race deletion. An unlock refusal or transient failure defers cleanup.
    */
-  const retire = async (
-    key: string,
-    revoke: (record: RefreshSessionRecord) => Promise<void>,
-    committed?: string,
-  ) => {
+  const retire = async (key: string, revoke: RevokeDisplaced, committed?: string) => {
     await withLock(catalogLock, async () => {
       const accounts = await catalog();
       if (
@@ -563,6 +561,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
         try {
           const record = (await store.getItem(old.credential)) as RefreshSessionRecord | null;
           const grant = await tokenGrant(old);
+          let confirmed = false;
           if (
             record !== null &&
             (await valid(record, old)) &&
@@ -570,11 +569,20 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
             record.authorizationServer.revocation_endpoint !== undefined
           ) {
             const refreshToken = record.refreshToken ?? (await tokens!.get(grant));
-            if (refreshToken !== null) await revoke({ ...record, refreshToken });
+            if (refreshToken !== null) confirmed = await revoke({ ...record, refreshToken });
           }
           await tokens!.delete(grant);
           await store.removeItem(old.credential);
           remaining.delete(old);
+          if (!confirmed) {
+            // Never expose the token, protocol response or a possibly sensitive cause.
+            const warning = new Error(
+              "Previous grant removed locally without confirmed issuer revocation",
+            );
+            void Promise.resolve()
+              .then(() => options.onError?.(warning))
+              .catch(() => {});
+          }
         } catch (error) {
           // Retry before spending another code. A repeated failure then leaves the current
           // grant in place and consumes no additional secure-store slot.
@@ -622,10 +630,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
       };
     },
     /** Retry previously deferred retirement before authorizing another replacement. */
-    retryRetirement: async (
-      key: string,
-      revoke: (record: RefreshSessionRecord) => Promise<void>,
-    ) => {
+    retryRetirement: async (key: string, revoke: RevokeDisplaced) => {
       if (tokens === undefined) return;
       await exclusive(async () => {
         await check();
@@ -633,7 +638,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
       });
     },
     /** Only a successful durable replacement permits retirement. */
-    retireReplaced: async (revoke: (record: RefreshSessionRecord) => Promise<void>) => {
+    retireReplaced: async (revoke: RevokeDisplaced) => {
       const staged = attempt!.staged;
       if (staged === undefined) return;
       // The new login is already accepted. Cleanup failure must not roll it back.

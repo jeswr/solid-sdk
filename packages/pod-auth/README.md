@@ -752,12 +752,17 @@ With `refreshTokens`, an explicit `reauthorize: true` keeps the previous grant a
 the new token and its record are saved. Each pending replacement needs one free key. A full store,
 a missing replacement refresh token or a failed publication leaves the previous grant available.
 After publication pod-auth attempts revocation when advertised, then deletes the displaced
-token and record. Other contexts and shared credentials remain untouched. An HTTP 4xx refusal
-such as `invalid_client` or `invalid_grant` ends the attempt and allows local deletion. The issuer
-has not confirmed revocation. Ordinary logout still reports revocation errors.
+token and record. Other contexts and shared credentials remain untouched. Only HTTP 400 or 401
+with a complete OAuth JSON error of `invalid_client`, `invalid_grant` or `unauthorized_client`
+allows local deletion after an issuer refusal. If the old grant is removed without confirmed
+revocation, including when the issuer has no revocation endpoint, `PodAuthOptions.onError`
+receives a fixed error without credentials or issuer response details. Use it to tell the user
+to review the grant at the issuer. Observer failures leave the new login usable. Ordinary logout
+still reports revocation errors.
 
-Reading a displaced token for revocation can prompt for unlock. A refused unlock, network or
-5xx error, or failed deletion keeps the replacement usable and the old grant listed for logout.
+Reading a displaced token for revocation can prompt for unlock. A refused unlock, failed
+deletion or inconclusive response keeps the replacement usable and the old grant listed for
+logout. This includes 403, 404, 407, 408, 425, 429, server errors and stalled response bodies.
 The next replacement in that context retries deferred cleanup before authorization and stops
 if the retry fails. Completed deletions stay removed from the catalog. Legacy superseded grants
 without a known replacement context stay listed until logout.
@@ -990,16 +995,18 @@ only the agent's user can write, such as a 0700 directory of its own:
   can rename further up; ACLs that grant more than the mode bits show are not seen; and a session
   file that is itself a bind mount cannot be renamed over, so nothing is ever stored there (mount
   the directory instead).
-- A writer waits up to 3 seconds by a monotonic clock. Paused writers retain their locks.
+- A writer waits up to 3 seconds by a monotonic clock, including when it cannot verify the
+  owner. This allows a writer from an earlier version to finish. Paused writers retain their locks.
   The filesystem must support atomic rename that refuses to replace a populated directory.
-  Recovery removes only a confirmed dead owner's marker and uses non-recursive directory removal.
-  Unexpected markers and unsupported operations fail the change.
+  Automatic recovery removes only a confirmed dead owner's marker. Release retries busy
+  non-recursive directory removals twice, including Windows permission errors from open handles.
 - On Linux the marker binds the host name, machine ID when available, and PID namespace
-  in a fingerprint. A mismatch refuses the change before any PID probe. The store needs
+  in a fingerprint. A mismatch prevents a PID probe. The store needs
   `/proc` for the boot ID, PID namespace and process start ticks. These distinguish a reused
   PID from a live writer. Recovery across a reboot also requires a matching stable
-  `/etc/machine-id`. Elsewhere the store checks the host name and PID, so PID reuse can
-  delay recovery. Keep the file local to one machine and PID namespace.
+  `/etc/machine-id`. A Linux chroot or sandbox without these procfs entries cannot write
+  or remove sessions. On other platforms PID reuse can delay recovery. Keep the file local
+  to one machine and PID namespace.
 - **Upgrade note.** Stop older writers before switching protocols. Legacy lock files and
   PID-only owner markers block changes until removed after confirming all writers have stopped.
   Move files out of shared writable directories such as `/tmp` into a private directory.
@@ -1008,6 +1015,18 @@ only the agent's user can write, such as a 0700 directory of its own:
 - On Windows there are no POSIX modes or owners: the directory, mode and owner checks are skipped,
   links are only checked before the open, and the file inherits its directory's permissions. Keep
   it in a directory only the service account can use.
+
+**Container restart recovery.** A persistent volume can retain a lock from a stopped container.
+A restart can change the PID namespace or hostname even on the same boot. A second live
+container can look identical to this case. After the wait, the error names the lock path.
+**Stop all writers using the volume first.** Remove the indicated `<file>.lock` directory and
+retry, or create a store for the recovery operation with
+`fileSessionStore(path, { breakForeignLock: true })`.
+
+The option applies only to the first lock acquisition. It can remove one well-formed foreign
+marker that stayed unchanged for the full wait. Reads leave the option available. A live
+local owner, a malformed marker or a successor never qualifies. Resume normal operation with
+the default store. Breaking a lock while a writer is still running can lose its changes.
 
 Any other `KvStore` (the same `getItem`/`setItem`/`removeItem` shape as `storage.sessions`) works;
 it receives a plain JSON object. Protect it against writers as well as readers, and remember that

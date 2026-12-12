@@ -177,5 +177,5 @@ export {
   type ServerOidcClient,
 } from "@jeswr/reactive-authentication";
 export { storageDescriptionRoots } from "./boundary.js";
-export { fileSessionStore } from "./file-session-store.js";
+export { type FileSessionStoreOptions, fileSessionStore } from "./file-session-store.js";
 export type { Identity, KvStore, PodAuth } from "./types.js";

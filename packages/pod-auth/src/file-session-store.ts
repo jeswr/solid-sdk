@@ -28,8 +28,17 @@ const LOCK_RETRY_MS = 20;
 const TEMPORARY_STALE_MS = 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+export interface FileSessionStoreOptions {
+  /**
+   * Recovery only. Stop all other writers first. On the first acquisition, break
+   * one unchanged foreign owner marker after the normal three-second wait. Use for
+   * a persistent volume left locked by a container that has been stopped.
+   */
+  breakForeignLock?: boolean;
+}
+
 /** Internal seams for tests of contention and platform-specific filesystem behavior. */
-export interface FileSessionStoreInternals {
+export interface FileSessionStoreInternals extends FileSessionStoreOptions {
   now?: () => number;
   sleep?: (ms: number) => Promise<unknown>;
   lockWaitMs?: number;
@@ -69,17 +78,17 @@ async function lockIdentity(platform: NodeJS.Platform) {
     start = await startTicks("self");
   }
   // Scope PID probes to this host and PID namespace without putting machine IDs in paths.
-  const scope = createHash("sha256")
+  const probeScope = createHash("sha256")
     .update(JSON.stringify(["pod-auth file lock", platform, hostname(), machine, namespace]))
     .digest("hex")
     .slice(0, 32);
-  return { scope, boot, start, stableHost: machine !== "" };
+  return { probeScope, boot, start, stableHost: machine !== "" };
 }
 type LockIdentity = Awaited<ReturnType<typeof lockIdentity>>;
 
-async function deadOwner(marker: string, local: LockIdentity) {
+async function ownerStatus(marker: string, local: LockIdentity) {
   const parts = marker.split(".");
-  const [pidText, nonce = "", scope, boot = "", start = ""] = parts;
+  const [pidText, nonce = "", scope = "", boot = "", start = ""] = parts;
   const pid = Number(pidText);
   if (
     parts.length !== 5 ||
@@ -88,23 +97,25 @@ async function deadOwner(marker: string, local: LockIdentity) {
     pid > 0x7fffffff ||
     pidText !== String(pid) ||
     !UUID.test(nonce) ||
+    !/^[0-9a-f]{32}$/.test(scope) ||
     (local.boot === "-" ? boot !== "-" || start !== "-" : !UUID.test(boot) || !/^\d+$/.test(start))
   )
     throw refuse("unrecognized lock owner");
-  if (scope !== local.scope) throw refuse("lock belongs to another host or PID namespace");
+  // Even on the same boot, ESRCH in a restarted container says nothing about
+  // writers in other namespaces. Only explicit recovery can cross that boundary.
+  if (scope !== local.probeScope) return "foreign";
   if (boot !== local.boot) {
     // A hostname alone cannot distinguish a reboot from another host with the same name.
-    if (!local.stableHost) throw refuse("cannot verify the host of a lock from another boot");
-    return true;
+    return local.stableHost ? "dead" : "foreign";
   }
   try {
     process.kill(pid, 0);
   } catch (error) {
     if (errorCode(error) !== "ESRCH") throw error;
-    return true;
+    return "dead";
   }
   // A PID can be reused even within the same boot. Never infer death from elapsed time.
-  return local.boot !== "-" && (await startTicks(pid)) !== start;
+  return local.boot !== "-" && (await startTicks(pid)) !== start ? "dead" : "live";
 }
 
 /**
@@ -115,7 +126,8 @@ async function deadOwner(marker: string, local: LockIdentity) {
  * - Every change holds a lock directory (`<file>.lock`, published atomically) while it re-reads the
  *   file, writes a new file beside it and renames it into place. Concurrent changes are applied
  *   one after another, none is lost, and a reader sees the old or the new contents, never part of
- *   either. A change waits up to three seconds. Only a confirmed dead process loses its lock.
+ *   either. A change waits up to three seconds. Automatic recovery requires a confirmed
+ *   dead process. Use `breakForeignLock` only after stopping all other writers.
  *   Use one machine and PID namespace, with atomic directory rename and non-recursive rmdir.
  *   Linux requires procfs and checks start ticks for PID reuse. Recovery across a reboot
  *   requires a matching host, machine ID and namespace. Other platforms use host and PID.
@@ -141,8 +153,9 @@ async function deadOwner(marker: string, local: LockIdentity) {
  *
  * Errors name the path and the reason, never the contents.
  */
-export function fileSessionStore(path: string): KvStore {
-  return createFileSessionStore(path);
+export function fileSessionStore(path: string, options: FileSessionStoreOptions = {}): KvStore {
+  const breakForeignLock = Object.hasOwn(options, "breakForeignLock") && options.breakForeignLock;
+  return createFileSessionStore(path, { breakForeignLock });
 }
 
 /** {@link fileSessionStore} with its internal seams; not part of the package's public entry. */
@@ -154,6 +167,9 @@ export function createFileSessionStore(
   const pause = internals.sleep ?? sleep;
   const lockWaitMs = internals.lockWaitMs ?? SESSION_LOCK_WAIT_MS;
   const platform = internals.platform ?? process.platform;
+  if (internals.breakForeignLock !== undefined && typeof internals.breakForeignLock !== "boolean")
+    throw new TypeError("breakForeignLock must be a boolean");
+  let breakNext = internals.breakForeignLock === true;
   if (typeof path !== "string" || path.length === 0)
     throw new TypeError("fileSessionStore requires a file path");
   const file = resolve(path);
@@ -212,7 +228,12 @@ export function createFileSessionStore(
       const leftover = join(directory, candidate);
       try {
         if (local && candidate.startsWith(`${name}.lock.`) && candidate.endsWith(".pending")) {
-          await recover(leftover, local);
+          const observed = await inspect(leftover, local);
+          if (
+            observed?.status === "dead" &&
+            leftover === `${lock}.${observed.marker.split(".").slice(0, 2).join(".")}.pending`
+          )
+            await release(leftover, observed.marker);
           continue;
         }
         if (!ownTemporary(candidate)) continue;
@@ -293,11 +314,26 @@ export function createFileSessionStore(
     return sessions;
   };
 
+  // A scanner can briefly keep a handle open on Windows. Retry each non-recursive
+  // removal separately, preserving the same owner name even if a successor appears.
+  const removeDirectory = async (path: string) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await rmdir(path);
+      } catch (error) {
+        const code = errorCode(error);
+        if (attempt >= 2 || !(code === "EBUSY" || (platform === "win32" && code === "EPERM")))
+          throw error;
+        await pause(LOCK_RETRY_MS);
+      }
+    }
+  };
+
   // Only remove the precise owner's marker. A successor has a different marker even in the
   // same process. Non-recursive rmdir can never remove a successor's non-empty directory.
   const release = async (parent: string, owner: string) => {
     try {
-      await rmdir(join(parent, owner));
+      await removeDirectory(join(parent, owner));
     } catch (error) {
       if (errorCode(error) !== "ENOENT") throw error;
     }
@@ -305,56 +341,74 @@ export function createFileSessionStore(
   };
   const removeEmpty = async (parent: string) => {
     try {
-      await rmdir(parent);
+      await removeDirectory(parent);
     } catch (error) {
       if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(String(errorCode(error)))) throw error;
     }
   };
 
-  async function recover(parent: string, local: LockIdentity) {
-    try {
-      if (!(await lstat(parent)).isDirectory()) throw refuse("unrecognized lock path");
-      const entries = await readdir(parent);
-      if (entries.length === 0) {
-        // Windows cannot rename over even an empty lock directory. Empty staging
-        // directories, however, may still be awaiting their marker.
-        if (parent === lock) await removeEmpty(parent);
-        return;
-      }
-      if (entries.length !== 1) throw refuse("unrecognized lock owner");
-      const marker = entries[0]!;
-      if (
-        parent !== lock &&
-        parent !== `${lock}.${marker.split(".").slice(0, 2).join(".")}.pending`
-      )
-        return;
-      if (await deadOwner(marker, local)) await release(parent, marker);
-    } catch (error) {
-      if (errorCode(error) !== "ENOENT") throw error;
-    }
+  async function inspect(parent: string, local: LockIdentity) {
+    if (!(await lstat(parent)).isDirectory()) throw refuse("unrecognized lock path");
+    const entries = await readdir(parent);
+    const [marker] = entries;
+    if (marker === undefined) return;
+    if (entries.length !== 1) throw refuse("unrecognized lock owner");
+    return { marker, status: await ownerStatus(marker, local) };
   }
 
   /** Publish a populated directory in one step. Rename cannot replace a non-empty directory. */
   const acquire = async (local: LockIdentity) => {
     const id = `${process.pid}.${randomUUID()}`;
-    const owner = `${id}.${local.scope}.${local.boot}.${local.start}`;
+    const owner = `${id}.${local.probeScope}.${local.boot}.${local.start}`;
     const staging = `${lock}.${id}.pending`;
     const deadline = now() + lockWaitMs;
+    let maySelectForeign = breakNext;
+    breakNext = false;
+    let candidate: string | undefined;
     await mkdir(staging, { mode: 0o700 });
     try {
       await chmod(staging, 0o700);
       await mkdir(join(staging, owner), { mode: 0o700 });
       for (;;) {
+        let permissionFailure: unknown;
         try {
           await rename(staging, lock);
           return owner;
         } catch (error) {
           const code = errorCode(error);
           const windowsBusy = platform === "win32" && (code === "EPERM" || code === "EACCES");
-          if (!windowsBusy && code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
+          if (windowsBusy) permissionFailure = error;
+          else if (code !== "ENOTEMPTY" && code !== "EEXIST" && code !== "ENOTDIR") throw error;
         }
-        await recover(lock, local);
-        if (now() >= deadline) throw refuse("another writer holds its lock");
+        // Unverifiable writers may release normally during an upgrade. Wait without
+        // reclaiming and preserve the specific failure if they outlast the deadline.
+        let blocked: unknown;
+        const observed = await inspect(lock, local).catch((error: unknown) => {
+          blocked = errorCode(error) === "ENOENT" ? permissionFailure : error;
+          return null;
+        });
+        // Windows cannot rename over even an empty directory.
+        if (observed === undefined) await removeEmpty(lock);
+        if (observed?.status === "dead") await release(lock, observed.marker);
+        const foreign = observed?.status === "foreign" ? observed.marker : undefined;
+        if (maySelectForeign) candidate = foreign;
+        maySelectForeign = false;
+        if (candidate !== foreign) candidate = undefined;
+        if (now() >= deadline) {
+          if (candidate !== undefined) {
+            // One explicit attempt against the exact original marker. A successor's
+            // populated directory will prevent this last rename.
+            await release(lock, candidate);
+            await rename(staging, lock);
+            return owner;
+          }
+          if (foreign !== undefined)
+            throw refuse(
+              `cannot verify the lock's host, boot or PID namespace. Stop all writers, then remove ${lock} and retry`,
+            );
+          if (blocked !== undefined) throw blocked;
+          throw refuse("another writer holds its lock");
+        }
         await pause(LOCK_RETRY_MS);
       }
     } catch (error) {

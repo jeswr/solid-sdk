@@ -74,6 +74,12 @@ export interface PodAuthOptions {
    * IndexedDB). Omit it on the web: session records are then stored exactly as before.
    */
   refreshTokens?: RefreshTokenStore;
+  /**
+   * Reports local retirement of a displaced native grant without confirmed issuer
+   * revocation. Receives a fixed error without credential or response details.
+   * Observer failures do not affect the new login.
+   */
+  onError?: (error: Error) => void;
   /** Independent session/key/fence namespace. Keep this public identifier stable across restores. */
   sessionScope?: string;
   ui: {

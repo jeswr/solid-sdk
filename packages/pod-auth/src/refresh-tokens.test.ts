@@ -652,18 +652,24 @@ test.each([
 test.each([
   [401, "invalid_client"],
   [400, "invalid_grant"],
-  [403, "unauthorized_client"],
-  [404, undefined],
+  [400, "unauthorized_client"],
 ] as const)("a permanent revocation failure (%i, %s) never blocks the next replacement", async (status, error) => {
   const f = fixture();
+  const report = vi
+    .fn()
+    .mockImplementationOnce(() => {
+      throw new Error("observer");
+    })
+    .mockRejectedValueOnce(new Error("async observer"));
+  f.options.onError = report;
   const revoked: (string | null)[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     if (request.url !== `${f.op.issuer}revoke`) return f.op.fetch(request);
     revoked.push(new URLSearchParams(await request.text()).get("token"));
-    return error === undefined
-      ? new Response(null, { status })
-      : Response.json({ error }, { status });
+    const headers = new Headers();
+    if (status === 401) headers.set("www-authenticate", 'Basic realm="issuer"');
+    return Response.json({ error, error_description: "private response" }, { status, headers });
   });
   let latest = await f.load().login(f.hint);
   const previous: string[] = [];
@@ -673,6 +679,13 @@ test.each([
     expect(revoked).toEqual(previous);
     expect(f.tokens.values.size).toBe(1);
     expect(f.records()).toHaveLength(1);
+    expect(report).toHaveBeenCalledTimes(i + 1);
+    const warning = report.mock.calls[i]?.[0];
+    expect(warning).toBeInstanceOf(Error);
+    expect(warning.message).toBe(
+      "Previous grant removed locally without confirmed issuer revocation",
+    );
+    expect(warning.cause).toBeUndefined();
   }
   expect(f.op.stats.authorizations).toBe(4);
   expect(f.tokens.peak()).toBe(2);
@@ -682,6 +695,98 @@ test.each([
   await expect(auth.logout()).rejects.toThrow();
   expect(revoked).toHaveLength(4);
   expect(f.tokens.values.size).toBe(0);
+  expect(report).toHaveBeenCalledTimes(3);
+});
+
+test.each([
+  [429, "invalid_client"],
+  [407, "invalid_client"],
+  [408, "invalid_grant"],
+  [425, "unauthorized_client"],
+  [403, "invalid_client"],
+  [403, undefined],
+  [404, undefined],
+  [401, undefined],
+  [400, undefined],
+  [400, "unsupported_token_type"],
+  [401, "temporarily_unavailable"],
+  [400, "bad json"],
+  [401, "text/html"],
+] as const)("an inconclusive revocation (%i, %s) remains retryable", async (status, body) => {
+  const f = fixture();
+  const report = vi.fn();
+  f.options.onError = report;
+  await f.load().login(f.hint);
+  const old = [...f.tokens.values.values()][0];
+  const attempts: (string | null)[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (request.url !== `${f.op.issuer}revoke`) return f.op.fetch(request);
+    attempts.push(new URLSearchParams(await request.text()).get("token"));
+    if (body === undefined) return new Response(null, { status });
+    if (body === "bad json")
+      return new Response("{", { status, headers: { "content-type": "application/json" } });
+    if (body === "text/html")
+      return new Response('{"error":"invalid_client"}', {
+        status,
+        headers: { "content-type": body },
+      });
+    return Response.json({ error: body }, { status });
+  });
+  const current = await f.load().login(f.hint, { reauthorize: true });
+  await expect(f.load().login(f.hint, { reauthorize: true })).rejects.toThrow();
+  expect(attempts).toEqual([old, old]);
+  expect(f.op.stats.authorizations).toBe(2);
+  expect(f.tokens.values.size).toBe(2);
+  expect(f.records()).toHaveLength(2);
+  vi.stubGlobal("fetch", f.op.fetch);
+  expect((await f.load().restore())?.grantId).toBe(current.grantId);
+  await f.load().login(f.hint, { reauthorize: true });
+  expect(f.op.stats.revocations).toBe(2);
+  expect(f.tokens.values.size).toBe(1);
+  expect(report).not.toHaveBeenCalled();
+});
+
+test("401 headers with a stalled body do not authorize local deletion on timeout", async () => {
+  const f = fixture();
+  const report = vi.fn();
+  f.options.onError = report;
+  await f.load().login(f.hint);
+  const started = Promise.withResolvers<void>();
+  let finish!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      finish = controller;
+    },
+  });
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (request.url !== `${f.op.issuer}revoke`) return f.op.fetch(request);
+    started.resolve();
+    return new Response(body, { status: 401, headers: { "content-type": "application/json" } });
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const login = f.load().login(f.hint, { reauthorize: true });
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await login;
+  } finally {
+    finish.enqueue(new TextEncoder().encode('{"error":"invalid_client"}'));
+    finish.close();
+    vi.useRealTimers();
+  }
+  expect(f.tokens.values.size).toBe(2);
+  expect(f.records()).toHaveLength(2);
+  expect(report).not.toHaveBeenCalled();
+  vi.stubGlobal("fetch", f.op.fetch);
+  await f.load().logout();
+  expect(f.op.stats.revocations).toBe(2);
+});
+
+test("the retirement error observer must be callable", () => {
+  const f = fixture();
+  expect(() => createPodAuth({ ...f.options, onError: true as never })).toThrow("onError");
 });
 
 test("a transport error during retirement is retried before a new code is spent", async () => {
@@ -735,11 +840,14 @@ test("a partially failed retirement retry persists the removal of earlier aliase
 
 test("a provider without revocation needs no unlock to retire a superseded token", async () => {
   const f = fixture({ revocation: false });
+  const report = vi.fn();
+  f.options.onError = report;
   const { hint } = f;
   await f.load().login(hint);
   f.tokens.failGet(new Locked("cancelled"));
   await f.load().login(hint, { reauthorize: true });
   expect(f.tokens.store.get).not.toHaveBeenCalled();
+  expect(report).toHaveBeenCalledOnce();
   expect(f.tokens.values.size).toBe(1);
   expect(f.op.stats.revocations).toBe(0);
   await f.load().logout();

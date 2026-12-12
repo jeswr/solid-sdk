@@ -773,9 +773,10 @@ export function createProviders(
     const sessions = memoryStore<RefreshSessionRecord>();
     await sessions.setItem("retired", record);
     const isolated = new SessionFence(crypto.randomUUID(), { broadcast: false });
-    // This isolated session makes just one request. Observe its HTTP status before the
-    // engine wraps OAuth errors, challenges and non-JSON failures for logout.
-    let status = 0;
+    // A 401 can carry a WWW-Authenticate challenge that the engine checks before
+    // parsing the body. Inspect a copy inside its revocation deadline. Headers alone
+    // (including headers followed by a stalled body) never permit local deletion.
+    let terminal = false;
     const session = new OidcSession(redirectUri, codeProvider, clientProvider, {
       namespace: isolated.namespace,
       fence: isolated,
@@ -784,7 +785,20 @@ export function createProviders(
         ...http,
         fetch: async (input, init) => {
           const response = await http.fetch(input, init);
-          status = response.status;
+          if (
+            (response.status === 400 || response.status === 401) &&
+            /^application\/json\s*(?:;|$)/i.test(response.headers.get("content-type") ?? "")
+          ) {
+            const body = await response
+              .clone()
+              .json()
+              .catch(() => null);
+            const code = body?.error;
+            terminal =
+              code === "invalid_client" ||
+              code === "invalid_grant" ||
+              code === "unauthorized_client";
+          }
           return response;
         },
       },
@@ -793,10 +807,10 @@ export function createProviders(
     });
     try {
       await session.forget(["retired"]);
+      return true;
     } catch (error) {
-      // A rejected grant or client (e.g. invalid_client) cannot be fixed by retrying
-      // the displaced credential. Finish local deletion. Keep transport and 5xx retries.
-      if (status < 400 || status >= 500) throw error;
+      if (!terminal) throw error;
+      return false;
     }
   };
   // Interpose on the shared session read, so the exact ID token selected by UMA is checked before exchange.

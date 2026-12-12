@@ -329,9 +329,11 @@ option, records must stay byte-identical to the web format.
 Native `reauthorize: true` uses a spare grant key. Keep the old credential live until a new refresh
 token, record, owner, catalog mapping and pointer are accepted. Reject access-only replacements of
 stored grants. After success, revoke and delete only the displaced, unshared grant for that context.
-Use an isolated engine fence for revocation. A 4xx rejection during replacement allows local deletion
-without confirming issuer revocation. Keep ordinary logout error reporting. A refused unlock,
-transport failure, 5xx or failed deletion leaves the new login usable and the old alias available
+Use an isolated engine fence for revocation. Treat only HTTP 400 or 401 with a complete OAuth JSON
+error of `invalid_client`, `invalid_grant` or `unauthorized_client` as terminal during replacement.
+Report any unconfirmed local retirement through `PodAuthOptions.onError` without response or token
+details. Keep ordinary logout error reporting. A refused unlock, transport failure, rate limit,
+other inconclusive response or failed deletion leaves the new login usable and the old alias available
 for logout. Persist partial cleanup and retry deferred retirement before another authorization
 in that context. See `src/refresh-tokens.test.ts`.
 
@@ -412,10 +414,15 @@ client-credentials session across processes"). Keep these invariants:
 - `fileSessionStore` needs a private directory. Reject linked, foreign-owned and group/world-writable
   POSIX parents, including writable sticky ones. Use a 0600 single-link file and 0700 created
   parents. Re-read and atomically replace under a populated lock directory. Never evict by age.
-  Refuse host and PID namespace mismatches before probing a PID. On Linux verify boot ID and
-  process start ticks, and require stable host identity across boots. Use atomic directory rename
-  and non-recursive removal of only a confirmed dead process's unique marker. Windows rename
-  may report EPERM or EACCES on contention. Readers take no lock.
+  Never probe a PID across hosts or namespaces. Linux needs procfs for the boot ID, namespace
+  and process start ticks. Require stable host identity across boots. Use atomic directory rename
+  and non-recursive removal, retry busy releases and wait 3 seconds for unverifiable owners.
+  Windows rename may report EPERM or EACCES on contention. Readers take no lock.
+- A container restart can leave a foreign lock on a persistent volume, even on the same boot.
+  Stop every writer before removing the lock named in the error or using
+  `fileSessionStore(path, { breakForeignLock: true })`. This one-use override applies only to the
+  first acquisition and a well-formed foreign marker unchanged through the wait. Keep it off
+  in normal operation.
 - `forCid` opts into a 24-hour signed login with `sessionStore`. Bind document URL, key ID and
   expiry, and persist no private key or Bearer token. `restoreCid` verifies the live method,
   possession and signature, returns `null` for unusable records and never renews the marker.
