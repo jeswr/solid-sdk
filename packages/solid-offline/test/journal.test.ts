@@ -145,6 +145,22 @@ describe('DurableJournal', () => {
     journal.remove(record('new'));
     expect(p.open().list()).toEqual([]);
   });
+  it('retires a completed checkpoint from durable storage even after a quota failure', () => {
+    const p = setup();
+    const journal = p.open();
+    const original = record();
+    expect(journal.put(original)).toBe(true);
+    vi.spyOn(p.storage, 'setItem').mockImplementation(() => {
+      throw Error('quota');
+    });
+    const done = { ...original, steps: ['created'] };
+    expect(journal.put(done)).toBe(false);
+    expect(p.open().list()).toEqual([done]);
+    journal.remove(done);
+    expect(p.storage.getItem(p.prefix + done.id)).toBeNull();
+    expect(p.open().list()).toEqual([]);
+    expect(p.warn).toHaveBeenCalledOnce();
+  });
   it('preserves dirty checkpoints but observes persistent deletions even after a quota failure', () => {
     const p = setup();
     const journal = p.open();

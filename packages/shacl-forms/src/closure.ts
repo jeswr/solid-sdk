@@ -63,7 +63,10 @@ export function compileShape(shapes: DatasetCore, shapeIri: string): FormModel {
       if (q.predicate.value === `${RDF}type`) types.push(q.object);
       if (
         q.object.termType === "BlankNode" ||
-        (q.object.termType === "NamedNode" && FOLLOWED.has(q.predicate.value))
+        (q.object.termType === "NamedNode" &&
+          (FOLLOWED.has(q.predicate.value) ||
+            ((q.predicate.value === `${SH}in` || q.predicate.value === `${RDF}rest`) &&
+              q.object.value !== `${RDF}nil`)))
       )
         queue.push(q.object);
       // Option labels: compileForm reads rdfs:label on IRI members of sh:in lists.
@@ -90,9 +93,12 @@ export function compileShape(shapes: DatasetCore, shapeIri: string): FormModel {
   const written = new Set<string>();
   const paths = new Set<string>();
   const claim = (model: FormModel, linked?: string): void => {
+    if (model.targetClass) paths.add(`${RDF}type`);
     for (const type of [model.targetClass, linked]) if (type) written.add(type);
     for (const field of model.fields) {
+      if (field.maxCount === 0) continue;
       paths.add(field.path);
+      if (field.hasClass) paths.add(`${RDF}type`);
       if (field.form) claim(field.form, field.hasClass);
     }
   };

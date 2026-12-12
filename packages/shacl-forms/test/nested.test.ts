@@ -14,6 +14,18 @@ const nested = (link = "sh:maxCount 1", child = "") =>
     SHAPE,
   );
 describe("nested forms", () => {
+  it.each([true, false])("preserves sh:nodeKind IRI on nested links (%s)", (iriOnly) => {
+    const model = nested(iriOnly ? "sh:maxCount 1; sh:nodeKind sh:IRI" : "sh:maxCount 1");
+    const data = graph(`<${SUBJECT}> ex:child [ex:name "Alice"]; ex:ok "yes".`);
+    const shapes = formToShapes(model);
+    const sh = "http://www.w3.org/ns/shacl#";
+    expect(shapes.countQuads(null, `${sh}nodeKind`, `${sh}IRI`, null)).toBe(iriOnly ? 1 : 0);
+    for (const form of [model, compileForm(shapes, SHAPE)]) {
+      const values = { child: { name: "Alice" }, ok: "yes" };
+      expect(parse(form, SUBJECT, data)).toEqual(iriOnly ? { ok: "yes" } : values);
+      expect(parse(form, SUBJECT, build(form, SUBJECT, values))).toEqual(values);
+    }
+  });
   it("round trips nested objects, arrays and descriptors", () => {
     const model = nested();
     const values = { child: { name: "Alice", optional: 3 }, ok: "yes" };

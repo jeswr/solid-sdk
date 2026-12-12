@@ -642,7 +642,14 @@ export function compileManifest(shapes: NormalizedShapes, config: CodegenConfig)
   // to a flat entity (the composite owns it). A double-claim across composites is an error.
   const claimedByComposite = new Map<string, string>(); // target class → composite name
   for (const entityConfig of config.entities) {
-    if (!isCompositeConfig(entityConfig)) continue;
+    if (!isCompositeConfig(entityConfig)) {
+      if (!shapeByTarget.has(entityConfig.targetClass)) {
+        throw new Error(
+          `entity ${entityConfig.name} has no NodeShape for target class ${entityConfig.targetClass}`,
+        );
+      }
+      continue;
+    }
     for (const nodeName of Object.keys(entityConfig.nodes)) {
       const tc = entityConfig.nodes[nodeName]?.targetClass as string;
       const prior = claimedByComposite.get(tc);

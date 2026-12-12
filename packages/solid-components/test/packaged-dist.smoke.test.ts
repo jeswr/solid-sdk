@@ -1,40 +1,15 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
-//
-// §8 PACKAGED-DIST LOAD SMOKE TEST. Proves the COMMITTED, self-contained dist/
-// loads + works with NO uninstalled optional peer — the buildless GitHub-branch
-// install contract under ignore-scripts=true.
-//
-// The mechanism that makes this meaningful: the dist/ is built (build-dist.mjs)
-// with @ulb-darmstadt/shacl-form + n3 + shacl-engine + @jeswr/fetch-rdf esbuild-
-// INLINED, and jsonld + rdfxml-streaming-parser + leaflet STUBBED out. So importing
-// dist/index.js must NOT reach for any of those packages. To PROVE that, this test
-// works against the COMMITTED dist AS-IS:
-//   1. asserts the committed JS has NO bare import of an optional peer
-//      (jsonld / rdfxml-streaming-parser / leaflet / n3 / shacl-form / lit) —
-//      they must all be inlined, not externalised (via dist-imports.mjs's esbuild
-//      import-graph over the committed dist files),
-//   2. imports the committed dist/index.js and dist/react/index.js and asserts the
-//      public API loads + the custom element registers.
-//
-// GATE-INTEGRITY (roborev HIGH, round 2): this test does NOT rebuild `dist/`. An
-// earlier version ran `scripts/build-dist.mjs` (no out-dir arg ⇒ it overwrites the
-// repo's committed `dist/`) in a `beforeAll`. Because `npm run gate` runs `test`
-// BEFORE `check:dist`, that rebuild silently refreshed a stale/missing committed
-// `dist/` before the drift guard ran, masking committed-dist drift. The COMMITTED
-// artifact is exactly what a consumer installs, and `npm run check:dist`
-// independently proves it equals a fresh build — so exercising it as-is is both
-// correct AND leaves the working tree clean (no test mutates `dist/`).
-//
-// This runs in vitest (Node + jsdom). testTimeout is bumped in vitest.config.ts
-// because step 1 shells out to esbuild in a clean subprocess.
 
-import { execFileSync } from "node:child_process";
+// Exercise the packaged JS produced by the workspace build without regenerating
+// it in the test. A Node worker runs esbuild outside jsdom.
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 import { beforeAll, describe, expect, it } from "vitest";
 
 // The vitest process runs from the package root (cwd). Resolve dist/ from there so
-// we exercise the COMMITTED artifact rather than a transformed src/ path.
+// we exercise the built artifact rather than a transformed src/ path.
 const root = process.cwd();
 const distIndexPath = join(root, "dist", "index.js");
 const distReactPath = join(root, "dist", "react", "index.js");
@@ -42,7 +17,7 @@ const distReactPath = join(root, "dist", "react", "index.js");
 const distIndexUrl = pathToFileURL(distIndexPath).href;
 const distReactUrl = pathToFileURL(distReactPath).href;
 
-/** Packages that MUST be inlined (absent as bare imports) in the committed dist. */
+/** Packages that MUST be inlined (absent as bare imports) in the built dist. */
 const MUST_BE_INLINED = [
   "@ulb-darmstadt/shacl-form",
   "n3",
@@ -69,7 +44,7 @@ const MUST_BE_INLINED = [
 ];
 
 /**
- * The ONLY specifiers allowed to remain external in the committed (BROWSER) dist.
+ * The ONLY specifiers allowed to remain external in the built (BROWSER) dist.
  * Deliberately strict: a Node builtin appearing here is a FAILURE — these are
  * browser Web Components, and a `node:crypto` / `buffer` import breaks browser
  * bundlers (this exact regression was caught by roborev when the build used
@@ -93,21 +68,24 @@ function isAllowedExternal(spec: string): boolean {
 
 let distExternals: Set<string>;
 
-beforeAll(() => {
-  // Compute the COMMITTED dist's REAL external import graph via esbuild — in a clean
-  // Node SUBPROCESS, because esbuild refuses to run inside vitest's jsdom environment
-  // (jsdom's TextEncoder trips esbuild's TextEncoder invariant). `dist-imports.mjs`
-  // reads the committed `dist/index.js` + `dist/react/index.js` files on disk; we do
-  // NOT rebuild first (see the GATE-INTEGRITY note above — `check:dist` guards drift).
-  const json = execFileSync(process.execPath, ["scripts/dist-imports.mjs"], {
-    cwd: root,
-    encoding: "utf8",
-  });
+beforeAll(async () => {
+  // Keep esbuild in Node's own JS realm, outside jsdom's TextEncoder shim.
+  const worker = new Worker(join(root, "scripts/dist-imports.mjs"), { stdout: true });
+  const [json] = await Promise.all([
+    text(worker.stdout),
+    new Promise<void>((resolve, reject) => {
+      worker.once("error", reject);
+      worker.once("exit", (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(`Dist analysis exited with code ${code}`));
+      });
+    }),
+  ]);
   distExternals = new Set(JSON.parse(json) as string[]);
 }, 120_000);
 
 describe("§8 packaged-dist load smoke test", () => {
-  it("the committed dist inlines every required dep + externalises only allowed peers", () => {
+  it("the built dist inlines every required dep + externalises only allowed peers", () => {
     const all = distExternals;
     for (const pkg of MUST_BE_INLINED) {
       expect
@@ -129,7 +107,7 @@ describe("§8 packaged-dist load smoke test", () => {
     }
   });
 
-  it("imports the committed dist/index.js with NO optional peer installed", async () => {
+  it("imports the built dist/index.js with NO optional peer installed", async () => {
     // A bare `import` of the built ESM. If the dist tried to resolve jsonld /
     // rdfxml-streaming-parser / leaflet (none of which a consumer installs), this
     // import would throw ERR_MODULE_NOT_FOUND. It does not, because they're inlined.
@@ -197,7 +175,7 @@ describe("§8 packaged-dist load smoke test", () => {
     ).toContain("v");
   });
 
-  it("the committed dist/react/index.js loads + re-exports the API", async () => {
+  it("the built dist/react/index.js loads + re-exports the API", async () => {
     const mod = await import(distReactUrl);
     expect(typeof mod.DataController).toBe("function");
     expect(typeof mod.JeswrShaclView).toBe("function");

@@ -427,7 +427,7 @@ export function parse(
                         [field.hasClass],
                         classBudget,
                       ))
-                  : term.termType === "BlankNode" && !field.hasClass;
+                  : term.termType === "BlankNode" && !field.hasClass && !field.iriOnly;
               if (follow) {
                 const child = walk(field.form, term, true, next);
                 if (child.conforms) value = child.values;

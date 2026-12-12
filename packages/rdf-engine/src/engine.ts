@@ -146,7 +146,7 @@ export function createEngine(load: () => Promise<Runtime>): RdfEngine {
           if (!JSON.stringify(document).includes('"@graph"')) {
             return withStore(WasmStore.loadWithBase(text, format, opts.baseIri), dataset);
           }
-          // 0.1.5 has no dataset/base loader. Keep the graph-preserving wrapper only
+          // 0.1.5 has no dataset/base loader. Supply a base context only
           // where a context reset cannot discard its inherited base. Scan syntax
           // conservatively rather than reimplement JSON-LD context/value expansion.
           if (hasNullContext(document)) {
@@ -154,10 +154,17 @@ export function createEngine(load: () => Promise<Runtime>): RdfEngine {
               "Sparq 0.1.5 cannot combine a JSON-LD base, graph syntax and null contexts",
             );
           }
-          text = JSON.stringify({
-            "@context": { "@base": opts.baseIri },
-            "@graph": document,
-          });
+          const base = { "@base": opts.baseIri };
+          if (document && typeof document === "object" && !Array.isArray(document)) {
+            // Wrapping an anonymous root @graph in another graph would name it
+            // with a blank node. Prepend the base so local contexts still win.
+            const root = document as Record<string, unknown>;
+            const context = root["@context"] ?? [];
+            root["@context"] = [base, ...(Array.isArray(context) ? context : [context])];
+            text = JSON.stringify(root);
+          } else {
+            text = JSON.stringify({ "@context": base, "@graph": document });
+          }
         }
         // 0.1.5 has no dataset-preserving base loader. Resolve TriG with n3 first.
         if (opts?.baseIri && format === "trig") {

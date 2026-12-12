@@ -102,12 +102,28 @@ function rawCount(subject: Resource, predicate: string): number {
   ).size;
 }
 
-export function solidIndex(storage: StorageClient, webId: string) {
-  const profile = requireScoped(storage, webId);
+export function solidIndex(storage: StorageClient, profile: string) {
+  const normalized = requireScoped(storage, profile);
+  const profileUrl = documentUrl(normalized);
   if (!isSafeAbsoluteIri(storage.root) || !isSafeAbsoluteIri(profile)) {
     throw error("scope", storage.root);
   }
-  const profileUrl = documentUrl(profile);
+
+  // RDF resolves <#José> against the transport URL without percent-encoding the
+  // fragment. Prefer the supplied IRI and never mix links from different subjects.
+  const hash = profile.indexOf("#");
+  const resolved = hash < 0 ? profileUrl : profileUrl + profile.slice(hash);
+  const subjects = [...new Set([profile, resolved, normalized])];
+
+  function profileResource(document: RdfReadResult, fallback = profile): Resource {
+    if (subjects.length === 1) return resource(document, profile);
+    const subject = subjects.find(
+      (iri) =>
+        document.dataset.match(DataFactory.namedNode(iri), null, null, DataFactory.defaultGraph())
+          .size > 0,
+    );
+    return resource(document, subject ?? fallback);
+  }
 
   function links(subject: Resource, predicate: string, strict = false): string[] {
     const values = [...pointer(subject, predicate, true)];
@@ -133,7 +149,7 @@ export function solidIndex(storage: StorageClient, webId: string) {
   async function discovery(read: ReturnType<typeof reader>, sources: Set<TypeSource>) {
     const card = await read(profileUrl);
     if (!card) throw error("not-found", profileUrl);
-    const owner = resource(card, profile);
+    const owner = profileResource(card);
     const listed = new Set(links(owner, PUBLIC));
     const indexes = new Map<string, "private" | "public">();
     if (sources.has("private")) {
@@ -141,7 +157,7 @@ export function solidIndex(storage: StorageClient, webId: string) {
       for (const url of links(owner, PREFS)) {
         const preferences = await read(url);
         if (preferences)
-          for (const index of links(resource(preferences, profile), PRIVATE))
+          for (const index of links(profileResource(preferences), PRIVATE))
             if (!listed.has(index)) indexes.set(index, "private");
       }
     }
@@ -221,8 +237,13 @@ export function solidIndex(storage: StorageClient, webId: string) {
       if (parent !== new URL("settings/", storage.root).href) throw cause;
       await storage.create(storage.root, null, { kind: "container", name: "settings", signal });
     }
+    // Keep named creates for adapters that handle conventional settings files.
+    // Linked URLs can contain characters such as ":" that name encoding changes.
+    const name = decodeURIComponent(document.url.slice(parent.length));
     await storage.create(parent, await serialize(document), {
-      name: decodeURIComponent(new URL(document.url).pathname.split("/").at(-1) as string),
+      ...(parent + encodeURIComponent(name) === document.url
+        ? { name }
+        : { exactUrl: document.url }),
       contentType: "text/turtle",
       signal,
     });
@@ -248,9 +269,10 @@ export function solidIndex(storage: StorageClient, webId: string) {
         const read = mutationReader(storage, signal);
         const card = await read(profileUrl);
         if (!card) throw error("not-found", profileUrl);
-        const owner = resource(card, profile);
+        const owner = profileResource(card);
         const predicate = visibility === "public" ? PUBLIC : PRIVATE;
         let host = card;
+        let hostOwner = owner;
         let hostFresh = false;
         let preferencesUrl: string | undefined;
         // Read old private links on profiles for compatibility; new links live in preferences.
@@ -260,7 +282,7 @@ export function solidIndex(storage: StorageClient, webId: string) {
           const preferences = linkedPreferences ? await read(linkedPreferences) : undefined;
           // Refuse to remove from only one of two distinct private destinations.
           if (preferences)
-            single([...new Set([url, ...links(resource(preferences, profile), PRIVATE, true)])]);
+            single([...new Set([url, ...links(profileResource(preferences), PRIVATE, true)])]);
         }
         if (!url && visibility === "private") {
           preferencesUrl = single(links(owner, PREFS, true));
@@ -270,7 +292,8 @@ export function solidIndex(storage: StorageClient, webId: string) {
           if (!preferences && remove) return;
           hostFresh = preferences === undefined;
           host = preferences ?? emptyDocument(preferencesUrl);
-          url = single(links(resource(host, profile), PRIVATE, true));
+          hostOwner = profileResource(host, owner.value);
+          url = single(links(hostOwner, PRIVATE, true));
         }
         if (!url && remove) return;
         url ??= new URL(`settings/${visibility}TypeIndex.ttl`, storage.root).href;
@@ -319,7 +342,6 @@ export function solidIndex(storage: StorageClient, webId: string) {
         }
         if (changed) await save(document, !existing, signal);
         if (remove) return;
-        const hostOwner = resource(host, profile);
         if (!links(hostOwner, predicate, true).includes(url)) {
           pointer(hostOwner, predicate).add(url);
           await save(host, hostFresh, signal);
