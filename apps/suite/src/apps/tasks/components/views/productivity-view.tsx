@@ -8,6 +8,7 @@ import { useNow } from "../../state/clock";
 import { useTasksPreferences } from "../../state/preferences";
 import { useTasks } from "../../state/tasks-context";
 import "./productivity.css";
+import { setDocumentTitle } from "../../../../shell/lib/document-title";
 
 function Bars({
   rows,
@@ -43,7 +44,7 @@ export function ProductivityView() {
   const now = useNow();
   const { preferences } = useTasksPreferences();
   useEffect(() => {
-    document.title = "Productivity · Tasks · Solid Suite";
+    setDocumentTitle("Productivity · Tasks · Solid Suite");
   }, []);
   const stats = productivityStats(tasks.views, now, preferences.weekStart);
   const loading =
