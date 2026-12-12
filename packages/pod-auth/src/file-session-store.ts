@@ -1,15 +1,14 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { link, lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
+import { chmod, lstat, mkdir, open, readdir, rename, rm, rmdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { KvStore } from "./types.js";
 
 /** The largest session file that is read or written. One stored session is about 1 KiB. */
 export const MAX_SESSION_FILE_BYTES = 256 * 1024;
-/** A lock file older than this was left by a writer that died; a change takes milliseconds. */
-export const SESSION_LOCK_STALE_MS = 2_000;
 /** How long a change waits for another writer's lock before it is refused. */
 export const SESSION_LOCK_WAIT_MS = 3_000;
 const LOCK_RETRY_MS = 20;
@@ -17,11 +16,10 @@ const LOCK_RETRY_MS = 20;
 const TEMPORARY_STALE_MS = 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** Internal seams for tests: the lock's clock, its retry sleep and its two time limits. */
+/** Internal seams for tests: monotonic clock, retry sleep and wait limit. */
 export interface FileSessionStoreInternals {
   now?: () => number;
   sleep?: (ms: number) => Promise<unknown>;
-  lockStaleMs?: number;
   lockWaitMs?: number;
 }
 
@@ -33,13 +31,13 @@ const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code
  * user. Several processes (or several store objects) may share the file.
  *
  * - The file is created with mode 0600, and a parent directory this creates with mode 0700.
- * - Every change holds a lock file (`<file>.lock`, created exclusively) while it re-reads the
+ * - Every change holds a lock directory (`<file>.lock`, published atomically) while it re-reads the
  *   file, writes a new file beside it and renames it into place. Concurrent changes are applied
  *   one after another, none is lost, and a reader sees the old or the new contents, never part of
- *   either. A change waits up to three seconds for the lock and is then refused; a lock older
- *   than two seconds belongs to a writer that died and is taken over.
+ *   either. A change waits up to three seconds. Only a confirmed dead process loses its lock.
+ *   Use one machine and PID namespace, with atomic directory rename and non-recursive rmdir.
  * - On POSIX it refuses a parent directory that is a symbolic link, is owned by another user, or
- *   is writable by group or others without the sticky bit: in such a directory another user
+ *   is writable by group or others, even with the sticky bit: in such a directory another user
  *   could swap the file between any check and its use.
  * - It refuses (rejects, without reading the contents) a symbolic link, anything that is not a
  *   regular file, a file with a second hard link, a file larger than 256 KiB, and on POSIX a file
@@ -49,10 +47,6 @@ const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code
  *   or delete it. This is a check before the write; it holds because the directory is private.
  * - Removing the last entry deletes the file. Temporary files a crashed writer left behind are
  *   removed by the next change, and by the first use of a store once they are a minute old.
- *
- * The lock is a file that is checked and then acted on: a writer paused for longer than the stale
- * time between its last check and its rename can overwrite a newer change, and lock age depends
- * on this machine's clock agreeing with the file times.
  *
  * What POSIX path calls cannot rule out: ancestors of the directory are not checked, so a
  * directory reached through a path another user can rename is not protected; root can do
@@ -73,9 +67,8 @@ export function createFileSessionStore(
   path: string,
   internals: FileSessionStoreInternals = {},
 ): KvStore {
-  const now = internals.now ?? Date.now;
+  const now = internals.now ?? (() => performance.now());
   const pause = internals.sleep ?? sleep;
-  const lockStaleMs = internals.lockStaleMs ?? SESSION_LOCK_STALE_MS;
   const lockWaitMs = internals.lockWaitMs ?? SESSION_LOCK_WAIT_MS;
   if (typeof path !== "string" || path.length === 0)
     throw new TypeError("fileSessionStore requires a file path");
@@ -83,7 +76,7 @@ export function createFileSessionStore(
   const directory = dirname(file);
   const name = basename(file);
   const lock = `${file}.lock`;
-  /** `<name>.<uuid>.tmp` and `<name>.lock.<uuid>.tmp`: the only other names this store creates. */
+  /** Session write remnants, including the previous lock protocol’s temporary hard links. */
   const ownTemporary = (candidate: string) => {
     const prefix = [`${name}.lock.`, `${name}.`].find((p) => candidate.startsWith(p));
     return (
@@ -114,8 +107,7 @@ export function createFileSessionStore(
     try {
       const stat = await handle.stat();
       if (stat.uid !== user) throw refuse("its directory belongs to another user");
-      if ((stat.mode & 0o022) !== 0 && (stat.mode & 0o1000) === 0)
-        throw refuse("its directory is writable by other users");
+      if ((stat.mode & 0o022) !== 0) throw refuse("its directory is writable by other users");
     } finally {
       await handle.close();
     }
@@ -129,12 +121,15 @@ export function createFileSessionStore(
     } catch {
       return;
     }
+    // A reader cannot tell whether a writer is paused before rename. Check after listing so
+    // any new writer's unique temporary name cannot be among the candidates.
+    if (olderThanMs > 0 && existsSync(lock)) return;
     for (const candidate of candidates) {
       if (!ownTemporary(candidate)) continue;
       const leftover = join(directory, candidate);
       try {
         const stat = await lstat(leftover);
-        if (stat.isFile() && now() - stat.mtimeMs >= olderThanMs)
+        if (stat.isFile() && (olderThanMs === 0 || Date.now() - stat.mtimeMs >= olderThanMs))
           await rm(leftover, { force: true });
       } catch {
         /* Housekeeping only: one stubborn entry must not keep the others. */
@@ -210,69 +205,85 @@ export function createFileSessionStore(
     return sessions;
   };
 
-  /** Take the lock file, or refuse after a bounded wait. Resolves a check that it is still ours. */
-  const acquire = async () => {
-    const deadline = now() + lockWaitMs;
-    for (;;) {
-      try {
-        // O_EXCL: created only if no such name exists, link or not. One writer wins.
-        const handle = await open(
-          lock,
-          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-          0o600,
-        );
-        let mine: Awaited<ReturnType<typeof handle.stat>>;
-        try {
-          mine = await handle.stat();
-        } finally {
-          await handle.close();
-        }
-        const held = async () => {
-          try {
-            const current = await lstat(lock);
-            return current.ino === mine.ino && current.mtimeMs === mine.mtimeMs;
-          } catch {
-            return false;
-          }
-        };
-        return held;
-      } catch (error) {
-        if (errorCode(error) !== "EEXIST") throw error;
-      }
-      try {
-        const seen = await lstat(lock);
-        if (now() - seen.mtimeMs >= lockStaleMs) {
-          const same = (other: typeof seen) =>
-            other.ino === seen.ino && other.mtimeMs === seen.mtimeMs;
-          // Never move the lock path blind: several waiters may see the same dead lock, and the
-          // first to take it over puts a live lock under that name. Give whatever is there now
-          // a second name, and remove the lock path only while both are still the dead lock.
-          const aside = `${lock}.${randomUUID()}.tmp`;
-          await link(lock, aside);
-          try {
-            if (same(await lstat(aside)) && same(await lstat(lock)))
-              await rm(lock, { force: true });
-          } finally {
-            await rm(aside, { force: true });
-          }
-        }
-      } catch {
-        /* The lock changed hands meanwhile; try again. */
-      }
-      if (now() >= deadline) throw refuse("another writer holds its lock");
-      await pause(LOCK_RETRY_MS);
+  // Only remove the precise owner's marker. A successor has a different marker even in the
+  // same process. Non-recursive rmdir can never remove a successor's non-empty directory.
+  const release = async (parent: string, owner: string) => {
+    try {
+      await rmdir(join(parent, owner));
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+    try {
+      await rmdir(parent);
+    } catch (error) {
+      if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(String(errorCode(error)))) throw error;
     }
   };
 
-  /** Replace the file with these sessions. `held` is re-checked just before the file changes. */
-  const write = async (sessions: Map<string, {}>, held: () => Promise<boolean>): Promise<void> => {
-    const stillHeld = async () => {
-      // A writer stalled for longer than the stale time lost its lock and must not write.
-      if (!(await held())) throw refuse("its lock was taken by another writer");
+  const recover = async () => {
+    try {
+      if (!(await lstat(lock)).isDirectory()) throw refuse("unrecognized lock path");
+      const entries = await readdir(lock);
+      // A previous owner may have just removed its marker. Never take an occupied directory.
+      if (entries.length === 0) return;
+      const marker = entries[0]!;
+      const pid = Number(marker.slice(0, marker.indexOf(".")));
+      if (
+        entries.length !== 1 ||
+        !Number.isInteger(pid) ||
+        pid <= 0 ||
+        pid > 0x7fffffff ||
+        !marker.startsWith(`${pid}.`) ||
+        !UUID.test(marker.slice(marker.indexOf(".") + 1))
+      ) {
+        throw refuse("unrecognized lock owner");
+      }
+      try {
+        // Signal zero checks existence. Only ESRCH proves death; never infer it from age.
+        process.kill(pid, 0);
+      } catch (error) {
+        if (errorCode(error) !== "ESRCH") throw error;
+        await release(lock, marker);
+      }
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+  };
+
+  /** Publish a populated directory in one step. Rename cannot replace a non-empty directory. */
+  const acquire = async () => {
+    const owner = `${process.pid}.${randomUUID()}`;
+    const staging = `${lock}.${owner}.pending`;
+    const deadline = now() + lockWaitMs;
+    await mkdir(staging, { mode: 0o700 });
+    try {
+      await chmod(staging, 0o700);
+      await mkdir(join(staging, owner), { mode: 0o700 });
+      for (;;) {
+        try {
+          await rename(staging, lock);
+          return owner;
+        } catch (error) {
+          if (!["ENOTEMPTY", "EEXIST"].includes(String(errorCode(error)))) throw error;
+        }
+        await recover();
+        if (now() >= deadline) throw refuse("another writer holds its lock");
+        await pause(LOCK_RETRY_MS);
+      }
+    } catch (error) {
+      await release(staging, owner);
+      throw error;
+    }
+  };
+
+  /** Replace the file only while our unique owner marker is present. */
+  const write = async (sessions: Map<string, {}>, owner: string): Promise<void> => {
+    const stillHeld = () => {
+      if (!existsSync(join(lock, owner))) throw refuse("its lock was taken by another writer");
     };
     await sweep(0);
     if (sessions.size === 0) {
-      await stillHeld();
+      stillHeld();
       // `force`: a file another process already removed is not an error.
       await rm(file, { force: true });
       return;
@@ -301,7 +312,7 @@ export function createFileSessionStore(
       } finally {
         await handle.close();
       }
-      await stillHeld();
+      stillHeld();
       await rename(temporary, file);
     } catch (error) {
       try {
@@ -313,19 +324,19 @@ export function createFileSessionStore(
     }
   };
 
-  /** Read, change and write under the lock file; `change` says whether anything changed. */
+  /** Read, change and write under the lock; `change` says whether anything changed. */
   const locked = async (change: (sessions: Map<string, {}>) => boolean): Promise<void> => {
     await privateDirectory();
-    const held = await acquire();
+    const owner = await acquire();
     try {
       const sessions = await read();
-      if (change(sessions)) await write(sessions, held);
+      if (change(sessions)) await write(sessions, owner);
     } finally {
-      if (await held()) await rm(lock, { force: true });
+      await release(lock, owner);
     }
   };
 
-  // Changes through one store object queue here instead of contending for the lock file.
+  // Changes through one store object queue here instead of contending for the lock.
   let queue: Promise<unknown> = Promise.resolve();
   const exclusive = <T>(change: () => Promise<T>): Promise<T> => {
     const result = queue.then(change);
@@ -346,8 +357,8 @@ export function createFileSessionStore(
       }),
     removeItem: (key) =>
       exclusive(async () => {
-        // Nothing to remove needs no lock, and must not create a directory or a lock file.
-        if (!(await read()).has(key)) return;
+        // Even an absent key may have a write in progress. Only a missing parent needs no lock.
+        if (!(await read()).has(key) && !existsSync(directory)) return;
         await locked((sessions) => sessions.delete(key));
       }),
   };

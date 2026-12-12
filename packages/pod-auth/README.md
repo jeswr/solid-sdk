@@ -953,19 +953,12 @@ provides it.
 only the agent's user can write, such as a 0700 directory of its own:
 
 - It creates the file with mode 0600, and a missing parent directory with mode 0700.
-- Several processes, or several store objects, may share the file. Every change takes a lock file
-  (`<file>.lock`, created exclusively), re-reads the file under it, writes a temporary file in the
-  same directory and renames it over the old one. Changes are applied one after another and none
-  is lost, so a logout in one process cannot be undone by a renewal in another that started
-  earlier, and a crash leaves the old file or the new one, never part of either. A change waits up
-  to 3 seconds for the lock and is then refused (reported like any store failure). A lock older
-  than 2 seconds was left by a writer that died and is taken over; a writer that finds its own
-  lock taken refuses to write.
-- On POSIX it refuses a parent directory that is a symbolic link, is owned by another user, or is
-  writable by group or others without the sticky bit. In such a directory another user could
-  replace the file between a check and its use. A sticky directory you own that others can write
-  is accepted: they cannot read or replace the session file there, but they can stop sessions
-  being stored by creating the session file or a lock file first. Prefer a 0700 directory.
+- Several processes on one machine in one PID namespace can share the file. A writer publishes
+  a populated 0700 directory at `<file>.lock` by atomic rename, re-reads the file, writes a
+  temporary file beside it and renames it into place. Readers see a whole version. Writes apply
+  in lock acquisition order. Coordinate separate agents if logout must also stop future renewals.
+- On POSIX the parent directory must be owned by the effective user, must not be a symlink and
+  must deny group and other writes, even with the sticky bit set. Use a private directory.
 - It refuses to use (rejects, without reading the contents) a symbolic link, anything but a regular
   file, a file with a second hard link, a file over 256 KiB and, on POSIX, a file with any mode bit
   outside 0600 or not owned by the effective user. An empty file is an empty store. A file system
@@ -981,14 +974,14 @@ only the agent's user can write, such as a 0700 directory of its own:
   can rename further up; ACLs that grant more than the mode bits show are not seen; and a session
   file that is itself a bind mount cannot be renamed over, so nothing is ever stored there (mount
   the directory instead).
-- Limits of the lock. It is a file, checked and then acted on, so two rare cases remain. A writer
-  paused (suspended machine, stopped process) for more than 2 seconds between its last check and
-  its rename can write over a change another writer made meanwhile, which could put back a
-  record a logout removed. And lock age compares the lock file's time with this machine's clock:
-  a clock step of 2 seconds or more, or a file server whose clock differs by that much, makes a
-  live lock look dead or a dead one look live for a while. Do not share the file between machines
-  whose clocks differ by seconds. Anything unusual at the lock path that this store did not put
-  there (a directory, for example) is left alone, and changes are refused until it is removed.
+- A writer waits up to 3 seconds by a monotonic clock. A paused writer keeps its lock regardless
+  of age. Contenders remove only a confirmed dead process's unique owner marker and use
+  non-recursive directory removal. A reused PID can delay recovery. The filesystem must support
+  atomic rename that refuses to replace a non-empty directory. Unsupported operations and
+  unexpected owner markers fail the change. Hard-link creation is unnecessary.
+- Stop older versions before switching lock protocols. A legacy lock file blocks writes until
+  its owner exits and the file is removed. Crashes before lock publication may leave
+  staging directories containing an owner marker and no session data.
 - On Windows there are no POSIX modes or owners: the directory, mode and owner checks are skipped,
   links are only checked before the open, and the file inherits its directory's permissions. Keep
   it in a directory only the service account can use.
