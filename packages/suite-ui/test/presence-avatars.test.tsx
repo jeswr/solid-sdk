@@ -111,9 +111,11 @@ describe("PresenceAvatars", () => {
     const overflow = items[2];
     expect(overflow?.querySelector('[aria-hidden="true"]')?.textContent).toBe("+3");
     expect(overflow?.textContent).toContain(
-      "and 3 more: Alan Turing, Edsger Dijkstra, Barbara Liskov",
+      "and 3 more: Alan Turing, Edsger Dijkstra, and Barbara Liskov",
     );
-    expect(overflow?.getAttribute("title")).toBe("Alan Turing, Edsger Dijkstra, Barbara Liskov");
+    expect(overflow?.getAttribute("title")).toBe(
+      "Alan Turing, Edsger Dijkstra, and Barbara Liskov",
+    );
     await expectAccessible(container);
   });
 
@@ -171,7 +173,7 @@ describe("PresenceAvatars", () => {
   });
 });
 
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 it("changes language in place, honors partial overrides and isolates RTL names", () => {
   const view = render(
     <I18nProvider locale="es">

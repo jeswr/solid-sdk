@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Run from this package after building suite-i18n. No dev server or host application required.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -33,13 +33,13 @@ const bundle = await suite("esbuild").build({
     import {panels} from "./panel-fixtures.js";
     const root=createRoot(document.querySelector("main"));
     window.names=Object.keys(panels);
-    window.show=(name,rtl,compact)=>{
+    window.show=(name,rtl,compact,props={})=>{
       document.documentElement.dir=rtl?"rtl":"ltr";
       document.documentElement.lang=rtl?"ar":"en";
       flushSync(()=>root.render(
         <I18nProvider key={name+compact} locale={document.documentElement.lang}>
           <DirectionProvider dir={document.documentElement.dir}>
-            {panels[name].render({}, (rtl?"مستند":"Report").repeat(50),compact)}
+            {panels[name].render(props, (rtl?"مستند":"Report").repeat(50),compact)}
           </DirectionProvider>
         </I18nProvider>
       ));
@@ -68,6 +68,27 @@ try {
   await page.addScriptTag({ path: here.resolve("axe-core/axe.min.js") });
   const names = await page.evaluate(() => window.names);
   assert.equal(names.length, 8);
+  // Native disabled/inert can blur a button in Chromium even if its node survives.
+  const showShare = (saving) =>
+    page.evaluate((saving) => window.show("ShareDialog", false, false, { saving }), saving);
+  await showShare(false);
+  await page.getByRole("button", { name: "Add person", exact: true }).click();
+  const alert = page.getByRole("alert");
+  const error = await alert.textContent();
+  assert.match(error, /Enter a name/);
+  const submit = page.getByRole("button", { name: "Add", exact: true });
+  await submit.press("Enter");
+  assert(await submit.evaluate((button) => document.activeElement === button));
+  await showShare(true);
+  await page.locator("fieldset[disabled][inert]").waitFor();
+  await showShare(false);
+  assert(await submit.evaluate((button) => document.activeElement === button));
+  assert.equal(await alert.textContent(), error);
+  await showShare(true);
+  const copy = page.getByRole("button", { name: "Copy link" });
+  await copy.focus();
+  await showShare(false);
+  assert(await copy.evaluate((button) => document.activeElement === button));
   let checks = 0;
   for (const width of [320, 375, 768, 1280]) {
     await page.setViewportSize({ width, height: 720 });
@@ -83,6 +104,12 @@ try {
         );
         const panel = page.locator(".suite-panel").first();
         await panel.waitFor();
+        if (name === "ShareDialog") {
+          // Radix focuses the selected person's Remove button first. Open the
+          // picker so the empty listbox option has a layout box to measure.
+          await panel.locator('input[role="combobox"]').focus();
+          await panel.getByRole("listbox").getByRole("option").waitFor({ state: "visible" });
+        }
         if (compact) await page.locator("main[inert]").waitFor({ state: "attached" });
         // Radix positions anchored popovers after layout.
         await page.waitForFunction(

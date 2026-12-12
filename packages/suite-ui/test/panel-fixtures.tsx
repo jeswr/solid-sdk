@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { ReactElement } from "react";
 import {
   AccountSwitcher,
@@ -173,7 +173,7 @@ export const panels: Record<string, Fixture> = {
         people={text ? [{ id: text, name: text, role: "viewer", editor: { onChange: noop } }] : []}
         invitation={{
           picker: {
-            value: [],
+            value: text ? [{ webId: "https://example.org/ada", displayName: "Ada" }] : [],
             query: "",
             onChange: noop,
             onQueryChange: noop,

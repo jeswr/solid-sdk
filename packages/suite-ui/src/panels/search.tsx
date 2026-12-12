@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
 import { useT } from "@jeswr/suite-i18n/react";
@@ -16,8 +16,13 @@ import {
 import { Button } from "../components/ui/button.js";
 import { IconButton } from "../components/ui/icon-button.js";
 import { Input } from "../components/ui/input.js";
-import { safeHref } from "../sign-in/model.js";
-import { PanelContent, PanelDialog, type PanelOverlayProps } from "./shared.js";
+import {
+  isPlainClick,
+  PanelContent,
+  PanelDialog,
+  type PanelOverlayProps,
+  usePanelLink,
+} from "./shared.js";
 
 export interface GlobalSearchResult {
   id: string;
@@ -91,18 +96,21 @@ function SearchField(props: GlobalSearchProps) {
   const select = (key: string | undefined) =>
     setHighlight(key === undefined ? undefined : { key, query, scope: scope?.active });
   const term = query.trim();
-  const scopeLabel = scope?.active ? t("search.scope", { app: scope.app }) : t("search.everywhere");
+  const panelLink = usePanelLink();
   const recent = readOnly ? [] : Array.from(new Set(props.recent)).slice(0, 8);
   const sections = groups
     .map((group) => ({
       ...group,
-      results: group.results.filter((item) => safeHref(item.href, true)).slice(0, 5),
+      results: group.results
+        .flatMap((item) => {
+          const link = panelLink(item.href);
+          return link ? [{ item, link, key: JSON.stringify([group.id, item.id]) }] : [];
+        })
+        .slice(0, 5),
     }))
     .filter((group) => group.results.length);
-  const results = sections.flatMap((group) =>
-    group.results.map((item) => ({ item, key: JSON.stringify([group.id, item.id]) })),
-  );
-  const seeAll = safeHref(props.seeAllHref, true);
+  const results = sections.flatMap((group) => group.results);
+  const seeAll = panelLink(props.seeAllHref);
   const local = term && results.some(({ item }) => item.source === "local");
   const ready = !props.state || props.state.status === "ready";
   const keys = term
@@ -158,9 +166,11 @@ function SearchField(props: GlobalSearchProps) {
         );
       }
     } else if (event.key === "Enter" && expanded) {
-      event.preventDefault();
       const target = activeId ?? (term && seeAll ? `${id}-item-${results.length}` : undefined);
-      if (target) document.getElementById(target)?.click();
+      const option = target && document.getElementById(target);
+      if (!option) return;
+      event.preventDefault();
+      option.click();
     }
   }
   function option(index: number) {
@@ -174,7 +184,7 @@ function SearchField(props: GlobalSearchProps) {
     };
   }
   function activate(event: MouseEvent<HTMLAnchorElement>, item?: GlobalSearchResult) {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!isPlainClick(event)) return;
     if (item) props.onSelect?.(item, event);
     else props.onSeeAll?.(term, event);
     onOpenChange(false);
@@ -194,21 +204,14 @@ function SearchField(props: GlobalSearchProps) {
       <div className="suite-search-field">
         <label htmlFor={id}>{t("search.label")}</label>
         {scope && !readOnly ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={toggle}
-            aria-label={
-              scope.active
-                ? `${scopeLabel} · ${t("search.removeScope")}`
-                : `${scopeLabel} · ${t("search.scope", { app: scope.app })}`
-            }
-          >
-            {scopeLabel}
+          <Button variant="secondary" size="sm" onClick={toggle} aria-pressed={scope.active}>
+            {t("search.scope", { app: scope.app })}
             {scope.active && <X aria-hidden="true" />}
           </Button>
         ) : (
-          <span className="suite-panel-meta">{scopeLabel}</span>
+          <span className="suite-panel-meta">
+            {scope?.active ? t("search.scope", { app: scope.app }) : t("search.everywhere")}
+          </span>
         )}
         <Input
           id={id}
@@ -265,12 +268,12 @@ function SearchField(props: GlobalSearchProps) {
                     {sections.map((group) => (
                       <fieldset key={group.id} aria-label={group.label}>
                         <strong aria-hidden="true">{group.label}</strong>
-                        {group.results.map((item) => (
+                        {group.results.map(({ item, link }) => (
                           <a
                             key={item.id}
                             {...option(offset++)}
-                            href={safeHref(item.href, true)}
-                            rel="noopener noreferrer"
+                            href={link.href}
+                            rel={link.rel}
                             onClick={(event) => activate(event, item)}
                           >
                             {item.icon && <span aria-hidden="true">{item.icon}</span>}
@@ -290,8 +293,8 @@ function SearchField(props: GlobalSearchProps) {
                     {seeAll && (
                       <a
                         {...option(results.length)}
-                        href={seeAll}
-                        rel="noopener noreferrer"
+                        href={seeAll.href}
+                        rel={seeAll.rel}
                         onClick={(event) => activate(event)}
                       >
                         {t("search.all")}

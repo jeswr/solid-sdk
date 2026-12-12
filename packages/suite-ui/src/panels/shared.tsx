@@ -1,8 +1,16 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
 import { useT } from "@jeswr/suite-i18n/react";
-import { type KeyboardEvent, type ReactElement, type ReactNode, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { SurfaceFeedback, type SurfaceState } from "../components/content.js";
 import { LoadingSkeleton } from "../components/loading-skeleton.js";
 import { Button } from "../components/ui/button.js";
@@ -15,6 +23,23 @@ import {
 } from "../components/ui/dialog.js";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
 import { InertOutside } from "../lib/inert-outside.js";
+import { safeHref } from "../sign-in/model.js";
+
+export function isPlainClick(event: MouseEvent<HTMLAnchorElement>) {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+export function usePanelLink() {
+  // Until hydration identifies the host, treat absolute destinations as external.
+  const [origin, setOrigin] = useState<string>();
+  useEffect(() => setOrigin(window.location.origin), []);
+  return (value: string | undefined) => {
+    const href = safeHref(value, true);
+    if (!href) return undefined;
+    const local = href.startsWith("/") || new URL(href).origin === origin;
+    return { href, rel: local ? undefined : "noopener noreferrer" };
+  };
+}
 
 /** Include a trigger's visible initials or badge when its translated name omits them. */
 export function withVisibleLabel(name: string, visible: string) {

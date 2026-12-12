@@ -149,6 +149,20 @@ function keys(catalog: object, prefix = ""): string[] {
 }
 
 describe("catalog contracts", () => {
+  it.each([
+    ["en", "Comment text", "Reply text"],
+    ["ar", "نص التعليق", "نص الرد"],
+    ["de", "Kommentartext", "Antworttext"],
+    ["es", "Texto del comentario", "Texto de la respuesta"],
+    ["fr", "Texte du commentaire", "Texte de la réponse"],
+    ["pt", "Texto do comentário", "Texto da resposta"],
+  ] as const)("%s distinguishes composer labels from actions", (locale, comment, reply) => {
+    const { t } = createSuiteI18n(locale);
+    expect(t("document.commentText")).toBe(comment);
+    expect(t("document.replyText")).toBe(reply);
+    expect(t("document.commentText")).not.toBe(t("document.comment"));
+    expect(t("document.replyText")).not.toBe(t("document.reply"));
+  });
   it.each(Object.entries(catalogs))("%s translates every English key", (_locale, catalog) => {
     expect(keys(en).filter((key) => !keys(catalog).includes(key))).toEqual([]);
   });
@@ -374,7 +388,7 @@ describe("missing parameters", () => {
   });
 });
 
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 describe("presence messages", () => {
   it.each([
     ["es", "1 persona aquí", "2 personas aquí", "editando", "viendo"],

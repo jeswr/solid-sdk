@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
 import { useT } from "@jeswr/suite-i18n/react";
@@ -95,7 +95,6 @@ export function CommentThread(props: CommentThreadProps) {
     readOnly,
   } = props;
   const inputId = useId();
-  const action = messages.length ? t("document.reply") : t("document.comment");
   return (
     <article className="suite-panel" aria-label={label ?? t("document.thread")}>
       <PanelContent panel={props}>
@@ -147,7 +146,7 @@ export function CommentThread(props: CommentThreadProps) {
         {!readOnly && !resolved && composer && (
           <>
             <label htmlFor={inputId}>
-              {action}
+              {messages.length ? t("document.replyText") : t("document.commentText")}
               <Textarea
                 id={inputId}
                 value={composer.value}
@@ -160,7 +159,7 @@ export function CommentThread(props: CommentThreadProps) {
               disabled={composer.disabled || !composer.value.trim()}
               onClick={() => composer.onSubmit(composer.value)}
             >
-              {action}
+              {messages.length ? t("document.reply") : t("document.comment")}
             </Button>
           </>
         )}
@@ -229,7 +228,7 @@ export function VersionHistoryPanel(props: VersionHistoryPanelProps) {
                 <button
                   type="button"
                   {...row(id)}
-                  aria-current={id === selectedId || undefined}
+                  aria-pressed={id === selectedId}
                   onClick={() => onSelect(id)}
                 >
                   {current && <strong>{t("document.current")}</strong>}

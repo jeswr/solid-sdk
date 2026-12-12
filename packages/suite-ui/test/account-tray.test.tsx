@@ -1,7 +1,7 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { I18nProvider } from "@jeswr/suite-i18n/react";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
@@ -146,7 +146,76 @@ it.each([
   );
   const bell = screen.getByRole("button", { name: (name) => name.includes(summary) });
   expect(bell.textContent).toBe(badge);
+  expect(screen.getByRole("status").textContent).toContain(summary);
   expectLabelInName(bell);
+});
+
+it("announces unread changes even when the visible badge stays capped or disappears", () => {
+  const props = { open: false, onOpenChange: vi.fn(), items: notifications };
+  const view = render(<NotificationsTray {...props} unreadCount={120} />);
+  const status = screen.getByRole("status");
+  const bell = screen.getByRole("button");
+  expect(status.textContent).toBe("Notifications, 120 unread");
+  expect(bell.querySelector('[role="status"]')).toBeNull();
+  view.rerender(<NotificationsTray {...props} unreadCount={121} />);
+  expect(bell.textContent).toBe("99+");
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("Notifications, 121 unread");
+  view.rerender(<NotificationsTray {...props} unreadCount={0} />);
+  expect(bell.textContent).toBe("");
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("Notifications, 0 unread");
+});
+
+// Observe the outcome after React handles the event, then stop jsdom navigation.
+function expectNativeNavigation(link: HTMLElement, options: MouseEventInit = {}) {
+  let prevented: boolean | undefined;
+  document.addEventListener(
+    "click",
+    (event) => {
+      prevented = event.defaultPrevented;
+      event.preventDefault();
+    },
+    { once: true },
+  );
+  fireEvent.click(link, options);
+  expect(prevented).toBe(false);
+}
+
+it("leaves modified clicks to the browser and closes after the host handles a notification link", async () => {
+  const user = userEvent.setup();
+  const onOpenChange = vi.fn();
+  const onSelect = vi.fn((_item, event) => event.preventDefault());
+  render(
+    <NotificationsTray
+      open
+      items={notifications}
+      onOpenChange={onOpenChange}
+      onSelect={onSelect}
+    />,
+  );
+  const link = screen.getByRole("link", { name: "Offer" });
+  expect(link.getAttribute("href")).toBe("/offers");
+  for (const key of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) {
+    expectNativeNavigation(link, { [key]: true });
+  }
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onOpenChange).not.toHaveBeenCalled();
+  link.focus();
+  await user.keyboard("{Enter}");
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(
+    notifications[0],
+    expect.objectContaining({ defaultPrevented: true }),
+  );
+  expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+});
+
+it("requests close on an ordinary notification link without a router", () => {
+  const onOpenChange = vi.fn();
+  render(<NotificationsTray open items={notifications} onOpenChange={onOpenChange} />);
+  const link = screen.getByRole("link", { name: "Offer" });
+  expectNativeNavigation(link);
+  expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
 });
 
 it("labels the bell with the full unread count, groups entries, and restores focus after dismissal", async () => {

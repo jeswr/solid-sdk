@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { en } from "@jeswr/suite-i18n";
@@ -6,7 +6,7 @@ import { useT } from "@jeswr/suite-i18n/react";
 
 import { Check, ChevronDown } from "lucide-react";
 import { Select } from "radix-ui";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { InertOutside } from "../lib/inert-outside.js";
 
 export type SharingRole = "viewer" | "commenter" | "editor" | "manager";
@@ -41,12 +41,18 @@ export function RoleSelect({
 }: RoleSelectProps) {
   const t = useT();
   const id = useId();
+  // The menu is portalled outside any disabled fieldset. Close it on disable
+  // without replacing the trigger or reopening when the save completes.
+  const [open, setOpen] = useState(false);
+  if (disabled && open) setOpen(false);
   return (
     <div className="su-stack">
       <label className="su-label" htmlFor={id}>
         {label ?? t("sharing.role")}
       </label>
       <Select.Root
+        open={open}
+        onOpenChange={setOpen}
         disabled={disabled}
         value={value}
         onValueChange={(next) =>

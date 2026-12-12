@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -85,6 +85,51 @@ it("navigates the grouped list with a single input focus, honors IME, and clears
   await user.keyboard("{Enter}");
   expect(onSeeAll).toHaveBeenCalledExactlyOnceWith("plan", expect.anything());
 });
+it("only consumes Enter when it can activate an option", () => {
+  const onSelect = vi.fn((_item, event) => event.preventDefault());
+  const onOpenChange = vi.fn();
+  render(<Search open onOpenChange={onOpenChange} onSelect={onSelect} />);
+  const input = screen.getByRole("combobox");
+  expect(input.getAttribute("aria-expanded")).toBe("true");
+  expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(true);
+  expect(onOpenChange).not.toHaveBeenCalled();
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(groups[0]?.results[0], expect.anything());
+  expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+});
+
+it("keeps the referrer on local search links and suppresses it for external destinations", () => {
+  const results = [
+    { id: "a", title: "Local", href: "/one" },
+    { id: "b", title: "Absolute", href: new URL("/two", location.href).href },
+    { id: "c", title: "External", href: "https://elsewhere.example/three" },
+  ];
+  const props = { open: true, groups: [{ id: "g", label: "Files", results }] };
+  const view = render(<Search {...props} seeAllHref="/all" />);
+  const rel = (name: string) => screen.getByRole("option", { name }).getAttribute("rel");
+  expect(rel("Local")).toBeNull();
+  expect(rel("Absolute")).toBeNull();
+  expect(rel("External")).toBe("noopener noreferrer");
+  expect(rel("See all results")).toBeNull();
+  view.rerender(<Search {...props} seeAllHref="https://elsewhere.example/all" />);
+  expect(rel("See all results")).toBe("noopener noreferrer");
+});
+
+it("exposes scope as a toggle with a stable visible and accessible name", async () => {
+  const user = userEvent.setup();
+  const scope = { app: "Drive", active: false, onToggle: vi.fn() };
+  const view = render(<Search scope={scope} />);
+  const button = screen.getByRole("button", { name: "In Drive", pressed: false });
+  expect(button.textContent).toBe("In Drive");
+  await user.click(button);
+  expect(scope.onToggle).toHaveBeenCalledOnce();
+  view.rerender(<Search scope={{ ...scope, active: true }} />);
+  expect(screen.getByRole("button", { name: "In Drive", pressed: true })).toBe(button);
+  expect(button.textContent).toBe("In Drive");
+});
+
 it("preserves controlled input, only shows the first five safe links per type, and closes on blur", async () => {
   const onQueryChange = vi.fn();
   const onOpenChange = vi.fn();

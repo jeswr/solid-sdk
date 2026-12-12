@@ -277,7 +277,7 @@ test("async states take a heading level so a page-level failure does not skip h2
   expect(container.querySelector(".suite-async-state h4")?.textContent).toBe("No files yet");
 });
 
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 test("a body describes the alert before recovery, with legacy children last in focus order", async () => {
   const user = userEvent.setup();
   const retry = vi.fn();

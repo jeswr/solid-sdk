@@ -1,7 +1,7 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { I18nProvider } from "@jeswr/suite-i18n/react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { expect, it, vi } from "vitest";
 import { DirectionProvider } from "../src/index.js";
@@ -59,6 +59,38 @@ it.each(Object.entries(panels))(
   },
   15000,
 );
+
+it.each([
+  "en",
+  "ar",
+] as const)("exposes the %s ShareDialog reflow prompt on picker focus", async (locale) => {
+  const dir = locale === "ar" ? "rtl" : "ltr";
+  render(
+    <I18nProvider locale={locale}>
+      <DirectionProvider dir={dir}>
+        {panels.ShareDialog?.render({}, (locale === "ar" ? "مستند" : "Report").repeat(50))}
+      </DirectionProvider>
+    </I18nProvider>,
+  );
+  const dialog = screen.getByRole("dialog");
+  const chipButton = dialog.querySelector(".su-person-chip button");
+  expect(chipButton).toBeTruthy();
+  expect(document.activeElement).toBe(chipButton);
+  const picker = dialog.querySelector<HTMLInputElement>('input[role="combobox"]');
+  const list = screen.getByRole("listbox", { hidden: true });
+  const prompt = within(list).getByRole("option", { hidden: true });
+  expect(picker?.getAttribute("aria-controls")).toBe(list.id);
+  expect(list.hidden).toBe(true);
+  expect(prompt.classList.contains("su-muted")).toBe(true);
+  expect(screen.queryByRole("listbox")).toBeNull();
+
+  act(() => picker?.focus());
+  expect(picker?.getAttribute("aria-expanded")).toBe("true");
+  expect(list.hidden).toBe(false);
+  expect(within(screen.getByRole("listbox")).getByRole("option")).toBe(prompt);
+  expect(prompt.getAttribute("aria-disabled")).toBe("true");
+  await accessible();
+});
 
 it.each(
   Object.entries(panels),

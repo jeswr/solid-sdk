@@ -190,8 +190,8 @@ one entry per WebID (editing wins over viewing); past `max` (default 4) the last
 "+N" and screen readers hear every hidden name. Each avatar's ring uses the collaborator
 colour: `presenceHue(webId)` hashes the WebID (FNV-1a) onto the 15 original app hues, and
 `presenceColour(webId)` returns its `var(--presence-<hue>)` for cursors and selections.
-The suite language provider supplies counts, activities and overflow names. Without a provider
-the English labels are unchanged. Pass any subset of `labels` to override those defaults.
+The suite language provider supplies counts, activities and localized lists of overflow names.
+English is the default. Pass any subset of `labels` to override those defaults.
 
 The dev-only host exposes `/dev/components/primitives`, `/dev/components/atoms`, and
 individual component routes linked from `/dev/components`. `ds-02-components.spec.ts`
@@ -577,7 +577,7 @@ use logical properties; add `suite-rtl-mirror` to a directional icon to flip it 
 `[dir="rtl"]`.
 
 
-<!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 ## Controlled panels and search
 
 Import these components and their prop types from `@jeswr/suite-ui`. Load the token, theme,
@@ -611,12 +611,15 @@ writes. Give each item a stable ID unique within its list or group.
 - `GlobalSearch` accepts ordered `GlobalSearchGroup[]`. Results carry a title, native
   `href`, optional decorative icon, parent, modified text and source. The list shows up to
   five safe links per group. Arrows cycle through them and the optional See all link.
-  Enter activates the active option or See all. Empty queries show up to eight unique
-  `recent` searches. `onClearRecent` reports a request to clear them. A local result shows
+  Enter activates the highlighted option or See all. When neither is available, the host
+  can handle Enter. Empty queries show up to eight unique `recent` searches.
+  `onClearRecent` reports a request to clear them. A local result shows
   the saved-copy footer. Pass `onDismissLocalHint` while the storage explanation is due.
   `compact` renders a search trigger and modal sheet. Use `inputRef` for host focus shortcuts.
-  The scope chip and Cmd/Ctrl+Shift+F in the input call `scope.onToggle`. The host owns
-  the 250 ms search debounce, cancellation, stale-result protection and account history.
+  The scope button stays labeled “In {app}” and exposes the filter state through
+  `aria-pressed`. Clicking it or pressing Cmd/Ctrl+Shift+F in the input calls
+  `scope.onToggle`. The host owns the 250 ms search debounce, cancellation,
+  stale-result protection and account history.
 - `CommandPalette` accepts ordered groups of actions and native destinations, including
   recents. Each item has a label, optional keywords, icon and shortcut hint. The query is
   controlled while cmdk owns filtering and keyboard highlighting. Selection requests close.
@@ -645,14 +648,18 @@ writes. Give each item a stable ID unique within its list or group.
   add and sign-out actions. `onSwitch(id)` reports the intended account. The host owns the
   active ID, session lifetime and footer links.
 - `NotificationsTray` takes Today/Earlier items with optional inline actions, links, and a
-  controlled unread count (defaults to the number of unread items). `onAction(id, actionId)`,
-  `onDismiss(id)` and `onMarkAllRead` report intent. Dismissal moves focus when the caller
-  removes the focused row. The host owns grouping dates, polling and read status.
+  controlled unread count (defaults to the number of unread items). Changes announce the
+  full count even when the badge shows 99+. Plain link activation calls `onSelect(item, event)`
+  and requests close. Call `event.preventDefault()` to route in the host. Modified clicks
+  keep browser behavior. `onAction(id, actionId)`, `onDismiss(id)` and `onMarkAllRead`
+  report intent. Dismissal moves focus when the caller removes the focused row.
+  The host owns grouping dates, polling and read status.
 - `ShareDialog` takes the resource name, summary, people with access, optional invitation and
   general audience. Supply controlled `PeoplePicker`, `RoleSelect` and `DurationChips` props
   in the invitation and each editable row. The host supplies role lists, disabled reasons,
   notification/message and purpose fields according to capabilities. Owners and inherited
-  rows are static. `saving` blocks edits, including open role menus. `readOnly` retains the
+  rows are static. `saving` closes open role menus and blocks edits while preserving picker
+  state. Focus returns to the previous control unless the user moved it. `readOnly` retains the
   access list and Copy link. For offline or denied writes pass the relevant explanation.
   The host supplies the link to its copy handler, persists changes, and may decline a close
   request during a save.

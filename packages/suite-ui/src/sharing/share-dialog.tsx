@@ -1,8 +1,8 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
 import { useT } from "@jeswr/suite-i18n/react";
-import { type ReactElement, useId } from "react";
+import { type ReactElement, useId, useLayoutEffect, useRef } from "react";
 import { FileTypeIcon } from "../components/atoms/file-type-icon.js";
 import { presenceInitials } from "../components/atoms/presence-avatars.js";
 import { Button } from "../components/ui/button.js";
@@ -72,14 +72,14 @@ export interface ShareDialogProps extends PanelOverlayProps {
   onCopyLink: () => void;
 }
 
-function Invite({ draft }: { draft: ShareInvitation }) {
+function Invite({ draft, saving }: { draft: ShareInvitation; saving: boolean }) {
   const t = useT();
   const id = useId();
   const { picker, role, duration, notify, purpose, disabledReason, onSubmit } = draft;
   return (
     <section className="su-stack" aria-label={t("sharing.addPeople")}>
       <PeoplePicker {...picker} />
-      <RoleSelect {...role} />
+      <RoleSelect {...role} disabled={saving || !!role.disabled} />
       {duration && <DurationChips {...duration} />}
       {purpose && (
         <label htmlFor={`${id}-purpose`}>
@@ -114,7 +114,12 @@ function Invite({ draft }: { draft: ShareInvitation }) {
   );
 }
 
-function AccessRow({ person, readOnly }: { person: ShareAccessRow; readOnly: boolean }) {
+interface AccessControls {
+  readOnly: boolean;
+  saving: boolean;
+}
+
+function AccessRow({ person, readOnly, saving }: AccessControls & { person: ShareAccessRow }) {
   const t = useT();
   const { id, name, role, expires, inheritedFrom, editor, duration } = person;
   const editable = !readOnly && !inheritedFrom && role !== "owner";
@@ -142,7 +147,12 @@ function AccessRow({ person, readOnly }: { person: ShareAccessRow; readOnly: boo
         inherited
       )}
       {editable && editor ? (
-        <RoleSelect {...editor} value={role} label={t("sharing.roleFor", { name })} />
+        <RoleSelect
+          {...editor}
+          disabled={saving || !!editor.disabled}
+          value={role}
+          label={t("sharing.roleFor", { name })}
+        />
       ) : (
         <span>{t(`sharing.${role}`)}</span>
       )}
@@ -151,7 +161,7 @@ function AccessRow({ person, readOnly }: { person: ShareAccessRow; readOnly: boo
   );
 }
 
-function General({ general, readOnly }: { general: ShareAudience; readOnly: boolean }) {
+function General({ general, readOnly, saving }: AccessControls & { general: ShareAudience }) {
   const t = useT();
   const {
     modes,
@@ -189,6 +199,7 @@ function General({ general, readOnly }: { general: ShareAudience; readOnly: bool
           <span>{t(`sharing.${role}`)}</span>
         ) : (
           <RoleSelect
+            disabled={saving}
             label={t("sharing.roleFor", { name: label })}
             value={role}
             roles={roles}
@@ -204,8 +215,27 @@ function General({ general, readOnly }: { general: ShareAudience; readOnly: bool
 
 export function ShareDialog(props: ShareDialogProps) {
   const t = useT();
-  const { name, people, summary, contentType, invitation, general, readOnly, saving, onCopyLink } =
-    props;
+  const {
+    name,
+    people,
+    summary,
+    contentType,
+    invitation,
+    general,
+    readOnly,
+    saving = false,
+    onCopyLink,
+  } = props;
+  const lastControl = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    // Browsers can blur a focused control when its fieldset becomes inert. Don't
+    // take focus back if the user moved to Copy link or Done during the save.
+    const control = lastControl.current;
+    if (saving || !props.open || !control?.isConnected) return;
+    const { activeElement, body } = control.ownerDocument;
+    if (activeElement === body || activeElement === control.closest('[role="dialog"]'))
+      control.focus();
+  }, [saving, props.open]);
   const ordered = [...people].sort(
     (a, b) => Number(b.role === "owner") - Number(a.role === "owner"),
   );
@@ -220,15 +250,15 @@ export function ShareDialog(props: ShareDialogProps) {
     >
       <PanelContent panel={props}>
         {saving && <p role="status">{t("navigation.saving")}</p>}
-        {/* Unmount open portalled role menus too. They live outside the disabled fieldset.
-            The draft is controlled by the caller and survives these state changes. */}
         <fieldset
-          key={saving ? "saving" : "ready"}
           className="su-fieldset su-stack"
           disabled={saving}
           inert={saving}
+          onFocusCapture={(event) => {
+            if (event.currentTarget.contains(event.target)) lastControl.current = event.target;
+          }}
         >
-          {!readOnly && invitation && <Invite draft={invitation} />}
+          {!readOnly && invitation && <Invite draft={invitation} saving={saving} />}
           <section aria-label={t("sharing.people")}>
             <h3>{t("sharing.people")}</h3>
             {people.length === 0 ? (
@@ -236,12 +266,17 @@ export function ShareDialog(props: ShareDialogProps) {
             ) : (
               <ul className="suite-panel-list">
                 {ordered.map((person) => (
-                  <AccessRow key={person.id} person={person} readOnly={!!readOnly} />
+                  <AccessRow
+                    key={person.id}
+                    person={person}
+                    readOnly={!!readOnly}
+                    saving={saving}
+                  />
                 ))}
               </ul>
             )}
           </section>
-          {general && <General general={general} readOnly={!!readOnly} />}
+          {general && <General general={general} readOnly={!!readOnly} saving={saving} />}
         </fieldset>
       </PanelContent>
       <div className="suite-panel-actions">

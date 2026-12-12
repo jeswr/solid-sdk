@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { cn } from "../../lib/utils.js";
 export type CountBadgeProps = { count: number; label?: string; className?: string };
 export function countBadgeText(count: number): string {

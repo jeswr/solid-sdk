@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
@@ -106,7 +106,7 @@ export function PresenceAvatars({
   labels,
   className,
 }: PresenceAvatarsProps) {
-  const { t, locale, list, number } = useFormatters();
+  const { t, list, number } = useFormatters();
   if (!Number.isSafeInteger(max) || max < 1)
     throw new RangeError("PresenceAvatars requires max to be a positive integer");
   const unique = uniquePeople(people);
@@ -114,7 +114,7 @@ export function PresenceAvatars({
   const shown = unique.length > max ? unique.slice(0, max - 1) : unique;
   const hidden = unique.slice(shown.length);
   const hiddenNames = hidden.map((person) => person.name);
-  const names = locale === "en" ? hiddenNames.join(", ") : list(hiddenNames);
+  const names = list(hiddenNames);
   return (
     <ul
       className={cn("suite-presence", className)}

@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { render, screen } from "@testing-library/react";
@@ -38,6 +38,18 @@ it("moves between headings without moving the controlled location, including in 
   expect(document.activeElement).toBe(current);
 });
 
+it("distinguishes the comment and reply fields from their submit buttons", () => {
+  const composer = { value: "", onChange: vi.fn(), onSubmit: vi.fn() };
+  const view = render(<CommentThread messages={[]} composer={composer} />);
+  const field = screen.getByRole("textbox", { name: "Comment text" });
+  expect(screen.getByRole("button", { name: "Add a comment" })).toBeTruthy();
+  view.rerender(
+    <CommentThread messages={[{ id: "a", author: "Ada", body: "Hi" }]} composer={composer} />,
+  );
+  expect(screen.getByRole("textbox", { name: "Reply text" })).toBe(field);
+  expect(screen.getByRole("button", { name: "Reply" })).toBeTruthy();
+});
+
 it("reports thread intents and leaves the draft and resolution with the caller", async () => {
   const user = userEvent.setup();
   const props = {
@@ -61,7 +73,7 @@ it("reports thread intents and leaves the draft and resolution with the caller",
   expect(props.messages[1]?.onDelete).toHaveBeenCalledOnce();
   await user.click(screen.getByRole("button", { name: "Reply" }));
   expect(props.composer.onSubmit).not.toHaveBeenCalled();
-  const draft = screen.getByRole("textbox", { name: "Reply" }) as HTMLTextAreaElement;
+  const draft = screen.getByRole("textbox", { name: "Reply text" }) as HTMLTextAreaElement;
   await user.type(draft, "x");
   expect(props.composer.onChange).toHaveBeenCalledWith("  x");
   expect(draft.value).toBe("  ");
@@ -101,12 +113,19 @@ it("selects by version ID, ties actions to a real selection and retains read-onl
   expect(screen.queryByRole("button", { name: /Restore/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Name current version" }));
   expect(props.onNameCurrent).toHaveBeenCalledOnce();
-  await user.click(screen.getByRole("button", { name: /Current version/ }));
+  const current = screen.getByRole("button", { name: /Current version/, pressed: true });
+  await user.click(current);
   await user.keyboard("{ArrowDown}{Enter}");
   expect(props.onSelect).toHaveBeenLastCalledWith("v1");
+  expect(screen.getByRole("button", { name: /Draft/, pressed: false })).toBe(
+    document.activeElement,
+  );
   expect(screen.queryByRole("button", { name: /Restore/ })).toBeNull();
   view.rerender(<VersionHistoryPanel {...props} selectedId="v1" />);
-  expect(screen.getByRole("button", { name: /Draft/ }).getAttribute("aria-current")).toBe("true");
+  expect(
+    screen.getByRole("button", { name: /Draft/, pressed: true }).hasAttribute("aria-current"),
+  ).toBe(false);
+  expect(screen.getByRole("button", { name: /Current version/, pressed: false })).toBe(current);
   await user.click(screen.getByRole("button", { name: /Restore/ }));
   await user.click(screen.getByRole("button", { name: /Make a copy/ }));
   expect(props.onRestore).toHaveBeenCalledExactlyOnceWith("v1");
@@ -116,5 +135,6 @@ it("selects by version ID, ties actions to a real selection and retains read-onl
   await user.click(screen.getByRole("button", { name: /Compare/ }));
   expect(props.onCompare).toHaveBeenCalledExactlyOnceWith("v1");
   view.rerender(<VersionHistoryPanel {...props} selectedId="missing" />);
+  expect(screen.queryByRole("button", { pressed: true })).toBeNull();
   expect(screen.queryByRole("button", { name: /Restore|Compare|Make a copy/ })).toBeNull();
 });

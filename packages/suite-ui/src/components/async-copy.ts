@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { en } from "@jeswr/suite-i18n";
 
 /** Categories returned by the façade's classifyError; never inspect raw errors in UI code. */

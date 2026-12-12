@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 // @ts-expect-error The shared WCAG script is a dependency-free ESM module.

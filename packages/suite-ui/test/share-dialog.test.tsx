@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -243,13 +243,61 @@ it.each([
   expect(props.onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
 });
 
-it("closes a portalled role menu when the host starts saving", async () => {
+it("preserves the focused submit control and picker validation across a save", async () => {
+  const user = userEvent.setup();
+  const { props, invitation } = example();
+  const view = render(<ShareDialog {...props} />);
+  const picker = screen.getByRole("combobox", { name: "Add people" });
+  await user.click(screen.getByRole("button", { name: "Add person" }));
+  const alert = screen.getByRole("alert");
+  expect(picker.getAttribute("aria-describedby")?.split(" ")).toContain(alert.id);
+  const submit = screen.getByRole("button", { name: "Send" });
+  submit.focus();
+  await user.keyboard("{Enter}");
+  expect(invitation.onSubmit).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(submit);
+  view.rerender(<ShareDialog {...props} saving />);
+  expect(submit.matches(":disabled")).toBe(true);
+  expect(picker.closest("fieldset[inert]")).toBeTruthy();
+  expect(screen.getByRole("alert")).toBe(alert);
+  view.rerender(<ShareDialog {...props} />);
+  expect(screen.getByRole("button", { name: "Send" })).toBe(submit);
+  expect(document.activeElement).toBe(submit);
+  expect(screen.getByRole("combobox", { name: "Add people" })).toBe(picker);
+  expect(screen.getByRole("alert")).toBe(alert);
+  expect(picker.getAttribute("aria-invalid")).toBe("true");
+
+  // jsdom does not implement inert. Model a browser moving focus to the dialog.
+  view.rerender(<ShareDialog {...props} saving />);
+  const dialog = screen.getByRole("dialog");
+  dialog.focus();
+  expect(document.activeElement).toBe(dialog);
+  view.rerender(<ShareDialog {...props} />);
+  expect(document.activeElement).toBe(submit);
+
+  view.rerender(<ShareDialog {...props} saving />);
+  const copy = screen.getByRole("button", { name: "Copy link" });
+  await user.click(copy);
+  view.rerender(<ShareDialog {...props} />);
+  expect(document.activeElement).toBe(copy);
+});
+
+it.each([
+  "Role",
+  "Role for Ben",
+  "Role for General access",
+])("closes the portalled menu for %s while saving", async (label) => {
   const user = userEvent.setup();
   const { props } = example();
   const view = render(<ShareDialog {...props} />);
-  await user.click(screen.getByRole("combobox", { name: "Role for Ben" }));
-  expect(screen.getByRole("option", { name: "Remove access" })).toBeTruthy();
+  const trigger = screen.getByRole("combobox", { name: label });
+  await user.click(trigger);
+  expect(screen.getByRole("option", { name: "Viewer" })).toBeTruthy();
   view.rerender(<ShareDialog {...props} saving />);
-  expect(screen.queryByRole("option", { name: "Remove access" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "Viewer" })).toBeNull();
   expect(screen.getByRole("button", { name: "Copy link" })).toBeTruthy();
+  view.rerender(<ShareDialog {...props} />);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  await user.click(trigger);
+  expect(screen.getByRole("option", { name: "Viewer" })).toBeTruthy();
 });

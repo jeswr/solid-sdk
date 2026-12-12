@@ -1,14 +1,19 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
 import { useT } from "@jeswr/suite-i18n/react";
 import { Bell } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
-import { CountBadge, countBadgeText } from "../components/atoms/count-badge.js";
+import { type MouseEvent, useLayoutEffect, useRef } from "react";
+import { countBadgeText } from "../components/atoms/count-badge.js";
 import { Button } from "../components/ui/button.js";
 import { IconButton } from "../components/ui/icon-button.js";
-import { safeHref } from "../sign-in/model.js";
-import { type PanelOverlayProps, PanelPopover, withVisibleLabel } from "./shared.js";
+import {
+  isPlainClick,
+  type PanelOverlayProps,
+  PanelPopover,
+  usePanelLink,
+  withVisibleLabel,
+} from "./shared.js";
 
 export interface TrayNotification {
   id: string;
@@ -24,6 +29,8 @@ export interface TrayNotification {
 export interface NotificationsTrayProps extends PanelOverlayProps {
   items: readonly TrayNotification[];
   unreadCount?: number;
+  /** Plain link activations only. Prevent default to route in the host. */
+  onSelect?: (item: TrayNotification, event: MouseEvent<HTMLAnchorElement>) => void;
   onMarkAllRead?: () => void;
   onDismiss?: (id: string) => void;
   onAction?: (id: string, actionId: string) => void;
@@ -31,6 +38,7 @@ export interface NotificationsTrayProps extends PanelOverlayProps {
 
 export function NotificationsTray(props: NotificationsTrayProps) {
   const t = useT();
+  const panelLink = usePanelLink();
   const { items, onDismiss, onAction, onMarkAllRead, readOnly } = props;
   const count = props.unreadCount ?? items.filter((item) => item.unread).length;
   const groups = (["today", "earlier"] as const).map((group) => ({
@@ -60,10 +68,10 @@ export function NotificationsTray(props: NotificationsTrayProps) {
   }, [items, props.open]);
   const title = t("notifications.title");
   // Some plurals spell out the count. The badge also caps at 99+.
-  const bellLabel = count
-    ? withVisibleLabel(t("notifications.unread", { count }), countBadgeText(count))
-    : title;
-  return (
+  const summary = t("notifications.unread", { count });
+  const badge = countBadgeText(count);
+  const bellLabel = count ? withVisibleLabel(summary, badge) : title;
+  const tray = (
     <PanelPopover
       panel={props}
       title={title}
@@ -72,8 +80,8 @@ export function NotificationsTray(props: NotificationsTrayProps) {
         <IconButton label={bellLabel} className="suite-tray-bell" variant="ghost">
           <Bell aria-hidden="true" />
           {count > 0 && (
-            <span aria-hidden="true">
-              <CountBadge count={count} />
+            <span className="suite-count" aria-hidden="true">
+              {badge}
             </span>
           )}
         </IconButton>
@@ -102,7 +110,7 @@ export function NotificationsTray(props: NotificationsTrayProps) {
                 <h3>{t(`notifications.${group}`)}</h3>
                 <ul className="suite-panel-list">
                   {items.map((item) => {
-                    const href = safeHref(item.href, true);
+                    const link = panelLink(item.href);
                     return (
                       <li key={item.id} className="suite-panel-card">
                         <div className="suite-panel-actions">
@@ -113,8 +121,16 @@ export function NotificationsTray(props: NotificationsTrayProps) {
                           )}
                           {item.time && <span className="suite-panel-meta">{item.time}</span>}
                         </div>
-                        {href ? (
-                          <a href={href} rel="noopener noreferrer">
+                        {link ? (
+                          <a
+                            href={link.href}
+                            rel={link.rel}
+                            onClick={(event) => {
+                              if (!isPlainClick(event)) return;
+                              props.onSelect?.(item, event);
+                              props.onOpenChange(false);
+                            }}
+                          >
                             <bdi>{item.title}</bdi>
                           </a>
                         ) : (
@@ -168,5 +184,13 @@ export function NotificationsTray(props: NotificationsTrayProps) {
         )}
       </fieldset>
     </PanelPopover>
+  );
+  return (
+    <>
+      {tray}
+      <span className="suite-sr-only" role="status">
+        {summary}
+      </span>
+    </>
   );
 }

@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // Machine-translated; native-speaker review is welcome.
@@ -25,6 +25,8 @@ export const pt = {
     noComments: "Ainda sem comentários",
     reply: "Responder",
     comment: "Adicionar comentário",
+    commentText: "Texto do comentário",
+    replyText: "Texto da resposta",
     resolve: "Resolver",
     resolved: "Resolvido",
     reopen: "Reabrir",
