@@ -209,6 +209,9 @@ jobs:
     if: needs.plan.outputs.delivery != '[]'
     name: delivery (${{ matrix.name }})
     runs-on: ubuntu-latest
+    # Nightly and manual visual checks need the Linux rendering environment of
+    # the baselines. Keep the image in sync with apps/suite's @playwright/test.
+    container: ${{ matrix.name == 'suite-visual' && 'mcr.microsoft.com/playwright:v1.61.1-noble' || '' }}
     timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 180 || 60 }}
     strategy:
       fail-fast: false
@@ -217,6 +220,7 @@ jobs:
     env:
       TURBO_TELEMETRY_DISABLED: "1"
       NEXT_TELEMETRY_DISABLED: "1"
+      TURBO_CACHE_PREFIX: ${{ startsWith(matrix.name, 'relay-') && 'turbo-rest-' || 'turbo-suite-1-' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -227,6 +231,13 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Only the shards save caches. Reuse their dependency builds for delivery.
+      - name: Restore Turbo cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .turbo/cache
+          key: ${{ env.TURBO_CACHE_PREFIX }}${{ github.sha }}-${{ github.run_id }}
+          restore-keys: ${{ env.TURBO_CACHE_PREFIX }}
       - name: Build dependencies for the selected app
         env:
           APP: ${{ startsWith(matrix.name, 'relay-') && '@jeswr/app-notification-relay' || '@jeswr/app-suite' }}
@@ -252,10 +263,11 @@ jobs:
         if: matrix.name == 'tasks-css'
         run: node scripts/test-tasks-css.mjs "$RUNNER_TEMP/results.json"
       - name: Install the Suite's pinned Chromium
-        if: matrix.config
+        if: matrix.config && matrix.name != 'suite-visual'
         run: pnpm --filter @jeswr/app-suite exec playwright install --with-deps chromium
       - name: Run Suite browser scenarios
         if: matrix.config
+        shell: bash
         working-directory: apps/suite
         env:
           CONFIG: ${{ matrix.config }}
@@ -284,7 +296,7 @@ jobs:
             pnpm exec next build --webpack
             node_modules/.bin/next start --hostname 127.0.0.1 -p 3210 &
             server=$!
-            trap 'kill "$server"' EXIT
+            trap 'kill "$server" 2>/dev/null || true' EXIT
             deadline=$((SECONDS + 90))
             until curl -fs --max-time 5 -o /dev/null http://127.0.0.1:3210/dev/components; do
               kill -0 "$server"

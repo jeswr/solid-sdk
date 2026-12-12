@@ -8,9 +8,12 @@ import { runCommand } from "./helpers/run-command.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const gate = load(read(".github/workflows/gate.yml"));
-const plan = (options = {}, path) =>
+const plan = (options = {}, ...files) =>
   deliveryJobs({
-    changed: (paths) => paths.includes(path),
+    changed: (paths) =>
+      paths[0].startsWith(":(exclude)")
+        ? files.some((file) => !paths.includes(`:(exclude)${file}`))
+        : files.some((file) => paths.includes(file)),
     ...options,
   });
 
@@ -22,18 +25,29 @@ describe("delivery plan", () => {
     const suite = plan({ suite: true });
     expect(suite.map(({ name }) => name)).toEqual(["suite-smoke", "shell-css-smoke", "tasks-css"]);
     for (const file of [
-      "scripts/test-tasks-css.mjs",
-      "tools/storage-conformance/package.json",
-      "packages/agent-audit/test/css-process.mjs",
-    ])
-      expect(plan({}, file)).toEqual(suite);
-    for (const file of [
       ".github/workflows/gate.yml",
       "scripts/gate-plan.mjs",
       "scripts/delivery-report.mjs",
       "pnpm-lock.yaml",
     ])
       expect(plan({}, file)).toEqual([...relay, ...suite]);
+  });
+
+  it("isolates Tasks CSS harness changes even when Turbo marks the Suite affected", () => {
+    const harness = [
+      "scripts/test-tasks-css.mjs",
+      "tools/storage-conformance/package.json",
+      "packages/agent-audit/test/css-process.mjs",
+    ];
+    const tasks = [{ name: "tasks-css" }];
+    for (const file of harness) expect(plan({}, file)).toEqual(tasks);
+    expect(plan({ suite: true }, harness[2])).toEqual(tasks);
+    expect(plan({ suite: true }, ...harness)).toEqual(tasks);
+    expect(plan({ relay: true }, harness[0])).toEqual([...plan({ relay: true }), ...tasks]);
+    expect(plan({ suite: true }, ...harness, "apps/suite/package.json")).toEqual(
+      plan({ suite: true }),
+    );
+    expect(plan({}, ...harness, "pnpm-lock.yaml")).toEqual(plan({ suite: true, relay: true }));
   });
 
   it("keeps whole regression files, welcome, shell and real CSS in bounded PR runs", () => {
@@ -92,6 +106,43 @@ describe("delivery plan", () => {
 
 describe("delivery gating", () => {
   const { delivery, gate: aggregate } = gate.jobs;
+  const cleanup = `trap 'kill "$server" 2>/dev/null || true' EXIT`;
+
+  it("restores the matching shard's Turbo cache before building app dependencies", () => {
+    const restore = delivery.steps.find(({ uses }) => uses?.startsWith("actions/cache/restore@"));
+    const build = delivery.steps.find(({ run }) => run?.includes("turbo run build"));
+    expect(restore?.with.path).toBe(".turbo/cache");
+    expect(delivery.steps.indexOf(restore)).toBeLessThan(delivery.steps.indexOf(build));
+    expect(delivery.env.TURBO_CACHE_PREFIX).toContain(
+      "startsWith(matrix.name, 'relay-') && 'turbo-rest-' || 'turbo-suite-1-'",
+    );
+    expect(restore.with["restore-keys"]).toBe(`\${{ env.TURBO_CACHE_PREFIX }}`);
+    expect(restore.with.key).toBe(
+      `\${{ env.TURBO_CACHE_PREFIX }}\${{ github.sha }}-\${{ github.run_id }}`,
+    );
+  });
+
+  it("uses the Suite's pinned Playwright image and bundled Chromium only for visual checks", () => {
+    const version = JSON.parse(read("apps/suite/package.json")).devDependencies["@playwright/test"];
+    const visual = plan({ full: true }).find((row) => row.config === "playwright.visual.config.ts");
+    expect(delivery.container).toBe(
+      `\${{ matrix.name == '${visual.name}' && 'mcr.microsoft.com/playwright:v${version}-noble' || '' }}`,
+    );
+    const install = delivery.steps.find(({ run }) => run?.includes("playwright install"));
+    expect(install.if).toBe(`matrix.config && matrix.name != '${visual.name}'`);
+    expect(delivery.steps.find(({ run }) => run?.includes("playwright test")).shell).toBe("bash");
+  });
+
+  it("preserves the browser result when the server already exited", () => {
+    const browser = delivery.steps.find(({ run }) => run?.includes("playwright test"));
+    const trap = browser.run.match(/^\s*(trap .* EXIT)$/m)?.[1];
+    expect(trap).toBe(cleanup);
+    for (const status of [0, 17]) {
+      const script = `kill() { return 1; }\nserver=123\n${trap}\nexit ${status}`;
+      expect(runCommand("bash", ["-ec", script]).status).toBe(status);
+    }
+  });
+
   it("fails the final gate on failed, cancelled or unexpectedly skipped planned jobs", () => {
     expect(aggregate.needs).toContain("delivery");
     const step = aggregate.steps.at(-1);
@@ -131,7 +182,7 @@ describe("delivery gating", () => {
     expect(commands).toContain("--global-timeout=");
     expect(steps.find(({ run }) => run?.includes("playwright test")).env.MATRIX).toBe("1");
     expect(commands).toContain("node scripts/test-tasks-css.mjs");
-    expect(commands).not.toMatch(/\|\||--pass-with-no-tests|--last-failed/);
+    expect(commands.replace(cleanup, "")).not.toMatch(/\|\||--pass-with-no-tests|--last-failed/);
     expect(steps.some((step) => step["continue-on-error"])).toBe(false);
     expect(steps.find(({ run }) => run?.includes("delivery-report.mjs")).if).toContain("always()");
     expect(steps.find(({ uses }) => uses?.startsWith("actions/upload-artifact@")).if).toContain(

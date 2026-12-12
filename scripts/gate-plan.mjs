@@ -73,6 +73,12 @@ export const NATIVE_ROOT_FILES = [
   "turbo.json",
 ];
 
+const TASKS_CSS_INPUTS = [
+  "tools/storage-conformance/package.json",
+  "packages/agent-audit/test/css-process.mjs",
+  "scripts/test-tasks-css.mjs",
+];
+
 // The browser and live jobs use the same affected graph as the shards, plus a few
 // inputs outside that graph (including the two CSS harnesses' pinned servers).
 export function deliveryJobs({ full, suite, relay, changed }) {
@@ -80,16 +86,16 @@ export function deliveryJobs({ full, suite, relay, changed }) {
     full || changed([...NATIVE_ROOT_FILES, "scripts/gate-plan.mjs", "scripts/delivery-report.mjs"]);
   const rows = [];
   if (common || relay) rows.push({ name: "relay-redis" }, { name: "relay-e2e" });
-  if (
-    !common &&
-    !suite &&
-    !changed([
-      "tools/storage-conformance/package.json",
-      "packages/agent-audit/test/css-process.mjs",
-      "scripts/test-tasks-css.mjs",
-    ])
-  )
-    return rows;
+  if (!common) {
+    const harness = changed(TASKS_CSS_INPUTS);
+    // The Suite depends on agent-audit, so even a change to its CSS test helper
+    // can set `suite`. Keep smoke coverage if the diff also touches other files.
+    const harnessOnly = harness && !changed(TASKS_CSS_INPUTS.map((path) => `:(exclude)${path}`));
+    if (!suite || harnessOnly) {
+      if (harness) rows.push({ name: "tasks-css" });
+      return rows;
+    }
+  }
 
   const config = "playwright.config.ts";
   const css = "playwright.css.config.ts";

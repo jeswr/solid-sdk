@@ -342,10 +342,19 @@ state are shared across processes; SSE still needs sticky routing. The SDK
 rediscover/register/subscribe path recovers from terminal stream failures; native EventSource
 retries retain Last-Event-ID while the same registration survives.
 
+## Testing
+
 Run `pnpm --filter @jeswr/app-notification-relay test` for the fast suite.
-The gate runs the two live checks as independent jobs on affected changes and full runs.
-To reproduce them, use `pnpm --filter @jeswr/app-notification-relay run test:redis-live`
-and `pnpm --filter @jeswr/app-notification-relay run test:e2e`.
+CI runs two independent live checks on affected changes and full runs. Local
+`pnpm run gate` and `pnpm run gate:full` omit both jobs. The unit suite can still
+exercise Redis when installed. Before pushing relay changes, run both checks from
+the workspace root.
+
+```sh
+pnpm --filter @jeswr/app-notification-relay run test:redis-live
+pnpm --filter @jeswr/app-notification-relay run test:e2e
+```
+
 `typecheck` also checks `test/**` (`tsconfig.test.json`, no emit), though not yet the
 `src/**/*.test.ts` files.
 

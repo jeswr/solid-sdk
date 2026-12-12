@@ -70,12 +70,15 @@ package plan or explicit maintainer direction.
 
 The CI gate also requires the live jobs selected by `scripts/gate-plan.mjs`. Suite changes
 run browser smoke tests against the production fixture build and the local CSS sign-in
-server, plus the Tasks integration on a separate writable CSS root. Scheduled and manual
-runs cover all six width/theme combinations, visual checks and Home request capabilities.
-Relay changes run `test:redis-live` and `test:e2e` on separate runners. Each job records
-counts and skipped scenarios in its summary and saves a `delivery-*` artifact. The
-extension workflow checks Home's writers on Suite changes because the relative import
-is outside Turbo's dependency graph.
+server, plus the Tasks integration on a separate writable CSS root. Changes limited to
+the Tasks CSS harness select only `tasks-css` for delivery. Scheduled and manual runs
+cover all six width/theme combinations, visual checks in the pinned Playwright image
+and Home request capabilities. Relay changes run `test:redis-live` and `test:e2e` on
+separate CI runners. Local `pnpm run gate` and `pnpm run gate:full` omit both jobs.
+Run the [relay checks](apps/notification-relay/README.md#testing) separately.
+Each delivery job records counts and skipped scenarios in its summary and saves a
+`delivery-*` artifact. The extension workflow checks Home's writers on Suite changes
+because the relative import is outside Turbo's dependency graph.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
