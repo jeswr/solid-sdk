@@ -5,14 +5,31 @@
   "tasks": {
     // The compiler reads none of the generated artefacts. Leaving them out of the hash
     // keeps this build, and every dependant's, cached when only traces are regenerated.
+    // AUTHORED-BY Claude Opus 5.5: nor does it (or the trace scripts, which read dist/,
+    // scenarios and the committed traces) read test/. A change to tests alone then keeps
+    // this build, the trace regeneration and every dependant's tasks (the Suite's tests
+    // among them) cached; this package's own tests still rerun, their hash covers test/.
     "build": {
-      "inputs": ["$TURBO_DEFAULT$", "!traces/**", "!outlines/**", "!scenario-runs.json"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!test/**",
+        "!traces/**",
+        "!outlines/**",
+        "!scenario-runs.json"
+      ]
     },
-    // Regenerating every trace runs all scenarios on one thread and takes many minutes.
+    // Regenerating every trace runs all scenarios and takes many minutes.
     // It is its own task so that packages depending on this one wait only for `build`
     // (the compiler); this package's tests still run after it.
+    // AUTHORED-BY Claude Opus 5.5: on a CI shard (AGENT_REFERENCE_SHARD) this task does
+    // nothing and the shard's `test` regenerates only if its test files read the traces
+    // (scripts/traces.mjs --shard, planned by scripts/test-shards.mjs from the test files,
+    // which `test`'s hash covers). The shard is in this hash so that an unsharded run never
+    // replays a sharded no-op.
     "traces": {
       "dependsOn": ["build"],
+      "env": ["AGENT_REFERENCE_SHARD"],
+      "inputs": ["$TURBO_DEFAULT$", "!test/**"],
       // The traces are committed (about 900 MB), so a cache hit keeps the checked-out
       // copies instead of storing a second set in the Turbo cache.
       "outputs": []

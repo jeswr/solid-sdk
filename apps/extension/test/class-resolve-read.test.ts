@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+import * as rdf from '@jeswr/fetch-rdf';
 import { Store } from 'n3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -28,8 +29,13 @@ function harness(docs: Record<string, string> = {}, signal?: AbortSignal) {
   const budget = new ResolutionBudget();
   budgets.push(budget);
   const send = vi.fn(
-    async (url: string, _auth: boolean, _method: string, _signal: AbortSignal) =>
-      new Response(docs[url] ?? '', { status: url in docs ? 200 : 404 }),
+    async (
+      url: string,
+      _auth: boolean,
+      _method: string,
+      _signal: AbortSignal,
+      _beforeSend: () => void,
+    ) => new Response(docs[url] ?? '', { status: url in docs ? 200 : 404 }),
   );
   const origins = new Set([pod]);
   const read = createInternalRead({
@@ -810,4 +816,204 @@ it('fences a supplied fetch after operation cancellation even with a separate li
   await Promise.resolve();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(h.budget.active()).toBe(true);
+});
+
+it('refuses credentials, fragment-bearing target documents and slashless containers before reading', async () => {
+  const h = harness();
+  const credentialed = 'https://user@pod.example/private';
+  h.read.allowDocument(credentialed, false);
+  h.read.allowDocument(`${pod}/one#fragment`, true, true);
+  h.read.allowTarget({ url: `${pod}/docs`, kind: 'container' });
+  for (const [url, auth] of [
+    [credentialed, false],
+    [`${pod}/one`, true],
+    [`${pod}/docs`, true],
+  ] as const)
+    expect(await h.read.fetch(url, auth)).toEqual({ url, ok: false, text: '' });
+  expect(h.send).not.toHaveBeenCalled();
+});
+
+it('cancels a redirect body and refuses the redirect when Location is missing', async () => {
+  const h = harness();
+  const cancel = vi.fn();
+  h.send.mockResolvedValue(new Response(new ReadableStream({ cancel }), { status: 302 }));
+  expect(await h.read.fetch(webId, false)).toEqual({ url: webId, ok: false, text: '' });
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(h.send).toHaveBeenCalledOnce();
+});
+
+it.each([
+  true,
+  false,
+])('checks the final response document before accepting untyped bytes (same=%s)', async (same) => {
+  const h = harness();
+  h.send.mockResolvedValue(
+    Object.defineProperty(new Response(new Uint8Array([65])), 'url', {
+      value: same ? `${pod}/profile` : `${pod}/other`,
+    }),
+  );
+  expect(await h.read.fetch(webId, false)).toEqual({ url: webId, ok: same, text: same ? 'A' : '' });
+});
+
+it('stops an attempt whose deadline passes immediately before sending', async () => {
+  vi.useFakeTimers();
+  const h = harness();
+  const sent = vi.fn();
+  h.send.mockImplementation(async (_url, _auth, _method, _signal, beforeSend) => {
+    vi.setSystemTime(Date.now() + RESOLUTION_LIMITS.milliseconds);
+    beforeSend();
+    sent();
+    return new Response();
+  });
+  expect(await h.read.fetch(webId, false)).toEqual({ url: webId, ok: false, text: '' });
+  expect(sent).not.toHaveBeenCalled();
+  expect(h.budget.truncated).toBe(true);
+});
+
+it('discards decoded bytes if decoding runs past the deadline', async () => {
+  vi.useFakeTimers();
+  const h = harness({ [webId]: 'discarded' });
+  const decode = TextDecoder.prototype.decode;
+  vi.spyOn(TextDecoder.prototype, 'decode').mockImplementation(function (
+    this: TextDecoder,
+    ...args
+  ) {
+    const result = decode.apply(this, args);
+    if (args.length === 0) vi.setSystemTime(Date.now() + RESOLUTION_LIMITS.milliseconds);
+    return result;
+  });
+  expect(await h.read.fetch(webId, false)).toEqual({ url: webId, ok: false, text: '' });
+  expect(h.budget.truncated).toBe(true);
+});
+
+it('enforces SAI document limits across classes and observes a pre-aborted parent', () => {
+  const h = harness();
+  expect(h.budget.saiDocument('shapes', `${pod}/one`, 1)).toBe(true);
+  expect(h.budget.saiDocument('shapes', `${pod}/one`, 1)).toBe(true);
+  expect(h.budget.saiDocument('shapes', `${pod}/two`, 1)).toBe(false);
+  expect(h.budget.saiDocument('registries', `${pod}/two`, 1)).toBe(true);
+  const cancelled = new ResolutionBudget(AbortSignal.abort());
+  budgets.push(cancelled);
+  expect(cancelled.saiDocument('shapes', `${pod}/one`, 1)).toBe(false);
+  expect(cancelled.truncated).toBe(false);
+});
+
+it('uses the read capability’s existing budget for storage discovery and deduplicates normalized roots', async () => {
+  const h = harness({
+    [webId]: `<#me> <${pim}storage> <https://POD.example/docs/>, <${pod}/docs/> .`,
+  });
+  const options = { webId, fetch: h.read.fetch, read: h.read };
+  expect(await resolveClassTargets(PIM_STORAGE_CLASS, options)).toMatchObject({
+    targets: [{ url: `${pod}/docs/`, kind: 'container' }],
+    truncated: false,
+  });
+  h.budget.exhaust();
+  expect(await resolveClassTargets(PIM_STORAGE_CLASS, options)).toEqual({
+    targets: [],
+    truncated: true,
+  });
+  expect(h.send).toHaveBeenCalledOnce();
+});
+
+it('ignores literal preferences and unusable or duplicate targets across registrations', async () => {
+  const docs = {
+    [webId]: `<#me> <${pim}preferencesFile> "invalid"; <${solid}publicTypeIndex> </index> .`,
+    [`${pod}/index`]: `${index()} <#second> <${solid}forClass> <${dataClass}>; <${solid}instanceContainer> "literal", </contacts/> .`,
+  };
+  const h = harness(docs);
+  expect(await h.resolve()).toMatchObject({
+    targets: [{ url: `${pod}/contacts/` }],
+    truncated: false,
+  });
+  expect(h.send.mock.calls.map(([url]) => url)).toEqual([
+    webId,
+    `${pod}/index`,
+    `${pod}/contacts/`,
+  ]);
+});
+
+it('stops before accepting a target when the origin check consumes the remaining budget', () => {
+  vi.useFakeTimers();
+  const h = harness();
+  const origins = new Set([pod]);
+  vi.spyOn(origins, 'has').mockImplementation((origin) => {
+    vi.setSystemTime(Date.now() + RESOLUTION_LIMITS.milliseconds);
+    return origin === pod;
+  });
+  expect(parseTargetsForClass(`${pod}/index`, index(), dataClass, origins, h.budget)).toEqual([]);
+  expect(h.budget.truncated).toBe(true);
+});
+
+it.each([
+  'index discovery',
+  'private index',
+  'preferences',
+] as const)('honours cancellation during %s without starting a read', async (phase) => {
+  const controller = new AbortController();
+  const h = harness({
+    [webId]: `<#me> <${solid}publicTypeIndex> </index>; <${solid}privateTypeIndex> "invalid"; <${pim}preferencesFile> </prefs> .`,
+  });
+  // The private-index predicate is traversed once to collect references and a second
+  // time to decide whether to follow preferences. Abort at the selected traversal.
+  const read = Store.prototype.readQuads;
+  let privateScans = 0;
+  vi.spyOn(Store.prototype, 'readQuads').mockImplementation(function* (this: Store, ...args) {
+    const predicate = typeof args[1] === 'string' ? args[1] : args[1]?.value;
+    if (predicate === `${solid}privateTypeIndex`) privateScans++;
+    for (const quad of read.apply(this, args)) {
+      if (
+        (phase === 'private index' && privateScans === 2) ||
+        (phase === 'preferences' && predicate === `${pim}preferencesFile`)
+      )
+        controller.abort();
+      yield quad;
+    }
+    if (phase === 'index discovery' && privateScans === 1) controller.abort();
+  });
+  expect(
+    await resolveClassTargets(dataClass, {
+      webId,
+      fetch: h.read.fetch,
+      read: h.read,
+      signal: controller.signal,
+    }),
+  ).toEqual({ targets: [], truncated: false });
+  expect(h.send.mock.calls.map(([url]) => url)).toEqual([webId]);
+});
+
+it('rejects a fully parsed document when the deadline elapses before the result is cached', () => {
+  vi.useFakeTimers();
+  const h = harness();
+  const parse = rdf.parseRdfSync;
+  vi.spyOn(rdf, 'parseRdfSync').mockImplementation((text, options) => {
+    const store = parse(text, options);
+    vi.setSystemTime(Date.now() + RESOLUTION_LIMITS.milliseconds);
+    return store;
+  });
+  expect(() => h.budget.parse(webId, index())).toThrow();
+  expect(h.budget.truncated).toBe(true);
+});
+
+it('skips a private index if its credential-origin lookup fails', async () => {
+  const h = harness({
+    [webId]: `<#me> <${solid}privateTypeIndex> </private>; <${solid}publicTypeIndex> </public> .`,
+    [`${pod}/public`]: index(),
+  });
+  const origins = new Set([pod]);
+  vi.spyOn(origins, 'has').mockImplementation(() => {
+    throw new Error('origin lookup failed');
+  });
+  expect(
+    await resolveClassTargets(dataClass, {
+      webId,
+      fetch: h.read.fetch,
+      read: h.read,
+      authenticatedOrigins: origins,
+    }),
+  ).toMatchObject({ targets: [{ url: `${pod}/contacts/` }] });
+  expect(h.send.mock.calls.map(([url]) => url)).toEqual([
+    webId,
+    `${pod}/public`,
+    `${pod}/contacts/`,
+  ]);
 });

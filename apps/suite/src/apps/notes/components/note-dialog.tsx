@@ -47,6 +47,7 @@ import { notesMediaContainer } from "../lib/images";
 import { NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
+import { queueErrorMessage } from "../lib/offline/change-queue";
 import { checklistItems } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
@@ -231,8 +232,13 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         "Saved on this device. The change will be made in your notes when you're back online.",
       );
       closeNote();
-    } catch {
-      toast.error("Couldn't keep this change on this device. Your note is still here.");
+    } catch (error) {
+      toast.error(
+        queueErrorMessage(
+          error,
+          "Couldn't keep this change on this device. Your note is still here.",
+        ),
+      );
       unlock();
     }
   };

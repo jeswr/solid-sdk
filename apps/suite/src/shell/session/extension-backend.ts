@@ -196,7 +196,12 @@ export class ExtensionBackend implements SessionBackend {
     | undefined;
   private checking: Promise<void> | undefined;
   private again = false;
-  /** Stands in for EXTENSION_SIGNED_OUT_KEY only while browser storage is blocked. */
+  /**
+   * Stands in for EXTENSION_SIGNED_OUT_KEY in this tab when a sign-out's marker could not be
+   * stored (storage blocked or full), until an approval, a confirmed disconnect or a later
+   * sign-out whose marker is stored. It holds also when the key can be read: reading "unset"
+   * says nothing about a marker that was never written.
+   */
   private leftConnected = false;
   /** The latest sign-out's marker here, so a slow earlier one cannot clear a later one's. */
   private signedOutAs: string | undefined;
@@ -221,10 +226,11 @@ export class ExtensionBackend implements SessionBackend {
    * Read from storage every time, so tabs agree: another tab's approval clears it here too.
    */
   private signedOutButConnected(): boolean {
+    if (this.leftConnected) return true;
     try {
       return this.storage().getItem(EXTENSION_SIGNED_OUT_KEY) !== null;
     } catch {
-      return this.leftConnected;
+      return false;
     }
   }
 
@@ -244,10 +250,12 @@ export class ExtensionBackend implements SessionBackend {
 
   /** Whether this sign-out's own marker is still stored: no approval has ended it. */
   private marked(marker: string): boolean {
+    // An unstored marker is the latest sign-out's here; `stands` tells an earlier one apart.
+    if (this.leftConnected) return true;
     try {
       return readMarkers(this.storage().getItem(EXTENSION_SIGNED_OUT_KEY)).includes(marker);
     } catch {
-      return this.leftConnected;
+      return false;
     }
   }
 

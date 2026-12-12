@@ -22,6 +22,7 @@ export function useHomeAccess(session: HomeSession, version: number) {
       storage: session.storageUrl,
       webId: session.webId,
       signal: controller.signal,
+      records: "skip",
       // Docs stores its CRDT updates below the fourth container level.
       maxDepth: 8,
     }).then(

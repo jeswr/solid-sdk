@@ -51,7 +51,8 @@ forward scan over the file's own text. Never build a rewritten copy or a per-tok
 element names whole (a name ends at white space, `/` or `>`), and keep comments, CDATA, processing instructions,
 DOCTYPE subsets and quoted attribute values hidden from every element test. Keep the caps applied while reading
 (`MAX_GPX_TRACKS`, the per-track point cap) and report markup that never ends as `skipped` plus
-`GPX_UNTERMINATED_NOTE`, never as a clean import. A change must keep `gpx.test.ts` (comparison with the earlier
+`GPX_UNTERMINATED_NOTE`, never as a clean import. A quoted attribute value holding a track or point start or end
+(`GpxScanner.swallowed`, a mispaired stray quote) gets the same note while reading continues unchanged. A change must keep `gpx.test.ts` (comparison with the earlier
 block reader over `test/gpx-corpus.ts`) and `gpx-regressions.test.ts` (memory, look-alike names, DOCTYPE, partial
 files) green. `core/mini-xml.ts` readers are shared with TCX, Apple Health and Pocket: keep them linear and
 identical to `test/mini-xml-main.ts` (`core/mini-xml-linear.test.ts`).

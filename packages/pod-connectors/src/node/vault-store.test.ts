@@ -826,6 +826,28 @@ describe("file vault store edges (Claude Fable 5.2)", () => {
     expect(await store.withLock(id, async () => 7)).toBe(7);
     expect(await exists(lock)).toBe(false);
   });
+  it("waits for a lock its owner releases while it is being inspected, instead of failing", async () => {
+    // CI flake on "restores a live lock claimed by mistake": Linux lstat() can return the inode
+    // of a lock its owner unlinks mid-call, with no links left. That lock is being released.
+    const { store, lock } = await withLockFile(false);
+    const held = await fs.open(lock, "r");
+    const originalLstat = fs.lstat;
+    let looks = 0;
+    vi.spyOn(fs, "lstat").mockImplementation((async (...args: Parameters<typeof fs.lstat>) => {
+      if (String(args[0]) !== lock || ++looks !== 1) return originalLstat(...args);
+      // The owner releases between this waiter's path lookup and its read of the inode.
+      await fs.unlink(lock);
+      return held.stat();
+    }) as never);
+    try {
+      expect(await store.withLock(id, async () => (await originalLstat(lock)).nlink)).toBe(1);
+      // The released look, then this waiter's own release check.
+      expect(looks).toBe(2);
+      expect(await exists(lock)).toBe(false);
+    } finally {
+      await held.close();
+    }
+  });
   it("masks an unexpected error inspecting a held lock", async () => {
     const { store, lock } = await withLockFile(false);
     intercept(

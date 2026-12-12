@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2 (bounded slugify)
 /**
  * Deterministic, URI-safe fragment ids for imported records.
  *
@@ -10,16 +11,53 @@
  * append a short FNV-1a hash of the full key to keep distinct records distinct.
  */
 
-/** Lowercase, hyphenated, ASCII-only slug of up to 48 chars (may be empty). */
+/** The longest slug kept. */
+const SLUG_LENGTH = 48;
+/** UTF-16 units of the input folded per step (one more when a surrogate pair straddles the end). */
+const SLUG_PIECE = 1024;
+
+/**
+ * Lowercase, hyphenated, ASCII-only slug of up to 48 chars (may be empty).
+ *
+ * The result is that of folding the whole input (NFKD, combining accents U+0300 to U+036F
+ * removed, lowercase, every other run replaced by one hyphen, hyphens trimmed) and keeping 48
+ * characters. The input is folded a bounded piece at a time and reading stops once 48
+ * characters are kept, so a label costs no more memory than one piece however long it is, and
+ * no more time than the part of it that reaches the slug (a label that never yields 48
+ * characters is read to its end). Folding in pieces gives the same characters as folding the
+ * whole: NFKD decomposes each code point on its own and only reorders combining marks, which
+ * are all removed or all hyphenated wherever they stand, and lowercasing depends on a
+ * neighbour only for Greek sigma, which is hyphenated in both forms. A piece never ends inside
+ * a surrogate pair.
+ */
 export function slugify(input: string): string {
-  return input
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "") // strip combining accents
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48)
-    .replace(/-+$/g, "");
+  let out = "";
+  let gap = false;
+  for (let at = 0; at < input.length && out.length < SLUG_LENGTH; ) {
+    let end = at + SLUG_PIECE;
+    // Keep a surrogate pair whole. Past the end `charCodeAt` gives NaN, which is in no range.
+    const low = input.charCodeAt(end);
+    if (low >= 0xdc00 && low <= 0xdfff) {
+      const high = input.charCodeAt(end - 1);
+      if (high >= 0xd800 && high <= 0xdbff) end++;
+    }
+    const piece = input
+      .slice(at, end)
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "") // strip combining accents
+      .toLowerCase();
+    at = end;
+    for (let i = 0; i < piece.length; i++) {
+      const code = piece.charCodeAt(i);
+      if ((code >= 0x61 && code <= 0x7a) || (code >= 0x30 && code <= 0x39)) {
+        if (gap && out) out += "-";
+        out += piece[i];
+        gap = false;
+      } else gap = true;
+    }
+  }
+  // A kept hyphen always has a letter or digit after it, so only the cut can leave one last.
+  return out.slice(0, SLUG_LENGTH).replace(/-$/, "");
 }
 
 /** FNV-1a (32-bit) hex of a string — a stable short discriminator. */

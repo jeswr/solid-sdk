@@ -29,12 +29,14 @@ import {
 import { isOwnStorage } from "../lib/client/ownership";
 import { listTrash, recentFiles, searchByName, trashFolderOf } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
+import { withInboxShares } from "../lib/sharing/inbox-rows";
 import { formatSize } from "../lib/view/view";
 import { ForeignPreviewScope, useDrive, useFolder } from "../state/drive-context";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { pruneDeleted } from "../state/prefs";
 import { withHydratedMetadata } from "../state/resource";
 import { latestShared, sharedContentType, useRecordSharedOpen } from "../state/shared";
+import { useSharedInbox } from "../state/shared-inbox";
 import { useDriveActions, useDriveUi } from "../state/ui";
 import { Breadcrumbs } from "./breadcrumbs";
 import { type BrowserItem, FileBrowser } from "./file-browser";
@@ -346,6 +348,8 @@ export function SharedView() {
           ...(size !== undefined ? { size } : {}),
           ...(modified ? { modified: new Date(modified) } : {}),
           openedAt: new Date(openedAt),
+          // Sticky: an item an announcement named keeps opening as a preview only.
+          ...(entry.announced ? { announced: true as const } : {}),
         });
       }),
     [client, prefs.openedShared],
@@ -391,9 +395,23 @@ export function SharedView() {
     };
   }, [client, urls, version, updatePrefs]);
   const current = snapshot?.client === client && snapshot.urls === urls ? snapshot : undefined;
-  const items = visibleSharedItems(
-    saved.filter(({ url }) => !current?.missing.includes(url)),
-    hidden,
+  // DRV-12: share notifications add rows (never requested until opened, then preview-only).
+  const inbox = useSharedInbox(session);
+  const items = useMemo<BrowserItem[]>(
+    () =>
+      withInboxShares(
+        visibleSharedItems(
+          saved.filter(({ url }) => !current?.missing.includes(url)),
+          hidden,
+        ),
+        visibleSharedItems(inbox.items ?? [], hidden),
+      ).map((row) => {
+        if (row.kind !== "file" || row.contentType !== undefined) return row;
+        // The URL names the file; the sender's title is display text only.
+        const contentType = sharedContentType(nameOf(row.url));
+        return contentType === undefined ? row : { ...row, contentType };
+      }),
+    [saved, current?.missing, hidden, inbox.items],
   );
   return (
     <FileBrowser
@@ -403,13 +421,16 @@ export function SharedView() {
       onRetry={load}
       fixedOrder
       showModifiedFilter={false}
-      columns={["shared-by", "opened", "host"]}
+      columns={["shared-by", "shared-on", "role", "opened", "host"]}
       banner={
         <Alert className="drv-banner">
           <Users aria-hidden="true" size={16} />
           <AlertDescription>
-            Items people share with you appear here when you open their link. Shared lists from your
-            storage are coming later.
+            Items appear here when someone notifies you that they shared them, or when you open
+            their link. Items from notifications open only as a preview.
+            {inbox.failure
+              ? " Your inbox couldn't be read, so only items you've opened are listed."
+              : ""}
           </AlertDescription>
         </Alert>
       }

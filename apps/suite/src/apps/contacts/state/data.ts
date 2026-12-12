@@ -8,9 +8,15 @@ import { formatAddressMultiline, ISO_COUNTRY_CODES, type PostalAddress } from ".
 
 /** Explicit undefined clears an optional field; omission preserves it. */
 export type ContactPatch = { name?: string } & {
-  [K in "emails" | "phones" | "addresses" | "note" | "organization" | "webId"]?:
-    | ContactData[K]
-    | undefined;
+  [K in
+    | "emails"
+    | "phones"
+    | "addresses"
+    | "note"
+    | "organization"
+    | "webId"
+    | "birthday"
+    | "photo"]?: ContactData[K] | undefined;
 };
 export function applyContactPatch(data: ContactData, patch: ContactPatch): ContactData {
   const next = { ...data, ...patch };
@@ -55,6 +61,12 @@ export function decodeContactRef(book: string, ref: string): string {
   return url;
 }
 
+/** A birthday (`YYYY-MM-DD`, as the model reads it) as a long date in the reader's language. */
+export function displayBirthday(birthday: string, locale?: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(
+    new Date(`${birthday}T00:00:00Z`),
+  );
+}
 export function displayPhone(phone: string): string {
   const bare = phone.replace(/^tel:/, "");
   try {

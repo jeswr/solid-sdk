@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import type { OutboxItem } from "@jeswr/suite-ui/sync";
 import { Store } from "n3";
 import type { ContactData, ContactGroupData } from "../lib/model";
 import type { Snapshot } from "../lib/model/transport";
@@ -7,8 +8,8 @@ import { applyContactPatch, type ContactPatch } from "./data";
 /**
  * Contacts' offline outbox: contacts added or edited while the pod cannot be reached, kept on
  * this device per WebID and storage and replayed in order by the controller once a load reaches
- * the pod again. Adding, editing and labelling contacts are queued; every other change still
- * needs a connection.
+ * the pod again. Adding, editing, labelling and deleting (moving to the trash) contacts are
+ * queued; every other change still needs a connection.
  *
  * An entry holds plain field values, never RDF: replay goes through the controller's normal
  * paths (the journaled create, the conditional update), so the pod's own data and ETags decide.
@@ -29,17 +30,28 @@ export const FIELDS = [
   "addresses",
   "webId",
   "note",
+  "birthday",
+  "photo",
 ] as const;
 type Field = (typeof FIELDS)[number];
 /** Field values as stored: `null` is a cleared field (JSON has no `undefined`). */
 export type StoredFields = Partial<Record<Field, unknown>>;
-/** `attempts`: how many times the pod refused it with an error that may pass (a 5xx, 429…). */
+/**
+ * `attempts`: how many times the pod refused it with an error that may pass (a 5xx, 429…).
+ * `at`: when it was queued (ISO 8601), for the shell's sync status.
+ * `saved`: a tab saved it and will remove it after reloading; no tab writes or unqueues it again.
+ */
 export type OutboxEntry = (
   | { id: string; kind: "create"; url: string; data: StoredFields }
   | { id: string; kind: "update"; url: string; patch: StoredFields; base: StoredFields }
   /** Add the contact at `url` to the label `label` (a group ID), or remove it. */
   | { id: string; kind: "label"; url: string; label: string; add: boolean }
-) & { attempts?: number };
+  /**
+   * Move the contact at `url` to the trash. `snapshot` is the contact as the user saw it when
+   * deleting: a contact changed since (elsewhere) is not trashed, and the user is told.
+   */
+  | { id: string; kind: "delete"; url: string; snapshot: StoredFields }
+) & { attempts?: number; at?: string; saved?: true };
 export type OutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const ADDRESS_KEYS = ["street", "locality", "region", "postalCode", "country"] as const;
@@ -71,10 +83,14 @@ function validEntry(value: unknown): value is OutboxEntry {
   const entry = value as Record<string, unknown>;
   if (typeof entry.id !== "string" || typeof entry.url !== "string") return false;
   if (entry.attempts !== undefined && !Number.isSafeInteger(entry.attempts)) return false;
+  if (entry.at !== undefined && typeof entry.at !== "string") return false;
+  if (entry.saved !== undefined && entry.saved !== true) return false;
   if (entry.kind === "create")
     return validFields(entry.data) && typeof (entry.data as StoredFields).name === "string";
   if (entry.kind === "label")
     return typeof entry.label === "string" && typeof entry.add === "boolean";
+  if (entry.kind === "delete")
+    return validFields(entry.snapshot) && typeof (entry.snapshot as StoredFields).name === "string";
   return entry.kind === "update" && validFields(entry.patch) && validFields(entry.base);
 }
 
@@ -129,9 +145,46 @@ export function conflictingFields(
   });
 }
 
+/** The fields of `current` that differ from a delete's `snapshot` (changed since it was queued). */
+export function changedSince(snapshot: StoredFields, current: ContactData): Field[] {
+  return FIELDS.filter((field) => comparable(current[field]) !== comparable(snapshot[field]));
+}
+
+/**
+ * A create or edit (`stored`) that another tab folded an edit into while `written` was being
+ * saved, as the edit still to save: the fields that differ from what was written, based on the
+ * written values. Label changes and deletes are never folded into, so never reach here.
+ */
+function rebased(entry: OutboxEntry, written: OutboxEntry): OutboxEntry {
+  if (entry.kind === "update") {
+    const { saved: _saved, attempts: _attempts, ...kept } = entry;
+    return { ...kept, base: { ...entry.base, ...(written as typeof entry).patch } };
+  }
+  const {
+    saved: _saved,
+    attempts: _attempts,
+    data,
+    ...kept
+  } = entry as Extract<OutboxEntry, { kind: "create" }>;
+  const after = patchOf(data);
+  const before = patchOf((written as typeof entry & { kind: "create" }).data);
+  const fields = FIELDS.filter((field) => comparable(after[field]) !== comparable(before[field]));
+  return {
+    ...kept,
+    kind: "update",
+    patch: stored(after, fields),
+    base: stored(before, [...new Set([...fields, "name" as const])]),
+  };
+}
+
+const now = () => new Date().toISOString();
+const VERBS = { create: "Add", update: "Edit", label: "Change labels of", delete: "Delete" };
+
 /** The queue for one account and storage. Storage failures fall back to this tab's memory. */
 export class ContactsOutbox {
   private memory: OutboxEntry[] | null = null;
+  /** Stands in for the queue time of entries stored before it was recorded. */
+  private readonly opened = new Date();
   constructor(
     private readonly storage: OutboxStorage | null,
     readonly key: string,
@@ -161,13 +214,13 @@ export class ContactsOutbox {
   queueCreate(url: string, data: ContactData): boolean {
     return this.save([
       ...this.list().filter((entry) => entry.url !== url),
-      { id: crypto.randomUUID(), kind: "create", url, data: storedContact(data) },
+      { id: crypto.randomUUID(), kind: "create", url, data: storedContact(data), at: now() },
     ]);
   }
   /**
    * Queue an edit of `url`, whose data as the user saw it was `shown`. It folds into the contact's
-   * queued entry unless that entry is `busy` (being written, or already saved): then it queues
-   * behind it.
+   * queued entry unless that entry is `busy` (being written, or already saved) or `saved` by any
+   * tab: then it queues behind it.
    */
   queueUpdate(
     url: string,
@@ -179,10 +232,13 @@ export class ContactsOutbox {
     const changes = stored(patch, fields);
     const queue = this.list();
     const target = queue.find(
-      (entry): entry is Exclude<OutboxEntry, { kind: "label" }> =>
-        entry.url === url && entry.kind !== "label" && !busy.includes(entry.id),
+      (entry): entry is Extract<OutboxEntry, { kind: "create" | "update" }> =>
+        entry.url === url &&
+        (entry.kind === "create" || entry.kind === "update") &&
+        !entry.saved &&
+        !busy.includes(entry.id),
     );
-    const fold = (entry: Exclude<OutboxEntry, { kind: "label" }>): OutboxEntry => {
+    const fold = (entry: Extract<OutboxEntry, { kind: "create" | "update" }>): OutboxEntry => {
       if (entry.kind === "create")
         return { ...entry, data: storedContact(applyContactPatch(contactOf(entry.data), patch)) };
       // The first edit of a field keeps the value the user saw before it as its base.
@@ -200,6 +256,7 @@ export class ContactsOutbox {
             url,
             patch: changes,
             base: stored(shown, [...new Set([...fields, "name" as const])]),
+            at: now(),
           },
         ];
     return this.save(entries);
@@ -210,14 +267,46 @@ export class ContactsOutbox {
       entry.kind === "label" &&
       entry.url === url &&
       entry.label === label &&
+      !entry.saved &&
       !busy.includes(entry.id);
     return this.save([
       ...this.list().filter((entry) => !same(entry)),
-      { id: crypto.randomUUID(), kind: "label", url, label, add },
+      { id: crypto.randomUUID(), kind: "label", url, label, add, at: now() },
     ]);
+  }
+  /**
+   * Queue moving `url` to the trash; `shown` is the contact as the user saw it. Earlier queued
+   * changes of the contact stay queued and are saved first, so the trash keeps them. Returns the
+   * entry's ID and whether storage kept it.
+   */
+  queueDelete(url: string, shown: ContactData): { id: string; kept: boolean } {
+    const id = crypto.randomUUID();
+    const kept = this.save([
+      ...this.list(),
+      { id, kind: "delete", url, snapshot: storedContact(shown), at: now() },
+    ]);
+    return { id, kept };
   }
   remove(...ids: string[]): boolean {
     return this.save(this.list().filter((entry) => !ids.includes(entry.id)));
+  }
+  /**
+   * Mark the change `written` saved, for every tab (see `OutboxEntry`'s `saved`), and return true.
+   * An edit in another tab may have folded into it while it was written (review r11 L1): then it
+   * stays queued as an edit of what is still unsaved, based on the values just written, and this
+   * returns false.
+   */
+  markSaved(written: OutboxEntry): boolean {
+    const queue = this.list();
+    const stored = queue.find((entry) => entry.id === written.id);
+    if (!stored || JSON.stringify(stored) === JSON.stringify(written)) {
+      this.save(
+        queue.map((entry) => (entry === stored ? { ...entry, saved: true as const } : entry)),
+      );
+      return true;
+    }
+    this.save(queue.map((entry) => (entry === stored ? rebased(stored, written) : entry)));
+    return false;
   }
   /** Count one more refused attempt to save `id`; returns the new count. */
   attempt(id: string): number {
@@ -230,6 +319,29 @@ export class ContactsOutbox {
       }),
     );
     return count;
+  }
+  /**
+   * The queue as the shell's sync status lists it. `name` gives a contact's shown name, for the
+   * changes that do not hold it (label changes).
+   */
+  describe(name: (url: string) => string | undefined): OutboxItem[] {
+    return this.list().map((entry) => {
+      const who =
+        entry.kind === "create"
+          ? entry.data.name
+          : entry.kind === "update"
+            ? (entry.patch.name ?? entry.base.name)
+            : entry.kind === "delete"
+              ? entry.snapshot.name
+              : name(entry.url);
+      return {
+        id: entry.id,
+        label: `${VERBS[entry.kind]} “${typeof who === "string" ? who : "a contact"}”`,
+        where: "Contacts",
+        queuedAt: entry.at ? new Date(entry.at) : this.opened,
+        state: "pending",
+      };
+    });
   }
   /** Discard every queued change. */
   clear(): boolean {
@@ -261,6 +373,9 @@ export class ContactsOutbox {
         { url: entry.url, etag: null, dataset: new Store(), data: contactOf(entry.data) },
       ];
     }
+    const deleted = new Set(
+      entries.flatMap((entry) => (entry.kind === "delete" ? [entry.url] : [])),
+    );
     let groups = data.groups;
     for (const entry of entries) {
       if (entry.kind !== "label") continue;
@@ -273,6 +388,17 @@ export class ContactsOutbox {
             }
           : group,
       );
+    }
+    // A contact waiting to be trashed is in no list and no label.
+    if (deleted.size) {
+      people = people.filter((person) => !deleted.has(person.url));
+      const kept = (member: string) => !deleted.has(member.replace(/#this$/, ""));
+      groups = groups.map((group) => {
+        const members = group.data.members ?? [];
+        return members.every(kept)
+          ? group
+          : { ...group, data: { ...group.data, members: members.filter(kept) } };
+      });
     }
     return { ...data, people, groups };
   }

@@ -287,6 +287,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* DRV-12: a share the user has not opened since it arrived. */
+.drv-unread {
+  margin-inline-start: 0.5rem;
+  padding: 0 0.375rem;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--primary-soft-foreground);
+  background: var(--primary-soft);
+}
 .drv-name-meta {
   display: none;
   font-size: var(--text-xs);

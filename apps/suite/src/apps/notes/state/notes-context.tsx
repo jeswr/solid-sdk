@@ -20,15 +20,29 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteFailures } from "../components/note-failures";
 import { ShareNote } from "../components/share-note";
-import { NoteMoveBlockedError } from "../lib/model/errors";
-import { type NoteColour, rekeyPreferences, togglePinned } from "../lib/model/prefs";
+import {
+  NoteMoveBlockedError,
+  NoteMoveCleanupError,
+  NoteMoveUncertainError,
+} from "../lib/model/errors";
+import {
+  forgetPreferences,
+  lendPreferences,
+  type NoteColour,
+  settlePreferences,
+  togglePinned,
+} from "../lib/model/prefs";
 import {
   createNotesStore,
   type NoteChanges,
   type NoteFailure,
   type StoredNote,
 } from "../lib/model/store";
-import { type NoteChange, projectNoteChanges } from "../lib/offline/change-queue";
+import {
+  type NoteChange,
+  projectNoteChanges,
+  TooManyQueuedChangesError,
+} from "../lib/offline/change-queue";
 import { notesSnapshotKey } from "../lib/offline/snapshot";
 import { discoverNoteShares } from "../lib/sharing";
 import { getPendingDrafts } from "./draft-registry";
@@ -241,8 +255,44 @@ function useNotesValue(session: PodSession) {
     // Cards can act on a draft whose dialog has already unmounted. Finish that
     // writer before moving its URL, so it cannot recreate the old source later.
     const saved = await pending.flush(note, (...args) => store.save(...args));
-    const moved = await mutations[action](saved);
-    updatePrefs((value) => rekeyPreferences(value, note.url, moved.url));
+    // The pin and colour wait where the move puts the note before it starts, so a page that
+    // goes away before the move finishes keeps them. They are lent only to a name no note has:
+    // every list is loaded and none has a note there (a taken name gets a suffixed one). What
+    // such a name has is left over from a move that never finished, and is replaced.
+    const target = store.destinationOf(saved, action);
+    const lists = [active.data, archived.data, trashed.data];
+    const lent =
+      target !== undefined &&
+      lists.every((list) => list !== undefined && !list.some((item) => item.url === target))
+        ? target
+        : undefined;
+    if (lent) updatePrefs((value) => lendPreferences(value, note.url, lent));
+    let moved: StoredNote;
+    try {
+      moved = await mutations[action](saved);
+    } catch (error) {
+      // Nothing moved, unless the move can't be confirmed or its new copy couldn't be removed:
+      // that copy remains, wherever the move put it, and keeps what was lent.
+      const copy =
+        error instanceof NoteMoveUncertainError
+          ? error.destination
+          : error instanceof NoteMoveCleanupError
+            ? error.copy
+            : undefined;
+      if (lent)
+        updatePrefs((value) =>
+          copy === undefined
+            ? forgetPreferences(value, lent)
+            : settlePreferences(value, lent, copy),
+        );
+      throw error;
+    }
+    // What was lent is rebuilt from the source's current pin and colour, so a change made during
+    // the move (an unpin, a cleared colour) is kept; a name taken meanwhile sent the note
+    // elsewhere, and the name gets back what it had (nothing).
+    updatePrefs((value) =>
+      settlePreferences(lent ? forgetPreferences(value, lent) : value, note.url, moved.url),
+    );
     return moved;
   };
   /** Make one change kept on this device; label changes merge with the labels in the pod. */
@@ -272,6 +322,8 @@ function useNotesValue(session: PodSession) {
   const attempt = (work: () => Promise<unknown>, message = "Couldn't update this note") => {
     void work().catch((error) => {
       if (error instanceof NoteMoveBlockedError) reportError(error);
+      // Trying again can't help until the waiting changes are saved.
+      else if (error instanceof TooManyQueuedChangesError) toast.error(error.message);
       else
         toast.error(message, { action: { label: "Retry", onClick: () => attempt(work, message) } });
     });

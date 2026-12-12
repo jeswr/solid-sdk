@@ -260,12 +260,16 @@ function formatCalories(raw: string): string | undefined {
 // Shape 2a: a single-activity GPX export (track only — no summary fields)
 // ---------------------------------------------------------------------------
 
-/** The report note for a GPX file cut short by markup that never ends. */
+/**
+ * The report note for a GPX file cut short by markup that never ends, or holding a quoted
+ * attribute value that took a track or track point with it (a stray quote).
+ */
 export const GPX_UNTERMINATED_NOTE = "Garmin unterminated-GPX-markup: 1 skipped.";
 
 /**
  * Reads the tracks of a GPX file into the sink. Returns `false` when markup that never ends
- * hid the rest of the file (see `readGpxTracks`): what precedes it is still imported.
+ * hid the rest of the file, or a mispaired quote hid a track or point inside it (see
+ * `readGpxTracks`): everything else is still imported.
  */
 function parseGpx(xml: string, maxPoints: number, sink: ActivitySink): boolean {
   const headerTime = parseIsoDate(gpxHeaderTime(xml));

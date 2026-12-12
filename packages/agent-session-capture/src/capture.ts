@@ -175,10 +175,26 @@ async function capture(args: string[], options: CaptureOptions, signal: AbortSig
   if (command === "claude") await replay(directory, target, save, signal);
 }
 
+/** A hook never runs longer than this; `budgetMs` can only shorten it. */
+const MAX_HOOK_BUDGET_MS = 10000;
+
 /** Run a hook silently within at most ten seconds; every failure resolves to exit status zero. */
-export async function runCapture(args: string[], options: CaptureOptions = {}): Promise<0> {
+export function runCapture(args: string[], options: CaptureOptions = {}): Promise<0> {
+  return runCaptureWithin(args, options, MAX_HOOK_BUDGET_MS);
+}
+
+/**
+ * Test seam (not exported from the package entry): `runCapture` with a different default and
+ * maximum budget, so fixture uploads through the real chat port are not cut short on a loaded
+ * runner. Production hooks always go through `runCapture`'s ten-second cap.
+ */
+export async function runCaptureWithin(
+  args: string[],
+  options: CaptureOptions,
+  maxBudgetMs: number,
+): Promise<0> {
   const controller = new AbortController();
-  const budget = Math.min(10000, Math.max(0, options.budgetMs ?? 10000));
+  const budget = Math.min(maxBudgetMs, Math.max(0, options.budgetMs ?? maxBudgetMs));
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<void>((done) => {
     timer = setTimeout(() => {

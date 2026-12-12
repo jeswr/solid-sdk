@@ -18,6 +18,18 @@ await storage.create(documents, body, { contentType: 'text/turtle', ...hint });
 await index.unregister(documentClass, { container: documents });
 ```
 
+## Tolerant lookup
+
+`findTolerant(index, classIri, { signal? })` is the lookup for an app collection that the app
+registers in the private index. It returns `{ locations, degraded? }`. A definite "no usable
+index" failure (`isIndexUnusable`: `not-found`, `scope`, `unsupported`, `forbidden`,
+`invalid-response`, `not-rdf`) yields no locations; anything else (network, timeout, abort, 5xx,
+unknown) is rethrown, so a caller never creates a second collection because of it. A degraded
+failure (`isIndexDegraded`: `forbidden`, `invalid-response`, `not-rdf`) retries with
+`sources: ['private', 'lws-search']`, so a collection registered privately is still found when
+only the public index is unreadable; `degraded` then carries the first error's code and the
+caller should register nothing in that session. Used by suite-templates and Suite Whiteboard.
+
 ## Registration source
 
 `find`/`findAll` keep returning plain URL strings (locations de-duplicated across sources).

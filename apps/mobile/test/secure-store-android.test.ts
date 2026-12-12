@@ -161,6 +161,40 @@ describe("Android secure store guardrails", () => {
     }
   });
 
+  test("keeps the unlock preference natively and enforces it on every write (sst-72th)", () => {
+    const plugin = java("SuiteSecureStorePlugin");
+    const preference = java("SecureStoreUnlockPreference");
+    expect(plugin).toContain("@PluginMethod public void unlockPreference(PluginCall call)");
+    expect(plugin).toContain("@PluginMethod public void setUnlockPreference(PluginCall call)");
+    // A page asking for an ungated write cannot downgrade the preference.
+    expect(plugin).toContain(
+      "boolean gated = presence || (preference().enabled() && crypto.status().userPresence);",
+    );
+    expect(plugin).toContain('result.put("version", secure.set(key, value, gated, version));');
+    // Only turning it off, while on, on a device that checks presence, asks the owner first.
+    expect(plugin).toContain("if (enabled || !preference().enabled() || !userPresence) {");
+    expect(plugin).toContain(
+      "SecureStoreUnlockPreference.confirm(getActivity(), main, operations.foreground(),",
+    );
+    expect(plugin).toMatch(
+      /success\(Object ignored\) \{\s+queue\.execute\(\(\) -> \{\s+try \{ preference\(\)\.set\(false\);/,
+    );
+    expect(plugin).toContain("new SecureStoreUnlockPreference(getContext().getNoBackupFilesDir())");
+    expect(preference).toContain('new File(directory, "securestore-unlock")');
+    expect(preference).toContain(
+      'if (Build.VERSION.SDK_INT < 30) { callback.failure("unavailable"); return; }',
+    );
+    expect(preference).toContain('callback.failure("background");');
+    expect(preference).toContain(
+      ".setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL)",
+    );
+    expect(preference).toContain("callback.failure(SecureStorePrompt.code(errorCode));");
+    expect(preference).not.toContain("setNegativeButton");
+    expect(read("res/values/strings.xml")).toContain(
+      '<string name="secure_store_unlock_off">Turn off unlock for Solid Suite</string>',
+    );
+  });
+
   test("retains backup and device-transfer exclusions", () => {
     const manifest = read("AndroidManifest.xml");
     expect(manifest).toContain('android:allowBackup="false"');

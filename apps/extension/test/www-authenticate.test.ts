@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Codex GPT-6
 import { describe, expect, it } from 'vitest';
 import {
   isUseDpopNonceChallenge,
@@ -91,4 +92,11 @@ describe('isUseDpopNonceChallenge — conservative RFC 9449 §8 classifier', () 
       false,
     );
   });
+});
+
+it('skips orphan parameters and punctuation and unescapes quoted parameters', () => {
+  const challenges = parseWwwAuthenticate(
+    String.raw`orphan="ignored", =, DPoP realm="a\"b", error=`,
+  );
+  expect(challenges).toEqual([{ scheme: 'DPoP', params: new Map([['realm', 'a"b']]) }]);
 });

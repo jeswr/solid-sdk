@@ -207,6 +207,9 @@ jeswr-theme-toggle::part(icon) { width: var(--space-4); height: var(--space-4); 
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
 .shortcut:hover { background: var(--surface-3); }
+/* The settings control is a button, so it restates what an anchor inherits. */
+.surface-footer { display: flex; justify-content: flex-end; margin-top: var(--space-4); }
+.settings-link { font: inherit; cursor: pointer; }
 #busy {
   display: flex;
   flex-direction: column;

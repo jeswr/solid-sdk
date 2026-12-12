@@ -51,6 +51,16 @@ axe WCAG A/AA checks with colour contrast explicitly enabled. Contrast must prod
 passing results with no violations or incomplete contrast checks. The preview is
 cancelled after checking, leaving the site's form untouched.
 
+`surfaces-a11y.spec.ts` applies the same checks to the popup (signed out with the pin
+reminder, and with two accounts) and to a populated consent window. Fallback initials under
+a loaded account photo cannot be measured for contrast, so the spec first proves the photo
+covers them, leaves them out of that scan, and then measures them with the photos blocked.
+It also opens the settings page from the popup's Settings button by keyboard.
+
+`screenshots.spec.ts` is skipped unless `CAPTURE_STORE_SCREENSHOTS=1` is set. With it, the
+spec rewrites the five 1280 by 800 captures in `docs/store-listing/screenshots/` from the
+two seeded accounts, with generated monogram avatars.
+
 To run just these browser checks (also included in the normal E2E command):
 
 ```sh

@@ -549,7 +549,8 @@ export class TaskStore {
           { tracker: { stateStore: folder } },
           item,
           this.options.webId,
-          this.options.fetch,
+          // A flushed pending delete can run as Tasks unmounts: keepalive reads outlive it too.
+          (input, init) => this.options.fetch(input, { ...init, keepalive: true }),
         ),
       );
     } catch (error) {

@@ -281,7 +281,18 @@ export function aggregateHoldings(
     summary: {
       apps: sorted.filter((r) => r.kind === "app").length,
       people: sorted.filter((r) => r.kind === "person").length,
-      publicItems: publicItems.size,
+      publicItems: publicPlaces(publicItems),
     },
   };
+}
+
+/**
+ * Public places, not scopes (sst-5zxj): a public folder counts once, with everything inside it
+ * that is public through it or on its own; only places outside any public folder add to the count.
+ */
+function publicPlaces(urls: ReadonlySet<string>): number {
+  const folders = [...urls].filter((url) => url.endsWith("/"));
+  return [...urls].filter(
+    (url) => !folders.some((folder) => folder !== url && url.startsWith(folder)),
+  ).length;
 }

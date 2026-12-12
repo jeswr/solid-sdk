@@ -2699,6 +2699,23 @@ it("switches views with the segmented control and shows a second time zone colum
   expect(radios[1]?.getAttribute("aria-checked")).toBe("true");
   await click(radios[0] as HTMLElement);
   expect(mocks.router.push).toHaveBeenLastCalledWith("/calendar/month?d=2026-11-01");
+  // Arrow keys select as well as move focus (the ARIA radio pattern).
+  const press = async (target: EventTarget, key: string, init: KeyboardEventInit = {}) => {
+    await act(async () => {
+      target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+    });
+  };
+  mocks.router.push.mockClear();
+  await press(radios[1] as HTMLElement, "ArrowRight");
+  expect(mocks.router.push).toHaveBeenLastCalledWith("/calendar/day?d=2026-11-01");
+  await press(radios[0] as HTMLElement, "ArrowLeft");
+  expect(mocks.router.push).toHaveBeenLastCalledWith("/calendar/agenda?d=2026-11-01");
+  mocks.router.push.mockClear();
+  // Moving onto the view already shown, a modified arrow, or a key outside an option: no change.
+  await press(radios[2] as HTMLElement, "ArrowLeft");
+  await press(radios[1] as HTMLElement, "ArrowRight", { ctrlKey: true });
+  await press(group as Element, "ArrowRight");
+  expect(mocks.router.push).not.toHaveBeenCalled();
   // The demo week runs Mon 26 Oct to Sun 1 Nov 2026 with Sunday selected. New York leaves
   // summer time that Sunday, so the column follows Sunday and the header says so.
   const zones = mounted.host.querySelector(".cal-two-zones") as HTMLElement;

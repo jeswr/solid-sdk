@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Codex GPT-6
 //
 // Unit tests for the untrusted `requestAccess` payload parser (design §4.2). Every axis is
 // fail-closed: non-IRI classes dropped (empty → reject), no modes → reject, a bounded ISO-8601
@@ -101,5 +102,14 @@ describe('normaliseAccessRequest', () => {
     );
     if ('error' in r) throw new Error(r.error);
     expect(r.purpose).toBeNull();
+  });
+});
+
+it.each([
+  { classes: undefined },
+  { classes: [null, 42] },
+])('rejects an access request without any class IRI (%j)', ({ classes }) => {
+  expect(normaliseAccessRequest({ classes, modes: ['read'], duration: 'P1D' }, NOW)).toEqual({
+    error: 'requestAccess: at least one https: data-class IRI is required.',
   });
 });

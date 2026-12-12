@@ -254,3 +254,45 @@ it("seals the Photos folders a Family photos space creates under a root others c
   expect(albums.grants.every((grant) => grant.agent.type === "webid")).toBe(true);
   expect(pod.has(`${DEMO_ROOT}photos/albums/family.ttl`)).toBe(true);
 });
+
+/** Strips the demo pod's no-enforcement marker, as a real pod would never send it. */
+function withoutDemoMarker(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  return async (input, init) => {
+    const response = await fetch(input, init);
+    const headers = new Headers(response.headers);
+    headers.delete("X-Solid-Demo-Access-Control");
+    return new Response(response.body, { status: response.status, headers });
+  };
+}
+
+it("a demo session's Family spaces take the demo pod's owner-only check (sst-74s0)", async () => {
+  const { pod, directory } = await familyFixture();
+  const group = await directory.create("Family Five", []);
+  // The demo check proves only the demo pod's marker: without it, nothing is created.
+  const unmarked = {
+    storageUrl: DEMO_ROOT,
+    fetch: withoutDemoMarker(pod.fetch),
+    webId: DEMO_WEBID,
+    mode: "demo" as const,
+  };
+  await expect(
+    directory.setupFamily(group.id, familySpaces(unmarked, ["tasks"], "editor")),
+  ).rejects.toThrow();
+  expect(pod.has(`${DEMO_ROOT}tasks/projects/family.ttl`)).toBe(false);
+  const demo = { ...unmarked, fetch: pod.fetch };
+  await directory.setupFamily(group.id, familySpaces(demo, ["tasks"], "editor"));
+  expect(pod.has(`${DEMO_ROOT}tasks/projects/family.ttl`)).toBe(true);
+});
+
+it("a signed-in session's Family spaces read the effective policy, never the demo marker", async () => {
+  const { pod, directory } = await familyFixture();
+  const group = await directory.create("Family Six", []);
+  const solid = {
+    storageUrl: DEMO_ROOT,
+    fetch: withoutDemoMarker(pod.fetch),
+    webId: DEMO_WEBID,
+    mode: "solid" as const,
+  };
+  await directory.setupFamily(group.id, familySpaces(solid, ["tasks", "calendar"], "editor"));
+  expect(pod.has(`${DEMO_ROOT}tasks/projects/family.ttl`)).toBe(true);
+});

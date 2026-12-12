@@ -17,6 +17,30 @@ export interface RelayStore {
   transaction<T>(operation: (state: PushState) => T): Promise<T>;
 }
 
+/** A replay-store failure (not a replay), surfaced so routes can answer 503 rather than 401. */
+export class StoreUnavailableError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("Relay store unavailable", options);
+    this.name = "StoreUnavailableError";
+  }
+}
+
+/**
+ * Wrap a store's replay reservation so its failures are distinguishable from verification
+ * failures once they pass through a verifier that rejects on both (sst-qjfg).
+ */
+export function tagReplayFailures(store: RelayStore): Pick<RelayStore, "insertIfAbsent"> {
+  return {
+    async insertIfAbsent(key, ttlMs) {
+      try {
+        return await store.insertIfAbsent(key, ttlMs);
+      } catch (cause) {
+        throw new StoreUnavailableError({ cause });
+      }
+    },
+  };
+}
+
 /**
  * Share one instance between local relays; independent processes need the shared backend
  * (`RedisRelayStore` in redis-store.ts). Both pass the contract in test/store-contract.ts.

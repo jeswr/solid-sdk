@@ -1,4 +1,5 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
+/* AUTHORED-BY Claude Fable 5.2 */
 @import url('../shared/account-surface.css');
 
 [hidden] { display: none !important; }
@@ -31,3 +32,9 @@ body { width: 340px; max-width: 100vw; }
   cursor: pointer;
 }
 .link-btn:hover { text-decoration: underline; }
+/* The popup stays 340px wide whatever the viewport, so its account rows never take the
+   side panel's wide one-line layout (profiles.css), which would squeeze the name out. */
+@media (min-width: 768px) {
+  .container #profile-list li { display: block; }
+  .container #profile-list .profile-actions { flex: initial; margin-top: var(--space-2); }
+}

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2 (play ids use the normalised track id)
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import type { RunLimits } from "../core/budget.js";
@@ -131,7 +132,7 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
         if (kind === "track") media.types.add(`${MEDIA}Track`);
         media.types.add(`${MEDIA}CreativeWork`);
         media.title = rec.name ?? id;
-        return iri;
+        return { iri, id, kind };
       };
       const tracks = async (slug: string, path: string, wrapped = false) => {
         const ds = new Store();
@@ -243,7 +244,7 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
                 const iri = `${ctx.resolve(slug)}#playlist-${encodeURIComponent(id)}-item-${position}`;
                 const entry = new MediaThing(iri, contents, DataFactory);
                 entry.types.add(`${SCHEMA}ListItem`);
-                entry.item = work;
+                entry.item = work.iri;
                 entry.position = position;
                 collection.entries.add(iri);
               }
@@ -294,7 +295,9 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
           if (checkpoint?.direction === "after" && date.getTime() <= checkpoint.time) continue;
           const work = track(item?.track, historySlug, history);
           if (!work) continue;
-          const id = `${encodeURIComponent(item?.track?.id ?? "")}-${date.getTime()}`;
+          // The play is named by the id its track is named by: trimmed, like the track IRI.
+          const trackId = encodeURIComponent(work.id);
+          const id = `${trackId}-${date.getTime()}`;
           const event = new MediaThing(
             `${ctx.resolve(historySlug)}#play-${id}`,
             history,
@@ -303,8 +306,8 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
           event.types.add(`${MEDIA}PlaybackEvent`);
           event.types.add(`${SCHEMA}ListenAction`);
           event.identifier = id;
-          event.sourceUrl = `https://open.spotify.com/${item?.track?.type === "episode" ? "episode" : "track"}/${encodeURIComponent(item?.track?.id ?? "")}`;
-          event.playedWork = work;
+          event.sourceUrl = `https://open.spotify.com/${work.kind}/${trackId}`;
+          event.playedWork = work.iri;
           event.playedVia = "https://open.spotify.com/";
           const instantIri = `${ctx.resolve(historySlug)}#time-${date.getTime()}`;
           event.atTime = instantIri;

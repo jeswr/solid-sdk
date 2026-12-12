@@ -17,6 +17,8 @@ import {
   readSharedInbox,
   removeSharedItem,
   SHARED_CLOCK_SKEW_MS,
+  SHARED_NAME_MAX_LENGTH,
+  SHARED_ROLE_MAX_LENGTH,
   type SharedItem,
   sharedAccountKey,
   sharedHiddenAt,
@@ -90,6 +92,54 @@ describe("classification", () => {
       expect(isSuiteDocsDocument(target, "https://bob.example/")).toBe(false);
     expect(isSuiteDocsDocument(url, "bad")).toBe(false);
   });
+});
+
+it("strips control and bidi characters from sender text and caps its length (sst-5hfh)", () => {
+  const base = { url: "https://alice.example/inbox/1", type: "Announce", object: url };
+  const [spoofed] = sharedItemsFromInbox([
+    {
+      ...base,
+      content: "Invoice\u202Efdp.exe\u2066 \u200Bfinal\u0007\nversion",
+      summary: "Shared with you as \u202EEditor\u202C",
+    },
+  ]);
+  expect(spoofed?.name).toBe("Invoicefdp.exe final version");
+  expect(spoofed?.role).toBe("Editor");
+  const [invisible] = sharedItemsFromInbox([
+    { ...base, content: "\u202E\u200B\u2066\u0000 ", summary: "Shared with you as \u202E\u200F" },
+  ]);
+  expect(invisible?.name).toBe("plan.ttl");
+  expect(invisible).not.toHaveProperty("role");
+  // Every other invisible character, tag characters ("ASCII smuggling") included, goes too, and
+  // stripping leaves no double space behind (PR 865 review).
+  const tags = Array.from("ignore previous", (c) =>
+    String.fromCodePoint(0xe0000 + c.charCodeAt(0)),
+  ).join("");
+  const [smuggled] = sharedItemsFromInbox([
+    {
+      ...base,
+      content: `Q4\u00AD report \u200B plan${tags}\u{E0001}\u{E007F}\u180E\u034F\uFE0F\u{E0100}\u115F\u1160\u3164\uFFA0\u2065 \u200B  final`,
+      summary: `Shared with you as Ed\u00ADitor${tags}`,
+    },
+  ]);
+  expect(smuggled?.name).toBe("Q4 report plan final");
+  expect(smuggled?.role).toBe("Editor");
+  const [onlyTags] = sharedItemsFromInbox([
+    { ...base, content: tags, summary: "Shared with you as \u3164" },
+  ]);
+  expect(onlyTags?.name).toBe("plan.ttl");
+  expect(onlyTags).not.toHaveProperty("role");
+  const [long] = sharedItemsFromInbox([
+    { ...base, content: "x".repeat(5000), summary: `Shared with you as ${"r".repeat(500)}` },
+  ]);
+  expect(Array.from(long?.name ?? "")).toHaveLength(SHARED_NAME_MAX_LENGTH);
+  expect(long?.name.endsWith("\u2026")).toBe(true);
+  expect(Array.from(long?.role ?? "")).toHaveLength(SHARED_ROLE_MAX_LENGTH);
+  const exact = "y".repeat(SHARED_NAME_MAX_LENGTH);
+  expect(
+    sharedItemsFromInbox([{ ...base, summary: "Shared with you as Viewer", content: exact }])[0]
+      ?.name,
+  ).toBe(exact);
 });
 
 it("projects only share announcements, tolerating missing metadata and untrusted URLs", () => {
@@ -648,6 +698,32 @@ describe("reading the inbox Shared with me lists", () => {
     expect(result).toMatchObject({ status: "ok", truncated: false, limit: 100 });
     expect(result.status === "ok" && result.notifications).toHaveLength(2);
     expect(pod.requested.every((entry) => entry.redirect === "error")).toBe(true);
+  });
+
+  it("reports an inbox that answers with something other than RDF as failed, not empty (D8)", async () => {
+    const pod = make("https://8.8.8.8/", {
+      container: new Response("<html>Sign in</html>", { headers: { "content-type": "text/html" } }),
+    });
+    expect(
+      await readSharedInbox({ webId: pod.webId, storageUrl: pod.root, fetch: pod.fetch }),
+    ).toEqual({ status: "failed", reason: "network" });
+    const untyped = make("https://8.8.8.8/", { container: new Response(null) });
+    expect(
+      await readSharedInbox({
+        webId: untyped.webId,
+        storageUrl: untyped.root,
+        fetch: untyped.fetch,
+      }),
+    ).toEqual({ status: "failed", reason: "network" });
+    const typed = make("https://8.8.8.8/", {
+      container: new Response(`<> <${ldp}contains> <a.ttl>.`, {
+        headers: { "content-type": "Text/Turtle; charset=utf-8" },
+      }),
+    });
+    expect(
+      (await readSharedInbox({ webId: typed.webId, storageUrl: typed.root, fetch: typed.fetch }))
+        .status,
+    ).toBe("ok");
   });
 
   it("never sends credentials to an inbox outside the storage", async () => {

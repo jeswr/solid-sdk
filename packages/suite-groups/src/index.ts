@@ -651,8 +651,33 @@ export class GroupDirectory {
         await serializeGroup(doc, { name: label, members: ids }),
         { name: filename, contentType: "text/turtle" },
       );
-      await this.assertShareable(`${created.url}#this`);
-      return { id: `${created.url}#this`, name: label, members: ids, family: false };
+      // `document` refuses anything but a plain direct child of the groups folder.
+      const url = this.document(`${created.url}#this`);
+      if (url !== doc) {
+        // The server chose another name: the group's subject must name where it lives, or
+        // it could never be read back (C-18).
+        let version: string | null = null;
+        try {
+          version = created.etag ?? (await this.session.storage.head(url)).etag;
+          await this.session.storage.write(
+            url,
+            await serializeGroup(url, { name: label, members: ids }),
+            { contentType: "text/turtle", ifMatch: etag(version) },
+          );
+        } catch (error) {
+          // A document in the groups folder whose subject names another URL makes `list()`
+          // fail on every call: remove it as a best effort, conditionally (storage requires a
+          // validator for deletes), so no newer write is lost. As in solid-places, a server
+          // that offered no validator at all leaves nothing to delete against.
+          if (version)
+            await this.session.storage.delete(url, { ifMatch: version }).catch(() => {
+              /* Best effort; the original failure is reported. */
+            });
+          throw error;
+        }
+      }
+      await this.assertShareable(`${url}#this`);
+      return { id: `${url}#this`, name: label, members: ids, family: false };
     });
   }
   private edit(id: string, change: (group: ContactGroup) => void, after?: () => Promise<void>) {

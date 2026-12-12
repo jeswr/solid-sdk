@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
+// AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
 import { createEmailRenderer } from "@jeswr/agent-channels/email-mime/send";
 import { createInMemoryDirectBinding } from "@jeswr/agent-channels/testing";
 import { canonicalJson } from "@jeswr/agent-model";
@@ -332,6 +333,7 @@ it.each([
   ["the human-text heading", "Fine.\nWhat the recipient sees:\nSomething else"],
   ["the signed-message heading", "Signed message sent to the recipient's agent:"],
   ["the gate heading", "What the gate decided:"],
+  ["the destination heading", "Fine.\nWhere it is sent:\nMatrix room: !other:example.org"],
   ["a lone surrogate", "Tuesday \ud800"],
 ])("rejects raw free text with %s before any escaping", (_label, text) => {
   expect(() => assertPreviewableText(text)).toThrow("preview-mismatch");

@@ -34,9 +34,28 @@ jobs:
       native: ${{ steps.plan.outputs.native }}
       suite: ${{ steps.plan.outputs.suite }}
     steps:
+      # AUTHORED-BY Claude Opus 5.5
+      # The plan reads only the root files, the workspace manifests and their turbo.json
+      # files, and git history. A full checkout (about a gigabyte, mostly agent-reference's
+      # committed traces) took a minute of the plan's 70 seconds, and every shard waits for
+      # the plan. Keep the patterns in step with pnpm-workspace.yaml (test/gate-plan.test.mjs).
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/*/
+            /scripts/gate-plan.mjs
+            /packages/*/package.json
+            /packages/*/turbo.json
+            /apps/*/package.json
+            /apps/*/turbo.json
+            /apps/*/web/package.json
+            /apps/*/web/turbo.json
+            /tools/*/package.json
+            /tools/*/turbo.json
       - name: Resolve --affected base (pull requests)
         if: github.event_name == 'pull_request'
         run: echo "TURBO_SCM_BASE=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
@@ -53,7 +72,7 @@ jobs:
   # One runner used to run every affected task. Four heavy Vitest suites then shared four
   # cores for up to two hours, tests timed out under the load and the runner sometimes
   # lost contact with GitHub. Each heavy suite now has a runner to itself (agent-reference
-  # has four) and `rest` takes everything else, so no suite competes with another for cores.
+  # has six) and `rest` takes everything else, so no suite competes with another for cores.
   #
   # `--affected` and `--filter` intersect. A package added to a heavy shard's filter must
   # also be excluded from `rest` (both in scripts/gate-plan.mjs).
@@ -69,8 +88,8 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       TURBO_TELEMETRY_DISABLED: 1
-      # agent-reference's suite ran close to an hour on one runner; four runners each take
-      # a quarter of its test files (Vitest --shard, see its package.json).
+      # agent-reference's suite ran close to an hour on one runner; six runners each take
+      # a share of its test files (Vitest --shard, see its package.json).
       AGENT_REFERENCE_SHARD: ${{ matrix.shard }}
       # The Suite's tests run as three shards; see apps/suite/package.json and the
       # suite-coverage job below.
@@ -111,7 +130,12 @@ jobs:
       - name: Root checks
         if: matrix.root
         run: pnpm run lint:root
+      # AUTHORED-BY Claude Opus 5.5
+      # A row with `only` runs one of the two steps (see scripts/gate-plan.mjs): the Suite's
+      # test rows rely on its test task building just its dependencies, and `suite-build`
+      # runs its build and typecheck once for all of them.
       - name: Build and typecheck
+        if: matrix.only != 'test'
         run: pnpm exec turbo run build typecheck $AFFECTED ${{ matrix.filter }} --concurrency=4
       # After the build: some lint scripts bundle with esbuild and resolve workspace
       # dependencies through dist/ (solid-seed and synthetic-rdf, see their turbo.json).
@@ -121,6 +145,7 @@ jobs:
       # Vitest starts one worker per core, so more than two suites at once oversubscribes
       # the four-core runner.
       - name: Test
+        if: matrix.only != 'build'
         run: >-
           pnpm exec turbo run test ${{ matrix.root && 'test:root' || '' }}
           $AFFECTED ${{ matrix.filter }} --concurrency=2

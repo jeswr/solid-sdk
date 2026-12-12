@@ -246,6 +246,7 @@ export class JeswrLoading extends LitElement {
 // @public
 export class JeswrLoginPanel extends LitElement {
     constructor();
+    addAccountLabel: string;
     autoRestore: boolean;
     // (undocumented)
     connectedCallback(): void;
@@ -265,6 +266,15 @@ export class JeswrLoginPanel extends LitElement {
             attribute: string;
         };
         webIdLabel: {
+            type: StringConstructor;
+            attribute: string;
+            reflect: boolean;
+        };
+        subtitle: {
+            type: StringConstructor;
+            reflect: boolean;
+        };
+        addAccountLabel: {
             type: StringConstructor;
             attribute: string;
             reflect: boolean;
@@ -298,6 +308,7 @@ export class JeswrLoginPanel extends LitElement {
     render(): TemplateResult<1>;
     // (undocumented)
     static styles: CSSResult[];
+    subtitle: string;
     get webId(): string | null;
     webIdLabel: string;
     // (undocumented)

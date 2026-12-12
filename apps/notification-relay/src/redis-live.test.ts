@@ -1,10 +1,18 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 // Runs the shared contract against a real redis-server when one is installed, so the commit
 // script and SET NX PX are exercised by Redis itself and not only by the in-process fake.
 import { describe, expect, test } from "vitest";
 import { hasRedisServer, startRedis } from "../test/live-redis.js";
 import { relayStoreContract } from "../test/store-contract.js";
 import { RedisRelayStore } from "./redis-store.js";
+
+// With RELAY_REQUIRE_LIVE_REDIS=1 (`pnpm run test:redis-live`) a missing binary fails the run
+// instead of silently skipping the live contract (sst-395s). No CI workflow sets it yet, so
+// CI without redis-server skips this file; wiring it into CI is tracked separately.
+test.runIf(process.env.RELAY_REQUIRE_LIVE_REDIS === "1")("redis-server is installed", () => {
+  expect(hasRedisServer, "RELAY_REQUIRE_LIVE_REDIS=1 but no redis-server on PATH").toBe(true);
+});
 
 describe.skipIf(!hasRedisServer)("real redis-server", () => {
   relayStoreContract("RedisRelayStore (two connections to one redis-server)", async () => {

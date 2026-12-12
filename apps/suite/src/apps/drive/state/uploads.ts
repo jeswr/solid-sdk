@@ -168,6 +168,8 @@ export function useUploadQueue(
   client: DriveClient,
   invalidate: (url: string) => void,
   accountScope?: string,
+  /** Keep the content a confirmed replacement overwrites (DRV-13); must not throw. */
+  beforeReplace?: (url: string) => Promise<void>,
 ): UploadQueue {
   const jobs = useRef(new Map<string, Job>());
   const running = useRef(0);
@@ -175,6 +177,8 @@ export function useUploadQueue(
   // it started with, which reauthentication may since have retired.
   const latestPump = useRef<() => void>(() => {});
   const [tasks, setTasks] = useState<UploadTask[]>([]);
+  const replaceHook = useRef(beforeReplace);
+  replaceHook.current = beforeReplace;
 
   const publish = useCallback(
     () => setTasks([...jobs.current.values()].map((job) => job.task)),
@@ -243,6 +247,7 @@ export function useUploadQueue(
           // Persist only this job's history, never an approval or file bytes.
           // Storage failure stops the attempt before any write.
           if (policy !== "skip") rememberJob(job);
+          if (policy === "replace" && target) await replaceHook.current?.(target.url);
           const item = await uploadFile(
             client,
             job.task.folder,

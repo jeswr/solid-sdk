@@ -13,8 +13,8 @@ import { type AclPod, aclPod } from "./__fixtures__/acl-pod.js";
 import { NotAuthenticatedError, SharingError } from "./errors.js";
 import {
   type AccessSubject,
-  type ResourceAccess,
   describeCustomModes,
+  type ResourceAccess,
   RoleResourceSharingBackend,
   subjectKey,
   toResourceAccess,
@@ -137,15 +137,31 @@ describe("RoleResourceSharingBackend.read", () => {
     expect((error as SharingError).code).toBe("unsupported");
   });
 
-  it("refuses a folder whose own access differs between the folder and its contents", async () => {
+  it("shows a folder whose own access differs between the folder and its contents read-only (P-7)", async () => {
     const p = pod({
       [`${NOTES}.acl`]: `${PREFIXES}${OWNER_RULE(NOTES, true)}
 <#public> a acl:Authorization ; acl:agentClass foaf:Agent ; acl:accessTo <${NOTES}> ; acl:mode acl:Read .`,
     });
-    const error = await backend(p)
-      .read(NOTES)
-      .catch((e: unknown) => e);
-    expect((error as SharingError).code).toBe("partial-scope");
+    const b = backend(p);
+    const access = await b.read(NOTES);
+    expect(access.readOnly).toBe("partial-scope");
+    expect(access.entries).toEqual([]);
+    expect(access.custom).toEqual(
+      expect.arrayContaining([
+        { subject: { kind: "public", id: "" }, modes: ["read"], source: "direct" },
+        expect.objectContaining({ subject: { kind: "agent", id: OWNER }, source: "direct" }),
+      ]),
+    );
+    expect(access.contents?.some((c) => c.subject.kind === "public")).toBe(false);
+    expect(access.contents?.some((c) => c.subject.id === OWNER)).toBe(true);
+    for (const attempt of [
+      () => b.setAccess(access, { kind: "agent", id: FRIEND }, "viewer"),
+      () => b.removeAccess(access, { kind: "public", id: "" }),
+    ]) {
+      const error = await attempt().catch((e: unknown) => e);
+      expect((error as SharingError).code).toBe("partial-scope");
+    }
+    expect(p.puts()).toHaveLength(0);
   });
 
   it("wraps transport failures as a SharingError('failed')", async () => {
@@ -306,7 +322,9 @@ describe("additive (ACP) inheritance (int10 630 P-4)", () => {
   it("flags inherited rows that add to the item's own control resource", () => {
     expect(toResourceAccess(NOTE, snapshot, raw(NOTE)).additiveInheritance).toBe(true);
     // WAC: inherited rows mean the ancestor's document governs; lowering materialises an own ACL.
-    expect(toResourceAccess(NOTE, snapshot, raw(`${NOTES}.acl`)).additiveInheritance).toBeUndefined();
+    expect(
+      toResourceAccess(NOTE, snapshot, raw(`${NOTES}.acl`)).additiveInheritance,
+    ).toBeUndefined();
     expect(toResourceAccess(NOTE, snapshot).additiveInheritance).toBeUndefined();
   });
 

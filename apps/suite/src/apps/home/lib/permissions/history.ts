@@ -18,7 +18,9 @@ import { httpUrl, inStorage, readResource, serializeTurtle, subjectOf } from "..
 import { podScoped, readRecordsDataset, recordsFrom } from "./records";
 import type { GrantRecord } from "./types";
 import { ACL, ODRL, UnsupportedAccessError } from "./vocab";
-import { loadPermissions } from "./walk";
+import { aclLink, loadPermissions } from "./walk";
+
+const ROLE_RANK: Readonly<Record<"viewer" | "editor", number>> = { viewer: 0, editor: 1 };
 
 export type HistoryStatus = "granted" | "approving" | "denied" | "revoked" | "unknown";
 
@@ -287,6 +289,17 @@ export interface RevokeOutcome {
    * left for the owner to change in Permissions.
    */
   stillHeld: readonly string[];
+  /**
+   * Places another active approval also gives the same recipient: their access there is left in
+   * place, and goes when the last such approval is revoked.
+   */
+  keptForOther: readonly string[];
+  /**
+   * Places another active approval also gives the same recipient, but with a weaker role than
+   * this one did: the stronger role is removed in full, so the weaker access goes too until the
+   * place is shared again.
+   */
+  endedForOther: readonly string[];
 }
 
 /** A folder could not be checked all the way down, so copies of its access may be left. */
@@ -337,14 +350,65 @@ class TargetUnreadableError extends Error {
   override name = "TargetUnreadableError";
 }
 
-/** A place that was deleted has no access left to remove; anything else unreadable is unknown. */
+/** A place answered 404 or 410, but something says it (or its access) is still there. */
+class UncorroboratedGoneError extends TargetUnreadableError {
+  override name = "UncorroboratedGoneError";
+}
+
+const isGone = (status: number) => status === 404 || status === 410;
+
+/**
+ * A 404 or 410 alone does not prove a place is gone: a server may answer 404 to conceal a
+ * resource, keep an orphan access document, or sit behind a proxy with a transient 404. The place
+ * counts as gone only when its advertised access document is absent too and its parent folder is
+ * readable and no longer lists it (or, up to the storage root, the parent is itself gone in the
+ * same corroborated way). Anything else throws, so the place is reported as not removed.
+ */
+async function corroborateGone(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  url: string,
+  response: Response,
+): Promise<void> {
+  const acl = aclLink(response.headers, url);
+  if (acl) {
+    const status = (await fetch(acl, { method: "HEAD" })).status;
+    if (!isGone(status))
+      throw new UncorroboratedGoneError(`The access document still answers ${status}`);
+  }
+  const parent = new URL(url.endsWith("/") ? "../" : "./", url).href;
+  if (url === storage || !inStorage(parent, storage))
+    throw new UncorroboratedGoneError("The storage root answered as gone");
+  try {
+    const listing = await readResource(fetch, parent);
+    if (subjectOf(listing.dataset, parent).contains.includes(url))
+      throw new UncorroboratedGoneError("The folder above still lists it");
+  } catch (error) {
+    const status = (error as { status?: unknown }).status;
+    if (error instanceof UncorroboratedGoneError || typeof status !== "number" || !isGone(status))
+      throw error;
+    const head = await fetch(parent, { method: "HEAD" });
+    if (!isGone(head.status)) throw new UncorroboratedGoneError(`HTTP ${head.status}`);
+    await corroborateGone(fetch, storage, parent, head);
+  }
+}
+
+/**
+ * A place that was deleted has no access left to remove; anything else unreadable is unknown.
+ * A 404/410 must be corroborated (see {@link corroborateGone}) before it counts as deleted.
+ */
 async function probe(
   fetch: typeof globalThis.fetch,
+  storage: string,
   url: string,
 ): Promise<"present" | "gone" | { error: unknown }> {
   try {
-    const status = (await fetch(url, { method: "HEAD" })).status;
-    if (status === 404 || status === 410) return "gone";
+    const response = await fetch(url, { method: "HEAD" });
+    const status = response.status;
+    if (isGone(status)) {
+      await corroborateGone(fetch, storage, url, response);
+      return "gone";
+    }
     return status >= 200 && status < 300
       ? "present"
       : { error: new TargetUnreadableError(`HTTP ${status}`) };
@@ -361,7 +425,14 @@ async function holdsDirectAccess(
   place: string,
   agent: string,
 ): Promise<boolean> {
-  const snapshot = await loadPermissions({ fetch, storage, webId, resource: place });
+  // Only the place's own policy matters, so the records folder is not read once per place.
+  const snapshot = await loadPermissions({
+    fetch,
+    storage,
+    webId,
+    resource: place,
+    records: "skip",
+  });
   if (snapshot.failures.length || snapshot.truncated) throw new TargetUnreadableError();
   return snapshot.rows.some(
     (row) =>
@@ -377,9 +448,10 @@ async function holdsDirectAccess(
  * recipient and places. Each place's current direct role for the recipient must still be exactly
  * the role the approval set; if it was changed since (someone edited it in Permissions), revoking
  * refuses rather than take away access the approval never gave. A place where the recipient has
- * no direct role any more has nothing to remove, and one that was deleted (404/410) counts as
- * already revoked. A place that can't be read is reported and left, while the others are still
- * removed. Then `removeGrant` takes the recipient's direct
+ * no direct role any more has nothing to remove, and one that was deleted (404/410, with its
+ * access document gone and its folder no longer listing it) counts as already revoked. A place
+ * that can't be read, or whose 404 isn't corroborated, is reported and left, while the others are
+ * still removed. Then `removeGrant` takes the recipient's direct
  * role off the remaining places, and for each shared folder `removeCopiedGrants` takes off the
  * copies of that role kept in the access documents of items inside it (a WAC folder's rules are
  * copied into an item when the item is first shared on its own). Access the recipient holds
@@ -412,9 +484,20 @@ export async function revokeHistoryGrant(
   const gone: string[] = [];
   const copiesRemoved: string[] = [];
   const stillHeld: string[] = [];
+  const keptForOther: string[] = [];
+  const endedForOther: string[] = [];
   if (current.revokedAt === undefined) {
     const records = await readRecordsDataset(options.fetch, storage);
     const unfinished = approvingGrantIds(records);
+    // Another approval still active for the same recipient on the same place relies on that
+    // access (sst-1ugk). Approvals only ever raise a role, so the place holds the strongest role
+    // any of them gave. It is left only when another approval gives a role at least as strong as
+    // this one's; when the other gives less, this approval's stronger role is removed in full
+    // rather than leave more access than the remaining approvals justify.
+    const otherRoles = historyFrom(records)
+      .filter(isActiveGrant)
+      .filter((other) => other.recipient === recipient && other.grant.url !== grant.url)
+      .flatMap((other) => Object.entries(other.grant.targetRoles));
     if (
       subjectOf(fresh.dataset, grant.url)
         .texts(ACCM.grantId)
@@ -424,9 +507,19 @@ export async function revokeHistoryGrant(
     const failed: { url: string; error: unknown }[] = [];
     const holding: string[] = [];
     for (const url of current.targets) {
+      const others = otherRoles
+        .filter(([place]) => place === url)
+        .map(([, role]) => ROLE_RANK[role]);
+      if (others.length) {
+        if (Math.max(...others) >= ROLE_RANK[current.targetRoles[url] as "viewer" | "editor"]) {
+          keptForOther.push(url);
+          continue;
+        }
+        endedForOther.push(url);
+      }
       // A place that was deleted has nothing to remove; one that can't be read stays listed as
       // not removed, and never blocks the places that can be.
-      const state = await probe(scoped, url);
+      const state = await probe(scoped, storage, url);
       if (state === "gone") {
         gone.push(url);
         continue;
@@ -473,7 +566,13 @@ export async function revokeHistoryGrant(
     // its rule, so its copies stay consistent and are left until revoking is tried again.
     const unresolved = new Set(failed.map(({ url }) => url));
     for (const url of current.targets) {
-      if (!url.endsWith("/") || gone.includes(url) || unresolved.has(url)) continue;
+      if (
+        !url.endsWith("/") ||
+        gone.includes(url) ||
+        unresolved.has(url) ||
+        keptForOther.includes(url)
+      )
+        continue;
       try {
         const result = await removeCopiedGrants(
           url,
@@ -517,7 +616,7 @@ export async function revokeHistoryGrant(
     RequiredAs.object(node, ACCM.revokedAt, when, LiteralFrom.dateTime);
     return true;
   });
-  return { removed, alreadyGone: gone, copiesRemoved, stillHeld };
+  return { removed, alreadyGone: gone, copiesRemoved, stillHeld, keptForOther, endedForOther };
 }
 
 const STATUS_TEXT: Readonly<Record<HistoryStatus, string>> = {

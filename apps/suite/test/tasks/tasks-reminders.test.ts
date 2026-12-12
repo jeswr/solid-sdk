@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2-Astra
+// @vitest-environment jsdom
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { computeFireTimes } from "../../src/apps/tasks/lib/model/reminders";
 import {
@@ -87,13 +89,8 @@ describe("reminder identity and memory store", () => {
 
 describe("localStorage fired store", () => {
   function local() {
-    const values = new Map<string, string>();
-    return {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        values.set(key, value);
-      },
-    } as Storage;
+    localStorage.clear();
+    return localStorage;
   }
   it.each([
     "url",
@@ -134,24 +131,37 @@ describe("localStorage fired store", () => {
     await next.prune?.();
     expect(await next.claim("key")).toBe(true);
   });
+  it("reads existing grouped claims, prunes expired ones and keeps current individual records", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const storage = local();
+    storage.setItem("k", JSON.stringify({ expired: 0, grouped: now.getTime() }));
+    const store = createLocalStorageFiredStore(storage, "k");
+    expect(await store.claim("grouped")).toBe(false);
+    expect(await store.has?.("grouped")).toBe(true);
+    expect(await store.claim("new")).toBe(true);
+    await store.prune?.();
+    expect((await store.keys?.())?.sort()).toEqual(["grouped", "new"]);
+  });
   it("keeps both tabs' keys when their writes overlap under a lock (int10 584-5)", async () => {
     // Tab B claims between tab A's read and write, as a second tab can.
     function racing(locks?: { request<T>(name: string, run: () => Promise<T>): Promise<T> }) {
       const storage = local();
       const other = createLocalStorageFiredStore(storage, "k", locks);
       let raced: Promise<boolean> | undefined;
-      const mine = createLocalStorageFiredStore(
-        {
-          ...storage,
-          getItem: (key: string) => {
-            const value = storage.getItem(key);
-            raced ??= other.claim("b");
-            return value;
-          },
-        } as Storage,
-        "k",
-        locks,
-      );
+      const mine = createLocalStorageFiredStore(storage, "k", locks);
+      const read = Storage.prototype.getItem;
+      const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (
+        this: Storage,
+        key,
+      ) {
+        const value = read.call(this, key);
+        if (key === "k") {
+          spy.mockRestore();
+          raced = other.claim("b");
+        }
+        return value;
+      });
       return { storage, mine, raced: () => raced };
     }
     let queue: Promise<unknown> = Promise.resolve();
@@ -166,22 +176,67 @@ describe("localStorage fired store", () => {
     });
     expect(await locked.mine.claim("a")).toBe(true);
     expect(await locked.raced()).toBe(true);
-    expect(Object.keys(JSON.parse(locked.storage.getItem("k") as string)).sort()).toEqual([
-      "a",
-      "b",
-    ]);
+    expect((await locked.mine.keys?.())?.sort()).toEqual(["a", "b"]);
     expect(new Set(names)).toEqual(new Set(["k.lock"]));
     await locked.mine.prune?.();
     expect(names).toHaveLength(3);
-    // Without Web Locks the overlap still drops the other tab's key (documented limit).
+    // The storage-only fallback also keeps the intervening write.
     const bare = racing();
     expect(await bare.mine.claim("a")).toBe(true);
     expect(await bare.raced()).toBe(true);
-    expect(Object.keys(JSON.parse(bare.storage.getItem("k") as string))).toEqual(["a"]);
+    expect((await bare.mine.keys?.())?.sort()).toEqual(["a", "b"]);
+  });
+  it("recovers an abandoned writer slot and gives only one tab the same key", async () => {
+    const storage = local();
+    storage.setItem("k.writer.abandoned", String(Date.now() - 1));
+    const first = createLocalStorageFiredStore(storage, "k");
+    const other = createLocalStorageFiredStore(storage, "k");
+    expect(await Promise.all([first.claim("same"), other.claim("same")])).toEqual([true, false]);
+    expect(Object.keys(storage)).toEqual(["k.claim.same"]);
+  });
+  it("keeps distinct claims if a tab is suspended past its storage writer lease", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const storage = local();
+    const first = createLocalStorageFiredStore(storage, "k");
+    const second = createLocalStorageFiredStore(storage, "k");
+    const write = Storage.prototype.setItem;
+    let competing: Promise<boolean> | undefined;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      name,
+      value,
+    ) {
+      if (!name.includes(".writer.")) {
+        vi.restoreAllMocks();
+        vi.setSystemTime(now.getTime() + 30_000);
+        competing = second.claim("b");
+      }
+      return write.call(this, name, value);
+    });
+    try {
+      expect(await first.claim("a")).toBe(true);
+      expect(await competing).toBe(true);
+      expect((await first.keys?.())?.sort()).toEqual(["a", "b"]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+  it("ignores malformed individual claim times and reclaims their reminders", async () => {
+    const storage = local();
+    storage.setItem("k.claim.bad", "invalid");
+    storage.setItem("k.claim.empty", "");
+    const store = createLocalStorageFiredStore(storage, "k");
+    expect(await store.keys?.()).toEqual([]);
+    expect(await store.has?.("bad")).toBe(false);
+    expect(await store.claim("bad")).toBe(true);
+    await store.prune?.();
+    expect(Object.keys(storage)).toEqual(["k.claim.bad"]);
   });
   it("ignores invalid stored entries and tolerates non-object records", async () => {
     const storage = local();
     for (const record of ["null", '"old"', '{"bad":"wrong","valid":1}']) {
+      storage.clear();
       storage.setItem("tasks.firedReminders", record);
       const store = createLocalStorageFiredStore(storage);
       expect(await store.claim("bad")).toBe(true);

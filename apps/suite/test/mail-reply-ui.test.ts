@@ -245,11 +245,21 @@ it("carries the original message's files onto a forward when the draft is first 
   );
   expect(mocks.toast).not.toHaveBeenCalledWith("Draft saved");
   expect((await client.draft(moved)).text).toBe("Edited elsewhere");
+  // The form now shows the stored version, and the URL names the draft so a reload opens it
+  // instead of starting a second forward.
+  expect(mocks.toast).toHaveBeenCalledWith(
+    "This draft changed elsewhere while its files were copied. It now shows the stored version.",
+  );
+  expect(savedDraft()).toBe(moved);
+  expect(field(conflicted.host, "Message").value).toBe("Edited elsewhere");
+  await type(field(conflicted.host, "Subject"), "Fwd: Plans v2");
   await click(button(conflicted.host, "Save draft"));
   await settle();
   expect(mocks.toast).toHaveBeenCalledWith("Draft saved");
   expect(conflicted.host.querySelector('[role="alert"]')).toBeNull();
-  expect((await client.draft(moved)).text).not.toBe("Edited elsewhere");
+  // The next save keeps the other edit: it was shown, never overwritten unseen.
+  expect((await client.draft(moved)).text).toBe("Edited elsewhere");
+  expect((await client.draft(moved)).subject).toBe("Fwd: Plans v2");
   expect(carry).toHaveBeenCalledTimes(3);
   await conflicted.unmount();
   // The same when the draft had already changed before the first file, or can't be read back.

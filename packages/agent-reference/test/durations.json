@@ -1,6 +1,8 @@
 {
   "x-authored-by": "Claude Opus 5.5",
   "note": "Measured seconds per test file (4 local workers, 2 Dec 2026), used only to balance CI shards; refresh with `node scripts/record-test-durations.mjs <vitest --reporter=json output>`. Files not listed count as 10 s.",
+  "regeneration": 890,
+  "regenerationNote": "The traces task's cost in the same units, used only to plan which shards regenerate (scripts/test-shards.mjs): about 400 s of CI wall time while it holds up both Vitest workers (a CI shard turns about 1.8 file-seconds into one wall second, and CI runs these files at about 0.81 of the durations recorded here).",
   "files": {
     "test/admitted-facts.test.ts": 1,
     "test/admitted-precedence.test.ts": 13,

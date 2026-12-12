@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Codex GPT-6
 //
 // The shared-replica ORCHESTRATION (SWR read, write-through, gate-on-cache-hit, purge) with
 // in-memory doubles for the Cache + metadata-store ports — no IndexedDB / packed extension
@@ -970,4 +971,38 @@ describe('SharedReplica.read — Low #5: a HEAD response carries NO body', () =>
     expect(result.response.status).toBe(404);
     expect(await result.response.text()).toBe('');
   });
+});
+
+it.each([
+  'GET',
+  'HEAD',
+] as const)('serves a live %s without caching when the WebID is missing', async (method) => {
+  const cache = new FakeCache();
+  const db = new FakeMetaStore();
+  const match = vi.spyOn(cache, 'match');
+  const replica = new SharedReplica({
+    cache,
+    db,
+    webId: null,
+    gate: allow(SCOPE_PM),
+    egress: { fetch: async () => ({ response: new Response('live'), nonce: 'fresh', url: URL }) },
+  });
+  const result = await replica.read(URL, method, {}, undefined);
+  if ('deny' in result) throw new Error('unexpected denial');
+  expect(result).toMatchObject({ fromCache: false, nonce: 'fresh', url: URL });
+  expect(await result.response.text()).toBe(method === 'GET' ? 'live' : '');
+  expect(match).not.toHaveBeenCalled();
+  expect(cache.bytes.size).toBe(0);
+  expect(db.rows.size).toBe(0);
+});
+
+it('retries a failed metadata deletion on the next slice purge', async () => {
+  const cache = new FakeCache();
+  const db = new FakeMetaStore();
+  await seedResource(cache, db, WEBID_A, SCOPE_PM, FINANCE);
+  vi.spyOn(db, 'deleteMetadata').mockRejectedValueOnce(new Error('transaction aborted'));
+  const slice = { webId: WEBID_A, grantScope: SCOPE_PM, targets: FINANCE_TARGETS };
+  expect(await purgeReplicaSlice(cache, db, slice)).toEqual({ bytesDropped: 1, metaDropped: 0 });
+  expect(await purgeReplicaSlice(cache, db, slice)).toEqual({ bytesDropped: 0, metaDropped: 1 });
+  expect(db.rows.size).toBe(0);
 });

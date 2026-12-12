@@ -22,10 +22,22 @@ import {
 import type { PodSession } from "@/lib/session/pod-session";
 import { ChatClient, classifyChatError, type JoinedRoom, type Message } from "../lib/client";
 import { ChatModelError, type ReadPreferences } from "../lib/model";
+import { liveQueueFactory } from "./discard-unsent";
 import { ChatLocalState, dismissRoomInvitations, INVITATIONS_JOINED } from "./local-state";
-import { ChatOutbox, chatOutboxNamespace, type Outgoing } from "./outbox";
+import {
+  ChatOutbox,
+  chatOutboxNamespace,
+  formerChatOutboxNamespace,
+  type Outgoing,
+} from "./outbox";
 
 export type { Outgoing } from "./outbox";
+
+/** The factory a live queue opens its database through, where the browser has IndexedDB. */
+function live(): { idb?: IDBFactory } {
+  const idb = liveQueueFactory();
+  return idb ? { idb } : {};
+}
 
 /** A pod session whose change feed may be absent (the polling path); distributes over session modes. */
 export type ChatSession = PodSession extends infer S
@@ -114,8 +126,13 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       account,
       () => navigator.onLine !== false,
       () => ({
-        // Chat's own queue: the shell's replay and sync sheet never handle chat intents.
-        outbox: createOutbox({ webId, namespace: chatOutboxNamespace(storageUrl) }),
+        // Chat's own queue: the shell's replay and sync sheet never handle chat intents. Its
+        // database is opened so that a refresh never recreates one a Discard deleted (r9 L7).
+        outbox: createOutbox({ webId, namespace: chatOutboxNamespace(storageUrl), ...live() }),
+        former: () => {
+          const namespace = formerChatOutboxNamespace(storageUrl);
+          return namespace ? createOutbox({ webId, namespace, ...live() }) : undefined;
+        },
         storage: async () =>
           mode === "demo"
             ? createMemoryStorage({ root: storageUrl, protocol: "solid" })

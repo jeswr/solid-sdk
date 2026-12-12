@@ -16,7 +16,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
 - Appends use stable IDs and retry exactly one 412 after reading the winning document.
   The Chat outbox uses `@jeswr/solid-offline`'s IndexedDB queue in Chat's own namespace, one
   per WebID and storage root (`chatOutboxNamespace`: its own database, BroadcastChannel and
-  Web Locks replay; each intent also records its storage URL, which decoding checks), so a
+  Web Locks replay; each intent also records its storage URL, which decoding checks). The root
+  is compared and hashed in its `new URL().href` form, so a profile that spells it differently
+  between sessions finds the same queue; rows queued under the exact-string hash used before
+  are moved over once on mount (`formerChatOutboxNamespace`). So a
   session on another storage of the same WebID never sees or fails these rows. Chat never
   replays the shell's queued writes and the shell's sync sheet never lists chat intents. Its
   guard policy covers only day documents under the pod's `chat/` container. Composer drafts
@@ -24,8 +27,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   their stable IDs and timestamps; any active Chat tab flushes waiting sends after hydration on
   mount, on `online`, and whenever the queue changes with entries waiting or left mid-send by a
   closed tab. Offline failures stay "Sending…" until reconnection; any failure while online
-  (including 5xx, 429, fetch errors and pod discovery) fails the row, which waits for Retry or
-  Discard. The pod client is created once per connection. Without a working IndexedDB (no
+  (including 5xx, 429, fetch errors and pod discovery) fails the row, which shows Retry and
+  Discard. Transient ones (fetch errors, 429, 5xx, a failed discovery) are also retried
+  automatically after 2, 4, 8 and 16 seconds (`AUTO_RETRY_DELAYS_MS`); a delivery or the
+  person's Retry starts that sequence over. Other failures (a 4xx) wait for the person. The pod client is created once per connection. Without a working IndexedDB (no
   factory, a failed open, or a failed enqueue) rows are kept in memory and sent directly, with
   the same Retry and Discard; each also keeps a copy in the legacy localStorage envelope until
   it is sent or discarded, so it survives Chat unmounting or a reload. A row for a room outside
@@ -33,7 +38,17 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   skips a copy whose row this tab is already sending directly. Legacy localStorage queues are imported once (including failed
   status); a rejected entry is skipped, and every processed per-room key, including empty,
   invalid or non-array ones, is removed. Successful and timeline-acknowledged entries are pruned
-  from IndexedDB.
+  from IndexedDB. Signing out keeps an account's unsent text on this device (queued messages,
+  legacy queue copies and drafts) and the sign-out notice says how much waits
+  (`countUnsentChat`), with a Discard action (`discardUnsentChat`). The queue is per WebID and
+  storage and is left out while another account on both still signs in; drafts and legacy copies
+  are per WebID, so they are counted once, and only when no account of that WebID remains.
+  Resetting the demo pod deletes the demo account's unsent text outright. A discard also
+  reaches queues under older spellings of the storage root (only their rows for this root),
+  deletes each queue's database once it is empty (under the queue's Web Lock, so never with a
+  row another tab just queued; without Web Locks the empty database stays), and runs under the
+  one-time move's lock, so a move in another tab cannot write back a row it read before the
+  discard. A former-namespace row whose body reads as missing is dropped by the move.
   A resend reporting `ChatModelError("duplicate")` confirms delivery. Web Locks serialize
   replay across tabs; without them the SDK serializes within a realm, and the model's duplicate
   check and conditional day writes protect stable message identities during competing replays.
@@ -102,7 +117,7 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   inbox order, which is newest first by that poster-supplied date; that order is cosmetic. No
   limit is keyed on a claimed sender or any other poster-chosen value. `truncated` means only
   that the scan itself was cut off: the inbox held more children than were read, or more than 100
-  existing own rooms were claimed, so the check budget ran out. The UI shows a static notice then.
+  existing own rooms still needed a check, so the check budget ran out. The UI shows a static notice then.
   `ownUnchecked` is true when the own rooms listing failed.
   Dismissals are keyed by the inbox items behind a row (`notifications`, server-assigned inbox child URLs), so a later Offer for a dismissed room shows the row again; a scan that names no items falls back to the room URL. They keep at most twice the scan limit (600) keys and never evict a key the current scan still returns; only keys the scan no longer returns are trimmed, oldest first. Each dismissal offers Undo in a toast. The invitations list applies local dismissals first, then shows every verified row and the
   first 20 unverified rows; when more remain it shows a static notice with a “Show all” button
@@ -114,8 +129,11 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   before it read the old joined rooms.
   Own-pod claims are verified only for rooms that exist: the scan lists the user's own
   `chat/rooms/` container once and checks, through `room()` (pod scope retained, at most four at
-  once, at most 100 rooms), only claimed rooms that appear in it, so forged claims for missing or
-  repeated rooms cost nothing. The listing is read through the pod-scoped fetch, capped at 1 MiB,
+  once, at most 100 index reads), only claimed rooms that appear in it, so forged claims for missing or
+  repeated rooms cost nothing. A room whose check is still cached costs no read, and the rooms that
+  need one are taken in room-URL order, never in the poster-chosen `as:published` order, so newer
+  claims for other existing rooms cannot keep a genuine room from being checked: a room past the
+  budget is listed unverified and the next scan checks it. The listing is read through the pod-scoped fetch, capped at 1 MiB,
   and its URL is built from the normalised storage root (trailing slash guaranteed). A listing
   failure of any kind (403, 5xx, non-RDF, oversized) does not reject the scan: foreign rows stay,
   own-pod claims come back unverified without any room check, `ownUnchecked` is true, and the UI

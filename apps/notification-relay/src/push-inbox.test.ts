@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, expect, test, vi } from "vitest";
 import { epoch, event, storage, vector } from "../test/fixtures.js";
 import { pushFixture } from "../test/push-fixtures.js";
@@ -189,6 +190,52 @@ test("verifies genuine sender P2 tokens without a mobile client_id and refuses w
       )
     ).status,
   ).toBe(202);
+});
+
+test("a replay-store outage while verifying a sender token is a 503 the sender can retry (sst-qjfg)", async () => {
+  const sender = "https://pod.example/profile#sender";
+  const f = await setup({
+    topics: [
+      {
+        index: 3,
+        kind: "chat",
+        topic: "https://pod.example/inbox/",
+        channel: "https://pod.example/channel/3",
+        sender,
+        expiresAt: epoch + 60_000,
+      },
+    ],
+  });
+  const original = f.outboundFetch.getMockImplementation() as typeof fetch;
+  f.outboundFetch.mockImplementation(async (input, init) => {
+    if (String(input) === sender.split("#")[0])
+      return new Response(
+        `<${sender}> <http://www.w3.org/ns/solid/terms#oidcIssuer> <${issuer}> .`,
+        { headers: { "content-type": "text/turtle" } },
+      );
+    return original(input, init);
+  });
+  const request = await f.request(
+    "POST",
+    f.path,
+    { object: "https://pod.example/inbox/item" },
+    { proof: false, claims: { webid: sender, client_id: undefined } },
+  );
+  const keys: string[] = [];
+  const spy = vi.spyOn(f.store, "insertIfAbsent").mockImplementation(async (key) => {
+    keys.push(key);
+    throw new Error("redis://:hunter2@redis.example connection lost");
+  });
+  const failed = await f.relay.handle(request.clone());
+  expect(failed.status).toBe(503);
+  expect(await failed.text()).toBe("");
+  expect(keys).toEqual([expect.stringMatching(/^dpop:/u)]);
+  expect(f.send).not.toHaveBeenCalled();
+  spy.mockRestore();
+  // Nothing was reserved, so the sender's retry of the same request is delivered once.
+  expect((await f.relay.handle(request.clone())).status).toBe(202);
+  expect(f.send).toHaveBeenCalledTimes(1);
+  expect((await f.relay.handle(request.clone())).status).toBe(401);
 });
 
 test("selects a live stored topic by channel, and only falls back to object when no channel was supplied", async () => {

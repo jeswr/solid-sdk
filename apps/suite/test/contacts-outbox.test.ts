@@ -2,6 +2,7 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
+import type { ContactData } from "../src/apps/contacts/lib/model";
 import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
 import {
   ContactsController,
@@ -9,7 +10,10 @@ import {
   MAX_REPLAY_ATTEMPTS,
   OfflineChangeConflict,
   OUTBOX_MEMORY_MESSAGE,
+  type QueuedDeleteToken,
+  REPLAYED_DELETE_TTL,
   replayFailure,
+  UNDO_STILL_SAVING,
   writeMessage,
 } from "../src/apps/contacts/state/controller";
 import { IntentConflictError } from "../src/apps/contacts/state/intents";
@@ -22,9 +26,11 @@ import {
 import {
   CONTACTS_OUTBOX_PREFIX,
   ContactsOutbox,
+  changedSince,
   conflictingFields,
   contactOf,
   contactsOutboxKey,
+  type OutboxEntry,
   type OutboxStorage,
   type StoredFields,
 } from "../src/apps/contacts/state/outbox";
@@ -34,6 +40,7 @@ import {
   FRIENDS,
   GROUPS,
   INDEX,
+  listContainers,
   MemoryIntentStorage,
   PEOPLE,
   ROOT,
@@ -70,6 +77,7 @@ async function outboxSetup(
     return pod.fetch(input, init);
   };
   const errors = vi.fn();
+  const deleted = vi.fn();
   const outbox = new ContactsOutbox(outboxStorage, OUTBOX);
   const controller = new ContactsController(
     fetch,
@@ -77,7 +85,7 @@ async function outboxSetup(
     WEBID,
     errors,
     intentStorage,
-    () => {},
+    deleted,
     new ContactsReadCache(new MemoryIntentStorage(), KEY, { offline: () => link.offline }),
     outbox,
   );
@@ -96,7 +104,7 @@ async function outboxSetup(
     await new Promise((resolve) => setTimeout(resolve, 0));
     await vi.waitFor(() => expect(controller.getSnapshot().saving).toBe(false));
   };
-  return { controller, pod, link, errors, outbox, goOffline, reconnect };
+  return { controller, pod, link, errors, deleted, outbox, goOffline, reconnect };
 }
 const person = (controller: ContactsController, url: string) =>
   controller.getSnapshot().data.people.find((p) => p.url === url)?.data;
@@ -330,6 +338,7 @@ describe("Contacts offline outbox", () => {
     await controller.setLabel(id, friends, true);
     await controller.setLabel(ALICE_ID, friends, true);
     await controller.setLabel(ALICE_ID, friends, false);
+    expect(controller.queuedItems()[2]?.label).toBe("Change labels of “Alice”");
     // An edit of Alice is its own entry, never folded into her label change.
     await controller.update(ALICE_ID, { note: "Still a note" });
     expect(outbox.list().map((entry) => entry.kind)).toEqual([
@@ -389,7 +398,7 @@ describe("Contacts offline outbox", () => {
     );
   });
 
-  it("refuses an invalid change offline, and changes other than adding and editing", async () => {
+  it("refuses an invalid change offline, and changes other than adding, editing, labelling and deleting", async () => {
     const { controller, outbox, goOffline, errors } = await outboxSetup();
     await goOffline();
     await expect(controller.create({ name: "Bad", emails: ["nope"] })).rejects.toThrow(
@@ -411,7 +420,11 @@ describe("Contacts offline outbox", () => {
     await expect(controller.setLabel(ALICE_ID, `${FRIENDS}#none`, true)).rejects.toThrow(
       "Label no longer exists.",
     );
-    await expect(controller.delete(ALICE_ID)).rejects.toThrow();
+    await expect(controller.delete(`${ALICE}#x`)).rejects.toThrow("Contact no longer exists.");
+    await expect(controller.delete(`${ROOT}contacts/people/none.ttl#this`)).rejects.toThrow(
+      "Contact no longer exists.",
+    );
+    await expect(controller.createLabel("New")).rejects.toThrow();
     expect(outbox.list()).toEqual([]);
     expect(errors).toHaveBeenCalledWith("Invalid email.");
   });
@@ -578,6 +591,24 @@ describe("Contacts outbox replay failures", () => {
     const plain = new ContactsController(pod.fetch, ROOT, WEBID, vi.fn());
     plain.discardQueued();
     expect(plain.getSnapshot().queued).toBeUndefined();
+    expect(plain.queuedItems()).toEqual([]);
+  });
+
+  it("repairs the index name a replayed edit left stale when only the contact was saved", async () => {
+    // AUTHORED-BY Claude Opus 5.5
+    const { controller, pod, outbox, goOffline, reconnect } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { name: "Alicia" });
+    let refused = false;
+    pod.fail = (url, method) => {
+      if (method !== "PUT" || url !== PEOPLE || refused) return undefined;
+      refused = true;
+      return new Response(null, { status: 400 });
+    };
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, ALICE)).toContain("Alicia");
+    await vi.waitFor(() => expect(podText(pod, PEOPLE)).toContain("Alicia"));
   });
 
   it("names a dropped edit's contact even if a refresh during the write no longer lists it", async () => {
@@ -658,9 +689,94 @@ describe("Contacts outbox replay failures", () => {
       expect(storage.length).toBe(1);
       setup.pod.fetch = fetch;
       setup.controller.discardQueued();
-      expect(storage.length).toBe(0);
-      expect(setup.errors).not.toHaveBeenCalled();
+      // The failed write's response may have been lost after the pod applied it (PR 866 F2a):
+      // the record stays, and the next load finds no document and forgets it.
+      expect(setup.errors).toHaveBeenCalledWith(
+        "“Dropped Dot” may still be added: part of it was saved before you discarded it.",
+      );
+      expect(storage.length).toBe(1);
       expect(names(await reload(setup.pod))).not.toContain("Dropped Dot");
+      expect(storage.length).toBe(0);
+    });
+
+    it("finishes a discarded add whose person write landed before its response was lost (PR 866 F2a)", async () => {
+      storage.values.clear();
+      const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
+      await setup.goOffline();
+      const id = await setup.controller.create({ name: "Landed Lou" });
+      const person = id.replace(/#this$/, "");
+      const fetch = setup.pod.fetch;
+      setup.pod.fetch = async (input, init) => {
+        const method = init?.method ?? "GET";
+        if (method === "GET") return fetch(input, init);
+        // The person document is written, then the connection drops before the answer.
+        if (String(input) === person) await fetch(input, init);
+        throw offlineError();
+      };
+      await setup.reconnect();
+      expect(setup.outbox.list()).toHaveLength(1);
+      expect(podText(setup.pod, person)).toContain("Landed Lou");
+      setup.pod.fetch = fetch;
+      setup.controller.discardQueued();
+      expect(setup.errors).toHaveBeenCalledWith(
+        "“Landed Lou” may still be added: part of it was saved before you discarded it.",
+      );
+      expect(names(await reload(setup.pod))).toContain("Landed Lou");
+      expect(storage.length).toBe(0);
+    });
+
+    it("says a dropped add may still be saved when its person write landed but kept failing (PR 866 F2a)", async () => {
+      storage.values.clear();
+      const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
+      await setup.goOffline();
+      const id = await setup.controller.create({ name: "Lost Len" });
+      const person = id.replace(/#this$/, "");
+      const fetch = setup.pod.fetch;
+      // Four earlier tries already failed; this one is the last before the add is dropped.
+      const [entry] = setup.outbox.list();
+      for (let attempt = 1; attempt < MAX_REPLAY_ATTEMPTS; attempt++)
+        setup.outbox.attempt(entry?.id as string);
+      setup.pod.fetch = async (input, init) => {
+        if (String(input) !== person || (init?.method ?? "GET") !== "PUT")
+          return fetch(input, init);
+        // The write lands, but the answer is a gateway's 503.
+        await fetch(input, init);
+        return new Response(null, { status: 503 });
+      };
+      await setup.reconnect();
+      await vi.waitFor(() => expect(setup.outbox.list()).toEqual([]));
+      expect(setup.errors).toHaveBeenCalledWith(
+        "Your offline change to “Lost Len” may still be saved: part of it was saved before it stopped, because your storage kept refusing it.",
+      );
+      setup.pod.fetch = fetch;
+      expect(names(await reload(setup.pod))).toContain("Lost Len");
+      expect(storage.length).toBe(0);
+    });
+
+    it("says a dropped add may still be saved when its person write landed but timed out (L9)", async () => {
+      storage.values.clear();
+      const setup = await outboxSetup(new MemoryIntentStorage(), () => storage);
+      await setup.goOffline();
+      const id = await setup.controller.create({ name: "Timed Tim" });
+      const person = id.replace(/#this$/, "");
+      const fetch = setup.pod.fetch;
+      const [entry] = setup.outbox.list();
+      for (let attempt = 1; attempt < MAX_REPLAY_ATTEMPTS; attempt++)
+        setup.outbox.attempt(entry?.id as string);
+      setup.pod.fetch = async (input, init) => {
+        if (String(input) !== person || (init?.method ?? "GET") !== "PUT")
+          return fetch(input, init);
+        // The write lands, but the request then times out.
+        await fetch(input, init);
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      };
+      await setup.reconnect();
+      await vi.waitFor(() => expect(setup.outbox.list()).toEqual([]));
+      expect(setup.errors).toHaveBeenCalledWith(
+        "Your offline change to “Timed Tim” may still be saved: part of it was saved before it stopped, because your storage kept refusing it.",
+      );
+      setup.pod.fetch = fetch;
+      expect(names(await reload(setup.pod))).toContain("Timed Tim");
     });
 
     it("warns when a discarded add was partly saved already", async () => {
@@ -793,6 +909,7 @@ describe("Contacts outbox storage", () => {
       },
       { id: "2", kind: "update", url: "b", patch: { note: null, emails: ["x"] }, base: {} },
       { id: "4", kind: "label", url: "b", label: "g", add: false, attempts: 2 },
+      { id: "5", kind: "delete", url: "c", snapshot: { name: "C", emails: [] }, saved: true },
     ];
     const bad = [
       null,
@@ -814,17 +931,36 @@ describe("Contacts outbox storage", () => {
       { id: "3", kind: "create", url: "a", data: { name: 1 } },
       { id: "3", kind: "update", url: "a", patch: {} },
       { id: "3", kind: "delete", url: "a" },
+      { id: "3", kind: "delete", url: "a", snapshot: { note: "no name" } },
+      { id: "3", kind: "delete", url: "a", snapshot: { name: "A", extra: 1 } },
       { id: "3", kind: "label", url: "a", label: 1, add: true },
       { id: "3", kind: "label", url: "a", label: "g", add: "yes" },
       { id: "3", kind: "label", url: "a", label: "g", add: true, attempts: "1" },
       { id: "3", kind: "label", url: "a", label: "g", add: true, attempts: 1.5 },
+      { id: "3", kind: "label", url: "a", label: "g", add: true, saved: false },
     ];
     storage.setItem(OUTBOX, JSON.stringify([...good, ...bad]));
     expect(outbox.list()).toEqual(good);
     // Refused attempts are counted per entry.
     expect(outbox.attempt("4")).toBe(3);
     expect(outbox.attempt("2")).toBe(1);
-    expect(outbox.list().map((entry) => entry.attempts)).toEqual([undefined, 1, 3]);
+    expect(outbox.list().map((entry) => entry.attempts)).toEqual([undefined, 1, 3, undefined]);
+    // A change another tab saved is never folded into or replaced.
+    const entry = (id: string) => outbox.list().find((item) => item.id === id) as OutboxEntry;
+    expect(outbox.markSaved(entry("4"))).toBe(true);
+    outbox.queueLabel("b", "g", true);
+    expect(outbox.markSaved(entry("2"))).toBe(true);
+    outbox.queueUpdate("b", { note: "later" }, { name: "B" });
+    expect(
+      outbox.list().map((entry) => [entry.id.length > 1 ? "new" : entry.id, entry.saved]),
+    ).toEqual([
+      ["1", undefined],
+      ["2", true],
+      ["4", true],
+      ["5", true],
+      ["new", undefined],
+      ["new", undefined],
+    ]);
     storage.setItem(OUTBOX, "{}");
     expect(outbox.list()).toEqual([]);
     storage.setItem(OUTBOX, "not json");
@@ -836,6 +972,65 @@ describe("Contacts outbox storage", () => {
     expect(memory.list()).toHaveLength(1);
     expect(memory.remove(memory.list()[0]?.id ?? "")).toBe(false);
     expect(memory.list()).toEqual([]);
+  });
+
+  it("hides a contact waiting to be trashed from every label, leaving other labels as they are", () => {
+    const outbox = new ContactsOutbox(new MemoryIntentStorage(), OUTBOX);
+    const snap = <T>(url: string, data: T) => ({ url, etag: null, dataset: new Store(), data });
+    const data = {
+      people: [snap(ALICE, { name: "Alice" }), snap(`${ROOT}b.ttl`, { name: "B" })],
+      groups: [
+        snap(FRIENDS, { name: "Friends", members: [ALICE_ID, `${ROOT}b.ttl#this`] }),
+        snap(`${ROOT}g.ttl`, { name: "Empty" } as { name: string; members?: string[] }),
+        snap(`${ROOT}h.ttl`, { name: "Others", members: [`${ROOT}b.ttl#this`] }),
+      ],
+    };
+    expect(outbox.queueDelete(ALICE, { name: "Alice" }).kept).toBe(true);
+    const shown = outbox.apply(data);
+    expect(shown.people.map((p) => p.url)).toEqual([`${ROOT}b.ttl`]);
+    expect(shown.groups[0]?.data.members).toEqual([`${ROOT}b.ttl#this`]);
+    expect(shown.groups[1]).toBe(data.groups[1]);
+    expect(shown.groups[2]).toBe(data.groups[2]);
+    expect(changedSince({ name: "Alice", emails: [] }, { name: "Alice" })).toEqual([]);
+    expect(changedSince({ name: "Alice" }, { name: "Alice", note: "x" })).toEqual(["note"]);
+  });
+
+  it("describes the queue for the shell's sync status", () => {
+    const storage = new MemoryIntentStorage();
+    const outbox = new ContactsOutbox(storage, OUTBOX);
+    const before = Date.now();
+    outbox.queueCreate(`${ROOT}a.ttl`, { name: "Ann" });
+    outbox.queueUpdate(ALICE, { note: "x" }, { name: "Alice" });
+    outbox.queueUpdate(`${ROOT}b.ttl`, { name: "Bea" }, { name: "B" });
+    outbox.queueLabel(`${ROOT}c.ttl`, `${FRIENDS}#this`, true);
+    outbox.queueLabel(`${ROOT}d.ttl`, `${FRIENDS}#this`, true);
+    outbox.queueDelete(`${ROOT}e.ttl`, { name: "Eve" });
+    const items = outbox.describe((url) => (url === `${ROOT}c.ttl` ? "Cy" : undefined));
+    expect(items.map((item) => item.label)).toEqual([
+      "Add “Ann”",
+      "Edit “Alice”",
+      "Edit “Bea”",
+      "Change labels of “Cy”",
+      "Change labels of “a contact”",
+      "Delete “Eve”",
+    ]);
+    for (const item of items) {
+      expect(item).toMatchObject({ where: "Contacts", state: "pending" });
+      expect(item.queuedAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    }
+    // An entry stored before queue times were kept shows when this queue was opened.
+    storage.setItem(
+      OUTBOX,
+      JSON.stringify([{ id: "1", kind: "label", url: "a", label: "g", add: true }]),
+    );
+    const older = new ContactsOutbox(storage, OUTBOX);
+    const [first] = older.describe(() => "A");
+    expect(older.describe(() => "A")[0]?.queuedAt).toBe(first?.queuedAt);
+    storage.setItem(
+      OUTBOX,
+      JSON.stringify([{ id: "1", kind: "label", url: "a", label: "g", add: true, at: 5 }]),
+    );
+    expect(older.list()).toEqual([]);
   });
 
   it("an add replaces an earlier add of the same document, and emptying removes the key", () => {
@@ -894,6 +1089,14 @@ describe("Contacts outbox storage", () => {
     expect(replayFailure(new RdfFetchError("parse"))).toBe("refused");
     expect(replayFailure(new PartialWriteError([ALICE], write(503)))).toBe("retry");
     expect(replayFailure(new PartialWriteError([ALICE], write(400)))).toBe("refused");
+    // A timed-out or aborted write may have landed: retried, never certainly refused (L9).
+    expect(replayFailure(new DOMException("t", "TimeoutError"))).toBe("retry");
+    expect(replayFailure(new DOMException("a", "AbortError"))).toBe("retry");
+    expect(replayFailure(new PartialWriteError([ALICE], new DOMException("a", "AbortError")))).toBe(
+      "retry",
+    );
+    expect(replayFailure(new DOMException("x", "NotFoundError"))).toBe("refused");
+    expect(replayFailure("not an error")).toBe("refused");
     expect(replayFailure(new IntentConflictError(write(412)))).toBe("conflict");
     expect(replayFailure(new OfflineChangeConflict("A", "deleted"))).toBe("conflict");
     // Only a request that could not reach the pod waits; any other error drops the change.
@@ -931,5 +1134,566 @@ describe("Contacts outbox storage", () => {
 
   it("names its conflicts for the user", () => {
     expect(writeMessage(new OfflineChangeConflict("Zed", "changed"))).toContain("“Zed”");
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("Contacts offline delete", () => {
+  const trash = `${ROOT}contacts/.trash/`;
+  const trashed = (pod: { files: Map<string, { body: string }> }) =>
+    [...pod.files].filter(([url]) => url.startsWith(trash) && !url.endsWith("/"));
+  const friends = `${FRIENDS}#this`;
+  const members = (controller: ContactsController) =>
+    controller.getSnapshot().data.groups.find((g) => g.url === FRIENDS)?.data.members ?? [];
+
+  it("queues a delete offline, hides the contact from lists and labels, and trashes it on reconnect", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors, deleted } = await outboxSetup();
+    await goOffline();
+    const writes = pod.writes.length;
+    const token = await controller.delete(ALICE_ID);
+    expect(token).toEqual({ queued: outbox.list()[0]?.id, url: ALICE });
+    expect(deleted).toHaveBeenCalledWith(token);
+    expect(outbox.list()[0]).toMatchObject({
+      kind: "delete",
+      url: ALICE,
+      snapshot: { name: "Alice", note: "Met at Solid" },
+    });
+    expect(person(controller, ALICE)).toBeUndefined();
+    expect(members(controller)).toEqual([]);
+    expect(controller.getSnapshot().queued).toBe(1);
+    expect(controller.queuedItems().map((item) => item.label)).toEqual(["Delete “Alice”"]);
+    expect(pod.writes).toHaveLength(writes);
+
+    await reconnect();
+    expect(controller.queuedItems()).toEqual([]);
+    expect(outbox.list()).toEqual([]);
+    expect(pod.files.has(ALICE)).toBe(false);
+    expect(podText(pod, PEOPLE)).not.toContain("alice.ttl");
+    expect(podText(pod, FRIENDS)).not.toContain("alice.ttl");
+    expect(trashed(pod)).toHaveLength(1);
+    expect(trashed(pod)[0]?.[1].body).toContain("Met at Solid");
+    // The saved delete offers the trash's own undo.
+    expect(deleted).toHaveBeenLastCalledWith(
+      expect.objectContaining({ trash: trashed(pod)[0]?.[0] }),
+    );
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("saves earlier queued edits first, so the trash keeps them, and later label changes after it", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Last words" });
+    const id = await controller.create({ name: "Newcomer Nia" });
+    await controller.delete(ALICE_ID);
+    // The label's document was changed by the delete: the label change reloads it first.
+    await controller.setLabel(id, friends, true);
+    expect(outbox.list().map((entry) => entry.kind)).toEqual([
+      "update",
+      "create",
+      "delete",
+      "label",
+    ]);
+    expect(members(controller)).toEqual([id]);
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(trashed(pod)[0]?.[1].body).toContain("Last words");
+    expect(podText(pod, FRIENDS)).toContain(id.replace("#this", ""));
+    expect(podText(pod, FRIENDS)).not.toContain("alice.ttl");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("trashes a contact that was added offline after saving it", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    const id = await controller.create({ name: "Brief Bea" });
+    await controller.delete(id);
+    expect(person(controller, id.replace("#this", ""))).toBeUndefined();
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(pod.files.has(id.replace("#this", ""))).toBe(false);
+    expect(trashed(pod)[0]?.[1].body).toContain("Brief Bea");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("does not trash a contact changed elsewhere meanwhile, and says so", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.delete(ALICE_ID);
+    pod.seed(ALICE, podText(pod, ALICE).replace("Met at Solid", "Changed elsewhere"), '"9"');
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(pod.files.has(ALICE)).toBe(true);
+    expect(trashed(pod)).toEqual([]);
+    expect(person(controller, ALICE)?.note).toBe("Changed elsewhere");
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: it was changed elsewhere meanwhile.",
+    );
+  });
+
+  it("skips a delete of a contact already deleted elsewhere, quietly", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.delete(ALICE_ID);
+    pod.seed(PEOPLE, "");
+    const writes = pod.writes.length;
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(pod.writes).toHaveLength(writes);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("retries a refusal that may pass, then drops the delete and names the contact", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.delete(ALICE_ID);
+    pod.fail = (_url, method) =>
+      method === "GET" ? undefined : new Response(null, { status: 503 });
+    await reconnect();
+    for (let attempt = 1; attempt < MAX_REPLAY_ATTEMPTS; attempt++) {
+      await vi.waitFor(() => expect(outbox.list()[0]?.attempts).toBe(attempt));
+      expect(person(controller, ALICE)).toBeUndefined();
+      await controller.refresh();
+    }
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: your storage kept refusing it.",
+    );
+    expect(person(controller, ALICE)?.name).toBe("Alice");
+  });
+
+  it("drops a delete the pod forbids, and keeps one that cannot reach the pod", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.delete(ALICE_ID);
+    const fetch = pod.fetch;
+    pod.fetch = async (input, init) => {
+      if ((init?.method ?? "GET") !== "GET") throw offlineError();
+      return fetch(input, init);
+    };
+    await reconnect();
+    expect(outbox.list()).toHaveLength(1);
+    expect(outbox.list()[0]?.attempts).toBeUndefined();
+    expect(errors).not.toHaveBeenCalled();
+    pod.fetch = fetch;
+    pod.fail = (_url, method) =>
+      method === "GET" ? undefined : new Response(null, { status: 403 });
+    await controller.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: you can't change this address book any more.",
+    );
+    expect(pod.files.has(ALICE)).toBe(true);
+  });
+
+  it("undoes a queued delete before it is saved, and says when it no longer can", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    const token = await controller.delete(ALICE_ID);
+    await controller.undo(token);
+    expect(outbox.list()).toEqual([]);
+    expect(person(controller, ALICE)?.name).toBe("Alice");
+    expect(members(controller)).toEqual([ALICE_ID]);
+    const writes = pod.writes.length;
+    await reconnect();
+    expect(pod.writes).toHaveLength(writes);
+    // Undone already: the contact is there, so there is nothing more to undo.
+    await controller.undo(token);
+    expect(pod.writes).toHaveLength(writes);
+    expect(errors).not.toHaveBeenCalled();
+    // Gone meanwhile, but not to Trash: say so.
+    pod.seed(PEOPLE, "");
+    pod.files.delete(ALICE);
+    await expect(controller.undo(token)).rejects.toThrow("can't be undone");
+    expect(errors).toHaveBeenCalledWith(
+      "This delete can't be undone: the contact is no longer in your contacts or in Trash.",
+    );
+  });
+  it("says nothing more when Undo finds a queued delete that was not saved (changed elsewhere)", async () => {
+    const { controller, pod, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    const token = await controller.delete(ALICE_ID);
+    pod.seed(ALICE, podText(pod, ALICE).replace("Met at Solid", "Changed elsewhere"), '"9"');
+    await reconnect();
+    await controller.undo(token);
+    expect(person(controller, ALICE)?.note).toBe("Changed elsewhere");
+    // Only the conflict is reported: nothing was trashed, so there is no Trash to point to.
+    expect(errors).toHaveBeenCalledOnce();
+    expect(errors).toHaveBeenCalledWith(
+      "Your offline change to “Alice” wasn't saved: it was changed elsewhere meanwhile.",
+    );
+  });
+
+  it("undoes a queued delete from Trash once it is saved, or waits for one being saved", async () => {
+    const { controller, pod, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    const token = await controller.delete(ALICE_ID);
+    await reconnect();
+    expect(pod.files.has(ALICE)).toBe(false);
+    await controller.undo(token);
+    expect(pod.files.has(ALICE)).toBe(true);
+    expect(trashed(pod)).toEqual([]);
+    expect(person(controller, ALICE)?.name).toBe("Alice");
+    // The trash token is used once: a second undo finds the contact back, and does nothing.
+    const writes = pod.writes.length;
+    await controller.undo(token);
+    expect(pod.writes).toHaveLength(writes);
+
+    await goOffline();
+    const again = await controller.delete(ALICE_ID);
+    const fetch = pod.fetch;
+    let release = () => {};
+    let held = false;
+    pod.fetch = async (input, init) => {
+      if ((init?.method ?? "GET") !== "GET" && !held) {
+        held = true;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      return fetch(input, init);
+    };
+    const back = reconnect();
+    await vi.waitFor(() => expect(held).toBe(true));
+    const undone = controller.undo(again);
+    release();
+    await back;
+    await undone;
+    expect(pod.files.has(ALICE)).toBe(true);
+    expect(trashed(pod)).toEqual([]);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("counts a queued delete, and discards it on request", async () => {
+    const storage = new MemoryIntentStorage();
+    const { controller, outbox, goOffline } = await outboxSetup(storage);
+    await goOffline();
+    await controller.delete(ALICE_ID);
+    expect(countQueuedContactChanges(WEBID, storage)).toBe(1);
+    controller.discardQueued();
+    expect(outbox.list()).toEqual([]);
+    expect(person(controller, ALICE)?.name).toBe("Alice");
+  });
+});
+
+describe("Contacts queued delete across tabs", () => {
+  const trash = `${ROOT}contacts/.trash/`;
+  const trashed = (pod: { files: Map<string, { body: string }> }) =>
+    [...pod.files].filter(([url]) => url.startsWith(trash) && !url.endsWith("/"));
+
+  /** Tab A (idle, online) and tab B, which queues a delete offline and then saves it held. */
+  async function twoTabs() {
+    const storage = new MemoryIntentStorage();
+    const a = await outboxSetup(storage);
+    listContainers(a.pod);
+    const link = { offline: false };
+    const gate: { held: boolean; release: () => void; answer?: () => never } = {
+      held: false,
+      release: () => {},
+    };
+    let holding = false;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (link.offline) throw offlineError();
+      if ((init?.method ?? "GET") !== "GET" && holding) {
+        holding = false;
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+          gate.held = true;
+        });
+        gate.answer?.();
+      }
+      return a.pod.fetch(input, init);
+    };
+    const errors = vi.fn();
+    const outbox = new ContactsOutbox(storage, OUTBOX);
+    const b = new ContactsController(
+      fetch,
+      ROOT,
+      WEBID,
+      errors,
+      () => new MemoryIntentStorage(),
+      () => {},
+      new ContactsReadCache(new MemoryIntentStorage(), KEY, { offline: () => link.offline }),
+      outbox,
+    );
+    await b.refresh();
+    link.offline = true;
+    await b.refresh();
+    const token = await b.delete(ALICE_ID);
+    /** B reconnects and starts saving the delete; its first write waits for `gate.release`. */
+    const save = async () => {
+      holding = true;
+      link.offline = false;
+      await b.refresh();
+      await vi.waitFor(() => expect(gate.held).toBe(true));
+    };
+    const settled = () => vi.waitFor(() => expect(b.getSnapshot().saving).toBe(false));
+    return { a, b, errors, gate, outbox, token, save, settled };
+  }
+
+  it("restores from Trash a delete another tab was saving when Undo was pressed", async () => {
+    const { a, errors, gate, outbox, token, save, settled } = await twoTabs();
+    await save();
+    const undone = a.controller.undo(token);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Undo waits for the other tab instead of reporting a success that isn't one.
+    expect(outbox.list()).toHaveLength(1);
+    gate.release();
+    await undone;
+    await settled();
+    expect(a.pod.files.has(ALICE)).toBe(true);
+    expect(trashed(a.pod)).toEqual([]);
+    expect(person(a.controller, ALICE)?.name).toBe("Alice");
+    expect(outbox.list()).toEqual([]);
+    expect(a.errors).not.toHaveBeenCalled();
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("tells Undo to restore from Trash when another tab's save takes too long (r11 L3)", async () => {
+    const { a, errors, gate, outbox, token, save, settled } = await twoTabs();
+    (a.controller as unknown as { entryLockWait: number }).entryLockWait = 20;
+    await save();
+    await expect(a.controller.undo(token)).rejects.toThrow(UNDO_STILL_SAVING);
+    expect(a.errors).toHaveBeenCalledExactlyOnceWith(UNDO_STILL_SAVING);
+    expect(outbox.list()).toHaveLength(1);
+    gate.release();
+    await settled();
+    expect(trashed(a.pod)).toHaveLength(1);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("takes the delete out of the queue when the other tab kept it for later", async () => {
+    const { a, errors, gate, outbox, token, save } = await twoTabs();
+    await save();
+    gate.answer = () => {
+      throw offlineError();
+    };
+    const undone = a.controller.undo(token);
+    gate.release();
+    await undone;
+    expect(outbox.list()).toEqual([]);
+    expect(a.pod.files.has(ALICE)).toBe(true);
+    expect(trashed(a.pod)).toEqual([]);
+    expect(a.errors).not.toHaveBeenCalled();
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("skips a change another tab takes out of the queue while this tab waits to save it", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    const token = (await controller.delete(ALICE_ID)) as QueuedDeleteToken;
+    // Another tab holds the change (its Undo), and takes it out of the queue.
+    let release = () => {};
+    let locked = () => {};
+    const holding = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const other = navigator.locks.request(`${OUTBOX}\u0000${token.queued}`, async () => {
+      locked();
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      outbox.remove(token.queued);
+      // The storage event tells this tab.
+      controller.outboxChanged();
+    });
+    await holding;
+    const writes = pod.writes.length;
+    const back = reconnect();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    await other;
+    await back;
+    await vi.waitFor(() => expect(controller.getSnapshot().saving).toBe(false));
+    expect(outbox.list()).toEqual([]);
+    expect(pod.writes).toHaveLength(writes);
+    expect(person(controller, ALICE)?.name).toBe("Alice");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("leaves a change saved by another tab to its reload, and queues edits behind it", async () => {
+    const storage = new MemoryIntentStorage();
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup(storage);
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "First" });
+    // Another tab saved it and closed before reloading.
+    pod.seed(ALICE, podText(pod, ALICE).replace("Met at Solid", "First"), '"8"');
+    outbox.markSaved(outbox.list()[0] as OutboxEntry);
+    await controller.update(ALICE_ID, { note: "Second" });
+    expect(outbox.list()).toHaveLength(2);
+    expect(outbox.list()[0]).toMatchObject({ saved: true, patch: { note: "First" } });
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(person(controller, ALICE)?.note).toBe("Second");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("saves an edit another tab folds into a change while it is written (r11 L1)", async () => {
+    const storage = new MemoryIntentStorage();
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup(storage);
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "First" });
+    const other = new ContactsOutbox(storage, OUTBOX);
+    const update = controller.model.updateContact.bind(controller.model);
+    vi.spyOn(controller.model, "updateContact").mockImplementationOnce(async (...args) => {
+      // Another tab's edit folds into the change this tab is writing.
+      const shown = person(controller, ALICE) as ContactData;
+      other.queueUpdate(ALICE, { organization: "Acme", note: "Second" }, shown);
+      return update(...args);
+    });
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, ALICE)).toContain("Acme");
+    expect(podText(pod, ALICE)).toContain("Second");
+    expect(person(controller, ALICE)).toMatchObject({ organization: "Acme", note: "Second" });
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("saves an edit another tab folds into an add while it is written (r11 L1)", async () => {
+    const storage = new MemoryIntentStorage();
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup(storage);
+    await goOffline();
+    const url = (await controller.create({ name: "Offline Olly" })).replace(/#this$/, "");
+    const other = new ContactsOutbox(storage, OUTBOX);
+    const plan = controller.model.planContact.bind(controller.model);
+    vi.spyOn(controller.model, "planContact").mockImplementationOnce(async (...args) => {
+      other.queueUpdate(url, { note: "Folded" }, { name: "Offline Olly" });
+      return plan(...args);
+    });
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, url)).toContain("Folded");
+    expect(person(controller, url)).toMatchObject({ name: "Offline Olly", note: "Folded" });
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("keeps a folded change queued as an edit of what is still unsaved (r11 L1)", () => {
+    const outbox = new ContactsOutbox(new MemoryIntentStorage(), OUTBOX);
+    // A change no longer queued (a sign-out discard) has nothing left to save.
+    const gone: OutboxEntry = { id: "x", kind: "label", url: "a", label: "g", add: true };
+    expect(outbox.markSaved(gone)).toBe(true);
+    expect(outbox.list()).toEqual([]);
+    outbox.queueCreate("a", { name: "A", note: "n" });
+    const add = outbox.list()[0] as OutboxEntry;
+    // Other queued changes are left as they are.
+    outbox.queueLabel("b", "g", true);
+    const label = outbox.list()[1] as OutboxEntry;
+    outbox.queueUpdate("a", { name: "B", emails: ["mailto:b@example.org"] }, { name: "A" });
+    expect(outbox.markSaved(add)).toBe(false);
+    expect(outbox.list()).toEqual([
+      {
+        id: add.id,
+        kind: "update",
+        url: "a",
+        at: add.at,
+        patch: { name: "B", emails: ["mailto:b@example.org"] },
+        base: { name: "A", emails: null },
+      },
+      label,
+    ]);
+    // An edit's later fold keeps its fields, now based on what was written.
+    const edit = outbox.list()[0] as OutboxEntry;
+    outbox.attempt(edit.id);
+    const counted = outbox.list()[0] as OutboxEntry;
+    outbox.queueUpdate("a", { note: "m" }, { name: "B", note: "n" });
+    expect(outbox.markSaved(counted)).toBe(false);
+    expect(outbox.list()).toEqual([
+      {
+        id: add.id,
+        kind: "update",
+        url: "a",
+        at: add.at,
+        patch: { name: "B", emails: ["mailto:b@example.org"], note: "m" },
+        base: { name: "B", emails: ["mailto:b@example.org"], note: "n" },
+      },
+      label,
+    ]);
+    // Unchanged since it was written: marked saved.
+    expect(outbox.markSaved(outbox.list()[0] as OutboxEntry)).toBe(true);
+    expect(outbox.list()[0]?.saved).toBe(true);
+  });
+
+  it("stops a pass while another tab holds a change too long, and saves it later (r11 L3)", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    await controller.update(ALICE_ID, { note: "Held" });
+    (controller as unknown as { entryLockWait: number }).entryLockWait = 20;
+    const id = (outbox.list()[0] as OutboxEntry).id;
+    let release = () => {};
+    let locked = () => {};
+    const holding = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const other = navigator.locks.request(`${OUTBOX}\u0000${id}`, async () => {
+      locked();
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    });
+    await holding;
+    await reconnect();
+    // Past the wait, the pass gives up on it and keeps it queued.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(controller.getSnapshot().saving).toBe(false);
+    expect(outbox.list()).toHaveLength(1);
+    expect(podText(pod, ALICE)).not.toContain("Held");
+    release();
+    await other;
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(podText(pod, ALICE)).toContain("Held");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("works without Web Locks", async () => {
+    vi.stubGlobal("navigator", {});
+    try {
+      const { controller, outbox, goOffline, reconnect, errors } = await outboxSetup();
+      await goOffline();
+      const token = await controller.delete(ALICE_ID);
+      await controller.undo(token);
+      expect(outbox.list()).toEqual([]);
+      await controller.delete(ALICE_ID);
+      await reconnect();
+      expect(outbox.list()).toEqual([]);
+      expect(person(controller, ALICE)).toBeUndefined();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("forgets saved deletes' trash tokens once no Undo can ask for them", async () => {
+    const { controller, pod, goOffline, reconnect, errors } = await outboxSetup();
+    listContainers(pod);
+    await goOffline();
+    const id = await controller.create({ name: "Brief Bea" });
+    await reconnect();
+    await goOffline();
+    const first = await controller.delete(ALICE_ID);
+    await controller.delete(id);
+    let offset = 0;
+    const real = Date.now.bind(Date);
+    const now = vi.spyOn(Date, "now").mockImplementation(() => real() + offset);
+    let trashWrites = 0;
+    pod.fail = (url, method) => {
+      if (method === "PUT" && url.startsWith(trash) && ++trashWrites === 2)
+        offset = REPLAYED_DELETE_TTL + 1;
+      return undefined;
+    };
+    await reconnect();
+    now.mockRestore();
+    const kept = (controller as unknown as { replayedDeletes: Map<string, unknown> })
+      .replayedDeletes;
+    expect(kept.size).toBe(1);
+    expect(kept.has((first as QueuedDeleteToken).queued)).toBe(false);
+    // Undo still finds the contact in Trash.
+    await controller.undo(first);
+    expect(person(controller, ALICE)?.name).toBe("Alice");
+    expect(errors).not.toHaveBeenCalled();
+    // A recent token is kept next to a new one.
+    await goOffline();
+    await controller.delete(ALICE_ID);
+    await reconnect();
+    expect(kept.size).toBe(2);
   });
 });

@@ -710,17 +710,22 @@ export function parseShapes(
 
   // Reject hostile logical graphs before the general blank-node identity refinement.
   // Anchored shapes/properties are already named; expression/list nodes stay blank here.
-  shapeInvariants({
-    nodeShapes,
-    quads: quads.map((q) =>
-      DataFactory.quad(
-        rewriteTerm(q.subject, skolem, pathRoots) as Quad_Subject,
-        q.predicate,
-        rewriteTerm(q.object, skolem, pathRoots) as Quad_Object,
-        q.graph,
+  // Property-level sh:hasValue checks are semantic, not structural: admission reports them
+  // with every other diagnostic and compilation rejects them (sst-mrmf).
+  shapeInvariants(
+    {
+      nodeShapes,
+      quads: quads.map((q) =>
+        DataFactory.quad(
+          rewriteTerm(q.subject, skolem, pathRoots) as Quad_Subject,
+          q.predicate,
+          rewriteTerm(q.object, skolem, pathRoots) as Quad_Object,
+          q.graph,
+        ),
       ),
-    ),
-  });
+    },
+    [],
+  );
 
   // Any remaining blank nodes (e.g. nested lists) get a deterministic skolem by a
   // canonical key over the triples they participate in.

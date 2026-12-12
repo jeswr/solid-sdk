@@ -65,8 +65,9 @@ export const MAX_PROSE_REPLY_BYTES = 32_768;
 /** The proposal record's approval preview limit (agent-channels MAX_PREVIEW_LENGTH). */
 export const APPROVAL_PREVIEW_LIMIT = 16_384;
 /**
- * Room the approval preview keeps for everything but the reply text: the signed envelope's
- * other fields, the carriage headings and the gate summary's other fields.
+ * Room the approval preview keeps for everything but the reply text: the channel's destination
+ * section, the signed envelope's other fields, the carriage headings and the gate summary's
+ * other fields.
  */
 const PREVIEW_RESERVE = 4_096;
 type Admission = { readonly digest: string; readonly conversation: string };

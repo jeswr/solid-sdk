@@ -1,5 +1,22 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// Fixed run constants live here, not in real-suite-server.mjs, so the driver (and its
+// --collect-logcat mode) can import them without loading the Community Solid Server (sst-xk0w).
+// An IP-literal host, not localhost: bundled builds refuse every localhost origin other than the
+// app's own https://localhost (SuiteWebViewClient.isOtherLocalOrigin), so CSS cannot share the name.
+export const ORIGIN = "https://127.0.0.1:8443";
+export const CLIENT_ID = `${ORIGIN}/.well-known/solid-client-id-mobile.jsonld`;
+export const PRIVATE_BODY = 'MOB-07 private resource\nExact bytes: quotes " and unicode café.\n';
+
+/**
+ * Whether a client identifier document read came from CSS itself (sst-vum9). CSS 7.2 dereferences
+ * client identifiers with cross-fetch, whose Node ponyfill is node-fetch 2 and sends its fixed
+ * user agent; a browser, WebView or the harness's own undici fetch sends another one.
+ */
+export function isCssClientDocumentRead(userAgent: unknown): boolean {
+  return typeof userAgent === "string" && userAgent.startsWith("node-fetch/");
+}
+
 /** Evidence contains public observations only, never protocol messages or credentials. */
 export interface LoginEvidence {
   customTab: boolean;
@@ -154,18 +171,46 @@ export function checkShare(observed: ShareObservation, expected: string): string
   return failures;
 }
 
-/** Android activity diagnostics may contain callback URLs. Drop whole sensitive lines. */
+// URLs in Android, WebView and Capacitor output. Queries and fragments can carry OAuth codes,
+// state or challenges, and userinfo can carry credentials: those parts are cut, the rest kept.
+const LOG_URL =
+  /\b(?:https?|wss?|org\.jeswr\.suite|content|file|intent|capacitor):\/\/?[^\s"'<>]*/gi;
+const LOG_UUID = /[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/gi;
+const SENSITIVE_LINE =
+  /(?:authorization|dpop|token|password|secret|cookie|code=|state=|@example\.com|eyJ[a-zA-Z0-9_-]*\.)/i;
+
+function redactLogUrl(url: string): string {
+  const cut = url.search(/[?#]/);
+  const base = (cut < 0 ? url : url.slice(0, cut)).replace(/^([a-z.]+:\/\/?)[^/@]*@/i, "$1");
+  return cut < 0 ? base : `${base}[query redacted]`;
+}
+
+/**
+ * Android activity diagnostics may contain callback URLs (sst-hrfd). URLs keep their scheme, host
+ * and path but lose userinfo, query and fragment; UUIDs (the disposable account name) are masked.
+ * A line that still names a credential, or holds one of this run's secrets, is dropped whole.
+ */
 export function redactLogcat(input: string, secrets: readonly string[] = []): string {
   return input
     .split(/\r?\n/)
-    .map((line) =>
-      /(?:https?:\/\/|org\.jeswr\.suite:\/|authorization|dpop|token|password|secret|cookie|code=|state=|@example\.com|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|eyJ[a-zA-Z0-9_-]*\.)/i.test(
-        line,
-      ) || secrets.some((secret) => secret.length > 0 && line.includes(secret))
-        ? "[redacted sensitive log line]"
-        : line,
-    )
+    .map((line) => {
+      if (secrets.some((secret) => secret.length > 0 && line.includes(secret)))
+        return "[redacted sensitive log line]";
+      const stripped = line.replace(LOG_URL, redactLogUrl).replace(LOG_UUID, "[uuid]");
+      return SENSITIVE_LINE.test(stripped) ? "[redacted sensitive log line]" : stripped;
+    })
     .join("\n");
+}
+
+/** The fixed label for a pod server child that exits unasked (sst-agvy): exit code or signal only. */
+export function serverExitLabel(code: number | null, signal: string | null): string {
+  const how =
+    typeof signal === "string" && /^SIG[A-Z0-9]+$/.test(signal)
+      ? signal
+      : Number.isInteger(code)
+        ? `code ${code}`
+        : "unknown status";
+  return `Pod server exited unexpectedly (${how})`;
 }
 
 export function reportStatus(steps: readonly { status: string }[]): "passed" | "failed" {

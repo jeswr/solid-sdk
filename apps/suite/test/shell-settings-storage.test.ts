@@ -90,6 +90,15 @@ describe("clearing saved copies", () => {
     const kept = (notes: number, noteChanges: number, contacts: number) =>
       keptChangesMessage({ notes, noteChanges, contacts });
     expect(kept(0, 0, 0)).toBe("");
+    // Unsent Chat messages, counted by the sign-out notice (review M2).
+    const chat = (count: number) =>
+      keptChangesMessage({ notes: 0, noteChanges: 0, contacts: 0, chat: count });
+    expect(chat(1)).toBe(
+      "1 unsent Chat message is still waiting to be saved and will stay on this device.",
+    );
+    expect(chat(2)).toBe(
+      "2 unsent Chat messages are still waiting to be saved and will stay on this device.",
+    );
     expect(kept(1, 0, 0)).toBe(
       "1 note you made offline is still waiting to be saved and will stay on this device.",
     );

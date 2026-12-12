@@ -41,6 +41,17 @@ const FIELD_KEYS = new Set([
 ]);
 /** Validate designer descriptors by admitting their emitted graph through the same compiler. */
 export function formToShapes(form: FormModel): Store {
+  try {
+    return emitShapes(form);
+  } catch (error) {
+    if (error instanceof FormAdmissionError) throw error;
+    // A malformed descriptor (a missing group IRI, a literal term without a datatype, a
+    // BigInt in a shared shape) is an admission failure, not an arbitrary TypeError.
+    const shape = typeof form?.shape === "string" ? form.shape : "";
+    throw new FormAdmissionError("descriptor", shape, "invalid designer descriptor");
+  }
+}
+function emitShapes(form: FormModel): Store {
   const store = withPrefixes(new Store(), checkedPrefixes(form.prefixes));
   const visited = new Map<string, FormModel>();
   let fields = 0;
@@ -135,8 +146,14 @@ export function formToShapes(form: FormModel): Store {
       addText(`${SH}description`, field.description);
       addText(`${SH}message`, field.message);
       addText(`${SH}pattern`, field.pattern);
-      const severity = { violation: "Violation", warning: "Warning", info: "Info" }[field.severity];
-      if (!severity) fail(`${SH}severity`);
+      const severities: Record<string, string> = {
+        violation: "Violation",
+        warning: "Warning",
+        info: "Info",
+      };
+      if (typeof field.severity !== "string" || !Object.hasOwn(severities, field.severity))
+        fail(`${SH}severity`);
+      const severity = severities[field.severity];
       addIri("severity", SH + severity);
       for (const component of [
         "minCount",

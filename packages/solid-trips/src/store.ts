@@ -233,6 +233,17 @@ export function createTripsStore(ports: StorePorts) {
     } while (cursor);
     return [...urls];
   }
+  /**
+   * Document versions read while they or their folder were not verified owner-only. Someone
+   * else could have written such a version, so it stays untrusted for this store's lifetime even
+   * once the folder verifies private again; a new version (a fresh write) is judged afresh.
+   */
+  const tainted = new Set<string>();
+  function trusted(url: string, etag: string | null, verified: boolean) {
+    const key = `${etag ?? ""} ${url}`;
+    if (!verified) tainted.add(key);
+    return verified && !tainted.has(key);
+  }
   /** A direct child of `reservations/` (not a deeper or merely prefixed path). */
   const isManualDocument = (url: string) =>
     manualExists && url !== manual && new URL(".", url).href === manual;
@@ -243,7 +254,8 @@ export function createTripsStore(ports: StorePorts) {
    * check is bounded by the load signal. Trip documents' folder never holds trusted bookings.
    */
   function trustCheck(signal: AbortSignal) {
-    const containers = new Map<string, Promise<boolean>>();
+    const containers = new Map<string, Promise<true | { error: unknown }>>();
+    /** Resolves to `true`, or to the verification failure (any failure means "not trusted"). */
     const bounded = (check: Promise<void>) => {
       let onAbort = () => {};
       const aborted = new Promise<never>((_, reject) => {
@@ -251,32 +263,35 @@ export function createTripsStore(ports: StorePorts) {
         if (signal.aborted) onAbort();
         else signal.addEventListener("abort", onAbort, { once: true });
       });
-      return Promise.race([check.then(() => true), aborted])
-        .catch((error) => {
+      return Promise.race([check.then(() => true as const), aborted])
+        .catch((error: unknown) => {
           if (signal.aborted) throw error;
-          return false;
+          return { error };
         })
         .finally(() => signal.removeEventListener("abort", onAbort));
     };
-    /** Verified once per load; also refreshes `sharedFolders` for `reservations/`. */
+    /** Verified once per load; also refreshes `sharedFolders` for `reservations/`. Only a
+     * definite sharing finding marks the folder shared: a transport or parsing error while
+     * verifying distrusts its bookings but leaves the last verified state as it was. */
     const container = async (url: string) => {
       let ok = containers.get(url);
       if (!ok) {
         ok = bounded(protect(url, true, false));
         containers.set(url, ok);
       }
-      const containerOk = await ok;
+      const outcome = await ok;
       if (url === manual) {
-        if (containerOk) unprivate.delete(manual);
-        else unprivate.add(manual);
+        if (outcome === true) unprivate.delete(manual);
+        else if (outcome.error instanceof TripsPrivacyError && outcome.error.reason === "shared")
+          unprivate.add(manual);
       }
-      return containerOk;
+      return outcome === true;
     };
     const document = async (url: string) => {
       const parent = new URL(".", url).href;
       if (parent === base) return false;
       if (!(await container(parent))) return false;
-      return bounded(protect(url, false, false));
+      return (await bounded(protect(url, false, false))) === true;
     };
     return { container, document };
   }
@@ -309,8 +324,10 @@ export function createTripsStore(ports: StorePorts) {
     for (const url of docs) {
       try {
         const scoped = assertWithinPodScope(storage.root, url);
-        const verified = await trust.document(scoped);
-        const parsed = parseReservations((await read(scoped, signal)).dataset, scoped, {
+        const checked = await trust.document(scoped);
+        const { dataset, etag } = await read(scoped, signal);
+        const verified = trusted(scoped, etag, checked);
+        const parsed = parseReservations(dataset, scoped, {
           manual: verified && isManualDocument(scoped),
           untrusted: !verified,
         });
@@ -438,13 +455,15 @@ export function createTripsStore(ports: StorePorts) {
         const url = urls[at] as string;
         try {
           signal.throwIfAborted();
-          const { dataset } = await read(url, signal);
+          const { dataset, etag } = await read(url, signal);
           // Read in time but not verified in time: shown, unverified, never dropped or trusted.
-          const verified = await trust.document(url).catch(() => {
+          const checked = await trust.document(url).catch(() => {
             notice.capped = true;
             return false;
           });
-          parsed[at] = parseReservations(dataset, url, { untrusted: !verified });
+          parsed[at] = parseReservations(dataset, url, {
+            untrusted: !trusted(url, etag, checked),
+          });
         } catch {
           notice.skipped++;
           notice.capped ||= signal.aborted;
@@ -505,24 +524,43 @@ export function createTripsStore(ports: StorePorts) {
   };
 }
 export type TripsStore = ReturnType<typeof createTripsStore>;
+/**
+ * A trusted ACP dialect assertion, as for `checkOwnerOnly`. Supply it only from deployment
+ * configuration, never from the pod itself; without it an ACP pod fails closed.
+ */
+export type TripsAcpDialect = "css" | "ess";
 export async function openTripsStore(
   fetch: typeof globalThis.fetch,
   root: string,
   owner: string,
   demo = false,
+  options: { acpDialect?: TripsAcpDialect } = {},
 ): Promise<TripsStore> {
+  const { acpDialect } = options;
   const storage = demo
     ? createSolidBackend({ fetch, root })
     : (await createPodClient({ fetch, storage: root })).storage;
-  const { index, verifyPrivateIndex } = tripsTypeIndex(storage, fetch, owner, demo);
-  const verified = verifiedOwnerOnly(storage, owner, async (url, folder) => {
-    const result = await setGrants(
-      [url],
-      [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: "" }],
-      { fetch, webId: owner, root, kind: folder ? "folder" : "resource", ownOnly: true },
-    );
-    return !result.failed.length;
-  });
+  const { index, verifyPrivateIndex } = tripsTypeIndex(storage, fetch, owner, demo, acpDialect);
+  const verified = verifiedOwnerOnly(
+    storage,
+    owner,
+    async (url, folder) => {
+      const result = await setGrants(
+        [url],
+        [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: "" }],
+        {
+          fetch,
+          webId: owner,
+          root,
+          kind: folder ? "folder" : "resource",
+          ownOnly: true,
+          ...(acpDialect && { implementation: acpDialect }),
+        },
+      );
+      return !result.failed.length;
+    },
+    acpDialect,
+  );
   return createTripsStore({
     storage,
     index,
@@ -543,11 +581,16 @@ export function verifiedOwnerOnly(
   storage: StorageClient,
   owner: string,
   establish: (url: string, folder: boolean) => Promise<boolean>,
+  acpDialect?: TripsAcpDialect,
 ): StorePorts["protect"] {
   return async (url, folder, created) => {
     if (created && !(await establish(url, folder)))
       throw new TripsPrivacyError("Could not establish owner-only Trips storage", "unestablished");
-    if (!(await checkOwnerOnly({ storage, url, ownerWebId: owner })).private)
+    if (
+      !(
+        await checkOwnerOnly({ storage, url, ownerWebId: owner, ...(acpDialect && { acpDialect }) })
+      ).private
+    )
       throw created
         ? new TripsPrivacyError("Could not verify owner-only Trips storage", "unverified")
         : new TripsPrivacyError(

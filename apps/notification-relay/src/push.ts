@@ -23,7 +23,7 @@ import {
 } from "./push-validation.js";
 import type { ResourceIdentity } from "./resource-auth.js";
 import type { createWebhookVerifier } from "./signatures.js";
-import type { RelayStore } from "./store.js";
+import { type RelayStore, StoreUnavailableError } from "./store.js";
 
 export type { PushSink } from "./push-payload.js";
 
@@ -158,7 +158,9 @@ export function createPushApi(options: {
         if (!cleanup || (kind === "registrations" && request.headers.has("authorization"))) {
           try {
             identity = await options.authorize(request);
-          } catch {
+          } catch (error) {
+            // Replay-store outages answer 503 (retryable), not 401 (sst-qjfg).
+            if (error instanceof StoreUnavailableError) throw error;
             requirePush(cleanup, 401);
           }
         }

@@ -21,6 +21,11 @@ export interface OutboxItem {
   queuedAt: Date;
   state: "pending" | "failed";
   error?: string;
+  /**
+   * The app that queued it replays it itself (not the shell outbox): the sheet's Retry all does
+   * nothing for it, so it shows only when another waiting item can be retried.
+   */
+  appQueued?: boolean;
 }
 export interface SyncConflict {
   id: string;

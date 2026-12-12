@@ -41,6 +41,12 @@ function plugin() {
     remove: vi.fn<SecureStorePlugin["remove"]>().mockResolvedValue({}),
     clear: vi.fn<SecureStorePlugin["clear"]>().mockResolvedValue({}),
     cancel: vi.fn<SecureStorePlugin["cancel"]>().mockResolvedValue({}),
+    unlockPreference: vi
+      .fn<SecureStorePlugin["unlockPreference"]>()
+      .mockResolvedValue({ enabled: false }),
+    setUnlockPreference: vi
+      .fn<SecureStorePlugin["setUnlockPreference"]>()
+      .mockImplementation(async ({ enabled }) => ({ enabled })),
   };
 }
 
@@ -51,6 +57,56 @@ async function rejectsCode(promise: Promise<unknown>, code: SecureStoreErrorCode
   expect(error).toMatchObject({ name: "SecureStoreError", code, message: code });
   expect((error as Error).cause).toBeUndefined();
 }
+
+describe("native unlock preference (sst-72th)", () => {
+  test("reads and sets exactly one validated boolean", async () => {
+    const p = plugin();
+    const store = createSecureStore(p);
+    expect(await store.unlockPreference()).toBe(false);
+    p.unlockPreference.mockResolvedValueOnce({ enabled: true });
+    expect(await store.unlockPreference()).toBe(true);
+    expect(p.unlockPreference).toHaveBeenCalledWith();
+    expect(await store.setUnlockPreference(true)).toBe(true);
+    expect(await store.setUnlockPreference(false)).toBe(false);
+    expect(p.setUnlockPreference.mock.calls).toEqual([[{ enabled: true }], [{ enabled: false }]]);
+  });
+
+  test.each([
+    ...nonObjects,
+    {},
+    { enabled: "true" },
+    { enabled: 1 },
+    { enabled: true, extra: 1 },
+  ])("rejects a malformed native answer %j as failed", async (raw) => {
+    const p = plugin();
+    p.unlockPreference.mockResolvedValueOnce(raw as never);
+    p.setUnlockPreference.mockResolvedValueOnce(raw as never);
+    const store = createSecureStore(p);
+    await rejectsCode(store.unlockPreference(), "failed");
+    await rejectsCode(store.setUnlockPreference(true), "failed");
+  });
+
+  test("a native answer other than the requested value is a failed change", async () => {
+    const p = plugin();
+    p.setUnlockPreference.mockResolvedValueOnce({ enabled: true });
+    await rejectsCode(createSecureStore(p).setUnlockPreference(false), "failed");
+  });
+
+  test("rejects a non-boolean request without calling native code", async () => {
+    const p = plugin();
+    await rejectsCode(createSecureStore(p).setUnlockPreference("off" as never), "invalid");
+    expect(p.setUnlockPreference).not.toHaveBeenCalled();
+  });
+
+  test.each(codes)("maps a native %s refusal to its code", async (code) => {
+    const p = plugin();
+    p.setUnlockPreference.mockRejectedValueOnce({ code, message: "native detail" });
+    p.unlockPreference.mockRejectedValueOnce({ code });
+    const store = createSecureStore(p);
+    await rejectsCode(store.setUnlockPreference(false), code);
+    await rejectsCode(store.unlockPreference(), code);
+  });
+});
 
 describe("createSecureStore", () => {
   test("consumes exactly one validated boolean without origin or token arguments", async () => {

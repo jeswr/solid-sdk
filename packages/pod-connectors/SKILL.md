@@ -149,7 +149,7 @@ propagates no pod deletes: links are held as pending deletes and a second held r
 manual conflict. A missing manifest beside existing shards is `LinkManifestLostError`, never a
 new salt. Unsupported ACL discovery, absent
 strong validators (per item), incomplete listings and malformed links fail closed (a pod URL stored in two documents of one shard chain is
-malformed for `load()` and for a write that finds it in both documents); sub-containers and non-RDF members are
+malformed for `load()` and for a write that finds it in both documents; the only recourse is the explicit `links.repair()` / `ports.repairLinks`, README "Repairing a link stored twice": never weaken its refusals, merge fields of two copies, keep a baseline its copies disagree on, or make it implicit; its dry run must stay read-only; a link still `needsInbound` after the inbound pass gets no provider update, move or delete; while its pod resource is gone and it keeps a `lastSyncedHash`, only an unlinked resource move detection could pair with it (that hash, or a reference to its URL) is `deferred` instead of created, until its fetch works or a resource is back at its URL (README "The create hold"); never widen that hold to unrelated resources or to a link without a baseline); sub-containers and non-RDF members are
 skipped. Link shards: 64 HMAC-salted base shards of 128 records with overflow documents, a 50,000-link hard cap
 that skips (never throws), and tombstone GC after 30 days. Sync terms come from `CONNECTOR_SYNC` in `@jeswr/suite-vocab`.
 Canonical hashing is exact and complexity-capped, including blank nodes. Keep loser snapshots
@@ -408,8 +408,8 @@ text port stays bounded, and MAX_FILE_BYTES applies to non-streaming uploads onl
 Reuse `calendarEvents`, `personDocument`/`writeContactIndex`, Gmail's shared system-label map,
 `DriveMetadata`/`binaryType` and `createMailWriter`; do not fork their mapping/layouts.
 Escape every path segment with mail `pathId`, reject empty/dot/traversal/absolute paths,
-and keep Drive metadata in a separate tree from copied source files. Raw Records.json is
-unsupported; list unknown products on the report. Fit uses the existing ExerciseAction
+and keep Drive metadata in a separate tree from copied source files. Raw Records.json becomes derived stays
+(README "Raw location points"; never store the track or device; derive per device; window = each device's second to second-to-last accepted point, file-wide, so one edge record never widens it; prune only stays wholly inside it or re-derived and left out; only the window-opening device's head may continue a stored stay, and only one that began before the window); list unknown products on the report. Fit uses the existing ExerciseAction
 activity model with typed daily metrics. Synthetic fixtures only, including a generated
 >50 MiB stream and 100% branch coverage for reader/dispatch modules.
 

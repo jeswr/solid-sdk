@@ -3,16 +3,30 @@ name: pod-media-store
 description: Use when storing, listing, editing or deleting a binary plus its RDF description document in a Solid or LWS pod with @jeswr/pod-media-store, wiring its parse/build/locate callbacks, exposure check or delete journal, or maintaining this package.
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
 
 # @jeswr/pod-media-store
 
 Read README.md before changing this package. It is security critical: keep 100% statement, branch,
 function and line coverage (`vitest.config.ts` enforces it) and never auto-merge.
 
+### Read-only folder browser
+
+Use `store.listShards({ signal })` to get years with their month containers. Both have
+a `key` and a `url`; each year's `months` array includes the listed `yyyy/mm` keys.
+Call `store.list({ shard: month.url, limit, cursor, signal })` with the same month URL on
+each page. Use the URLs returned by discovery so equal LWS titles remain distinct. Empty
+libraries and years are valid. Propagate a failed listing, including a cycle, a page cap
+or an abort. The ordinary and scoped walks use the same candidate and skip rules.
+
+On LWS, `listShards()` trusts the server's year listing to identify month containers
+within the storage. Use those URLs for navigation. Make authorisation decisions
+independently of a URL's presence in the listing.
+
 Rules that must survive any change:
 
 - Storage I/O only through the public `StorageClient` (`createPodClient`); discovery only through
-  `@jeswr/pod-type-index`. No raw `fetch`, no quads, no regex over Turtle, no ACL writes. The caller injects
+  `@jeswr/pod-type-index`. No raw `fetch`, no quads, no regex over Turtle, no ACL writes. The generic media store caller injects
   `parse`, `build` and `locate`; if something needs RDF in `src`, stop and extend the caller's model instead.
 - Use the URL a create returned, except where the name is exact (Solid) and the URL is known before the create:
   the description at `<shard>/<hash>`, created atomically with its whole body. Never leave an empty description on
@@ -22,8 +36,18 @@ Rules that must survive any change:
   (age-gated, shard left alone when any description is unreadable) is the cleanup.
 - Every outcome is a `Result` with the closed error union. Messages, URLs with queries and credentials never
   appear in an error. An abort is `failed` / `aborted` and outranks other errors. No operation throws.
-- "Already exists" is success only after the existing bytes hash to the expected value and the existing
-  description parses and `locate`s that binary. Never overwrite what was found.
+- Verify an existing binary's SHA-256 before reusing it. Adopt a description only after it parses
+  and `locate`s the verified or newly uploaded binary. Preserve the adopted document.
+- For a successful `put`, `!existed` is equivalent to `descriptionStatus === "created"`.
+  Adopting a valid description gives `"adopted"`, including after losing the create race.
+  Filling a pre-existing empty Solid description on its ETag gives `"filled-shell"`. Both
+  report `existed: true`. `binaryCreated` records an observed main binary create independently.
+  A restored binary under either writer's description gives `"adopted"` and `binaryCreated: true`.
+  A verified `findByHash` hit gives `"adopted"` and `binaryCreated: false`.
+- `locate` may supply `attributedToWriter` from the parsed model's existing writer provenance.
+  Match an exact configured identifier. Return `undefined` for absent or ambiguous attribution.
+  Report attribution only for a validated, adopted description, including the winner of a race.
+  A creator claim cannot authorize deletion of a shared copy.
 - `remove` and `resumePending` delete the description first (conditional on its ETag, still locating the recorded
   binary), and media only after it is confirmed gone and not recreated. Media deletes are limited to the item's own
   shard, never a description-typed resource, never dot names, and on Solid only `<description name>[-thumb].<ext>`.
@@ -33,8 +57,10 @@ Rules that must survive any change:
   having listed or created the resource this session.
 - The journal, cursor, type index and descriptions are untrusted input. `resumePending` acts only inside the library.
 - Copies are shared: content-named media serve every record that saved the same bytes. A journalled delete must not
-  outlive that. `put` withdraws a copy's pending delete BEFORE any write on Solid (an adopted copy with a dead
-  journal fails closed with no orphans; a fresh one succeeds); everything on one copy (`put`, `remove`, `update`,
+  outlive that. On Solid, `put` attempts to withdraw a copy's pending delete before writing to the copy.
+  If withdrawal fails, adoption and shell fills fail closed. The shell stays empty for retry and the error
+  reports any binary created before finding the shell. A fresh description can still succeed.
+  Everything on one copy (`put`, `remove`, `update`,
   `attachThumbnail`, each `resumePending` entry, `withdrawPending`, each sweep candidate) runs under one per-store
   lock keyed by the canonical URL, which is released only when its queue drains (an aborted waiter never frees it).
   `resumePending` re-reads the journal entry before EACH destructive request, writes phase `deleted` right after
@@ -74,3 +100,36 @@ server such as CSS whose create responses carry no ETag). Run the put and remove
 re-run it after changing any storage call or status handling. `src/review.test.ts` holds the regressions for the independent review; mutate the adoption checks, the
 conditional-write validators, the containment and delete-scope checks and the exposure gate after edits and
 confirm tests fail.
+
+<!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
+## Project document store
+
+Use `openProjectDocumentStore` from `@jeswr/pod-media-store/documents` for mutable JSON
+projects. Pass the resolved media library URL, its storage client, type index and exposure
+probe. The store owns Turtle serialization and parsing through the
+`@jeswr/solid-creative-assets` project-document model. See the README for an example.
+
+- Mint a random ID on first copy, persist it and reuse it. The stable logical names hash
+  the storage root and ID. Validate members against that root and enforce the 2 MiB
+  UTF-8 JSON limit. Resolve content only through the project’s own listed sibling.
+- Updates require both strong ETags. Merge caller-owned fields into the approved model,
+  preserve omitted `creator` and `additionalType`, clear them on explicit null and treat
+  `hasPart` as a set. Rebuild the model and verify parsed fields after writes.
+- Keep the conditional journal until both halves are committed. A caller can retry with
+  identical inputs, or recover by ID or listed key. Reclaiming a journal checks its own
+  ETag. Compare the merged model and JSON with the target or base before releasing a
+  put journal. Limit escaped backups to 256 KiB and journal I/O to 264 KiB. Respect
+  the recorded start and last-progress times when deciding whether a writer has stopped.
+  Validate backups through the model and condition every repair on observed revisions.
+  On `rollbackSkipped`, immediately re-put local board state with fresh validators.
+  Defer all `hasPart`-based sweeps until the put succeeds.
+- List the directory once, reporting healthy, pending and damaged keys. Read summaries
+  with a JSON HEAD. A full get checks the pair and revalidates the negotiated RDF.
+- Apply the write exposure policy on both containers for put and backup restoration. Delete stays
+  available on exposed or unknown containers. Use a metadata-only journal for every delete.
+  Finish deletes whose surviving siblings match the base. Release a journal when the
+  gate refuses rollback. Delete JSON first, then RDF. LWS requires listed, bound children and conditional linkset updates.
+- BoardMirror and UI callers deleting a healthy board should pass `{ ifMatch: version }`
+  from the displayed revision. Bare `delete(id)` is a force-delete of the observed
+  revision. Reserve it for damaged boards after explicit user confirmation. Recovery
+  preserves a lone sibling when there is no journal.

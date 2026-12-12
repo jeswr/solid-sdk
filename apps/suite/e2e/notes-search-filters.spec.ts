@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, navigate, test } from "./fixtures/notes";
 
 test("Notes filters compose with text, include archives and survive reload and history", async ({
   page,
@@ -29,6 +29,10 @@ test("Notes filters compose with text, include archives and survive reload and h
   await card.hover();
   await card.getByRole("button", { name: "Archive note", exact: true }).click();
   await expect(card).toHaveCount(0);
+  // The card leaves before the move finishes and its colour follows the new address; a full
+  // navigation now would cut that short, so wait for the archived card in a client-side route.
+  await navigate(page, "Archive");
+  await expect(card).toHaveAttribute("data-note-colour", "blue");
 
   await page.goto("/notes/search");
   await page
@@ -52,6 +56,8 @@ test("Notes filters compose with text, include archives and survive reload and h
     "aria-live",
     "polite",
   );
+  // One note matches before the text applies too, so wait for the address to carry the text.
+  await expect(page).toHaveURL((url) => url.searchParams.get("q") === "milk");
   const query = new URL(page.url()).searchParams;
   expect(Object.fromEntries(query)).toEqual({ q: "milk", type: "lists", colour: "blue", label });
   await page.reload();

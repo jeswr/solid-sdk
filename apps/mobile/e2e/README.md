@@ -381,14 +381,20 @@ errors only for that certificate's SHA-256 SPKI; it does not disable web securit
 validation. This tests native auth with a local TLS service, not public CA deployment.
 The driver restores the original iOS plist, Capacitor Gradle files/config and Android debug
 network policy in `finally`, removes its temporary trust resource, forwards/reverse, Chrome
-flags, the sender app, CSS server and temporary key/APK directory, and stops both apps.
+flags, the sender app, CSS server and temporary key/APK directory, and stops both apps. It also
+deletes the diagnostics-enabled export (`apps/suite/www`, `www-bundled` and the Android
+`assets/public` copy) once the APK is built. A pod server that exits mid-run fails the current
+step as "Pod server exited unexpectedly" (exit code or signal), not as a timeout.
 It leaves the chosen browser and cleared app data on the disposable emulator.
 
 Reports contain public evidence and fixed failure labels only. CSS/subprocess output and CDP
 console/network events are never printed. Credentials enter only CSS's actual system-browser
 form; protocol values are never returned by CDP or written to the report. Failure logcat is
-redacted before writing `artifacts/logcat-real-suite.txt`; callback URLs, token/credential lines
-and disposable secrets are removed. The independent
+redacted before writing `artifacts/logcat-real-suite.txt`: URLs keep scheme, host and path but
+lose userinfo, query and fragment, UUIDs are masked, and lines naming tokens or credentials or
+holding the run's disposable secrets are removed. CSP violation sources are origins or browser
+keywords only. The run constants live in `real-suite-checks.ts`, so `--collect-logcat` never
+loads CSS, and only CSS's own (node-fetch) client document reads count as evidence. The independent
 `.github/workflows/mobile-real-suite.yml` uses the existing KVM/SDK/AVD setup and action versions,
 runs on pull requests that change `apps/mobile`, `packages/suite-native` or the workflow, on
 main pushes that also cover `apps/suite`, `packages/pod-auth` and the lockfile, and by manual

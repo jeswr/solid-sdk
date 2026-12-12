@@ -13,6 +13,13 @@ import { lwsIndex } from "./lws.js";
 import { solidIndex } from "./solid.js";
 import type { FoundRegistration, TypeIndex, TypeIndexOptions } from "./types.js";
 
+export {
+  findTolerant,
+  isIndexDegraded,
+  isIndexUnusable,
+  type TolerantLookup,
+} from "./tolerant.js";
+
 export type {
   FindOptions,
   FoundRegistration,

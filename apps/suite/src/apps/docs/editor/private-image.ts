@@ -3,6 +3,13 @@
 import Image from "@tiptap/extension-image";
 import type { DOMOutputSpec } from "@tiptap/pm/model";
 import { normaliseImageDestination } from "../lib/editor/destination";
+import {
+  captionFromHtml,
+  figureAttributes,
+  figureImageAttributes,
+  imageAlignment,
+  imageCaption,
+} from "../lib/editor/image-figure";
 import { readPodImage } from "../lib/editor/image-upload";
 import { imageLinkFromHtml, normaliseImageLink } from "./image-link";
 /** The stored src stays a pod URL; authenticated bytes are displayed only in the node view. */
@@ -12,15 +19,33 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
       return {
         ...this.parent?.(),
         link: { default: null, rendered: false, parseHTML: imageLinkFromHtml },
+        caption: { default: null, rendered: false, parseHTML: captionFromHtml },
       };
     },
     renderHTML(props) {
-      const image = this.parent?.(props) as DOMOutputSpec;
+      // TextAlign renders its style onto the image's attributes; it belongs on the figure.
+      const { style: _style, ...attributes } = props.HTMLAttributes;
+      const image = this.parent?.({ ...props, HTMLAttributes: attributes }) as DOMOutputSpec;
       const link = normaliseImageLink(props.node.attrs.link);
-      return link ? ["a", link, image] : image;
+      const media: DOMOutputSpec = link ? ["a", link, image] : image;
+      const figure = figureAttributes(props.node.attrs);
+      if (!figure) return media;
+      const caption = imageCaption(props.node.attrs.caption);
+      return caption
+        ? ["figure", figure, media, ["figcaption", caption]]
+        : ["figure", figure, media];
     },
     parseHTML() {
       return [
+        {
+          tag: "figure",
+          getAttrs: (element) => {
+            const attrs = figureImageAttributes(element, acceptSource);
+            if (!attrs) return false;
+            const image = element.querySelector("img") as HTMLElement;
+            return { ...attrs, link: imageLinkFromHtml(image) };
+          },
+        },
         {
           tag: "img[src]",
           getAttrs: (element) => {
@@ -36,7 +61,10 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
         // Keep a stable node-view root while link wrappers and presentation
         // attributes change; the loaded image belongs to this source URL.
         const wrapper = document.createElement("span");
+        wrapper.className = "docs-image";
         wrapper.append(dom);
+        const caption = document.createElement("span");
+        caption.className = "docs-image-caption";
         let anchor: HTMLAnchorElement | undefined;
         let current = node;
         const present = () => {
@@ -62,7 +90,6 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
               anchor.addEventListener("click", (event) => {
                 if (editor.isEditable) event.preventDefault();
               });
-              wrapper.replaceChildren(anchor);
               anchor.append(dom);
             }
             for (const key of ["href", "title", "target", "rel", "class"]) {
@@ -70,10 +97,18 @@ export function privateImage(fetchImpl: typeof fetch, acceptSource = normaliseIm
               if (value == null) anchor.removeAttribute(key);
               else anchor.setAttribute(key, value);
             }
-          } else if (anchor) {
-            wrapper.replaceChildren(dom);
-            anchor = undefined;
-          }
+          } else anchor = undefined;
+          const text = imageCaption(current.attrs.caption);
+          caption.textContent = text ?? "";
+          const parts = text ? [anchor ?? dom, caption] : [anchor ?? dom];
+          if (
+            wrapper.childNodes.length !== parts.length ||
+            parts.some((part, index) => wrapper.childNodes[index] !== part)
+          )
+            wrapper.replaceChildren(...parts);
+          const align = imageAlignment(current.attrs.textAlign);
+          if (align) wrapper.dataset.align = align;
+          else delete wrapper.dataset.align;
         };
         let objectUrl: string | undefined;
         let alive = true;

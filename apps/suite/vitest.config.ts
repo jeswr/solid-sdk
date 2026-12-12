@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { DurationSequencer } from "./vitest.sequencer";
 import { externalWorkspaceDists } from "./vitest.workspace-deps";
 
 // Recurrence fixtures exercise browser-local calendar arithmetic over UK DST changes.
@@ -31,6 +32,8 @@ export default defineConfig({
     },
     include: ["test/**/*.test.{ts,mjs}", "test/**/*.test.tsx"],
     setupFiles: ["test/drive-locks.setup.ts", "test/setup-web-crypto.ts"],
+    // CI shards (SUITE_TEST_SHARD) split the files by measured duration; see the sequencer.
+    sequence: { sequencer: DurationSequencer },
     // CI safety net: budget tests run slowly under v8 coverage on shared runners (SUITE-T2 bounds them properly).
     testTimeout: 30_000,
     coverage: {
@@ -73,6 +76,7 @@ export default defineConfig({
         "src/shell/search/local-source.ts",
         "src/shell/notifications/pod-source.ts",
         "src/shell/registration/{demo-backend,types}.ts",
+        "src/shell/groups/foreign-files.ts",
         "src/apps/tasks/lib/model/**/*.ts",
         "src/apps/tasks/lib/share/**/*.ts",
         "src/apps/tasks/state/preferences-reducer.ts",
@@ -163,6 +167,7 @@ export default defineConfig({
         "src/apps/notes/state/pending-drafts.ts",
         "src/apps/notes/components/notes-states.tsx",
         "src/lib/order/**/*.ts",
+        "src/lib/offline/**/*.ts",
         "src/apps/tasks/lib/lists/**/*.ts",
         "src/apps/tasks/lib/tree/**/*.ts",
         "src/apps/tasks/lib/projects/**/*.ts",
@@ -213,6 +218,10 @@ export default defineConfig({
         "src/apps/money/lib/holdings/**/*.ts",
         "src/apps/drive/lib/list/**/*.ts",
         "src/apps/drive/lib/retention/**/*.ts",
+        "src/apps/drive/lib/versions/**/*.ts",
+        "src/apps/drive/components/version-history.tsx",
+        "src/apps/drive/state/versions.ts",
+        "src/apps/drive/state/shared-inbox.ts",
         "src/apps/drive/lib/activity/**/*.ts",
         "src/apps/drive/lib/model/**/*.ts",
         "src/apps/mail/lib/threading/**/*.ts",
