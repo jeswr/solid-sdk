@@ -21,6 +21,7 @@ export interface RepairField {
   createdAt: string;
   text: string;
   etag?: string;
+  bodyHash?: string;
 }
 
 export class RedactionIssueError extends Error {
@@ -37,8 +38,9 @@ function requireRecovery(condition: unknown): asserts condition {
 }
 
 const encoder = new TextEncoder();
-async function digest(value: string): Promise<string> {
-  const hash = await globalThis.crypto.subtle.digest("SHA-256", encoder.encode(value));
+export async function digest(value: string | Uint8Array): Promise<string> {
+  const bytes = typeof value === "string" ? encoder.encode(value) : value;
+  const hash = await globalThis.crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -130,10 +132,10 @@ function recoverablePrefixes(before: RepairField[], targets: RepairField[], chan
   return true;
 }
 
-/** Hash one field at a time, never concatenate the transcript. Source hashes bind
- * edits to the original ETag. A result hash ignores server-assigned replacement tags. */
-function fieldHash(f: RepairField, source = false) {
-  return digest(JSON.stringify([f.id, f.role, f.createdAt, f.text, source ? f.etag : null]));
+/** Source hashes bind edits to the original bytes. Only the old wire format
+ * depends on the original ETag. Results ignore server-assigned validators. */
+function fieldHash(f: RepairField, binding?: string) {
+  return digest(JSON.stringify([f.id, f.role, f.createdAt, f.text, binding ?? null]));
 }
 
 export async function resultHash(scope: string, fields: RepairField[]) {
@@ -146,11 +148,29 @@ export async function resultHash(scope: string, fields: RepairField[]) {
 // serializer and parser also have independent bounds on their transient inputs.
 export const MAX_RECOVERY_BYTES = 256 * 1024;
 const MAX_INSTRUCTIONS = 32768;
-const VERSION = "archive-redaction-v1";
-export const IDLE = `${VERSION} complete`;
+const LEGACY = "archive-redaction-v1";
+const VERSION = "archive-redaction-v2";
+export const IDLE = `${LEGACY} complete`;
 const VALUE = `${RDF}value`;
 
-/** Wire format v1: monotone [start,end) pairs from this very field, interspersed
+// Short ID hashes classify possible additions, never authorize an edit. A
+// collision can only include an extra row in the full SHA-256 comparison and
+// cause refusal. Include both ends of moves, even while both copies coexist.
+const TAG_LENGTH = 16;
+async function tag(scope: string, id: string) {
+  return (await digest(JSON.stringify([scope, id]))).slice(0, TAG_LENGTH);
+}
+
+async function membership(scope: string, before: RepairField[], targets: RepairField[]) {
+  const ids = new Set(before.map((f) => f.id));
+  for (const target of targets) ids.add(target.id);
+  requireRecovery(ids.size * TAG_LENGTH <= MAX_RECOVERY_BYTES);
+  const tags = [];
+  for (const id of ids) tags.push(await tag(scope, id));
+  return tags.join("");
+}
+
+/** Monotone [start,end) pairs from this very field, interspersed
  * with negative references to the fixed marker vocabulary. No URLs, plaintext,
  * raw ETags, target text or arbitrary substitutions come from a recovery record. */
 function encodeEdits(raw: string, target: string, limit: number): number[] {
@@ -203,8 +223,19 @@ function applyEdits(raw: string, edits: number[]): string {
 function decode(value: string) {
   const record: unknown = JSON.parse(value);
   const hash = (v: unknown) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
-  requireRecovery(Array.isArray(record) && record.length === 4 && record[0] === VERSION);
-  const [, expected, unverified, entries] = record;
+  requireRecovery(Array.isArray(record));
+  const [version, expected, unverified, entries, tags, fullSource] = record;
+  const legacy = version === LEGACY && record.length === 4;
+  requireRecovery(
+    legacy || (version === VERSION && record.length === 6 && typeof fullSource === "boolean"),
+  );
+  const members = new Set<string>();
+  if (!legacy) {
+    requireRecovery(
+      typeof tags === "string" && tags.length % TAG_LENGTH === 0 && /^[0-9a-f]+$/.test(tags),
+    );
+    for (let i = 0; i < tags.length; i += TAG_LENGTH) members.add(tags.slice(i, i + TAG_LENGTH));
+  }
   requireRecovery(
     hash(expected) && typeof unverified === "boolean" && Array.isArray(entries) && entries.length,
   );
@@ -231,7 +262,7 @@ function decode(value: string) {
     }
     edits.set(id, script);
   }
-  return { expected, unverified, edits };
+  return { expected, unverified, edits, legacy, members, fullSource: fullSource === true };
 }
 
 export function readRecoveryValue(url: string, dataset: DatasetCore) {
@@ -260,24 +291,12 @@ export async function recoveryTurtle(url: string, value: string) {
   return turtle;
 }
 
-/** Preflight is identical for dry and live runs. On resume, reconstruct only the
- * outstanding edits. The complete projected archive (including moved and merged IDs)
- * must still have exactly the committed hash and be stable under a fresh redaction. */
-export async function planRepair(
+async function project(
   url: string,
-  scope: string,
   before: RepairField[],
+  after: string[],
   captureWritten: boolean,
-  value?: string,
 ) {
-  const pending = value !== undefined && value !== IDLE ? decode(value) : undefined;
-  const after = pending ? [] : redactStored(before);
-  if (pending) {
-    for (const f of before) {
-      const edits = pending.edits.get(await fieldHash(f, true));
-      after.push(edits ? applyEdits(f.text, edits) : f.text);
-    }
-  }
   const changes = before.flatMap((f, i) => (f.text === after[i] ? [] : [i])).reverse();
   const targets = [...before];
   const original = new Map(before.map((f) => [f.id, f]));
@@ -307,27 +326,104 @@ export async function planRepair(
     projected.set(target.id, target);
     targets[i] = target;
   }
-  const unverified = pending?.unverified ?? hasUnprovenTies(labels(before));
+  return { targets, changes, final: [...projected.values()].sort(compareFields) };
+}
+
+/** Reconstruct the committed result first. Re-running detection on the partial
+ * archive can lose context or remove unrelated text. Only after the full old
+ * projection matches can additional messages participate in a new redaction. */
+async function resume(
+  url: string,
+  scope: string,
+  before: RepairField[],
+  captureWritten: boolean,
+  pending: ReturnType<typeof decode>,
+) {
+  const after = [];
+  for (const f of before) {
+    const edits = pending.edits.get(await fieldHash(f, pending.legacy ? f.etag : f.bodyHash));
+    after.push(edits ? applyEdits(f.text, edits) : f.text);
+  }
+  const projected = await project(url, before, after, captureWritten);
+  const original: RepairField[] = [];
+  const additions = new Set<string>();
+  for (const f of projected.final) {
+    if (pending.legacy || pending.members.has(await tag(scope, f.id))) original.push(f);
+    else additions.add(f.id);
+  }
+  requireRecovery((await resultHash(scope, original)) === pending.expected);
+  // Replacement plans contain only outstanding edits. Once context was lost,
+  // matching all remaining edits can never prove we have the raw input again.
+  const fullSource = pending.fullSource && projected.changes.length === pending.edits.size;
+  if (!additions.size)
+    return { ...projected, unverified: pending.unverified, replan: false, fullSource };
+
+  requireRecovery(redactStored(original).every((text, i) => text === original[i]?.text));
+  // Keep both sides of each new boundary visible in this pass. Redacting the
+  // appended side first could hide a split token's still-plain left half.
+  const combined = redactStored(projected.final);
+  const byId = new Map(projected.final.map((f, i) => [f.id, combined[i] as string]));
+  // Before the first rewrite the original context is still available. Check
+  // new fields against it too, in case an earlier raw opener covers a new
+  // continuation. Once fields have landed a missing END can make this pass
+  // swallow unrelated replies. Use the verified repaired context in that case.
+  if (fullSource) {
+    const raw = redactStored(before);
+    for (const [i, f] of before.entries()) {
+      if (additions.has(f.id) && raw[i] !== f.text) byId.set(f.id, raw[i] as string);
+    }
+  }
+  // Compose the two edits back onto the actual resources. A digest original
+  // and its temporary redacted copy share one logical destination.
+  const texts = projected.targets.map((target) => byId.get(target.id) as string);
+  return {
+    ...(await project(url, before, texts, captureWritten)),
+    unverified: pending.unverified || hasUnprovenTies(labels(projected.final)),
+    replan: true,
+    fullSource,
+  };
+}
+
+/** Dry and live runs share the projection, fixed-point and record size checks. */
+export async function planRepair(
+  url: string,
+  scope: string,
+  before: RepairField[],
+  captureWritten: boolean,
+  value?: string,
+) {
+  const pending = value !== undefined && value !== IDLE ? decode(value) : undefined;
+  const { targets, changes, final, unverified, replan, fullSource } = pending
+    ? await resume(url, scope, before, captureWritten, pending)
+    : {
+        ...(await project(url, before, redactStored(before), captureWritten)),
+        unverified: hasUnprovenTies(labels(before)),
+        replan: false,
+        fullSource: true,
+      };
   const direct = { targets, changes, unverified };
   if (!changes.length && !pending) return direct;
-  const final = [...projected.values()].sort(compareFields);
   requireRecovery(redactStored(final).every((text, i) => text === final[i]?.text));
   if (!pending && recoverablePrefixes(before, targets, changes)) return direct;
 
+  if (pending && !replan) return { ...direct, expected: pending.expected, value: value as string };
   const expected = await resultHash(scope, final);
-  if (pending) {
-    requireRecovery(expected === pending.expected);
-    return { ...direct, expected, value: value as string };
-  }
+  if (!changes.length) return { ...direct, expected, value: value as string };
+  const members = await membership(scope, before, targets);
   const entries: [string, number[]][] = [];
   let remaining = MAX_INSTRUCTIONS;
   for (const i of changes) {
     requireRecovery(entries.length < MAX_RECOVERY_BYTES / 64);
     const f = before[i] as RepairField;
-    const script = encodeEdits(f.text, after[i] as string, remaining);
-    requireRecovery(applyEdits(f.text, script) === after[i]);
+    const text = (targets[i] as RepairField).text;
+    const script = encodeEdits(f.text, text, remaining);
+    requireRecovery(applyEdits(f.text, script) === text);
     remaining -= script.length;
-    entries.push([await fieldHash(f, true), script]);
+    entries.push([await fieldHash(f, f.bodyHash), script]);
   }
-  return { ...direct, expected, value: JSON.stringify([VERSION, expected, unverified, entries]) };
+  return {
+    ...direct,
+    expected,
+    value: JSON.stringify([VERSION, expected, unverified, entries, members, fullSource]),
+  };
 }

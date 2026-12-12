@@ -8,6 +8,7 @@ import { AclResource, Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import {
   derivedMessageId,
+  digest,
   IDLE,
   MAX_RECOVERY_BYTES,
   planRepair,
@@ -36,6 +37,9 @@ export interface ChatPodPort {
   /** Discover a unique, pod-scoped WAC ACL from the target's Link header, even on 404.
    * Reject unsupported models, unsafe targets, redirects and discovery failures. */
   discoverAcl(url: string): Promise<string>;
+  /** Accept caller-supplied If-None-Match on new ACLs. By default the port
+   * controls ACL preconditions (the MCP adapter rejects caller conditions). */
+  readonly supportsConditionalAclCreate?: boolean;
   /** Reject failed requests with an error carrying numeric `status` (notably 404/412). */
   write(
     url: string,
@@ -205,6 +209,15 @@ export function ownerOnlyChatAcl(acl: string, target: string, owner: string): St
   return store;
 }
 
+/** The conversation has unfinished archive edits. Saving can be retried after repair. */
+export class ChatRepairPendingError extends Error {
+  readonly code = "CHAT_REPAIR_PENDING";
+  constructor() {
+    super("Chat repair pending. Run migrateRedaction() before retrying save().");
+    this.name = "ChatRepairPendingError";
+  }
+}
+
 /** Owner-only, create-only AS2 chat persistence, reusable by capture/import callers. */
 export class ChatWriter {
   private readonly base: string;
@@ -237,8 +250,8 @@ export class ChatWriter {
       throw error;
     }
   }
-  private async creationAcl(url: string) {
-    const acl = await this.pod.discoverAcl(url);
+  private async creationAcl(url: string, discovered?: string) {
+    const acl = discovered ?? (await this.pod.discoverAcl(url));
     // Existing documents must be recognizable WAC, never ACP or another model.
     try {
       const existing = await this.dataset(acl);
@@ -248,8 +261,12 @@ export class ChatWriter {
     }
     return acl;
   }
-  private async createProtected(url: string, turtle: string): Promise<boolean> {
-    const acl = await this.creationAcl(url);
+  private async createProtected(
+    url: string,
+    turtle: string,
+    discovered?: string,
+  ): Promise<boolean> {
+    const acl = await this.creationAcl(url, discovered);
     const store = ownerOnlyChatAcl(acl, url, this.owner);
     // No content is written until the owner-only ACL PUT succeeds. In particular,
     // never swallow ACL errors or fall back to inherited/public permissions.
@@ -320,6 +337,16 @@ export class ChatWriter {
       agent.accountName = redactChatAccount(account);
     }
     const roomTurtle = await storeToTurtle(metadata);
+    // Preserve base ACL discovery errors before reading chat data. A concurrent
+    // save may still pass this check before the repair starts, so retries also
+    // have to handle appended messages.
+    const baseAcl = await this.pod.discoverAcl(this.base);
+    const recovery = await this.readRecovery(`${url}_redaction.ttl`, false).catch(() => {
+      // Repair diagnostics include the resource URL for the owner's callback.
+      // Keep that and any underlying port error out of capture diagnostics.
+      throw new Error("Cannot save because the chat repair status could not be verified.");
+    });
+    if (recovery && recovery.value !== IDLE) throw new ChatRepairPendingError();
     for (const container of [this.base, `${this.base}${conversation.provider}/`, url]) {
       const containerStore = new Store();
       // Container infrastructure is not part of the canonical message model.
@@ -329,7 +356,11 @@ export class ChatWriter {
         NamedNodeAs.string,
         NamedNodeFrom.string,
       ).add("http://www.w3.org/ns/ldp#BasicContainer");
-      await this.createProtected(container, await storeToTurtle(containerStore));
+      await this.createProtected(
+        container,
+        await storeToTurtle(containerStore),
+        container === this.base ? baseAcl : undefined,
+      );
     }
     await this.createProtected(`${url}_conversation.ttl`, roomTurtle);
     let saved = 0;
@@ -347,7 +378,7 @@ export class ChatWriter {
   private async repairDocument(url: string) {
     const result = await this.pod.read(url);
     try {
-      return await this.parseDocument(url, result);
+      return { ...(await this.parseDocument(url, result)), bodyHash: await digest(result.body) };
     } catch {
       throw new RedactionIssueError("invalid");
     }
@@ -741,10 +772,15 @@ export class ChatWriter {
     } else {
       const { acl, expected } = await this.recoveryAcl(url, true);
       if (dryRun) return;
-      // Same dedicated ACL operation as createProtected. The MCP adapter owns
-      // the conditional ACL PUT. An interrupted ACL-only creation is reusable.
+      // Never retry a failed conditional create as an unconditional write.
+      // An interrupted ACL-only creation is reusable after verification.
       if (expected)
-        await this.pod.write(acl, encoder.encode(await storeToTurtle(expected)), "text/turtle", {});
+        await this.pod.write(
+          acl,
+          encoder.encode(await storeToTurtle(expected)),
+          "text/turtle",
+          this.pod.supportsConditionalAclCreate ? { ifNoneMatch: "*" } : {},
+        );
       const bound = await this.recoveryAcl(url, true);
       if (
         bound.acl !== acl ||
@@ -804,8 +840,14 @@ export class ChatWriter {
         createdAt: "",
         text: metadata.title ?? "",
         etag: metadata.document?.etag,
+        bodyHash: metadata.document?.bodyHash,
       },
-      ...stored.map(({ message, createdAt, etag }) => ({ ...message, createdAt, etag })),
+      ...stored.map(({ message, createdAt, etag, bodyHash }) => ({
+        ...message,
+        createdAt,
+        etag,
+        bodyHash,
+      })),
     ];
     const scope = JSON.stringify([
       candidate.url,
@@ -825,6 +867,7 @@ export class ChatWriter {
       return {
         resource,
         etag: stored.etag,
+        bodyHash: stored.bodyHash,
         dataset: stored.dataset,
         message,
         createdAt: timestamp(message.createdAt),
@@ -843,7 +886,7 @@ export class ChatWriter {
   ): Promise<MigrationMetadata> {
     const metadataUrl = `${candidate.url}_conversation.ttl`;
     const fallback = { captureWritten: isHashName(candidate.id), metadataUrl };
-    let document: Awaited<ReturnType<ChatWriter["document"]>>;
+    let document: Awaited<ReturnType<ChatWriter["repairDocument"]>>;
     try {
       document = await this.repairDocument(metadataUrl);
     } catch (error) {
@@ -1095,6 +1138,7 @@ function repairGraph(dataset: Store, resource: string, destination = resource) {
 interface StoredMessage {
   resource: string;
   etag: string | undefined;
+  bodyHash: string;
   dataset: Awaited<ReturnType<ChatWriter["document"]>>["dataset"];
   message: ChatMessage & { id: string };
   /** Canonical timestamp, as save() hashes it. */
@@ -1139,7 +1183,7 @@ function extraLiterals(subject: string, dataset: DatasetCore): string[] {
   );
 }
 interface MigrationMetadata {
-  document?: Awaited<ReturnType<ChatWriter["document"]>>;
+  document?: Awaited<ReturnType<ChatWriter["repairDocument"]>>;
   metadataUrl: string;
   /** Validated stored title; unset when the metadata is missing or invalid. */
   title?: string;

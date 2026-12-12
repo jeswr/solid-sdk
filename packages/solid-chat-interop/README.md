@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-5 -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # @jeswr/solid-chat-interop
 
@@ -184,6 +185,12 @@ message IDs for reliable capture: omitted IDs use SHA-256 of role, text and norm
 time, so identical ID-less events collapse. Every message uses `If-None-Match: *`;
 412 skips the existing message. First saved title and message contents win. Failed
 partial saves can be replayed safely.
+
+Before any writes, `save` checks the conversation's `_redaction.ttl` directly.
+An unfinished repair raises the exported `ChatRepairPendingError` with code
+`CHAT_REPAIR_PENDING`. Run `migrateRedaction()` and retry the save after the
+repair finishes. The check is local to this conversation. An unreadable or
+untrusted recovery record also stops the save.
 
 `list` returns `{conversations, nextCursor?}`, ordered by ascending conversation URL.
 Pass the exclusive URL cursor back with the same provider/since filters. `since`
@@ -444,7 +451,7 @@ What the repair guarantees, and what it does not:
   first write they check the required strong ETags, existing copies and any new
   destinations' ACLs. A failed write stops this conversation. Run the same repair
   again after a timeout or crash, even if the last request might have landed.
-  Keep the conversation unchanged between attempts.
+  Avoid editing or deleting messages between attempts.
 - **Direct writes.** For up to four changes to stored fields (a move counts twice),
   the repair simulates the observable intermediate states in reverse message order,
   including the moment a digest copy and its original coexist. It writes directly
@@ -460,10 +467,21 @@ What the repair guarantees, and what it does not:
   contents and strong ETag. The record contains hashes, offsets into the original
   fields, marker numbers and the tie verification flag. It holds no message text,
   title, account, raw ETag or destination URL. The hashes bind outstanding edits to
-  the original resources and the expected result to this conversation.
+  the original resource bytes and the expected result to this conversation.
+  Ports accepting a caller-supplied `If-None-Match: *` on recovery ACL creation
+  can set `supportsConditionalAclCreate: true`. Other ports must apply ACL
+  preconditions themselves, as the MCP adapter does.
 - **Retry.** Every run checks that fixed resource directly, even if a listing omits
   it. An interrupted repair reconstructs outstanding edits from matching fields.
-  Before resuming, the projected result must still match the recorded hash.
+  Version 2 can use fresh strong ETags for unchanged bytes. Short hashes of
+  resource IDs identify possible additions from older or concurrent writers,
+  including additions with tied timestamps. The original projected result must
+  still match the full recorded SHA-256 before new messages are included. The
+  writer checks additions against the repaired conversation and, while all
+  original edits remain outstanding, also checks their original context.
+  It replaces a revised plan with `If-Match` and verifies it before editing.
+  Version 1 records still require their original validators on outstanding
+  fields and the exact original projection.
   Only after a fresh read confirms that exact result does the writer replace the
   record with a fixed completion value using `If-Match`. The small completed
   resource and its ACL remain for reuse. The MCP port permits deleting only
@@ -473,7 +491,7 @@ What the repair guarantees, and what it does not:
   32,768 offset and marker integers, both modes report a failure before editing
   the conversation. `unconverged` calls for checking the conversation and its
   recovery record, including any concurrent edits. A dry run makes no writes and
-  cannot predict later request failures or races. A changed validator, failed
+  cannot predict later request failures or races. A write conflict, failed
   verification or failed completion write keeps the run from reporting clean.
 - A matching redacted copy of a sibling with the same role and time is excluded
   from redaction while the original is present. Identical marked originals still

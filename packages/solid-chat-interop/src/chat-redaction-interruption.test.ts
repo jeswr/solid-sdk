@@ -10,9 +10,10 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
-import { readRecoveryValue, recoveryTurtle } from "./archive-recovery.js";
+import { digest, readRecoveryValue, recoveryTurtle } from "./archive-recovery.js";
 import { As2MessageDoc } from "./as2.js";
 import { type ChatConversation, type ChatPodPort, ChatWriter } from "./chat-writer.js";
+import { ChatRepairPendingError } from "./index.js";
 import { storeToTurtle } from "./reconcile.js";
 import * as redaction from "./redact.js";
 import { redactSecretFields } from "./redact.js";
@@ -33,10 +34,10 @@ type Message = { role: "user" | "assistant"; text: string; createdAt: string };
 function httpError(status: number) {
   return Object.assign(new Error(`HTTP ${status}`), { status });
 }
-function etagOf(body: Uint8Array): string {
+function etagOf(body: Uint8Array, epoch: number): string {
   let hash = 5381;
   for (const byte of body) hash = (hash * 33 + byte) >>> 0;
-  return `"${body.length}-${hash.toString(16)}"`;
+  return `"${epoch}-${body.length}-${hash.toString(16)}"`;
 }
 async function derivedId(role: string, text: string, createdAt: string): Promise<string> {
   const digest = await crypto.subtle.digest(
@@ -50,6 +51,8 @@ async function derivedId(role: string, text: string, createdAt: string): Promise
 class FaultPod implements ChatPodPort {
   root = ROOT;
   webId = OWNER;
+  supportsConditionalAclCreate = true;
+  epoch = 0;
   resources = new Map<string, { body: Uint8Array; contentType: string }>();
   /** Mutating requests seen so far. */
   operations = 0;
@@ -64,7 +67,7 @@ class FaultPod implements ChatPodPort {
   async read(url: string) {
     const resource = this.resources.get(url);
     if (!resource) throw httpError(404);
-    return { ...resource, etag: etagOf(resource.body) };
+    return { ...resource, etag: etagOf(resource.body, this.epoch) };
   }
   async list(container: string) {
     return [...this.resources.keys()]
@@ -85,7 +88,7 @@ class FaultPod implements ChatPodPort {
       throw httpError(500);
     if (ifMatch === undefined) return;
     const current = this.resources.get(url);
-    if (!current || etagOf(current.body) !== ifMatch) throw httpError(412);
+    if (!current || etagOf(current.body, this.epoch) !== ifMatch) throw httpError(412);
   }
   async write(
     url: string,
@@ -575,6 +578,7 @@ describe("messages whose stored order differs from the order they were submitted
 function fork(source: FaultPod): FaultPod {
   const pod = new FaultPod();
   pod.resources = new Map(source.resources);
+  pod.epoch = source.epoch;
   return pod;
 }
 
@@ -981,11 +985,291 @@ describe("archive repair preflight and recovery records (sst-jhvu)", () => {
       failed: 1,
       messagesRewritten: 1,
     });
-    expect(pod.text(RECOVERY)).toContain("archive-redaction-v1");
+    expect(pod.text(RECOVERY)).toContain("archive-redaction-v2");
     expect(pod.text(RECOVERY)).not.toMatch(/password|fixture|Plain title/);
     pod.failAt = undefined;
     return pod;
   }
+
+  const append: ChatConversation = {
+    provider: "claude",
+    conversationId: "thread-1",
+    channel: "mcp",
+    title: "Plain title",
+    messages: [{ id: "c", role: "user", createdAt: DAY3, text: "ordinary follow-up" }],
+  };
+
+  it("blocks save before any writes during a pending repair, then allows it after retry", async () => {
+    const pod = await interrupted();
+    const before = fork(pod);
+    pod.operations = 0;
+    const writer = new ChatWriter(pod);
+    const attempt = writer.save(append);
+    await expect(attempt).rejects.toBeInstanceOf(ChatRepairPendingError);
+    await expect(attempt).rejects.toMatchObject({
+      code: "CHAT_REPAIR_PENDING",
+      message: expect.stringContaining("migrateRedaction"),
+    });
+    expect(pod.operations).toBe(0);
+    equalResources(pod, before);
+    expect(await writer.save({ ...append, conversationId: "other" })).toMatchObject({ saved: 1 });
+    expect(await writer.migrateRedaction()).toMatchObject({ messagesRewritten: 1, failed: 0 });
+    expect(pod.text(first)).toContain("password=[REDACTED]");
+    expect(await writer.save(append)).toMatchObject({ saved: 1 });
+    expect(pod.text(`${CHAT}m-c.ttl`)).toContain("ordinary follow-up");
+    expect(await writer.migrateRedaction()).toMatchObject(CLEAN);
+  });
+
+  it("fails closed and sanitizes save errors when the recovery check fails", async () => {
+    const pod = await interrupted();
+    const read = pod.read.bind(pod);
+    pod.read = async (url) => {
+      if (url === RECOVERY) throw new Error("fixture sensitive diagnostic");
+      return read(url);
+    };
+    pod.operations = 0;
+    const attempt = new ChatWriter(pod).save(append);
+    await expect(attempt).rejects.toThrow(/repair status could not be verified/);
+    await expect(attempt).rejects.toSatisfy(
+      (error) => !/fixture|sensitive|thread-1|https:/.test(String(error) + JSON.stringify(error)),
+    );
+    expect(pod.operations).toBe(0);
+  });
+
+  it("resumes byte-identical sources under rotated validators with fresh If-Match", async () => {
+    const pod = await interrupted();
+    const expected = fork(pod);
+    expect(await new ChatWriter(expected).migrateRedaction()).toMatchObject({ failed: 0 });
+    const previous = (await pod.read(first)).etag;
+    pod.epoch++;
+    const current = (await pod.read(first)).etag;
+    const record = (await pod.read(RECOVERY)).etag;
+    expect(current).not.toBe(previous);
+    const write = vi.spyOn(pod, "write");
+    const writer = new ChatWriter(pod);
+    const dry = await writer.migrateRedaction({ dryRun: true });
+    expect(dry).toMatchObject({ messagesRewritten: 1, failed: 0 });
+    expect(write).not.toHaveBeenCalled();
+    expect(await writer.migrateRedaction()).toEqual({ ...dry, dryRun: false });
+    expect(write.mock.calls.map(([url, , , condition]) => [url, condition])).toEqual([
+      [first, { ifMatch: current }],
+      [RECOVERY, { ifMatch: record }],
+    ]);
+    equalResources(pod, expected);
+  });
+
+  // An older writer or one already in flight can still add messages.
+  async function addMessages(pod: FaultPod, messages: Message[], ids: string[]) {
+    const added = await seed("Plain title", messages, ids);
+    for (const [url, data] of added.resources)
+      if (url.startsWith(`${CHAT}m-`)) pod.resources.set(url, data);
+  }
+
+  async function withAdditions() {
+    const pod = await interrupted();
+    await addMessages(
+      pod,
+      [
+        { role: "user", text: "ordinary follow-up", createdAt: DAY2 },
+        { role: "user", text: 'config password="sk-fixtureLeftHalf', createdAt: DAY3 },
+        { role: "assistant", text: 'fixtureRightHalf"; keep this line', createdAt: DAY4 },
+      ],
+      ["aa", "c", "d"],
+    );
+    pod.epoch++;
+    return pod;
+  }
+
+  it("checks a continuation appended before the first secret has been rewritten", async () => {
+    const pod = await cycle();
+    pod.operations = 0;
+    pod.failAt = 2;
+    expect(await new ChatWriter(pod).migrateRedaction()).toMatchObject({
+      failed: 1,
+      messagesRewritten: 0,
+    });
+    expect(pod.text(RECOVERY)).toContain("archive-redaction-v2");
+    await addMessages(
+      pod,
+      [{ role: "user", text: 'fixtureMoreSecret"; unrelated', createdAt: DAY3 }],
+      ["c"],
+    );
+    const complete = await checkAllWrites(pod);
+    expect(complete.everything()).not.toMatch(/fixtureMoreSecret|fixtureRepeatedLine/);
+    expect(complete.text(`${CHAT}m-c.ttl`)).toContain("unrelated");
+  });
+
+  it("covers both halves when an append makes a previously clean suffix sensitive", async () => {
+    const pod = await cycle();
+    await addMessages(pod, [{ role: "user", text: "\nplain suffix sk-", createdAt: DAY3 }], ["c"]);
+    pod.operations = 0;
+    pod.failAt = 2;
+    expect(await new ChatWriter(pod).migrateRedaction()).toMatchObject({
+      failed: 1,
+      messagesRewritten: 0,
+    });
+    expect(pod.text(RECOVERY)).toContain("archive-redaction-v2");
+    await addMessages(
+      pod,
+      [{ role: "user", text: "fixtureMoreSecret then stop", createdAt: DAY4 }],
+      ["d"],
+    );
+    const complete = await checkAllWrites(pod);
+    expect(complete.text(`${CHAT}m-c.ttl`)).toContain("plain suffix [REDACTED]");
+    expect(complete.text(`${CHAT}m-d.ttl`)).toContain("[REDACTED] then stop");
+  });
+
+  it("resumes an append with a pending digest deletion and its existing copy", async () => {
+    const messages: Message[] = ["first", "second"].map((word) => ({
+      role: "user",
+      text: `abc123def456 ${word} use sk-fixtureToken`,
+      createdAt: DAY1,
+    }));
+    const pod = await seed("Title", messages);
+    const expected = fork(pod);
+    expect(await new ChatWriter(expected).migrateRedaction()).toMatchObject({
+      failed: 0,
+      messagesReplaced: 2,
+    });
+    pod.operations = 0;
+    pod.failAt = 4; // record ACL, record, copy ACL, copy, then DELETE fails
+    expect(await new ChatWriter(pod).migrateRedaction()).toMatchObject({
+      failed: 1,
+      messagesReplaced: 0,
+    });
+    expect([...pod.resources.keys()].filter((url) => /m-.*\.ttl$/.test(url))).toHaveLength(3);
+    for (const target of [pod, expected])
+      await addMessages(target, [{ role: "user", text: " new reply", createdAt: DAY3 }], ["c"]);
+    equalResources(await checkAllWrites(pod), expected);
+  });
+
+  it("finishes an already applied record after a clean append at the completion check", async () => {
+    const pod = await interrupted();
+    const more = await seed("Title", [{ role: "user", text: "new reply", createdAt: DAY3 }], ["c"]);
+    pod.after = () => {
+      for (const [url, data] of more.resources)
+        if (url.startsWith(`${CHAT}m-`)) pod.resources.set(url, data);
+    };
+    const writer = new ChatWriter(pod);
+    expect(await writer.migrateRedaction()).toMatchObject({ failed: 1, messagesRewritten: 1 });
+    expect(pod.text(RECOVERY)).not.toContain("complete");
+    pod.after = undefined;
+    pod.operations = 0;
+    expect(await writer.migrateRedaction()).toMatchObject(CLEAN);
+    expect(pod.operations).toBe(1);
+    expect(pod.text(RECOVERY)).toContain("complete");
+    expect(pod.text(`${CHAT}m-c.ttl`)).toContain("new reply");
+  });
+
+  it("remembers a missing PEM end across a second interrupted replan", async () => {
+    const pod = await splitKey(5, false);
+    pod.operations = 0;
+    pod.failAt = 6; // the opener remains, but the END has already been redacted
+    expect(await new ChatWriter(pod).migrateRedaction()).toMatchObject({
+      failed: 1,
+      messagesRewritten: 4,
+    });
+    expect(pod.everything()).toContain(PEM_HEAD);
+    expect(pod.everything()).not.toContain(PEM_BODY);
+    await addMessages(pod, [{ role: "user", text: "first follow-up", createdAt: DAY4 }], ["c"]);
+    pod.operations = 0;
+    pod.failAt = 1;
+    expect(await new ChatWriter(pod).migrateRedaction()).toMatchObject({
+      failed: 1,
+      messagesRewritten: 0,
+    });
+    expect(pod.operations).toBe(2);
+    await addMessages(pod, [{ role: "user", text: "second follow-up", createdAt: DAY5 }], ["d"]);
+    const complete = await checkAllWrites(pod);
+    expect(complete.everything()).not.toContain(PEM_HEAD);
+    for (const id of ["c", "d"]) {
+      const url = `${CHAT}m-${id}.ttl`;
+      expect(complete.text(url)).toBe(pod.text(url));
+    }
+  });
+
+  it("retains exact resume for v1 records with the original validator", async () => {
+    const pod = await interrupted();
+    const record = JSON.parse(
+      readRecoveryValue(
+        RECOVERY,
+        await parseRdf(pod.text(RECOVERY), "text/turtle", { baseIRI: RECOVERY }),
+      ),
+    );
+    const source = await digest(
+      JSON.stringify([
+        "a",
+        "user",
+        DAY1,
+        'password="sk-fixtureRepeatedLine',
+        (await pod.read(first)).etag,
+      ]),
+    );
+    pod.set(
+      RECOVERY,
+      await recoveryTurtle(
+        RECOVERY,
+        JSON.stringify(["archive-redaction-v1", record[1], false, [[source, [0, 9, -1]]]]),
+      ),
+    );
+    await expect(new ChatWriter(pod).save(append)).rejects.toBeInstanceOf(ChatRepairPendingError);
+    const complete = await checkAllWrites(pod);
+    expect(complete.text(first)).toContain("password=[REDACTED]");
+  });
+
+  it("replans for additions, including ties and split secrets, before any data writes", async () => {
+    const pod = await withAdditions();
+    const complete = await checkAllWrites(pod);
+    expect(complete.text(first)).toContain("password=[REDACTED]");
+    expect(complete.text(`${CHAT}m-aa.ttl`)).toBe(pod.text(`${CHAT}m-aa.ttl`));
+    expect(complete.text(`${CHAT}m-d.ttl`)).toContain("keep this line");
+    expect(complete.everything()).not.toMatch(
+      /fixtureRepeatedLine|fixtureLeftHalf|fixtureRightHalf/,
+    );
+    const tag = (await pod.read(RECOVERY)).etag;
+    const write = vi.spyOn(pod, "write").mockRejectedValueOnce(httpError(412));
+    expect(await new ChatWriter(pod).migrateRedaction()).toMatchObject({
+      failed: 1,
+      messagesRewritten: 0,
+    });
+    expect(write).toHaveBeenCalledExactlyOnceWith(RECOVERY, expect.any(Uint8Array), "text/turtle", {
+      ifMatch: tag,
+    });
+    expect(pod.text(first)).toContain("fixtureRepeatedLine");
+  });
+
+  it("does not let an append mask a changed source, rewritten sibling or deletion", async () => {
+    const pod = await withAdditions();
+    const sibling = `${CHAT}m-b.ttl`;
+    const modified = fork(pod);
+    modified.set(first, `${pod.text(first)}\n# different bytes\n`);
+    await refused(modified, "unconverged");
+    const edited = fork(pod);
+    await swapLiteral(edited, sibling, "[REDACTED]", "changed after repair");
+    await refused(edited, "unconverged");
+    pod.resources.delete(sibling);
+    await refused(pod, "unconverged");
+  });
+
+  it("checks new validators and membership before any writes during replan", async () => {
+    const pod = await withAdditions();
+    const read = pod.read.bind(pod);
+    pod.read = async (url) =>
+      url === first ? { ...(await read(url)), etag: 'W/"weak"' } : read(url);
+    await refused(pod, "missing-etag");
+    pod.read = read;
+    const record = JSON.parse(
+      readRecoveryValue(
+        RECOVERY,
+        await parseRdf(pod.text(RECOVERY), "text/turtle", { baseIRI: RECOVERY }),
+      ),
+    );
+    for (const invalid of [null, [], "", "a", "x".repeat(16), "a".repeat(16)]) {
+      record[4] = invalid;
+      pod.set(RECOVERY, await recoveryTurtle(RECOVERY, JSON.stringify(record)));
+      await refused(pod, "unconverged");
+    }
+  });
 
   it("refuses stale inputs even when the altered field looks clean", async () => {
     const pod = await interrupted();
@@ -1005,7 +1289,7 @@ describe("archive repair preflight and recovery records (sst-jhvu)", () => {
     const real = pod.text(RECOVERY);
     for (const text of [
       "invalid Turtle {",
-      real.replace("archive-redaction-v1", "invalid"),
+      real.replace(/archive-redaction-v\d+/, "invalid"),
       " ".repeat(256 * 1024 + 1),
     ]) {
       pod.set(RECOVERY, text);
@@ -1047,6 +1331,33 @@ describe("archive repair preflight and recovery records (sst-jhvu)", () => {
     expect(pod.operations).toBe(1);
     expect(pod.resources.has(RECOVERY)).toBe(false);
     expect(pod.text(first)).toContain("fixtureRepeatedLine");
+  });
+
+  it("does not overwrite a racing ACL or retry without the precondition", async () => {
+    const pod = await cycle();
+    const acl = `${RECOVERY}.acl`;
+    const other = pod.text(`${first}.acl`);
+    const put = pod.write.bind(pod);
+    pod.write = async (...args) => {
+      if (args[0] === acl) pod.set(acl, other);
+      return put(...args);
+    };
+    pod.operations = 0;
+    expect(await new ChatWriter(pod).migrateRedaction()).toMatchObject({
+      failed: 1,
+      messagesRewritten: 0,
+    });
+    expect(pod.operations).toBe(1);
+    expect(pod.text(acl)).toBe(other);
+    expect(pod.resources.has(RECOVERY)).toBe(false);
+  });
+
+  it("delegates conditions to adapters that require control of ACL writes", async () => {
+    const pod = await cycle();
+    pod.supportsConditionalAclCreate = false;
+    const write = vi.spyOn(pod, "write");
+    expect(await new ChatWriter(pod).migrateRedaction()).toMatchObject({ failed: 0 });
+    expect(write.mock.calls[0]?.[3]).toEqual({});
   });
 
   it("recovers even when the listing omits the private record", async () => {
@@ -1140,7 +1451,7 @@ describe("archive repair preflight and recovery records (sst-jhvu)", () => {
     const source = fork(pod);
     const writer = new ChatWriter(pod);
     expect(await writer.migrateRedaction()).toMatchObject({ failed: 0, messagesRewritten: 2 });
-    expect(writes[0]?.[0]).toBe(`${RECOVERY}.acl`);
+    expect(writes[0]).toEqual([`${RECOVERY}.acl`, { ifNoneMatch: "*" }]);
     expect(pod.text(`${RECOVERY}.acl`)).toContain(OWNER);
     expect(writes[1]).toEqual([RECOVERY, { ifNoneMatch: "*" }]);
     expect(writes.at(-1)).toEqual([RECOVERY, { ifMatch: expect.stringMatching(/^"/) }]);
