@@ -17,6 +17,7 @@ import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { Container, Resource } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { mapConcurrent } from "../../../../lib/parallel";
+import { nameOf, parentOf } from "../files/paths";
 import { resolveContentType } from "../files/resolve-content-type";
 import { DriveResource } from "../model/model";
 import { canWriteFromWacAllow } from "../open-with/docs";
@@ -487,23 +488,7 @@ function errorFor(status: number, url: string): DriveError {
   return new DriveError(kind, status, url);
 }
 
-/** Display name for a URL: the decoded last path segment. */
-export function nameOf(url: string): string {
-  const path = new URL(url).pathname;
-  const segment = path.split("/").filter(Boolean).pop() ?? new URL(url).host;
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
-
-/** The folder that contains `url` (`undefined` for a storage root). */
-export function parentOf(url: string): string | undefined {
-  const parsed = new URL(url);
-  if (parsed.pathname === "/") return undefined;
-  return new URL(url.endsWith("/") ? ".." : ".", url).href;
-}
+export { nameOf, parentOf } from "../files/paths";
 
 function itemFromResource(resource: Resource, knownType: string | undefined): DriveItem {
   const contentType = resource.isContainer

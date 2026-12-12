@@ -6,6 +6,7 @@
 import { de } from "@jeswr/suite-i18n";
 import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pinScope } from "../src/apps/drive/state/saved-items";
 import {
   AccountsProvider,
   BEFORE_SWITCH_BOUND_MS,
@@ -395,7 +396,9 @@ it.each(
   transition,
   callback,
 }) => {
-  vi.useFakeTimers();
+  // Simulate the UI timer only. Leave fake-indexeddb's setImmediate events
+  // running so logout can finish the mandatory purge before it resolves.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   document.title = "Search · Solid Suite";
   const view = await mount(
     h(AccountsProvider, {
@@ -409,6 +412,8 @@ it.each(
       { title: document.title, href: "/search" },
     ]);
   }
+  localStorage.setItem(pinScope(one), "one");
+  localStorage.setItem(pinScope(two), "two");
   const history = localStorage.getItem("suite.recent.v1.one");
   const outbox = localStorage.getItem("suite.outbox.v1.one");
   await act(async () => {
@@ -433,6 +438,8 @@ it.each(
   expect(localStorage.getItem("suite.recent.v1.two")).toBe(
     transition === "signOutAll" ? null : "[]",
   );
+  expect(localStorage.getItem(pinScope(one))).toBe(transition === "switchTo" ? "one" : null);
+  expect(localStorage.getItem(pinScope(two))).toBe(transition === "signOutAll" ? null : "two");
   expect(localStorage.getItem("suite.outbox.v1.one")).toBe(outbox);
   await view.unmount();
 });

@@ -6,6 +6,7 @@ import { Badge, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from 
 import { Check, LoaderCircle, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import type { CollabMode } from "../editor/collaboration";
 import type { SaveState } from "../lib/editor/logic";
 import { COLLAB_CHIP_HINT, COLLAB_CHIP_TEXT } from "../lib/editor/poll-merge";
 /** Visual feedback follows every write; saved announcements are capped at once per 30 seconds. */
@@ -34,10 +35,21 @@ export function SaveIndicator({ status, state }: { status: string; state: SaveSt
 }
 
 /**
- * Collaboration status beside the save status (DOC-06 §6.1). This storage offers
- * neither live co-editing nor live updates, so changes merge by polling.
+ * The provider's actual status, including fallback after a dropped socket.
  */
-export function CollabChip() {
+export function CollabChip({ mode = "poll" }: { mode?: CollabMode }) {
+  const [label, hint] = {
+    live: ["Live", "People you share with can edit at the same time."],
+    reconnecting: [
+      "Reconnecting…",
+      "Live editing was interrupted. Changes continue to sync through the log.",
+    ],
+    updates: [
+      "Updates from others appear within a few seconds",
+      "This storage sends updates without live cursors.",
+    ],
+    poll: [COLLAB_CHIP_TEXT, COLLAB_CHIP_HINT],
+  }[mode];
   // A link, so the explanation's "Settings › Storage" destination is one keyboard stop.
   // The tooltip opens on hover and on keyboard focus (spec 6.1: a Badge with a tooltip);
   // aria-description keeps the sentence available to screen readers while it is closed.
@@ -46,12 +58,12 @@ export function CollabChip() {
       <Tooltip>
         <TooltipTrigger asChild>
           <Badge asChild variant="outline" className="docs-collab">
-            <Link href="/settings/storage" aria-description={COLLAB_CHIP_HINT}>
-              {COLLAB_CHIP_TEXT}
+            <Link href="/settings/storage" aria-description={hint}>
+              {label}
             </Link>
           </Badge>
         </TooltipTrigger>
-        <TooltipContent>{COLLAB_CHIP_HINT}</TooltipContent>
+        <TooltipContent>{hint}</TooltipContent>
       </Tooltip>
     </TooltipProvider>
   );

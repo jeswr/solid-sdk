@@ -8,31 +8,39 @@ import type { Store } from "n3";
 export interface AnnotationData {
   "created": Date;
   "creator": string;
+  "modified"?: Date;
   "text": string;
   "selector"?: string;
   "source"?: string;
   "target": string;
   "motivation": "http://www.w3.org/ns/oa#commenting" | "http://www.w3.org/ns/oa#replying";
+  "invalidatedAt"?: Date;
+  "invalidatedBy"?: string;
   "end"?: string;
   "start"?: string;
   "resolved"?: boolean;
   "resolvedAt"?: Date;
   "resolvedBy"?: string;
+  "mentions"?: string[];
 }
 
 export interface AnnotationWrapper extends EntityWrapper {
   "created"?: Date;
   "creator"?: string;
+  "modified"?: Date;
   "text"?: string;
   "selector"?: string;
   "source"?: string;
   "target"?: string;
   "motivation"?: "http://www.w3.org/ns/oa#commenting" | "http://www.w3.org/ns/oa#replying";
+  "invalidatedAt"?: Date;
+  "invalidatedBy"?: string;
   "end"?: string;
   "start"?: string;
   "resolved"?: boolean;
   "resolvedAt"?: Date;
   "resolvedBy"?: string;
+  readonly "mentions": Set<string>;
 }
 
 export interface AnnotationEntity {

@@ -61,7 +61,13 @@ There is no mirror repository configured for this new package.
 
 ## Exact divergences
 
-Pinned in `test/compatibility.test.ts` under `Exact divergences`:
+Pinned in `test/compatibility.test.ts` under `Exact divergences`
+
+- Annotations accept optional WebID sets via either Schema.org namespace. New
+  mentions use `https://schema.org/mentions`. The facade omits absent sets on read.
+- Resolution writes PROV invalidation alongside the original pod-docs fields.
+  Reopening clears both. Text edits record `dct:modified` and preserve mentions
+  unless the caller supplies replacements.
 
 - `reads the first literal of a language-tagged, duplicated or differently-typed scalar...`:
   the generated getters drop such values, and the Suite rebuilds a whole resource on save,

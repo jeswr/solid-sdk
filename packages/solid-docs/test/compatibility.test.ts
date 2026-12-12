@@ -14,6 +14,7 @@ import {
   readComment,
   readVersion,
   revisionSubject,
+  setCommentAnchor,
   setCommentResolution,
   setCommentText,
 } from "../src/index.js";
@@ -44,6 +45,60 @@ describe("Exact divergences", () => {
     resolved: true,
     anchor: { exact: "quote", prefix: "", suffix: "", start: "1", end: "2" },
   };
+  it("keeps old roots and replies unchanged and round trips mentions as WebID sets", () => {
+    const webId = "https://other.example/profile#me";
+    for (const entry of [
+      root,
+      { ...root, kind: "reply" as const, target: root.url, anchor: undefined },
+    ]) {
+      const dataset = buildComment(entry);
+      expect(readComment(entry.url, dataset, null)).toEqual(entry);
+      dataset.addQuads([...graph(`<${entry.url}> <http://schema.org/mentions> <${webId}> .`)]);
+      const parsed = readComment(entry.url, dataset, null);
+      expect(parsed.mentions).toEqual([webId]);
+      const rebuilt = buildComment({ ...parsed, mentions: [webId, webId, entry.creator] });
+      expect(rebuilt.getQuads(null, "https://schema.org/mentions", null, null)).toHaveLength(2);
+      expect(new Set(readComment(entry.url, rebuilt, null).mentions)).toEqual(
+        new Set([webId, entry.creator]),
+      );
+    }
+  });
+  it("writes PROV alongside old resolution fields and timestamps edits without losing mentions", () => {
+    const now = new Date(root.created);
+    const dataset = buildComment({ ...root, resolved: false, mentions: [root.creator] });
+    setCommentResolution(root.url, dataset, true, root.creator, now);
+    const prov = "http://www.w3.org/ns/prov#";
+    expect(dataset.getQuads(root.url, `${prov}wasInvalidatedBy`, root.creator, null)).toHaveLength(
+      1,
+    );
+    dataset.removeQuads(
+      dataset.getQuads(root.url, "https://jeswr.org/ns/pod-docs#resolved", null, null),
+    );
+    expect(readComment(root.url, dataset, null).resolved).toBe(true);
+    setCommentText(root.url, dataset, "Fixed", now);
+    expect(
+      dataset.getQuads(root.url, "http://purl.org/dc/terms/modified", null, null)[0]?.object.value,
+    ).toBe(root.created);
+    setCommentResolution(root.url, dataset, false, root.creator, now);
+    expect([...dataset].filter((q) => q.predicate.value.startsWith(prov))).toHaveLength(0);
+    expect(readComment(root.url, dataset, null)).toMatchObject({
+      text: "Fixed",
+      resolved: false,
+      mentions: [root.creator],
+    });
+  });
+  it("refreshes a root selector without replacing other annotation properties", () => {
+    const data = buildComment({ ...root, mentions: [root.creator] });
+    const anchor = { exact: "updated", prefix: "abc", suffix: "def", start: "one", end: "two" };
+    setCommentAnchor(root.url, data, anchor);
+    expect(readComment(root.url, data, null)).toEqual({
+      ...root,
+      anchor,
+      mentions: [root.creator],
+    });
+    const reply = buildComment({ ...root, kind: "reply", anchor: undefined });
+    expect(() => setCommentAnchor(root.url, reply, anchor)).toThrow("anchor");
+  });
   it("preserves resolution when rebuilding comments", () => {
     expect(readComment(root.url, buildComment(root), null)).toEqual(root);
   });

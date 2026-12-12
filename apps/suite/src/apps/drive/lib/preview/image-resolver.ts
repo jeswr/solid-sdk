@@ -2,7 +2,7 @@
 import type { ImageResolver } from "@jeswr/suite-ui";
 
 /** Read a body into a Blob, refusing more than `maxBytes` (declared or streamed). */
-async function boundedBlob(
+export async function boundedBlob(
   response: Response,
   maxBytes: number,
   signal: AbortSignal,
@@ -22,7 +22,7 @@ async function boundedBlob(
       if (done) break;
       size += value.byteLength;
       if (size > maxBytes || signal.aborted) {
-        await reader.cancel().catch(() => undefined);
+        void reader.cancel().catch(() => undefined);
         return undefined;
       }
       parts.push(value);

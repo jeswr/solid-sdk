@@ -44,6 +44,7 @@ export const SHELL_ROUTES = [
   "/search",
   "/notifications",
   "/settings/account",
+  "/settings/offline",
 ] as const;
 export const SHELL_CACHE_PREFIX = "app-shell-";
 /** Starts with "suite-" so Settings › Offline › Clear saved copies removes remembered pages. */

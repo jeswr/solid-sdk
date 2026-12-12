@@ -107,6 +107,7 @@ const drive = {
     webId: ME,
     storageUrl: "https://pod.example/",
     fetch: vi.fn<typeof globalThis.fetch>(),
+    publicFetch: vi.fn<typeof globalThis.fetch>(),
   },
   invalidate: vi.fn(),
   changes: {
@@ -691,6 +692,22 @@ describe("Bulk ZIP download (DRV-14b)", () => {
     [...host.querySelectorAll("button")].find(
       (candidate) => candidate.getAttribute("aria-label") === label,
     );
+
+  it("offers offline copies for shared files while keeping edits and shortcuts scoped to the pod", async () => {
+    const shared = file("Plan.txt", { url: "https://other.example/drive/Plan.txt" });
+    const view = await mount(menu([shared]));
+    expect(entry("offline")).toMatchObject({ label: "Make available offline" });
+    expect(entry("shortcut")).toBeUndefined();
+    expect(entry("rename")).toMatchObject({ disabled: true });
+    expect(entry("trash")).toMatchObject({ disabled: true });
+    await view.render(menu([file("Plan.txt", { url: shared.url, announced: true })]));
+    expect(entry("offline")).toBeUndefined();
+    await view.render(menu([folder("Shared", { url: "https://other.example/drive/" })]));
+    expect(entry("offline")).toBeUndefined();
+    await view.render(menu([file("Own.txt")]));
+    expect(entry("offline")).toBeDefined();
+    expect(entry("shortcut")).toBeDefined();
+  });
 
   it("a multi-selection downloads as one ZIP with folders walked and names de-duplicated", async () => {
     const trip = folder("Trip");

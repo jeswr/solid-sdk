@@ -164,7 +164,7 @@ it("conditionally resolves, retries a 412 once on fresh data, removes resolution
   const reply = await store.reply(root, "reply", actor);
   await expect(store.setResolved(reply, true, actor)).rejects.toThrow("Invalid comment target");
 });
-it("edits and deletes only the stored author, uses ETags, and deletes a root first, conditionally, then its replies best effort", async () => {
+it("edits and deletes only the stored author, uses ETags, and tombstones a root with replies conditionally", async () => {
   const { store, http, pod } = setup();
   const root = await store.create("Root", actor, anchor);
   const first = await store.reply(root, "Own", actor);
@@ -188,13 +188,17 @@ it("edits and deletes only the stored author, uses ETags, and deletes a root fir
   const deleted = http.mock.calls
     .filter(([, init]) => init?.method === "DELETE")
     .map(([url]) => String(url));
-  expect(deleted.slice(-2)).toEqual([root.url, second.url]);
-  expect(await store.list()).toEqual([]);
+  expect(deleted).toEqual([first.url]);
+  const thread = (await store.list())[0];
+  expect(thread?.root.text).toBe("[Comment deleted]");
+  expect(thread?.replies).toEqual([second]);
+  await pod.fetch(second.url, { method: "DELETE" });
+  await pod.fetch(root.url, { method: "DELETE" });
   // A root that changed after the read keeps every reply: nothing is deleted.
   const kept = await store.create("Kept", actor, anchor);
   const keptReply = await store.reply(kept, "Reply", other);
   http.mockImplementation((input, init) =>
-    String(input) === kept.url && init?.method === "DELETE"
+    String(input) === kept.url && init?.method === "PUT"
       ? Promise.resolve(new Response(null, { status: 412 }))
       : pod.fetch(input, init),
   );
@@ -202,7 +206,7 @@ it("edits and deletes only the stored author, uses ETags, and deletes a root fir
   await expect(store.delete(kept, actor)).rejects.toMatchObject({ status: 412 });
   expect(
     http.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => String(url)),
-  ).toEqual([kept.url]);
+  ).toEqual([]);
   expect((await store.list())[0]?.replies.map(({ url }) => url)).toEqual([keptReply.url]);
   for (const url of [keptReply.url, kept.url]) await pod.fetch(url, { method: "DELETE" });
   const vanished = await store.create("Gone", actor, anchor);
@@ -306,7 +310,9 @@ it("bounds untrusted quote selectors and rejects oversized anchors", async () =>
 it("publishes with POST and a Slug so commenters need only Append on the container", async () => {
   const { store, http } = setup();
   const root = await store.create("First", actor, anchor);
-  const writes = http.mock.calls.filter(([, init]) => init?.method && init.method !== "GET");
+  const writes = http.mock.calls.filter(
+    ([, init]) => init?.method && !["GET", "HEAD"].includes(init.method),
+  );
   // The first comment creates the missing container (an owner's Write), then POSTs.
   expect(writes.map(([url, init]) => [String(url), init?.method])).toEqual([
     [container, "POST"],
@@ -326,20 +332,67 @@ it("publishes with POST and a Slug so commenters need only Append on the contain
 it("refuses a POST the server stored under another name, and surfaces other failures", async () => {
   const { store, http } = setup();
   await store.create("Seed the container", actor, anchor);
+  http.mockResolvedValueOnce(new Response(null)); // HEAD
   http.mockImplementationOnce(
     async () =>
       new Response(null, { status: 201, headers: { location: `${container}renamed.ttl` } }),
   );
   await expect(store.create("Renamed", actor, anchor)).rejects.toMatchObject({ status: 502 });
+  http.mockResolvedValueOnce(new Response(null)); // HEAD
   http.mockImplementationOnce(async () => new Response(null, { status: 201 }));
   await expect(store.create("No location", actor, anchor)).rejects.toMatchObject({ status: 502 });
+  http.mockResolvedValueOnce(new Response(null)); // HEAD
   http.mockImplementationOnce(async () => new Response(null, { status: 403 }));
   await expect(store.create("Denied", actor, anchor)).rejects.toMatchObject({ status: 403 });
+  http.mockResolvedValueOnce(new Response(null)); // HEAD
   // A container another client created between the 404 and our PUT is fine.
   http.mockImplementationOnce(async () => new Response(null, { status: 404 }));
   http.mockImplementationOnce(async () => new Response(null, { status: 412 }));
   await expect(store.create("Raced", actor, anchor)).resolves.toMatchObject({ text: "Raced" });
+  http.mockResolvedValueOnce(new Response(null)); // HEAD
   http.mockImplementationOnce(async () => new Response(null, { status: 404 }));
   http.mockImplementationOnce(async () => new Response(null, { status: 403 }));
   await expect(store.create("No write", actor, anchor)).rejects.toMatchObject({ status: 403 });
+});
+
+it("rejects read-only comments before POST and round trips deduplicated mentions and tombstones", async () => {
+  const { store, pod, http } = setup();
+  http.mockImplementation(
+    async () => new Response(null, { headers: { "WAC-Allow": 'user="read",public=""' } }),
+  );
+  await expect(store.create("No", actor, anchor)).rejects.toMatchObject({ status: 403 });
+  expect(http.mock.calls.map(([, init]) => init?.method)).toEqual(["HEAD"]);
+  http.mockImplementation(pod.fetch);
+  const root = await store.create("Question", actor, anchor, undefined, [other, other]);
+  await store.reply(root, "Answer", other, undefined, [actor]);
+  const reload = new DocumentCommentStore(container, document, http);
+  expect(await reload.list()).toMatchObject([
+    { root: { mentions: [other] }, replies: [{ mentions: [actor] }] },
+  ]);
+  await store.delete(root, actor);
+  const [kept] = await reload.list();
+  expect(kept?.root.text).toBe("[Comment deleted]");
+  expect(kept?.root.mentions).toBeUndefined();
+  expect(kept?.replies[0]?.text).toBe("Answer");
+});
+it("allows an explicit Append-only commenter even when HEAD denies reading the listing", async () => {
+  const { store, http } = setup();
+  await store.create("First", actor, anchor);
+  http.mockResolvedValueOnce(
+    new Response(null, { status: 403, headers: { "WAC-Allow": 'user="append",public=""' } }),
+  );
+  await expect(store.create("Second", other, anchor)).resolves.toMatchObject({ creator: other });
+  expect(http.mock.calls.at(-1)?.[1]?.method).toBe("POST");
+});
+it("allows a freshly verified owner to delete another person's comment but not edit their text", async () => {
+  const { store, http } = setup();
+  const comment = await store.create("Keep", other, anchor);
+  const canManage = vi.fn(async () => false);
+  const manager = new DocumentCommentStore(container, document, http, canManage);
+  await expect(manager.delete(comment, actor)).rejects.toThrow("your own");
+  canManage.mockResolvedValue(true);
+  await expect(manager.edit(comment, "Tampered", actor)).rejects.toThrow("your own");
+  await manager.delete(comment, actor);
+  expect(await store.list()).toEqual([]);
+  expect(canManage).toHaveBeenCalledTimes(2);
 });

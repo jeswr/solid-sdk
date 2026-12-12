@@ -218,7 +218,7 @@ it("DOCX round trips generated documents covering every editor node and mark typ
         for (const embedded of [true, false]) {
           const imported = await roundTrip(original.toJSON(), embedded);
           // DOCX carries pending text as ordinary text. The embedded payload drops
-          // suggestion marks too: an imported file can't vouch for their authors.
+          // comment and suggestion marks too. The file cannot establish their identity.
           const exported = (node: JSONContent): JSONContent =>
             // Word has no chip: the visible DOCX body carries its label and IRI as a hyperlink,
             // which re-imports as linked text without a kind. Both runs read that body, because
@@ -235,7 +235,10 @@ it("DOCX round trips generated documents covering every editor node and mark typ
                   ...(node.marks
                     ? {
                         marks: node.marks.filter(
-                          (mark) => !["suggestionInsert", "suggestionDelete"].includes(mark.type),
+                          (mark) =>
+                            !["comment", "suggestionInsert", "suggestionDelete"].includes(
+                              mark.type,
+                            ),
                         ),
                       }
                     : {}),

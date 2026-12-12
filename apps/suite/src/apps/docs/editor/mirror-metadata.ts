@@ -10,8 +10,9 @@ export async function updateMirrorMetadata(
   update: (current: MirrorMetadata) => Record<string, string | number> | undefined,
   active: () => boolean,
   confirmed?: Uint8Array,
-  localUpdate?: Uint8Array,
+  options: { localUpdate?: Uint8Array; copiedInstead?: boolean } = {},
 ): Promise<boolean> {
+  const { localUpdate, copiedInstead } = options;
   const covered = (updates: Uint8Array[]) => !confirmed || coversUpdates(confirmed, updates);
   const keys = ["pending", "title", "edit", "alternateEdits"] as const;
   const database = mirror.db ?? (await mirror._db);
@@ -51,7 +52,13 @@ export async function updateMirrorMetadata(
       if (--remaining || !active() || !covered(updates)) return;
       const writes = update(current);
       for (const [name, value] of Object.entries(writes ?? {})) store.put(value, name);
-      if (writes && confirmed) store.put(Uint8Array.from(confirmed).buffer, "confirmed");
+      if (writes && confirmed && copiedInstead && writes.pending === 0) {
+        // The copy covers every persisted update in this transaction. Never
+        // merge its private edits back into the original if Write returns.
+        transaction.objectStore("updates").clear();
+        store.delete("confirmed");
+        store.delete("stored");
+      } else if (writes && confirmed) store.put(Uint8Array.from(confirmed).buffer, "confirmed");
       if (writes && localUpdate) transaction.objectStore("updates").add(localUpdate);
       written = writes !== undefined;
     };
