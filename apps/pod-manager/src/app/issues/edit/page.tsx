@@ -15,7 +15,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Loader2, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { issuesStore, isWebId, type Issue, type IssueState } from "@/lib/issues";
+import { CustomWorkflowError, issuesStore, isWebId, type Issue, type IssuePriority, type IssueState } from "@/lib/issues";
 import { useStore, useItem } from "@/components/use-productivity";
 import { useSession } from "@/components/session-provider";
 import { ErrorState } from "@/components/states";
@@ -54,6 +54,7 @@ function IssueEditor() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [state, setState] = useState<IssueState>("open");
+  const [priority, setPriority] = useState<IssuePriority | "">("");
   const [assignee, setAssignee] = useState("");
   const [etag, setEtag] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -64,6 +65,7 @@ function IssueEditor() {
       setTitle(item.data.title);
       setDescription(item.data.description ?? "");
       setState(item.data.state);
+      setPriority(item.data.priority ?? "");
       setAssignee(item.data.assignee ?? "");
       setEtag(item.etag);
     }
@@ -92,7 +94,7 @@ function IssueEditor() {
         created: item?.data.created, // preserve original open date on edit
         assignee: assignee.trim() || undefined,
         creator: item?.data.creator,
-        priority: item?.data.priority,
+        priority: priority || undefined,
       };
       if (isNew) {
         const { url: created } = await store.create(issue, title);
@@ -106,6 +108,8 @@ function IssueEditor() {
     } catch (err) {
       if (err instanceof ResourceWriteError && err.status === 412) {
         toast.error("This issue changed elsewhere. Reopen it and try again.");
+      } else if (err instanceof CustomWorkflowError) {
+        toast.error(err.message);
       } else {
         toast.error("Could not save this issue. Please try again.");
       }
@@ -181,6 +185,20 @@ function IssueEditor() {
               </select>
             </div>
             <div className="flex flex-col gap-1.5">
+              <Label htmlFor="issue-priority">Priority</Label>
+              <select
+                id="issue-priority"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as IssuePriority | "")}
+                className="h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <option value="">No priority</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
               <Label htmlFor="issue-assignee">Assignee WebID (optional)</Label>
               <Input
                 id="issue-assignee"

@@ -112,3 +112,29 @@ redirect URIs before those integrations work from Pages.
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 Notification delivery distinguishes a readable profile without an inbox (`NoInboxError`)
 from an unreadable profile (`ProfileUnreadableError`, retaining the HTTP status when available).
+
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
+## Shared issues and contacts
+
+The Issues editor saves changes to the original task document under `issues/`.
+It preserves the reporter, tracker, comments, labels and other fields the editor
+doesn't own. A task in a custom column can still be edited here. Use its Issues
+board to move it between custom columns.
+
+### Running the two-app task test
+
+Run from the workspace root with Node 24. The ordinary Vitest run uses the
+in-memory pod. To run the same test against a fresh local Community Solid Server
+account, start the suite's loopback-only CSS 7 helper in one terminal.
+
+```sh
+node packages/app-session/test/standalone/css.mjs 33973
+```
+
+Once the server is listening, run the test in a second terminal.
+
+```sh
+ISSUES_CSS_PORT=33973 pnpm --filter @jeswr/app-pod-manager exec vitest run src/lib/issues-roundtrip.test.ts
+```
+
+Stop the helper with Ctrl-C. The account and seeded pod use temporary storage.
