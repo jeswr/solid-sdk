@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2 (Records.json stays)
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { DataFactory, Store } from "n3";
 import type { FileImportContext, FileImportOutcome, ImportFile } from "../core/file-import.js";
+import { PROV } from "../core/provenance.js";
 import type { NormalisedDoc } from "../core/types.js";
 import { CLASSES } from "../core/vocab.js";
 import { calendarEvents } from "../google-calendar/adapter.js";
@@ -29,7 +31,9 @@ import {
   MAX_RAW_LOCATION_RECORDS,
   MAX_SEMANTIC_VISITS,
   recordsSink,
+  type Stay,
   stayDocuments,
+  staySlug,
   staysToKeep,
 } from "./records.js";
 import {
@@ -268,6 +272,7 @@ export async function importArchive(
       /** `Records.json` only: the time its points cover and the starts of the stays it derived. */
       window?: readonly [number, number];
       derived?: ReadonlySet<number>;
+      retired?: ReadonlyMap<number, Stay>;
     }
   >();
   const cappedProducts = new Set<Product>();
@@ -342,6 +347,7 @@ export async function importArchive(
     product: Product,
     window?: readonly [number, number],
     derived?: ReadonlySet<number>,
+    retired?: ReadonlyMap<number, Stay>,
   ) => {
     if (!incomplete.has(product)) {
       const subjects = new Set<string>();
@@ -361,6 +367,7 @@ export async function importArchive(
           subjects,
           window,
           derived,
+          retired,
         });
     }
     if (doc.dataset.size) await ctx.write({ ...doc, writeMode: "merge" });
@@ -436,7 +443,14 @@ export async function importArchive(
       async skip(name, reason) {
         const path = entryPath(name);
         if (reason === "total-inflated-cap-exceeded")
-          for (const product of ["contacts", "activity", "calendar", "location", "fit"] as const)
+          for (const product of [
+            "contacts",
+            "activity",
+            "calendar",
+            "location",
+            "fit",
+            "raw-location",
+          ] as const)
             incomplete.add(product);
         incomplete.add(productFor(path ?? name.replace(/^Takeout\//, "")));
         skipped++;
@@ -467,6 +481,7 @@ export async function importArchive(
         if (product === "raw-location") {
           // Month documents are keyed by time alone, so only one raw file can own them.
           if (rawLocationRead) {
+            incomplete.add(product);
             unsupportedEntry(name, "Records.json (additional raw location file ignored)");
             return discard;
           }
@@ -490,10 +505,15 @@ export async function importArchive(
                 return;
               }
               // Edge stays continue the stored stays they fall inside (read before any write).
-              const stays = await adoptStoredEdges(result, ctx, ctx.read);
+              const retired = new Map<number, Stay>();
+              const stays = await adoptStoredEdges(result, ctx, ctx.read, retired);
               const derived = new Set(stays.map((stay) => stay.start));
-              for (const doc of stayDocuments(stays, semanticVisits, ctx))
-                await snapshot(doc, product, result.window, derived);
+              const months = new Set(result.coveredUntil?.keys());
+              for (const start of retired.keys()) months.add(staySlug(start));
+              for (const doc of stayDocuments(stays, semanticVisits, ctx, months)) {
+                const end = result.coveredUntil?.get(doc.slug) ?? Number.NEGATIVE_INFINITY;
+                await snapshot(doc, product, [result.window[0], end], derived, retired);
+              }
             },
           );
         }
@@ -619,7 +639,7 @@ export async function importArchive(
     },
     ordered,
   );
-  for (const { doc, product, subjects, window, derived } of snapshots.values()) {
+  for (const { doc, product, subjects, window, derived, retired } of snapshots.values()) {
     if (incomplete.has(product)) continue;
     const existing = await ctx.read(doc.slug);
     // Records.json speaks only for its window and for the stays it derived: any other stored
@@ -628,11 +648,31 @@ export async function importArchive(
       window && existing
         ? new Set([
             ...subjects,
-            ...staysToKeep(existing, ctx.resolve(doc.slug), window, derived).map(
+            ...staysToKeep(existing, ctx.resolve(doc.slug), window, derived, retired).map(
               (s) => `NamedNode:${s}`,
             ),
           ])
         : subjects;
+    if (window && existing) {
+      // A movement-only month may never have been written by this connector.
+      const document = ctx.resolve(doc.slug);
+      let removing = false;
+      for (const { subject, predicate } of existing) {
+        const key = `${subject.termType}:${subject.value}`;
+        if (subject.value.startsWith(`${document}#stay-`)) {
+          if (!keep.has(key)) removing = true;
+        } else if (
+          subject.value !== document ||
+          (predicate.value !== `${PROV}wasDerivedFrom` &&
+            predicate.value !== `${PROV}wasGeneratedBy`)
+        )
+          keep.add(key);
+      }
+      if (!removing && !subjects.size) {
+        ctx.releaseRead?.(doc.slug);
+        continue;
+      }
+    }
     if (!keep.size) {
       if (existing) await ctx.remove(doc.slug);
     } else {
