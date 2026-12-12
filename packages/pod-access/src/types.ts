@@ -116,6 +116,21 @@ export interface AccessRequest extends AccessGrant {
   inbox?: string;
 }
 
+/** Only validated, in-storage member identifiers are exposed. */
+export type LwsReadIssue =
+  | { id: string; reason: "container" | "unreadable" | "duplicate" }
+  | { reason: "invalid-member" | "listing-failed" };
+
+/** Evidence from a tolerant service read. Partial results are for display only. */
+export interface LwsReadEvidence {
+  partial: boolean;
+  truncated: boolean;
+  issues: LwsReadIssue[];
+}
+export interface AccessRequestListing extends LwsReadEvidence {
+  requests: readonly AccessRequest[];
+}
+
 /** Sharing operations over a discovered storage client. */
 export interface AccessClient {
   model(): "wac" | "acp" | "odrl-grants" | "none";
@@ -126,6 +141,13 @@ export interface AccessClient {
   revoke(url: string, key: RevocationKey): Promise<void>;
   requests(): Promise<readonly AccessRequest[]>;
   request(req: AccessRequest): Promise<{ url: string }>;
+}
+
+/** Factory clients with a storageId support display reads alongside the strict array API. */
+export interface AccessClientWithListings extends AccessClient {
+  /** Opt in to a bounded display listing with explicit evidence of incomplete reads. */
+  requests(options: { allowPartial: true }): Promise<AccessRequestListing>;
+  requests(): Promise<readonly AccessRequest[]>;
 }
 
 /** Use the public storage interface; authentication and transport stay in storage-client. */

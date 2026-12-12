@@ -155,6 +155,9 @@ describe("request() with a session", () => {
       purpose: "Prepare the quarterly review",
       message: "Could I see this?",
       dataTypes: [TARGET],
+      declaredDataTypes: [],
+      targets: [TARGET],
+      modesByTarget: { [TARGET]: ["read"] },
       modes: ["read"],
       modesByType: { [TARGET]: ["read"] },
       created: NOW.toISOString(),
@@ -475,6 +478,9 @@ describe("request() with a session", () => {
     expect(entry).toMatchObject({
       requester: ME,
       dataTypes: [Class],
+      declaredDataTypes: [Class],
+      targets: [TARGET, `${POD}docs/other.ttl`],
+      modesByTarget: { [Class]: ["read"], [TARGET]: ["read"], [`${POD}docs/other.ttl`]: ["read"] },
       modes: ["read"],
       expiresAt: "2027-01-01T00:00:00.000Z",
     });
