@@ -25,8 +25,9 @@ export function restoreCommentMarks(editor: Editor, roots: DocumentComment[]) {
   const tr = state.tr;
   for (const { url, anchor } of roots) {
     if (!anchor || markedRange(state.doc, url) !== undefined) continue;
-    const range = resolveCommentAnchor(state, anchor);
-    if (!range) continue;
+    const range = resolveCommentAnchor(state, anchor, url, false);
+    if (!range || state.doc.textBetween(range.from, range.to, "\n", "\ufffc") !== anchor.exact)
+      continue;
     let allowed = true;
     state.doc.nodesBetween(range.from, range.to, (node, _pos, parent) => {
       if (

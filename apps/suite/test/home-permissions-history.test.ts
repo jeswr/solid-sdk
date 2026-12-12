@@ -908,6 +908,59 @@ describe("revoking a folder approval whose rules were copied into items inside i
     expect(memory.writes()).toEqual([`${Run}.acl`]);
   });
 
+  it.each([
+    "direct only",
+    "changed once",
+    "keeps changing",
+  ])("uses the pending folder's current defaults when access is %s", async (change) => {
+    const { memory, entry } = await legacy();
+    const nested = `${FOLDER}a/`;
+    const child = `${nested}child.ttl`;
+    const rules = (inherit: boolean) =>
+      `${PREFIXES} ${ownerRule(nested, true)} ${bobRule(nested, inherit, true)}`;
+    memory.put(FOLDER, `${PREFIXES} <> a ldp:Container; ldp:contains <a/>, <run.ttl>.`);
+    memory.resource(
+      nested,
+      `${PREFIXES} <> a ldp:Container; ldp:contains <child.ttl>.`,
+      rules(false),
+    );
+    memory.resource(
+      child,
+      PREFIXES,
+      `${PREFIXES} ${ownerRule(child, false)} ${copied(child, `${FOLDER}.acl`)}`,
+    );
+    let reads = 0;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await memory.fetch(input, init);
+      if (String(input) === `${nested}.acl` && (init?.method ?? "GET") === "GET") {
+        reads++;
+        // The cursor describes the ACL as read by the walk. Change it before revalidation.
+        if (change !== "direct only" && reads === 1) memory.put(`${nested}.acl`, rules(true));
+        if (change === "keeps changing" && reads === 3) memory.put(`${nested}.acl`, rules(false));
+      }
+      return response;
+    };
+    const result = await checkRevokedFolders(entry, {
+      ...options(memory),
+      fetch,
+      ownerOnly: async () => true,
+      maxResources: 1,
+    });
+    expect(reads).toBeGreaterThan(1);
+    expect(result.partial).toBe(change === "keeps changing");
+    expect(await agentsOn(memory, nested)).toContain(BOB);
+    if (change === "direct only") {
+      expect(result.removed).toEqual([Run, child]);
+      expect(await agentsOn(memory, child)).not.toContain(BOB);
+    } else {
+      expect(await agentsOn(memory, child)).toContain(BOB);
+      if (change === "changed once") {
+        expect(result.removed).toEqual([Run]);
+        expect(result.remaining).toEqual([nested, child]);
+      } else expect(memory.writes()).toEqual([]);
+    }
+  });
+
   it("refuses a revocation present only in another record", async () => {
     const { memory, check } = await legacy();
     memory.put(GRANT, grantBody([FOLDER]));

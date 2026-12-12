@@ -19,8 +19,9 @@ import { DocumentUpdateStore } from "../src/apps/docs/lib/model/update-store";
 
 const clients: CollaborativeProvider[] = [];
 const editors: Editor[] = [];
-const relay = new FakeRelay();
+let relay: FakeRelay;
 beforeEach(() => {
+  relay = new FakeRelay();
   vi.stubGlobal("Blob", Blob);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
@@ -123,6 +124,37 @@ it("7: membership notifications merge a second writer without polling and close 
   await b.flush();
   await a.sync();
   expect(a.doc.getText().toString()).toBe("Hello");
+});
+
+it("compacts during live editing and relays previously unseen log edits", async () => {
+  const { storage: plain, container } = await makeStorage();
+  const storage = withRealtime(plain, relay.endpoint);
+  const services = {
+    storage,
+    fetch: relay.fetch,
+    live: { WebSocket: relay.socketClass, roomTemplate: relay.roomTemplate },
+  };
+  const a = client(services, container);
+  const b = client(services, container);
+  await vi.waitFor(() => expect([a.mode, b.mode]).toEqual(["live", "live"]));
+  a.doc.getText().insert(0, "Live");
+  await a.flush();
+  await vi.waitFor(() => expect(b.doc.getText().toString()).toBe("Live"));
+  const writer = client({ storage: plain }, container, false);
+  await writer.whenSynced;
+  writer.doc.getText().insert(4, " and logged");
+  await writer.flush();
+  expect(a.doc.getText().toString()).toBe("Live");
+  expect(await members(storage, container)).toHaveLength(2);
+  const [snapshot, again] = await Promise.all([a.compact(), a.compact()]);
+  expect(snapshot?.url).toMatch(/ysnap$/);
+  expect(again).toEqual(snapshot);
+  expect(await members(storage, container)).toEqual([snapshot?.url]);
+  expect(a.mode).toBe("live");
+  await vi.waitFor(() => expect(b.doc.getText().toString()).toBe("Live and logged"));
+  const reopened = client({ storage: plain }, container, false);
+  await reopened.whenSynced;
+  expect(reopened.doc.getText().toString()).toBe("Live and logged");
 });
 
 it("8: live editors converge, undo stays local, cursors and avatars clear, socket loss persists and reconnects", async () => {

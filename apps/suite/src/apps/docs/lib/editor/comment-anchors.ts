@@ -287,6 +287,7 @@ export function resolveCommentAnchor(
   state: EditorState,
   anchor: CommentAnchor,
   url?: string,
+  allowTextFallback = true,
 ): CommentRange | undefined {
   const range = url && markedRange(state.doc, url);
   if (range && state.doc.textBetween(range.from, range.to).trim()) return range;
@@ -324,5 +325,7 @@ export function resolveCommentAnchor(
       return undefined;
     }
   }
-  return textRange(state.doc, anchor);
+  // Quote matching is for navigation and decoration only. Never promote a
+  // guessed location to a shared mark or refresh a persisted selector from it.
+  return allowTextFallback ? textRange(state.doc, anchor) : undefined;
 }

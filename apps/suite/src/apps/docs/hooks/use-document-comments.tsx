@@ -172,13 +172,6 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   }, [open, refresh]);
   const writable =
     !!editor && !editor.isDestroyed && editor.isEditable && !runtime.readOnly && !reason;
-  useEffect(() => {
-    if (writable && editor && !editor.isDestroyed)
-      restoreCommentMarks(
-        editor,
-        threads.map(({ root }) => root),
-      );
-  }, [editor, threads, writable]);
 
   // Refresh only the author's changed selectors, against the ETags that
   // produced the current highlights. A concurrent annotation edit wins.
@@ -191,7 +184,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     const state = editor.state;
     const changes = threads.flatMap(({ root }) => {
       if (!root.anchor || root.creator !== actor || root.resolved) return [];
-      const range = resolveCommentAnchor(state, root.anchor, root.url);
+      const range = resolveCommentAnchor(state, root.anchor, root.url, false);
       if (
         !range ||
         state.doc.textBetween(range.from, range.to, "\n", "\ufffc") === root.anchor.exact
@@ -409,6 +402,10 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
               undefined,
               mentions,
             );
+            // Only this client's successful selection-based post may add a
+            // shared mark. Opening the sidebar must never edit the document.
+            if (writable && !runtime.readOnly && !editor.isDestroyed && editor.isEditable)
+              restoreCommentMarks(editor, [root]);
             await posted(root);
             setActive(root.url);
           })

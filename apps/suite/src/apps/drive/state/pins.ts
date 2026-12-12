@@ -8,6 +8,7 @@ import {
   clearSaved,
   type DrivePin,
   type DriveScope,
+  pinRoot,
   pinScope,
   savedItems,
   visibleTarget,
@@ -18,10 +19,12 @@ const maxItems = 128;
 const running = new Map<string, AbortController>();
 const purging = new Map<string, Promise<void>>();
 
-function copyCache(scope: DriveScope, signal: AbortSignal, network?: typeof fetch) {
+function copyCache(scope: DriveScope, signal: AbortSignal, url: string, network?: typeof fetch) {
+  const storageRoot = pinRoot(url, scope.storageUrl);
+  if (!storageRoot) throw new Error("Can't pin this item.");
   return createPageCache({
     webId: pinScope(scope),
-    storageRoot: scope.storageUrl,
+    storageRoot,
     fetch:
       network ??
       (async () => {
@@ -72,9 +75,14 @@ export async function purgeDrivePins(scope: DriveScope) {
   }
 }
 
-async function evict(scope: DriveScope, urls: Iterable<string>, signal: AbortSignal) {
+async function evict(
+  scope: DriveScope,
+  target: string,
+  urls: Iterable<string>,
+  signal: AbortSignal,
+) {
   const kept = new Set(savedItems(scope).pins.flatMap((pin) => pin.items));
-  const cache = copyCache(scope, signal);
+  const cache = copyCache(scope, signal, target);
   try {
     for (const url of urls) if (!kept.has(url)) await cache.notify({ type: "Delete", object: url });
   } finally {
@@ -88,7 +96,7 @@ export function unpin(scope: DriveScope, url: string) {
     changeSaved(scope, (prefs) => {
       prefs.pins = prefs.pins.filter((p) => p.url !== url);
     });
-    await evict(scope, previous.items, signal);
+    await evict(scope, url, previous.items, signal);
   });
 }
 
@@ -96,7 +104,7 @@ export function unpin(scope: DriveScope, url: string) {
 export async function savedFile(scope: DriveScope, url: string) {
   const allowed = () => savedItems(scope).pins.some((pin) => pin.items.includes(url));
   if (url.endsWith("/") || !allowed()) throw new Error("Not pinned");
-  const cache = copyCache(scope, new AbortController().signal);
+  const cache = copyCache(scope, new AbortController().signal, url);
   try {
     const response = await cache.fetch(url);
     if (!response.ok || cacheProvenance(response) !== "stale")
@@ -112,9 +120,15 @@ export async function savedFile(scope: DriveScope, url: string) {
 /** Use the SDK's bounded read cache only for explicit copies. The shell worker
  * still serves navigations. Live Drive reads and the write outbox are untouched.
  * A pin is admitted only after a second, cache-only read succeeds. */
-export function pinItem(scope: DriveScope & { fetch: typeof fetch }, url: string) {
+export function pinItem(
+  scope: DriveScope & { fetch: typeof fetch; publicFetch?: typeof fetch },
+  url: string,
+) {
   return exclusive(scope, async (signal) => {
-    if (!visibleTarget(url, scope.storageUrl)) throw new Error("Can't pin this item.");
+    const root = pinRoot(url, scope.storageUrl);
+    const shared = root !== scope.storageUrl;
+    const read = shared ? scope.publicFetch : scope.fetch;
+    if (!root || !read) throw new Error("Can't pin this item.");
     const previous = savedItems(scope).pins.find((p) => p.url === url);
     const pin: DrivePin = { url, items: [], saved: Date.now(), partial: false };
     const queue = [{ url, depth: 0 }];
@@ -122,14 +136,21 @@ export function pinItem(scope: DriveScope & { fetch: typeof fetch }, url: string
     const warmed = new Set<string>();
     let remaining = 32 * MiB;
     let requests = 0;
-    const online = copyCache(scope, signal, async (input, init) => {
+    const online = copyCache(scope, signal, url, async (input, init) => {
       const req = new Request(input, init);
-      const response = await scope.fetch(req.url, {
+      // As in ForeignPreviewScope, never use the account transport outside
+      // its storage. Only the exact selected file may be requested.
+      if (shared && req.url !== url) throw new Error("Outside selected file");
+      const response = await read(req.url, {
         method: "GET",
-        headers: req.headers,
+        ...(shared
+          ? { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" }
+          : { headers: req.headers }),
         redirect: "error",
         signal: req.signal,
       });
+      if (response.redirected || (response.url && response.url !== req.url))
+        throw new Error("Unexpected offline copy address");
       if (response.status !== 200) return response;
       const limit = Math.min(remaining, req.url.endsWith("/") ? MiB : 8 * MiB);
       const body = await boundedBlob(response, limit, req.signal);
@@ -140,14 +161,14 @@ export function pinItem(scope: DriveScope & { fetch: typeof fetch }, url: string
       remaining -= body.size;
       return new Response(body, { headers: response.headers });
     });
-    const offline = copyCache(scope, signal);
+    const offline = copyCache(scope, signal, url);
     const warm: typeof fetch = async (input, init) => {
       const req = new Request(input, init);
       if (
         req.method !== "GET" ||
         ++requests > maxItems ||
         remaining <= 0 ||
-        !visibleTarget(req.url, scope.storageUrl) ||
+        !visibleTarget(req.url, root) ||
         !seen.has(req.url)
       )
         throw new Error("Outside pin budget");
@@ -219,7 +240,7 @@ export function pinItem(scope: DriveScope & { fetch: typeof fetch }, url: string
       online.close();
       offline.close();
       if (!signal.aborted && scope.active?.() !== false)
-        await evict(scope, new Set([...warmed, ...(previous?.items ?? [])]), signal);
+        await evict(scope, url, new Set([...warmed, ...(previous?.items ?? [])]), signal);
     }
   });
 }

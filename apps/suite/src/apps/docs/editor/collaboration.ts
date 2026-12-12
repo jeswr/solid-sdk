@@ -146,16 +146,17 @@ export class CollaborativeProvider {
   private readonly listeners = new Set<(error: Error) => void>();
   private readonly subscription = new AbortController();
   private readonly stop = new AbortController();
+  private compacting: Promise<{ url: string } | undefined> | undefined;
   private readonly local = (update: Uint8Array, origin: unknown) => {
     if (origin !== this) applyUpdate(this.replica, update, this);
   };
   constructor(
     readonly doc: Doc,
     readonly store: DocumentUpdateStore,
-    services: Services,
-    check: () => Promise<void>,
+    private readonly services: Services,
+    private readonly check: () => Promise<void>,
     allowEmpty: boolean,
-    instanceId: string | undefined,
+    private readonly instanceId: string | undefined,
     private readonly changed: () => void,
   ) {
     applyUpdate(this.replica, encodeStateAsUpdate(doc));
@@ -265,12 +266,43 @@ export class CollaborativeProvider {
   flush() {
     return this.provider.flush();
   }
-  async compact() {
-    if (this.provider.mode === "live") return;
+  compact() {
+    this.compacting ??= this.compactLog().finally(() => {
+      this.compacting = undefined;
+    });
+    return this.compacting;
+  }
+  private async compactLog() {
     await this.flush();
-    const url = await this.provider.compact();
+    if (this.destroyed) return;
+    // The SDK's compact() marks unseen members known without relaying them.
+    // Fold on an isolated log reader so the normal live sync below forwards
+    // any log-only edits to peers, including appends racing this pass.
+    const url =
+      this.provider.mode === "live" ? await this.compactLiveLog() : await this.provider.compact();
     await this.sync();
     return url ? { url } : undefined;
+  }
+  private async compactLiveLog() {
+    const doc = new Doc();
+    const reader = new YSolidProvider({
+      storage: this.services.storage,
+      container: this.store.container,
+      doc,
+      mode: "log",
+      connect: false,
+      compaction: false,
+    });
+    const close = () => void reader.destroy({ flush: false });
+    this.stop.signal.addEventListener("abort", close, { once: true });
+    try {
+      guardLog(reader, this.stop.signal, this.check, false, this.instanceId);
+      return await reader.compact();
+    } finally {
+      this.stop.signal.removeEventListener("abort", close);
+      await reader.destroy({ flush: false });
+      doc.destroy();
+    }
   }
   async persistFullState() {
     return {

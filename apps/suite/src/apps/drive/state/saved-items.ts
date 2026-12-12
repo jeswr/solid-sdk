@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { isGrantableTarget } from "@jeswr/pod-access/roles";
+import { isPublicHttpsUrl } from "@jeswr/suite-sdk/shared";
 import { useCallback, useSyncExternalStore } from "react";
 import { z } from "zod";
 
@@ -41,6 +42,14 @@ export function visibleTarget(url: string, root: string) {
       .some((name) => name.startsWith("."))
   );
 }
+/** One shared file can be saved explicitly. Folder walks and shortcuts stay
+ * inside the account's own storage, including its reserved-path exclusions. */
+export function pinRoot(url: string, storageUrl: string) {
+  if (url.startsWith(storageUrl)) return visibleTarget(url, storageUrl) ? storageUrl : undefined;
+  if (url.endsWith("/") || !isPublicHttpsUrl(url)) return;
+  const origin = `${new URL(url).origin}/`;
+  if (visibleTarget(url, origin)) return new URL(".", url).href;
+}
 export function resolveShortcut(id: string, shortcuts: readonly Shortcut[], root: string) {
   const seen = new Set<string>();
   let url = id;
@@ -75,7 +84,7 @@ function decode(scope: DriveScope, raw: string | null): SavedItems {
         p.items[0] !== p.url ||
         p.items.some(
           (url) =>
-            !visibleTarget(url, storageUrl) ||
+            !pinRoot(url, storageUrl) ||
             !(url === p.url || (p.url.endsWith("/") && url.startsWith(p.url))),
         ),
     )

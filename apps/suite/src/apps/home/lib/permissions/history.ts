@@ -740,14 +740,16 @@ export async function checkRevokedFolders(
       const context = { fetch, webId, root: storage, kind: "folder" as const };
       const version = async () => JSON.stringify((await readScopedGrants(folder, context)).version);
       const baseline = await version();
+      const remainingStart = outcome.remaining.length;
+      let restarted = false;
       let cursor: import("@jeswr/pod-access/roles").RemoveCopiedGrantsCursor | undefined;
-      for (let batch = 0; ; batch++) {
-        if (batch >= 100 || (cursor && (await version()) !== baseline)) {
+      batches: for (let batch = 0; ; batch++) {
+        if (batch >= 100 || (batch > 0 && (await version()) !== baseline)) {
           outcome.partial = true;
           break;
         }
-        // A cursor remembers inherited modes. Sharing can change even if
-        // the top folder retains its validator.
+        // Compare only what children inherit. A direct grant on the pending
+        // folder itself can differ without invalidating the walk.
         if (cursor)
           for (const pending of cursor.pending) {
             if (pending.url === folder || pending.reaches === null) continue;
@@ -759,8 +761,16 @@ export async function checkRevokedFolders(
             if (
               modes.length !== pending.reaches.length ||
               !modes.every((mode) => pending.reaches?.includes(mode))
-            )
-              throw new HistoryChangedError();
+            ) {
+              // Do not resume with stale defaults. A single fresh walk can
+              // re-evaluate the folder and its copies under the same limits.
+              // Keep successful removals and never drop an earlier failure.
+              if (restarted || cursor.partial) throw new HistoryChangedError();
+              restarted = true;
+              cursor = undefined;
+              outcome.remaining.length = remainingStart;
+              continue batches;
+            }
           }
         const page = await removeCopiedGrants(
           folder,

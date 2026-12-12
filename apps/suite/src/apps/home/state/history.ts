@@ -35,8 +35,9 @@ export interface HistoryBinding {
   /** Recipients' own profile names by WebID, filled in as they resolve. Self-asserted. */
   names: Readonly<Record<string, string>>;
   refresh(): Promise<void>;
-  /** Revoke one active approval; the history is read again whatever the outcome. */
+  /** Check a revoked folder approval for leftover copies of its grants. */
   check(entry: HistoryEntry, signal: AbortSignal): Promise<FolderCheck>;
+  /** Revoke one active approval and refresh the history whatever the outcome. */
   revoke(entry: ActiveHistoryEntry): Promise<RevokeOutcome>;
 }
 

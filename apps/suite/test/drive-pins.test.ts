@@ -130,6 +130,73 @@ it("rejects late completions from a switched account", async () => {
   await expect(pinItem({ ...session, active: () => active }, file)).rejects.toThrow();
   expect(savedItems(scope).pins).toEqual([]);
 });
+
+it("pins a readable shared file without sending account credentials and evicts it on removal", async () => {
+  const url = "https://other.example/shared/plan.txt";
+  const publicFetch = vi.fn<typeof fetch>(
+    async () =>
+      new Response("Shared plan", {
+        headers: { "Content-Type": "text/plain", "WAC-Allow": 'user="read"', ETag: '"v1"' },
+      }),
+  );
+  const session = { ...scope, fetch: vi.fn<typeof fetch>(), publicFetch };
+  const pin = await pinItem(session, url);
+  expect(pin.items).toEqual([url]);
+  expect(savedItems(scope).pins).toEqual([pin]);
+  expect(publicFetch).toHaveBeenCalledExactlyOnceWith(
+    url,
+    expect.objectContaining({
+      method: "GET",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      redirect: "error",
+    }),
+  );
+  expect(session.fetch).not.toHaveBeenCalled();
+  publicFetch.mockRejectedValue(new Error("offline"));
+  expect(await (await savedFile(scope, url)).text()).toBe("Shared plan");
+  await expect(savedFile({ ...scope, webId: "https://bob.example/#me" }, url)).rejects.toThrow(
+    "Not pinned",
+  );
+  expect(publicFetch).toHaveBeenCalledOnce();
+  const previous = localStorage.getItem(pinScope(scope)) as string;
+  await unpin(scope, url);
+  expect(savedItems(scope).pins).toEqual([]);
+  localStorage.setItem(pinScope(scope), previous);
+  await expect(savedFile(scope, url)).rejects.toThrow();
+});
+
+it("keeps foreign folders, hidden paths, failed and non-cacheable reads out of pins", async () => {
+  const publicFetch = vi.fn<typeof fetch>();
+  const session = { ...scope, fetch: vi.fn<typeof fetch>(), publicFetch };
+  const remote = "https://other.example/";
+  for (const url of [
+    remote,
+    `${remote}folder/`,
+    `${remote}.private/x`,
+    `${remote}data.acl`,
+    `${remote}bad%2Fname`,
+    "https://localhost/data",
+    "http://other.example/file",
+    "https://user@other.example/data",
+    `${root}settings/data`,
+  ]) {
+    await expect(pinItem(session, url)).rejects.toThrow();
+  }
+  expect(publicFetch).not.toHaveBeenCalled();
+  const redirected = new Response("wrong resource");
+  Object.defineProperty(redirected, "url", { value: `${remote}different` });
+  publicFetch
+    .mockResolvedValueOnce(redirected)
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(new Response("private", { headers: { "Cache-Control": "no-store" } }));
+  await expect(pinItem(session, `${remote}redirect`)).rejects.toThrow();
+  await expect(pinItem(session, `${remote}denied`)).rejects.toThrow();
+  await expect(pinItem(session, `${remote}private`)).rejects.toThrow();
+  expect(publicFetch).toHaveBeenCalledTimes(3);
+  expect(session.fetch).not.toHaveBeenCalled();
+  expect(savedItems(scope).pins).toEqual([]);
+});
 it("resolves only bounded, acyclic shortcuts to visible files and folders within the pod", () => {
   toggleShortcut(scope, file);
   const [row] = savedItems(scope).shortcuts;

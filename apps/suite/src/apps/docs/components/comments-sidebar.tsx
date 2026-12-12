@@ -17,10 +17,12 @@ function useMentionProfile() {
 
 function MentionPicker({
   search,
+  focus,
   value,
   onChange,
 }: {
   search: MentionSearch;
+  focus: boolean;
   value: SharingPerson[];
   onChange: (people: SharingPerson[]) => void;
 }) {
@@ -28,8 +30,8 @@ function MentionPicker({
   const [people, setPeople] = useState<SharingPerson[]>([]);
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    host.current?.querySelector("input")?.focus();
-  }, []);
+    if (focus) host.current?.querySelector("input")?.focus();
+  }, [focus]);
   useEffect(() => {
     const controller = new AbortController();
     void search(query, controller.signal).then(
@@ -53,7 +55,10 @@ function MentionPicker({
         useProfile={useMentionProfile}
         onChange={onChange}
       />
-      <small>Mentions do not grant document access.</small>
+      <small>
+        A mention sends the document address to the person’s inbox, even if they can’t open it.
+        Mentions do not grant document access.
+      </small>
     </div>
   );
 }
@@ -75,9 +80,10 @@ export function CommentComposer({
   submit: (text: string, mentions?: string[]) => Promise<boolean>;
   cancel: () => void;
 }) {
-  const [picking, setPicking] = useState(0);
+  const [picking, setPicking] = useState<"typed" | "button">();
   const [mentions, setMentions] = useState<SharingPerson[]>([]);
   const [text, setText] = useState(initial);
+  const typedTrigger = picking === "typed" && /(?:^|\s)@$/.test(text);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -124,31 +130,30 @@ export function CommentComposer({
         value={text}
         onChange={(event) => {
           const value = event.target.value;
-          if (search && /(?:^|\s)@$/.test(value)) {
-            setText(value.slice(0, -1));
-            setPicking((n) => n + 1);
-          } else setText(value);
+          setText(value);
+          if (search && /(?:^|\s)@$/.test(value)) setPicking("typed");
         }}
         disabled={busy}
       />
-      {search && picking > 0 && (
+      {search && (
+        <span className="su-sr-only" role="status" aria-live="polite">
+          {typedTrigger && "Mention picker opened. Press Tab to choose someone."}
+        </span>
+      )}
+      {search && picking && (
         <MentionPicker
-          key={picking}
+          focus={picking === "button"}
           search={search}
           value={mentions}
           onChange={(people) => {
+            if (typedTrigger && people.length > mentions.length) setText(text.slice(0, -1));
             setMentions(people);
             input.current?.focus();
           }}
         />
       )}
       {search && !picking && (
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => setPicking((n) => n + 1)}
-        >
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => setPicking("button")}>
           @ Mention
         </Button>
       )}
@@ -181,7 +186,7 @@ function CommentMessage({
   actions,
 }: {
   comment: DocumentComment;
-  authorName: string;
+  authorName: (webId: string) => string;
   root: boolean;
   own: boolean;
   reason: string | undefined;
@@ -198,7 +203,7 @@ function CommentMessage({
     <div className="docs-comment-message">
       <header>
         <span title={comment.creator} aria-description={comment.creator}>
-          {authorName}
+          {authorName(comment.creator)}
         </span>
         <ModifiedTime value={comment.created} />
         {(own || actions.owner || root) && (
@@ -291,8 +296,8 @@ function CommentMessage({
         <p>{comment.text}</p>
       )}
       {comment.mentions?.map((webId) => (
-        <span className="docs-mention" key={webId}>
-          @{webId}
+        <span className="docs-mention" key={webId} title={webId} aria-description={webId}>
+          @{authorName(webId)}
         </span>
       ))}
     </div>
@@ -376,7 +381,7 @@ export function CommentsSidebar({
       {root.resolved && <p>Resolved</p>}
       <CommentMessage
         comment={root}
-        authorName={authorName(root.creator)}
+        authorName={authorName}
         root
         own={root.creator === webId}
         reason={reason}
@@ -386,7 +391,7 @@ export function CommentsSidebar({
         <CommentMessage
           key={reply.url}
           comment={reply}
-          authorName={authorName(reply.creator)}
+          authorName={authorName}
           root={false}
           own={reply.creator === webId}
           reason={reason}

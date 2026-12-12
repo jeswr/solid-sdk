@@ -97,6 +97,10 @@ test("comments sidebar and composer have no axe violations", async ({ page }) =>
   await composer.fill("Everyone can review this plan. @");
   const picker = panel.getByRole("combobox", { name: "Mention people", exact: true });
   const bob = "https://bob.example/profile/card#me";
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("Everyone can review this plan. @");
+  await expect(panel.getByText(/Mention picker opened/)).toHaveAttribute("aria-live", "polite");
+  await composer.press("Tab");
   await expect(picker).toBeFocused();
   await picker.fill(bob);
   await picker.press("Enter");
@@ -104,12 +108,14 @@ test("comments sidebar and composer have no axe violations", async ({ page }) =>
   await accessible(page);
   await panel.getByRole("button", { name: "Comment", exact: true }).press("Enter");
   await expect(panel.getByRole("article")).toContainText("Everyone can review this plan.");
-  await expect(panel.locator(".docs-mention")).toHaveText(`@${bob}`);
+  await expect(panel.locator(".docs-mention")).toHaveText("@bob.example");
+  await expect(panel.locator(".docs-mention")).toHaveAttribute("title", bob);
   await accessible(page);
   await expect(page.locator('.docs-save[data-state="saved"]')).toHaveCount(1);
   await page.reload();
   await page.getByRole("button", { name: "Comments, 1 open" }).press("Enter");
-  await expect(panel.locator(".docs-mention")).toHaveText(`@${bob}`);
+  await expect(panel.locator(".docs-mention")).toHaveText("@bob.example");
+  await expect(panel.locator(".docs-mention")).toHaveAttribute("title", bob);
 });
 
 test("suggesting mode with a suggestion has no axe violations", async ({ page }) => {

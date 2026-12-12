@@ -14,6 +14,7 @@ import {
   screen,
   waitFor,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import userEvent from "../../../packages/suite-ui/node_modules/@testing-library/user-event";
 import { saveChat } from "../src/apps/chat/lib/model/io";
 import { ChatNode, NS } from "../src/apps/chat/lib/model/rdf";
 import {
@@ -128,8 +129,17 @@ it("shows profile names for comment authors and replies, retaining the WebID as 
   await saveChat(runtime.session.fetch, runtime.session.storageUrl, webId, profile, {
     ifNoneMatch: "*",
   });
+  const mentioned = "https://pod.example/bob#me";
+  const bob = new Store();
+  new ChatNode(mentioned, bob, DataFactory).setText(`${NS.FOAF}name`, "Bob Profile");
+  await saveChat(runtime.session.fetch, runtime.session.storageUrl, mentioned, bob, {
+    ifNoneMatch: "*",
+  });
   vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([
-    { ...thread, replies: [{ ...root, url: "reply", kind: "reply" }] },
+    {
+      root: { ...root, mentions: [mentioned] },
+      replies: [{ ...root, url: "reply", kind: "reply", mentions: [mentioned] }],
+    },
   ]);
   render(<Harness />);
   fireEvent.click(button("Comments, 0 open"));
@@ -140,6 +150,8 @@ it("shows profile names for comment authors and replies, retaining the WebID as 
   }
   expect(screen.getByRole("article").getAttribute("aria-label")).toBe("Alice Profile: word");
   expect(screen.queryByText(webId, { exact: true })).toBeNull();
+  const chips = await screen.findAllByText("@Bob Profile");
+  expect(chips.map((chip) => chip.title)).toEqual([mentioned, mentioned]);
 });
 it("creates, highlights and persists a comment on a read-only document; replies, edits, resolves and reopens", async () => {
   const view = render(<Harness />);
@@ -520,16 +532,77 @@ it("opens PeoplePicker on @ and submits the selected WebID exactly once", async 
       search={async () => [{ webId: bob, displayName: "Bob" }]}
     />,
   );
-  fireEvent.change(screen.getByLabelText("Add comment"), { target: { value: "Please review @" } });
+  const composer = screen.getByLabelText("Add comment") as HTMLTextAreaElement;
+  fireEvent.change(composer, { target: { value: "Please review @" } });
+  expect(document.activeElement).toBe(composer);
+  expect(composer.value).toBe("Please review @");
+  expect(screen.getByText(/Mention picker opened/).getAttribute("aria-live")).toBe("polite");
+  expect(screen.getByText(/sends the document address/).textContent).toContain("do not grant");
   const picker = screen.getByRole("combobox", { name: "Mention people" });
+  await userEvent.setup().tab();
+  expect(document.activeElement).toBe(picker);
   fireEvent.change(picker, { target: { value: "Bob" } });
   fireEvent.click(await screen.findByRole("option"));
+  expect(document.activeElement).toBe(composer);
+  expect(screen.queryByText(/Mention picker opened/)).toBeNull();
   fireEvent.click(button("Comment"));
   await waitFor(() => expect(submit).toHaveBeenCalledWith("Please review", [bob]));
   expect(submit).toHaveBeenCalledOnce();
 });
 
-it("restores overlapping annotations in Yjs and conditionally refreshes edited quotes after a snapshot", async () => {
+it("leaves a literal @ in the comment if no person is selected", async () => {
+  const submit = vi.fn().mockResolvedValue(true);
+  render(
+    <CommentComposer
+      label="Reply"
+      reason={undefined}
+      submit={submit}
+      cancel={() => {}}
+      search={async () => []}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "Meet @" } });
+  fireEvent.click(button("Reply"));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith("Meet @"));
+});
+
+it("moves focus into the picker when opened with the mention button", async () => {
+  render(
+    <CommentComposer
+      label="Reply"
+      reason={undefined}
+      submit={vi.fn()}
+      cancel={() => {}}
+      search={async () => []}
+    />,
+  );
+  await userEvent.setup().click(button("@ Mention"));
+  expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Mention people" }));
+});
+
+it("decorates existing exact and fuzzy quotes without writing marks or refreshing a guessed selector", async () => {
+  runtime.readOnly = false;
+  runtime.state = "saved";
+  runtime.lastSaved = 1;
+  const fuzzy = { ...anchor, start: "!", end: "!", exact: "word aftex", suffix: "" };
+  const guessed = { ...root, url: "guessed", anchor: fuzzy };
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([
+    thread,
+    { root: guessed, replies: [] },
+  ]);
+  const refresh = vi.spyOn(DocumentCommentStore.prototype, "refreshAnchor");
+  const update = vi.fn();
+  runtime.doc.on("update", update);
+  const view = render(<Harness />);
+  await waitFor(() => expect(commentKey.getState(editor.state)?.comments).toHaveLength(2));
+  expect(editor.view.dom.querySelector('[data-comment-id="guessed"]')).toBeTruthy();
+  runtime.lastSaved = 2;
+  view.rerender(<Harness />);
+  expect(refresh).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+});
+
+it("marks new overlapping annotations in Yjs and conditionally refreshes edited quotes after a snapshot", async () => {
   runtime.readOnly = false;
   runtime.state = "saved";
   runtime.lastSaved = 1;
@@ -538,9 +611,15 @@ it("restores overlapping annotations in Yjs and conditionally refreshes edited q
     resource,
     runtime.session.fetch,
   );
-  const own = await store.create("First", webId, anchor);
   const other = await store.create("Second", "https://bob.example/#me", anchor);
+  restoreCommentMarks(editor, [other]);
   const view = render(<Harness />);
+  fireEvent.click(button("Add comment"));
+  fireEvent.change(screen.getByLabelText("Add comment"), { target: { value: "First" } });
+  fireEvent.click(button("Comment"));
+  await screen.findByText("First");
+  const own = (await store.list()).find(({ root }) => root.creator === webId)?.root;
+  if (!own) throw new Error("Expected the new comment to be stored");
   const mark = (id: string) => ({ type: "comment", attrs: { id } });
   await waitFor(() =>
     expect(yDocToProsemirrorJSON(runtime.doc)).toMatchObject({

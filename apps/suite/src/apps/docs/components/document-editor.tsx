@@ -129,7 +129,40 @@ export function DocumentEditor({
         <DocumentSkeleton message="Syncing…" />
       </SuiteFrame>
     );
+  if (runtime.accessConflict) return <AccessConflict key={runtime.doc.guid} runtime={runtime} />;
   return <HydratedEditor key={runtime.doc.guid} runtime={runtime} historyRoute={historyRoute} />;
+}
+function AccessConflict({ runtime }: { runtime: DocumentPersistence }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const resolve = async (copy: boolean) => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await runtime.resolveAccessConflict(copy);
+    } catch {
+      setFailed(true);
+      setBusy(false);
+    }
+  };
+  return (
+    <SuiteFrame app="docs" sidebar={<DocsSidebar />} context="Unsynced changes">
+      <DocsError title="Your changes haven’t synced">
+        <p>
+          You now have view-only access. Save your changes to “{runtime.title}” in a new document on
+          your pod, or view the original and keep your changes on this device.
+        </p>
+        {failed && <p>We couldn’t finish. Your changes are still on this device. Try again.</p>}
+        {!runtime.online && <p>Reconnect to save a copy.</p>}
+        <Button disabled={!runtime.online || busy} onClick={() => void resolve(true)}>
+          Save your changes as a copy
+        </Button>
+        <Button variant="outline" disabled={busy} onClick={() => void resolve(false)}>
+          View original
+        </Button>
+      </DocsError>
+    </SuiteFrame>
+  );
 }
 function HydratedEditor({
   runtime,
@@ -906,7 +939,7 @@ function HydratedEditor({
         </Dialog>
         {runtime.recoveredCopy && (
           <p role="status">
-            This document was recovered in another tab. Your pending edits were saved in{" "}
+            Your pending edits were saved in{" "}
             <Link href={`/docs/d/${encodeRef(runtime.recoveredCopy)}`}>a separate copy</Link>.
           </p>
         )}
