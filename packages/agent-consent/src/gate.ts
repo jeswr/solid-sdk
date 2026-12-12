@@ -12,7 +12,7 @@
  */
 import { formatMoney, isMoney, MAX_MINOR, type Money } from "./money.js";
 import { checkSpend, type SpendCheck, type SpendRecord } from "./spend.js";
-import { describeRule } from "./summary.js";
+import { describeRule, exceededLimit } from "./summary.js";
 import type {
   ApprovalKind,
   CheckLine,
@@ -199,7 +199,10 @@ function purchaseSteps(
   if (spend.outcome === "exceeds" && !overCeiling) {
     steps.push({
       result: "ask",
-      plain: `This goes over ${describeRule(spend.usage.rule)}.`,
+      plain:
+        spend.reason === "currency"
+          ? `Your limit is in ${spend.usage.rule.limit.currency} and this purchase is in ${a.total.currency}.`
+          : `This goes over ${describeRule(exceededLimit(spend))}.`,
       code: "limit-exceeded",
       kind: "limit-exceeded",
     });

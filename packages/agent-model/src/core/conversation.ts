@@ -190,6 +190,9 @@ export function transition(
   }
 
   const { direction, message, at } = event;
+  if (message.conversation !== state.id) {
+    return fail("protocol-violation", "message belongs to another conversation");
+  }
   const by: Side = direction === "out" ? "self" : "peer";
   if (isTerminal(state.phase)) {
     return fail("conversation-closed", `conversation is ${state.phase}`);

@@ -142,7 +142,7 @@
     });
     root.querySelector('#inspector').addEventListener('click', function (e) {
       var j = e.target.closest('[data-jump]');
-      if (j) { stop(); go(stopIndexFor(Number(j.dataset.jump))); }
+      if (j) { stop(); S.level = 'checks'; go(Number(j.dataset.jump)); }
     });
     AX.linked.bind(root.querySelector('#inspector'), root.querySelector('#rdf-dialog'), {
       getInput: function (id) { return S.linkedViews.get(id); },

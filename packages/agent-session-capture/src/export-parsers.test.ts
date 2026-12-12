@@ -198,6 +198,16 @@ describe("bounded export parsers", () => {
       expect(parsed[0]?.messages[0]?.text).toBe("[REDACTED TOKEN]");
     }
   });
+  it("falls back to the conversation's leap day when a message date would roll over", () => {
+    const parsed = parseClaudeExport(
+      claude({
+        created_at: "2024-02-29T23:30:00-02:00",
+        chat_messages: [{ sender: "human", text: "Hello", created_at: "2026-02-30T10:00Z" }],
+      }),
+    );
+    expect(parsed[0]?.messages[0]?.createdAt).toBe("2024-03-01T01:30:00.000Z");
+  });
+
   it("uses deterministic dates and source identity fallbacks, and de-duplicates message IDs", () => {
     expect(parseChatgptExport(chat(message()))[0]?.messages[0]?.createdAt).toBe(
       "1970-01-01T00:00:00.000Z",

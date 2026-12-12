@@ -128,6 +128,24 @@ describe("describeAgent — ANP Agent Description (Turtle)", () => {
 });
 
 describe("describeAgent — ANP Agent Description (JSON-LD)", () => {
+  it("keeps delayed serialization consistent with the card and isolates each result", async () => {
+    const skill = { id: "a", name: "Original" };
+    const protocolSources = ["https://example.org/v1"];
+    const { agentCard, agentDescription } = describeAgent({
+      ...FULL,
+      skills: [skill],
+      protocolSources,
+    });
+    skill.name = "Edited";
+    protocolSources.push("https://example.org/v2");
+    const first = await agentDescription.toJsonLd();
+    expect(first.skill).toMatchObject([{ name: agentCard.skills?.[0]?.name }]);
+    expect(first.protocolSource).toEqual([{ "@id": "https://example.org/v1" }]);
+    const second = await agentDescription.toJsonLd();
+    expect(second).toEqual(first);
+    expect(second.skill).not.toBe(first.skill);
+    expect(second["@context"]).not.toBe(first["@context"]);
+  });
   it("embeds an INLINE @context (not a bare remote URL) for offline parsing", async () => {
     const json = await describeAgent(FULL).agentDescription.toJsonLd();
     expect(typeof json["@context"]).toBe("object");

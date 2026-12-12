@@ -664,7 +664,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
     let sealing = Promise.resolve();
     let subscription: Subscription | undefined;
     let fault = false;
-    let authority: Promise<unknown> = Promise.resolve();
+    let authority: Promise<void> = Promise.resolve();
     let maintenance: Promise<void> = Promise.resolve();
     let maintenanceTimer: unknown;
     let stopped = false;
@@ -698,9 +698,12 @@ export function createDaemon(o: DaemonOptions): Daemon {
           kind === "approval"
             ? o.executor.onApprovalChange()
             : o.executor.onControlOrMandateChange();
-        authority = Promise.all([authority, task]).catch(() => {
+        // A failed hook must not release the lease ahead of its siblings. Discard
+        // completed results so recurring polls never retain a history of arrays.
+        const settled = task.catch(() => {
           fault = true;
         });
+        authority = Promise.all([authority, settled]).then(() => undefined);
       } catch {
         fault = true;
       }
@@ -855,8 +858,11 @@ export function createDaemon(o: DaemonOptions): Daemon {
           }
         }
       } finally {
-        await release?.();
-        active = false;
+        try {
+          await release?.();
+        } finally {
+          active = false;
+        }
       }
     }
     if (sealFailure) throw sealFailure;

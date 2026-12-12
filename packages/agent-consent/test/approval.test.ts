@@ -234,9 +234,36 @@ describe("purchase requests", () => {
       expiresAt: "2027-01-01T00:00:00.000Z",
     });
     const low: SpendingRule = { ...budget, limit: usd(300), perPurchaseMax: usd(50) };
-    const over = ask({ action: purchase({ total: usd(85) }), rules: [low] });
-    expect(over.title).toBe("This goes over your $300 a month at Stride & Co");
+    const over = ask({
+      action: purchase({ total: usd(85), items: [{ name: "Socks", qty: 2, price: usd("42.50") }] }),
+      rules: [low],
+    });
+    expect(over.title).toBe("This goes over your $50 per purchase at Stride & Co by $35");
+    expect(over.plainReason).toBe("Your limit is $50 for each purchase.");
+    expect(over.facts.map((f) => f.value)).toEqual(["2 × Socks", "$85", "$50 per purchase"]);
+    expect(over.checks[4]?.plain).toContain("$50 per purchase");
+    expect(over.offered[1]).toMatchObject({
+      type: "raise-limit",
+      draft: { kind: "budget", limit: usd(300), period: "month" },
+      suggested: [30000],
+    });
     expect(over.offered[1]?.draft?.perPurchaseMax).toBeUndefined();
+    const higher = ask({
+      action: purchase({ total: usd(85) }),
+      rules: [{ ...low, limit: usd(500) }],
+    });
+    expect(higher.offered[1]?.draft?.limit).toEqual(usd(500));
+  });
+
+  it("does not add purchase and budget amounts in different currencies", () => {
+    const r = ask({
+      rules: [{ ...budget, limit: money(100, "EUR") }],
+      records: [{ ...spent(32), amount: money(32, "EUR") }],
+    });
+    expect(r.plainReason).toBe("Your limit is in EUR and this purchase is in USD.");
+    expect(r.meter).toBeUndefined();
+    expect(r.facts).toContainEqual({ label: "Total", value: "$20" });
+    expect(types(r)).toEqual(["approve-once:primary:hold", "deny:deny:tap"]);
   });
 
   it("words a per-purchase limit and an allowance", () => {

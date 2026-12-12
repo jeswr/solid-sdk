@@ -1,6 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
-import { once } from "events";
 import type { Readable, Writable } from "stream";
 import type { Adapter } from "./adapter.js";
 import { object } from "./files.js";
@@ -147,7 +146,22 @@ export async function serveMcp(host: Adapter, input: Readable, output: Writable)
             : { code: -32603, message: "Adapter could not complete the request" },
       };
     }
+    if (!output.writable) throw new Error("MCP output closed");
     if (!output.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...response })}\n`))
-      await once(output, "drain");
+      await waitForDrain(output);
   }
+}
+
+function waitForDrain(output: Writable): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const done = (error?: Error) => {
+      output.off("close", closed).off("finish", closed).off("error", done).off("drain", done);
+      if (error) reject(error);
+      else resolve();
+    };
+    const closed = () => done(new Error("MCP output closed"));
+    output.once("close", closed).once("finish", closed).once("error", done).once("drain", done);
+    // A synchronous write failure emits its error on the next tick.
+    if (!output.writable && !output.errored) closed();
+  });
 }

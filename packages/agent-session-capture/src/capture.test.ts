@@ -423,6 +423,12 @@ describe("capture with real ChatWriter and client credentials", {
     expect(transport.resources.size).toBeGreaterThan(0);
   });
 
+  it("ignores invalid calendar dates in --since", async () => {
+    await rollout(await fixture("codex"));
+    await runRealPortCapture(["codex", "--since", "2026-02-30T00:00:00Z"], options);
+    expect(transport.requests).toEqual([]);
+  });
+
   it("scans nested Codex rollouts and applies an exclusive message timestamp filter", async () => {
     await rollout(await fixture("codex"));
     await rollout("ignored", "other.txt");

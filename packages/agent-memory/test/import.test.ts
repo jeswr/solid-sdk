@@ -42,6 +42,39 @@ it("imports once with explicit owner attribution and pinned revision, then recal
       .sort(),
   ).toEqual([proposal.target, `${proposal.target}.approval.json`]);
 });
+it("recovers the original pending rules after an interrupted approval evidence write", async () => {
+  const h = await harness();
+  const item = await h.memory.importCommunicationRules(input);
+  const approval = await h.sign(item);
+  const write = vi.spyOn(h.storage, "write").mockRejectedValueOnce(new Error("offline"));
+  await expect(h.memory.approveRemember(item.id, approval)).rejects.toThrow("offline");
+  write.mockRestore();
+  expect(await (await h.storage.read(item.target)).text()).toBe(item.trig);
+  expect(await h.memory.recall(QUERY)).toEqual([]);
+  const queueApproval = vi.fn();
+  const restarted = createAgentMemory({ ...h.options, queueApproval });
+  expect(await restarted.importCommunicationRules({ ...input, commit: "b".repeat(40) })).toEqual(
+    item,
+  );
+  expect(queueApproval).toHaveBeenCalledExactlyOnceWith(item);
+  await restarted.approveRemember(item.id, approval);
+  expect(await restarted.recall(QUERY)).toHaveLength(2);
+  await restarted.importCommunicationRules(input);
+  expect(queueApproval).toHaveBeenCalledOnce();
+});
+it("preserves conflicting pending and copied rules without requeueing", async () => {
+  const h = await harness();
+  const item = await h.memory.importCommunicationRules(input);
+  await h.storage.create(CONTAINER, `${item.trig}\n# changed\n`, {
+    name: item.target.split("/").at(-1),
+    contentType: "application/trig",
+  });
+  const queueApproval = vi.fn();
+  const restarted = createAgentMemory({ ...h.options, queueApproval });
+  await expect(restarted.importCommunicationRules(input)).rejects.toThrow("Conflicting");
+  expect(queueApproval).not.toHaveBeenCalled();
+  expect(await (await h.storage.read(item.id)).text()).toBe(item.trig);
+});
 it("deduplicates concurrent imports across instances and requeues pending imports after restart", async () => {
   const h = await harness();
   const second = createAgentMemory(h.options);

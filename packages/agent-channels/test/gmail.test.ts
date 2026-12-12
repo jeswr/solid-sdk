@@ -361,6 +361,59 @@ it("retains byte-limited pending items, list page tokens and the pre-list baseli
   expect(r.requests[5]?.url.searchParams.get("pageToken")).toBe("page2");
 });
 
+it.each([
+  MAX_EMAIL_BYTES + 1,
+  MAX_EMAIL_BYTES + 2,
+  1024 * 1024,
+])("records an oversized message (%i bytes) once and resumes the remaining history", async (size) => {
+  const r = reader([fixtures.history, native("a1", "x".repeat(size)), native("c3")]);
+  const first = await r.binding.ingest.list(account, historyCursor(), { ...bounds, maxItems: 1 });
+  expect(first.items).toEqual([]);
+  expect(first.refusals).toEqual([
+    { id: "a1", digest: digestOf(["gmail", account.id, "a1"]), reason: "bounds-exceeded" },
+  ]);
+  expect(JSON.parse(first.next)).toMatchObject({ pending: ["c3"], start: "100", latest: "120" });
+  const second = await r.binding.ingest.list(account, first.next, bounds);
+  expect(second.items.map(({ id }) => id)).toEqual(["c3"]);
+  expect(JSON.parse(second.next)).toMatchObject({ pending: [], start: "120" });
+  expect(r.requests.map(({ url }) => url.pathname.split("/").at(-1))).toEqual([
+    "history",
+    "a1",
+    "c3",
+  ]);
+});
+
+it("keeps a valid item pending after a size refusal if the poll budget is too small", async () => {
+  const r = reader([
+    fixtures.profile,
+    fixtures.messages,
+    native("a1", "x".repeat(MAX_EMAIL_BYTES + 1)),
+    native("b2"),
+    native("b2"),
+  ]);
+  const first = await r.binding.ingest.list(account, undefined, { ...bounds, maxBytes: 1 });
+  expect(first.refusals?.map(({ id }) => id)).toEqual(["a1"]);
+  expect(JSON.parse(first.next).pending).toEqual(["b2"]);
+  const second = await r.binding.ingest.list(account, first.next, bounds);
+  expect(second.items.map(({ id }) => id)).toEqual(["b2"]);
+  expect(JSON.parse(second.next)).toMatchObject({ mode: "history", start: "100" });
+});
+
+it("leaves oversized failures and malformed responses retryable", async () => {
+  const saved = historyCursor({ pending: ["a1"], latest: "120" });
+  for (const failed of [
+    new Response("x".repeat(1024 * 1024 + 1), { status: 503 }),
+    native("other", "x".repeat(MAX_EMAIL_BYTES + 1)),
+    { id: "a1", raw: "Zh==" },
+  ]) {
+    const r = reader([failed, native("a1")]);
+    await expect(r.binding.ingest.list(account, saved, bounds)).rejects.toThrow();
+    const retry = await r.binding.ingest.list(account, saved, bounds);
+    expect(retry.items.map(({ id }) => id)).toEqual(["a1"]);
+    expect(JSON.parse(retry.next).start).toBe("120");
+  }
+});
+
 it("bounds history items across calls and pages without advancing to the latest historyId early", async () => {
   const r = reader([
     { ...fixtures.history, nextPageToken: "next" },

@@ -27,6 +27,17 @@ afterEach(async () => {
   for (const dir of directories.splice(0)) await rm(dir, { force: true, recursive: true });
 });
 
+it("round trips channel cursors up to one MiB including JSON escaping", async () => {
+  const dir = await temporary();
+  const { checkpoints } = createLocalState(dir);
+  const cursor = JSON.stringify(["\\".repeat(524286)]);
+  expect(Buffer.byteLength(cursor)).toBe(1024 * 1024);
+  await checkpoints.put("fixture", cursor);
+  await expect(checkpoints.put("fixture", `${cursor}x`)).rejects.toThrow("Invalid cursor");
+  expect(await createLocalState(dir).checkpoints.get("fixture")).toBe(cursor);
+  await writeFile(join(dir, "cursor-fixture.json"), JSON.stringify("日".repeat(350000)));
+  await expect(checkpoints.get("fixture")).rejects.toThrow("Invalid cursor state");
+});
 it("persists cursors and local HALT with private modes and refuses a competing process", async () => {
   const dir = await temporary();
   const local = createLocalState(dir);

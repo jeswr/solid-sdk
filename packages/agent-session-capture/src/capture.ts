@@ -14,6 +14,7 @@ import {
   digest,
   parseClaudeTranscript,
   parseCodexTranscript,
+  parseTimestamp,
   record,
 } from "./parsers.js";
 import { enqueue, replay, sequenceConversation } from "./queue.js";
@@ -37,10 +38,9 @@ export interface CaptureOptions {
 }
 
 function timestamp(value: string): number {
-  if (!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value)) throw new Error("Invalid since");
-  const result = Date.parse(value);
-  if (!Number.isFinite(result)) throw new Error("Invalid since");
-  return result;
+  const stamp = parseTimestamp(value);
+  if (!stamp) throw new Error("Invalid since");
+  return Date.parse(stamp);
 }
 
 async function hookInput(input: AsyncIterable<string | Uint8Array>, signal: AbortSignal) {

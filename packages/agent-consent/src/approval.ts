@@ -17,7 +17,13 @@
 import type { GateResult } from "./gate.js";
 import { formatMoney, type Money } from "./money.js";
 import { isSpendingRule, type SpendingRule } from "./rules.js";
-import { defaultDraft, describeRule, raisedAmounts, suggestedAmounts } from "./summary.js";
+import {
+  defaultDraft,
+  describeRule,
+  exceededLimit,
+  raisedAmounts,
+  suggestedAmounts,
+} from "./summary.js";
 import type {
   ApprovalRequest,
   CheckLine,
@@ -60,13 +66,14 @@ function itemsText(a: PurchaseAction): string {
   return names.length <= 2 ? names.join(" and ") : `${names.length} items`;
 }
 
+function itemFacts(a: PurchaseAction): Fact[] {
+  return a.items.map((item) => ({
+    label: "Item",
+    value: `${item.qty > 1 ? `${item.qty} × ` : ""}${item.name}${item.variant ? `, ${item.variant}` : ""}`,
+  }));
+}
 function purchaseFacts(a: PurchaseAction): Fact[] {
-  const facts: Fact[] = [{ label: "Store", value: a.recipient.name }];
-  for (const item of a.items)
-    facts.push({
-      label: "Item",
-      value: `${item.qty > 1 ? `${item.qty} × ` : ""}${item.name}${item.variant ? `, ${item.variant}` : ""}`,
-    });
+  const facts: Fact[] = [{ label: "Store", value: a.recipient.name }, ...itemFacts(a)];
   const subtotal = a.items.reduce((s, i) => s + i.price.minor * i.qty, 0);
   facts.push({
     label: "Price",
@@ -107,6 +114,7 @@ function meterFrom(gate: GateResult, total: Money): MeterState | undefined {
   const spend = gate.spend;
   if (!spend || spend.outcome === "no-rule") return undefined;
   const u = spend.usage;
+  if (u.used.currency !== total.currency) return undefined;
   return {
     ruleId: u.rule.id,
     label: describeRule(u.rule).replace(/^your /, ""),
@@ -150,12 +158,32 @@ function purchaseRequest(a: PurchaseAction, gate: GateResult, ctx: BuildContext)
     origin: a.origin,
     ...(withheld ? { standingWithheldReason: withheld } : {}),
   };
-  if (gate.kind === "limit-exceeded" && gate.spend?.outcome === "exceeds" && meter) {
+  if (gate.kind === "limit-exceeded" && gate.spend?.outcome === "exceeds") {
+    const once: OfferedResponse = {
+      id: "once",
+      type: "approve-once",
+      label: "Just this once",
+      role: "primary",
+      confirm: "hold",
+    };
+    if (!meter) {
+      return {
+        ...common,
+        kind: "limit-exceeded",
+        title: `Buy ${itemsText(a)} for ${formatMoney(a.total)}?`,
+        facts: purchaseFacts(a),
+        standingWithheldReason: "A limit in a different currency cannot cover this purchase.",
+        offered: [once, DENY],
+      };
+    }
     const rule = gate.spend.usage.rule;
+    const display = exceededLimit(gate.spend);
     const needed =
       rule.kind === "per-purchase" ? a.total.minor : gate.spend.usage.used.minor + a.total.minor;
-    const over = Math.max(0, needed - rule.limit.minor);
-    const suggested = raisedAmounts(rule.limit, needed);
+    const over = (display.kind === "per-purchase" ? a.total.minor : needed) - display.limit.minor;
+    // If only the per-purchase cap is exceeded, the overall budget already covers the total.
+    const suggested =
+      needed <= rule.limit.minor ? [rule.limit.minor] : raisedAmounts(rule.limit, needed);
     const raise: OfferedResponse | undefined = withheld
       ? undefined
       : {
@@ -179,22 +207,19 @@ function purchaseRequest(a: PurchaseAction, gate: GateResult, ctx: BuildContext)
         };
     const left = Math.max(0, rule.limit.minor - gate.spend.usage.used.minor);
     const plainReason =
-      rule.kind === "per-purchase"
-        ? `Your limit is ${formatMoney(rule.limit)} for each purchase.`
+      display.kind === "per-purchase"
+        ? `Your limit is ${formatMoney(display.limit)} for each purchase.`
         : `${formatMoney({ minor: left, currency: rule.limit.currency })} of your limit is left${rule.kind === "budget" ? ` this ${rule.period}` : ""}.`;
     return {
       ...common,
       plainReason,
       kind: "limit-exceeded",
-      title: `This goes over ${describeRule(rule)}${over > 0 ? ` by ${formatMoney({ minor: over, currency: a.total.currency })}` : ""}`,
+      title: `This goes over ${describeRule(display)} by ${formatMoney({ minor: over, currency: a.total.currency })}`,
       facts: [
-        ...a.items.map((i) => ({
-          label: "Item",
-          value: `${i.name}${i.variant ? `, ${i.variant}` : ""}`,
-        })),
+        ...itemFacts(a),
         { label: "Total", value: formatMoney(a.total) },
-        ...(rule.kind === "per-purchase"
-          ? [{ label: "Your limit", value: `${formatMoney(rule.limit)} per purchase` }]
+        ...(display.kind === "per-purchase"
+          ? [{ label: "Your limit", value: `${formatMoney(display.limit)} per purchase` }]
           : [
               {
                 label: `Used ${rule.kind === "budget" ? `this ${rule.period}` : "so far"}`,
@@ -208,17 +233,7 @@ function purchaseRequest(a: PurchaseAction, gate: GateResult, ctx: BuildContext)
             ]),
       ],
       meter,
-      offered: [
-        {
-          id: "once",
-          type: "approve-once",
-          label: "Just this once",
-          role: "primary",
-          confirm: "hold",
-        },
-        ...(raise ? [raise] : []),
-        DENY,
-      ],
+      offered: [once, ...(raise ? [raise] : []), DENY],
     };
   }
   const known = a.recipient.history.purchases;

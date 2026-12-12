@@ -990,9 +990,12 @@ test("an approved action that the engine holds again gets a new request and the 
   const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
   const before = await h.request(D1);
   h.approve(D1, "reheld");
+  expect(await h.adapter.status(asked.id)).toEqual(asked);
+  expect(await h.adapter.status(asked.id)).toEqual(asked);
   expect(await h.adapter.pollApprovals()).toEqual([
     `${D1}.answer.jws: the action was approved and held again; answer the new request`,
   ]);
+  expect(await h.adapter.pollApprovals()).toEqual([]);
   expect(await h.adapter.status(asked.id)).toEqual({
     id: asked.id,
     outcome: "ask-principal",
@@ -1087,6 +1090,7 @@ test("an earlier version's status is not migrated when its digest was held twice
   const file = join(h.stateDir, "proposals", second.id);
   writeFileSync(file, JSON.stringify({ conversation, result: second }));
   const restarted = await harness({ root: h.root, engine: h.engine });
+  expect(await restarted.adapter.status(second.id)).toMatchObject({ outcome: "unknown" });
   expect(await restarted.adapter.pollApprovals()).toEqual([
     `${second.id}: an earlier version's status cannot be tied to one hold of ${D1}; the status is unknown`,
   ]);

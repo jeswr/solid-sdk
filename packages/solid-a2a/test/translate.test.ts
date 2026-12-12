@@ -71,6 +71,12 @@ describe("deterministic intent mapping", () => {
     }
   });
 
+  it("keeps verbs inside mixed-case HTTP URLs out of the prose", async () => {
+    const url = "HTTPS://alice.example/update";
+    const result = await parseIntent(`read ${url}`);
+    expect(result.intent).toMatchObject({ action: "read", target: url });
+    expect((await parseIntent("HtTp://alice.example/update")).resolved).toBe(false);
+  });
   it("does not match a verb embedded in a longer word (read in 'ready')", async () => {
     const r = await parseIntent("the system is ready at https://a/x");
     // "ready" must NOT classify as read; no other verb present → unresolved.

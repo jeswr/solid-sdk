@@ -152,7 +152,7 @@ export function classifyDeterministic(nl: string): StructuredIntentDraft | undef
     return undefined;
   }
 
-  const target = extractIri(text);
+  const target = iriSpans(text)[0]?.iri;
   const parameters = extractParameters(text);
   const draft: {
     action: IntentAction;
@@ -269,19 +269,11 @@ function boundaryHit(lower: string, syn: string): boolean {
   }
 }
 
-/** The first http(s) IRI in the text, or `undefined`. The intent target. */
-function extractIri(text: string): string | undefined {
-  const match = text.match(/https?:\/\/[^\s<>"'`]+/);
-  if (!match) {
-    return undefined;
-  }
-  // Trim a single trailing sentence-punctuation char a URL rarely ends on.
-  return match[0].replace(/[.,;:!?)]+$/, "");
-}
+const HTTP_IRI = /https?:\/\/[^\s<>"'`]+/gi;
 
 /** Every http(s) IRI in the text, in order, with where its match starts and ends. */
 function iriSpans(text: string): Array<{ start: number; end: number; iri: string }> {
-  return [...text.matchAll(/https?:\/\/[^\s<>"'`]+/g)].map((m) => ({
+  return [...text.matchAll(HTTP_IRI)].map((m) => ({
     start: m.index,
     end: m.index + m[0].length,
     iri: m[0].replace(/[.,;:!?)]+$/, ""),
@@ -290,11 +282,7 @@ function iriSpans(text: string): Array<{ start: number; end: number; iri: string
 
 /** The text with every IRI blanked to U+0001 (neither a letter, a word char nor space). */
 function maskIris(text: string): string {
-  let out = text;
-  for (const { start, end } of iriSpans(text)) {
-    out = out.slice(0, start) + "\u0001".repeat(end - start) + out.slice(end);
-  }
-  return out;
+  return text.replace(HTTP_IRI, (iri) => "\u0001".repeat(iri.length));
 }
 
 /**

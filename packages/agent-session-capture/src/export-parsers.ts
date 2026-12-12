@@ -5,20 +5,19 @@ import {
   normalizeChatAccount,
 } from "@jeswr/solid-chat-interop";
 import { MAX_BYTES } from "./io.js";
-import { type AccountOptions, conversationAccount, digest, record } from "./parsers.js";
+import {
+  type AccountOptions,
+  conversationAccount,
+  digest,
+  parseTimestamp,
+  record,
+} from "./parsers.js";
 import { redactConversation } from "./redact.js";
 
 const MAX_CONVERSATIONS = 10000;
 const MAX_MESSAGES = 100000;
 const MAX_PARTS = 10000;
 const EPOCH = "1970-01-01T00:00:00.000Z";
-
-function iso(value: unknown): string | undefined {
-  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value))
-    return undefined;
-  const stamp = Date.parse(value);
-  return Number.isFinite(stamp) ? new Date(stamp).toISOString() : undefined;
-}
 
 function seconds(value: unknown): string | undefined {
   if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
@@ -61,7 +60,8 @@ function parse(
   for (const value of list) {
     const raw = record(value);
     const title = string(provider === "chatgpt" ? raw.title : raw.name) ?? "Untitled conversation";
-    const created = provider === "chatgpt" ? seconds(raw.create_time) : iso(raw.created_at);
+    const created =
+      provider === "chatgpt" ? seconds(raw.create_time) : parseTimestamp(raw.created_at);
     const sourceId =
       string(raw.id) ?? string(raw.conversation_id) ?? string(raw.uuid) ?? digest(raw);
     // Separate Claude.ai exports from Claude Code hooks, even if a source ID is reused.
@@ -103,7 +103,7 @@ function parse(
           Array.isArray(message.content) && message.content.length > 0
             ? parts(message.content.filter((block) => record(block).type === "text"))
             : [string(message.text) ?? ""];
-        stamp = iso(message.created_at);
+        stamp = parseTimestamp(message.created_at);
       }
       const text = chunks.join("\n").trim();
       if (!text) continue;

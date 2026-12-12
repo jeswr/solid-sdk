@@ -232,8 +232,8 @@ export class Adapter {
    * the snapshot that verified; any change of key verifies the whole prefix again.
    */
   private cached?: { key: string; value?: Committed };
-  /** Notices about statuses that could not be recovered at startup, given at the next poll. */
-  private readonly startupNotices: string[] = [];
+  /** Startup and status checks can observe an event before the operator polls. */
+  private pendingNotices: string[] = [];
   /** Legacy holds whose shared request cannot be matched to the saved prompt and scope. */
   private readonly withheld = new Set<string>();
 
@@ -272,7 +272,7 @@ export class Adapter {
       const status = this.readStatus(id);
       if (!status) continue;
       const unknown = (why: string) => {
-        this.startupNotices.push(`${id}: ${why}; the status is unknown`);
+        this.pendingNotices.push(`${id}: ${why}; the status is unknown`);
         this.saveStatus(status.conversation, {
           id,
           outcome: "unknown",
@@ -313,7 +313,7 @@ export class Adapter {
     }
     this.ready = options.prompts
       ? Promise.resolve()
-      : this.serial(() => this.publishApprovals(this.startupNotices));
+      : this.serial(() => this.publishApprovals(this.pendingNotices));
   }
 
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -874,7 +874,10 @@ export class Adapter {
 
   /** Consume answers. Returns notices about approvals-folder entries and refused answers. */
   pollApprovals(): Promise<string[]> {
-    return this.serial(() => this.consumeAnswers());
+    return this.serial(async () => {
+      await this.consumeAnswers();
+      return this.pendingNotices.splice(0);
+    });
   }
 
   /**
@@ -1039,8 +1042,16 @@ export class Adapter {
     writeLocal(join(this.answersDir, name), JSON.stringify({ digest, state }));
   }
 
-  private async consumeAnswers(): Promise<string[]> {
-    const notices: string[] = this.startupNotices.splice(0);
+  private async consumeAnswers(): Promise<void> {
+    try {
+      await this.collectAnswers(this.pendingNotices);
+    } finally {
+      // Repeated status checks may report the same persistent condition.
+      this.pendingNotices = [...new Set(this.pendingNotices)];
+    }
+  }
+
+  private async collectAnswers(notices: string[]): Promise<void> {
     const { runtime, approvals } = this.options;
     await this.publishApprovals(notices);
     this.reconcile(notices);
@@ -1054,7 +1065,6 @@ export class Adapter {
       if (!this.isPending(digest) || !this.activeRequest(digest)) continue;
       await this.consume(digest, conversation, claimAnswer(approvals, digest), notices);
     }
-    return notices;
   }
 
   private async consume(
