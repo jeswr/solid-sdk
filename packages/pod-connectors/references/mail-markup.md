@@ -26,8 +26,9 @@ result clauses, failing closed on a `"` inside a comment or `(`, `)` or `;` insi
 string; require a single DMARC pass with one unquoted matching header.from, ignoring
 later headers and other authserv-ids. Unsupported syntax in the first Google header fails
 closed; never fall through to a lower duplicate. Preserve trusted host evidence. Persist sender key/trust and
-receiver modification time on message RDF for re-scan. Unverified assertions never overwrite
-verified assertions; verified assertions can promote unverified assertions. Preserve ETags.
+receiver modification time on message RDF for re-scan. Unverified assertions may only replay an unverified
+item derived solely from the same message. Apply the sole-source check to cleanup too, since
+the inventory can precede a failed item PUT. Verified assertions can promote unverified assertions. Preserve ETags.
 
 Clock comparisons use Gmail internalDate or Takeout's bounded mbox From_ separator date (UTC
 when zone-less), falling back only when it is absent to the inbound MX receipt time under the

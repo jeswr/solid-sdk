@@ -340,7 +340,10 @@ it("a future sender Date and markup dateModified cannot pin a Gmail booking", as
             {
               id,
               internalDate,
-              headers: ["Date: Fri, 01 Jan 2099 00:00:00 +0000"],
+              headers: [
+                ...gmailTrace("dmarc=pass header.from=example.test"),
+                "Date: Fri, 01 Jan 2099 00:00:00 +0000",
+              ],
               html: jsonLdFixture({
                 ...EMAIL_MARKUP_FIXTURES[2],
                 name: status,
@@ -547,4 +550,50 @@ it("dates Takeout mail by the From_ separator, not a forgeable Received header",
     ["2026-01-01T09:00:00.000Z", "2026-01-02T08:00:00.000Z", undefined].sort(),
   );
   expect(Object.keys(dates)).toHaveLength(3);
+});
+
+it("keeps distinct Takeout bookings apart even when the RFC Message-ID is reused", async () => {
+  const { pod, podWriter } = setup("google-takeout");
+  const file = takeoutFile(
+    ["Original", "Changed"].map(
+      (name, i) =>
+        `From sender Thu Jan 1 ${10 + i}:00:00 2026\n${lines(jsonLdFixture({ ...EMAIL_MARKUP_FIXTURES[2], name })).join("\n")}\n`,
+    ),
+  );
+  for (let replay = 0; replay < 2; replay++) {
+    await runFileImport({ adapter: createGoogleTakeoutFileAdapter(), podWriter, file });
+    expect(pod.urls().filter((url) => /\/messages\/.+\.ttl$/.test(url))).toHaveLength(2);
+    expect(urls(pod)).toHaveLength(1);
+    const url = urls(pod)[0] as string;
+    const stored = new MailMarkupResource(`${url}#it`, pod.dataset(url), DataFactory);
+    expect([...stored.strings("name")]).toEqual(["Original"]);
+    expect(stored.dateModified).toEqual(new Date("2026-01-01T10:00:00Z"));
+  }
+});
+
+it("finds the colliding Takeout message's own inventory after relabeling and Trash", async () => {
+  const { pod, podWriter } = setup("google-takeout");
+  const message = (number: string, label: string) => {
+    const html = jsonLdFixture({ ...EMAIL_MARKUP_FIXTURES[2], reservationNumber: number });
+    return `From sender Thu Jan 1 09:00:00 2026\nX-Gmail-Labels: ${label}\n${lines(html).join("\n")}\n`;
+  };
+  const run = (...messages: string[]) =>
+    runFileImport({
+      adapter: createGoogleTakeoutFileAdapter(),
+      podWriter,
+      file: takeoutFile(messages),
+    });
+  const messages = () => pod.urls().filter((url) => /\/messages\/.+\.ttl$/.test(url));
+  await run(message("FIRST", "Inbox"), message("SECOND", "Inbox"));
+  const initial = messages();
+  expect(initial).toHaveLength(2);
+  expect(urls(pod)).toHaveLength(2);
+  await run(message("SECOND", "Sent"));
+  expect(messages()).toEqual(initial);
+  await run(message("SECOND", "Trash"));
+  expect(messages()).toEqual(initial);
+  expect(urls(pod)).toHaveLength(1);
+  const [url] = urls(pod) as [string];
+  const remaining = new MailMarkupResource(`${url}#it`, pod.dataset(url), DataFactory);
+  expect([...remaining.strings("reservationNumber")]).toEqual(["FIRST"]);
 });
