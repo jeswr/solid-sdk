@@ -6,6 +6,9 @@ import { listLibrary, saveKeywords } from "../src/apps/photos/lib/data/library";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const ROOT = TEST_POD_ROOT;
 const SOURCE = `${ROOT}integrations/google-photos/media/`;
 const DOCUMENT = `${SOURCE}photos.ttl`;
@@ -32,7 +35,7 @@ async function setup() {
   return {
     pod,
     requests,
-    io: photoDataStorage(fetch, ROOT),
+    io: photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly }),
     intercept: (value: typeof intercept) => {
       intercept = value;
     },
@@ -99,7 +102,9 @@ describe("Google Photos read-only source", () => {
       { url: SOURCE, error: { status: 403 } },
     ]);
     const missing = createDemoPod({ root: ROOT });
-    expect(await listLibrary(photoDataStorage(missing.fetch, ROOT))).toEqual({
+    expect(
+      await listLibrary(photoDataStorage(missing.fetch, ROOT, { verifyDestination: ownerOnly })),
+    ).toEqual({
       items: [],
       failures: [],
       groups: [],

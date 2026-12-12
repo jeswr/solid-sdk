@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import {
   createFactAssertion,
   type Fact,
@@ -125,6 +126,9 @@ it("reads blank linked products and codes and all recognized code systems", asyn
     ["http://snomed.info/id/195967001", "snomed"],
     ["https://loinc.org/8867-4", "loinc"],
     ["https://id.who.int/icd/release/10/I10", "icd10"],
+    // ICD-11 shares the host; its codes must not be bucketed by ICD-10 chapters.
+    ["http://id.who.int/icd/release/11/2024-01/mms/BA00", "other"],
+    ["https://id.who.int/icd/entity/1234567890", "other"],
     ["http://purl.bioontology.org/ontology/ATC/C01AA00", "atc"],
     ["https://dmd.nhs.uk/EX", "dmd"],
     ["https://example.org/concepts/EX", "other"],

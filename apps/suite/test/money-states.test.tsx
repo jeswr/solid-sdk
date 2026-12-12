@@ -24,9 +24,10 @@ import { RulesScreen } from "../src/apps/money/components/rules";
 import { SearchScreen } from "../src/apps/money/components/search";
 import { createAccount } from "../src/apps/money/lib/data/accounts";
 import { saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
+import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { provision, storeOf } from "../src/apps/money/lib/data/container";
 import { addTransaction } from "../src/apps/money/lib/data/ledger";
-import { loadRules, RulesFileError } from "../src/apps/money/lib/data/rules";
+import { loadRules, RulesFileError, saveRules } from "../src/apps/money/lib/data/rules";
 import { MoneyDocument, parseMoney, putBalance, V } from "../src/apps/money/lib/model";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
 import { readMoneySnapshot } from "../src/apps/money/state/read-snapshot";
@@ -843,9 +844,49 @@ it("reads rules.json through a streaming byte cap (F7)", async () => {
     },
   });
   const client = {
-    storageUrl: f.session.storageUrl,
+    ...f.session,
     fetch: vi.fn(async () => new Response(body, { status: 200 })),
   };
   await expect(loadRules(client)).rejects.toBeInstanceOf(RulesFileError);
   expect(pulled).toBeLessThan(50);
+});
+
+it("tells the user how many matching transactions a rule run skipped (int6 money F2)", async () => {
+  const f = fixture();
+  const G = `${f.pod.root}money/categories.ttl#groceries`;
+  await provision(f.session);
+  await saveCategories(f.session, () => [{ id: G, label: "Groceries" }]);
+  await saveRules(f.session, () => [{ id: "r1", match: "contains", value: "tesco", category: G }]);
+  const account = await createAccount(f.session, "cash", {
+    name: "Cash",
+    type: "cash",
+    currency: "GBP",
+    openingBalance: "0",
+    date: today,
+  });
+  const add = (key: string, description: string) =>
+    addTransaction(f.session, key, {
+      account: account.id,
+      postingTime: "2026-10-01",
+      amount: "-1",
+      currency: "GBP",
+      description,
+    });
+  await add("ok", "Tesco 1");
+  const legacy = await add("legacy", "Tesco transfer");
+  // An older producer's standalone transfer node, with no account links.
+  const store = storeOf(f.session);
+  const shard = await store.read(legacy.id.slice(0, legacy.id.indexOf("#")));
+  const extra = await parseMoney(`<${legacy.id}> a <${V.transferClass}> .`, shard.url);
+  for (const quad of extra.dataset) shard.document.dataset.add(quad);
+  await store.write(shard.url, shard.document, shard.condition);
+  navigation.path = "/money/rules";
+  const app = await render(f.session, h(RulesScreen));
+  await settled();
+  await click(button(app.host, "Categorise 2 transactions"));
+  await vi.waitFor(() =>
+    expect(app.host.textContent).toContain(
+      "Categorised 1 transaction. Skipped 1 matching transaction that Money can't change",
+    ),
+  );
 });

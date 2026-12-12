@@ -10,6 +10,12 @@ export function syncStatus(snapshot: SyncSnapshot): { kind: SyncStatusKind; labe
     const count = snapshot.conflicts.length;
     return { kind: "conflict", label: `${count} ${count === 1 ? "conflict" : "conflicts"}` };
   }
+  const unreadable = snapshot.unreadable?.length ?? 0;
+  if (unreadable)
+    return {
+      kind: "conflict",
+      label: `${unreadable} unreadable ${unreadable === 1 ? "change" : "changes"}`,
+    };
   if (snapshot.reconnecting) return { kind: "reconnecting", label: "Reconnecting…" };
   if (!snapshot.online) return { kind: "offline", label: "Offline — showing saved copies" };
   if (snapshot.pending.length)

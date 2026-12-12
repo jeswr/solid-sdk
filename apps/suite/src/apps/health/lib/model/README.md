@@ -32,16 +32,37 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   overlapping exports replace the same observations without saving the XML or its attributes.
 - `createHealthStore(fetch, storageRoot, owner)`: pod-scoped, redirect-refusing I/O.
   Inline JSON-LD contexts are supported; external contexts/imports are rejected on resource
-  and ACL reads. Use
-  `initialize()` to create the fixed layout; mutations also initialize it. WAC ACL links are
-  required; existing ACLs must be owner-private. A failed privacy setup blocks sensitive writes,
-  including on retry. Each mutation uses `If-None-Match: *` or a strong ETag. Conflicts surface as
+  reads. Privacy is `@jeswr/pod-access`'s (sst-3uu8): `initialize()` creates the fixed layout
+  and gives only a container it created owner-only grants (`ensurePrivateContainerAccess`); an
+  existing container is verified, never rewritten, and one whose setup failed is set up again
+  on the next attempt in the same store. Before every write the destination container and any
+  stored resource must be owner-only (`createOwnerOnlyDestinationChecks`; a new container's
+  parent for container writes). After every document write the stored version is confirmed
+  with `confirmPrivateWrite`, bound to the write's strong ETag; on refusal only a file this
+  write created (201) is deleted, with If-Match. Refusals are `HealthPrivacyError` (`unwritten`
+  before a write, `removed` after one). A missing resource's own pre-provisioned ACL is read
+  only after the write, by the confirmation. Each mutation uses `If-None-Match: *` or a strong ETag. Conflicts surface as
   `HealthIoError` with status 412; read errors retain `RdfFetchError` status. Missing list/shard
   documents are empty; other errors propagate. `write()` is the low-level conditional writer for
   existing paths and caller-batched documents; initialize containers before creating documents.
+- Unsealed Health folder: a first run that made `health/` and then failed its owner-only setup
+  (the tab closed before a retry) leaves a folder that later runs only verify, so it is refused
+  for good. `inspectFolder()` reads why the folder is not private, fail closed: `repairable`
+  only when the folder has no access document of its own (its ACL link HEADs 404) and lists
+  nothing, or only Health's own folders (`observations/` … `diary/`) that are themselves empty;
+  `own-policy` and `contents` are left as they are; any uncertainty is `unknown`.
+  `sealFolder()`, called only after the owner confirms in `FolderRepair`, inspects again and
+  then provisions owner-only grants as for a folder the store just created. It never touches a
+  folder with its own policy or with files, and sealing does not undo any reading that the
+  inherited policy allowed before. Only `health/`'s own access document is examined: an empty
+  Health subfolder that has an access document of its own keeps it, so a wider policy there stays
+  wide after sealing, and writes into it are refused because every write verifies its destination. A file added between the
+  inspection and the ACL write ends up owner-only too.
 - Store operations: `addObservation(id, sample)`, `metric(kind, range)`,
   `saveRecord(id, input, precondition)`, `loadRecords(kind)`, `importGpx(id, xml)`,
-  `loadWorkouts(connectorPaths?)`, `read(path)`, `write(path, document, precondition)`, `migrate(path)`.
+  `loadWorkouts(connectorPaths?)`, `read(path)`, `write(path, document, precondition, options?)`,
+  `confirm(url, written)`, `migrate(path)`. `write(..., { confirm: false })` is only for a caller
+  that runs `confirm` itself straight after (the diary, which finishes an unconfirmed move first).
   Workout reads merge native indexes with `health/workouts.ttl` (Apple Health) and
   `health/activities.ttl` (Garmin/Fitbit), or explicitly supplied in-scope connector paths.
   Missing connector files are empty; other read errors propagate. Results are unique by subject IRI.

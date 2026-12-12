@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserEncoder } from "../src/apps/photos/lib/browser/encoder";
 import { thumbnailPlan, VideoLocationError } from "../src/apps/photos/lib/model";
@@ -99,6 +100,13 @@ describe("video browser encoder", () => {
     fake = browser({ duration: 0 });
     await browserEncoder.thumbnail(original, plan);
     expect(fake.videos[0]?.time).toBe(0);
+    // sst-7elv F7: MediaRecorder WebM reports an Infinity duration. It gets its first frame as
+    // the thumbnail and no duration, instead of failing the upload.
+    fake = browser({ duration: Infinity });
+    await expect(browserEncoder.thumbnail(original, plan)).resolves.toBeInstanceOf(Blob);
+    expect(fake.videos[0]?.time).toBe(0);
+    fake = browser({ duration: Infinity });
+    expect(await browserEncoder.dimensions(original)).not.toHaveProperty("durationSeconds");
   });
   it("always cleans up decode, seek, dimension, canvas and WebP failures", async () => {
     for (const options of [
@@ -108,7 +116,6 @@ describe("video browser encoder", () => {
       { context: false },
       { encoding: "null" as const },
       { encoding: "wrong" as const },
-      { duration: Infinity },
     ]) {
       vi.restoreAllMocks();
       const fake = browser(options);

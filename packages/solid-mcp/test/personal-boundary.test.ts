@@ -442,3 +442,11 @@ it("retains policy-enforcing personal access and verifies audit while generic ac
     }),
   );
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("keeps the chat archive outside the purpose-limited area, as documented (sst-7s10)", () => {
+  const pod = createWacMemoryPodPort({ root: ROOT, webId: OWNER });
+  for (const url of [`${ROOT}private/chats/`, `${ROOT}private/chats/claude/c-1/m-1.ttl`])
+    expect(() => requireGenericPodAccess(pod, url)).not.toThrow();
+  expect(personalDataRoot(pod).startsWith(`${ROOT}private/chats/`)).toBe(false);
+});

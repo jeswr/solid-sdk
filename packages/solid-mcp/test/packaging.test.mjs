@@ -414,6 +414,23 @@ describe("offline packaging validation", () => {
       /user_config/,
     ],
     [
+      "MCPB missing client IRI",
+      manifest,
+      (v) => {
+        delete v.user_config.SOLID_MCP_CLIENT_IRI;
+        delete v.server.mcp_config.env.SOLID_MCP_CLIENT_IRI;
+      },
+      /SOLID_MCP_CLIENT_IRI for personal tools/,
+    ],
+    [
+      "MCPB invalid client IRI default",
+      manifest,
+      (v) => {
+        v.user_config.SOLID_MCP_CLIENT_IRI.default = "urn:fixture:client";
+      },
+      /SOLID_MCP_CLIENT_IRI \(or config clientIri\) must be an absolute http\(s\) IRI/,
+    ],
+    [
       "MCPB incomplete auth",
       manifest,
       (v) => {

@@ -1468,7 +1468,7 @@
   color: var(--app-drive);
   background: var(--app-drive-soft);
 }
-.suite-async-state h3 {
+.suite-async-state :is(h2, h3, h4) {
   margin: 0 0 var(--space-1);
   font-size: var(--text-md);
   line-height: var(--lh-md);

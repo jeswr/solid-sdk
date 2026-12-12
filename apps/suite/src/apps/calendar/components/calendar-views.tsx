@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   Button,
@@ -1046,7 +1047,7 @@ export function CalendarSearch() {
           <CalendarLoadError error={state.error} retry={state.reload} />
         ),
         empty: state.status === "ready" && !state.warnings.length && !matches.length && (
-          <EmptyState variant="no-results" query={q} />
+          <EmptyState variant="no-results" query={q} headingLevel={2} />
         ),
         children: (
           <>

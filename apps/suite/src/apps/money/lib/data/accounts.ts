@@ -11,7 +11,7 @@ import {
 } from "@jeswr/solid-money";
 import { MoneyIoError } from "../model";
 import { parseMoney } from "../reports";
-import { type MoneyClient, provision, storeOf } from "./container";
+import { type MoneyClient, type MoneyOwnerClient, provision, storeOf } from "./container";
 import { allTransactions } from "./ledger";
 import { reconcileMutation } from "./mutations";
 export const accountTypes = ["current", "savings", "credit card", "cash"] as const;
@@ -73,7 +73,7 @@ export async function listAccounts(client: MoneyClient, today: string): Promise<
   );
 }
 export async function createAccount(
-  client: MoneyClient,
+  client: MoneyOwnerClient,
   key: string,
   input: {
     name: string;

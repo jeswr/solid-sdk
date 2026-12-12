@@ -122,3 +122,154 @@ it("never compacts as a viewer, or past a member it could not read", async () =>
   expect(calls.filter((call) => call.method === "DELETE")).toEqual([]);
   expect((await members()).length).toBeGreaterThanOrEqual(before.length);
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("still compacts when the writer closes straight after open (sst-797f)", async () => {
+  const { log, members, pod, book } = await longLog();
+  const writer = new WorkbookCollaboration(log, pod.fetch, false);
+  await writer.open(book.snapshot);
+  // Close before the background compaction got past its first await.
+  await writer.destroy();
+  const after = await members();
+  expect(after).toContain(`${log}seed`);
+  expect(after).toHaveLength(2);
+});
+
+it("does not download the merged member it just wrote (sst-797f)", async () => {
+  const { log, members, open, calls } = await longLog();
+  const compactor = await open();
+  await (compactor as unknown as { compaction: Promise<void> }).compaction;
+  const after = await members();
+  expect(after).toHaveLength(2);
+  const merged = after.find((url) => url !== `${log}seed`) as string;
+  calls.length = 0;
+  await compactor.sync();
+  expect(calls.filter((call) => call.method === "GET" && call.url === merged)).toEqual([]);
+  expect(text(compactor)).toContain("Edit 8");
+  await compactor.destroy();
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("never folds a co-editor's member that a running sync has read but not yet applied", async () => {
+  const { log, members, pod, book, setHook, open, fetch } = await longLog();
+  const writer = new WorkbookCollaboration(log, fetch, false);
+  // Hold compaction at its first await so a sync can start beside it.
+  const flush = writer.provider.flush.bind(writer.provider);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  writer.provider.flush = async () => {
+    await gate;
+    return flush();
+  };
+  await writer.open(book.snapshot);
+  const compaction = (writer as unknown as { compaction: Promise<void> }).compaction;
+  expect(compaction).toBeDefined();
+  // A co-editor appends two members: the first reads fast, the second slowly.
+  WorkbookCollaboration.compactAfter = Number.POSITIVE_INFINITY;
+  const coEditor = await open();
+  const before = new Set(await members());
+  edit(coEditor, "Co-editor fast");
+  await coEditor.flush();
+  edit(coEditor, "Co-editor slow");
+  await coEditor.flush();
+  await coEditor.destroy();
+  const fresh = (await members()).filter((url) => !before.has(url));
+  expect(fresh).toHaveLength(2);
+  let fastRead = () => {};
+  const fastDone = new Promise<void>((resolve) => {
+    fastRead = resolve;
+  });
+  setHook(async (call) => {
+    if (call.method !== "GET") return undefined;
+    if (call.url === fresh[0]) {
+      const response = await pod.fetch(call.url, call.init);
+      fastRead();
+      return response;
+    }
+    if (call.url === fresh[1]) await compaction;
+    return undefined;
+  });
+  const syncing = writer.sync();
+  // Old behaviour: the fast member is read before compaction resumes. Now the sync waits
+  // behind compaction, so release it after a short wait instead.
+  await Promise.race([fastDone, new Promise((resolve) => setTimeout(resolve, 200))]);
+  // Let the store record the fast read before compaction resumes.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  release();
+  await syncing;
+  await compaction;
+  await writer.destroy();
+  setHook(() => undefined);
+  const reader = await open(true);
+  expect(text(reader)).toContain("Co-editor slow");
+  await reader.destroy();
+  // The fast member's edit was overwritten by the slow one; its member must survive or be
+  // folded into a merged member that holds the slow edit too.
+  const remaining = await members();
+  expect(remaining.includes(fresh[0] as string) || remaining.length === 2).toBe(true);
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("lets the first live sync run while the folded members are still being deleted, four at a time", async () => {
+  const { log, members, open, setHook, pod } = await longLog(12);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let inFlight = 0;
+  let most = 0;
+  setHook(async (call) => {
+    if (call.method !== "DELETE" || !call.url.startsWith(log)) return undefined;
+    inFlight++;
+    most = Math.max(most, inFlight);
+    await gate;
+    inFlight--;
+    return undefined;
+  });
+  const compactor = await open();
+  const compaction = (compactor as unknown as { compaction: Promise<void> }).compaction;
+  let compacted = false;
+  void compaction.then(() => {
+    compacted = true;
+  });
+  // A co-editor's edit reaches this client while every DELETE is held.
+  WorkbookCollaboration.compactAfter = Number.POSITIVE_INFINITY;
+  const coEditor = new WorkbookCollaboration(log, pod.fetch, false);
+  await coEditor.open(base);
+  edit(coEditor, "Co-editor while deleting");
+  await coEditor.flush();
+  await coEditor.destroy();
+  await compactor.sync();
+  expect(text(compactor)).toContain("Co-editor while deleting");
+  expect(compacted).toBe(false);
+  expect(most).toBe(4);
+  release();
+  await compaction;
+  setHook(() => undefined);
+  // The seed, the merged member and the co-editor's member (written after the fold).
+  expect(await members()).toHaveLength(3);
+  await compactor.destroy();
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("stops deleting after a refused DELETE and keeps the log readable", async () => {
+  const { log, members, open, setHook } = await longLog(12);
+  let deletes = 0;
+  setHook((call) => {
+    if (call.method !== "DELETE" || !call.url.startsWith(log)) return undefined;
+    deletes++;
+    return new Response(null, { status: 403 });
+  });
+  const compactor = await open();
+  await (compactor as unknown as { compaction: Promise<void> }).compaction;
+  await compactor.sync();
+  expect(deletes).toBeLessThanOrEqual(4);
+  setHook(() => undefined);
+  expect((await members()).length).toBeGreaterThan(12);
+  await compactor.destroy();
+  const reader = await open(true);
+  expect(text(reader)).toContain("Edit 12");
+  await reader.destroy();
+});

@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
 
 async function accessible(page: Page) {
   const result = await new AxeBuilder({ page }).analyze();
@@ -234,6 +235,22 @@ test("main scrolls independently and focus stays clear of both bars", async ({ p
   expect(await page.getByRole("main").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await accessible(page);
+});
+
+// AUTHORED-BY Claude Opus 5.5
+test("at phone width main ends where the fixed bottom tab bar begins", async ({ page }, info) => {
+  test.skip((info.project.use.viewport?.width ?? 1280) >= 768, "the tab bar shows below 768px");
+  // The real shell, whose BottomTabBar is position: fixed; its grid row must reserve the bar's
+  // height so the bar never covers the end of main (sst-ig5t).
+  await seedDemoSession(page);
+  await page.goto("/drive");
+  const tabs = page.locator(".suite-bottom-tabs");
+  await expect(tabs).toBeVisible();
+  const main = await page.locator("main.suite-main").boundingBox();
+  const bar = await tabs.boundingBox();
+  if (!main || !bar) throw new Error("main or the tab bar has no box");
+  expect(Math.abs(main.y + main.height - bar.y)).toBeLessThanOrEqual(1);
+  expect(bar.y + bar.height).toBeCloseTo(page.viewportSize()?.height ?? 900, 0);
 });
 
 test("collapsing a focused region returns focus to its toggle", async ({ page }, info) => {

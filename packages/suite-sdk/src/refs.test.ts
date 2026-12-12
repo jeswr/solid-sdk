@@ -272,12 +272,12 @@ describe("decodeRef(ref, { within })", () => {
     expect(() => scoped("https://pod.example/alice", root)).toThrow(RefError);
   });
 
-  it("normalises the root before comparing", () => {
-    expect(scoped("https://pod.example/alice/x", "https://POD.example:443/a/../alice/")).toBe(
-      "https://pod.example/alice/x",
-    );
+  it("accepts a normal-form root, and a bare origin without its slash", () => {
     expect(scoped("https://pod.example/alice/x", "https://pod.example")).toBe(
       "https://pod.example/alice/x",
+    );
+    expect(scoped("https://pod.example/caf%C3%A9/x", "https://pod.example/caf%C3%A9/")).toBe(
+      "https://pod.example/caf%C3%A9/x",
     );
     expect(scoped("http://pod.example:8080/a", "http://pod.example:8080/")).toBe(
       "http://pod.example:8080/a",
@@ -304,6 +304,24 @@ describe("decodeRef(ref, { within })", () => {
       TypeError,
     );
     expect(() => decodeRef("garbage!", { within: root })).toThrow(TypeError);
+  });
+
+  it.each([
+    ["a dot segment that widens to the origin", "https://pod.example/alice/../"],
+    ["an encoded dot segment", "https://pod.example/alice/%2e%2e/"],
+    ["a single dot segment", "https://pod.example/alice/./"],
+    ["an upper-case host", "https://POD.example/alice/"],
+    ["a default port", "https://pod.example:443/alice/"],
+    ["an upper-case scheme", "HTTPS://pod.example/alice/"],
+    ["an unencoded space", "https://pod.example/my pod/"],
+    ["a backslash", "https://pod.example\\alice\\"],
+    ["an encoded slash", "https://pod.example/alice%2Fbob/"],
+    ["an encoded backslash", "https://pod.example/alice%5cbob/"],
+  ])("throws TypeError for a root not in normal form: %s", (_label, root) => {
+    // Without the check, `/alice/../` would silently scope to the whole origin.
+    expect(() => decodeRef(encodeRef("https://pod.example/bob/x"), { within: root })).toThrow(
+      TypeError,
+    );
   });
 
   it("treats an omitted within like no option", () => {

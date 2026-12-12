@@ -960,7 +960,9 @@ tr:focus .drv-star {
 }
 @media (max-width: 767px) {
   .drv-page {
-    padding: var(--space-3) var(--space-4) calc(var(--space-16) + 56px);
+    /* The shell's tab-bar row now reserves the bar's height (sst-ig5t); this padding plus
+       .suite-main's 16px only keeps the last row clear of the 56px FAB above the bar. */
+    padding: var(--space-3) var(--space-4) var(--space-16);
   }
   .drv-crumbs {
     padding-inline: var(--space-4);

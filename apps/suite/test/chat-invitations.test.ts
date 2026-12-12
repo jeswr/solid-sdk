@@ -69,6 +69,7 @@ function Controls() {
     null,
     h("button", { onClick: invalidate }, "Revision"),
     h("button", { onClick: () => actions.join(ROOM) }, "Join test room"),
+    h("button", { onClick: () => actions.leave(ROOM) }, "Leave test room"),
   );
 }
 const requireUi = createRequire(
@@ -628,4 +629,70 @@ it("migrates a legacy room-URL dismissal to the room's current inbox items", asy
   await act(() => window.dispatchEvent(new Event("focus")));
   expect(read).toHaveBeenCalledTimes(2);
   expect(view.host.querySelector("a")?.textContent).toBe("Book club");
+});
+
+it("says when the inbox refused the read, instead of an empty panel (sst-8z7s)", async () => {
+  const { RdfFetchError } = await import("@jeswr/fetch-rdf");
+  const read = vi
+    .mocked(ChatClient.prototype.invitations)
+    .mockRejectedValueOnce(new RdfFetchError("Unauthorized", { status: 401 }));
+  const view = await mount(content());
+  expect(view.host.textContent).toContain(
+    "Couldn't load invitations: sign in again to read your inbox.",
+  );
+  await view.unmount();
+  read.mockRejectedValueOnce(new RdfFetchError("Forbidden", { status: 403 }));
+  const forbidden = await mount(content());
+  expect(forbidden.host.textContent).toContain(
+    "Couldn't load invitations: this account isn't allowed to read its inbox.",
+  );
+  // Retry reads again; an inbox that is readable now shows its rows.
+  read.mockResolvedValue(scan([{ room: ROOM, actor: SENDER, name: "Book club" }]));
+  await click(button(forbidden.host, "Retry invitations"));
+  expect(forbidden.host.querySelector("a")?.textContent).toBe("Book club");
+});
+
+it("dismisses the old invitations to a room the user leaves, and a later Offer shows again (F18)", async () => {
+  let now = 100_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  vi.spyOn(ChatClient.prototype, "leave").mockResolvedValue();
+  const first = `${ROOT}inbox/1.ttl`;
+  // Joined: the scan lists nothing for the room.
+  const read = vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(scan([]));
+  const view = await mount(content());
+  await click(button(view.host, "Leave test room"));
+  expect(ChatClient.prototype.leave).toHaveBeenCalledWith(ROOM);
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([ROOM]);
+  // Left: the scan lists the earlier Offer again, which stays hidden and is keyed by its item.
+  read.mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [first] },
+  });
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(view.host.querySelector("li")).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([first]);
+  // A new Offer after leaving shows the room again.
+  read.mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [`${ROOT}inbox/2.ttl`, first] },
+  });
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(view.host.querySelector("a")?.textContent).toBe("Book club");
+});
+
+it("hides a left room's invitations in open panels even when storage writes are blocked", async () => {
+  vi.spyOn(ChatClient.prototype, "leave").mockResolvedValue();
+  vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(
+    scan([{ room: ROOM, actor: SENDER }]),
+  );
+  vi.spyOn(Object.getPrototypeOf(localStorage), "setItem").mockImplementation(() => {
+    throw new Error("Denied");
+  });
+  const view = await mount(content());
+  expect(view.host.querySelector("li")).not.toBeNull();
+  await click(button(view.host, "Leave test room"));
+  expect(view.host.querySelector("li")).toBeNull();
 });

@@ -184,7 +184,10 @@ it("retries private ACL creation after its response is lost", async () => {
     ROOT,
     OWNER,
   );
-  await expect(store.initialize()).rejects.toThrow("ACL response lost");
+  // The lost response is a refusal; the next attempt finds the owner-only policy in place.
+  await expect(store.initialize()).rejects.toThrow(
+    "couldn't confirm your Health folder is private",
+  );
   await store.initialize();
   await writeSamples(store, [], OWNER, () => {});
 });

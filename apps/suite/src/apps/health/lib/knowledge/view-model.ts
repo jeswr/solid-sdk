@@ -17,7 +17,8 @@ import { toTime } from "@jeswr/suite-charts/scale";
 
 /**
  * Largest local file the view will read. It matches the repository's 16 MiB RDF parse cap, so a
- * file the view accepts is also one the parser is meant to handle on the UI thread.
+ * file the view accepts is also one the parser is meant to handle. It is parsed in a Web Worker
+ * (`parse-client.ts`), off the UI thread.
  */
 export const MAX_KNOWLEDGE_FILE_BYTES = 16 * 1024 * 1024;
 /** Most facts the view will hold; a file projecting to more is refused rather than rendered. */

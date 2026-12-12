@@ -844,3 +844,43 @@ describe("discovery and transport fail closed", () => {
     expect(storage.head).toHaveBeenCalledTimes(128);
   });
 });
+
+// Review int3 A-4: the walk takes an optional signal.
+describe("checkOwnerOnly signal", () => {
+  test("passes the signal to every HEAD and read", async () => {
+    const { options, storage } = await fixture();
+    const { signal } = new AbortController();
+    expect(await checkOwnerOnly({ ...options, signal })).toEqual({ private: true });
+    for (const call of vi.mocked(storage.head).mock.calls)
+      expect(call[1]).toMatchObject({ signal });
+    expect(storage.read).toHaveBeenCalledWith(expect.any(String), { ...ACCEPT, signal });
+  });
+  test("rejects with the reason before any request when already aborted", async () => {
+    const { options, storage } = await fixture();
+    const reason = new Error("stopped");
+    await expect(checkOwnerOnly({ ...options, signal: AbortSignal.abort(reason) })).rejects.toBe(
+      reason,
+    );
+    expect(storage.head).not.toHaveBeenCalled();
+  });
+  test("rejects with the reason when a request stalls and ignores the signal", async () => {
+    const { options, storage } = await fixture();
+    vi.mocked(storage.read).mockImplementation(() => new Promise(() => {}));
+    const controller = new AbortController();
+    const pending = checkOwnerOnly({ ...options, signal: controller.signal });
+    await vi.waitFor(() => expect(storage.read).toHaveBeenCalled());
+    const reason = new Error("deadline");
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+  });
+  test("reports an abort that a request turned into a refusal", async () => {
+    const { options, storage } = await fixture();
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    vi.mocked(storage.read).mockImplementation(async () => {
+      controller.abort(reason);
+      throw reason;
+    });
+    await expect(checkOwnerOnly({ ...options, signal: controller.signal })).rejects.toBe(reason);
+  });
+});

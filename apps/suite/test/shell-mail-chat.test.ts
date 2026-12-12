@@ -407,6 +407,10 @@ it.each([MailApp, ChatApp])("gives session states outside AppFrame an h1 (%s)", 
       expect(view.host.querySelectorAll("h1")).toHaveLength(1);
       expect(view.host.querySelector("h2")).toBeNull();
       expect(view.host.querySelector(".suite-shell")).toBeNull();
+      if (status === "signed-out")
+        expect(view.host.querySelector('a[href="/signin"]')?.textContent ?? null).toBe(
+          wrapped ? "Sign in" : null,
+        );
       if (status === "error") {
         expect(view.host.textContent).toContain("demo pod's storage");
         expect(view.host.querySelector("button")?.textContent).toBe("Retry");

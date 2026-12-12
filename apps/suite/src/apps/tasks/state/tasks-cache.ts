@@ -12,6 +12,7 @@ import type { ProjectCreation, StoredProject, StoredTask, TaskStore } from "../l
 import { createTask, type TaskDetails, TaskItem } from "../lib/model/task";
 import { createTracker, type SavedViewDef, type TaskTracker } from "../lib/model/tracker";
 import { canMoveProject, projectHierarchy, storedProjectDescendants } from "../lib/projects/tree";
+import { archivedFamily, archivedProjects } from "../lib/views/archived";
 import { runBulk } from "../lib/views/bulk";
 import { completedHistoryToKeep, completedParentsToKeep } from "../lib/views/clear-completed";
 import { type CompletionPlan, planComplete, planUndo } from "../lib/views/completion";
@@ -332,13 +333,18 @@ export class TasksCache {
       this.emit();
     }
   }
-  /** An archive the page left before confirming runs again, unless the pod already holds it. */
+  /**
+   * An archive or restore the page left before confirming runs again, unless the pod already
+   * holds it. Entries another live tab still runs are left to that tab (sst-3bcb).
+   */
   private resumeArchives() {
-    for (const entry of this.archives?.entries() ?? []) {
+    this.archives?.resume((entry) => {
       const project = this.baseline.projects.find((item) => item.url === entry.url);
-      if (!project || project.tracker.archivedAt) this.archives?.remove(entry.url);
-      else void this.archiveProject(project, entry.children, entry.scope);
-    }
+      if (!project || !project.tracker.archivedAt !== (entry.kind === "archive")) return undefined;
+      return entry.kind === "archive"
+        ? this.changeProjectFamily(project, "archive", entry.children, entry.scope, false)
+        : this.restoreFamily(project, false);
+    });
   }
   readonly retry = () => {
     this.started = undefined;
@@ -1174,7 +1180,19 @@ export class TasksCache {
             this.project(target.url),
             id,
           );
-          const moved = await operation.run();
+          let moved: StoredTask;
+          const running = operation;
+          try {
+            moved = await running.run();
+          } catch (error) {
+            // The task moved; only its comments are still moving. The move stays committed
+            // and a Retry finishes the comments (int10 590-F9).
+            if (!running.moved) throw error;
+            moved = running.moved;
+            this.onFailure(error, () => {
+              void running.run().catch(() => {});
+            });
+          }
           settled = moved;
           return { result: moved, commit: (state) => relocate(state, moved, true) };
         },
@@ -1306,6 +1324,7 @@ export class TasksCache {
           // Only a confirmed 404/410 makes that ambiguous outcome successful.
           if (await optionalTask(current.url)) throw error;
         }
+        if (this.store.commentCleanupPending.includes(current.url)) this.reportCommentCleanup();
         return { result: true, commit: remove };
       },
       () => {
@@ -1316,6 +1335,21 @@ export class TasksCache {
       undefined,
       options.completedOnly,
     );
+  }
+  private commentCleanupReported = false;
+  /**
+   * The task is deleted but its comments are not (sst-fz69): say so once, with a Retry, instead
+   * of only a console warning. The store also retries on the next delete.
+   */
+  private reportCommentCleanup() {
+    if (this.commentCleanupReported) return;
+    this.commentCleanupReported = true;
+    this.onFailure(new Error("Couldn't remove the comments of a deleted task"), () => {
+      this.commentCleanupReported = false;
+      void this.store.retryCommentCleanup().then(() => {
+        if (this.store.commentCleanupPending.length) this.reportCommentCleanup();
+      });
+    });
   }
   /** Temporary visibility owned by the delayed-delete controller, independent of pod writes. */
   hideTask(url: string, hidden: boolean) {
@@ -2315,17 +2349,33 @@ export class TasksCache {
     project: StoredProject,
     children: "cascade" | "promote" = "promote",
     confirmedScope?: readonly string[],
-  ) => {
-    this.archives?.add({
-      url: project.url,
-      children,
-      ...(confirmedScope ? { scope: [...confirmedScope] } : {}),
-    });
-    // Settled (archived, failed with a Retry, or awaiting confirmation): nothing to resume.
-    return this.changeProjectFamily(project, "archive", children, confirmedScope).finally(() =>
-      this.archives?.remove(project.url),
-    );
-  };
+  ) => this.changeProjectFamily(project, "archive", children, confirmedScope);
+  /**
+   * Restore an archived project and the sub-projects archived with it, parents first, so a
+   * sub-project never reappears without its parent. Resolves to how many were restored.
+   */
+  restoreProject = (project: StoredProject) => this.restoreFamily(project);
+  private restoreFamily(project: StoredProject, journal = true): Promise<number> {
+    const run = async () => {
+      const archived = archivedProjects(this.snapshot.archived ?? []);
+      const family = archivedFamily(
+        archived,
+        archived.find((item) => item.url === project.url) ?? project,
+      );
+      let restored = 0;
+      for (const item of family) {
+        const result = await this.updateProject(item, (tracker) => {
+          tracker.archivedAt = undefined;
+        });
+        if (!result) break;
+        restored += 1;
+      }
+      return restored;
+    };
+    return journal && this.archives
+      ? this.archives.track({ url: project.url, kind: "unarchive" }, run)
+      : run();
+  }
   moveProject(project: StoredProject, direction: "up" | "down") {
     const tree = this.projectTree;
     const parent = tree.find((node) => node.project.url === project.url)?.parentUrl;
@@ -2417,7 +2467,8 @@ export class TasksCache {
     kind: "archive" | "delete",
     children: "cascade" | "promote",
     confirmedScope?: readonly string[],
-  ) {
+    journal = true,
+  ): Promise<boolean | undefined> {
     const archivedAt = new Date();
     const planFor = (state: TasksSnapshot) => {
       const tree = this.nestingTree(state);
@@ -2511,7 +2562,7 @@ export class TasksCache {
           };
         },
         () => {
-          void attempt();
+          void run();
         },
         [project.url],
         async (error, retry) => {
@@ -2532,6 +2583,20 @@ export class TasksCache {
         undefined,
         true,
       );
-    return attempt();
+    // An archive, including a Retry from its failure toast, is journalled until it settles
+    // (archived, failed with a Retry, or awaiting confirmation): a reload resumes it (sst-9w43).
+    const run = () =>
+      kind === "archive" && this.archives
+        ? this.archives.track(
+            {
+              url: project.url,
+              kind,
+              children,
+              ...(confirmedScope ? { scope: [...confirmedScope] } : {}),
+            },
+            attempt,
+          )
+        : attempt();
+    return journal ? run() : attempt();
   }
 }

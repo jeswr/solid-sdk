@@ -132,7 +132,14 @@ const url = decodeRef(params.ref, { within: storageRoot }); // RefError outside 
 `within` refuses another origin (including `http:` for an `https:` root, or another port), a
 path outside the root on a segment boundary (`/alice-evil/` for `/alice/`), userinfo, and
 segments holding `%2F`, `%5C` or an encoded dot segment. A root without a trailing slash gets
-one; an invalid root throws `TypeError`.
+one; an invalid root throws `TypeError`. The root must already be in normal form
+(`new URL(root).href`): `https://pod.example/alice/../` would otherwise normalise to the origin
+root and widen the scope, so it throws `TypeError`, as do an upper-case host, a default port and
+a root segment holding `%2F` or `%5C`.
+
+The check assumes the server percent-decodes a request path once, and strictly. Forms such as
+`..;`, overlong UTF-8 (`%c0%ae`) or double encoding (`%252e`) stay ordinary names to such a
+server, so `within` accepts them; a server that decodes twice or loosely needs its own guard.
 
 ## PWA installation
 

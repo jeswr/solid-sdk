@@ -3,7 +3,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { createAccountManager } from "./accounts.js";
 import { type AuthorizationRequestContext, createPodAuth, type PodAuthOptions } from "./index.js";
-import { createMemoryStore, createMockOp } from "./testing.js";
+import { createMemoryStore, createMockLwsAs, createMockOp } from "./testing.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -124,4 +124,73 @@ test("metadata without an authorization endpoint never reaches getCode", async (
     "authorization_endpoint",
   );
   expect(f.ui.getCode).not.toHaveBeenCalled();
+});
+
+// sst-f721: concurrent upgrades for different accounts at one issuer cannot be told apart by the
+// authorization URL, so neither authorization names an account (never the other's).
+test("concurrent reactive sign-ins for different accounts at one issuer name no WebID", async () => {
+  const other = "https://pod.example/other/";
+  const bob = "https://id.example/bob";
+  const f = fixture(undefined, [other]);
+  f.ui.getWebId.mockResolvedValueOnce(f.op.webId!).mockResolvedValueOnce(bob);
+  let release: () => void = () => {};
+  const both = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.ui.getCode.mockImplementation(async (_url, _signal, context) => {
+    f.contexts.push(context);
+    if (f.contexts.length === 2) release();
+    await Promise.race([both, new Promise((resolve) => setTimeout(resolve, 2000))]);
+    throw new Error("refused by host");
+  });
+  const auth = createPodAuth({ ...f.options, boundary: { roots: [f.op.root, other] } });
+  const results = await Promise.allSettled([
+    auth.fetch(f.op.root + "private"),
+    auth.fetch(other + "private"),
+  ]);
+  expect(results.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+  expect(f.ui.getWebId).toHaveBeenCalledTimes(2);
+  expect(f.contexts).toEqual([
+    { issuer: f.op.issuer, webId: null, sessionScope: null },
+    { issuer: f.op.issuer, webId: null, sessionScope: null },
+  ]);
+});
+
+// sst-f721: the LWS path records its selection for the ID-token authorization too.
+test("a first LWS sign-in with no hint names the WebID the user just chose", async () => {
+  const op = createMockOp({ requireInteraction: true });
+  const as = createMockLwsAs({
+    challenge: "resource_metadata",
+    subject: {
+      issuer: op.issuer,
+      subject: op.subject,
+      clientId: op.clientId,
+      publicKey: op.publicKey,
+      tokenType: "id_token",
+    },
+  });
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    return new URL(request.url).origin === new URL(as.issuer).origin
+      ? as.fetch(request)
+      : op.fetch(request);
+  });
+  const contexts: (AuthorizationRequestContext | undefined)[] = [];
+  const ui = {
+    getWebId: vi.fn(async () => op.webId!),
+    getCode: vi.fn(async (url: URL, signal: AbortSignal, context?: AuthorizationRequestContext) => {
+      contexts.push(context);
+      return await op.getCode(url, signal);
+    }),
+  };
+  const auth = createPodAuth({
+    clientId: op.clientId,
+    redirectUri: op.redirectUri,
+    boundary: { roots: [as.root], automatic: false },
+    lws: { subject: "oidc-id-token" },
+    ui,
+  });
+  expect((await auth.fetch(as.root + "private")).status).toBe(200);
+  expect(ui.getWebId).toHaveBeenCalledOnce();
+  expect(contexts).toEqual([{ issuer: op.issuer, webId: op.webId, sessionScope: null }]);
 });

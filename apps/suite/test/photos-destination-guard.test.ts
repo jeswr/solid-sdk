@@ -9,7 +9,9 @@ vi.mock("@jeswr/storage-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@jeswr/storage-client")>()),
   createPodClient: opened.open,
 }));
-const { destinationGuard } = await import("../src/apps/photos/lib/data/private-destination");
+const { destinationConfirmer, destinationGuard } = await import(
+  "../src/apps/photos/lib/data/private-destination"
+);
 
 const root = "https://pod.example/alice/";
 const owner = "https://alice.example/profile#me";
@@ -56,7 +58,14 @@ function pod(docs: Record<string, string>, failing: string[] = []) {
     const doc = docs[url];
     if (doc === undefined) return new Response(null, { status: 404 });
     return new Response(method === "HEAD" ? null : PREFIX + doc, {
-      headers: { "content-type": "text/turtle", etag: '"1"' },
+      headers: {
+        "content-type": "text/turtle",
+        etag: '"1"',
+        // A stored file advertises its own (possibly missing) access document.
+        ...(url.endsWith(".acl")
+          ? {}
+          : { link: `<${url}.acl>; rel="acl"`, "wac-allow": 'user="read write",public=""' }),
+      },
     });
   }) as unknown as typeof globalThis.fetch;
   const storage = createSolidBackend({
@@ -147,5 +156,41 @@ describe("destinationGuard against a stubbed pod", () => {
     expect(await destinationGuard(demo(marked))(originals)).toBe(true);
     expect(await destinationGuard(demo(vi.fn(async () => new Response())))(originals)).toBe(false);
     expect(opened.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("destinationConfirmer (after-write) against a stubbed pod", () => {
+  const file = `${originals}a.jpg`;
+  const stored = { [file]: "" };
+  it("confirms a stored file whose inherited policy is owner-only, bound to its ETag", async () => {
+    const { session, requests } = pod({
+      ...stored,
+      [`${root}.acl`]: wac(root, `acl:agent <${owner}>`, ownerAll),
+    });
+    expect(await destinationConfirmer(session)(file, { etag: '"1"' })).toBe(true);
+    expect(await destinationConfirmer(session)(file, {})).toBe(true);
+    expect(writes(requests)).toEqual([]);
+  });
+  it("refuses another version than the one written", async () => {
+    const { session } = pod({
+      ...stored,
+      [`${root}.acl`]: wac(root, `acl:agent <${owner}>`, ownerAll),
+    });
+    expect(await destinationConfirmer(session)(file, { etag: '"2"' })).toBe(false);
+  });
+  it("refuses a stored file the inherited policy shares publicly", async () => {
+    const { session } = pod({
+      ...stored,
+      [`${root}.acl`]:
+        wac(root, `acl:agent <${owner}>`, ownerAll) +
+        wac(root, "acl:agentClass foaf:Agent", "acl:Read"),
+    });
+    expect(await destinationConfirmer(session)(file, { etag: '"1"' })).toBe(false);
+  });
+  it("refuses a file that is not there, and a pod it cannot open", async () => {
+    const { session } = pod({ [`${root}.acl`]: wac(root, `acl:agent <${owner}>`, ownerAll) });
+    expect(await destinationConfirmer(session)(file, {})).toBe(false);
+    opened.open.mockRejectedValue(new Error("discovery failed"));
+    expect(await destinationConfirmer(session)(`${originals}b.jpg`, {})).toBe(false);
   });
 });

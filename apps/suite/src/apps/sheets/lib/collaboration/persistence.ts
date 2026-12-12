@@ -1,6 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
+import {
+  CorruptUpdateError,
+  SolidPersistence,
+  SolidStoreError,
+  SolidUpdateStore,
+} from "@jeswr/y-solid";
 import {
   clearLocalMirrors,
   hasUnconfirmedLocalState,
@@ -28,27 +33,25 @@ export async function clearWorkbookMirrors(webId: string, workbook: string) {
   }
 }
 
-const CORRUPT_UPDATE = "[y-solid] skipped a corrupt update";
-
 /**
  * Only refusals that will never succeed on retry: the size cap and 403. 404/410 never reach
- * here (y-solid returns null for them). 401, 408, 425, 429, other statuses, 5xx and network
- * errors are transient and must fail the open. @jeswr/y-solid exposes no typed error or
- * status for these failures, so this matches its message text and fails closed: an unknown
- * or reworded message is never skipped.
+ * here (y-solid returns null for them). 401, 408, 425, 429, other statuses, 5xx, redirects
+ * and network errors are transient (or not ours to skip) and must fail the open. Classified
+ * on y-solid's typed {@link SolidStoreError}; anything else fails closed.
  */
 function permanentReadFailure(error: unknown) {
-  const { message } = error as Error;
-  return /exceeds max size/.test(message) || /readUpdate .* failed: 403\b/.test(message);
+  if (!(error instanceof SolidStoreError) || error.operation !== "readUpdate") return false;
+  return error.reason === "too-large" || (error.reason === "status" && error.status === 403);
 }
 
-/**
- * A log listing refused with 401 or 403. Matched on y-solid's message text for the same
- * reason as permanentReadFailure; an unknown message is never treated as a refusal.
- */
+/** A log listing refused with 401 or 403; any other failure is never treated as a refusal. */
 function listingRefused(error: unknown) {
-  const { message } = error as Error;
-  return /\] list .* failed: 40[13]\b/.test(message);
+  return (
+    error instanceof SolidStoreError &&
+    error.operation === "list" &&
+    error.reason === "status" &&
+    (error.status === 401 || error.status === 403)
+  );
 }
 
 /** How long a positive currency check lets later appends skip re-reading workbook.json. */
@@ -59,6 +62,8 @@ const CURRENCY_TTL_MS = 2000;
  * every reader can still read the one member that replaces the folded ones.
  */
 const COMPACT_MAX_BYTES = 16 * 1024 * 1024;
+/** Concurrent DELETEs while compaction removes the members it folded. */
+const COMPACT_DELETES_AT_ONCE = 4;
 
 /** Whether workbook.json still names this log's instance, names another, or is gone. */
 export type WorkbookCurrency = "current" | "replaced" | "missing";
@@ -84,8 +89,13 @@ export class WorkbookCollaboration {
   private unverified: string[] = [];
   private readonly appending = new Set<Promise<unknown>>();
   private verifyTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Members this client read (and so integrated), by URL: the only ones it may fold. */
+  /**
+   * Members this client has APPLIED to its doc, by URL: the only ones it may fold. y-solid
+   * reads every new member of a sync before it applies any of them, so a member read but
+   * not yet applied waits in {@link readPending} until its load or sync has integrated it.
+   */
   private readonly readMembers = new Set<string>();
+  private readonly readPending = new Set<string>();
   /** Set when a listed member was gone by the time it was read (compacted elsewhere). */
   private vanished = false;
   private compaction: Promise<void> | undefined;
@@ -141,7 +151,7 @@ export class WorkbookCollaboration {
         // y-solid answers null for 404/410: a member listed and then deleted. Compaction
         // writes its merged member before deleting, so another listing will find it.
         if (update === null) this.vanished = true;
-        else this.readMembers.add(url);
+        else this.readPending.add(url);
         return update;
       } catch (error) {
         if (!permanentReadFailure(error)) throw error;
@@ -164,7 +174,7 @@ export class WorkbookCollaboration {
     this.provider = new SolidPersistence({ doc: this.doc, store });
     this.provider.on("error", (error) => {
       // A corrupt member is skipped by y-solid; it is a warning, not an append failure.
-      if (error.message.startsWith(CORRUPT_UPDATE)) {
+      if (error instanceof CorruptUpdateError) {
         this.skipped(error);
         return;
       }
@@ -254,23 +264,52 @@ export class WorkbookCollaboration {
     }
   }
 
+  /**
+   * Record the members read since the last pull as applied, unless an integration (or any
+   * other) failure was reported meanwhile: y-solid then keeps them for a retry, and a
+   * member that may not be in the doc must never be folded.
+   */
+  private promoteReads(failureVersion: number) {
+    if (this.failureVersion === failureVersion)
+      for (const url of this.readPending) this.readMembers.add(url);
+    this.readPending.clear();
+  }
+
+  /**
+   * One y-solid sync. Only load() (before compaction can start) and the serial `syncing`
+   * chain call it, so two pulls never overlap and the pending reads are this pull's own.
+   */
+  private async pull() {
+    const failureVersion = this.failureVersion;
+    this.readPending.clear();
+    await this.provider.sync();
+    this.promoteReads(failureVersion);
+  }
+
   /** Read the log again when a listed member vanished during the last read (once). */
   private async rereadIfVanished() {
     if (!this.vanished) return;
     this.vanished = false;
-    await this.provider.sync();
+    await this.pull();
   }
 
   async open(snapshot: Snapshot) {
     await this.load(snapshot);
     const folded = [...this.readMembers].filter((url) => url !== this.seedUrl).length;
-    if (!this.readOnly && folded >= WorkbookCollaboration.compactAfter)
-      this.compaction = this.compact().catch(() => {});
+    if (!this.readOnly && folded >= WorkbookCollaboration.compactAfter) {
+      // Compaction heads the sync chain (nothing has queued on it before open), so no sync
+      // can read a member that compaction then counts as merged before it is applied. The
+      // chain waits only for the merged member: the deletes run beside later syncs.
+      const merged = this.syncing.then(() => this.compact());
+      this.syncing = merged;
+      this.compaction = merged.then((result) => result?.deletes).catch(() => {});
+    }
   }
 
   private async load(snapshot: Snapshot) {
     try {
       await this.provider.whenSynced;
+      this.promoteReads(0);
       if (this.failure) throw this.failure;
       // A compaction elsewhere deleted members between this client's listing and its
       // reads: without the merged member the doc may lack cells, or even every sheet.
@@ -305,7 +344,7 @@ export class WorkbookCollaboration {
           const winner = await this.provider.store.readUpdate(seedUrl);
           if (!winner) throw error;
         }
-        await this.provider.sync();
+        await this.pull();
         if (this.failure) throw this.failure;
         if (!sheetStates(this.doc).size)
           throw this.skipCause ?? new Error("Couldn't load spreadsheet collaboration");
@@ -324,24 +363,58 @@ export class WorkbookCollaboration {
   }
 
   /**
-   * Fold every member this client has read into one merged member, written before the
+   * Fold every member this client has applied into one merged member, written before the
    * folded ones are deleted, so a long-lived workbook opens with a handful of GETs rather
    * than one per edit (sst-kenb). The canonical seed stays: it arbitrates empty-log opens,
    * and an opener that lists before and reads after the deletes still finds a sheet state
-   * (and re-reads the log for the merged member). Members this client could not read or
-   * integrate are never folded, so it never deletes what it has not merged.
+   * (and re-reads the log for the merged member). It runs in the `syncing` chain and folds
+   * only {@link readMembers}, which holds a member once its load or sync has applied it:
+   * a member that was only read, or could not be read or integrated, is never deleted.
+   *
+   * It resolves once the merged member is written, with the deletes still running: a long
+   * log would otherwise hold the first live sync behind one DELETE per folded member. The
+   * folded set is fixed before the merged write and holds only applied members, which the
+   * provider already knows, so a sync beside the deletes never reads one of them again.
    */
-  private async compact() {
+  private async compact(): Promise<{ deletes: Promise<void> } | undefined> {
     await this.provider.flush();
     const { pendingStructs, pendingDs } = this.doc.store;
-    if (this.stopped || this.retired || this.failure || this.skippedUpdates) return;
+    // A close right after open still compacts (destroy awaits this before it tears the
+    // provider down); a retired log or an unrepaired failure never does (sst-797f).
+    if (this.retired || this.failure || this.skippedUpdates) return;
     if (pendingStructs || pendingDs) return;
     const folded = [...this.readMembers].filter((url) => url !== this.seedUrl);
-    const merged = Y.encodeStateAsUpdate(this.doc);
-    if (merged.byteLength > COMPACT_MAX_BYTES) return;
-    const { url } = await this.provider.store.compact(merged, folded);
+    if (Y.encodeStateAsUpdate(this.doc).byteLength > COMPACT_MAX_BYTES) return;
+    // Write the merged member through the provider so it joins the provider's known
+    // members and the next sync does not download it again (sst-797f). Every folded member
+    // is already in the doc, so the full state is a superset of each one deleted after it.
+    const { url } = await this.provider.persistFullState();
     for (const member of folded) this.readMembers.delete(member);
     this.readMembers.add(url);
+    // Wrapped: an async function returning the promise itself would wait for it.
+    return { deletes: this.deleteFolded(folded) };
+  }
+
+  /**
+   * Delete folded members a few at a time. The first failure stops further deletes (a
+   * refused DELETE would refuse every one): what is left stays in the log, still covered by
+   * the merged member, for the next compaction.
+   */
+  private async deleteFolded(folded: string[]) {
+    const queue = [...folded];
+    let failed: unknown;
+    const worker = async () => {
+      for (let member = queue.shift(); member !== undefined && failed === undefined; ) {
+        try {
+          await this.provider.store.deleteUpdate(member);
+        } catch (error) {
+          failed ??= error;
+        }
+        member = queue.shift();
+      }
+    };
+    await Promise.all(Array.from({ length: COMPACT_DELETES_AT_ONCE }, worker));
+    if (failed !== undefined) throw failed;
   }
 
   private async openMirror(snapshot: Snapshot) {
@@ -381,6 +454,9 @@ export class WorkbookCollaboration {
   private async assertCurrent() {
     if (this.retired) throw this.retired;
     const currency = await this.instance?.currency();
+    // Another check (an append beside a sync) may have retired the log meanwhile: retire
+    // once, so listeners fire once (sst-yb8x D5).
+    if (this.retired) throw this.retired;
     if (currency === "current") {
       this.currentUntil = Date.now() + CURRENCY_TTL_MS;
     } else if (this.instance) {
@@ -423,7 +499,7 @@ export class WorkbookCollaboration {
         // elsewhere before reading from, or flushing into, the retired log.
         await this.checkCurrent();
         if (this.stopped) return;
-        await this.provider.sync();
+        await this.pull();
         await this.rereadIfVanished();
         // A prior native replay may have failed after Yjs accepted its update.
         // Reconcile that live state again even when the log has no new members.

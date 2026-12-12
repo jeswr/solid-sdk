@@ -27,6 +27,7 @@ import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { CATALOGUE, type MetricId } from "../lib/data/metrics";
 import { HealthProvider, useHealth } from "../state/health-context";
+import { FolderRepair } from "./folder-repair";
 import { MeasurementSheet } from "./measurement-sheet";
 
 const MeasurementContext = createContext<(metric?: MetricId) => void>(() => {});
@@ -89,7 +90,7 @@ function Sidebar() {
   );
 }
 function Chrome({ children }: { children: ReactNode }) {
-  const { boot, retryBoot, saving } = useHealth();
+  const { boot, retryBoot, saving, store } = useHealth();
   const knowledge = useRoutePathname() === "/health/knowledge";
   const [measurement, setMeasurement] = useState<MetricId | null>(null);
   return (
@@ -133,6 +134,7 @@ function Chrome({ children }: { children: ReactNode }) {
                 We couldn't confirm that your Health storage is private. Nothing else will be saved
                 until only-you access is set up. Check your storage permissions and try again.
               </p>
+              <FolderRepair store={store} onSealed={retryBoot} />
             </ErrorState>
           </div>
         ) : (

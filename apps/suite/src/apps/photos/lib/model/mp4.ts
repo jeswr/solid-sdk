@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /** Bounded ISO BMFF metadata reader and in-place privacy rebuild. */
 export interface VideoMetadata {
   created?: string;
@@ -151,9 +152,32 @@ function location(bytes: Uint8Array, box: Box): VideoMetadata["location"] {
     : undefined;
 }
 
+/**
+ * The 3GPP `loci` box (3GPP TS 26.244), which FFmpeg's MP4 muxer writes for a location: a
+ * FullBox with a language, a null-terminated name (UTF-8, or UTF-16 after a byte order mark),
+ * a role byte, then longitude, latitude and altitude as signed 16.16 fixed-point degrees.
+ */
+function locationInformation(bytes: Uint8Array, box: Box): VideoMetadata["location"] {
+  let offset = box.payload + 6;
+  const utf16 = bytes[offset] === 0xfe && bytes[offset + 1] === 0xff;
+  for (let step = utf16 ? 2 : 1; ; offset += step) {
+    if (offset + step > box.end) return undefined;
+    if (bytes[offset] === 0 && (!utf16 || bytes[offset + 1] === 0)) break;
+  }
+  offset += utf16 ? 3 : 2;
+  if (offset + 8 > box.end) return undefined;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const long = view.getInt32(offset) / 65536;
+  const lat = view.getInt32(offset + 4) / 65536;
+  return Math.abs(lat) <= 90 && Math.abs(long) <= 180
+    ? { lat: lat || 0, long: long || 0 }
+    : undefined;
+}
+
 export function readVideoMetadata(input: Uint8Array | ArrayBuffer): VideoMetadata {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const result: VideoMetadata = {};
+  let located: VideoMetadata["location"];
   try {
     for (const box of boxes(bytes)) {
       if (box.type === "mvhd" && box.parent === "moov")
@@ -162,10 +186,13 @@ export function readVideoMetadata(input: Uint8Array | ArrayBuffer): VideoMetadat
         const point = location(bytes, box);
         if (point) result.location = point;
       }
+      // A QuickTime/ISO 6709 location wins; a 3GPP one is read when there is no other.
+      if (box.type === "loci") located ??= locationInformation(bytes, box);
     }
   } catch {
     return {};
   }
+  if (!result.location && located) result.location = located;
   return result;
 }
 
@@ -209,17 +236,48 @@ const CODEC_BOXES = new Set(
   ),
 );
 const DATA_REFERENCES = new Set(["alis", "url ", "urn "]);
-const SAMPLE_GROUPS = new Set([
-  "roll",
-  "prol",
-  "rap ",
-  "sync",
-  "tele",
-  "alst",
-  "tscl",
-  "stsa",
-  "sap ",
+/** Kept sample groups and the size of each `sgpd` entry; `alst` entries vary (sst-vp5y). */
+const SAMPLE_GROUPS = new Map<string, number | undefined>([
+  ["roll", 2],
+  ["prol", 2],
+  ["rap ", 1],
+  ["sync", 1],
+  ["tele", 1],
+  ["alst", undefined],
+  ["tscl", 20],
+  ["stsa", 0],
+  ["sap ", 1],
 ]);
+/** Leaf boxes made only of fixed fields, by payload length (FullBox headers included). */
+const FIXED_FIELDS: Record<string, number> = {
+  btrt: 12,
+  pasp: 8,
+  clap: 32,
+  fiel: 2,
+  gama: 4,
+  mdcv: 24,
+  clli: 4,
+  CoLL: 8,
+  // A FullBox header, eight u16 chromaticities and two u32 luminances.
+  SmDm: 28,
+  dvcC: 24,
+  dvvC: 24,
+  dac3: 3,
+  frma: 4,
+  enda: 2,
+  nmhd: 4,
+  gmin: 16,
+  trep: 8,
+};
+/** H.264 parameter sets (SPS, PPS, SPS extension) and HEVC ones (VPS, SPS, PPS, SEI). */
+const HEVC_CONFIG_NALS = new Set([32, 33, 34, 39, 40]);
+const AVC_HIGH_PROFILES = new Set([100, 110, 122, 144]);
+/** ICC tags a colour transform reads; every other tag's data (text, vendor) is zero-filled. */
+const ICC_COLOUR_TAGS = new Set(
+  "wtpt bkpt rXYZ gXYZ bXYZ rTRC gTRC bTRC kTRC chad chrm lumi cicp A2B0 A2B1 A2B2 B2A0 B2A1 B2A2 gamt meas view tech".split(
+    " ",
+  ),
+);
 const ALLOWED: Record<string, ReadonlySet<string>> = Object.fromEntries(
   Object.entries({
     "": "ftyp styp moov mdat moof mfra sidx free skip wide",
@@ -278,6 +336,8 @@ interface Atom {
   meta: Atom | undefined;
   /** Retained leaf boxes keep only this many payload bytes; the rest is zero-filled. */
   defined?: number | undefined;
+  /** Free-form ranges inside a retained box (ICC text tags, esds URL) that are zero-filled. */
+  zero?: [number, number][] | undefined;
 }
 const cursor = (bytes: Uint8Array, atom: Atom) => new Cursor(bytes, atom.end, atom.payload);
 function one(atom: Atom, ...types: string[]): Atom {
@@ -286,8 +346,249 @@ function one(atom: Atom, ...types: string[]): Atom {
   return matches[0] as Atom;
 }
 
+/** Unsigned LEB128 (AV1 OBU sizes): at most 8 bytes. */
+function leb128(reader: Cursor): number {
+  let value = 0;
+  for (let index = 0; index < 8; index++) {
+    const byte = reader.uint(1);
+    value += (byte & 0x7f) * 2 ** (7 * index);
+    if (!(byte & 0x80)) return value;
+  }
+  throw new VideoLocationError(UNREADABLE);
+}
+/** Length-prefixed NAL units whose type (from the NAL header) is one of `types`. */
+function parameterSets(
+  bytes: Uint8Array,
+  reader: Cursor,
+  count: number,
+  type: (header: number) => boolean,
+) {
+  for (let index = 0; index < count; index++) {
+    const length = reader.uint(2);
+    readable(length > 0 && reader.position + length <= reader.end);
+    readable(type(bytes[reader.position] as number));
+    reader.position += length;
+  }
+}
+/**
+ * Codec configuration records (sst-vp5y). Parameter sets and AV1 config OBUs are codec
+ * bitstream, kept as the codec needs them (like the samples themselves); only a box's trailing
+ * bytes are dropped, and a record holding any other kind of unit refuses.
+ */
+function configLength(bytes: Uint8Array, atom: Atom, parent: string): number | undefined {
+  const size = atom.end - atom.payload;
+  const reader = cursor(bytes, atom);
+  switch (atom.type) {
+    case "avcC": {
+      readable(reader.uint(1) === 1);
+      const profile = reader.uint(1);
+      reader.uint(3); // compatibility, level, length size
+      parameterSets(bytes, reader, reader.uint(1) & 31, (header) => (header & 31) === 7);
+      parameterSets(bytes, reader, reader.uint(1), (header) => (header & 31) === 8);
+      if (AVC_HIGH_PROFILES.has(profile) && reader.end - reader.position >= 4) {
+        reader.uint(3); // chroma format and bit depths, then the SPS extension count
+        parameterSets(bytes, reader, reader.uint(1), (header) => (header & 31) === 13);
+      }
+      return reader.position - atom.payload;
+    }
+    case "hvcC": {
+      reader.position += 22;
+      const arrays = reader.uint(1);
+      for (let index = 0; index < arrays; index++) {
+        const type = reader.uint(1) & 0x3f;
+        readable(HEVC_CONFIG_NALS.has(type));
+        parameterSets(bytes, reader, reader.uint(2), (header) => ((header >> 1) & 0x3f) === type);
+      }
+      return reader.position - atom.payload;
+    }
+    case "av1C": {
+      // configOBUs: an optional sequence header (1) and metadata (5) OBUs, to the box's end.
+      readable(reader.uint(1) === 0x81);
+      reader.uint(3);
+      while (reader.position < reader.end) {
+        const header = reader.uint(1);
+        readable(!(header & 0x80) && [1, 5].includes((header >> 3) & 15));
+        if (header & 4) reader.uint(1);
+        if (!(header & 2)) break; // no size field: it runs to the end
+        const length = leb128(reader);
+        readable(reader.position + length <= reader.end);
+        reader.position += length;
+      }
+      return size;
+    }
+    case "vpcC": {
+      const version = reader.uint(1);
+      readable(version <= 1);
+      const fixed = version === 1 ? 12 : 10;
+      const length = fixed + cursorAt(bytes, atom, fixed - 2).uint(2);
+      readable(length <= size);
+      return length;
+    }
+    case "dOps": {
+      readable(size >= 11 && reader.uint(1) === 0);
+      const channels = reader.uint(1);
+      const length = 11 + (bytes[atom.payload + 10] ? 2 + channels : 0);
+      readable(length <= size);
+      return length;
+    }
+    case "dec3": {
+      const substreams = (reader.uint(2) & 7) + 1;
+      for (let index = 0; index < substreams; index++) {
+        reader.uint(2);
+        if ((reader.uint(1) >> 1) & 15) reader.uint(1); // chan_loc of dependent substreams
+      }
+      // An optional Dolby Atmos (JOC) flag and complexity index follow in two bytes.
+      return Math.min(size, reader.position - atom.payload + 2);
+    }
+    case "chan": {
+      readable(size >= 16);
+      const length = 16 + cursorAt(bytes, atom, 12).uint(4) * 20;
+      readable(length <= size);
+      return length;
+    }
+    case "alac":
+      // The ALACSpecificConfig inside an `alac` entry (the entry itself is not trimmed).
+      if (parent !== "alac") return undefined;
+      readable(size >= 28);
+      return 28;
+    default: {
+      const fixed = FIXED_FIELDS[atom.type];
+      if (fixed === undefined) return undefined;
+      readable(size >= fixed);
+      return fixed;
+    }
+  }
+}
+/**
+ * The `sgpd` payload its entries account for, or null when an entry is not the size its
+ * grouping type defines (the box is then neutralised like an unlisted grouping type).
+ */
+function sampleGroupLength(bytes: Uint8Array, atom: Atom): number | null {
+  const reader = cursor(bytes, atom);
+  const version = reader.uint(1);
+  reader.uint(3);
+  if (version > 2) return null;
+  const group = typeAt(bytes, reader.position);
+  reader.uint(4);
+  const fixed = SAMPLE_GROUPS.get(group);
+  const length = version === 1 ? reader.uint(4) : fixed;
+  if (version === 2) reader.uint(4); // default_sample_description_index
+  const count = reader.uint(4);
+  const perEntry = version === 1 && length === 0;
+  if (!perEntry && (length === undefined || (fixed !== undefined && length !== fixed))) return null;
+  if (!perEntry && group !== "alst") {
+    const total = reader.position - atom.payload + count * (length as number);
+    readable(Number.isSafeInteger(total) && total <= atom.end - atom.payload);
+    return total;
+  }
+  for (let index = 0; index < count; index++) {
+    const entry = perEntry ? reader.uint(4) : (length as number);
+    if (fixed !== undefined && entry !== fixed) return null;
+    const end = reader.position + entry;
+    readable(end <= reader.end);
+    if (group === "alst") {
+      // roll_count, first_output_sample, roll_count offsets, then (output, total) pairs.
+      if (entry < 4) return null;
+      const rolls = new Cursor(bytes, end, reader.position).uint(2);
+      if (entry < 4 + rolls * 4 || (entry - 4 - rolls * 4) % 4 !== 0) return null;
+    }
+    reader.position = end;
+  }
+  return reader.position - atom.payload;
+}
+/** The ES_Descriptor of an `esds` box: its end, any URL string, and its child descriptors. */
+function esDescriptor(bytes: Uint8Array, esds: Atom) {
+  const outer = cursor(bytes, esds);
+  readable(outer.uint(4) === 0 && outer.uint(1) === 0x03);
+  const length = descriptorLength(outer); // read first: it advances the position
+  const end = outer.position + length;
+  readable(end <= esds.end);
+  const es = new Cursor(bytes, end, outer.position);
+  es.uint(2); // ES_ID
+  const flags = es.uint(1);
+  if (flags & 0x80) es.uint(2); // dependsOn_ES_ID
+  let url: [number, number] | undefined;
+  if (flags & 0x40) {
+    const urlLength = es.uint(1); // read first: it advances the position
+    url = [es.position, es.position + urlLength];
+    es.position += urlLength;
+  }
+  if (flags & 0x20) es.uint(2); // OCR_ES_ID
+  readable(es.position <= end);
+  const children: { tag: number; start: number; end: number }[] = [];
+  while (es.position < end) {
+    const tag = es.uint(1);
+    const size = descriptorLength(es);
+    const next = es.position + size;
+    readable(next <= end);
+    children.push({ tag, start: es.position, end: next });
+    es.position = next;
+  }
+  return { end, url, children };
+}
+/**
+ * Free-form bytes of an ICC profile (sst-vp5y): the data of every tag a colour transform does
+ * not read (descriptions, copyright, device and vendor tags) except its type signature,
+ * unreferenced gaps, the creation date and time, the device manufacturer, model and creator
+ * fields, the profile ID (an MD5 of the old bytes; zero means "not computed") and the reserved
+ * header tail. Tag table entries and colour tags stay as they are.
+ */
+function iccFreeText(bytes: Uint8Array, start: number, length: number): [number, number][] {
+  readable(length >= 132);
+  const table = new Cursor(bytes, start + length, start + 128);
+  const count = table.uint(4);
+  readable(count <= (length - 132) / 12);
+  const kept: [number, number][] = [[0, 132 + count * 12]];
+  for (let index = 0; index < count; index++) {
+    const signature = typeAt(bytes, table.position);
+    table.uint(4);
+    const offset = table.uint(4);
+    const size = table.uint(4);
+    readable(offset >= 132 + count * 12 && offset + size <= length);
+    // Another tag keeps only its 4-byte type signature (its reserved bytes must be zero), so
+    // strict ICC readers still see a typed, empty element rather than an unknown one.
+    kept.push([offset, offset + (ICC_COLOUR_TAGS.has(signature) ? size : size >= 8 ? 4 : 0)]);
+  }
+  kept.sort((left, right) => left[0] - right[0]);
+  const zero: [number, number][] = [
+    // Creation date and time: a profile generated on capture can carry a capture timestamp.
+    [start + 24, start + 36],
+    [start + 48, start + 56],
+    [start + 80, start + 100],
+    // Reserved; must be zero, but can carry data.
+    [start + 100, start + 128],
+  ];
+  let position = 0;
+  for (const [from, to] of kept) {
+    if (from > position) zero.push([start + position, start + from]);
+    position = Math.max(position, to);
+  }
+  if (position < length) zero.push([start + position, start + length]);
+  return zero;
+}
+/** Free-form ranges of a retained box that are zero-filled while the box itself stays. */
+function freeText(bytes: Uint8Array, atom: Atom): [number, number][] | undefined {
+  if (atom.type === "colr" && atom.end - atom.payload >= 8) {
+    const kind = typeAt(bytes, atom.payload);
+    if (kind === "prof" || kind === "rICC")
+      return iccFreeText(bytes, atom.payload + 4, cursorAt(bytes, atom, 4).uint(4));
+  }
+  if (atom.type === "esds") {
+    // Only the decoder and sync-layer configuration are read; other descriptors (language,
+    // IPI, extensions) and a URL string can hold free text.
+    const { url, children } = esDescriptor(bytes, atom);
+    return [
+      ...(url ? [url] : []),
+      ...children
+        .filter((child) => child.tag !== 0x04 && child.tag !== 0x06)
+        .map((child): [number, number] => [child.start, child.end]),
+    ];
+  }
+  return undefined;
+}
+
 /** Payload length a retained leaf box's own fields account for; trailing bytes are not kept. */
-function definedLength(bytes: Uint8Array, atom: Atom): number | undefined {
+function definedLength(bytes: Uint8Array, atom: Atom, parent: string): number | undefined {
   const size = atom.end - atom.payload;
   const version = size > 0 ? (bytes[atom.payload] as number) : 0;
   const fixed = (...lengths: [number, number]) => {
@@ -334,6 +635,77 @@ function definedLength(bytes: Uint8Array, atom: Atom): number | undefined {
     case "elst":
       readable(version <= 1);
       return counted(8, version === 1 ? 20 : 12);
+    case "cslg":
+      return fixed(24, 44);
+    case "tfra": {
+      // track_ID, the three length-size fields and the entry count, then each entry's time and
+      // moof offset (64-bit in version 1) and its 1-4 byte traf, trun and sample numbers.
+      readable(version <= 1 && size >= 16);
+      const reader = cursorAt(bytes, atom, 8);
+      const sizes = reader.uint(4);
+      const each =
+        (version === 1 ? 16 : 8) + ((sizes >> 4) & 3) + ((sizes >> 2) & 3) + (sizes & 3) + 3;
+      const length = 16 + reader.uint(4) * each;
+      readable(Number.isSafeInteger(length) && length <= size);
+      return length;
+    }
+    case "colr": {
+      // nclx/nclc are fixed; an ICC profile (prof/rICC) keeps only the size it declares.
+      if (size < 4) return undefined;
+      const kind = typeAt(bytes, atom.payload);
+      const length =
+        kind === "nclx"
+          ? 11
+          : kind === "nclc"
+            ? 10
+            : kind === "prof" || kind === "rICC"
+              ? 4 + cursorAt(bytes, atom, 4).uint(4)
+              : undefined;
+      readable(length === undefined || length <= size);
+      return length;
+    }
+    case "stsh":
+      return counted(8, 8);
+    case "sbgp": {
+      readable(version <= 1);
+      const header = version === 1 ? 12 : 8;
+      const length = header + 4 + cursorAt(bytes, atom, header).uint(4) * 8;
+      readable(Number.isSafeInteger(length) && length <= size);
+      return length;
+    }
+    case "saiz": {
+      const reader = cursorAt(bytes, atom, 1);
+      const flags = reader.uint(3);
+      if (flags & 1) reader.position += 8; // aux_info_type and its parameter
+      const defaultSize = reader.uint(1);
+      const count = reader.uint(4);
+      const length = reader.position - atom.payload + (defaultSize ? 0 : count);
+      readable(length <= size);
+      return length;
+    }
+    case "saio": {
+      readable(version <= 1);
+      const reader = cursorAt(bytes, atom, 1);
+      if (reader.uint(3) & 1) reader.position += 8; // aux_info_type and its parameter
+      const length = reader.position - atom.payload + 4 + reader.uint(4) * (version ? 8 : 4);
+      readable(Number.isSafeInteger(length) && length <= size);
+      return length;
+    }
+    case "subs": {
+      readable(version <= 1);
+      const reader = cursorAt(bytes, atom, 4);
+      const entries = reader.uint(4);
+      for (let entry = 0; entry < entries; entry++) {
+        reader.uint(4); // sample_delta
+        const count = reader.uint(2);
+        const length = count * ((version ? 4 : 2) + 6);
+        readable(reader.position + length <= reader.end);
+        reader.position += length;
+      }
+      return reader.position - atom.payload;
+    }
+    case "esds":
+      return esDescriptor(bytes, atom).end - atom.payload;
     case "sidx": {
       readable(version <= 1);
       const header = version === 1 ? 32 : 24;
@@ -343,7 +715,7 @@ function definedLength(bytes: Uint8Array, atom: Atom): number | undefined {
       return length;
     }
     default:
-      return undefined;
+      return configLength(bytes, atom, parent);
   }
 }
 const cursorAt = (bytes: Uint8Array, atom: Atom, offset: number) =>
@@ -413,9 +785,17 @@ function layout(bytes: Uint8Array): { roots: Atom[]; atoms: Atom[] } {
           const group = typeAt(bytes, grouping.position);
           grouping.uint(4);
           atom.keep = SAMPLE_GROUPS.has(group);
+          if (atom.keep && type === "sgpd") {
+            const length = sampleGroupLength(bytes, atom);
+            if (length === null) atom.keep = false;
+            else atom.defined = length;
+          }
         }
       }
-      if (atom.keep) atom.defined = definedLength(bytes, atom);
+      if (atom.keep && type !== "sgpd") {
+        atom.defined = definedLength(bytes, atom, range.parent);
+        atom.zero = freeText(bytes, atom);
+      }
       let prefix: number | undefined;
       let count = -1;
       if (sample && SAMPLE_FORMATS.has(type)) {
@@ -670,33 +1050,13 @@ function descriptorLength(reader: Cursor): number {
 }
 /** The DecoderConfigDescriptor objectTypeIndication of an `esds` box; unparseable refuses. */
 function objectType(bytes: Uint8Array, esds: Atom): number {
-  const outer = cursor(bytes, esds);
-  readable(outer.uint(4) === 0 && outer.uint(1) === 0x03);
-  const length = descriptorLength(outer); // read first: it advances the position
-  const end = outer.position + length;
-  readable(end <= esds.end);
-  const es = new Cursor(bytes, end, outer.position);
-  es.uint(2); // ES_ID
-  const flags = es.uint(1);
-  if (flags & 0x80) es.uint(2); // dependsOn_ES_ID
-  if (flags & 0x40) {
-    const urlLength = es.uint(1); // read first: it advances the position
-    es.position += urlLength;
-  }
-  if (flags & 0x20) es.uint(2); // OCR_ES_ID
-  readable(es.position <= end);
-  while (es.position < end) {
-    const tag = es.uint(1);
-    const size = descriptorLength(es);
-    const next = es.position + size;
-    readable(next <= end);
-    if (tag === 0x04) {
-      readable(size >= 13);
-      return es.uint(1);
-    }
-    es.position = next;
-  }
-  throw new VideoLocationError(UNREADABLE);
+  // Read every descriptor: a second DecoderConfigDescriptor (which a decoder might use instead)
+  // is ambiguous, so it refuses rather than letting the first one vouch for the stream.
+  const configs = esDescriptor(bytes, esds).children.filter((child) => child.tag === 0x04);
+  readable(configs.length === 1);
+  const config = configs[0] as { start: number; end: number };
+  readable(config.end - config.start >= 13);
+  return bytes[config.start] as number;
 }
 /** Sample entries whose real content type or embedded blocks need a closer look. */
 function checkEntry(bytes: Uint8Array, entry: Atom) {
@@ -875,6 +1235,7 @@ export function stripVideoLocation(
     else if (atom.defined !== undefined) bytes.fill(0, atom.payload + atom.defined, atom.end);
     else if (SAMPLE_FORMATS.has(atom.type) && atom.type !== "tmcd" && !AUDIO_FORMATS.has(atom.type))
       bytes.fill(0, atom.payload + 42, atom.payload + 74);
+    if (atom.keep) for (const [from, to] of atom.zero ?? []) bytes.fill(0, from, to);
   }
   return bytes;
 }

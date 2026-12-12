@@ -15,12 +15,20 @@ import {
   ownerOnlyConflict,
   shownDialect,
   shownModel,
+  withSignal,
 } from "./access-detect.js";
 import { ACL, ACP, modeIri, parent, RDF, RdfNode, safeIri } from "./rdf.js";
 import { scoped } from "./roles/http.js";
 import { readAcp } from "./systems/acp.js";
 import { readWac } from "./systems/wac.js";
-import type { AccessClientOptions, AccessMode, EffectivePolicy, Subject } from "./types.js";
+import type {
+  AccessClientOptions,
+  AccessMode,
+  EffectivePolicy,
+  Grant,
+  Mode,
+  Subject,
+} from "./types.js";
 
 /** Uses the same storage and independently established ACP dialect as createAccessClient. */
 export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | "acpDialect"> {
@@ -36,6 +44,12 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
    * to have the model and dialect determined from the pod itself.
    */
   accessModel?: "wac" | "acp" | undefined;
+  /**
+   * Cancels the walk: every HEAD and access-document read carries it, and once it aborts the
+   * check rejects with its reason, even when a request ignores it. Without a signal the walk is
+   * bounded in count (64 resources, 1 MiB per access document) but not in time.
+   */
+  signal?: AbortSignal | undefined;
 }
 
 /** Deliberately excludes policy text, identifiers and transport error messages. */
@@ -152,6 +166,18 @@ export type OwnerOnlyAutoResult = OwnerOnlyResult & {
   evaluated: readonly string[];
 };
 
+/** The applicable grants an inspection collected, and whether any document held a denial. */
+interface Audience {
+  grants: Grant[];
+  denials: boolean;
+  /**
+   * Collect only grants that apply to the url itself: a container's own members-only grants
+   * (WAC `acl:default`-only rules, ACP `acp:memberAccessControl`) are left out. Set for a
+   * source, whose audience must never be overstated; a destination keeps them (erring wider).
+   */
+  own?: boolean;
+}
+
 interface Inspection {
   result: OwnerOnlyResult;
   decidedBy?: string;
@@ -182,6 +208,7 @@ async function inspect(
   model: "wac" | "acp",
   acpDialect: "css" | "ess" | undefined,
   explicitModel: boolean,
+  audience?: Audience,
 ): Promise<Inspection> {
   const { storage, url, ownerWebId } = options;
   const evaluated: string[] = [];
@@ -257,6 +284,8 @@ async function inspect(
           (current === url && !container && grant.appliesTo === "members")
         )
           continue;
+        if (!(audience?.own && current === url && grant.appliesTo === "members"))
+          audience?.grants.push(grant);
         // Exclusions and denials cannot make a potentially non-owner grant private here.
         // Requiring the exact supplied identity is the only accepted owner restriction.
         for (const clause of grant.who.length ? grant.who : [[]]) {
@@ -270,7 +299,14 @@ async function inspect(
           });
         }
       }
-      if (reasons.length) return done({ private: false, reasons }, endpoint);
+      if (audience && parsed.denials.length) audience.denials = true;
+      // An audience is every applicable grant: on ACP that means every ancestor's member policies
+      // too, so the walk goes on to the root. A WAC audience, like a WAC verdict, also needs the
+      // server's evidence that WAC is enforced.
+      if (reasons.length && !(audience && model === "acp")) {
+        if (audience && !evidence) return done(refused("no-wac-evidence"));
+        return done({ private: false, reasons }, endpoint);
+      }
       // Proving privacy under WAC needs positive server evidence that WAC is enforced: a
       // document's vocabulary only shows what someone wrote, and an ACP server advertises its
       // ACRs with rel="acl" as well. The gate blocks only this verdict. Non-owner grants above
@@ -278,7 +314,8 @@ async function inspect(
       // view (storage-client then reports no `allow`) still reads as exposed, never undecided.
       if (model === "wac")
         return evidence ? done({ private: true }, endpoint) : done(refused("no-wac-evidence"));
-      if (current === root) return done({ private: true }, evaluated[0]);
+      if (current === root)
+        return done(reasons.length ? { private: false, reasons } : { private: true }, evaluated[0]);
       current = parent(current, root);
     }
     return done(refused("unknown"));
@@ -322,7 +359,16 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
     return refused("unsupported-model");
   if (model === "acp" && acpDialect !== "css" && acpDialect !== "ess")
     return refused("unrepresentable");
-  return (await inspect(options, model, acpDialect, options.accessModel !== undefined)).result;
+  return (
+    await withSignal(storage, options.signal, (signalled) =>
+      inspect(
+        { ...options, storage: signalled },
+        model,
+        acpDialect,
+        options.accessModel !== undefined,
+      ),
+    )
+  ).result;
 }
 
 /**
@@ -331,9 +377,17 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
  * documents decided. A separate function rather than an option on `checkOwnerOnly`, because its
  * result carries extra fields and it needs no `features` or `acpDialect` from the caller.
  * Anything undecided is a refusal with reason `"undecided"`, never private. It does not throw
- * for a document that changed between detection and the check: that is a refusal too.
+ * for a document that changed between detection and the check: that is a refusal too. An
+ * optional `signal` behaves as for `checkOwnerOnly`: every request carries it, and once it aborts
+ * the check rejects with its reason.
  */
 export async function checkOwnerOnlyAuto(
+  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "signal">,
+): Promise<OwnerOnlyAutoResult> {
+  return withSignal(options.storage, options.signal, (storage) => auto({ ...options, storage }));
+}
+
+async function auto(
   options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId">,
 ): Promise<OwnerOnlyAutoResult> {
   const detected = await detectAccessControl(options);
@@ -361,4 +415,194 @@ export async function checkOwnerOnlyAuto(
     // inspect throws only OwnerOnlyConflictError: the document changed after detection.
     return { ...refused("unknown"), detected, evaluated: [] };
   }
+}
+
+type Storage = OwnerOnlyOptions["storage"];
+
+/** Access-document suffixes a container's own link can show: `.acl`, `.acr`, ESS `?ext=acr`. */
+const DOCUMENT_SUFFIX = /^(?:\.[A-Za-z]{1,16}|\?ext=[a-z]{1,16})$/;
+
+/**
+ * Whether no access document already set up for the missing resource `url` gives anyone but the
+ * owner any access to it: a server may hold a resource's ACL (or ACR) before the resource itself,
+ * and it governs the resource the moment it is written. The resource's own 404 advertises no
+ * link, so the candidate is named the way the container names its own access document (the
+ * container's advertised document, minus the container URL, is the suffix: `.acl`, `.acr` or
+ * `?ext=acr`); a container whose document is named any other way refuses. A candidate that is
+ * absent (revalidated 404) passes. One that exists passes only when every rule naming the
+ * resource is held by the exact owner, read under the vocabulary the document shows: WAC, or ACP
+ * in `acpDialect` (`"detect"`: the dialect its modes show). The shown model must also be the
+ * pod's: the one `storage.features` names, else ACP when the container advertises an ACP relation
+ * or `acpDialect` is `"css"` or `"ess"`. Everything else refuses (`false`), including an empty
+ * or unreadable document and one in an unexpected model or dialect. It can only add a
+ * refusal to the container check; a server that names access documents another way is not
+ * covered. Rejects only with an aborted `signal`'s reason.
+ */
+export async function checkPresetAccess(options: {
+  storage: Storage;
+  url: string;
+  ownerWebId: string;
+  acpDialect?: "css" | "ess" | "detect" | undefined;
+  signal?: AbortSignal | undefined;
+}): Promise<boolean> {
+  return withSignal(options.storage, options.signal, (storage) => preset({ ...options, storage }));
+}
+
+async function preset(options: {
+  storage: Storage;
+  url: string;
+  ownerWebId: string;
+  acpDialect?: "css" | "ess" | "detect" | undefined;
+}): Promise<boolean> {
+  const { storage, url, ownerWebId, acpDialect } = options;
+  try {
+    const root = storage.root;
+    scoped(url, root);
+    if (url.endsWith("/")) return false;
+    const container = new URL(".", url).href;
+    const head = await storage.head(container, { revalidate: true });
+    if (head.url !== container || head.status !== 200) return false;
+    const found = locate(head, storage, root);
+    if ("problem" in found || !found.endpoint.startsWith(container)) return false;
+    const suffix = found.endpoint.slice(container.length);
+    if (!DOCUMENT_SUFFIX.test(suffix)) return false;
+    const endpoint = scoped(url + suffix, root, true);
+    if (!storage.isWithinStorage(endpoint)) return false;
+    const document = await loadAccessDocument(storage, endpoint);
+    if (!document) return true;
+    const { dataset } = document;
+    const model = shownModel(dataset, false);
+    if (model !== "wac" && model !== "acp") return false;
+    // Judge the candidate only under the model the pod is configured for: the model the
+    // storage's features name, else ACP when the container advertises an ACP relation or the
+    // caller states an ACP dialect. A document showing another model refuses.
+    const features = storage.features.accessControl;
+    const configured =
+      features.state === "available" &&
+      (features.detail.model === "wac" || features.detail.model === "acp")
+        ? features.detail.model
+        : found.acpLink || acpDialect === "css" || acpDialect === "ess"
+          ? "acp"
+          : undefined;
+    if (configured !== undefined && configured !== model) return false;
+    const shown = model === "acp" ? shownDialect(dataset) : "css";
+    if (!shown || (model === "acp" && acpDialect !== "detect" && acpDialect !== shown))
+      return false;
+    const parsed = policy(dataset, url, endpoint, model, shown);
+    if (!parsed.grants.length) return false;
+    return parsed.grants.every(
+      (grant) =>
+        !grant.modes.size ||
+        (grant.who.length ? grant.who : [[]]).every((clause) =>
+          clause.some((subject) => subject.kind === "agent" && subject.webId === ownerWebId),
+        ),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Why {@link checkAudienceWithin} could not show the destination's audience within the source's. */
+export type AudienceResult = { within: true } | { within: false; reason: "wider" | "undecided" };
+
+/**
+ * The principals a single-subject source clause certainly lets in, for comparison. Conjunctive
+ * clauses, exclusions and condition atoms are left out, so the source audience is never
+ * overstated.
+ */
+function covers(source: Subject, target: Subject): boolean {
+  if (source.kind === "public")
+    return ["public", "authenticated", "agent", "group"].includes(target.kind);
+  if (source.kind === "authenticated")
+    return ["authenticated", "agent", "group"].includes(target.kind);
+  if (source.kind === "agent") return target.kind === "agent" && target.webId === source.webId;
+  return source.kind === "group" && target.kind === "group" && target.group === source.group;
+}
+
+/**
+ * Whether everyone `destination`'s access lets in (other than the exact owner) already has at
+ * least the same modes on `source`: a shared document may then be copied to a destination that
+ * is not owner-only without reaching anyone new. Both audiences are read like `checkOwnerOnly`
+ * reads access (a destination container's member defaults included; a source container's own
+ * members-only grants, such as WAC `acl:default`-only rules or ACP `acp:memberAccessControl`, are
+ * left out, since they admit nobody to the source itself), on the model `storage.features`
+ * names, or per URL as detected (`acpDialect: "detect"`, as `checkOwnerOnlyAuto` does). The
+ * comparison is conservative in both directions: the source counts only unconditional
+ * single-principal grants (public, authenticated agents, a WebID, a group IRI) without
+ * exclusions, and any source denial makes it `undecided`; each destination grant counts in full,
+ * and a destination clause is covered when one of its principals is (a conjunction admits no
+ * more than any of its parts). Groups match only the same group IRI: membership is never read.
+ * Anything that cannot be read to a verdict, including an owner-only check's refusals such as a
+ * missing WAC-Allow, is `undecided`. A read-time comparison, not a lock; it never throws except
+ * with an aborted `signal`'s reason.
+ */
+export async function checkAudienceWithin(options: {
+  storage: Storage;
+  source: string;
+  destination: string;
+  ownerWebId: string;
+  acpDialect?: "css" | "ess" | "detect" | undefined;
+  signal?: AbortSignal | undefined;
+}): Promise<AudienceResult> {
+  return withSignal(options.storage, options.signal, async (storage) => {
+    const read = (url: string, own: boolean) => audienceOf({ ...options, storage, url }, own);
+    const source = await read(options.source, true);
+    const destination = source && !source.denials && (await read(options.destination, false));
+    if (!destination) return { within: false, reason: "undecided" };
+    const certain = source.grants.filter((grant) => !grant.except.length);
+    for (const grant of destination.grants)
+      for (const clause of grant.who) {
+        if (
+          clause.some((subject) => subject.kind === "agent" && subject.webId === options.ownerWebId)
+        )
+          continue;
+        const covered = clause.some((target) =>
+          [...grant.modes].every((mode: Mode) =>
+            certain.some(
+              (held) =>
+                held.modes.has(mode) &&
+                held.who.some((atoms) => atoms.length === 1 && covers(atoms[0] as Subject, target)),
+            ),
+          ),
+        );
+        if (!covered) return { within: false, reason: "wider" };
+      }
+    return { within: true };
+  });
+}
+
+async function audienceOf(
+  options: {
+    storage: Storage;
+    url: string;
+    ownerWebId: string;
+    acpDialect?: "css" | "ess" | "detect" | undefined;
+  },
+  own: boolean,
+): Promise<Audience | undefined> {
+  const { storage, acpDialect } = options;
+  let model: string;
+  let dialect = acpDialect === "detect" ? undefined : acpDialect;
+  if (acpDialect === "detect") {
+    const detected = await detectAccessControl(options);
+    if (detected.model === "undecided") return undefined;
+    model = detected.model;
+    if (detected.model === "acp") dialect = detected.dialect;
+  } else
+    model =
+      storage.features.accessControl.state === "available"
+        ? storage.features.accessControl.detail.model
+        : "none";
+  if (storage.protocol !== "solid" || (model !== "wac" && model !== "acp")) return undefined;
+  if (model === "acp" && !dialect) return undefined;
+  const audience: Audience = { grants: [], denials: false, own };
+  try {
+    const { result } = await inspect(options, model, dialect, acpDialect === "detect", audience);
+    if (!result.private && result.reasons.some((entry) => entry.reason !== "non-owner"))
+      return undefined;
+  } catch {
+    // Only a document that changed since detection throws (a conflict).
+    return undefined;
+  }
+  return audience;
 }

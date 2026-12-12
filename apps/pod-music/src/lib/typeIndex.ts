@@ -24,8 +24,11 @@ import {
   SOLID_INSTANCE,
   SOLID_INSTANCE_CONTAINER,
   SOLID_LISTED_DOCUMENT,
+  SOLID_PRIVATE_TYPE_INDEX,
+  SOLID_PUBLIC_TYPE_INDEX,
   SOLID_TYPE_INDEX,
   SOLID_TYPE_REGISTRATION,
+  SPACE_PREFERENCES_FILE,
 } from "../vocab/iris.js";
 
 /**
@@ -75,6 +78,40 @@ export class TypeRegistration extends TermWrapper {
       SOLID_TYPE_REGISTRATION,
     );
     return this;
+  }
+}
+
+// AUTHORED-BY Claude Opus 5.5
+/**
+ * The type-index links of a WebID, read from its profile or its preferences file. The
+ * Type Index spec links the private index from the preferences file
+ * (`pim:space#preferencesFile`, usually private) and the public one from the profile;
+ * either document may carry either link.
+ */
+export class TypeIndexLinks extends TermWrapper {
+  get privateTypeIndexes(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      SOLID_PRIVATE_TYPE_INDEX,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
+  get publicTypeIndexes(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      SOLID_PUBLIC_TYPE_INDEX,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
+  get preferencesFiles(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      SPACE_PREFERENCES_FILE,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
   }
 }
 

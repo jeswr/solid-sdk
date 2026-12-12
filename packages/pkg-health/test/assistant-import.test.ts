@@ -82,7 +82,7 @@ it("imports every fictional type, both namespaces, exact provenance and beliefs 
         value: 42.5,
         unit: "ug/L",
         effectiveTime: "2026-10-01",
-        belief: "definitely",
+        belief: "might",
       }),
       expect.objectContaining({
         label: "Fictional score",

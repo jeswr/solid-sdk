@@ -130,7 +130,7 @@ export async function validatePackaging(
 
   const names = cliEnvironment();
   same(sorted(npm.environmentVariables.map((e) => e.name)), names, "Registry environment drift");
-  const { loadCliConfig } = await import("../dist/index.js");
+  const { cliClientIri, loadCliConfig } = await import("../dist/index.js");
   const home = mkdtempSync(join(tmpdir(), "solid-mcp-config-check-"));
   const minimal = { SOLID_MCP_POD_ROOT: "https://packaging.invalid/pod/" };
   try {
@@ -176,9 +176,15 @@ export async function validatePackaging(
       } else {
         // Empty optional strings are invalid CLI configuration. Require a value instead.
         assert.equal(option.required, true, `${name} must not expand an empty optional string`);
-        sample[name] = /ROOT|ISSUER|URL/.test(name) ? minimal.SOLID_MCP_POD_ROOT : "fixture";
+        sample[name] =
+          option.default ?? (/ROOT|ISSUER|URL/.test(name) ? minimal.SOLID_MCP_POD_ROOT : "fixture");
       }
     }
+    // Personal tools need a client IRI; the stdio CLI validates it before it starts.
+    assert(
+      config.SOLID_MCP_CLIENT_IRI,
+      "MCPB must collect SOLID_MCP_CLIENT_IRI for personal tools",
+    );
     for (const entry of npm.environmentVariables.filter((e) => e.isRequired)) {
       assert.equal(
         config[entry.name]?.required,
@@ -187,6 +193,7 @@ export async function validatePackaging(
       );
     }
     const resolved = await loadCliConfig(sample, home);
+    assert.equal(cliClientIri(resolved), sample.SOLID_MCP_CLIENT_IRI, "MCPB client IRI default");
     assert(
       resolved.clientId && resolved.clientSecret && resolved.oidcIssuer,
       "MCPB must collect a complete issuer-based CSS credential group",

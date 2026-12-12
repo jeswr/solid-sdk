@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // Reuse the suite-ui DOM harness already used by the shell and Drive tests.
 import { createRequire } from "node:module";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, deferred, h } from "./drive-ui-dom";
 
@@ -16,6 +17,7 @@ const axe = requireUi(
 ) as typeof import("../../../packages/suite-ui/node_modules/axe-core");
 
 import { MAX_PURPOSE_LENGTH } from "@jeswr/pod-access/requests-solid";
+import { Toaster } from "@jeswr/suite-ui";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
 import { RequestAccess } from "../src/shell/share/request-access";
 import { ShareDialog, type ShareDialogProps } from "../src/shell/share/share-dialog";
@@ -135,6 +137,24 @@ it("changes a role, removes access and undoes only the confirmed removal", async
     )?.role,
   ).toBe("editor");
   await accessible();
+});
+it("keeps its Undo toast inside the modal while the page has its own region", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  // An app's page region is mounted first and outranks the shell's; the modal makes it inert.
+  render(
+    h(Fragment, null, h(Toaster, { position: "bottom-center" }), h(ShareDialog, defaults(adapter))),
+  );
+  const dialog = await loaded();
+  const row = screen.getByRole("listitem", { name: "Ash Reed" });
+  fireEvent.keyDown(within(row).getByRole("combobox"), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: "Remove access" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  expect(dialog.contains(undo)).toBe(true);
+  expect(screen.getAllByText("Removed access for Ash Reed")).toHaveLength(1);
+  fireEvent.click(undo);
+  await waitFor(() =>
+    expect(screen.getByRole("listitem", { name: "https://example.org/ash#me" })).toBeTruthy(),
+  );
 });
 it("keeps owner and inherited rows read-only and gates roles, expiry and general access", async () => {
   render(
