@@ -14,6 +14,10 @@ Imports are limited to 8 MiB UTF-8, 5,000 elements, nesting depth 32, 250,000 JS
 points per path. Coordinates must be finite and within ±10,000,000. Known element geometry, styles,
 revisions, flags and point arrays are validated. Unknown element bodies remain opaque JSON.
 
+`validateScene` and `serializeScene` now enforce the same nesting limit as `parseScene`.
+The root counts as the first of 32 nested objects or arrays. Earlier versions could save
+an empty object or array at level 33. Remove that extra level before saving such a scene.
+
 Constructors: `rectangle`, `ellipse`, `diamond`, `line`, `arrow`, `freedraw`, `text`, `imageReference`
 and `createElement`. Edits: `addElement`, `updateElements`, `deleteElements`, `moveElements`,
 `resizeElement`, `reorderElements`, `groupElements`, `duplicateElements`. Deletion sets `isDeleted`;
@@ -30,6 +34,9 @@ Legacy imports may omit `updated` (read as zero) and start with a UTF-8 BOM. Uns
 CSS paint strings are preserved losslessly but their elements are not rendered; unsupported
 canvas backgrounds are omitted from SVG. Linear rotation uses the points’ bounding-box centre.
 `resizeHandle` and `resizeFromHandle` share those anchors with editor controls.
+`resizeElement` now scales path points around the first point. Giving a vertical line
+positive width makes it diagonal, as does giving a horizontal line positive height.
+Keep the zero dimension at zero to preserve the line's orientation.
 
 Transient app-owned operations may set `Revision.preview`; consumers must validate once at
 commit with `serializeScene`. SVG emitters always sanitise their inputs. See [SKILL.md](./SKILL.md).

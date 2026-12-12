@@ -31,7 +31,17 @@ console.log(`${report.written}/${report.total} imported`);
 ```
 
 Pass either one AS2 object or an AS2 Collection. Use `fetchGranary` when the package should retrieve
-the remote payload through its SSRF guard.
+the remote payload through its SSRF guard. Remote reads require a single object or collection
+encoded as UTF-8 within the byte limit.
+
+## Release notes for reimports
+
+Linked posts retain their existing resource names. For posts without a source URL or ID,
+the fallback name now includes the author, date, thread, reply target and media type alongside
+the content. Reimporting an older unlinked post or changing any of those fields can create
+a new resource and leave the old one in place. Compare the URLs in the import report with
+earlier imports before resuming periodic sync. To update edited posts in place, provide
+a stable source URL or ID, or use a `slug` callback based on a persistent identifier.
 
 ## Key API
 
@@ -39,7 +49,7 @@ the remote payload through its SSRF guard.
 - `granaryToCanonical`, `granaryObjectToCanonical`: pure transforms without pod I/O.
 - `fetchGranary`: bounded, SSRF-guarded remote fetch.
 - `iterateObjects`: flatten objects, collections, and activity envelopes.
-- `defaultSlug`: stable resource naming for idempotent re-imports.
+- `defaultSlug` derives a name from the source URL, ID or fallback fields above.
 - `GranaryFetchError`: structured remote-fetch failure.
 
 ## Links

@@ -222,6 +222,14 @@ git-pinned runtime `8c7f78e`), `parseScrobble` differs as follows, pinned in
   media:Track` is accepted (SHACL `sh:class` semantics). Field values are still read only
   from the scrobble's own `#track` node.
 
+The public scrobble writer drops negative fractional milliseconds before truncating.
+The low-level `Track` and `PlayedAtInstant` views use the same XSD writers as the
+generated model. Small decimals now use plain decimal notation, and expanded years
+use XSD spelling. Assigning `NaN`, `Infinity` or `-Infinity` to `Track.durationSeconds`
+now throws `RangeError` and leaves the previous value intact. Assign `undefined` to
+clear it. `buildScrobble` continues to omit non-finite durations. The view behaviour
+is covered by `test/compatibility.test.ts`.
+
 ## Suite Music library
 
 The Suite Music app (`apps/suite`, `src/apps/music/lib/model`) writes its library and

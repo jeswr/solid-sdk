@@ -77,11 +77,17 @@ export function useMedia(
       auto.current = { loader, url, inert, count: 0 };
     }
     const controller = new AbortController();
-    let cancelled = false;
     let release: (() => void) | undefined;
     let wantsCapacity = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const settle = (result: Outcome): void => setSettled({ loader, source: url, inert, result });
+    const cancel = () => {
+      wantsCapacity = false;
+      clearTimeout(timer);
+      controller.abort();
+      release?.();
+      release = undefined;
+    };
     // Subscribe first: a purge at any point after this drops the hook out of "ready".
     const unsubscribe = loader.subscribe((event) => {
       if (event === "capacity") {
@@ -93,13 +99,11 @@ export function useMedia(
         }, RETRY_DELAY_MS);
         return;
       }
-      wantsCapacity = false;
-      release?.();
-      release = undefined;
+      cancel();
       settle(PURGED);
     });
     void loader.acquire(url, { signal: controller.signal, inert }).then((result) => {
-      if (cancelled) {
+      if (controller.signal.aborted) {
         if (result.ok) result.value.release();
         return;
       }
@@ -115,11 +119,8 @@ export function useMedia(
       }
     });
     return () => {
-      cancelled = true;
-      clearTimeout(timer);
       unsubscribe();
-      controller.abort();
-      release?.();
+      cancel();
       setSettled(undefined);
     };
   }, [loader, url, inert, attempt]);

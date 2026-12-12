@@ -30,7 +30,6 @@ import {
   png,
   ROOT,
   served,
-  streamOf,
   svg,
   utf16,
   wav,
@@ -669,6 +668,7 @@ describe("transport results map onto the closed error set", () => {
 
   test("storage scope errors, unknown thrown values and odd statuses are closed", async () => {
     const urls = fakeUrls();
+    const partial = gatedStream();
     const script: (() => unknown)[] = [
       () => {
         throw { code: "scope" };
@@ -677,7 +677,7 @@ describe("transport results map onto the closed error set", () => {
         throw null;
       },
       () => ({ status: 204 }),
-      () => ({ status: 206, body: streamOf(png()) }),
+      () => ({ status: 206, body: partial.body }),
       () => ({ status: 304 }),
     ];
     const { storage } = fakeStorage((_url, _opts, call) => {
@@ -691,6 +691,7 @@ describe("transport results map onto the closed error set", () => {
       codes.push(result.ok ? "ok" : result.error.code);
     }
     expect(codes).toEqual(["out-of-scope", "failed", "failed", "failed", "failed"]);
+    expect(partial.state.cancelled).toBe(true);
   });
 
   test("a failed read leaves no entry and the next acquire retries", async () => {

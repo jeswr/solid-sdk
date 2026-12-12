@@ -71,13 +71,14 @@ interface RawPost {
   cooked: string;
   post_number: number;
 }
-interface RawTopicDetail {
-  id: number;
-  title: string;
-  slug: string;
-  category_id?: number;
-  posts_count?: number;
+interface RawTopicDetail extends RawTopic {
   post_stream?: { posts?: RawPost[] };
+}
+
+function isoDate(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : "";
 }
 
 export class DiscourseFeedSource {
@@ -149,12 +150,21 @@ export class DiscourseFeedSource {
     const raw = await this.getJson<RawTopicList>(path);
     const topics = raw.topic_list?.topics ?? [];
     return topics
+      .filter(
+        (t) =>
+          t &&
+          Number.isSafeInteger(t.id) &&
+          typeof t.title === "string" &&
+          typeof t.slug === "string",
+      )
       .map((t) => this.toThread(t, channelId))
+      .filter((t) => t.lastActivityAt !== "")
       .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
   }
 
   private toThread(t: RawTopic, channelId: string): CommunityThread {
-    const last = t.bumped_at ?? t.last_posted_at ?? t.created_at ?? "";
+    const last =
+      [isoDate(t.bumped_at), isoDate(t.last_posted_at), isoDate(t.created_at)].sort().pop() ?? "";
     const cid = t.category_id !== undefined ? `discourse:${t.category_id}` : channelId;
     const thread: CommunityThread = {
       id: `discourse:t:${t.id}`,
@@ -177,28 +187,25 @@ export class DiscourseFeedSource {
    */
   async getThread(topicId: number, lastSeenPostNumber?: number): Promise<CommunityThread> {
     const raw = await this.getJson<RawTopicDetail>(`/t/${topicId}.json`);
-    const posts = raw.post_stream?.posts ?? [];
+    const posts = (raw.post_stream?.posts ?? []).flatMap((post) => {
+      const createdAt = isoDate(post?.created_at);
+      return createdAt &&
+        Number.isSafeInteger(post.id) &&
+        Number.isSafeInteger(post.post_number) &&
+        typeof post.username === "string" &&
+        typeof post.cooked === "string"
+        ? [{ ...post, created_at: createdAt }]
+        : [];
+    });
     const messages: CommunityMessage[] = posts
       .map((p) => this.toMessage(p, raw.slug, raw.id))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-    const last = posts.reduce(
-      (acc, p) => (p.created_at > acc ? p.created_at : acc),
-      raw.post_stream?.posts?.[0]?.created_at ?? "",
-    );
-    const thread: CommunityThread = {
-      id: `discourse:t:${raw.id}`,
-      source: "discourse",
-      title: raw.title,
-      channelId:
-        raw.category_id !== undefined ? `discourse:${raw.category_id}` : "discourse:latest",
-      lastActivityAt: last,
-      permalink: `${this.base}/t/${encodeURIComponent(raw.slug)}/${raw.id}`,
-      messages,
-    };
-    if (raw.posts_count !== undefined) {
-      thread.messageCount = raw.posts_count;
-    }
+    const thread = this.toThread(raw, "discourse:latest");
+    thread.messages = messages;
+    // Discourse can return a partial post stream alongside newer topic metadata.
+    const newest = messages[0]?.createdAt;
+    if (newest && newest > thread.lastActivityAt) thread.lastActivityAt = newest;
     if (lastSeenPostNumber !== undefined) {
       thread.unreadCount = posts.filter((p) => p.post_number > lastSeenPostNumber).length;
     }
@@ -210,7 +217,7 @@ export class DiscourseFeedSource {
     const msg: CommunityMessage = {
       id: `discourse:p:${p.id}`,
       source: "discourse",
-      author: p.name && p.name.trim() !== "" ? p.name : p.username,
+      author: typeof p.name === "string" && p.name.trim() !== "" ? p.name : p.username,
       authorId: p.username,
       body: text,
       bodyHtml: p.cooked,
