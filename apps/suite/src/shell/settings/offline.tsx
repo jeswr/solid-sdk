@@ -14,6 +14,7 @@ import {
   formatBytes,
 } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useState } from "react";
+import { OfflineItems } from "@/apps/drive/components/offline-items";
 import { clearSavedCopies, countKeptChanges, keptChangesMessage } from "../lib/settings-offline";
 import { useOptionalAccounts } from "../session/accounts-context";
 import { usePreferences } from "./preferences";
@@ -26,7 +27,9 @@ export function OfflineSettings() {
   const [clearing, setClearing] = useState(false);
   const [open, setOpen] = useState(false);
   const [kept, setKept] = useState("");
-  const accounts = useOptionalAccounts()?.accounts;
+  const shell = useOptionalAccounts();
+  const accounts = shell?.accounts;
+  const active = shell?.active;
   const webIds = accounts?.map((account) => account.webId) ?? [];
   const estimate = useCallback(async () => {
     try {
@@ -57,6 +60,16 @@ export function OfflineSettings() {
         />
         Keep my recent items available offline
       </label>
+      {active && shell?.status === "ready" && (
+        <OfflineItems
+          key={active.id}
+          scope={{
+            webId: active.webId,
+            storageUrl: active.storageUrl,
+            active: () => shell.isActiveAccount(active.id, shell.sessionVersion),
+          }}
+        />
+      )}
       <section aria-labelledby="saved-copies">
         <h2 id="saved-copies">Saved copies</h2>
         <p role="status">{size}</p>
@@ -76,8 +89,9 @@ export function OfflineSettings() {
           <AlertDialogContent>
             <AlertDialogTitle>Clear saved copies?</AlertDialogTitle>
             <AlertDialogDescription>
-              Saved copies on this device will be removed. Your original files stay in your storage.
-              Close other Solid Suite tabs before continuing.
+              Other saved copies on this device will be removed. Your original files stay in your
+              storage. Pinned Drive copies also stay on this device. Close other Solid Suite tabs
+              before continuing.
               {kept && ` ${kept}`}
             </AlertDialogDescription>
             <AlertDialogFooter>

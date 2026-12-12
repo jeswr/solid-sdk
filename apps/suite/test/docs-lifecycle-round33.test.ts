@@ -283,3 +283,59 @@ it.each([
     host.remove();
   }
 });
+
+it("does not hydrate a previous account's unsent edits even at the same document URL", async () => {
+  const { session } = await fixture();
+  let disconnected = false;
+  const owner = new DocumentPersistence(
+    {
+      ...session,
+      fetch: (input, init) =>
+        disconnected ? Promise.reject(new Error("offline")) : session.fetch(input, init),
+    },
+    undefined,
+    {},
+  );
+  runtimes.push(owner);
+  const url = `${DEMO_ROOT}docs/launch.ttl`;
+  await owner.open(url);
+  expect(owner.collaboration?.mode).toBe("poll");
+  const log = owner.stored?.data.updateLog as string;
+  const before = await (await session.fetch(log)).text();
+  disconnected = true;
+  owner.online = false;
+  owner.rename("private pending title");
+  owner.doc.getMap("local").set("draft", "unsent");
+  await owner.flush();
+  expect(await (await session.fetch(log)).text()).toBe(before);
+  const other = new DocumentPersistence(
+    { ...session, webId: "https://second.example/#me" },
+    undefined,
+    {},
+  );
+  runtimes.push(other);
+  await other.open(url);
+  expect(other.local?.name).not.toBe(owner.local?.name);
+  expect(other.title).toBe("Launch plan");
+  expect(other.doc.getMap("local").has("draft")).toBe(false);
+});
+
+it("uses the read-only snapshot without claiming the log or writing as a viewer", async () => {
+  const { session } = await fixture();
+  const url = `${DEMO_ROOT}docs/launch.ttl`;
+  const read = vi.fn<typeof fetch>(async (input, init) => {
+    const response = await session.fetch(input, init);
+    if (String(input) === url) response.headers.set("WAC-Allow", 'user="read",public=""');
+    return response;
+  });
+  const viewer = new DocumentPersistence({ ...session, fetch: read }, undefined, {});
+  runtimes.push(viewer);
+  await viewer.open(url);
+  expect(viewer.readOnly).toBe(true);
+  expect(viewer.collaboration).toBeUndefined();
+  expect(viewer.notifyAgents).toBe(true);
+  expect(viewer.title).toBe("Launch plan");
+  expect(
+    read.mock.calls.every(([, init]) => !init?.method || ["GET", "HEAD"].includes(init.method)),
+  ).toBe(true);
+});

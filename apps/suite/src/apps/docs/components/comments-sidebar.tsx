@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 "use client";
-import { Button } from "@jeswr/suite-ui";
+import { Button, PeoplePicker, type SharingPerson } from "@jeswr/suite-ui";
 import { Check, MessageSquare, MoreVertical, X } from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { COMMENT_FILTERS, type CommentFilter } from "../lib/editor/comment-navigation";
@@ -10,9 +10,58 @@ import type { CommentAnchor, CommentThread, DocumentComment } from "../lib/model
 import { ModifiedTime } from "./modified-time";
 import { VersionAction } from "./version-history";
 
+export type MentionSearch = (query: string, signal: AbortSignal) => Promise<SharingPerson[]>;
+function useMentionProfile() {
+  return { loading: false };
+}
+
+function MentionPicker({
+  search,
+  value,
+  onChange,
+}: {
+  search: MentionSearch;
+  value: SharingPerson[];
+  onChange: (people: SharingPerson[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [people, setPeople] = useState<SharingPerson[]>([]);
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    host.current?.querySelector("input")?.focus();
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void search(query, controller.signal).then(
+      (rows) => {
+        if (!controller.signal.aborted) setPeople(rows);
+      },
+      () => {
+        if (!controller.signal.aborted) setPeople([]);
+      },
+    );
+    return () => controller.abort();
+  }, [search, query]);
+  return (
+    <div ref={host}>
+      <PeoplePicker
+        label="Mention people"
+        contacts={{ people, state: { kind: "ready" } }}
+        query={query}
+        onQueryChange={setQuery}
+        value={value}
+        useProfile={useMentionProfile}
+        onChange={onChange}
+      />
+      <small>Mentions do not grant document access.</small>
+    </div>
+  );
+}
+
 export function CommentComposer({
   label,
   initial = "",
+  search,
   quote,
   reason,
   submit,
@@ -20,11 +69,14 @@ export function CommentComposer({
 }: {
   label: string;
   initial?: string;
+  search?: MentionSearch | undefined;
   quote?: string | undefined;
   reason: string | undefined;
-  submit: (text: string) => Promise<boolean>;
+  submit: (text: string, mentions?: string[]) => Promise<boolean>;
   cancel: () => void;
 }) {
+  const [picking, setPicking] = useState(0);
+  const [mentions, setMentions] = useState<SharingPerson[]>([]);
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -39,7 +91,15 @@ export function CommentComposer({
     pending.current = true;
     setBusy(true);
     try {
-      if (await submit(text.trim())) cancel();
+      if (
+        await (mentions.length
+          ? submit(
+              text.trim(),
+              mentions.map((p) => p.webId),
+            )
+          : submit(text.trim()))
+      )
+        cancel();
     } finally {
       pending.current = false;
       setBusy(false);
@@ -62,9 +122,36 @@ export function CommentComposer({
         id={id}
         ref={input}
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          const value = event.target.value;
+          if (search && /(?:^|\s)@$/.test(value)) {
+            setText(value.slice(0, -1));
+            setPicking((n) => n + 1);
+          } else setText(value);
+        }}
         disabled={busy}
       />
+      {search && picking > 0 && (
+        <MentionPicker
+          key={picking}
+          search={search}
+          value={mentions}
+          onChange={(people) => {
+            setMentions(people);
+            input.current?.focus();
+          }}
+        />
+      )}
+      {search && !picking && (
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => setPicking((n) => n + 1)}
+        >
+          @ Mention
+        </Button>
+      )}
       <div className="docs-comment-actions">
         <VersionAction reason={reason} busy={busy || !text.trim()} run={() => void save()}>
           {label === "Edit comment" ? "Save" : label === "Reply" ? "Reply" : "Comment"}
@@ -77,7 +164,8 @@ export function CommentComposer({
   );
 }
 export interface CommentActions {
-  reply: (root: DocumentComment, text: string) => Promise<boolean>;
+  owner?: boolean;
+  reply: (root: DocumentComment, text: string, mentions?: string[]) => Promise<boolean>;
   edit: (comment: DocumentComment, text: string) => Promise<boolean>;
   delete: (comment: DocumentComment) => Promise<boolean>;
   resolve: (root: DocumentComment, resolved: boolean) => Promise<boolean>;
@@ -113,7 +201,7 @@ function CommentMessage({
           {authorName}
         </span>
         <ModifiedTime value={comment.created} />
-        {(own || root) && (
+        {(own || actions.owner || root) && (
           <div
             className="docs-comment-menu"
             role="toolbar"
@@ -151,17 +239,19 @@ function CommentMessage({
                     Copy link
                   </Button>
                 )}
-                {own && (
+                {(own || actions.owner) && (
                   <>
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        setMenu(false);
-                        setEditing(true);
-                      }}
-                    >
-                      Edit
-                    </Button>
+                    {own && (
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          setMenu(false);
+                          setEditing(true);
+                        }}
+                      >
+                        Edit
+                      </Button>
+                    )}
                     <VersionAction
                       reason={reason}
                       run={() => {
@@ -200,6 +290,11 @@ function CommentMessage({
       ) : (
         <p>{comment.text}</p>
       )}
+      {comment.mentions?.map((webId) => (
+        <span className="docs-mention" key={webId}>
+          @{webId}
+        </span>
+      ))}
     </div>
   );
 }
@@ -218,6 +313,7 @@ export function CommentsSidebar({
   close,
   cancel,
   create,
+  search,
   actions,
   orphan,
 }: {
@@ -235,7 +331,8 @@ export function CommentsSidebar({
   select: (comment: DocumentComment) => void;
   close: () => void;
   cancel: () => void;
-  create: (text: string) => Promise<boolean>;
+  search?: MentionSearch | undefined;
+  create: (text: string, mentions?: string[]) => Promise<boolean>;
   actions: CommentActions;
   orphan: (comment: DocumentComment) => boolean;
 }) {
@@ -310,7 +407,8 @@ export function CommentsSidebar({
         <CommentComposer
           label="Reply"
           reason={reason}
-          submit={(text) => actions.reply(root, text)}
+          search={search}
+          submit={(text, mentions) => actions.reply(root, text, mentions)}
           cancel={() => {
             setReplying(undefined);
             panel.current?.querySelector<HTMLElement>("h2")?.focus();
@@ -359,6 +457,7 @@ export function CommentsSidebar({
           label="Add comment"
           quote={composer.exact}
           reason={reason}
+          search={search}
           submit={create}
           cancel={cancel}
         />

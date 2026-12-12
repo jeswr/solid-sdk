@@ -20,6 +20,7 @@ export interface DocumentComment {
   kind: "root" | "reply";
   anchor?: CommentAnchor | undefined;
   resolved: boolean;
+  mentions?: readonly string[] | undefined;
 }
 export interface CommentThread {
   root: DocumentComment;
@@ -72,7 +73,8 @@ export function readComment(
     target: source,
     kind: root ? "root" : "reply",
     anchor,
-    resolved: node.resolved ?? false,
+    resolved: node.resolved ?? !!data.invalidatedAt,
+    ...(data.mentions?.length ? { mentions: data.mentions } : {}),
   };
 }
 /** Compose the conditional Web Annotation target without adding types to untyped targets. */
@@ -87,6 +89,7 @@ export function buildComment(comment: DocumentComment): Store {
       : OA.replying) as AnnotationData["motivation"],
     resolved: comment.resolved || undefined,
     text: comment.text,
+    mentions: comment.mentions && [...new Set(comment.mentions)],
     creator: comment.creator,
     created: new Date(comment.created),
     target: anchor ? `${comment.url}#target` : comment.target,
@@ -113,7 +116,46 @@ export function setCommentResolution(
   node.resolved = resolved ? true : undefined;
   node.resolvedBy = resolved ? actor : undefined;
   node.resolvedAt = resolved ? now : undefined;
+  node.invalidatedAt = node.resolvedAt;
+  node.invalidatedBy = node.resolvedBy;
 }
-export function setCommentText(url: string, dataset: DatasetCore, text: string): void {
-  new entities.Annotation.Wrapper(url, dataset, DataFactory).text = text;
+export function setCommentText(
+  url: string,
+  dataset: DatasetCore,
+  text: string,
+  now = new Date(),
+  mentions?: readonly string[],
+): void {
+  const node = new entities.Annotation.Wrapper(url, dataset, DataFactory);
+  node.text = text;
+  node.modified = now;
+  if (mentions) {
+    node.mentions.clear();
+    for (const webId of mentions) node.mentions.add(webId);
+  }
+}
+
+/** Refresh a root's selector in place. Leave the body and all unrelated metadata alone. */
+export function setCommentAnchor(url: string, dataset: DatasetCore, anchor: CommentAnchor): void {
+  const node = new entities.Annotation.Wrapper(url, dataset, DataFactory);
+  if (
+    node.motivation !== OA.commenting ||
+    !node.target ||
+    !anchor.exact.trim() ||
+    anchor.exact.length > MAX_QUOTE ||
+    !anchor.start ||
+    !anchor.end ||
+    anchor.start.length > MAX_POSITION ||
+    anchor.end.length > MAX_POSITION
+  )
+    throw new TypeError("Invalid comment anchor");
+  const target = new entities.Annotation.Wrapper(node.target, dataset, DataFactory);
+  if (!target.selector) throw new TypeError("Missing quote selector");
+  const quote = new entities.Quote.Wrapper(target.selector, dataset, DataFactory);
+  if (!quote.types.has(OA.TextQuoteSelector)) throw new TypeError("Missing quote selector");
+  quote.exact = anchor.exact;
+  quote.prefix = Array.from(anchor.prefix).slice(-CONTEXT).join("");
+  quote.suffix = Array.from(anchor.suffix).slice(0, CONTEXT).join("");
+  node.start = anchor.start;
+  node.end = anchor.end;
 }

@@ -252,3 +252,35 @@ describe("diagnostics", () => {
     expect(JSON.parse(result).capabilities).toEqual({ move: true });
   });
 });
+
+import { largestItems, measureUsage } from "../src/shell/lib/settings-usage";
+
+it("collects the ten largest visible files during a bounded, partially successful usage scan", async () => {
+  const root = "https://pod.example/";
+  const top = largestItems(root);
+  const entry = (url: string, size: number) => ({
+    url,
+    size,
+    kind: url.endsWith("/") ? ("container" as const) : ("resource" as const),
+    types: [],
+    contentType: null,
+    modified: null,
+  });
+  const items = [
+    entry(`${root}other/`, 0),
+    entry(`${root}.trash/password`, 1000),
+    entry(`${root}test.acl`, 1000),
+    entry("https://another.example/item", 1000),
+    ...Array.from({ length: 25 }, (_, i) => entry(`${root}test${i}`, i)),
+  ];
+  const list = vi.fn(async () => ({ items, next: null, etag: null, total: items.length }));
+  const usage = await measureUsage(
+    { root, list, isWithinStorage: (url) => url.startsWith(root) },
+    new AbortController().signal,
+    { maxRequests: 1, maxEntries: 50, maxBytes: 10000 },
+    top.add,
+  );
+  expect(usage.truncated).toBe(true);
+  expect(list).toHaveBeenCalledOnce();
+  expect(top.items.map((row) => row.size)).toEqual([24, 23, 22, 21, 20, 19, 18, 17, 16, 15]);
+});

@@ -24,13 +24,14 @@ import { dropHistory } from "../state/versions";
 import { DetailsPane } from "./details";
 import { DriveDialogs } from "./dialogs";
 import { DownloadDock } from "./download-dock";
+import { OfflineItems } from "./offline-items";
 import { PreviewDialog } from "./preview";
 import { isTyping } from "./shortcut-targets";
 import { DriveSidebar, NewMenu } from "./sidebar";
 import { UploadDock } from "./upload-dock";
 
 function DriveChrome({ children }: { children: ReactNode }) {
-  const { client, driveRoot, rootError, retryRoot, changes, invalidate } = useDrive();
+  const { session, client, driveRoot, rootError, retryRoot, changes, invalidate } = useDrive();
   const ui = useDriveUi();
   const [usage, setUsage] = useState<number>();
   const [usageFailed, setUsageFailed] = useState(false);
@@ -162,6 +163,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
           <Button variant="outline" onClick={retryRoot}>
             Retry
           </Button>
+          <OfflineItems scope={session} />
         </div>
       ) : (
         children

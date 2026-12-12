@@ -19,6 +19,7 @@ import {
   clearContactsCachesFor,
   discardQueuedContactChangesFor,
 } from "@/apps/contacts/state/offline-cache";
+import { purgeDrivePins } from "@/apps/drive/state/pins";
 import { clearNotesCachesFor, discardQueuedCapturesFor } from "@/apps/notes/lib/offline/keys";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { clearReminderTray, retireReminderSurfaces } from "@/apps/tasks/state/reminder-surfaces";
@@ -435,6 +436,8 @@ export function AccountsProvider({
           !forgottenChat.some((item) => sameChat(item, account))
         )
           forgottenChat.push(account);
+        if (!current.current.accounts.some((item) => sameChat(item, account)))
+          void purgeDrivePins(account).catch(reportNoticeFailure);
         // These caches are keyed by WebID: another account of the same person still uses them.
         if (current.current.accounts.some((item) => item.webId === account.webId)) continue;
         void clearTasksCachesFor(account.webId);
@@ -584,6 +587,7 @@ export function AccountsProvider({
         // The tray's reminder items name this account's tasks (review F7).
         clearReminderTray(id),
         shared ? undefined : purgeNativePodCache(account.webId),
+        chatShared ? undefined : purgeDrivePins(account),
         backend?.signOut(account),
       ]);
       finishSignOut(results, failures);
@@ -634,6 +638,7 @@ export function AccountsProvider({
           tasksCleanups[index],
           clearReminderTray(account.id),
           purgeNativePodCache(account.webId),
+          purgeDrivePins(account),
           backend?.signOut(account),
         ]),
       ]);

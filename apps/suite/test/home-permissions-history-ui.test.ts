@@ -7,6 +7,7 @@ import { click, h, mount } from "./drive-ui-dom";
 const mocks = vi.hoisted(() => ({
   session: undefined as unknown as PodSession,
   read: vi.fn(),
+  check: vi.fn(),
   revoke: vi.fn(),
   trusted: vi.fn(),
   replace: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => m
 vi.mock("../src/apps/home/lib/permissions/history", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   readAccessHistory: mocks.read,
+  checkRevokedFolders: mocks.check,
   revokeHistoryGrant: mocks.revoke,
   assertTrustedRecords: mocks.trusted,
 }));
@@ -105,6 +107,10 @@ const removed: HistoryEntry = {
   ...active,
   receipt: `${ROOT}settings/access-records/receipt-3.ttl`,
   status: "revoked",
+  grant: {
+    ...(active.grant as NonNullable<HistoryEntry["grant"]>),
+    revokedAt: "2026-11-05T09:00:00.000Z",
+  },
   revokedAt: "2026-11-05T09:00:00.000Z",
 };
 
@@ -164,7 +170,7 @@ it("lists approvals still shared, with their places, and every answer", async ()
   expect(view.host.querySelectorAll('[aria-label^="Access shared with"]')).toHaveLength(1);
   expect(view.host.querySelector('[aria-label="Denied: adtracker.example"]')).not.toBeNull();
   expect(
-    view.host.querySelector('[aria-label="Access removed: maracoach.example"]')?.textContent,
+    view.host.querySelector('[aria-label="Approval revoked: maracoach.example"]')?.textContent,
   ).toContain("Removed Nov 5, 2026");
 });
 
@@ -500,4 +506,24 @@ it("words a partial revoke without naming a place both removed and not removed",
   expect(
     partialRevokeText(new HistoryRevokeError([], [{ url: folder, error: new Error("x") }]), ROOT),
   ).toBe(`${PARTIAL_REVOKE} Not removed: notes/.`);
+});
+
+it("offers an explicit check for a withdrawn folder approval and never calls a partial walk complete", async () => {
+  const view = await mount(h(HistoryPage));
+  expect(mocks.check).not.toHaveBeenCalled();
+  mocks.check.mockResolvedValue({
+    partial: true,
+    removed: ["a"],
+    remaining: ["b"],
+    skipped: ["c"],
+  });
+  await click(button(view.host, "Check for leftover access"));
+  expect(mocks.check).toHaveBeenCalledWith(
+    removed,
+    expect.objectContaining({ webId: mocks.session.webId, ownerOnly: expect.any(Function) }),
+  );
+  expect(view.host.textContent).toContain("Check incomplete");
+  expect(view.host.textContent).toContain("Other access remains");
+  expect(view.host.textContent).not.toContain("Folder check finished");
+  expect(mocks.revoke).not.toHaveBeenCalled();
 });

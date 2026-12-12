@@ -22,8 +22,10 @@ function encode(position: ReturnType<typeof absolutePositionToRelativePosition>)
 function decode(value: string) {
   return decodeRelativePosition(Uint8Array.from(atob(value), (char) => char.charCodeAt(0)));
 }
-export function captureCommentAnchor(state: EditorState): CommentAnchor {
-  const { from, to } = state.selection;
+export function captureCommentAnchor(
+  state: EditorState,
+  { from, to }: CommentRange = state.selection,
+): CommentAnchor {
   const exact = state.doc.textBetween(from, to, "\n", "\ufffc");
   if (from === to || !exact.trim()) throw new Error("Select text to comment on.");
   const sync = ySyncPluginKey.getState(state);
@@ -259,10 +261,35 @@ function textRange(doc: Node, anchor: CommentAnchor): CommentRange | undefined {
   cache.set(key, range ?? null);
   return range;
 }
+// Keep overlapping threads independent. A copied or split mark must never
+// extend a selector across unrelated text. Fall back to the original positions.
+const marked = new WeakMap<Node, Map<string, CommentRange | null>>();
+export function markedRange(doc: Node, url: string) {
+  let ranges = marked.get(doc);
+  if (!ranges) {
+    const index = new Map<string, CommentRange | null>();
+    doc.descendants((node, position) => {
+      if (!node.isInline) return;
+      for (const mark of node.marks) {
+        const id = mark.attrs.id;
+        if (mark.type.name !== "comment" || typeof id !== "string") continue;
+        const range = index.get(id);
+        if (range === null || (range && range.to !== position)) index.set(id, null);
+        else index.set(id, { from: range?.from ?? position, to: position + node.nodeSize });
+      }
+    });
+    marked.set(doc, index);
+    ranges = index;
+  }
+  return ranges.get(url);
+}
 export function resolveCommentAnchor(
   state: EditorState,
   anchor: CommentAnchor,
+  url?: string,
 ): CommentRange | undefined {
+  const range = url && markedRange(state.doc, url);
+  if (range && state.doc.textBetween(range.from, range.to).trim()) return range;
   const sync = ySyncPluginKey.getState(state);
   if (sync?.binding) {
     let from: number | null = null;

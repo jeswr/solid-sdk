@@ -60,6 +60,7 @@ import { versionDisabledReason } from "../lib/editor/versions";
 import { docContainerUrls } from "../lib/model/layout";
 import { DocsError, DocsSidebar, DocumentSkeleton } from "./common";
 import { DeleteDialog } from "./delete-dialog";
+import { DocumentPresence } from "./document-presence";
 import { EditorMenubar } from "./editor-menubar";
 import { CountPopover, LinkPopover } from "./editor-popovers";
 import { BlockSelect, EditorToolbar, ToolButton } from "./editor-toolbar";
@@ -179,6 +180,7 @@ function HydratedEditor({
     title,
     runtime.online,
     runtime.readOnly,
+    runtime.collaboration?.mode === "live",
   );
   const [revision, setRevision] = useState(0);
   const [, updateSelection] = useState(0);
@@ -603,7 +605,16 @@ function HydratedEditor({
               }
             />
             {runtime.stored && runtime.online && !runtime.readOnly && !runtime.trashed && (
-              <CollabChip />
+              <>
+                <CollabChip mode={runtime.collaboration?.mode ?? "poll"} />
+                {runtime.collaboration?.mode === "live" && (
+                  <DocumentPresence
+                    editor={editor}
+                    session={runtime.session}
+                    awareness={runtime.collaboration.provider.awareness}
+                  />
+                )}
+              </>
             )}
             {runtime.state === "failed" && !runtime.conflict && (
               <Button variant="link" onClick={() => setWhy(true)}>
