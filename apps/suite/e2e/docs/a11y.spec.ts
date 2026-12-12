@@ -311,10 +311,20 @@ test("DOC-11 keyboard selection formatting, slash table, reload and print layout
   await page.keyboard.press("Enter");
   await expect(body.locator("table tr")).toHaveCount(3);
   await expect(body.locator("table th")).toHaveCount(3);
+  // The new table starts in its first header cell; Tab moves to the next cell. Name every
+  // column, as a header row without text is itself an accessibility failure (axe
+  // empty-table-header) in the author's content.
+  await page.keyboard.type("Task");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Owner");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Due");
+  await expect(body.locator("table th")).toHaveText(["Task", "Owner", "Due"]);
   await waitForSave(page);
   await page.reload();
   await expect(body.locator("strong")).toHaveText("A clear plan for everyone.");
   await expect(body.locator("table tr")).toHaveCount(3);
+  await expect(body.locator("table th")).toHaveText(["Task", "Owner", "Due"]);
   await accessible(page);
   await page.getByRole("menuitem", { name: "File", exact: true }).press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: /^Print\b/ })).toBeVisible();
@@ -339,8 +349,10 @@ test("DOC-11 heading and checklist shortcuts, typing g d, and Escape twice", asy
   await page.keyboard.press("Enter");
   await page.keyboard.press("Control+Shift+9");
   await page.keyboard.type("g d");
-  await expect(body.locator('li[data-type="taskItem"]')).toContainText("g d");
-  await expect(body.getByRole("checkbox")).not.toBeChecked();
+  // Tiptap's task item node view renders a plain <li data-checked>, without the
+  // data-type its static HTML carries; the checkbox is named by the item's text.
+  await expect(body.locator('ul[data-type="taskList"] > li p')).toHaveText("g d");
+  await expect(body.getByRole("checkbox", { name: "g d", exact: true })).not.toBeChecked();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("textbox", { name: "Document title", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
