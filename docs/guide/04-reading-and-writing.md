@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # 4. Reading and writing data
 
@@ -13,7 +14,7 @@ import type { PodAuth } from '@jeswr/pod-auth';
 import { createPodClient } from '@jeswr/storage-client';
 
 declare const auth: PodAuth;
-declare const storageRoot: string; // From the WebID profile; see chapter 3.
+declare const storageRoot: string; // Selected from identity.storages in chapter 3.
 
 const { storage, description, features } = await createPodClient({
   fetch: auth.fetch,
@@ -29,9 +30,9 @@ console.log(features.move.state); // 'available', 'unavailable' or 'unknown'
 `createPodClient` asks the server what it is and what it supports, then picks the right back end.
 If discovery fails it throws; it never guesses.
 
-`features` tells you what this server can do: search, moves, notifications, access control and
-more. Each feature has a `state`. Turn on an optional control only when the state is
-`'available'`; `'unknown'` means "no evidence", not "yes".
+Each feature has a `state`. Enable optional controls only on `'available'` with the required
+details. An absent entry usually means `'unknown'`. An advertised channel the SDK cannot use
+can yield `'unavailable'`. Even an available service can refuse this user.
 
 ## Containers and listings
 
@@ -111,12 +112,16 @@ declare const notesFolder: string; // The URL `create` returned for your contain
 const NOTE = 'https://schema.org/NoteDigitalDocument';
 const index = createTypeIndex({ storage, features, profile: webId, fetch: auth.fetch });
 
-// Solid: the containers and resources registered for notes. LWS: the notes themselves.
-const where = await index.find(NOTE);
-// On Solid, reuse a folder another app registered (Solid container URLs end in '/').
-// On LWS, use the folder URL from your app's settings.
-const registered = where.find((url) => url.endsWith('/'));
-const folder = storage.protocol === 'solid' && registered ? registered : notesFolder;
+// Only consider private registrations for private notes on Solid.
+// LWS type search returns matching resources. Keep the app's saved folder URL instead.
+const registered = storage.protocol === 'solid'
+  ? await index.find(NOTE, { sources: ['private'] })
+  : [];
+const folder = registered.find((url) => url.endsWith('/')) ?? notesFolder;
+
+// Verify access to this destination and the registration documents before writing.
+declare function requirePrivateAccess(folder: string): Promise<void>;
+await requirePrivateAccess(folder);
 
 // Solid: adds the registration once, later calls write nothing.
 // LWS: writes nothing and returns `links` to send with each create.
@@ -135,16 +140,16 @@ Things to know:
   `settings/prefs.ttl` and the index document, and it links them from the WebID profile. Creating
   those needs Write and Control on the storage root and fails with `forbidden` otherwise; later
   registrations only edit the existing index.
-- **Private means unlisted, not protected.** `register` uses the private index unless you pass
-  `{ index: 'public' }`, but the package never changes permissions: new documents get the
-  permissions of their folder. Before the first registration, check who can read `settings/`
-  (or the root, if `settings/` does not exist yet) with `readGrants` from
-  `@jeswr/pod-access/roles` ([chapter 7](07-sharing.md)), and ask the user to fix it if anyone
-  else can. A public index needs public read, set separately. Only register public locations for
-  data the user means to be discoverable.
+- **Private means unlisted.** `register` defaults to the private index and leaves permissions
+  unchanged. `requirePrivateAccess` stands for your app's access checks. Verify the destination,
+  settings, preferences and private index before storing sensitive data. For existing Solid
+  targets use [`checkOwnerOnly` or `checkOwnerOnlyAuto`](../../packages/pod-access/README.md#checking-owner-only-storage)
+  from `@jeswr/pod-access`. A role list can omit partial grants. Stop if privacy is uncertain.
+  Only pass `{ index: 'public' }` for locations the user intends to advertise.
 - **On LWS**, `register` and `unregister` write nothing, and `{ index }` has no effect. `find`
   needs the `fetch` you gave `createPodClient` and a server that advertises type services;
-  otherwise it throws `unsupported`. Results can lag a little behind recent creates.
+  otherwise it throws `unsupported`. Use `index.find(NOTE)` without a private-only filter.
+  Results can lag a little behind recent creates.
 
 ## Edit a resource
 
@@ -206,18 +211,48 @@ declare const archive: string;
 
 if (storage.features.move.state === 'available') {
   const moved = await storage.move(note.url, archive, { ifMatch: note.etag });
-  console.log(moved.url); // The new URL. Sharing settings do not move with it.
+  console.log(moved.url); // Keep the returned URL. A Solid copy does not carry its ACL.
 }
-
-// Deletes are conditional too, even recursive ones.
-const { etag } = await storage.head(archive);
-if (etag === null) throw new Error('The server gave no ETag');
-await storage.delete(archive, { recursive: true, ifMatch: etag });
 ```
 
-On Solid, a move is a copy then a delete, so it changes the URL and can fail halfway; the client
-rolls back what it can and reports a partial move. Recursive deletes walk the tree from the
-bottom up.
+On Solid, a move copies then deletes, changes the URL and can fail halfway. On LWS it needs
+MoveResource support. For a separate permanent deletion, pass the observed ETag as in
+[chapter 2](02-first-app.md#step-5-delete-a-link). Recursive deletion walks the tree from the
+bottom up and can stop partway through.
+
+## Versions and trash
+
+Use the public subpaths with the `storage` you already have. The two services are optional
+and independent on both protocols.
+
+```ts
+import type { StorageClient } from '@jeswr/storage-client';
+import { createTrashClient } from '@jeswr/storage-client/trash';
+import { createVersionsClient } from '@jeswr/storage-client/versions';
+
+export function recoveryTools(storage: StorageClient) {
+  const { versioning, trash } = storage.features;
+  return {
+    history: versioning.state === 'available' && versioning.detail.endpoint
+      ? createVersionsClient(storage) : undefined,
+    bin: trash.state === 'available' && trash.detail.endpoint
+      ? createTrashClient(storage) : undefined,
+  };
+}
+```
+
+- **Restore a version.** Show `await history.versions(url)` and let the user select a row.
+  `history.restoreVersion(url, row.url)` checks membership and writes the snapshot bytes with
+  the current live resource's strong ETag. On a 412, reload and ask again. Never substitute
+  the snapshot ETag. The advertised history template must contain one `{resource}`.
+- **Undo a move to trash.** Keep the `url` from `await bin.trash(url)` or from a row of
+  `await bin.listTrash()`. Pass it to `bin.restore(trashedUrl)` and save the result's `url`.
+  Solid restores the old URL. LWS assigns a new one. Review any RDF subjects or references
+  tied to the old URL. `bin.purge(trashedUrl)` permanently removes a trashed item.
+- **Missing service.** Hide the corresponding action. With unknown or unavailable support
+  or no endpoint, the operation rejects with `unsupported` before I/O. Never fall back to
+  permanent deletion. The [memory tests](../../tools/guide-examples/test/adoption.test.ts)
+  enable `versioning: true` and `trash: true` explicitly and also check the defaults.
 
 ## Errors
 
@@ -237,8 +272,8 @@ handle:
 | `network` | Offline, or the request was aborted | Keep local state; retry if `retryable` |
 | `scope` | The URL is outside this storage | Treat it as a bug or a hostile link |
 
-`result.allow` (Solid only) may tell you what the current user can do with a resource. `null` means
-the server did not say. It does not mean "no".
+On Solid, `result.allow` can hint at the current user's permissions. A `null` value means
+permissions are unknown. LWS always returns `null`.
 
 ## Rules of thumb
 
