@@ -113,6 +113,8 @@ export function createPushApi(options: {
         if (
           !installation ||
           installation.tokenVersion !== invalidation.tokenVersion ||
+          (installation.platform === "ios" &&
+            !Number.isSafeInteger(invalidation.providerTimestamp)) ||
           (invalidation.providerTimestamp !== undefined &&
             !(installation.tokenUpdatedAt < invalidation.providerTimestamp))
         )
@@ -260,10 +262,12 @@ export function createPushApi(options: {
           const nonce = randomBytes(16).toString("base64url");
           const result = await transaction((state, at) => {
             const live = current(state, installation);
-            const changed = Object.entries(changes).some(
-              ([key, value]) =>
-                JSON.stringify(value) !== JSON.stringify(live[key as keyof Installation]),
-            );
+            const updated = { ...live, ...changes };
+            const changed =
+              updated.pushToken !== live.pushToken ||
+              updated.devicePublicKey !== live.devicePublicKey ||
+              updated.authSecret !== live.authSecret ||
+              keyId(updated) !== keyId(live);
             if (!changed && live.activated) return { installation: live, send: false };
             requirePush(options.pushSink, 503);
             const attempts = live.challengeAttempts.filter((time) => time > at - 3_600_000);

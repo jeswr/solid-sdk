@@ -242,12 +242,16 @@ export function createShareInbox(
     },
 
     async onReceived(handler) {
+      let active = true;
       const listener = await plugin.addListener("shareReceived", (raw) => {
         void accept(raw).then((batch) => {
-          if (claim(batch)) handler(batch);
+          if (active && claim(batch)) handler(batch);
         });
       });
-      return () => listener.remove();
+      return () => {
+        active = false;
+        return listener.remove();
+      };
     },
 
     async readFile(batch, index) {

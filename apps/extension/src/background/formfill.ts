@@ -103,14 +103,20 @@ export class FormFillWorker {
   private load(p: Pending, profileId: string): Promise<LoadedProfile> {
     let loaded = p.loaded.get(profileId);
     if (!loaded) {
-      loaded = this.deps.load(profileId).then(({ data, current }) => ({
-        values: formFillValues(data, p.fields),
-        // Only relevant when this form asked for address fields.
-        ...(data.addressWithheld && p.fields.some((field) => field.category === 'address')
-          ? { addressNotice: data.addressWithheld }
-          : {}),
-        current,
-      }));
+      loaded = this.deps
+        .load(profileId)
+        .then(({ data, current }) => ({
+          values: formFillValues(data, p.fields),
+          // Only relevant when this form asked for address fields.
+          ...(data.addressWithheld && p.fields.some((field) => field.category === 'address')
+            ? { addressNotice: data.addressWithheld }
+            : {}),
+          current,
+        }))
+        .catch((error) => {
+          p.loaded.delete(profileId);
+          throw error;
+        });
       p.loaded.set(profileId, loaded);
     }
     return loaded;
@@ -282,6 +288,10 @@ export class FormFillWorker {
               createdAt: Date.now(),
             },
           ]);
+        else if (current?.profileId === decision.profileId)
+          await this.update((grants) =>
+            grants.filter((g) => g.origin !== origin || g.profileId !== decision.profileId),
+          );
         await chosen.current();
         return { origin, values };
       });

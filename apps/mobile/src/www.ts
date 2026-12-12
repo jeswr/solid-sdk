@@ -1,7 +1,17 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-5.6 Codex
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join, sep } from "node:path";
 import { validatePredecessorOrigins } from "@jeswr/suite-native";
 import { type MobileEnv, suiteMode, suiteOrigin } from "./config.ts";
 
@@ -91,6 +101,45 @@ export function checkBundle(exportDir: URL): void {
   }
 }
 
+/** Stage outside the live tree so a failed copy leaves the last complete export available. */
+function replaceBundle(root: URL, exportDir: URL): void {
+  const source = realpathSync(exportDir);
+  const target = join(realpathSync(root), "www-bundled");
+  const destination = existsSync(target) ? realpathSync(target) : target;
+  if (
+    source === destination ||
+    source.startsWith(destination + sep) ||
+    destination.startsWith(source + sep)
+  ) {
+    throw new Error("The suite export and www-bundled must not overlap");
+  }
+  const staging = mkdtempSync(`${target}-`);
+  const next = join(staging, "next");
+  const previous = join(staging, "previous");
+  // A moved relative symlink may look dangling in staging. Track the rename itself.
+  let backedUp = false;
+  try {
+    cpSync(source, next, { recursive: true });
+    if (existsSync(target)) {
+      renameSync(target, previous);
+      backedUp = true;
+    }
+    try {
+      renameSync(next, target);
+    } catch (error) {
+      if (backedUp) {
+        renameSync(previous, target);
+        backedUp = false;
+      }
+      throw error;
+    }
+    backedUp = false;
+  } finally {
+    // If even rollback failed, preserve the only remaining copy of the old export.
+    if (!backedUp) rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 /**
  * Writes the web directory and the iOS build policy; run before `cap sync`. Remote mode renders
  * www/offline.html; bundled mode copies the suite's native export into www-bundled, from
@@ -102,9 +151,7 @@ export function prepareNative(root: URL, env: MobileEnv & { SUITE_EXPORT_DIR?: s
       ? new URL(`${env.SUITE_EXPORT_DIR.replace(/\/?$/, "/")}`, root)
       : new URL("../suite/www/", root);
     checkBundle(exportDir);
-    const target = new URL("www-bundled/", root);
-    rmSync(target, { recursive: true, force: true });
-    cpSync(exportDir, target, { recursive: true });
+    replaceBundle(root, exportDir);
   } else {
     const template = readFileSync(new URL("templates/offline.html", root), "utf8");
     writeFileSync(new URL("www/offline.html", root), renderOfflinePage(template, env));

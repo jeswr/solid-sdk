@@ -147,6 +147,7 @@ let messageListeners: MessageListener[];
 let fetchCalls: Array<{ url: string; init?: RequestInit }>;
 let fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
 let createdWindows: string[];
+let firstWindow: Promise<void>;
 let removedTab: (tabId: number) => void;
 let updatedTab: (tabId: number, change: { url?: string }) => void;
 let registrations: Map<string, chrome.scripting.RegisteredContentScript>;
@@ -165,6 +166,10 @@ function installChrome(): void {
   messageListeners = [];
   fetchCalls = [];
   createdWindows = [];
+  let opened!: () => void;
+  firstWindow = new Promise<void>((resolve) => {
+    opened = resolve;
+  });
   registrations = new Map();
 
   const chromeStub = {
@@ -241,6 +246,7 @@ function installChrome(): void {
     windows: {
       create: (opts: { url: string }, cb?: (w: unknown) => void) => {
         createdWindows.push(opts.url);
+        opened();
         cb?.({ id: createdWindows.length });
       },
     },
@@ -2989,6 +2995,39 @@ describe('EXT-05 explicit origin grant authority (adversarial)', () => {
     expect((await send({ type: 'SOLID_ORIGIN_GRANTS_LIST' }, EXT_SENDER)).grants).toEqual([]);
   });
 
+  it.each([
+    true,
+    false,
+  ])('schedules child expiry and reconciles the sites list (overlap=%s)', async (overlap) => {
+    const deadline = Date.now() + 60_000;
+    const finance = classGrant({ expiresAt: deadline });
+    const survivor = classGrant({
+      grantId: 'later',
+      expiresAt: deadline + 60_000,
+      targets: overlap
+        ? finance.targets
+        : [{ url: 'https://alice.pod.example/people/', kind: 'container' }],
+    });
+    await boot([parent({ scope: { pods: parent().scope.pods, classes: [finance, survivor] } })]);
+    expect((await fetchFinance()).status).toBe(200);
+    expect(cacheStore.size).toBe(1);
+    expect
+      .soft(chrome.alarms.create)
+      .toHaveBeenLastCalledWith('solid-origin-expiry', { when: deadline });
+    const now = vi.spyOn(Date, 'now').mockReturnValue(deadline);
+    try {
+      const list = await send({ type: 'SOLID_ORIGIN_GRANTS_LIST' }, EXT_SENDER);
+      expect(list.grants).toMatchObject([{ scope: { classes: [{ grantId: 'later' }] } }]);
+      expect(chrome.alarms.create).toHaveBeenLastCalledWith('solid-origin-expiry', {
+        when: survivor.expiresAt,
+      });
+      expect(cacheStore.size).toBe(overlap ? 1 : 0);
+      expect(registrations.size).toBe(1);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('denies expiry immediately even if the alarm has not fired; alarm removes the persisted registration', async () => {
     const deadline = Date.now() + 60_000;
     await boot([parent({ expiresAt: deadline })]);
@@ -4432,7 +4471,8 @@ describe('worker-owned class discovery', () => {
       );
     };
     const pending = request();
-    await vi.waitFor(() => expect(createdWindows).toHaveLength(1));
+    await firstWindow;
+    expect(createdWindows).toHaveLength(1);
     try {
       const consentId = new URL(createdWindows[0]).searchParams.get('consentId');
       const view = await send({ type: 'SOLID_GET_PENDING_CONSENT', consentId }, EXT_SENDER);
@@ -4468,7 +4508,8 @@ describe('worker-owned class discovery', () => {
       );
     };
     const pending = request();
-    await vi.waitFor(() => expect(createdWindows).toHaveLength(1));
+    await firstWindow;
+    expect(createdWindows).toHaveLength(1);
     await deny();
     expect((await pending).ok).toBe(false);
     expect(cancel).toHaveBeenCalledOnce();

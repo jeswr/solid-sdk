@@ -369,8 +369,9 @@ On a recognised contact or address form, click the small **Fill from pod** field
 activate it with Enter/Space, or right-click an editable field and choose **Fill from pod**.
 An extension-owned preview shows the requesting site, profile picker, and the exact values
 from your profile and linked address book. Check **Contact details** and/or **Address**, then
-choose **Fill**. **Remember for this site** preselects those categories on later visits;
-the preview still appears every time. Cancel, closing the preview or requesting tab, or
+choose **Fill**. **Remember for this site** preselects those categories on later visits.
+Clear it and choose **Fill** to forget that site's preference for the selected account.
+The preview still appears every time. Cancel, closing the preview or requesting tab, or
 navigating the tab to another origin writes nothing. Profile/address-book discovery has a
 30-second loading timeout; once open, the preview allows review until you decide, with only
 a 24-hour safety cap. Forms are never filled on page load or submitted by the extension.

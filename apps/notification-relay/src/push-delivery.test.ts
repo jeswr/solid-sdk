@@ -81,7 +81,11 @@ test("accepts the first attempt without waiting, snapshots the sent tokenVersion
     expect(send).toHaveBeenCalledTimes(1);
     mutable.tokenVersion = 9;
     mutable.pushToken = "refreshed-token";
-    release({ status: platform === "android" ? 404 : 410, timestamp: 123 });
+    release(
+      platform === "android"
+        ? { status: 404, reason: "UNREGISTERED" }
+        : { status: 410, timestamp: 123 },
+    );
     await flush();
     expect(onInvalid).toHaveBeenCalledWith({
       installationId: installation.installationId,
@@ -89,6 +93,24 @@ test("accepts the first attempt without waiting, snapshots the sent tokenVersion
       ...(platform === "ios" ? { providerTimestamp: 123 } : {}),
     });
   }
+});
+
+test.each([
+  ["android", { status: 404 }],
+  ["android", { status: 404, reason: "NOT_FOUND" }],
+  ["ios", { status: 410 }],
+  ["ios", { status: 410, timestamp: Number.POSITIVE_INFINITY }],
+] as const)("does not invalidate %s without provider confirmation (%j)", async (platform, result) => {
+  const send = async () => result;
+  const { sink, onInvalid, onOutcome } = setup({ fcm: { send }, apns: { send } });
+  await sink.send({ ...installation, platform }, activity);
+  await flush();
+  expect(onOutcome).toHaveBeenCalledWith({
+    id: activity.id,
+    kind: "chat",
+    outcome: "permanent-error",
+  });
+  expect(onInvalid).not.toHaveBeenCalled();
 });
 
 test("maps invalid tokens and permanent payload failures without retries or sensitive logs", async () => {
@@ -111,7 +133,7 @@ test("maps invalid tokens and permanent payload failures without retries or sens
     });
   }
   const { sink, onOutcome } = setup({
-    apns: { send: async () => ({ status: 410 }) },
+    apns: { send: async () => ({ status: 410, timestamp: 123 }) },
     onInvalid: async () => {
       throw new Error("store failed");
     },
@@ -281,7 +303,7 @@ test("bounds pending, in-flight and rate-history storage and logs overflow outco
   expect(send).toHaveBeenCalledTimes(2);
   const full = setup({ fcm: { send }, maxPending: 1 });
   await full.sink.send(installation, challenge);
-  await full.sink.send(installation, activity);
+  await expect(full.sink.send(installation, activity)).rejects.toThrow("capacity");
   expect(full.onOutcome).toHaveBeenCalledWith({
     id: activity.id,
     kind: "chat",
@@ -301,7 +323,7 @@ test("bounds pending, in-flight and rate-history storage and logs overflow outco
   expect(rate.fake.android).toHaveLength(2);
 });
 
-test("rejects absent platforms and closed sinks, drops encryption failures, and cancels timers and transports", async () => {
+test("rejects absent platforms and closed sinks, rejects encryption failures, and cancels timers and transports", async () => {
   const close = vi.fn();
   const { sink, onOutcome } = setup({
     fcm: { send: async () => ({ status: 503 }), close },
@@ -310,7 +332,9 @@ test("rejects absent platforms and closed sinks, drops encryption failures, and 
   await expect(sink.send({ ...installation, platform: "ios" }, challenge)).rejects.toThrow(
     "configured",
   );
-  await sink.send({ ...installation, authSecret: "invalid" }, challenge);
+  await expect(sink.send({ ...installation, authSecret: "invalid" }, challenge)).rejects.toThrow(
+    "encryption",
+  );
   expect(onOutcome).toHaveBeenCalledWith({
     id: challenge.id,
     kind: "challenge",
@@ -343,7 +367,9 @@ test("rejects absent platforms and closed sinks, drops encryption failures, and 
 test("default scheduler/log/invalidation and the mutable invalidation composition seam work", async () => {
   vi.useFakeTimers();
   const log = vi.spyOn(console, "info").mockImplementation(() => {});
-  const send = vi.fn(async () => ({ status: 404 })).mockResolvedValueOnce({ status: 503 });
+  const send = vi
+    .fn(async (): Promise<TransportResult> => ({ status: 404, reason: "UNREGISTERED" }))
+    .mockResolvedValueOnce({ status: 503 });
   const sink = createDeliverySink({ fcm: { send }, onInvalid: undefined });
   active.push(sink);
   await sink.send(installation, challenge);
@@ -411,7 +437,9 @@ test("bounds concurrent invalidation callbacks and stops pumping when closed dur
         release = resolve;
       }),
   );
-  const send = vi.fn(async () => ({ status: 404 }));
+  const send = vi.fn(
+    async (): Promise<TransportResult> => ({ status: 404, reason: "UNREGISTERED" }),
+  );
   const { sink } = setup({ fcm: { send }, onInvalid, maxConcurrent: 1 });
   await sink.send(installation, challenge);
   await sink.send(installation, challenge);
@@ -579,4 +607,76 @@ test("queued and scheduled jobs expire if the event loop or another request hold
   await flush();
   expect(send).toHaveBeenCalledTimes(1);
   expect(onOutcome).toHaveBeenLastCalledWith({ id: activity.id, kind: "chat", outcome: "expired" });
+});
+
+test("queued and retried FCM sends use only the remaining lifetime", async () => {
+  const first = Promise.withResolvers<TransportResult>();
+  const send = vi
+    .fn<(message: FcmMessage) => Promise<TransportResult>>()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce({ status: 503 })
+    .mockResolvedValue({ status: 200 });
+  const { sink } = setup({ fcm: { send }, maxConcurrent: 1 });
+  await sink.send(installation, challenge);
+  await sink.send(installation, activity);
+  await vi.advanceTimersByTimeAsync(5001);
+  first.resolve({ status: 200 });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(send.mock.calls.map(([m]) => m.message.android.ttl)).toEqual([
+    "86400s",
+    "86394s",
+    "86393s",
+  ]);
+  expect(send.mock.calls[2]?.[0].message.data.p).toBe(send.mock.calls[1]?.[0].message.data.p);
+});
+
+test.each([
+  false,
+  true,
+])("a superseded challenge does not retry (late failure=%s)", async (late) => {
+  const first = Promise.withResolvers<TransportResult>();
+  const send = vi
+    .fn(() => Promise.resolve<TransportResult>({ status: 200 }))
+    .mockReturnValueOnce(first.promise);
+  const { sink, onOutcome } = setup({ fcm: { send } });
+  await sink.send(installation, challenge);
+  if (!late) {
+    first.resolve({ status: 503 });
+    await flush();
+  }
+  await sink.send(installation, { ...challenge, id: "new", nonce: "AQECAwQFBgcICQoLDA0ODw" });
+  if (late) first.resolve({ status: 503 });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(onOutcome).toHaveBeenCalledWith({
+    id: challenge.id,
+    kind: "challenge",
+    outcome: "coalesced",
+  });
+  expect(onOutcome).toHaveBeenCalledWith({ id: "new", kind: "challenge", outcome: "delivered" });
+});
+
+test("a transient provider error wins over a contradictory FCM reason", async () => {
+  const send = vi
+    .fn(async (): Promise<TransportResult> => ({ status: 200 }))
+    .mockResolvedValueOnce({ status: 503, reason: "UNREGISTERED" });
+  const { sink, onInvalid } = setup({ fcm: { send } });
+  await sink.send(installation, challenge);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(onInvalid).not.toHaveBeenCalled();
+});
+
+test("clock rollback does not increase the FCM lifetime beyond one day", async () => {
+  const first = Promise.withResolvers<TransportResult>();
+  const send = vi
+    .fn<(message: FcmMessage) => Promise<TransportResult>>()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue({ status: 200 });
+  const { sink } = setup({ fcm: { send } });
+  await sink.send(installation, challenge);
+  vi.setSystemTime(activity.sentAt - 60_000);
+  first.resolve({ status: 503 });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(send.mock.calls[1]?.[0].message.android.ttl).toBe("86400s");
 });
