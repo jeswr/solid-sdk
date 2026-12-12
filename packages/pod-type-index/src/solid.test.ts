@@ -82,6 +82,51 @@ describe.each([
 });
 
 describe("Solid discovery and bootstrap adversarial cases", () => {
+  it("keeps named creates for adapters that handle ordinary settings files", async () => {
+    const { storage, index } = await setup();
+    const create = vi.spyOn(storage, "create");
+    await index.register(CLASS, LOCATION);
+    const documents = create.mock.calls.filter(([, body]) => body !== null);
+    expect(documents.map(([, , options]) => [options?.name, options?.exactUrl])).toEqual([
+      ["privateTypeIndex.ttl", undefined],
+      ["prefs.ttl", undefined],
+    ]);
+    expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+  });
+
+  it.each([
+    ["solid:privateTypeIndex", "index:old.ttl"],
+    ["pim:preferencesFile", "preferences+old.ttl"],
+  ])("creates missing %s at its exact linked URL", async (predicate, name) => {
+    const url = `${ROOT}settings/${name}`;
+    const { storage, index } = await setup(`<${WEBID}> ${predicate} <${url}>.`);
+    await index.register(CLASS, LOCATION);
+    expect((await storage.readRdf(url)).url).toBe(url);
+    expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+    const create = vi.spyOn(storage, "create");
+    await index.register(CLASS, LOCATION);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    false,
+    true,
+  ])("keeps the lexical WebID for discovery via preferences (%s)", async (viaPrefs) => {
+    const profile = `${CARD}#José`;
+    const pointer = `<${profile}> solid:privateTypeIndex <${IDX}>.`;
+    const { storage } = await setup(
+      viaPrefs ? `<${profile}> pim:preferencesFile <${PREF}>.` : pointer,
+    );
+    if (viaPrefs) await put(storage, PREF, pointer);
+    await put(storage, IDX, `<> a solid:TypeIndex. ${reg()}`);
+    const index = createTypeIndex({ storage, features: storage.features, profile });
+    expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+    await index.register(CLASS, LOCATION, { index: "public" });
+    const { dataset } = await storage.readRdf(CARD);
+    expect([...dataset].map((q) => q.subject.value)).toEqual([profile, profile]);
+    expect(await index.find(CLASS, { sources: ["public"] })).toEqual([LOCATION.container]);
+  });
+
   it("exports the public memory fixture and makes no request for an empty batch", async () => {
     expect(testingMemory).toBe(createMemoryStorage);
     const { storage, index } = await setup();

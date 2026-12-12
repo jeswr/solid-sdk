@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // Context-free JSON-LD over RDF/JS fields only; no loaders, contexts or caller methods.
 import type { Quad, Term } from "@rdfjs/types";
+import { Literal } from "n3";
 
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
@@ -48,15 +49,24 @@ export function serializeJsonLd(quads: readonly Quad[]): string {
     if (term.termType !== "Literal") return { "@id": identifier(term) };
     const value = stringField(term.value);
     const language = stringField(term.language);
-    const direction = (term as { direction?: unknown }).direction;
-    if (direction !== undefined && direction !== null && direction !== "") {
-      throw new TypeError("Directional literals cannot be serialised as JSON-LD");
-    }
     if (term.datatype?.termType !== "NamedNode") {
       throw new TypeError("Literal datatypes must be named nodes");
     }
     const datatype = iri(term.datatype.value);
-    if (datatype === `${RDF}dirLangString`) {
+    const direction = (term as { direction?: unknown }).direction;
+    // N3 also exposes the suffix of a datatype containing "--" as a direction.
+    // Only ignore that derived value, never a supplied directional field.
+    const separator = datatype.lastIndexOf("--");
+    const derived =
+      language === "" &&
+      separator >= 0 &&
+      term instanceof Literal &&
+      !Object.hasOwn(term, "direction") &&
+      direction === datatype.slice(separator + 2).toLowerCase();
+    if (
+      datatype === `${RDF}dirLangString` ||
+      (direction !== undefined && direction !== null && direction !== "" && !derived)
+    ) {
       throw new TypeError("Directional literals cannot be serialised as JSON-LD");
     }
     if (language !== "") {

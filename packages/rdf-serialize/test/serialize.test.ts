@@ -24,6 +24,26 @@ function sampleQuads(): Quad[] {
 }
 
 describe("serialize — option defaults", () => {
+  const named = quad(namedNode("urn:s"), namedNode("urn:p"), literal("v"), namedNode("urn:g"));
+  it.each([
+    undefined,
+    "text/turtle",
+    "application/n-triples",
+    "Text/Turtle; charset=utf-8",
+  ])("rejects a named graph for %s", async (format) => {
+    await expect(serialize([named], format ? { format } : {})).rejects.toThrow(/named graph/i);
+    await expect(legacySerialize([named], format)).rejects.toThrow(/named graph/i);
+  });
+  it.each([
+    "application/trig",
+    "application/n-quads",
+  ])("preserves graph identity for %s", async (format) => {
+    const body = await serialize([named], { format });
+    const parsed = new n3.Parser({ format }).parse(body);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.equals(named)).toBe(true);
+  });
+
   it("defaults format to text/turtle", async () => {
     const quads = sampleQuads();
     const explicit = await serialize(quads, { format: "text/turtle" });

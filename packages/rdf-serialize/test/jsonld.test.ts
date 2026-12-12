@@ -69,6 +69,30 @@ function expectIsomorphic(actual: Quad[], expected: Quad[]) {
 }
 
 describe("expanded, context-free JSON-LD", () => {
+  it.each([
+    "urn:example:datatype--item",
+    "https://xn--bcher-kva.example/Type",
+  ])("preserves double hyphens in typed literals with datatype %s", async (datatype) => {
+    const input = [quad(s, p, literal("hello", namedNode(datatype)))];
+    const body = await serialize(input, { format: FORMAT });
+    expectIsomorphic([...(await parseRdf(body, FORMAT))], input);
+    const explicit = rawLiteral({ datatype: namedNode(datatype), direction: "rtl" });
+    await expect(serialize([rawQuad({ object: explicit })], { format: FORMAT })).rejects.toThrow(
+      TypeError,
+    );
+  });
+
+  it.each([
+    "APPLICATION/LD+JSON",
+    " application/ld+json ; charset=utf-8",
+  ])("selects JSON-LD by media type essence for %s", async (format) => {
+    const input = [quad(s, p, literal("value"))];
+    const json = await serialize(input, { format: FORMAT });
+    expect(await serialize(input, { format })).toBe(json);
+    expect(await legacySerialize(input, format)).toBe(json);
+    expect(await serialize([], { format })).toBe("[]");
+  });
+
   it("matches a hand-checked fixture and round-trips graphs, shared blanks and list triples", async () => {
     // Input labels deliberately collide with the writer's generated labels.
     const head = blankNode("b1");

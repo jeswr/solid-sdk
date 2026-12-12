@@ -102,12 +102,12 @@ function rawCount(subject: Resource, predicate: string): number {
   ).size;
 }
 
-export function solidIndex(storage: StorageClient, webId: string) {
-  const profile = requireScoped(storage, webId);
+export function solidIndex(storage: StorageClient, profile: string) {
+  // URL normalization is for transport only. RDF subjects use the supplied IRI.
+  const profileUrl = documentUrl(requireScoped(storage, profile));
   if (!isSafeAbsoluteIri(storage.root) || !isSafeAbsoluteIri(profile)) {
     throw error("scope", storage.root);
   }
-  const profileUrl = documentUrl(profile);
 
   function links(subject: Resource, predicate: string, strict = false): string[] {
     const values = [...pointer(subject, predicate, true)];
@@ -221,8 +221,13 @@ export function solidIndex(storage: StorageClient, webId: string) {
       if (parent !== new URL("settings/", storage.root).href) throw cause;
       await storage.create(storage.root, null, { kind: "container", name: "settings", signal });
     }
+    // Keep named creates for adapters that handle conventional settings files.
+    // Linked URLs can contain characters such as ":" that name encoding changes.
+    const name = decodeURIComponent(document.url.slice(parent.length));
     await storage.create(parent, await serialize(document), {
-      name: decodeURIComponent(new URL(document.url).pathname.split("/").at(-1) as string),
+      ...(parent + encodeURIComponent(name) === document.url
+        ? { name }
+        : { exactUrl: document.url }),
       contentType: "text/turtle",
       signal,
     });

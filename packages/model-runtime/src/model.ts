@@ -417,7 +417,11 @@ function makeGuardedSet(
     add(value: unknown) {
       assertIriEnumValue(field, value, false);
       assertExactDecimalInput(field, value);
-      const g = guard(value);
+      let member = sanitizeLiteral(plan, value);
+      if (field.guards?.trim && typeof member === "string") member = member.trim();
+      if (field.guards?.dropBlank && (member === "" || member === undefined || member === null))
+        return guarded;
+      const g = guard(member);
       if (g !== undefined) base.add(g);
       return guarded;
     },
@@ -608,12 +612,8 @@ function fieldSet(
       assertIriEnumValue(plan.field, value, false);
       assertExactDecimalInput(plan.field, value);
       beforeWrite();
-      // Only the explicitly supplied API value goes through the JS write path.
-      writeFlatField(
-        doc,
-        { ...plan, field: { ...plan.field, aliasPredicates: undefined } },
-        { [plan.field.name]: [value] },
-      );
+      // Retained terms were migrated verbatim. Normalize only new members.
+      canonical.add(value);
       return union;
     },
     delete(value) {
@@ -1071,15 +1071,7 @@ function writeFlatField(doc: TermWrapper, plan: FieldPlan, data: EntityData): vo
       throw new TypeError(`field ${field.name} requires an array of IRI enumeration members`);
     const set = fieldSet(doc, plan);
     const members = Array.isArray(raw) ? raw : [];
-    for (const member of members) {
-      let m = sanitizeLiteral(plan, member);
-      if (field.guards?.trim && typeof m === "string") m = m.trim();
-      if (field.guards?.dropBlank && (m === "" || m === undefined || m === null)) continue;
-      // Datatype validity + numeric-range / string-length guards + IRI canonicalisation
-      // are ALL applied by the guarded set's `add` (in the correct order), so a raw
-      // member is handed straight to it.
-      set.add(m);
-    }
+    for (const member of members) set.add(member);
     return;
   }
   let v = sanitizeLiteral(plan, raw);

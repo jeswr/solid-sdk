@@ -183,15 +183,7 @@ export async function parseRdf(
   options: ParseRdfOptions = {},
 ): Promise<DatasetCore> {
   const rawHeader = contentTypeHeader ?? "text/turtle";
-  let mediaType: string;
-  try {
-    mediaType = contentType.parse(rawHeader).type;
-  } catch (cause) {
-    throw new RdfFetchError(`Invalid Content-Type header: "${rawHeader}".`, {
-      cause,
-      contentType: rawHeader,
-    });
-  }
+  let mediaType = rawHeader;
 
   const baseIRI = options.baseIRI;
   const controller = new AbortController();
@@ -201,6 +193,15 @@ export async function parseRdf(
   const signal = controller.signal;
   try {
     checkAbort(signal);
+    try {
+      mediaType = contentType.parse(rawHeader).type;
+    } catch (cause) {
+      throw new RdfFetchError(`Invalid Content-Type header: "${rawHeader}".`, {
+        cause,
+        contentType: rawHeader,
+        ...(baseIRI !== undefined && { url: baseIRI }),
+      });
+    }
     const maxBytes = limit(options.maxBytes, DEFAULT_MAX_BYTES, "maxBytes");
     if (typeof body === "string" && utf8Length(body) > maxBytes) throw parseLimit("maxBytes");
     if (!N3_FAMILY.has(mediaType) && !JSON_LD_FAMILY.has(mediaType)) {
@@ -225,7 +226,9 @@ export async function parseRdf(
       if (dataset.size > maxQuads) throw parseLimit("maxQuads");
       return dataset;
     }
-    return await parseDefault(body, mediaType, options, signal, maxBytes);
+    const dataset = await parseDefault(body, mediaType, options, signal, maxBytes);
+    checkAbort(signal);
+    return dataset;
   } catch (cause) {
     if (typeof body !== "string" && !body.locked) void body.cancel().catch(() => {});
     if (signal.aborted || isAbortError(cause)) throw abortError(signal);
@@ -281,6 +284,10 @@ function parseDefault(
   const checkChunk = JSON_LD_FAMILY.has(mediaType)
     ? jsonDepthScanner(limit(options.maxJsonDepth, DEFAULT_MAX_JSON_DEPTH, "maxJsonDepth"))
     : undefined;
+  // Validate the output before starting stream work. A failed factory must
+  // never leave a running parser without an error listener.
+  const store = createStore(options);
+  checkAbort(signal);
   let parser: QuadTransform;
   let rejectFailure!: (error: unknown) => void;
   const failure = new Promise<never>((_resolve, reject) => {
@@ -305,7 +312,7 @@ function parseDefault(
   budget.start();
   const onAbort = () => fail(abortError(signal));
   signal.addEventListener("abort", onAbort, { once: true });
-  const storePromise = collectIntoStore(parser, options);
+  const storePromise = collectIntoStore(parser, store);
   const pumpPromise = pumpBody(parser, body, maxBytes, signal, checkChunk, (cancel) => {
     cancelPump = cancel;
   }).catch((cause: unknown) => {
@@ -344,9 +351,8 @@ export function extractMediaType(headerValue: string | null): string | null {
 
 /** Wire up the parser's `data`/`end`/`error` events so each emitted
  * quad lands directly in a fresh `Store`. */
-function collectIntoStore(parser: QuadTransform, options: ParseRdfOptions): Promise<Store> {
+function collectIntoStore(parser: QuadTransform, store: Store): Promise<Store> {
   return new Promise<Store>((resolve, reject) => {
-    const store = createStore(options);
     parser.on("data", (quad) => {
       store.addQuad(quad);
     });

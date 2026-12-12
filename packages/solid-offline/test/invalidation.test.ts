@@ -162,11 +162,14 @@ describe('Update → revalidate → broadcast', () => {
 });
 
 describe('Delete + forbidden', () => {
-  it('Delete purges bytes + metadata and broadcasts', async () => {
+  it.each([
+    undefined,
+    '"v1"',
+  ])('Delete purges bytes + metadata and broadcasts with state %s', async (state) => {
     const h = await harness([]);
     await seed(h, DOC, 'body', '"v1"');
 
-    const outcome = await handleNotification({ type: 'Delete', object: DOC }, h.deps);
+    const outcome = await handleNotification({ type: 'Delete', object: DOC, state }, h.deps);
 
     expect(outcome.kind).toBe('deleted');
     expect(h.calls).toHaveLength(0); // a Delete needs no revalidation

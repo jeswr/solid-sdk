@@ -600,7 +600,7 @@ function scaledDecimalBounds(property: PropertyConstraints, precision: number): 
     lower = 0;
     upper = span;
   }
-  if (!Number.isSafeInteger(lower) || !Number.isSafeInteger(upper) || lower > upper) {
+  if (!Number.isSafeInteger(lower) || !Number.isSafeInteger(upper)) {
     throw new Error(`Unsatisfiable or unsafe numeric bounds on ${property.path.value}`);
   }
   return [lower, upper];
@@ -630,6 +630,7 @@ function generatedScalar(
   property: PropertyConstraints,
   occurrence: number,
   coordinatePath: string,
+  requiredValues: readonly Term[],
   attempt = 0,
 ): Term {
   const occurrenceStream = coordinateStream(
@@ -665,8 +666,29 @@ function generatedScalar(
     return literal(String(random.int(minimum, maximum)), datatype);
   }
   if (datatype !== undefined && DECIMAL_DATATYPES.has(datatype.value)) {
-    const precision = decimalPrecision(property);
-    const [minimum, maximum] = scaledDecimalBounds(property, precision);
+    let precision = decimalPrecision(property);
+    let [minimum, maximum] = scaledDecimalBounds(property, precision);
+    // Retain existing seeded draws wherever the original grid has enough distinct points.
+    while (precision < 6 && maximum - minimum + 1 < Math.max(1, property.minCount)) {
+      // A mandatory 0.290 is a separate RDF term from a generated 0.29.
+      // Count only mandatory terms whose exact lexical form is off this grid.
+      const offGrid = requiredValues.filter((term) => {
+        if (term.termType !== "Literal" || !term.datatype.equals(datatype)) return true;
+        const point = Number(term.value.replace(".", ""));
+        return (
+          !Number.isSafeInteger(point) ||
+          point < minimum ||
+          point > maximum ||
+          scaledDecimalLexical(point, precision) !== term.value
+        );
+      });
+      if (minimum <= maximum && maximum - minimum + 1 + offGrid.length >= property.minCount) break;
+      precision++;
+      [minimum, maximum] = scaledDecimalBounds(property, precision);
+    }
+    if (minimum > maximum) {
+      throw new Error(`Unsatisfiable or unsafe numeric bounds on ${property.path.value}`);
+    }
     return literal(scaledDecimalLexical(random.int(minimum, maximum), precision), datatype);
   }
   if (datatype?.equals(XSD.boolean)) {
@@ -960,6 +982,7 @@ function generateValues(
         property,
         occurrence,
         coordinatePath,
+        requiredValues,
         attempt,
       );
       if (
@@ -1188,6 +1211,14 @@ function assertValueConstraints(value: Term, property: PropertyConstraints): voi
   }
   assertSupportedDatatypeValue(value, property);
   assertNumericFacets(value, property);
+  if (
+    value.termType === "BlankNode" &&
+    (property.minLength !== undefined ||
+      property.maxLength !== undefined ||
+      property.pattern !== undefined)
+  ) {
+    throw new Error(`Blank node violates string constraints on ${property.path.value}`);
+  }
   if (property.minLength !== undefined && [...value.value].length < property.minLength) {
     throw new Error(`Value ${value.value} violates sh:minLength on ${property.path.value}`);
   }

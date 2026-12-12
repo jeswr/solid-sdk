@@ -263,7 +263,7 @@ export function isXsdDateTime(value: string): boolean {
   if (h === 24) {
     // XSD permits 24:00:00 (the following midnight) with zero minutes/seconds only.
     if (mi !== 0 || s !== 0) return false;
-    if (fraction !== undefined && Number(fraction) !== 0) return false;
+    if (fraction !== undefined && /[1-9]/.test(fraction)) return false;
   } else if (h > 23) return false;
   if (mi > 59 || s > 59) return false; // XSD has no leap seconds
   return timezoneValid(tz);
@@ -696,7 +696,8 @@ export function compareExactDecimals(a: string, b: string): -1 | 0 | 1 {
           : x.frac < y.frac
             ? -1
             : 1;
-  return (x.negative ? -magnitude : magnitude) as -1 | 0 | 1;
+  if (magnitude === 0) return 0;
+  return x.negative ? (magnitude === 1 ? -1 : 1) : magnitude;
 }
 
 /**

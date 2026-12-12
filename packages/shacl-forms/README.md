@@ -37,12 +37,16 @@ const editableShapes = formToShapes(form);
   in any shape rejects every form in the file (only 9 of 149 federation sector shapes
   compile that way; 101 compile through `compileShape`). It slices the shape's own
   description (the shape, its property shapes, nested `sh:node` shapes, groups,
-  `sh:declare` entries, blank nodes they reach, labels of IRI `sh:in` members, and the
+  `sh:declare` entries, blank nodes they reach, named list cells, labels of IRI `sh:in` members, and the
   `rdf:type`/`rdfs:subClassOf*` chain of each sliced subject) and compiles the slice with
   `compileForm`. It rejects (`competing class target`) when a shape outside the slice
-  could select what the form writes: a `sh:targetClass` naming a written class, a
-  `sh:targetSubjectsOf`/`sh:targetObjectsOf` naming a field path, any `sh:targetNode`,
-  or a written class that is itself a shape. A sliced quad in a named graph rejects.
+  could select what the form writes: a `sh:targetClass` naming a class written on a form node, a
+  `sh:targetSubjectsOf`/`sh:targetObjectsOf` naming a field path or an emitted `rdf:type`, any `sh:targetNode`,
+  or a class written on a form node that is itself a shape. A sliced quad in a named graph rejects.
+  These checks skip fields with `sh:maxCount 0` and any children reachable only through them.
+  A plain IRI field with `sh:class` writes a type assertion on a linked resource. It counts toward
+  predicate targets on `rdf:type`. Only form nodes (the root and nested forms) participate
+  in competing class checks. Other shapes targeting the linked resource are outside form validation.
 - `validate(form, values: FormValues): ValidationResult` reports `{ valid, issues }`.
   Each issue has `key`, predicate `path`, `message`, and `severity`. Only violations
   make `valid` false. Nested keys use `parent.child` for a bare object and
@@ -72,7 +76,7 @@ const editableShapes = formToShapes(form);
   of severity, matching model-runtime's strict `sh:node` policy. Actual link targets
   are followed, and `sh:targetClass` does not require a child type assertion.
   A nested link is followed to an HTTP(S) IRI or to a blank node; a link that also
-  carries `sh:class` is followed only to an IRI.
+  carries `sh:class` or `sh:nodeKind sh:IRI` is followed only to an IRI.
 - `serialize(store: Store): Promise<string>` uses `n3.Writer` and the reviewed
   model-runtime term and serialization round-trip checks.
 - `formToShapes(form: FormModel): Store` emits the descriptor's SHACL graph, then
@@ -103,7 +107,8 @@ may change, so set `sh:order` where layout matters.
 The following descriptor additions preserve constraints during designer edits:
 `name` retains original `sh:name` independently of `key` and display `label`;
 `pattern` is the reviewed closed union `"^https?://" | "^https://" | "\\S"`;
-`message` preserves `sh:message`; `hasClass` preserves `sh:class`.
+`message` preserves `sh:message` and `hasClass` preserves `sh:class`.
+On a nested link, `iriOnly: true` preserves an explicit `sh:nodeKind sh:IRI`.
 For new descriptors without `name`, a custom `key` supplies `sh:name`.
 When editing a retained `name`, keep it consistent with the derived `key`. `prefixes` preserves SHACL
 `sh:declare [ sh:prefix "ex"; sh:namespace "https://example.org/"^^xsd:anyURI ]`

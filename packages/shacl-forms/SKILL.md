@@ -48,7 +48,7 @@ checks against the rest of the graph. Never hand-slice a graph before `compileFo
 - Response subjects and IRI values are HTTP(S) only. Preserve IRI enum identities;
   other IRI values use the shared runtime normalization. Class constraints use
   actual data types/subclasses; no remote graph fetches.
-- Keep `name`, reviewed `pattern`, `message`, `hasClass` and graph `prefixes` while
+- Keep `name`, reviewed `pattern`, `message`, `hasClass`, nested `iriOnly` and graph `prefixes` while
   editing descriptors. A custom `key` supplies `sh:name` for a new descriptor;
   keep retained `name` and `key` consistent on edits. Unknown descriptor keys or
   inconsistent key/kind projections fail inverse admission.

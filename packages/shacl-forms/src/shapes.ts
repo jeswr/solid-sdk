@@ -37,6 +37,7 @@ const FIELD_KEYS = new Set([
   "pattern",
   "message",
   "hasClass",
+  "iriOnly",
   "singleLine",
 ]);
 /** Validate designer descriptors by admitting their emitted graph through the same compiler. */
@@ -138,7 +139,7 @@ function emitShapes(form: FormModel): Store {
       put(store, subject, `${SH}property`, prop);
       addIri("path", field.path);
       addIri("datatype", field.datatype);
-      if (!field.datatype) addIri("nodeKind", `${SH}IRI`);
+      if (!field.datatype && (!field.form || field.iriOnly)) addIri("nodeKind", `${SH}IRI`);
       addIri("class", field.hasClass);
       addIri("group", field.group);
       addText(`${SH}name`, sourceName);
@@ -240,6 +241,7 @@ function emitShapes(form: FormModel): Store {
         !checked ||
         field.key !== checked.key ||
         field.kind !== checked.kind ||
+        field.iriOnly !== checked.iriOnly ||
         field.singleLine !== checked.singleLine ||
         (field.kind === "node") !== !!field.form
       )

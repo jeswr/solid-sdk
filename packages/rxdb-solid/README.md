@@ -45,7 +45,11 @@ parsing, through StorageClient's `maxBytes`, including when a client is injected
 cancels the body; injected clients reject with `StorageError.code === 'payload-too-large'`,
 while the legacy fetch path retains its existing transport errors. Incomplete listings never
 return a partial document URL set. Existing backend hard limits still apply.
-Key encoding, metadata counters, checkpoints, tombstones and RxDB conflict handling are unchanged.
+Keys round-trip as UTF-8, including a leading U+FEFF. Invalid Unicode keys and malformed
+UTF-8 names are rejected. Replication requires strong ETags to update an existing resource.
+Unreadable masters and inconsistent metadata surface as replication errors for retry. Pulls
+skip individual corrupt documents. If a body was already written, retrying its push updates
+the index without writing the body again.
 GC reads an ETag before deleting and refuses deletion when no validator is available.
 
 The persisted layout requires stable child names. Both memory protocols support this layout;
