@@ -5,6 +5,7 @@ description: Maintain relay ID-token and Solid-OIDC authentication, route polici
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 Read the repository charter and SDK core ADR-005 before changing protocol behavior.
 The app has no runtime pod-package dependencies. `jose` verifies JWTs; `fetch-rdf`
@@ -94,7 +95,9 @@ The in-memory deployment requires a single instance/sticky routing; Vercel cold 
 multiple instances lose registrations. See README for deployment constraints.
 
 Run dependency-first build, lint, typecheck, and tests. Retain 100% coverage and adversarial
-vectors. `test` is `test:unit` (src/**/*.test.ts, coverage enforced) then `test:e2e`
+vectors. `test` runs `test:unit` (src/**/*.test.ts, coverage enforced).
+Run both live jobs separately, as in gate.yml. `test:redis-live` requires redis-server
+on PATH and a writable Unix socket. Run `test:e2e` for the push host stage
 (test/e2e: a real in-process CSS 7.2.0, the relay's Node entry over loopback, fake FCM/APNs;
 needs `openssl` on PATH and Node.js 24.5+). `typecheck` also covers test/** through
 tsconfig.test.json. The integration test uses Node's native experimental EventSource over loopback HTTP

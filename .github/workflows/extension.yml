@@ -1,4 +1,5 @@
 # AUTHORED-BY Claude Opus 5.5
+# AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 # Browser extension end-to-end suite (apps/extension), carried over from the standalone
 # jeswr/solid-suite-extension CI. Lint, typecheck, unit tests and build run in gate.yml.
 # The e2e suite starts a LOCAL Community Solid Server and two static test sites, and the
@@ -42,6 +43,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@jeswr/app-extension^...
+      # This Vitest file imports Home writers by relative path. Turbo cannot see that
+      # edge on Suite-only changes. The full extension shard retains its coverage gate.
+      - name: Verify shipped class shapes against Home writers
+        run: pnpm --filter @jeswr/app-extension exec vitest run --coverage.enabled=false test/class-shapes-writers.test.ts
       # suite-drive.spec.ts runs the suite's production build beside the extension (bwc.2-f).
       # One build, no retry: a failure here is a real one.
       - name: Build the suite for the Drive proof
