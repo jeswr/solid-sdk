@@ -190,7 +190,8 @@ one entry per WebID (editing wins over viewing); past `max` (default 4) the last
 "+N" and screen readers hear every hidden name. Each avatar's ring uses the collaborator
 colour: `presenceHue(webId)` hashes the WebID (FNV-1a) onto the 15 original app hues, and
 `presenceColour(webId)` returns its `var(--presence-<hue>)` for cursors and selections.
-English copy is the default; pass `labels` for translations.
+The suite language provider supplies counts, activities and overflow names. Without a provider
+the English labels are unchanged. Pass any subset of `labels` to override those defaults.
 
 The dev-only host exposes `/dev/components/primitives`, `/dev/components/atoms`, and
 individual component routes linked from `/dev/components`. `ds-02-components.spec.ts`
@@ -213,7 +214,12 @@ Pass the façade's category to `ErrorState error={category}` or
 01 §9 copy/action map. Supply `actions` keyed by recovery action, with callbacks or
 native-link destinations. Access requests additionally require `accessRequests={true}`.
 Reauth retains a skeleton; the host supplies session/conflict dialogs via callbacks
-and `children`. Retry stays disabled until `retryAfterMs` expires. Keep each classified
+and `children`. Supply optional `body` for user-facing guidance. It describes the alert and
+renders between the heading and the recovery controls. Links in the body come first in Tab
+order. Existing `children` still follow recovery. The SDK's `classifyError` owns classification.
+Keep exception messages, URLs from exceptions and diagnostics out of the body. The provider
+translates titles and recovery names while the exported English maps remain stable.
+Retry stays disabled until `retryAfterMs` expires. Keep each classified
 error object stable between rerenders and replace it for each new error occurrence,
 including repeated errors with the same category and delay. Report links must
 be supplied with redacted context; this component never reads raw exceptions.
@@ -432,8 +438,8 @@ registry. Each registry entry supplies its native navigation path and optional C
 `NEXT_PUBLIC_SHOW_BACKLOG_APPS === "1"` and can be passed explicitly by the host shell.
 Visible backlog apps retain the launcher's separate Coming soon group.
 The desktop rail is 56px from 768px; the mobile bar uses Home, Drive, Docs, Tasks and More.
-Bell, offline and account controls are named slots on `AppRail`; the account menu itself
-belongs to the shell lane.
+The bell, offline and account controls are named slots on `AppRail`. The host controls
+which sessions and notifications appear there.
 
 Wrap navigation in `RailPreferencesProvider` with the active account's preference value,
 update callback, loading/save state, classified error and retry callback. Components consume
@@ -569,3 +575,94 @@ Radix's direction context: wrap the app in `<DirectionProvider dir={dir(locale)}
 popovers and the launcher grid's arrow keys follow RTL. Shell, navigation and sign-in styles
 use logical properties; add `suite-rtl-mirror` to a directional icon to flip it under
 `[dir="rtl"]`.
+
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+## Controlled panels and search
+
+Import these components and their prop types from `@jeswr/suite-ui`. Load the token, theme,
+density and component styles above. `ShareDialog` also needs `styles/sharing.css`.
+All eight take `PanelProps`. Omit `state` for ready content, pass empty arrays for an empty
+view, and use `{ status: "loading" }` for the first load. A classified failure replaces the
+rows and uses the same error and recovery contract as `ContentSurfaceState`, including
+`retryAfterMs`. Keep that state object stable for each occurrence. Keep content mounted
+during refresh. Supply `readOnly` as `true` or a translated explanation. The host enforces
+permissions, chooses available callbacks, confirms destructive actions and owns pending
+writes. Give each item a stable ID unique within its list or group.
+
+```tsx
+<DocumentOutline
+  headings={headings}
+  currentId={currentId}
+  onSelect={focusEditorHeading}
+  state={outlineState}
+/>
+<GlobalSearch
+  open={searchOpen} onOpenChange={setSearchOpen}
+  query={query} onQueryChange={setQuery}
+  groups={groups} seeAllHref={searchPage}
+  compact={smallScreen}
+  scope={{ app: appName, active: scoped, onToggle: toggleScope }}
+/>
+```
+
+### Search and commands
+
+- `GlobalSearch` accepts ordered `GlobalSearchGroup[]`. Results carry a title, native
+  `href`, optional decorative icon, parent, modified text and source. The list shows up to
+  five safe links per group. Arrows cycle through them and the optional See all link.
+  Enter activates the active option or See all. Empty queries show up to eight unique
+  `recent` searches. `onClearRecent` reports a request to clear them. A local result shows
+  the saved-copy footer. Pass `onDismissLocalHint` while the storage explanation is due.
+  `compact` renders a search trigger and modal sheet. Use `inputRef` for host focus shortcuts.
+  The scope chip and Cmd/Ctrl+Shift+F in the input call `scope.onToggle`. The host owns
+  the 250 ms search debounce, cancellation, stale-result protection and account history.
+- `CommandPalette` accepts ordered groups of actions and native destinations, including
+  recents. Each item has a label, optional keywords, icon and shortcut hint. The query is
+  controlled while cmdk owns filtering and keyboard highlighting. Selection requests close.
+  The caller decides when to clear the query and handles Cmd/Ctrl+K in its shortcut manager.
+  Read-only mode leaves destinations available and disables commands.
+- Both take `open`, `onOpenChange`, `query` and `onQueryChange`. Links accept HTTP(S) or
+  single-slash local paths. Call `event.preventDefault()` in a link selection callback when
+  intercepting for the host router. Modified clicks keep browser behavior.
+
+### Documents and discussion
+
+- `DocumentOutline` takes flat headings with levels 1–6. `currentId` tracks the current
+  location independently of keyboard focus. `onSelect(id)` asks the editor to move there.
+- `CommentThread` shows one root message followed by replies. Pass a `label` to distinguish
+  threads, optional quote selection and copy callbacks, per-message edit/delete callbacks,
+  `resolved` and `onResolveChange`. The controlled `composer` receives draft changes and
+  submits the original text. Blank drafts cannot submit. The host clears successful drafts.
+- `VersionHistoryPanel` takes ordered versions with host-formatted times, optional group
+  headings and a current marker. `selectedId` controls preview selection. Compare, restore
+  and copy receive that version's ID. The caller performs diffs, naming and confirmation.
+  The outline and history use a single row tab stop with Up/Down and Home/End.
+
+### Accounts, notifications and sharing
+
+- `AccountSwitcher` shows the active account card, other accounts and optional copy, remove,
+  add and sign-out actions. `onSwitch(id)` reports the intended account. The host owns the
+  active ID, session lifetime and footer links.
+- `NotificationsTray` takes Today/Earlier items with optional inline actions, links, and a
+  controlled unread count (defaults to the number of unread items). `onAction(id, actionId)`,
+  `onDismiss(id)` and `onMarkAllRead` report intent. Dismissal moves focus when the caller
+  removes the focused row. The host owns grouping dates, polling and read status.
+- `ShareDialog` takes the resource name, summary, people with access, optional invitation and
+  general audience. Supply controlled `PeoplePicker`, `RoleSelect` and `DurationChips` props
+  in the invitation and each editable row. The host supplies role lists, disabled reasons,
+  notification/message and purpose fields according to capabilities. Owners and inherited
+  rows are static. `saving` blocks edits, including open role menus. `readOnly` retains the
+  access list and Copy link. For offline or denied writes pass the relevant explanation.
+  The host supplies the link to its copy handler, persists changes, and may decline a close
+  request during a save.
+
+All overlays use controlled `open` and `onOpenChange`. The account and notification
+popovers include their triggers. The palette and share dialog accept a `trigger` element
+and also work with external openers. Pass dates, activity text and dynamic labels already
+localized. Use the host's `I18nProvider`, document direction and `DirectionProvider` for RTL.
+
+For real layout and contrast checks from this package, run `node test/panels.browser.mjs`
+after building suite-i18n. The script uses the workspace's existing Playwright, esbuild and
+Tailwind tooling to render the package fixtures in memory. Set `CHROMIUM_PATH` when the
+browser executable is outside Playwright's normal cache.

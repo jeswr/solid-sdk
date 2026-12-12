@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
+import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { describe, expect, it } from "vitest";
@@ -168,4 +169,26 @@ describe("PresenceAvatars", () => {
     expect(block).toContain("var(--suite-presence-colour");
     expect(block).not.toMatch(/#[\da-f]{3,8}\b|oklch\(/i);
   });
+});
+
+// AUTHORED-BY Codex GPT-6
+it("changes language in place, honors partial overrides and isolates RTL names", () => {
+  const view = render(
+    <I18nProvider locale="es">
+      <PresenceAvatars people={people} max={3} />
+    </I18nProvider>,
+  );
+  expect(screen.getByRole("list", { name: "5 personas aquí" })).toBeTruthy();
+  expect(screen.getByText("Ada Lovelace, editando")).toBeTruthy();
+  expect(screen.getByText("Grace Hopper, viendo")).toBeTruthy();
+  expect(screen.getByText("y 3 más: Alan Turing, Edsger Dijkstra y Barbara Liskov")).toBeTruthy();
+  view.rerender(
+    <I18nProvider locale="ar">
+      <PresenceAvatars people={people} max={3} labels={{ group: () => "فريق" }} />
+    </I18nProvider>,
+  );
+  const items = within(screen.getByRole("list", { name: "فريق" })).getAllByRole("listitem");
+  expect(items[0]?.title).toBe("\u2068Ada Lovelace\u2069، \u2068يعدّل\u2069");
+  expect(items[2]?.textContent).toContain("آخرون");
+  expect(items[2]?.textContent).toContain("Barbara Liskov");
 });

@@ -373,3 +373,29 @@ describe("missing parameters", () => {
     vi.restoreAllMocks();
   });
 });
+
+// AUTHORED-BY Codex GPT-6
+describe("presence messages", () => {
+  it.each([
+    ["es", "1 persona aquí", "2 personas aquí", "editando", "viendo"],
+    ["de", "1 Person hier", "2 Personen hier", "bearbeitet", "liest"],
+    [
+      "fr",
+      "1 personne présente",
+      "2 personnes présentes",
+      "en cours de modification",
+      "en consultation",
+    ],
+    ["pt", "1 pessoa aqui", "2 pessoas aqui", "a editar", "a ver"],
+    ["ar", "شخص واحد هنا", "شخصان هنا", "يعدّل", "يعرض"],
+  ] as const)("translates singular, plural and activities in %s", (locale, one, two, editing, viewing) => {
+    const { t } = createSuiteI18n(locale);
+    expect(t("presence.group", { count: 1 })).toBe(one);
+    expect(t("presence.group", { count: 2 })).toBe(two);
+    expect(t("presence.editing")).toBe(editing);
+    expect(t("presence.viewing")).toBe(viewing);
+    const overflow = t("presence.overflow", { count: 3, names: "Ada, Bea, Cy" });
+    expect(overflow).toContain("Ada, Bea, Cy");
+    expect(overflow).not.toContain("and 3 more");
+  });
+});

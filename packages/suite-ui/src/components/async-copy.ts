@@ -1,34 +1,37 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
+import { en } from "@jeswr/suite-i18n";
+
 /** Categories returned by the façade's classifyError; never inspect raw errors in UI code. */
 export const errorStateCopy = {
-  reauth: { title: "Sign in to continue", actions: ["signIn"] },
+  reauth: { title: en.errors.reauth, actions: ["signIn"] },
   forbidden: {
-    title: "You don't have access to this",
+    title: en.errors.forbidden,
     actions: ["requestAccess", "switchAccount"],
   },
-  "not-found": { title: "This item isn't here any more", actions: ["goToParent", "home"] },
-  conflict: { title: "This item changed somewhere else", actions: ["resolveConflict"] },
-  "name-taken": { title: "A file with this name already exists", actions: [] },
-  quota: { title: "Your pod is full", actions: ["manageStorage"] },
-  "too-large": { title: "This file is too large for your storage", actions: [] },
-  offline: { title: "Not available offline", actions: ["retry"] },
-  unreachable: { title: "Can't reach your storage", actions: ["retry", "showSavedCopies"] },
-  unsupported: { title: "Not available on this storage", actions: [] },
-  unknown: { title: "Something went wrong", actions: ["reload", "report"] },
+  "not-found": { title: en.errors["not-found"], actions: ["goToParent", "home"] },
+  conflict: { title: en.errors.conflict, actions: ["resolveConflict"] },
+  "name-taken": { title: en.errors["name-taken"], actions: [] },
+  quota: { title: en.errors.quota, actions: ["manageStorage"] },
+  "too-large": { title: en.errors["too-large"], actions: [] },
+  offline: { title: en.errors.offline, actions: ["retry"] },
+  unreachable: { title: en.errors.unreachable, actions: ["retry", "showSavedCopies"] },
+  unsupported: { title: en.errors.unsupported, actions: [] },
+  unknown: { title: en.errors.unknown, actions: ["reload", "report"] },
 } as const;
 
 export type ErrorCategory = keyof typeof errorStateCopy;
 export type ErrorAction = (typeof errorStateCopy)[ErrorCategory]["actions"][number];
 export const errorActionLabels: Record<ErrorAction, string> = {
-  signIn: "Sign in",
-  requestAccess: "Request access",
-  switchAccount: "Switch account",
-  goToParent: "Go to parent",
-  home: "Home",
-  resolveConflict: "Review changes",
-  manageStorage: "Manage storage",
-  retry: "Retry",
-  showSavedCopies: "Show saved copies",
-  reload: "Reload",
-  report: "Report a problem",
+  signIn: en.signin.signIn,
+  requestAccess: en.recovery.requestAccess,
+  switchAccount: en.account.switch,
+  goToParent: en.recovery.goToParent,
+  home: en.apps.home,
+  resolveConflict: en.recovery.resolveConflict,
+  manageStorage: en.recovery.manageStorage,
+  retry: en.common.retry,
+  showSavedCopies: en.recovery.showSavedCopies,
+  reload: en.recovery.reload,
+  report: en.account.report,
 };

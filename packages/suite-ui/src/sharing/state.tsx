@@ -1,5 +1,7 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 
 import { Button } from "./primitives.js";
 
@@ -18,15 +20,6 @@ export type SharingState =
   | { kind: "error"; code: SharingError }
   | { kind: "offline"; cached: boolean };
 
-const errorCopy: Record<SharingError, string> = {
-  reauth: "Sign in again to continue",
-  forbidden: "You don't have access to this",
-  "not-found": "This item isn't here any more",
-  unreachable: "Can't reach your storage",
-  unsupported: "Not available on this storage",
-  unknown: "Something went wrong",
-};
-
 export function hasSharingContent(state: SharingState) {
   return state.kind === "ready" || (state.kind === "offline" && state.cached);
 }
@@ -42,10 +35,11 @@ export function SharingStatus({
   onRetry?: (() => void) | undefined;
   onClear?: (() => void) | undefined;
 }) {
+  const t = useT();
   if (state.kind === "ready") return null;
   if (state.kind === "loading")
     return (
-      <div role="status" aria-label="Loading" className="su-stack">
+      <div role="status" aria-label={t("common.loading")} className="su-stack">
         <span className="su-skeleton" />
         <span className="su-skeleton" />
         <span className="su-skeleton" />
@@ -54,9 +48,13 @@ export function SharingStatus({
   if (state.kind === "error")
     return (
       <div className="su-stack">
-        <p role="alert">{errorCopy[state.code]}</p>
+        <p role="alert">
+          {state.code === "reauth" ? t("sharing.reauth") : t(`errors.${state.code}`)}
+        </p>
         {onRetry && (
-          <Button onClick={onRetry}>{state.code === "reauth" ? "Sign in again" : "Retry"}</Button>
+          <Button onClick={onRetry}>
+            {state.code === "reauth" ? t("sharing.signIn") : t("common.retry")}
+          </Button>
         )}
       </div>
     );
@@ -64,16 +62,18 @@ export function SharingStatus({
     <div className="su-stack">
       <p role="status">
         {state.kind === "filtered"
-          ? `No results for '${state.query}'`
+          ? t("navigation.noResults", { filter: state.query })
           : state.kind === "empty"
             ? empty
             : state.cached
-              ? "Offline — showing saved copies"
-              : "Not available offline"}
+              ? t("sharing.saved")
+              : t("errors.offline")}
       </p>
-      {state.kind === "filtered" && onClear && <Button onClick={onClear}>Clear filters</Button>}
+      {state.kind === "filtered" && onClear && (
+        <Button onClick={onClear}>{t("navigation.clearFilters")}</Button>
+      )}
       {state.kind === "offline" && !state.cached && onRetry && (
-        <Button onClick={onRetry}>Retry</Button>
+        <Button onClick={onRetry}>{t("common.retry")}</Button>
       )}
     </div>
   );
