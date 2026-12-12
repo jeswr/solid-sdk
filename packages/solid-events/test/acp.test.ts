@@ -4,11 +4,13 @@ import {
   type AcpDialect,
   checkOwnerOnly,
   createAccessClient,
+  detectAccessControl,
   ownerPolicy,
   writeAcp,
   writeWac,
 } from "@jeswr/pod-access";
 import { readAccessModes } from "@jeswr/pod-access/roles";
+import { createPodClient } from "@jeswr/storage-client";
 import { beforeEach, expect, it, vi } from "vitest";
 import { createEventsRepository, EVENT_STATUS, type EventData, entities } from "../src/index.js";
 import { eventData, harness, OWNER, ROOT } from "./harness.js";
@@ -79,6 +81,94 @@ const onlyOwner = async (pod: Awaited<ReturnType<typeof acpPod>>, url: string) =
   expect(
     await checkOwnerOnly({ storage: pod.storage, url, ownerWebId: OWNER, acpDialect: "css" }),
   ).toEqual({ private: true });
+
+it("uses the host's ACP client without rediscovery and refuses a later model change", async () => {
+  const pod = await acpPod();
+  const repo = createEventsRepository({
+    storageRoot: ROOT,
+    storage: pod.storage,
+    fetch: pod.fetch,
+    owner: OWNER,
+    acpDialect: "css",
+  });
+  const event = await repo.create(named(), guests, "supper");
+  expect((await pod.modes(document)).resource).toEqual([ownerModes, ...namedModes("read")]);
+  expect((await repo.invitees(event)).map((guest) => guest.webId)).toEqual([CLEO, TAVI, OWNER]);
+  expect(createPodClient).not.toHaveBeenCalled();
+
+  vi.clearAllMocks();
+  pod.storage.features.accessControl.detail.model = "wac";
+  await expect(repo.invitees(event)).rejects.toThrow("access model changed");
+  pod.noWrites();
+});
+
+it("refuses an injected client for a different storage root", async () => {
+  const { storage, fetch } = harness();
+  expect(() =>
+    createEventsRepository({ storageRoot: `${ROOT}other/`, storage, fetch, owner: OWNER }),
+  ).toThrow("storage root");
+  expect(createPodClient).not.toHaveBeenCalled();
+});
+
+it("does not infer ACP from a dialect when the supplied client reports an unknown model", async () => {
+  const { storage, fetch, noWrites } = await acpPod();
+  storage.features.accessControl = {
+    state: "unknown",
+    detail: { model: "none" },
+    evidence: "fixture",
+  };
+  const repo = createEventsRepository({
+    storageRoot: ROOT,
+    storage,
+    fetch,
+    owner: OWNER,
+    acpDialect: "css",
+  });
+  await expect(repo.create(named(), guests, "supper")).rejects.toThrow("requires WAC or ACP");
+  expect(createPodClient).not.toHaveBeenCalled();
+  noWrites();
+});
+
+it("keeps the demo header check even when a client is supplied", async () => {
+  const { storage, fetch } = harness();
+  const repo = createEventsRepository({
+    storageRoot: ROOT,
+    storage,
+    fetch,
+    owner: OWNER,
+    demo: true,
+  });
+  await expect(repo.create(eventData())).rejects.toThrow("demo adapter");
+  expect(createPodClient).not.toHaveBeenCalled();
+});
+
+it("scopes the invitees folder before asking an ACP client about its policy", async () => {
+  const pod = await acpPod();
+  const head = vi.spyOn(pod.storage, "head");
+  await expect(
+    pod.repo.invitees({ ...named(), url: `${ROOT}private/index.ttl`, etag: null }),
+  ).rejects.toMatchObject({ name: "PodScopeError" });
+  expect(head).not.toHaveBeenCalled();
+  pod.noWrites();
+});
+
+it("rechecks each ACP invitee before reading it even when the folder stays private", async () => {
+  const pod = await acpPod();
+  const event = await pod.repo.create(named(), guests, "supper");
+  const folder = `${location}invitees/`;
+  const file = `${folder}guest-1.ttl`;
+  const reader = pod.open("css");
+  expect((await reader.invitees(event))[1]?.webId).toBe(TAVI);
+  await pod.access.share(file, { agent: CLEO, modes: ["read"] }, {});
+  await onlyOwner(pod, folder);
+  vi.clearAllMocks();
+  const read = vi.spyOn(pod.storage, "read");
+  await expect(reader.invitees(event)).rejects.toThrow("owner-only");
+  const urls = read.mock.calls.map(([url]) => url);
+  expect(urls).toContain(`${folder}guest-0.ttl`);
+  expect(urls).not.toContain(file);
+  pod.noWrites();
+});
 
 it.each([
   "acl",
@@ -387,14 +477,52 @@ it("refuses conflicting root access links before creating a WAC folder", async (
   await expect(repository.create(eventData(), [], "supper")).rejects.toThrow("contradicts WAC");
   expect(create).not.toHaveBeenCalled();
 });
-it("supports the anonymous HEAD view of a published WAC link, and refuses mixed or ACP policies", async () => {
-  const { storage, fetch } = harness();
+it.each([
+  ROOT,
+  document,
+  replies,
+])("requires positive WAC evidence for %s with a configured ACP dialect", async (target) => {
+  const { storage, fetch, register } = harness();
+  await storage.create(ROOT, await writeWac(ownerPolicy(OWNER, true), ROOT, `${ROOT}.acl`), {
+    name: ".acl",
+    contentType: "text/turtle",
+  });
   const repo = createEventsRepository({
     storageRoot: ROOT,
     fetch,
     owner: OWNER,
     acpDialect: "css",
   });
+  const created = await repo.create(eventData(), [], "supper");
+  const head = storage.head;
+  storage.head = async (...args) => {
+    const result = await head(...args);
+    return args[0] === target ? { ...result, allow: null } : result;
+  };
+  expect(await detectAccessControl({ storage, url: target })).toEqual({
+    model: "undecided",
+    reason: "no-wac-evidence",
+  });
+  vi.clearAllMocks();
+  const create = vi.spyOn(storage, "create");
+  const write = vi.spyOn(storage, "write");
+  const writeRdf = vi.spyOn(storage, "writeRdf");
+  if (target === ROOT) {
+    await expect(repo.create(named(), guests, "another")).rejects.toThrow("WAC");
+    await expect(repo.registerInTypeIndex(created)).rejects.toThrow("WAC");
+  } else {
+    await expect(repo.reshare(created)).rejects.toThrow("matching access models");
+    await expect(repo.update(created, { ...created, name: "Edit" })).rejects.toThrow(
+      "matching access models",
+    );
+  }
+  expect(create).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(writeRdf).not.toHaveBeenCalled();
+  expect(register).not.toHaveBeenCalled();
+});
+it("supports anonymous HEAD on a WAC link without a dialect, and refuses mixed or ACP policies", async () => {
+  const { storage, repository: repo } = harness();
   const created = await repo.create(eventData(), [], "supper");
   const head = storage.head;
   storage.head = async (...args) => ({ ...(await head(...args)), allow: null });

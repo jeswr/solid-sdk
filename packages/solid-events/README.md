@@ -61,17 +61,28 @@ to withdraw. Append is never inherited to individual replies. Replies are immuta
 changing a response writes a fresh resource. Hidden lists are readable only by the organiser. There is no
 guest Write grant.
 
-Solid WAC works without a dialect. For CSS ACP, call
-`createEventsRepository({ fetch, storageRoot, owner, acpDialect: "css" })` only when the host knows
-the deployment. The client must also advertise ACP. The option cannot override WAC discovery, which
-can result from a bare `rel="acl"` probe on CSS. Unknown or mixed models, LWS and unconfigured ACP
-fail closed. ESS uses separate ACR management policies that the sharing editor cannot preserve, so
-Events refuses that dialect on ACP before creation or sharing.
+Solid WAC works without a dialect. When an ACP dialect is configured and the client reports WAC,
+Events requires positive WAC evidence at the storage root before creation or registration and on
+both the invitation and reply container before edits or sharing. An anonymous HEAD response alone
+cannot confirm WAC. For WAC-only hosts, omit the dialect to keep support for public link invitations
+whose HEAD requests are answered anonymously.
+
+On CSS 7.2 with ACP, a bare OPTIONS probe returns no access-control Link. Discovery reports
+an `unknown` access-control state and model `none`. The `rel="acl"` link on HEAD does not
+distinguish WAC from ACP. A host with trusted knowledge of this deployment can pass
+`createEventsRepository({ fetch, storageRoot, owner, storage, acpDialect: "css" })`. Use the same
+account and storage root for the authenticated fetch and the optional `StorageClient`. Supplying
+the client skips discovery. For ACP, its `features.accessControl` must have state `available` and
+`detail.model` set to `acp`. The dialect alone cannot override discovery.
+Events refuses changes to the access model, unknown or mixed models, LWS and unconfigured ACP.
+ESS uses separate ACR management policies that the sharing editor cannot preserve, so Events
+refuses that dialect on ACP before creation or sharing.
 
 On ACP, Events reserves empty documents and verifies the assigned file and its ancestors before
-writing the draft or invitee data conditionally. An unconfirmed empty version or failed cleanup can
-leave an empty document. The organiser retains Read, Write and Control. Before publishing or
-resharing, Events checks the invitation and reply policies and verifies the private event folder
+writing the draft or invitee data conditionally. `invitees(event)` checks the folder and each file
+for owner-only access before reading them, just as publishing does. An unconfirmed empty version
+or failed cleanup can leave an empty document. The organiser retains Read, Write and Control.
+Before publishing or resharing, Events checks the invitation and reply policies and verifies the private event folder
 and inherited organiser Control. Existing guest Append must be confined to the reply container.
 After publication, Events checks that the active grants cover the intended audience and modes.
 Revocation unlinks policies and may leave detached definitions. Events checks active grants for
@@ -79,8 +90,9 @@ withdrawal and separately verifies the parent. If the scope reader cannot distin
 Append from inherited Append after a prior revocation, reshare refuses before changing access.
 Policy checks, content writes and grant changes are separate requests. No check locks an ancestor.
 
-The explicit `demo: true` adapter requires the in-browser fixture's non-enforcement header;
-it is never selected automatically for real storage and does not establish actual access enforcement.
+The explicit `demo: true` adapter ignores any supplied client and requires the in-browser fixture's
+non-enforcement header. It is never selected automatically for real storage and does not establish
+actual access enforcement.
 
 Sharing settings are fixed after creation. Saved drafts can be published after confirmation.
 Cancellation and postponement revoke guest Append grants before writing the new status;

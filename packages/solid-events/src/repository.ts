@@ -150,6 +150,8 @@ export interface EventsRepositoryOptions {
   fetch: typeof globalThis.fetch;
   storageRoot: string;
   owner: string;
+  /** Trusted client for this account and storage root. Skips discovery outside demo mode. */
+  storage?: StorageClient;
   /** From trusted deployment configuration only. Events supports CSS ACP. */
   acpDialect?: AcpDialect;
   /** Explicit non-enforcing in-browser fixture; never enable for real storage. */
@@ -343,21 +345,23 @@ export async function appendRsvp(
 }
 
 export function createEventsRepository(options: EventsRepositoryOptions) {
-  const { owner, acpDialect } = options;
+  const { owner, acpDialect, storageRoot, demo } = options;
   eventDocumentUrl(owner);
-  const fetch = createPodScopedFetch(options.storageRoot, { fetch: options.fetch });
-  const base = assertWithinPodScope(
-    options.storageRoot,
-    new URL("events/", options.storageRoot).href,
-  );
+  const fetch = createPodScopedFetch(storageRoot, { fetch: options.fetch });
+  const base = assertWithinPodScope(storageRoot, new URL("events/", storageRoot).href);
+  const supplied = demo ? undefined : options.storage;
+  if (supplied && supplied.root !== new URL(storageRoot).href)
+    throw new TypeError("The supplied client must use the invitation storage root");
+  let model = supplied?.features.accessControl.detail.model;
   let client: Promise<Pick<PodClient, "storage" | "features">> | undefined;
   const discover = () =>
     (client ??= (async () => {
-      if (!options.demo) return createPodClient({ fetch, storage: options.storageRoot });
-      const response = await fetch(options.storageRoot, { method: "HEAD", redirect: "error" });
+      if (supplied) return { storage: supplied, features: supplied.features };
+      if (!demo) return createPodClient({ fetch, storage: storageRoot });
+      const response = await fetch(storageRoot, { method: "HEAD", redirect: "error" });
       if (response.headers.get("x-solid-demo-access-control") !== "none")
         throw new Error("The demo adapter requires the in-browser fixture");
-      const initial = createSolidBackend({ fetch, root: options.storageRoot });
+      const initial = createSolidBackend({ fetch, root: storageRoot });
       const features = {
         ...initial.features,
         accessControl: {
@@ -367,7 +371,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         },
       };
       return {
-        storage: createSolidBackend({ fetch, root: options.storageRoot, features }),
+        storage: createSolidBackend({ fetch, root: storageRoot, features }),
         features,
       };
     })().catch((error: unknown) => {
@@ -376,12 +380,14 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     }));
   async function getClient() {
     const { storage, features } = await discover();
-    sharing(storage, acpDialect);
+    const current = sharing(storage, acpDialect).model();
+    model ??= current;
+    if (current !== model) throw new Error("The invitation storage access model changed");
     return { storage: eventStorage(storage), features };
   }
   const session = {
     fetch,
-    storageUrl: options.storageRoot,
+    storageUrl: storageRoot,
     webId: owner,
     mode: "solid",
   };
@@ -548,10 +554,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     if (files.length !== 1) throw new Error("Ambiguous invitation folder");
     return readInvitation(fetch, files[0].url);
   }
-  async function readInvitees(event: Invitation, storage?: StorageClient): Promise<InviteeData[]> {
-    const container = new URL("invitees/", event.url).href;
+  async function readInvitees(eventUrl: string, storage: StorageClient): Promise<InviteeData[]> {
+    const container = assertWithinPodScope(base, new URL("invitees/", eventUrl).href);
     const verify =
-      storage?.features.accessControl.detail.model === "acp"
+      model === "acp"
         ? (url: string) => sealNewResource(storage, session, url, { created: false, acpDialect })
         : undefined;
     await verify?.(container);
@@ -563,7 +569,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         await verify?.(url);
         const read = await fetchRdf(url, { fetch });
         const guest = entities.Invitee.parse(url, read.dataset);
-        if (guest?.event === entities.Event.subject(event.url)) result.push(guest);
+        if (guest?.event === entities.Event.subject(eventUrl)) result.push(guest);
       }
     }
     return result;
@@ -605,7 +611,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       await checkEventRoot(storage, session, acpDialect);
       // Each container is sealed when created here and otherwise only verified owner-only, so
       // invitation content is never written under public inheritance.
-      await container(storage, options.storageRoot, "events");
+      await container(storage, storageRoot, "events");
       const folder = await container(storage, base, id);
       await container(storage, folder, "rsvps");
       const guests = await container(storage, folder, "invitees");
@@ -689,7 +695,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         });
       const { body, graph } = await prepareInvitation(existing.url, data);
       const publishing = existing.publication === "draft" && data.publication === "published";
-      const invitees = publishing ? await readInvitees(existing, storage) : [];
+      const invitees = publishing ? await readInvitees(existing.url, storage) : [];
       await preflightAccess(
         storage,
         session,
@@ -752,7 +758,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         throw new TypeError("Only the organiser can share this invitation");
       if (stored.publication !== "published")
         throw new Error("Only a published invitation can be shared again");
-      const invitees = await readInvitees(stored, storage);
+      const invitees = await readInvitees(stored.url, storage);
       await preflightAccess(storage, session, stored.url, stored, acpDialect, invitees);
       let result: Invitation | undefined;
       await widen(storage, stored.url, stored, invitees, async () => {
@@ -767,7 +773,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       });
       return result as Invitation;
     },
-    invitees: (event: Invitation) => readInvitees(event),
+    invitees: async (event: Invitation) => readInvitees(event.url, (await getClient()).storage),
     async notify(event: Invitation, webIds: readonly string[]) {
       const notify = createNotify({ fetch: options.fetch, webId: owner });
       return Promise.all(

@@ -56,6 +56,8 @@ export async function checkEventRoot(
   const root = storage.root;
   if (sharing(storage, acpDialect).model() === "wac") {
     const detected = await detectAccessControl({ storage, url: root });
+    if (acpDialect !== undefined && detected.model !== "wac")
+      throw new Error("Cannot confirm WAC at the storage root");
     if (
       detected.model === "acp" ||
       (detected.model === "undecided" &&
@@ -174,12 +176,15 @@ export async function preflightAccess(
   }
   for (const target of [url, replies]) {
     const detected = await detectAccessControl({ storage, url: target });
-    if (
-      acp
-        ? detected.model !== "acp" || detected.dialect !== acpDialect
-        : detected.model !== "wac" &&
-          !(detected.model === "undecided" && detected.reason === "no-wac-evidence")
-    )
+    // A public WAC link may answer HEAD anonymously. Allow that fallback only
+    // without an ACP dialect, since WAC-shaped RDF alone cannot prove enforcement.
+    const matches = acp
+      ? detected.model === "acp" && detected.dialect === acpDialect
+      : detected.model === "wac" ||
+        (acpDialect === undefined &&
+          detected.model === "undecided" &&
+          detected.reason === "no-wac-evidence");
+    if (!matches)
       throw new Error("Cannot confirm matching access models for the invitation and replies");
     if (!acp) continue;
     const grants = await access.grants(target);
