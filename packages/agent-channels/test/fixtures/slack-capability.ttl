@@ -1,0 +1,22 @@
+# AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+@prefix agent: <https://jeswr.org/ns/agent#>.
+@prefix as: <https://www.w3.org/ns/activitystreams#>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix schema: <https://schema.org/>.
+
+<urn:agent:binding:slack> a agent:ChannelCapability;
+    agent:channel "slack";
+    agent:binding "slack";
+    agent:carriage "slack-metadata/0.1";
+    <http://purl.org/dc/terms/description> "One Slack workspace. Socket Mode with history backfill, signed message metadata and a visible context footer.";
+    agent:structuredPayload true;
+    agent:endToEndEncrypted false;
+    agent:deliveryReceipts false;
+    agent:historyWindow "P0D"^^<http://www.w3.org/2001/XMLSchema#duration>;
+    agent:maxMessageBytes 65536;
+    agent:sendSupported true;
+    agent:costPerMessage "0"^^<http://www.w3.org/2001/XMLSchema#decimal>;
+    agent:rateLimit <urn:agent:node:e47ddd60e90f7ddefd8f113a456cea46>;
+    agent:credentialState "connected".
+<urn:agent:node:e47ddd60e90f7ddefd8f113a456cea46> agent:perRecipient 0;
+    agent:perDay 0.
