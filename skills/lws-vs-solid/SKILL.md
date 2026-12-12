@@ -84,7 +84,8 @@ the write already committed, so obtain a new validator before another edit.
 LWS RDF patches may use read-modify-write with one re-read/reapply on conflict. Use an explicit
 conditional `writeRdf` when every intervening edit must be rejected. RDF content is opaque on
 LWS unless content negotiation is advertised; `readRdf` parses an RDF representation, it does
-not convert arbitrary JSON into RDF. Both current backends leave JSON-LD writing unsupported.
+not convert arbitrary JSON into RDF. `writeRdf` can PUT `application/ld+json` on both backends (expanded, no remote `@context`); PATCH
+stays on the n3 formats, so a resource written as JSON-LD on LWS is replaced, not patched.
 
 ## Grants, authentication and missing features
 
