@@ -71,6 +71,7 @@ function expectIsomorphic(actual: Quad[], expected: Quad[]) {
 describe("expanded, context-free JSON-LD", () => {
   it.each([
     "urn:example:datatype--item",
+    "urn:example:datatype--RTL",
     "https://xn--bcher-kva.example/Type",
   ])("preserves double hyphens in typed literals with datatype %s", async (datatype) => {
     const input = [quad(s, p, literal("hello", namedNode(datatype)))];
@@ -80,6 +81,18 @@ describe("expanded, context-free JSON-LD", () => {
     await expect(serialize([rawQuad({ object: explicit })], { format: FORMAT })).rejects.toThrow(
       TypeError,
     );
+  });
+
+  it("recognizes the datatype-derived direction getter across N3 copies", async () => {
+    const datatype = namedNode("urn:example:datatype--RTL");
+    const object = literal("hello", datatype);
+    // Keep N3's real getters but give the literal a separate prototype, as in a second install.
+    const prototype = Object.getPrototypeOf(object);
+    Object.setPrototypeOf(object, Object.create(null, Object.getOwnPropertyDescriptors(prototype)));
+    expect(object).not.toBeInstanceOf(prototype.constructor);
+    const input = [quad(s, p, object)];
+    const body = await serialize(input, { format: FORMAT });
+    expectIsomorphic([...(await parseRdf(body, FORMAT))], input);
   });
 
   it.each([

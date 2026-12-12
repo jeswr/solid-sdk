@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { NS } from "@jeswr/suite-vocab";
-import { Store } from "n3";
+import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
+import { canonicalizeChatDataset } from "./canonical-vocab.js";
 import { parseAs2, serializeAs2, serializeLongChat, storeToTurtle } from "./reconcile.js";
 import { PC, PC_CHAT_ROOM } from "./vocab.js";
 
@@ -40,7 +41,7 @@ describe("pc: namespace compatibility", () => {
         <${NS.AS}name> "${LEGACY}text" ; <${LEGACY}participant> <${ALICE}> .
     }`;
     const dataset = new Store([...(await parseRdf(fixture, "application/trig"))]);
-    await storeToTurtle(dataset);
+    canonicalizeChatDataset(dataset, DataFactory);
     const quads = [...dataset];
     expect(quads.every((quad) => quad.graph.value === "https://example.org/graph")).toBe(true);
     expect(quads.every((quad) => quad.subject.value === `${LEGACY}resource`)).toBe(true);

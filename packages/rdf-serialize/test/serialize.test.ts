@@ -27,11 +27,16 @@ describe("serialize — option defaults", () => {
   const named = quad(namedNode("urn:s"), namedNode("urn:p"), literal("v"), namedNode("urn:g"));
   it.each([
     undefined,
+    "",
+    "  ",
+    " ; charset=utf-8",
     "text/turtle",
     "application/n-triples",
     "Text/Turtle; charset=utf-8",
   ])("rejects a named graph for %s", async (format) => {
-    await expect(serialize([named], format ? { format } : {})).rejects.toThrow(/named graph/i);
+    await expect(serialize([named], format === undefined ? {} : { format })).rejects.toThrow(
+      /named graph/i,
+    );
     await expect(legacySerialize([named], format)).rejects.toThrow(/named graph/i);
   });
   it.each([

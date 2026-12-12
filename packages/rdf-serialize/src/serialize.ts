@@ -105,7 +105,7 @@ export interface SerializeOptions {
  * ```
  */
 export function serialize(quads: readonly Quad[], options?: SerializeOptions): Promise<string> {
-  const format = options?.format?.split(";", 1)[0]?.trim().toLowerCase() ?? DEFAULT_FORMAT;
+  const format = options?.format?.split(";", 1)[0]?.trim().toLowerCase() || DEFAULT_FORMAT;
   if (format === "application/ld+json") {
     return new Promise((resolve) => resolve(serializeJsonLd(quads)));
   }

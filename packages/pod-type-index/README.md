@@ -71,7 +71,14 @@ argument is `{ index: 'private' | 'public' }` (default `private`). Solid registr
 LWS unregister is also a no-op: the server owns its index, and deleting resources removes their
 entries. `listClasses()` reads the LWS TypeIndexService; on Solid it throws `unsupported`.
 
-The profile's WebID retains its RDF spelling, including non-ASCII characters.
+Supply a valid absolute WebID IRI. Solid checks the original spelling before any request.
+In each profile or preferences document, it looks first for that exact subject in the
+default graph. If absent, it tries the normalized document URL with the original fragment,
+then the fully URL-normalized WebID. This finds relative subjects like `<#me>` and `<#José>`
+even when the caller used an uppercase host, an explicit default port or a Unicode path.
+The client reads and adds links on one subject per document. New preferences documents use
+the subject selected on the profile, which defaults to the supplied WebID on a bare card.
+
 Solid discovers public indexes on the WebID subject in the profile and private indexes through
 `pim:preferencesFile`; legacy private links directly in the profile are also read and maintained.
 `findAll` reads each document once per call, even for shared index URLs and multiple classes.

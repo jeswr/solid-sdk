@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // Context-free JSON-LD over RDF/JS fields only; no loaders, contexts or caller methods.
 import type { Quad, Term } from "@rdfjs/types";
-import { Literal } from "n3";
 
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
@@ -54,13 +53,12 @@ export function serializeJsonLd(quads: readonly Quad[]): string {
     }
     const datatype = iri(term.datatype.value);
     const direction = (term as { direction?: unknown }).direction;
-    // N3 also exposes the suffix of a datatype containing "--" as a direction.
-    // Only ignore that derived value, never a supplied directional field.
+    // N3's inherited direction getter also reads "--" in datatype IRIs. Match
+    // its derived value across N3 copies, never an explicit direction field.
     const separator = datatype.lastIndexOf("--");
     const derived =
       language === "" &&
       separator >= 0 &&
-      term instanceof Literal &&
       !Object.hasOwn(term, "direction") &&
       direction === datatype.slice(separator + 2).toLowerCase();
     if (
