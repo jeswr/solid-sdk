@@ -308,7 +308,8 @@ later one. A finish racing a revoke can still re-apply one target: revoke again 
 
 Readable `listRequests` entries carry `declaredDataTypes` for explicit classes, `targets`
 for the other original ODRL targets, and `modesByTarget` for each original IRI, including
-classes. Use them for display. Keep the `dataTypes` fallback for offers without declarations.
+classes. Use them for display. Without declarations, `dataTypes` falls back to the original
+targets and each target contributes only its own modes to approval and the decision key.
 For approval and record matching, `modesByType` includes only rules targeting that class
 or a known alias. Never spread explicit resource permissions onto declared classes or add
 mixed-offer resource URLs to the approvable classes. Reject ambiguous policies and ambiguous target or

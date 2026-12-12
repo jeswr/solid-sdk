@@ -26,9 +26,11 @@ const LWS = "https://www.w3.org/ns/lws#";
 const CONTEXT = "https://www.w3.org/ns/lws/v1";
 const PUBLIC = "http://xmlns.com/foaf/0.1/Agent";
 const MEDIA = "application/lws+json";
-/** Separate bounds on member reads and issues for both service display listings. */
+/** Separate bounds on returned records and reported issues for display listings. */
 const MAX_LWS_RECORDS = 100;
 export const MAX_LWS_REQUESTS = MAX_LWS_RECORDS;
+/** Grant targets are only known after decoding. Bound scans of unrelated members too. */
+const MAX_GRANT_SCAN = 1_000;
 const ACTIONS = { read: "read", modify: "write", create: "append", delete: "delete" } as const;
 const BUILD_ACTIONS = {
   read: "read",
@@ -299,9 +301,13 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
    * Discovery and opening the service still fail closed. Never use this to plan a write.
    */
   async function listRecords(
-    type: "AccessGrant" | "AccessRequest",
+    ...selection:
+      | [type: "AccessRequest"]
+      | [type: "AccessGrant", matches: (grant: AccessRequest) => boolean]
   ): Promise<LwsReadEvidence & { records: ListedRecord[] }> {
+    const [type, matches] = selection;
     const endpoint = service(type === "AccessGrant" ? "accessGrants" : "accessRequests");
+    const maxReads = type === "AccessGrant" ? MAX_GRANT_SCAN : MAX_LWS_REQUESTS;
     const records: ListedRecord[] = [];
     const issues: LwsReadIssue[] = [];
     const seen = new Set<string>();
@@ -328,7 +334,7 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
           issues.push({ id, reason: "duplicate" });
           continue;
         }
-        if (records.length >= MAX_LWS_RECORDS) {
+        if (seen.size >= maxReads) {
           truncated = true;
           break;
         }
@@ -336,10 +342,19 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
         const record = await tolerantRecord(type, id, entry.kind, endpoint);
         if (!record.grants)
           issues.push({ id, reason: record.container ? "container" : "unreadable" });
+        if (matches) {
+          // Keep the whole envelope once if it contributes anywhere in the displayed scope.
+          // Only a further match proves that the 100-record display limit omitted access.
+          if (!record.grants?.some(matches)) continue;
+          if (records.length >= MAX_LWS_RECORDS) {
+            truncated = true;
+            break;
+          }
+        }
         records.push(record);
       }
     } catch (error) {
-      if (!records.length) throw error;
+      if (!seen.size) throw error;
       if (issues.length >= MAX_LWS_RECORDS) truncated = true;
       else issues.push({ reason: "listing-failed" });
     }

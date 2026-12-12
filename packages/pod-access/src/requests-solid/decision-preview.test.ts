@@ -78,6 +78,46 @@ function index(registrations: [string, string[]][]) {
 }
 
 describe("decision previews and bound consent", () => {
+  it("keeps each fallback target's modes separate through approval and record lookup without class declarations", async () => {
+    const pod = buildPod();
+    const a = `${POD}targets/a`;
+    const b = `${POD}targets/b`;
+    const asked = { [a]: ["read"], [b]: ["write"] };
+    pod.seed(
+      REQUEST,
+      await offer([
+        [a, ["read"]],
+        [b, ["write"]],
+      ]),
+    );
+    const options = {
+      ...opts(pod),
+      typeIndex: index([
+        [a, [ALICE]],
+        [b, [CAROL]],
+      ]),
+    };
+    expect(await listRequests(options)).toMatchObject([
+      {
+        declaredDataTypes: [],
+        targets: [a, b],
+        dataTypes: [a, b],
+        modes: ["read", "write"],
+        modesByTarget: asked,
+        modesByType: asked,
+      },
+    ]);
+    const decision = { approve: true };
+    const expected = await previewDecision({ id: REQUEST }, decision, options);
+    expect(expected.targets).toEqual([
+      { url: ALICE, dataTypes: [a], role: "viewer", modes: ["read"] },
+      { url: CAROL, dataTypes: [b], role: "editor", modes: ["append", "read", "write"] },
+    ]);
+    const result = await decide({ id: REQUEST }, decision, { ...options, expected });
+    expect(result.choices?.targetRoles).toEqual({ [ALICE]: "viewer", [CAROL]: "editor" });
+    expect(pod.has(await decisionUrl(pod, { asked }))).toBe(true);
+  });
+
   it("lists distinct offer targets and their own modes without making them selectable classes", async () => {
     const pod = buildPod();
     const report = `${POD}docs/report.ttl`;

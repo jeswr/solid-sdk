@@ -174,10 +174,15 @@ interface State {
   comments: Map<string, Map<string, Group>>;
   version: string;
 }
+/** Use exactly the same target scope for the display limit and the version token. */
+function matchesScope(url: string, comments: string | undefined) {
+  return (grant: AccessRequest) => grant.target === url || grant.target === comments;
+}
 function state(records: Strict[], url: string, options: LwsRolesOptions): State {
   const comments = options.commentsContainer;
+  const matches = matchesScope(url, comments);
   const relevant = records
-    .filter((r) => r.grants.some((g) => g.target === url || g.target === comments))
+    .filter((r) => r.grants.some(matches))
     .map((r) => [r.id, r.etag])
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   return {
@@ -268,13 +273,14 @@ export function readLwsGrants(
 ): Promise<LwsGrantSnapshot>;
 export async function readLwsGrants(
   url: string,
-  options: LwsRolesOptions & { allowPartial?: boolean },
+  input: LwsRolesOptions & { allowPartial?: boolean },
 ): Promise<LwsGrantSnapshot> {
+  const options = { ...input };
   const c = core(options);
   validateScope(c, url, options);
   const { records, ...evidence } =
     options.allowPartial === true
-      ? await c.listRecords("AccessGrant")
+      ? await c.listRecords("AccessGrant", matchesScope(url, options.commentsContainer))
       : { records: await c.records("AccessGrant") };
   const s = state(
     records.filter((record): record is Strict => record.grants !== null),

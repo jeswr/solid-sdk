@@ -17,6 +17,14 @@ const bob = "https://id.example/bob";
 const carol = "https://id.example/carol";
 const allowPartial = { allowPartial: true } as const;
 
+// Memory storage picks random member names. Pin the service order for boundary tests.
+function listGrantsInOrder(s: Awaited<ReturnType<typeof lwsSetup>>, ids: string[]) {
+  s.storage.listAll.mockImplementation(async function* () {
+    for (const url of ids)
+      yield { url, kind: "resource", contentType: null, size: null, modified: null, types: [] };
+  });
+}
+
 describe("explicit partial LWS listings", () => {
   it("preserves both sides of a malformed request and flags containers without granting from them", async () => {
     const s = await lwsSetup();
@@ -71,13 +79,107 @@ describe("explicit partial LWS listings", () => {
     const snapshot = await readLwsGrants(s.target, { ...s.options, ...allowPartial });
     expect(snapshot).toMatchObject({ partial: true, truncated: true, issues: [] });
     expect(snapshot.grants).toHaveLength(MAX_LWS_REQUESTS);
-    expect(s.storage.read).toHaveBeenCalledTimes(MAX_LWS_REQUESTS);
+    // The first omitted record has to be decoded to establish that it is relevant.
+    expect(s.storage.read).toHaveBeenCalledTimes(MAX_LWS_REQUESTS + 1);
     const strict = await readLwsGrants(s.target, s.options);
     expect(strict.grants).toHaveLength(MAX_LWS_REQUESTS + 1);
     expect(strict.version).not.toBe(snapshot.version);
     const result = await setLwsGrants([s.target], [], { ...s.options, expected: snapshot });
     expect(result.failed).toMatchObject([{ error: { code: "conflict" } }]);
     expect(s.storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("finds the resource and its comments after more than 100 unrelated grants", async () => {
+    const s = await lwsSetup();
+    const ids = [];
+    for (let i = 0; i < 105; i++) ids.push(await s.seed(s.doc([s.policy(bob, [s.other])])));
+    const source = await s.seed(s.doc([s.policy(bob, [s.other, s.target])]));
+    const comments = await s.seed(
+      s.doc([s.policy(bob, [s.comments], ["create"]), s.policy(carol, [s.comments], ["create"])]),
+    );
+    listGrantsInOrder(s, [...ids, source, comments]);
+    const options = { ...s.options, commentsContainer: s.comments, kind: "document" as const };
+    const display = { ...options, ...allowPartial };
+    const pending = readLwsGrants(s.target, display);
+    display.commentsContainer = s.other;
+    const snapshot = await pending;
+    expect(snapshot).toMatchObject({
+      partial: false,
+      truncated: false,
+      issues: [],
+      grants: [{ source, role: "commenter", agent: { type: "webid", id: bob } }],
+      unshown: [{ agent: { type: "webid", id: carol }, reason: "comments-only" }],
+    });
+    expect(snapshot).toEqual({
+      ...(await readLwsGrants(s.target, options)),
+      partial: false,
+      truncated: false,
+      issues: [],
+    });
+  });
+
+  it("counts a matching envelope once and truncates only on a further relevant grant", async () => {
+    const s = await lwsSetup();
+    const ids = [await s.seed(s.doc([s.policy(bob, [s.target, s.comments])]))];
+    for (let i = 1; i < 100; i++) ids.push(await s.seed());
+    ids.push(await s.seed(s.doc([s.policy(bob, [s.other])])));
+    const options = { ...s.options, commentsContainer: s.comments, ...allowPartial };
+    listGrantsInOrder(s, ids);
+    const atLimit = await readLwsGrants(s.target, options);
+    expect(atLimit.grants).toHaveLength(100);
+    expect(atLimit).toMatchObject({
+      partial: false,
+      truncated: false,
+      issues: [],
+      unshown: [{ agent: { type: "webid", id: bob }, reason: "comments-only" }],
+    });
+    const bad = await s.seed({ bad: true });
+    ids.unshift(bad);
+    const incomplete = await readLwsGrants(s.target, options);
+    expect(incomplete.grants).toEqual(atLimit.grants);
+    expect(incomplete).toMatchObject({
+      partial: true,
+      truncated: false,
+      issues: [{ id: bad, reason: "unreadable" }],
+    });
+    ids.push(await s.seed(s.doc([s.policy(carol, [s.comments], ["create"])])));
+    const over = await readLwsGrants(s.target, options);
+    expect(over).toMatchObject({ partial: true, truncated: true });
+    expect(over.unshown).toEqual(atLimit.unshown);
+    expect(over.grants).toEqual(atLimit.grants);
+  });
+
+  it("bounds a stream of distinct unrelated grants and marks the empty result unknown", async () => {
+    const s = await lwsSetup();
+    const ids = [];
+    const unrelated = s.doc([s.policy(bob, [s.other])]);
+    for (let i = 0; i < 1_001; i++) ids.push(await s.seed(unrelated));
+    listGrantsInOrder(s, ids);
+    const snapshot = await readLwsGrants(s.target, { ...s.options, ...allowPartial });
+    expect(snapshot).toMatchObject({
+      grants: [],
+      issues: [],
+      truncated: true,
+      partial: true,
+      version: "partial",
+    });
+    expect(s.storage.read).toHaveBeenCalledTimes(1_000);
+  });
+
+  it("retains partial-read evidence when a page fails after only unrelated grants", async () => {
+    const s = await lwsSetup();
+    await s.seed(s.doc([s.policy(bob, [s.other])]));
+    s.storage.listAll.mockImplementation(async function* (url) {
+      yield* s.memory.listAll(url);
+      throw new Error("page failed");
+    });
+    const snapshot = await readLwsGrants(s.target, { ...s.options, ...allowPartial });
+    expect(snapshot).toMatchObject({
+      grants: [],
+      issues: [{ reason: "listing-failed" }],
+      truncated: false,
+      partial: true,
+    });
   });
 
   it("stops a stream of duplicate grants at the issue limit and preserves the known role", async () => {

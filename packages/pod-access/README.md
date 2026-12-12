@@ -1145,6 +1145,11 @@ For display, `readLwsGrants(url, { ...options, allowPartial: true })` also retur
 `partial`, `issues` and `truncated`. Show known grants and `unshown` alongside the warning
 when `partial` is true. Even an empty partial result leaves access unknown. Its version
 never matches a complete read, including when passed in a version map. Refresh before editing.
+The display limit is 100 grant records that target this resource or its configured comments
+container. A record that targets both counts once. Unrelated grants do not use that limit.
+The storage lists record URLs without their targets, so the reader must decode records to
+check relevance. It scans at most 1,000 distinct service members and reports up to 100
+issues. On larger storages this scan limit can still leave relevant grants unseen.
 The default read, `grants()`, `effective()`, `revoke()`, role edits and approval checks all
 retain strict grant reads.
 
@@ -1205,10 +1210,11 @@ reason `unreadable`, `container` or `duplicate`. Invalid member URLs and self-li
 as `invalid-member` without exposing the URL. A later page failure keeps prior records with
 `listing-failed`. Failure to discover or open the service still rejects. Evidence covers
 entries and errors exposed by `StorageClient.listAll`. Entries filtered inside a backend
-cannot be reported. Tolerant request and grant listings each read up to 100 records and
-report up to 100 issues. If either limit prevents a complete listing, both `truncated`
-and `partial` are true. Strict reads have no such cap. Role-specific refusals such as a reserved request target still appear as
-unreadable rows even when every record was successfully decoded.
+cannot be reported. Tolerant request listings read up to 100 members. Both display readers
+report up to 100 issues. If any limit prevents a complete listing, both `truncated` and
+`partial` are true. Strict reads have no such cap. Role-specific refusals such as a
+reserved request target still appear as unreadable rows even when every record was
+successfully decoded.
 
 `decideLwsRequest(entry, { approve, role?, expiresAt? }, options)` finds the record in the service
 listing, reads only that record, and refuses with `conflict` unless it is still listed with the
@@ -1383,13 +1389,16 @@ Repeated targets and modes appear once. Multiple distinct ODRL policies in one n
 make it unreadable, as do multiple or non-IRI targets or actions on a single permission.
 These fields are optional in the type for older stored entries.
 Class-only offers have empty `targets`. Without declarations, `declaredDataTypes` is empty
-and `dataTypes` keeps its legacy target fallback. In mixed offers only declared classes
-enter `dataTypes`. Use `modesByTarget` to display the individual rules, `modesByType`
-for class permissions and `previewDecision` for the actual resolved grants. A Write rule
+and `dataTypes` falls back to the original targets. Each fallback target gets only its own
+modes. Read on A and Write on B stay separate in `modesByType` and in the decision key.
+In mixed offers only declared classes enter `dataTypes`. Use `modesByTarget` to display
+the individual rules, `modesByType` for class permissions and `previewDecision` for the
+actual resolved grants. A Write rule
 on an explicit document cannot elevate a class with only Read. A class with no rule of
 its own receives no modes. Approving only such classes fails before any write. No listed
-URL is granted directly. Older decisions pinned with wider class modes have different
-record keys and cannot be resumed as the narrower approval. Existing grants are unchanged.
+URL is granted directly. The mixed-offer fix changes the decision key for in-flight
+approvals where a resource permission previously widened a declared class. Those
+approvals cannot resume under the narrower key. Existing grants are unchanged.
 
 A pending or Approving entry carries `recorded: RecordedChoices` (`{ dataTypes, grantedTypes,
 role?, expiresAt? }`) when the owner's own records already pin an approval of it, for example one

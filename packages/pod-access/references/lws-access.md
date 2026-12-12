@@ -31,8 +31,12 @@ The factory overload taking a definite `storageId` returns `AccessClientWithList
 Keep `requests()` strict. Its opt-in
 `requests({ allowPartial: true })` reports complete envelopes and `LwsReadEvidence`
 (`partial`, `issues`, `truncated`). `listLwsRequests` always includes the same evidence.
-Tolerant grant and request listings each cap reads and issues at 100 apiece. Set
-`partial` and `truncated` if either limit prevents a complete listing.
+Tolerant request listings read up to 100 members. Tolerant grant listings keep up to
+100 decoded records matching the resource or its comments container, counting each
+envelope once. Use the same scope for filtering, projection and versioning. Bound the
+grant scan at 1,000 distinct service members since relevance requires reading each
+record. Both listings cap issues at 100, including records of unknown relevance.
+Set `partial` and `truncated` if any limit prevents a complete listing.
 Report bad records, containers, duplicates, unsafe or self-referencing members and late
 page errors. Never echo an unsafe URL. Failure to open the service still rejects.
 `readLwsGrants(url, { ...options, allowPartial: true })` returns known roles and unshown
