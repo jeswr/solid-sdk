@@ -1,11 +1,17 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { checkOwnerOnly } from "@jeswr/pod-access";
-import { setGrants } from "@jeswr/pod-access/roles";
+import { ACP, type AcpDialect, checkOwnerOnly, detectAccessControl } from "@jeswr/pod-access";
+import { readAccessModes, setGrants } from "@jeswr/pod-access/roles";
 import { createTypeIndex } from "@jeswr/pod-type-index";
-import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
+import {
+  createPodClient,
+  isAuxiliaryResource,
+  type StorageClient,
+  StorageError,
+} from "@jeswr/storage-client";
 import placesModel from "./generated/model.js";
 import {
   entities,
@@ -87,12 +93,55 @@ export class PlacesPrivacyError extends Error {
   }
 }
 
-/** Solid-only first cut: unsupported/ambiguous access models refuse before history is written. */
+const acpRel = `${ACP}accessControl`;
+
+/** The HTTP backend lowercases Link relation keys. Keep every advertised target
+ * visible to pod-access, including a second, conflicting access endpoint. */
+function policyClient(client: StorageClient): StorageClient {
+  return new Proxy(client, {
+    get(target, key) {
+      if (key === "head")
+        return async (...args: Parameters<StorageClient["head"]>) => {
+          const result = await target.head(...args);
+          const lower = result.links.get(acpRel.toLowerCase());
+          if (!lower) return result;
+          const links = new Map(result.links);
+          links.set(acpRel, [...(links.get(acpRel) ?? []), ...lower]);
+          return { ...result, links };
+        };
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+export interface PlacesAccessOptions {
+  /** Trusted deployment configuration. Required for ACP, ignored for WAC. */
+  acpDialect?: AcpDialect;
+}
+
+/** Unsupported or ambiguous access models refuse before history is written. */
 export function createPlacesRepository(
-  storage: StorageClient,
+  client: StorageClient,
   fetch: typeof globalThis.fetch,
   owner: string,
+  { acpDialect }: PlacesAccessOptions = {},
 ) {
+  const storage = policyClient(client);
+  const model = storage.features.accessControl.detail.model;
+  function requireSupported() {
+    const feature = storage.features.accessControl;
+    if (
+      storage.protocol !== "solid" ||
+      feature.state !== "available" ||
+      feature.detail.model !== model ||
+      !(model === "wac" || (model === "acp" && (acpDialect === "css" || acpDialect === "ess")))
+    )
+      throw new Error(
+        "Private Places needs a supported owner-only access model (WAC or a trusted ACP dialect)",
+      );
+    return model;
+  }
   const base = new URL("places/", storage.root).href;
   const collection = new URL("places/", base).href;
   let initialized = false;
@@ -125,7 +174,11 @@ export function createPlacesRepository(
     proofReads.clear();
   }
   async function requireOwnerOnly(url: string, accessStorage = storage) {
-    if (!(await checkOwnerOnly({ storage: accessStorage, url, ownerWebId: owner })).private)
+    requireSupported();
+    if (
+      !(await checkOwnerOnly({ storage: accessStorage, url, ownerWebId: owner, acpDialect }))
+        .private
+    )
       throw new PlacesPrivacyError();
   }
   async function verifyPrivacy(url: string) {
@@ -176,39 +229,74 @@ export function createPlacesRepository(
       for (const [key, value] of reads) proofReads.set(key, value);
     }
   }
+  // This only creates absent access documents. A concurrent winner must never
+  // be replaced by ownOnly, even if it appeared before setGrants' first read.
+  async function provisionMissing(url: string, existing: Head) {
+    const { links, kind } = existing;
+    if (existing.url !== url || (kind === "container") !== url.endsWith("/"))
+      throw new PlacesPrivacyError();
+    if (model === "wac" && links.has(acpRel)) throw new PlacesPrivacyError();
+    const targets = new Set(
+      [...(links.get("acl") ?? []), ...(links.get(acpRel) ?? [])].map((link) => link.target),
+    );
+    const [target] = targets;
+    if (!target || targets.size !== 1) throw new Error("Cannot find unambiguous access rules");
+    const endpoint = scope(target);
+    if (await head(endpoint)) return;
+    if (kind === "container") {
+      for await (const entry of storage.listAll(url, { maxBytes: MAX_RESOURCE_BYTES }))
+        if (entry.url !== endpoint)
+          throw new Error("Make this Places folder private before opening it");
+    }
+    const sealed = await setGrants(
+      [url],
+      [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: url }],
+      {
+        fetch: (input, init) => {
+          if (
+            init?.method === "PUT" &&
+            (String(input) !== endpoint || new Headers(init.headers).get("if-none-match") !== "*")
+          )
+            throw new PlacesPrivacyError();
+          return fetch(input, init);
+        },
+        root: storage.root,
+        webId: owner,
+        kind: kind === "container" ? "folder" : "resource",
+        ownOnly: true,
+        model: requireSupported(),
+        ...(model === "acp" && { implementation: acpDialect }),
+      },
+    );
+    if (sealed.failed.length && !(await head(endpoint)))
+      throw new Error("Cannot protect Places storage");
+  }
   async function folder(parent: string, name: string) {
     const url = scope(new URL(`${name}/`, parent).href);
     if (verified.has(url)) return url;
     let existing = await head(url);
+    if (model === "wac" && parent === storage.root) {
+      const evidence = await detectAccessControl({ storage, url: parent });
+      if (
+        evidence.model === "acp" ||
+        (evidence.model === "undecided" &&
+          ["mixed-models", "ambiguous-link", "ambiguous-dialect"].includes(evidence.reason))
+      )
+        throw new PlacesPrivacyError();
+    }
     if (!existing) {
+      if (model === "acp" && parent !== storage.root) await verifyPrivacy(parent);
       try {
-        await storage.create(parent, null, { kind: "container", name });
+        const created = await storage.create(parent, null, { kind: "container", name });
+        if (created.url !== url)
+          throw new Error("Cannot create Places folder at the requested location");
       } catch (error) {
         if (!(error instanceof StorageError && error.code === "conflict")) throw error;
       }
       existing = await head(url);
       if (!existing) throw new Error("Cannot create Places folder");
     }
-    if (existing.links.has("http://www.w3.org/ns/solid/acp#accessControl"))
-      throw new Error("Private Places requires WAC storage");
-    const links = existing.links.get("acl");
-    if (links?.length !== 1) throw new Error("Cannot find unambiguous access rules");
-    const aclUrl = scope(links[0]!.target);
-    if (!(await head(aclUrl))) {
-      // Only a confirmed absent ACL on an empty folder may be provisioned.
-      for await (const entry of storage.listAll(url, { maxBytes: MAX_RESOURCE_BYTES }))
-        if (entry.url !== aclUrl)
-          throw new Error("Make this Places folder private before opening it");
-      // Sealed through pod-access, which owns the access-control dialect; never written here.
-      const sealed = await setGrants(
-        [url],
-        [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: url }],
-        { fetch, root: storage.root, webId: owner, kind: "folder", ownOnly: true },
-      );
-      // Another writer may have created the policy first: verifyPrivacy judges the winner.
-      if (sealed.failed.length && !(await head(aclUrl)))
-        throw new Error("Cannot protect Places storage");
-    }
+    await provisionMissing(url, existing);
     await verifyPrivacy(url);
     return url;
   }
@@ -219,12 +307,28 @@ export function createPlacesRepository(
     initialized = false;
     registrationWarning = undefined;
     forgetProofs();
-    if (
-      storage.protocol !== "solid" ||
-      storage.features.accessControl.state !== "available" ||
-      storage.features.accessControl.detail.model !== "wac"
-    )
-      throw new Error("Private Places needs a supported owner-only access model");
+    if (requireSupported() === "acp") {
+      // A public Read on the root itself is common. Only member grants reach
+      // Places. Check the actual folder independently after provisioning.
+      const root = storage.root;
+      const verdict = await checkOwnerOnly({ storage, url: root, ownerWebId: owner, acpDialect });
+      if (!verdict.private) {
+        if (
+          verdict.reasons.some(
+            (r) => r.reason !== "non-owner" || r.modes.some((mode) => mode !== "read"),
+          )
+        )
+          throw new PlacesPrivacyError();
+        const { members } = await readAccessModes(root, {
+          root,
+          fetch,
+          model: "acp",
+          implementation: acpDialect,
+        });
+        if (members.some(({ agent }) => agent.type !== "webid" || agent.id !== owner))
+          throw new PlacesPrivacyError();
+      }
+    }
     await folder(storage.root, "places");
     await folder(base, "places");
     await folder(base, "visits");
@@ -241,12 +345,12 @@ export function createPlacesRepository(
           };
         if (key === "writeRdf")
           return async (...args: Parameters<StorageClient["writeRdf"]>) => {
-            await verifyPrivacy(args[0]);
+            await requireOwnerOnly(scope(args[0]));
             return target.writeRdf(...args);
           };
         if (key === "create")
           return async (...args: Parameters<StorageClient["create"]>) => {
-            await verifyPrivacy(args[0]);
+            await requireOwnerOnly(scope(args[0]));
             return target.create(...args);
           };
         const value = Reflect.get(target, key);
@@ -271,6 +375,7 @@ export function createPlacesRepository(
   }
   function ready() {
     if (!initialized) throw new Error("Open private Places storage first");
+    requireSupported();
   }
   async function resource(url: string, verify = verifyPrivacy) {
     await verify(scope(url));
@@ -375,30 +480,49 @@ export function createPlacesRepository(
     const body = boundedRecord(await serialize(url));
     signal?.throwIfAborted();
     try {
-      const created = await storage.create(parent, body, {
+      // ACP has additive inheritance and requires a readable ACR on the file
+      // itself. Reserve only an empty name until that exact destination passes.
+      const staged = model === "acp";
+      const created = await storage.create(parent, staged ? "" : body, {
         name: new URL(url).pathname.split("/").pop()!,
         contentType: "text/turtle",
         ...(signal ? { signal } : {}),
       });
-      if (created.url === url) return url;
-      // The server chose another name: the document must name the location it was given.
+      if (!staged && created.url === url) return url;
+      // The document must name the location the server assigned.
       const assigned = scope(created.url);
       if (
+        assigned.endsWith("/") ||
         new URL(".", assigned).href !== parent ||
         new URL(assigned).search ||
-        new URL(assigned).hash
+        new URL(assigned).hash ||
+        isAuxiliaryResource(assigned)
       )
         throw new Error("The pod returned an unexpected location");
-      const etag = created.etag ?? (await head(assigned))?.etag ?? null;
+      let etag = created.etag;
+      if (staged) {
+        if (created.etagSource !== "response" || !etag) {
+          const empty = await storage.read(assigned, { maxBytes: 1 });
+          if ((await empty.bytes()).length) throw new Error("New Places record is no longer empty");
+          etag = empty.etag;
+        }
+        version(etag);
+      } else etag ??= (await head(assigned))?.etag ?? null;
       try {
-        await storage.write(assigned, boundedRecord(await serialize(assigned)), {
+        const content = assigned === url ? body : boundedRecord(await serialize(assigned));
+        if (staged) {
+          await provisionMissing(assigned, await storage.head(assigned));
+          await requireOwnerOnly(assigned);
+          signal?.throwIfAborted();
+        }
+        await storage.write(assigned, content, {
           ifMatch: version(etag),
           contentType: "text/turtle",
           ...(signal ? { signal } : {}),
         });
       } catch (error) {
-        // A document whose subject names another location would be skipped on every load and
-        // never found again by name: remove it (conditionally, so no newer write is lost).
+        // Remove the placeholder or misnamed document only if unchanged.
+        // This allows the next import to reserve the same name again.
         if (etag)
           await storage.delete(assigned, { ifMatch: etag }).catch(() => {
             /* Best effort; the original failure is reported. */
@@ -531,14 +655,16 @@ export function createPlacesRepository(
 export type PlacesRepository = ReturnType<typeof createPlacesRepository>;
 
 /** Storage discovery belongs to the caller when an account already has a client. */
-export async function openPlacesRepository(options: {
-  fetch: typeof globalThis.fetch;
-  storageUrl: string;
-  owner: string;
-  storage?: StorageClient;
-}) {
+export async function openPlacesRepository(
+  options: PlacesAccessOptions & {
+    fetch: typeof globalThis.fetch;
+    storageUrl: string;
+    owner: string;
+    storage?: StorageClient;
+  },
+) {
   const storage =
     options.storage ??
     (await createPodClient({ fetch: options.fetch, storage: options.storageUrl })).storage;
-  return createPlacesRepository(storage, options.fetch, options.owner);
+  return createPlacesRepository(storage, options.fetch, options.owner, options);
 }

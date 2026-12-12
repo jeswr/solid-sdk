@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 # @jeswr/solid-events
 
 Solid-native invitations with an independent, reusable RSVP model. `codegen/events.ontology.ttl`,
@@ -40,11 +41,11 @@ validation and date ordering are facade policy because closed admission cannot e
 `invitees/` stores independent InviteAction resources. Event instances are registered in the private
 Type Index. The base, per-event folders and invitee records inherit owner-only access. Drafts remain
 private. Existing content writes use observed ETags and reject conflicts without retrying stale edits.
-Containers and documents this package creates are sealed owner-only through `@jeswr/pod-access`
-(`ensurePrivateContainerAccess`, `setGrants`); anything that already existed is only verified with
-`checkOwnerOnly` and never rewritten. The package never writes an `.acl`/`.acr` document itself, and the
-access-control dialect comes from the client's storage features, never from pod data. New reply/event
-resources are protected before publishing.
+During setup, Events protects new containers and invitation documents through `@jeswr/pod-access`
+using `setGrants` with a pinned model. It verifies existing containers with `checkOwnerOnly`
+and leaves their policies intact. On WAC, invitee records inherit the private folder policy.
+On ACP, each invitee record also gets its own policy. The storage client supplies the access
+model and the host supplies the ACP dialect from trusted deployment settings.
 
 Publishing grants invitees (or the public for link invitations) Read on the invitation and **Append only
 on the reply container**. The public, or anyone holding a link, **never gets Read on `rsvps/` or on a
@@ -59,8 +60,26 @@ also covers another agent is refused rather than revoked whole, and nothing is w
 to withdraw. Append is never inherited to individual replies. Replies are immutable, so
 changing a response writes a fresh resource. Hidden lists are readable only by the organiser. There is no
 guest Write grant.
-The first cut supports Solid WAC. Unsupported discovery/access models fail closed; ACP and LWS are
-future work. The explicit `demo: true` adapter requires the in-browser fixture's non-enforcement header;
+
+Solid WAC works without a dialect. For CSS ACP, call
+`createEventsRepository({ fetch, storageRoot, owner, acpDialect: "css" })` only when the host knows
+the deployment. The client must also advertise ACP. The option cannot override WAC discovery, which
+can result from a bare `rel="acl"` probe on CSS. Unknown or mixed models, LWS and unconfigured ACP
+fail closed. ESS uses separate ACR management policies that the sharing editor cannot preserve, so
+Events refuses that dialect on ACP before creation or sharing.
+
+On ACP, Events reserves empty documents and verifies the assigned file and its ancestors before
+writing the draft or invitee data conditionally. An unconfirmed empty version or failed cleanup can
+leave an empty document. The organiser retains Read, Write and Control. Before publishing or
+resharing, Events checks the invitation and reply policies and verifies the private event folder
+and inherited organiser Control. Existing guest Append must be confined to the reply container.
+After publication, Events checks that the active grants cover the intended audience and modes.
+Revocation unlinks policies and may leave detached definitions. Events checks active grants for
+withdrawal and separately verifies the parent. If the scope reader cannot distinguish existing
+Append from inherited Append after a prior revocation, reshare refuses before changing access.
+Policy checks, content writes and grant changes are separate requests. No check locks an ancestor.
+
+The explicit `demo: true` adapter requires the in-browser fixture's non-enforcement header;
 it is never selected automatically for real storage and does not establish actual access enforcement.
 
 Sharing settings are fixed after creation. Saved drafts can be published after confirmation.
@@ -101,7 +120,7 @@ detail and invite page, with lazy loading and no referrer.
 ## Reply trust model
 
 An Append grant authenticates access to the container, **not the WebID in a submitted reply**.
-The default WAC flow cannot prove authorship, so WebID and anonymous claims appear under
+Neither WAC nor ACP proves authorship, so WebID and anonymous claims appear under
 **Unverified replies**, separately from the verified tally. Unverified revisions are grouped by claimed WebID, or by guest receipt hash when there is no WebID.
 The latest claim is counted only in a separately labelled unverified tally; superseded claims appear
 as earlier replies. A claimed WebID or copied guest hash cannot replace any verified reply.
@@ -163,7 +182,7 @@ The first cut has no durable outbox and cannot guarantee writes after browser te
   solid-dav-bridge supplies a parser, not a writer. `eventToIcs` is deferred with the UI action.
 - All-day date/dateTime choice: generator closed admission rejects sh:or.
 - Audience changes and reopening cancelled/postponed replies.
-- ACP/LWS sharing, own-pod authorship verification and cross-device anonymous receipts.
+- ESS ACP and LWS sharing, own-pod authorship verification and cross-device anonymous receipts.
 - Durable offline writes and transactional capacity reservations.
 - Email invitations.
 - Reminders.
