@@ -6,8 +6,10 @@
 import { createAccessClient } from "@jeswr/pod-access";
 import type { ChangeEvent, NotificationsClient, Subscription } from "@jeswr/pod-notifications";
 import type { StorageClient } from "@jeswr/storage-client";
+import { SolidLogStore } from "@jeswr/y-solid";
 import { describe, expect, test, vi } from "vitest";
 import { accessCases } from "./access-cases.js";
+import { evaluateCase } from "./harness.js";
 import { sparqScenarios } from "./sparq-cases.js";
 import { memoryTarget } from "./targets/memory.js";
 import type { ConformanceCase, RunningTarget } from "./types.js";
@@ -99,6 +101,22 @@ describe("SQ-4a SSE revocation", () => {
   const sq4a = (factory: never) =>
     sparqScenarios(factory).find((item) => item.id.startsWith("SQ-4a-")) as ConformanceCase;
 
+  test("only runs on LWS targets offering SSE", async () => {
+    const { target, factory } = revocableStream(await memoryTarget("lws").start());
+    target.storage.features.liveUpdates = {
+      state: "available",
+      detail: { channels: ["webhook"] },
+      evidence: "fixture",
+    };
+    expect(await evaluateCase(sq4a(factory), target, target.storage.features)).toMatchObject([
+      { status: "skip", reason: "not-applicable:sse:offered-webhook" },
+    ]);
+    const solid = await memoryTarget("solid").start();
+    expect(await evaluateCase(sq4a(factory), solid, solid.storage.features)).toMatchObject([
+      { status: "skip", reason: "not-applicable:solid" },
+    ]);
+  });
+
   test("passes when revocation closes the stream as forbidden and nothing leaks", async () => {
     const { target, factory } = revocableStream(await memoryTarget("lws").start());
     await sq4a(factory).run(target);
@@ -169,4 +187,77 @@ describe("SC-ACCESS on LWS", () => {
       scenario.run(await enforcingLws(await memoryTarget("lws").start(), { sticky: true })),
     ).rejects.toThrow("Revocation must remove");
   });
+});
+
+test.each([
+  "refused",
+  "normal-close",
+  "closing",
+  "persisted",
+])("SQ-5 requires a 4403 after a viewer edit without persistence (%s)", async (outcome) => {
+  const code = outcome === "normal-close" ? 1000 : 4403;
+  const base = await memoryTarget("lws").start();
+  const viewer = Object.create(base.storage) as StorageClient;
+  viewer.create = vi.fn(async () => {
+    throw new Error("Viewer must not append to log");
+  });
+  const endpoint = `${base.root}tickets`;
+  base.storage.features.realtimeCollab = {
+    state: "available",
+    evidence: "test",
+    detail: { endpoint, protocols: ["https://jeswr.org/ns/solid-sd#y-protocol-v1"] },
+  };
+  let room = "";
+  const bobFetch = vi.fn<typeof fetch>(async (input, init) => {
+    room = ((await new Request(input, init).json()) as { room: string }).room;
+    return Response.json({ url: "wss://memory-lws.example/ticket" });
+  });
+  clients.set(bobFetch, viewer);
+  let updates = 0;
+  class Viewer extends EventTarget {
+    readyState = 1;
+    constructor() {
+      super();
+      queueMicrotask(() => {
+        this.dispatchEvent(new Event("open"));
+        // y-websocket sync step 2 with an empty Yjs update.
+        this.dispatchEvent(
+          new MessageEvent("message", { data: new Uint8Array([0, 1, 2, 0, 0]).buffer }),
+        );
+        if (outcome === "closing") {
+          this.readyState = 2;
+          this.dispatchEvent(Object.assign(new Event("close"), { code }));
+        }
+      });
+    }
+    send(data: Uint8Array) {
+      if (data[0] === 0 && data[1] === 2) {
+        updates++;
+        const close = () => this.dispatchEvent(Object.assign(new Event("close"), { code }));
+        if (outcome === "persisted") {
+          void new SolidLogStore({ storage: base.storage, container: room })
+            .append(data.slice(3))
+            .then(close);
+        } else queueMicrotask(close);
+      }
+    }
+    close() {}
+  }
+  vi.stubGlobal("WebSocket", Viewer);
+  try {
+    const scenario = sparqScenarios().find((s) => s.id === "SQ-5-read-only") as ConformanceCase;
+    const result = scenario.run({
+      ...base,
+      secondIdentity: async () => ({ webId: BOB, fetch: bobFetch }),
+    });
+    if (outcome === "refused") await result;
+    else await expect(result).rejects.toThrow();
+    expect(updates).toBe(outcome === "closing" ? 0 : 1);
+    expect(viewer.create).not.toHaveBeenCalled();
+    expect(bobFetch).toHaveBeenCalledWith(endpoint, expect.objectContaining({ method: "POST" }));
+  } finally {
+    vi.unstubAllGlobals();
+    clients.delete(bobFetch);
+    await base.stop();
+  }
 });

@@ -20,7 +20,7 @@ import { StorageError, type StorageErrorCode } from "./errors.js";
 import { exactCreateSegment } from "./exact-create.js";
 import { discard, failed, linksOf, scoped, send } from "./http.js";
 import { pathParent, throwIfAborted, unverifiedCreate } from "./internal.js";
-import { serializeQuads, WRITABLE_RDF } from "./rdf.js";
+import { RDF_WRITE_FORMATS, serializeQuads } from "./rdf.js";
 import { isTrashEndpoint, postTrash } from "./services.js";
 import type { SolidBackendOptions } from "./solid-backend.js";
 import { buildN3Patch, n3Envelope, patchFormulas } from "./solid-patch.js";
@@ -403,7 +403,7 @@ export function solidWrites(
       conditional(opts?.ifMatch, true);
       const type = opts?.contentType ?? "text/turtle";
       contentType(type);
-      if (!WRITABLE_RDF.has(type))
+      if (!RDF_WRITE_FORMATS.has(type))
         throw new StorageError("unsupported", { method: "PUT", url: dest, feature: "rdfConneg" });
       return writes.write(dest, await serializeQuads(dataset, type, opts?.prefixes), {
         ...opts,

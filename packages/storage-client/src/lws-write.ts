@@ -15,6 +15,7 @@ import { paginate, throwIfAborted, unverifiedCreate } from "./internal.js";
 import { jsonBody, type LwsBackendOptions, linksetOf } from "./lws-backend.js";
 import {
   applyQuadPatch,
+  RDF_WRITE_FORMATS,
   type RdfPatchError,
   rebuildQuads,
   serializeQuads,
@@ -313,7 +314,7 @@ export function lwsWrites(
       conditional(opts?.ifMatch, true);
       const type = opts.contentType ?? "text/turtle";
       contentType(type);
-      if (!WRITABLE_RDF.has(type)) throw unsupported("PUT", dest, "rdfConneg");
+      if (!RDF_WRITE_FORMATS.has(type)) throw unsupported("PUT", dest, "rdfConneg");
       return writes.write(dest, await serializeQuads(dataset, type, opts.prefixes), {
         ...opts,
         contentType: type,

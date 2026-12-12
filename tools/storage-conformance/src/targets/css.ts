@@ -278,7 +278,7 @@ export function createCssTarget(
         };
         let friend: Promise<{ webId: string; fetch: typeof fetch }> | undefined;
         const session = recordingSession("css", auth.fetch);
-        const { storage } = await createPodClient({
+        const { storage, description } = await createPodClient({
           fetch: session.fetch,
           storage: root,
           capabilities: createMemoryCache(),
@@ -287,6 +287,7 @@ export function createCssTarget(
           root,
           webId,
           storage,
+          description,
           ...session,
           claims: {
             protocol: "solid",
@@ -308,7 +309,7 @@ export function createCssTarget(
             trash: `${root}.trash/`,
             versioning: `${root}.versions/?resource={resource}`,
             notifications: `${base}.notifications/WebSocketChannel2023/`,
-            realtimeCollab: `${root}.sync/`,
+            realtimeCollab: `${root}.sync/tickets`,
           },
           anonymousFetch: (input, init) => fetch(input, init),
           auth: {

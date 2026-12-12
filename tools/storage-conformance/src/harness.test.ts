@@ -26,10 +26,16 @@ describe("capability gating", () => {
       features,
     );
     expect(rows).toEqual([
-      { test: "requires-move:absence:move", status: "pass", feature: "move", reason: null },
+      {
+        test: "requires-move:absence:move",
+        status: "pass",
+        feature: "move",
+        reason: null,
+        evidence: { state: features.move.state },
+      },
       { test: "requires-move", status: "skip", feature: "move", reason: "target-lacks:move" },
     ]);
-    expect(check).toHaveBeenCalledWith(running);
+    expect(check).toHaveBeenCalledWith(running, expect.any(Function));
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -91,7 +97,10 @@ describe("capability gating", () => {
     expect(versioning).toHaveBeenCalledTimes(1);
     expect(pagination).not.toHaveBeenCalled();
     expect(rows[2]?.status).toBe("fail");
-    expect(rows[2]?.reason).toBe("target-lacks:move,versioning");
+    expect(rows[2]).toMatchObject({
+      feature: "versioning",
+      reason: "advertisement-missing:versioning",
+    });
   });
 
   test("advertised features must run and cannot return or throw a skip", async () => {

@@ -92,12 +92,21 @@ export async function evaluateCase(
   if (missing.length || absentFacilities.length) {
     for (const feature of missing) {
       const check = scenario.checks?.[feature];
+      const evidence: NonNullable<ReportRow["evidence"]> = { state: features[feature].state };
       let reason: string | null = null;
       if (!check) reason = `absence-check-missing:${feature}`;
       else {
         try {
-          const supported = await check(target);
+          const supported = await check(target, (status) => {
+            if (Number.isInteger(status) && status >= 100 && status <= 599)
+              evidence.httpStatus = status;
+          });
           if (supported !== false) reason = `advertisement-missing:${feature}`;
+          else if (
+            (feature === "liveUpdates" || feature === "realtimeCollab") &&
+            target.storage.features[feature].state === "available"
+          )
+            reason = `claims-mismatch:${feature}`;
         } catch {
           reason = `absence-check-failed:${feature}`;
         }
@@ -107,16 +116,40 @@ export async function evaluateCase(
         status: reason ? "fail" : "pass",
         feature,
         reason,
+        evidence,
       });
     }
     const lacking = [...absentFacilities, ...missing];
+    const failed = rows.find((row) => row.status === "fail");
     rows.push({
       test: scenario.id,
-      status: rows.some((row) => row.status === "fail") ? "fail" : "skip",
-      feature: lacking[0] as FeatureName | TargetFacility,
-      reason: `target-lacks:${lacking.join(",")}`,
+      status: failed ? "fail" : "skip",
+      feature: failed?.feature ?? (lacking[0] as FeatureName | TargetFacility),
+      reason: failed?.reason ?? `target-lacks:${lacking.join(",")}`,
     });
     return rows;
+  }
+  // Transport-specific cases apply only to the advertised channel. Both independent
+  // discovery and the actual client must agree. Missing liveUpdates still uses the wire probe.
+  if (scenario.channel) {
+    const advertised = features.liveUpdates.detail.channels;
+    const configured = target.storage.features.liveUpdates.detail.channels;
+    const mismatch =
+      !advertised.length ||
+      target.storage.features.liveUpdates.state !== "available" ||
+      !isDeepStrictEqual(advertised, configured);
+    if (mismatch || !advertised.includes(scenario.channel)) {
+      return [
+        {
+          test: scenario.id,
+          status: mismatch ? "fail" : "skip",
+          feature: "liveUpdates",
+          reason: mismatch
+            ? "claims-mismatch:liveUpdates"
+            : `not-applicable:${scenario.channel}:offered-${advertised.join(",")}`,
+        },
+      ];
+    }
   }
   try {
     // No skip return value is accepted for an advertised capability.

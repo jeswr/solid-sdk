@@ -16,6 +16,9 @@ export const WRITABLE_RDF = new Set([
   "application/trig",
 ]);
 
+/** PUT also accepts expanded JSON-LD. Keep patch read-modify-write on the n3 formats. */
+export const RDF_WRITE_FORMATS = new Set([...WRITABLE_RDF, "application/ld+json"]);
+
 /** Formats that cannot carry named graphs. */
 export const TRIPLE_FORMATS = new Set(["text/turtle", "application/n-triples"]);
 
