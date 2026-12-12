@@ -143,9 +143,18 @@ importers:
       '@jeswr/agent-consent':
         specifier: workspace:*
         version: link:../../packages/agent-consent
+      '@jeswr/agent-model-anthropic':
+        specifier: workspace:*
+        version: link:../../packages/agent-model-anthropic
       '@jeswr/agent-reference':
         specifier: workspace:*
         version: link:../../packages/agent-reference
+      '@jeswr/pod-auth':
+        specifier: workspace:*
+        version: link:../../packages/pod-auth
+      '@jeswr/pod-monotonic-counter':
+        specifier: workspace:*
+        version: link:../../packages/pod-monotonic-counter
       jose:
         specifier: ^6.0.0
         version: 6.2.14
@@ -159,6 +168,9 @@ importers:
       '@biomejs/biome':
         specifier: 2.5.0
         version: 2.5.0
+      '@jeswr/storage-client':
+        specifier: workspace:*
+        version: link:../../packages/storage-client
       '@playwright/test':
         specifier: 1.60.0
         version: 1.60.0
@@ -496,6 +508,29 @@ importers:
       vitest:
         specifier: ^4.1.12
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@20.19.43)(@vitest/coverage-v8@4.1.12)(jsdom@29.1.1(@noble/hashes@2.4.0))(vite@8.1.4(@types/node@20.19.43)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))
+
+  apps/errand-model-proxy:
+    dependencies:
+      '@jeswr/agent-model-anthropic':
+        specifier: workspace:*
+        version: link:../../packages/agent-model-anthropic
+    devDependencies:
+      esbuild:
+        specifier: ^0.28.1
+        version: 0.28.1
+
+  apps/errand-test-shop:
+    dependencies:
+      '@jeswr/agent-reference':
+        specifier: workspace:*
+        version: link:../../packages/agent-reference
+      '@jeswr/x402-seller':
+        specifier: workspace:*
+        version: link:../../packages/x402-seller
+    devDependencies:
+      esbuild:
+        specifier: ^0.28.1
+        version: 0.28.1
 
   apps/extension:
     dependencies:
@@ -3173,6 +3208,8 @@ importers:
         specifier: ^4.1.12
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@25.9.5)(@vitest/coverage-v8@4.1.12)(jsdom@29.1.1(@noble/hashes@2.4.0))(vite@8.1.4(@types/node@25.9.5)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))
 
+  packages/agent-model-anthropic: {}
+
   packages/agent-model-gateway:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
@@ -4677,6 +4714,22 @@ importers:
       vitest:
         specifier: ^4.1.12
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/coverage-v8@4.1.12)(jsdom@29.1.1(@noble/hashes@2.4.0))(vite@8.1.4(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))
+
+  packages/pod-monotonic-counter:
+    dependencies:
+      '@jeswr/model-runtime':
+        specifier: workspace:*
+        version: link:../model-runtime
+      '@jeswr/storage-client':
+        specifier: workspace:*
+        version: link:../storage-client
+    devDependencies:
+      '@jeswr/federation-codegen':
+        specifier: workspace:*
+        version: link:../federation-codegen
+      '@sparq-org/solid-server':
+        specifier: 0.1.6
+        version: 0.1.6
 
   packages/pod-notifications:
     dependencies:
@@ -7683,6 +7736,12 @@ importers:
       vitest:
         specifier: ^3.2.6
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.1)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.4.0))(lightningcss@1.32.0)(terser@5.51.2)(yaml@2.9.1)
+
+  packages/x402-seller:
+    dependencies:
+      '@jeswr/agent-reference':
+        specifier: workspace:*
+        version: link:../agent-reference
 
   packages/y-solid:
     dependencies:
@@ -12887,6 +12946,16 @@ packages:
 
   '@solidlab/policy-engine@0.0.2':
     resolution: {integrity: sha512-kWWNMXwxIVOTkgCOa5EEiO5um98cJZ0hREu6LKe3O/7O0BZ5XkeYfsZWuHbtgwXR+vblkRkQ7EBQffkNAjT/JA==}
+
+  '@sparq-org/solid-server@0.1.6':
+    resolution: {integrity: sha512-BwXsyX6QrlxRbVwoGociCFpLbhj7/myJmpJBaeS2ylGIcU9a2QZOz/3Tdh5FbSpkNHKziiS/ZmabxgjH9DNw0g==}
+    engines: {node: '>=18'}
+    hasBin: true
+    peerDependencies:
+      fastify: ^5.12.5
+    peerDependenciesMeta:
+      fastify:
+        optional: true
 
   '@sparq-org/solid-server@0.1.8':
     resolution: {integrity: sha512-U9zK2lVq5FsP7EXv3ZkzLJJAhgu5eDe7qOarN8pI4eaUO7ywJv6JcIMiX4FmL58oVoZj3cYiHRLcb2IOzE5KFg==}
@@ -29691,6 +29760,12 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
+  '@sparq-org/solid-server@0.1.6':
+    dependencies:
+      '@solid/access-token-verifier': 2.1.2
+    transitivePeerDependencies:
+      - encoding
+
   '@sparq-org/solid-server@0.1.8':
     dependencies:
       '@solid/access-token-verifier': 2.1.2
@@ -33523,7 +33598,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  eslint-module-utils@2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.5(jiti@2.7.0)))(eslint@9.39.5(jiti@2.7.0)):
+  eslint-module-utils@2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5(jiti@2.7.0)):
     dependencies:
       debug: 3.2.7
     optionalDependencies:
@@ -33545,7 +33620,7 @@ snapshots:
       doctrine: 2.1.0
       eslint: 9.39.5(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.10
-      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.5(jiti@2.7.0)))(eslint@9.39.5(jiti@2.7.0))
+      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5(jiti@2.7.0))
       hasown: 2.0.4
       is-core-module: 2.16.2
       is-glob: 4.0.3
@@ -33574,7 +33649,7 @@ snapshots:
       doctrine: 2.1.0
       eslint: 9.39.5(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.10
-      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.5(jiti@2.7.0)))(eslint@9.39.5(jiti@2.7.0))
+      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5(jiti@2.7.0))
       hasown: 2.0.4
       is-core-module: 2.16.2
       is-glob: 4.0.3

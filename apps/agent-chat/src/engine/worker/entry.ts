@@ -2,4 +2,15 @@
 import "@jeswr/agent-reference/strict-csp";
 import { serveEngineHost } from "./serve.js";
 
-serveEngineHost(self);
+if (import.meta.env.MODE === "real") {
+  serveEngineHost(self, async (options) => {
+    if (options.mode === "test-real") {
+      const { verifyWorkerPolicy } = await import("./real-csp.js");
+      await verifyWorkerPolicy(self);
+    }
+    const { EngineHost } = await import("../host/host.js");
+    return EngineHost.open(options);
+  });
+} else {
+  serveEngineHost(self);
+}

@@ -1,0 +1,38 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-counter)
+@prefix agent: <https://jeswr.org/ns/agent#> .
+@prefix dct: <http://purl.org/dc/terms/> .
+@prefix schema: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<https://github.com/jeswr/solid-sdk/blob/main/packages/pod-monotonic-counter/counter.shacl.ttl#Counter>
+    a sh:NodeShape ;
+    sh:targetClass schema:DigitalDocument ;
+    sh:property [
+        sh:name "position" ;
+        sh:path schema:position ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 1 ;
+        sh:maxInclusive 9007199254740991 ;
+        sh:minCount 1 ;
+        sh:maxCount 1
+    ], [
+        sh:name "commitment" ;
+        sh:path agent:digest ;
+        sh:datatype xsd:string ;
+        sh:pattern "\\S" ;
+        sh:minCount 1 ;
+        sh:maxCount 1
+    ], [
+        sh:name "writer" ;
+        sh:path dct:contributor ;
+        sh:nodeKind sh:IRI ;
+        sh:minCount 1 ;
+        sh:maxCount 1
+    ], [
+        sh:name "updatedAt" ;
+        sh:path dct:modified ;
+        sh:datatype xsd:dateTimeStamp ;
+        sh:minCount 1 ;
+        sh:maxCount 1
+    ] .

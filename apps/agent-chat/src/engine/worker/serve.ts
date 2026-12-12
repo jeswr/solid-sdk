@@ -4,6 +4,7 @@ import { EngineHost } from "../host/host.js";
 import type { AuthorizationResult, Authorize } from "../host/persist.js";
 import { compactTrace, type TraceLink, traceChecks } from "../host/trace.js";
 import { lenders, PRODUCTS, productDetails } from "../host/world.js";
+import type { CounterRequest, CounterStatus } from "../pod-counter.js";
 import { CHAT_HANDOVER_FAILED } from "../storage.js";
 import type {
   Catalogue,
@@ -19,7 +20,7 @@ export function readHostView(host: EngineHost) {
   const meters = host.meters();
   const parties = new Set([
     ...meters.map(({ store }) => store),
-    ...lenders.flatMap(({ id, party }) => [id, party]),
+    ...(host.testReal ? [] : lenders.flatMap(({ id, party }) => [id, party])),
   ]);
   const items: Record<string, ReturnType<EngineHost["purchaseItem"]>> = {};
   const limits: Record<string, ReturnType<EngineHost["limitOption"]>> = {};
@@ -44,6 +45,16 @@ export function readHostView(host: EngineHost) {
     usedLive: host.usedLive,
     halted: host.halted,
     stopped: host.stopped,
+    ...(import.meta.env.MODE === "real"
+      ? {
+          counterStatus: host.counterStatus,
+          wallet: host.wallet,
+          testSpend: host.testSpend,
+          testUnverifiedSpend: host.testUnverifiedSpend,
+          canReconcilePayment: host.canReconcilePayment,
+          abandonablePayments: host.abandonablePayments,
+        }
+      : {}),
     notices: host.notices,
     meters,
     receipts: host.receipts(),
@@ -97,6 +108,13 @@ function commands(
     searchProducts: host.tools.searchProducts,
     buyProduct: host.tools.buyProduct,
     explainRules: host.tools.explainRules,
+    ...(import.meta.env.MODE === "real"
+      ? {
+          reconcilePayment: () => host.reconcilePayment(),
+          abandonPaymentHold: (orderId: string) => host.abandonPaymentHold(orderId, authorize),
+        }
+      : {}),
+
     compareLenders: host.tools.compareLenders,
     applyForDecision: host.tools.applyForDecision,
   };
@@ -124,6 +142,14 @@ export function serveEngineHost(
   let trace: ReturnType<EngineHost["trace"]> | undefined;
   let verificationId = 0;
   let pendingCalls = 0;
+  let counterId = 0;
+  const counterReplies = new Map<number, (status: CounterStatus) => void>();
+  const podCounter: CounterRequest = (operation, checkpoint) =>
+    new Promise((resolve) => {
+      const id = ++counterId;
+      counterReplies.set(id, resolve);
+      endpoint.postMessage({ type: "pod-counter", id, operation, checkpoint });
+    });
   let flushId = 0;
   let sequence = 0;
   let chatFlush:
@@ -158,7 +184,16 @@ export function serveEngineHost(
       if (closing) throw new Error("The shopping session is closed.");
       if (message.type === "open") {
         if (opening) throw new Error("The shopping session is already open.");
-        opening = open(message.options);
+        opening = open(
+          import.meta.env.MODE === "real" &&
+            message.options.mode === "test-real" &&
+            message.options.podBinding
+            ? {
+                ...message.options,
+                podCounter: { binding: message.options.podBinding, request: podCounter },
+              }
+            : message.options,
+        );
         const host = await opening;
         host.beforeTabHandover(
           (signal) =>
@@ -197,9 +232,9 @@ export function serveEngineHost(
         };
         unsubscribe = host.subscribe(publish);
         publish();
-        const catalogue: Catalogue = Object.fromEntries(
-          PRODUCTS.map(({ id }) => [id, productDetails(id)]),
-        );
+        const catalogue: Catalogue = host.testReal
+          ? {}
+          : Object.fromEntries(PRODUCTS.map(({ id }) => [id, productDetails(id)]));
         send({ type: "result", id, value: catalogue });
         return;
       }
@@ -215,6 +250,10 @@ export function serveEngineHost(
         chatFlush = undefined;
         for (const complete of verifications.values()) complete({ status: "cancelled" });
         verifications.clear();
+        if (import.meta.env.MODE === "real") {
+          for (const complete of counterReplies.values()) complete("unverifiable");
+          counterReplies.clear();
+        }
       }
       // The discriminated call pairs each command with that command's parameter tuple.
       const execute = allowed[command] as (...args: CommandArgs<Command>) => unknown;
@@ -255,7 +294,11 @@ export function serveEngineHost(
       const complete = verifications.get(data.id);
       verifications.delete(data.id);
       complete?.(data.result);
-    } else {
+    } else if (import.meta.env.MODE === "real" && data.type === "pod-counter-result") {
+      const complete = counterReplies.get(data.id);
+      counterReplies.delete(data.id);
+      complete?.(data.status);
+    } else if (data.type === "open" || data.type === "call") {
       // Stop and verification replies must be deliverable during another in-flight call.
       void dispatch(data);
     }

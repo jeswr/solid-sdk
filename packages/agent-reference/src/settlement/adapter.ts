@@ -30,13 +30,11 @@ export interface PartyProfile {
   party: string;
   identity: PublicKeyRecord;
 }
-export interface AdapterProfile {
+export interface PayerAdapterProfile {
   payer: PartyProfile & { account: string };
   merchant: PartyProfile & { account: string };
-  provider: PartyProfile & { signingKey: SigningKey };
   currency: string;
   decimals: number;
-  ledger: Ledger;
   now: () => string;
   /** Mandatory host seam: run the ordinary inbound gates over the actual enclosing message.
    * A signature or successful protocol check cannot substitute for this admission.
@@ -44,13 +42,22 @@ export interface AdapterProfile {
    */
   admit: (source: string, step: Step, objects: ProtocolObjects) => Promise<void>;
 }
+export interface AdapterProfile extends PayerAdapterProfile {
+  provider: PartyProfile & { signingKey: SigningKey };
+  ledger: Ledger;
+}
 export class SettlementError extends Error {
   constructor(
     readonly reason:
       | "evidence-invalid"
       | "source-not-authoritative"
       | "terms-digest-mismatch"
-      | "unsigned-not-allowed",
+      | "unsigned-not-allowed"
+      | "settled-without-receipt"
+      | "pending"
+      | "expired-pending"
+      | "finalized-unused"
+      | "reconciliation-required",
     readonly protocolCode?: string,
     readonly exchange?: HttpExchange,
   ) {
@@ -68,7 +75,7 @@ export function requireValue<T>(value: T | undefined): T {
   if (value === undefined) return invalid();
   return value;
 }
-export function seconds(profile: AdapterProfile): number {
+export function seconds(profile: PayerAdapterProfile): number {
   const n = Date.parse(profile.now()) / 1000;
   if (!Number.isFinite(n) || n < 0) return invalid();
   return Math.floor(n);
@@ -281,7 +288,7 @@ export function invoiceFacts(
 /** Reuse the checked native request, rather than converting model money a second time. */
 export function checkedRequest<T>(
   checked: CheckedPayment,
-  profile: AdapterProfile,
+  profile: PayerAdapterProfile,
   requests: Map<string, RequestAssociation<T>>,
 ): RequestAssociation<T> {
   const facts = checked.facts;
@@ -355,7 +362,7 @@ export async function publishProtocolKey(
   return signCompact(identity, "awp-settlement-key+jws", keyClaim.parse(claim));
 }
 export async function checkProtocolKey(
-  profile: AdapterProfile,
+  profile: PayerAdapterProfile,
   suite: string,
   party: PartyProfile,
   algorithm: "ES256" | "secp256k1",

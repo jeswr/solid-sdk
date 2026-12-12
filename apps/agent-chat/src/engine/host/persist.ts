@@ -30,6 +30,12 @@ import {
   importJWK,
   type JWK,
 } from "jose";
+import type { AppMode } from "../mode.js";
+import {
+  type BoundCounter,
+  isLedgerCommitment,
+  type SealedCounterCheckpoint,
+} from "../pod-counter.js";
 import {
   type EngineStorage,
   LEDGER_CHECKPOINT_INTERVAL,
@@ -51,6 +57,7 @@ type LedgerSignature = typeof LEDGER_SEAL_TYP | typeof LEDGER_HEAD_TYP;
 type SignLedger = (bytes: Uint8Array<ArrayBuffer>, typ: LedgerSignature) => Promise<string>;
 /** The device principal seals a parked purchase's store public keys under this type. */
 export const STORE_KEYS_TYP = "errand-store-keys+jws";
+export const PAYMENT_ABANDON_TYP = "errand-x402-paid-without-receipt+jws";
 const STORE_KEYS = "ErrandStoreKeys";
 
 export class UnsignedLedgerError extends Error {
@@ -76,16 +83,20 @@ export async function signingChallenge(bytes: Uint8Array<ArrayBuffer>): Promise<
 
 export type Authorize = (
   bytes: Uint8Array<ArrayBuffer>,
-  kind: SignedKind,
+  kind: SignedKind | typeof PAYMENT_ABANDON_TYP,
   challenge: string,
 ) => Promise<AuthorizationResult>;
 
 export interface EngineOpenOptions {
+  /** Test seam for the worker-owned payment IndexedDB transaction. */
+  readonly testRealTransaction?: import("../storage.js").TestRealTransaction;
   readonly commit: string;
   readonly demoMode?: boolean;
+  readonly mode?: AppMode;
   readonly now?: () => Date;
   readonly storage?: EngineStorage;
   readonly peers?: SessionPeers;
+  readonly podCounter?: BoundCounter;
   /** Verify the digest of these draft bytes. Mandate bytes encode the two base64url drafts. */
   readonly authorize?: Authorize;
 }
@@ -148,6 +159,7 @@ interface MortgageCheckpoint {
 }
 
 interface CheckpointData {
+  readonly podCounterSeal?: string;
   readonly principal: DeviceKey;
   readonly principalRecords?: readonly string[];
   readonly trace: TraceCheckpoint;
@@ -270,7 +282,12 @@ export async function sessionPrincipal(saved?: DeviceKey): Promise<DeviceKey> {
 export async function sign(
   key: DeviceKey,
   bytes: Uint8Array,
-  typ: PrincipalSignKind | LedgerSignature | typeof STORE_KEYS_TYP,
+  typ:
+    | PrincipalSignKind
+    | LedgerSignature
+    | typeof STORE_KEYS_TYP
+    | typeof POD_COUNTER_TYP
+    | typeof PAYMENT_ABANDON_TYP,
 ): Promise<string> {
   const jws = await new CompactSign(bytes)
     .setProtectedHeader({ alg: "ES256", kid: key.kid, typ })
@@ -294,6 +311,54 @@ export function ledgerCommitment(runtimes: readonly (readonly [string, number, L
   return digestOf(
     Object.fromEntries(runtimes.map(([id, from, { seq, hash }]) => [id, { from, seq, hash }])),
   );
+}
+
+export function snapshotLedgerCommitment(snapshot: EngineSnapshot): string {
+  return ledgerCommitment(
+    Object.entries(snapshot.runtimes).map(([id, { ledgerFrom, entries }]) => [
+      id,
+      ledgerFrom ?? 1,
+      entries.at(-1) ?? LEDGER_GENESIS,
+    ]),
+  );
+}
+
+const POD_COUNTER_TYP = "errand-pod-counter+jws";
+
+export function sealPodCheckpoint(principal: DeviceKey, point: SealedCounterCheckpoint) {
+  return sign(principal, new TextEncoder().encode(JSON.stringify(point)), POD_COUNTER_TYP);
+}
+
+export async function readPodCheckpoint(
+  principal: DeviceKey,
+  seal: string | undefined,
+  ledgerCommit: string,
+  expectedBinding: string | undefined,
+): Promise<SealedCounterCheckpoint | undefined> {
+  if (!seal || !isLedgerCommitment(expectedBinding)) return;
+  try {
+    const { payload, protectedHeader } = await compactVerify(
+      seal,
+      await importJWK(principal.publicJwk, "ES256"),
+      { algorithms: ["ES256"] },
+    );
+    const { value, commitment, previous, binding, pendingIntent } = JSON.parse(
+      new TextDecoder().decode(payload),
+    );
+    if (
+      protectedHeader.typ === POD_COUNTER_TYP &&
+      protectedHeader.kid === principal.kid &&
+      Number.isSafeInteger(value) &&
+      value > 0 &&
+      commitment === ledgerCommit &&
+      binding === expectedBinding &&
+      (pendingIntent === undefined || typeof pendingIntent === "string") &&
+      (value === 1 ? previous === "" : isLedgerCommitment(previous))
+    )
+      return { value, commitment, previous, binding, pendingIntent };
+  } catch {
+    return;
+  }
 }
 
 function sealPayload(
@@ -635,6 +700,23 @@ function ledgerEvidence(
         });
     }
     if (
+      import.meta.env.MODE === "real" &&
+      record.type === "errand-x402-release" &&
+      text(record.releaseId)
+    ) {
+      const reservation = reservations.get(record.releaseId);
+      if (
+        !reservation ||
+        reservation.period !== record.period ||
+        reservation.amountMinor !== record.amountMinor
+      )
+        corrupt();
+      const remaining = (totals.get(reservation.period) ?? 0) - reservation.amountMinor;
+      if (remaining < 0) corrupt();
+      totals.set(reservation.period, remaining);
+      reservations.delete(record.releaseId);
+    }
+    if (
       record.type === "mandate-revoked" &&
       typeof record.mandate === "string" &&
       typeof record.digest === "string" &&
@@ -857,14 +939,15 @@ export class RuntimeCursor {
     representation: string | undefined,
     seal: SignLedger,
     recent: readonly SettledPurchase[],
-    activePurchase?: { readonly invoice: string; readonly payment?: string },
+    activePurchases: readonly { readonly invoice: string; readonly payment?: string }[],
+    preserveReservations: boolean,
   ): Promise<void> {
     const head = this.ledger.head();
     if (head.seq - this.#base.seq < LEDGER_CHECKPOINT_INTERVAL) return;
     const retained = this.ledger.entriesSince(this.#base);
     const boundaryEvidence = this.#ledgerEvidence();
     const invoices = new Set(recent.map(({ receipt }) => receipt.orderRef));
-    if (activePurchase) invoices.add(activePurchase.invoice);
+    for (const { invoice } of activePurchases) invoices.add(invoice);
     const agreements = Object.fromEntries(
       Object.entries(boundaryEvidence.agreements ?? {}).filter(([, terms]) =>
         invoices.has(terms.invoice),
@@ -875,21 +958,26 @@ export class RuntimeCursor {
         typeof receiptJws === "string" ? [digestContent(receiptJws)] : [],
       ),
     );
-    const state = activePurchase?.payment ? this.state.load() : undefined;
+    const activeInvoices = new Set(
+      activePurchases.flatMap(({ invoice, payment }) => (payment ? [invoice] : [])),
+    );
+    const state = activeInvoices.size ? this.state.load() : undefined;
     const activeDigests = new Set(
       Object.values(state?.paymentOrders ?? {}).flatMap(({ data, intentDigest }) =>
-        data.invoice === activePurchase?.invoice ? [intentDigest] : [],
+        activeInvoices.has(data.invoice) ? [intentDigest] : [],
       ),
     );
     const evidence: CheckpointEvidence = {
       totals: boundaryEvidence.totals,
       revocations: boundaryEvidence.revocations,
       paymentTip: this.paymentTip,
-      reservations: Object.fromEntries(
-        Object.entries(boundaryEvidence.reservations).filter(([id]) =>
-          activeDigests.has(state?.paymentReservations[id]?.digest ?? ""),
-        ),
-      ),
+      reservations: preserveReservations
+        ? boundaryEvidence.reservations
+        : Object.fromEntries(
+            Object.entries(boundaryEvidence.reservations).filter(([id]) =>
+              activeDigests.has(state?.paymentReservations[id]?.digest ?? ""),
+            ),
+          ),
       ...(this.#options.receiptIssuer
         ? {
             stopped: this.#ledgerStopped(),

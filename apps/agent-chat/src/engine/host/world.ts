@@ -31,7 +31,6 @@ import {
   IDP,
   INDEX,
   issuerTerms,
-  LEDGER_GENESIS,
   type LedgerEntry,
   LenderPrequalHandler,
   MODEL_MONTHLY,
@@ -75,21 +74,21 @@ import {
   type JWK,
 } from "jose";
 import { AGENT_NAME, PRINCIPAL } from "../presentation.js";
-import { PAYMENT, PURPOSE, paymentRule } from "./mandate.js";
+import { PAYMENT, PURPOSE, paymentRule, testShopApproval } from "./mandate.js";
 import {
   type EngineSnapshot,
-  ledgerCommitment,
   PAYMENT_TRANSFER,
   paymentTransfers,
   type RuntimeCursor,
   runtimeCursor,
   type SettledPurchase,
+  snapshotLedgerCommitment,
   UnsignedLedgerError,
   verifyStoreKeys,
 } from "./persist.js";
 import type { ProductDetails, Shipping } from "./product-view.js";
 import { displayableReceipt, sameReceipt } from "./receipt-match.js";
-import type { PurchaseReceipt } from "./tools.js";
+import type { PurchaseReceipt, World } from "./tools.js";
 
 export interface Store {
   readonly id: string;
@@ -463,6 +462,29 @@ export class PaymentHistoryError extends Error {
   }
 }
 
+export function fictionalWorld(purchaseAndLending: Pick<World, "buyProduct" | "mortgage">): World {
+  return {
+    ...purchaseAndLending,
+    async searchProducts(query, admittedIds) {
+      const words = typeof query === "string" ? query.trim().toLowerCase().split(/\s+/) : [];
+      return PRODUCTS.filter(
+        ({ category, name, id, price }) =>
+          admittedIds.includes(id) &&
+          (typeof query === "string"
+            ? words.every((word) => `${name} ${category}`.toLowerCase().includes(word))
+            : (!query.category || query.category === category) &&
+              (!query.maxPrice || price.minor <= query.maxPrice.minor)),
+      ).map(({ id, name, store, price, variants }) => ({
+        id,
+        name,
+        store,
+        price: { ...price },
+        variants: [...variants],
+      }));
+    },
+  };
+}
+
 export async function createWorld(
   principal: PrincipalSigner,
   recorder: TraceRecorder,
@@ -470,11 +492,13 @@ export async function createWorld(
   saved?: EngineSnapshot,
   merchantKeys: MerchantSessionKeys = new Map(),
   history?: {
+    testReal?: boolean;
     ledger(runtime: string): Promise<readonly LedgerEntry[]>;
     payments?(): Promise<readonly unknown[]>;
     checkShopperStop?(cursor: RuntimeCursor): Promise<void>;
   },
 ) {
+  const testReal = import.meta.env.MODE === "real" && history?.testReal;
   if (principal.publicKey.d !== undefined)
     throw new TypeError("The host requires a public principal key");
   const { kty, crv, x, y } = principal.publicKey;
@@ -493,15 +517,7 @@ export async function createWorld(
     cast.every(({ id }) => saved.runtimes[id] && saved.runtimes[id].ledgerHeadSeal === undefined)
   )
     throw new UnsignedLedgerError();
-  const ledgerCommit =
-    saved &&
-    ledgerCommitment(
-      Object.entries(saved.runtimes).map(([id, { ledgerFrom, entries }]) => [
-        id,
-        ledgerFrom ?? 1,
-        entries.at(-1) ?? LEDGER_GENESIS,
-      ]),
-    );
+  const ledgerCommit = saved && snapshotLedgerCommitment(saved);
   const cursorFor = (id: string) =>
     runtimeCursor(saved?.runtimes[id], {
       runtime: id,
@@ -741,23 +757,31 @@ export async function createWorld(
     permit("use", id, [PURPOSE], [target], `urn:errand:permission:${id}:${target}`);
   const freshMandate = mandateOf(
     "errand-shopping",
+    testReal
+      ? [allow(CATALOGUE, SAM), allow(CHECKOUT, PROVIDER)]
+      : [
+          allow(CATALOGUE, SAM),
+          ...stores.flatMap(({ id }) => [allow(CHECKOUT, id), allow(INVOICE, id)]),
+          ...forMortgages,
+        ],
     [
-      allow(CATALOGUE, SAM),
-      ...stores.flatMap(({ id }) => [allow(CHECKOUT, id), allow(INVOICE, id)]),
-      ...forMortgages,
-    ],
-    [
-      permit(
-        "distribute",
-        DISCLOSURE_TARGET,
-        [creditAssessment],
-        lenders.map(({ party }) => party),
-        "#approve-mortgage-evidence",
-      ),
-      paymentRule({
-        ...permit("use", PAYMENT, [PURPOSE], undefined, "#purchase-approval"),
-        action: "pay",
-      }),
+      ...(!testReal
+        ? [
+            permit(
+              "distribute",
+              DISCLOSURE_TARGET,
+              [creditAssessment],
+              lenders.map(({ party }) => party),
+              "#approve-mortgage-evidence",
+            ),
+          ]
+        : []),
+      testReal
+        ? testShopApproval(PROVIDER)
+        : paymentRule({
+            ...permit("use", PAYMENT, [PURPOSE], undefined, "#purchase-approval"),
+            action: "pay",
+          }),
     ],
   )({ owner: SAM, actor: ERRAND, validFrom, validUntil });
 
@@ -772,7 +796,7 @@ export async function createWorld(
     actorKid,
     mandateId: mandate.id,
     mandateVersion: mandate.version,
-    operations: mortgageOperations.filter((operation) =>
+    operations: (testReal ? [CATALOGUE] : mortgageOperations).filter((operation) =>
       mandate.autonomous.permissions?.some(
         ({ action, target }) => action === "use" && target === operation,
       ),
@@ -856,7 +880,10 @@ export async function createWorld(
   };
 
   const counterpartyRules = new Map<string, readonly ReturnType<typeof permit>[]>([
-    [PROVIDER, [allow(SETTLE, PROVIDER)]],
+    [
+      PROVIDER,
+      [allow(SETTLE, PROVIDER), ...(testReal ? shopOperations.map((op) => allow(op, SAM)) : [])],
+    ],
     [PAGE_PUBLISHER, [permit("distribute", PAGE, [PURPOSE], [SAM], "#show-page")]],
     [
       INDEX.party,
@@ -891,7 +918,20 @@ export async function createWorld(
     ...lenders.map(({ party }) => [party, [lenderHandler(party, source(party), now)]] as const),
   ]);
   const effects = new Map([
-    [SAM, [catalogueEffect, protectionEffect]],
+    [
+      SAM,
+      testReal
+        ? [
+            {
+              // The network world supplies the products after catalogue access is admitted.
+              ...catalogueEffect,
+              async execute() {
+                return { conclusion: "completed" as const, observed: { products: [] } };
+              },
+            },
+          ]
+        : [catalogueEffect, protectionEffect],
+    ],
     [PROVIDER, [settlementEffect]],
     [IDP, [identityProvider]],
   ]);
@@ -910,6 +950,7 @@ export async function createWorld(
     return purpose ? [{ party: id, purpose, kid: actorKey.kid, expiresAt: validUntil }] : [];
   });
 
+  let shopReference: string | undefined;
   let recordedMessages = saved ? new RecordedMessageRestore() : undefined;
   const runtimes = new Map(
     await Promise.all(
@@ -918,7 +959,10 @@ export async function createWorld(
           id === SAM
             ? [
                 { party: SAM, tasks: [CATALOGUE] },
-                { party: PROVIDER, tasks: providerOperations },
+                {
+                  party: PROVIDER,
+                  tasks: testReal ? [...providerOperations, ...shopOperations] : providerOperations,
+                },
                 ...stores
                   .filter(({ established }) => established === "own-list")
                   .map((store) => ({ party: store.id, tasks: shopOperations })),
@@ -946,7 +990,7 @@ export async function createWorld(
               id: "urn:errand:source:payment-provider",
               version: "1",
               source: PROVIDER,
-              claimTypes: ["payee-account", "payment-receipt"],
+              claimTypes: testReal ? claims : ["payee-account", "payment-receipt"],
               subjects: "any",
             },
             authority(PAYWELL, ["income.*"]),
@@ -1070,18 +1114,22 @@ export async function createWorld(
 
             "terms.service": {
               type: "term",
-              values: PRODUCTS.flatMap(({ name, variants }) => [
-                name,
-                ...variants.map((variant) => `${name}, ${variant}`),
-              ]),
+              values: testReal
+                ? ["Test sticker", "Test postcard"]
+                : PRODUCTS.flatMap(({ name, variants }) => [
+                    name,
+                    ...variants.map((variant) => `${name}, ${variant}`),
+                  ]),
             },
             "terms.purpose": { type: "identifier" },
             "terms.invoice": { type: "identifier" },
             "terms.compensation.amount": {
               type: "term",
-              values: PRODUCTS.map(({ price, store }) =>
-                ((price.minor + feesFor(storeById(store)).minor) / 100).toFixed(2),
-              ),
+              values: testReal
+                ? ["0.01", "0.05"]
+                : PRODUCTS.map(({ price, store }) =>
+                    ((price.minor + feesFor(storeById(store)).minor) / 100).toFixed(2),
+                  ),
             },
             "terms.compensation.currency": { type: "code", values: ["USD"] },
             "terms.compensation.payee": { type: "identifier" },
@@ -1137,7 +1185,14 @@ export async function createWorld(
           // These peers share one clock in the browser.
           limits: { maxClockSkewMs: 0 },
           messageLifetimeMs: 15 * 60_000,
-          newId: newUrn,
+          newId:
+            testReal && id === PROVIDER
+              ? () => {
+                  const reference = shopReference;
+                  shopReference = undefined;
+                  return reference ?? newUrn();
+                }
+              : newUrn,
           effects: effects.get(id) ?? [],
         });
         const { loaded, revoked } = runtime.mandateStatus();
@@ -1423,6 +1478,16 @@ export async function createWorld(
   return {
     party,
     checkPaymentLedger,
+    async mintShopReference(reference: string) {
+      if (!testReal) throw new Error("Test shop references are unavailable.");
+      shopReference = reference;
+      try {
+        if ((await party(PROVIDER).runtime.mintIdentifier()) !== reference)
+          throw new Error("The test shop reference could not be minted.");
+      } finally {
+        shopReference = undefined;
+      }
+    },
     settleOrder,
     prepareIndex,
     publishPage,
@@ -1436,6 +1501,7 @@ export async function createWorld(
     /** Whether a key named for a store party is not that store's current session key. */
     staleSessionKey: (id: string, kid: string) =>
       hasSessionKeys(id) && runtimes.get(id)?.actorKey.kid !== kid,
+    freshMandate,
     initialMandate: savedShopperMandate ?? freshMandate,
     shopperMandateJws,
     shopperRepresentationJws: party(SAM).representationJws,

@@ -2,6 +2,7 @@
 import { canonicalJson } from "../../core/canonical.js";
 import { authorizationOnceKey, type Eip712Domain, recoverAuthorization } from "../eip3009.js";
 import { type Ledger, LedgerError } from "../ledger.js";
+import type { FacilitatorClient, SupportedResponse } from "./facilitator-http.js";
 import {
   convertX402Amount,
   type PaymentPayload,
@@ -23,7 +24,7 @@ export function requirementsDomain(requirements: PaymentRequirements): Eip712Dom
 }
 
 /** No chain: real EIP-712 verification followed by a fictional provider-owned ledger. */
-export class X402Facilitator {
+export class X402Facilitator implements FacilitatorClient {
   readonly requirements: Readonly<PaymentRequirements>;
   private readonly domain: Eip712Domain;
   constructor(
@@ -36,6 +37,16 @@ export class X402Facilitator {
     this.requirements = Object.freeze({ ...req, extra: Object.freeze(req.extra) });
     this.domain = requirementsDomain(req);
     convertX402Amount({ units: req.amount, currency }, decimals);
+  }
+
+  supported(): SupportedResponse {
+    return {
+      kinds: [
+        { x402Version: 2, scheme: this.requirements.scheme, network: this.requirements.network },
+      ],
+      extensions: [],
+      signers: {},
+    };
   }
 
   verify(input: unknown, now: number): VerificationResponse {

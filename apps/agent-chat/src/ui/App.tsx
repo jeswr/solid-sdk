@@ -3,7 +3,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AGENT_NAME, PERSONAS } from "../engine/engine.js";
+import { POD_ROLLBACK, POD_UNVERIFIED } from "../engine/pod-counter.js";
 import type { Session } from "../engine/session.js";
+import type { RealPodIdentity } from "../real-sign-in.js";
 import { ApprovalSheet, HoldToConfirm, SetupSheet, useSigning } from "./approval.js";
 import { Icon } from "./art.js";
 import { Composer, Conversation } from "./chat.js";
@@ -21,21 +23,25 @@ export function App({
   session,
   demoHref,
   restoring,
+  podIdentity,
 }: {
   session: Session;
   demoHref?: string;
   restoring?: boolean;
+  podIdentity?: RealPodIdentity;
 }) {
   const engine = session.engine;
   const state = useSyncExternalStore(
     (fn) => engine.subscribe(fn),
     () => engine.getState(),
   );
-  const accountsPreview = new URLSearchParams(window.location.search).get("preview") === "accounts";
+  const accountsPreview =
+    !engine.testReal && new URLSearchParams(window.location.search).get("preview") === "accounts";
   const [view, setView] = useState<View>(accountsPreview ? "accounts" : "chat");
   const [record, setRecord] = useState<string>();
   const [hiddenRequest, setHiddenRequest] = useState<string>();
-  const resume = useSigning(engine.demoMode);
+  const resume = useSigning(engine.demoMode, engine.mode);
+  const abandon = useSigning(false, engine.mode);
   const [resuming, setResuming] = useState(false);
   const [opened, setOpened] = useState(false);
   const pendingTakeover = useRef<boolean | undefined>(restoring ? true : undefined);
@@ -75,7 +81,12 @@ export function App({
   const starting = !opened && !state.startupError;
   const ready = opened && !state.startupError;
   const verificationOpen = Boolean(
-    showSheet || showSetup || resume.locked || state.working || state.resetting,
+    showSheet ||
+      showSetup ||
+      resume.locked ||
+      (import.meta.env.MODE === "real" && abandon.locked) ||
+      state.working ||
+      state.resetting,
   );
 
   useLayoutEffect(() => {
@@ -101,6 +112,27 @@ export function App({
       window.removeEventListener("blur", blur);
     };
   }, [engine, ready, verificationOpen]);
+
+  const podHeader = import.meta.env.MODE === "real" && podIdentity && (
+    <div className="pod-identity">
+      <span title={podIdentity.webId}>WebID {podIdentity.webId}</span>
+      <span title={podIdentity.storage}>Pod {podIdentity.storage}</span>
+    </div>
+  );
+  if (import.meta.env.MODE === "real" && state.counterStatus === "local-behind") {
+    return (
+      <>
+        <header className="topbar">
+          <div className="title">{AGENT_NAME}</div>
+          {podHeader}
+        </header>
+        <main className="column">
+          <h1 role="alert">{POD_ROLLBACK}</h1>
+          <p>Errand has stopped. Open Errand on the device with your latest saved session.</p>
+        </main>
+      </>
+    );
+  }
 
   return (
     <div className={`shell ${view === "chat" ? "" : "no-glance"}`}>
@@ -170,6 +202,29 @@ export function App({
         </button>
         <div className="title">{title}</div>
         {engine.demoMode && <span className="demo-label">Demo: Face ID simulated</span>}
+        {import.meta.env.MODE === "real" && engine.testReal && (
+          <>
+            <span className="demo-label">Test money only</span>
+            {state.wallet && (
+              <span className="test-wallet">
+                <code title="Base Sepolia wallet address">{state.wallet.address}</code>
+                <span>
+                  {state.wallet.balance === undefined
+                    ? "USDC balance unavailable"
+                    : `${state.wallet.balance} USDC`}
+                </span>
+              </span>
+            )}
+            {state.testSpend !== undefined && state.testSpend > 0 && (
+              <span>
+                Spent {(state.testSpend / 100).toFixed(2)} USDC
+                {!!state.testUnverifiedSpend &&
+                  ` (includes ${(state.testUnverifiedSpend / 100).toFixed(2)} USDC recorded as spent, unverified)`}
+              </span>
+            )}
+            {podHeader}
+          </>
+        )}
         {demoHref && !showSetup && (
           <a className="demo-label" href={demoHref}>
             Try with simulated Face ID
@@ -188,6 +243,48 @@ export function App({
       </header>
 
       <main className="main">
+        {import.meta.env.MODE === "real" && state.canReconcilePayment && (
+          <div className="column">
+            <button
+              type="button"
+              onClick={() => void engine.reconcilePayment()}
+              disabled={state.working || state.readOnly || state.stopped || abandon.locked}
+            >
+              Reconcile test payment
+            </button>
+            {state.abandonablePayments?.map(({ orderId, txHash, unverified }) => (
+              <div key={orderId}>
+                {unverified ? (
+                  <p>
+                    The saved order <code>{orderId}</code> is missing and its authorization window
+                    has ended. Recording it as spent counts the full amount against your spending
+                    limit without verifying the transfer.
+                  </p>
+                ) : (
+                  <p>
+                    Transfer <code>{txHash}</code> is confirmed. Abandoning the hold records it as
+                    spent without a shop receipt.
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={state.working || !canVerify || state.stopped || abandon.locked}
+                  onClick={() =>
+                    void abandon.sign((authorize) => engine.abandonPaymentHold(orderId, authorize))
+                  }
+                >
+                  {unverified ? "Record as spent, unverified" : "Abandon this hold"}
+                </button>
+              </div>
+            ))}
+            {abandon.error && <p role="alert">{abandon.error}</p>}
+          </div>
+        )}
+        {import.meta.env.MODE === "real" && ready && state.counterStatus === "unverifiable" && (
+          <p className="column muted" role="status">
+            {POD_UNVERIFIED}
+          </p>
+        )}
         {starting && (
           <p className="column muted" role="status">
             {restoring ? "Restoring your session" : "Starting the agent"}
@@ -225,7 +322,9 @@ export function App({
               {state.resumeBlocked
                 ? state.readOnly
                   ? "Stopped. Reload to try again."
-                  : "Stopped. Use Start over to clear the saved session."
+                  : engine.testReal
+                    ? "Stopped. Reload to try again."
+                    : "Stopped. Use Start over to clear the saved session."
                 : `Stopped. ${AGENT_NAME} will take no action until you resume.`}
             </span>
             {canVerify &&
@@ -292,6 +391,7 @@ export function App({
       </nav>
 
       {!state.handoverPending && resume.dialog}
+      {import.meta.env.MODE === "real" && !state.handoverPending && abandon.dialog}
       {showSetup && <SetupSheet engine={engine} demoHref={demoHref} />}
       {showSheet && pending && (
         <ApprovalSheet

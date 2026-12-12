@@ -2,9 +2,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
+
 import type { Fact, Money, Outcome } from "@jeswr/agent-consent";
 import type { TraceEvent } from "@jeswr/agent-reference/host";
 import type { ApprovalView, LimitView, MandateRuleView } from "./engine.js";
+import type { CounterStatus } from "./pod-counter.js";
 
 export const SAVED_HISTORY = "Shown from saved history. Not re-checked on this device.";
 
@@ -58,6 +60,7 @@ export type ChatMessage = { readonly id: string; readonly at: string } & (
       readonly items: readonly { readonly name: string; readonly price: Money }[];
       readonly total: Money;
       readonly orderRef: string;
+      readonly transaction?: string;
       readonly authority: string;
       readonly recordId: string;
       readonly savedHistory?: boolean;
@@ -169,6 +172,15 @@ export interface EngineState {
   readonly mandateRules: readonly MandateRuleView[];
   readonly needsSetup: boolean;
   readonly startupError?: string;
+  readonly counterStatus?: CounterStatus;
+  readonly wallet?: import("./host/real-wallet.js").TestWalletView;
+  readonly testSpend?: number;
+  readonly testUnverifiedSpend?: number;
+  readonly canReconcilePayment?: boolean;
+  readonly abandonablePayments?: readonly (
+    | { orderId: string; txHash: string; unverified?: never }
+    | { orderId: string; unverified: true; txHash?: never }
+  )[];
   readonly activity: readonly ActivityEntry[];
   readonly stopped: boolean;
   readonly readOnly: boolean;
