@@ -56,7 +56,11 @@ function fixture(channel: Channel) {
     send = createSlackSend({ ...config, recipients: new Map([[actor, "C01"]]) });
   } else if (channel === "bluesky") {
     const config = { ...common, pds: "https://pds.example" };
-    reader = createBlueskyReader({ ...config, conversations: ["conv-1"] });
+    reader = createBlueskyReader({
+      ...config,
+      ownerDid: "did:plc:owner",
+      conversations: ["conv-1"],
+    });
     send = createBlueskySend({ ...config, recipients: new Map([[actor, "conv-1"]]) });
   } else if (channel === "telegram") {
     const config = { ...common, ownerChatId: 391, ownerActor: actor };

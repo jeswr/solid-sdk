@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { digestBytes } from "@jeswr/agent-model";
 import type { ChannelBinding } from "./binding.js";
 import { CHAT_PROXY, chatId, pdsOrigin } from "./bluesky/shared.js";
 import type { OriginFetchOptions } from "./origins.js";
@@ -8,10 +9,12 @@ import {
   check,
   clean,
   describeChat,
+  ITEM_BYTES,
   json,
   natural,
   object,
   observation,
+  PAGE_BYTES,
   poll,
   type Row,
   responseJson,
@@ -26,10 +29,18 @@ import type { AccountRef, TokenProvider } from "./types.js";
 export const ORIGINS: ReadonlySet<string> = new Set();
 export interface BlueskyReaderOptions {
   readonly account: AccountRef;
+  /** Host-pinned identity of the signed-in account. AccountRef.id is opaque. */
+  readonly ownerDid: string;
   readonly pds: string;
   readonly conversations: readonly string[];
   readonly tokens: Pick<TokenProvider, "read">;
   readonly transport: OriginFetchOptions;
+}
+function did(value: unknown) {
+  return stringField(value, /^did:[a-z]+:[\w.:%-]{1,1024}$/);
+}
+function position(value: unknown) {
+  return value === undefined ? undefined : stringField(value, /^sha-256:[a-f0-9]{64}$/);
 }
 function continuation(value: unknown) {
   return stringField(value, /^[^\s\p{Cc}]{1,2048}$/u);
@@ -42,10 +53,16 @@ function itemId(conversation: string | null, row: Row) {
 
 export function createBlueskyReader(options: BlueskyReaderOptions): ChannelBinding {
   const pds = pdsOrigin(options.pds);
+  const ownerDid = did(options.ownerDid);
   const conversations = options.conversations.map(chatId);
   check(conversations.length <= 512);
   const { tokens } = options;
-  const { ref, start } = poll(options.account, ["bluesky", pds, conversations]);
+  // Reserve room for a pending page plus a fixed-size position per stream.
+  const { ref, start } = poll(
+    options.account,
+    ["bluesky", pds, ownerDid, conversations],
+    PAGE_BYTES + ITEM_BYTES,
+  );
   const http = chatHttp(pds, options.transport);
   return {
     id: "bluesky",
@@ -63,8 +80,11 @@ export function createBlueskyReader(options: BlueskyReaderOptions): ChannelBindi
         let index = cursor === undefined ? 0 : natural(state.index);
         check(index <= conversations.length);
         const conversation = index === 0 ? null : (conversations[index - 1] as string);
+        const heads: Row = cursor === undefined ? {} : object(state.heads);
+        const previous = position(heads[index]);
+        let high = position(state.high);
         let after = state.after === undefined ? undefined : continuation(state.after);
-        let pending = cursor === undefined ? [] : rows(state.pending, 50);
+        const pending = cursor === undefined ? [] : rows(state.pending, 50);
         if (!pending.length) {
           const url = new URLSearchParams({ limit: "50" });
           if (after) url.set("cursor", after);
@@ -81,14 +101,28 @@ export function createBlueskyReader(options: BlueskyReaderOptions): ChannelBindi
           });
           check(response.ok);
           const body = await responseJson(response);
-          pending = rows(conversation ? body.messages : body.notifications, 50);
           if (body.cursor !== undefined) check(body.cursor !== after);
           after = body.cursor === undefined ? undefined : continuation(body.cursor);
+          // Both streams run newest first. Include the notification ID to
+          // distinguish events indexed together. Even a skipped send can be
+          // the boundary for the next scan.
+          for (const row of rows(conversation ? body.messages : body.notifications, 50)) {
+            const deleted = conversation && row.$type === "chat.bsky.convo.defs#deletedMessageView";
+            if (deleted && row.id === undefined) continue;
+            const id = itemId(conversation, row);
+            const mark = digestBytes(conversation ? id : JSON.stringify([row.indexedAt, id]));
+            if (mark === previous) {
+              after = undefined;
+              break;
+            }
+            high ??= mark;
+            const sender = (conversation ? row.sender : row.author) as Row | undefined;
+            if (!deleted && sender?.did !== ownerDid) pending.push(row);
+          }
         }
         while (pending.length) {
           const row = pending[0] as Row;
           if (
-            !(conversation && row.$type === "chat.bsky.convo.defs#deletedMessageView") &&
             !batch.add({
               id: itemId(conversation, row),
               raw: JSON.stringify({ conversation, row }),
@@ -97,8 +131,12 @@ export function createBlueskyReader(options: BlueskyReaderOptions): ChannelBindi
             break;
           pending.shift();
         }
-        if (!after && !pending.length) index = (index + 1) % (1 + conversations.length);
-        return batch.finish({ index, after, pending });
+        if (!after && !pending.length) {
+          if (high) heads[index] = high;
+          high = undefined;
+          index = (index + 1) % (1 + conversations.length);
+        }
+        return batch.finish({ index, after, pending, heads, high });
       },
       parse(item) {
         const data = json(item.raw);
@@ -125,7 +163,8 @@ export function createBlueskyReader(options: BlueskyReaderOptions): ChannelBindi
           thread = conversation;
         }
         check(typeof timestamp === "string" && Number.isFinite(Date.parse(timestamp)));
-        const handle = stringField(sender.did, /^did:[a-z]+:[\w.:%-]{1,1024}$/);
+        const handle = did(sender.did);
+        check(handle !== ownerDid);
         return {
           ...observation(item, "bluesky", thread),
           textBody,
