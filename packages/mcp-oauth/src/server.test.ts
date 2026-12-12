@@ -409,6 +409,17 @@ describe("authorization restrictions and upstream transactions", () => {
     expect(other.provider.complete).not.toHaveBeenCalled();
   });
 
+  it.each([200, 503])("discards unread metadata on a bad response (status %i)", async (status) => {
+    const f = fixture();
+    const cancel = vi.fn(async () => {
+      throw new Error("cleanup failed");
+    });
+    f.metadataFetch.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status }));
+    const result = await f.server.handle(f.authRequest("https://client.example/metadata"));
+    expect(await result.json()).toEqual({ error: "invalid_client" });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("rejects changed metadata redirects on callback", async () => {
     const f = fixture();
     const id = "https://client.example/metadata";

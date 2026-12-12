@@ -579,6 +579,39 @@ describe("guard — redirects", () => {
 });
 
 describe("guard — null-body response statuses", () => {
+  it.each([
+    ["HEAD", 200],
+    ["GET", 304],
+  ] as const)("keeps %s %i representation metadata without charging it as a body", async (method, status) => {
+    const guarded = createGuardedFetch({
+      dnsLookup: PUBLIC_DNS,
+      maxBytes: 4,
+      pinningFetch: async () =>
+        new Response(null, {
+          status,
+          headers: { "content-length": "500", etag: '"v1"' },
+        }),
+    });
+    const url = "https://registry.example/file";
+    const response = await guarded(url, { method, headers: { "if-none-match": '"v1"' } });
+    expect(response.status).toBe(status);
+    expect(response.headers.get("content-length")).toBe("500");
+    expect(response.headers.get("etag")).toBe('"v1"');
+    expect(response.url).toBe(url);
+    expect(response.body).toBeNull();
+  });
+
+  it("still caps a body unexpectedly supplied for HEAD", async () => {
+    const guarded = createGuardedFetch({
+      dnsLookup: PUBLIC_DNS,
+      maxBytes: 4,
+      pinningFetch: async () => new Response("five!"),
+    });
+    await expect(
+      guarded("https://registry.example/file", { method: "HEAD" }),
+    ).rejects.toBeInstanceOf(ResponseBodyTooLargeError);
+  });
+
   it("handles a 204 No Content without throwing", async () => {
     const fetch = (async () => new Response(null, { status: 204 })) as typeof globalThis.fetch;
     const guarded = createGuardedFetch({ pinningFetch: fetch, dnsLookup: PUBLIC_DNS });
@@ -986,6 +1019,18 @@ describe("guard — Request object input", () => {
 });
 
 describe("guard — body cap + timeout", () => {
+  it("accepts an immediate response from an injected transport", async () => {
+    const fetch = vi.fn(() => new Response("ready", { status: 201 }));
+    const guarded = createGuardedFetch({
+      pinningFetch: fetch as unknown as typeof globalThis.fetch,
+      dnsLookup: PUBLIC_DNS,
+    });
+    const response = await guarded("https://ok.example/doc");
+    expect(response.status).toBe(201);
+    expect(await response.text()).toBe("ready");
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("rejects an over-cap declared Content-Length up front", async () => {
     const fetch = (async () =>
       new Response("x", {
@@ -1056,6 +1101,40 @@ describe("guard — body cap + timeout", () => {
     });
     const res = await guarded("https://ok.example/doc");
     expect(await res.text()).toBe("hello world");
+  });
+
+  it.each([
+    "timeout",
+    "abort",
+  ])("stops waiting for headers on %s and releases a late response", async (reason) => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const pending = Promise.withResolvers<Response>();
+      const fetch = vi.fn(() => pending.promise);
+      const guarded = createGuardedFetch({
+        pinningFetch: fetch,
+        dnsLookup: PUBLIC_DNS,
+        timeoutMs: 100,
+      });
+      const rejected = vi.fn();
+      const outcome = guarded("https://slow.example/file", { signal: controller.signal }).catch(
+        rejected,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetch).toHaveBeenCalledOnce();
+      if (reason === "abort") controller.abort();
+      await vi.advanceTimersByTimeAsync(reason === "timeout" ? 100 : 0);
+      expect(rejected).toHaveBeenCalledWith(expect.any(SsrfError));
+      await outcome;
+      const cancel = vi.fn();
+      pending.resolve(new Response(new ReadableStream({ cancel })));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("aborts when the timeout elapses (keeps the timer active through the body read)", async () => {

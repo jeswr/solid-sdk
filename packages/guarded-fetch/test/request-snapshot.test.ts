@@ -64,6 +64,7 @@ for (const [name, factory] of Object.entries(factories)) {
         referrerPolicy: "no-referrer",
         redirect: "follow",
       });
+      let observedAbort = false;
       const inner = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const effective = new Request(input, init);
         expect(effective.url).toBe(TARGET);
@@ -86,10 +87,10 @@ for (const [name, factory] of Object.entries(factories)) {
         expect(effective.redirect).toBe("manual");
         expect(await effective.text()).toBe(override ? "override body" : "private body");
         controller.abort();
-        expect(effective.signal.aborted).toBe(true);
+        observedAbort = effective.signal.aborted;
         return new Response();
       });
-      await factory(inner)(
+      const result = factory(inner)(
         request,
         override
           ? {
@@ -105,6 +106,10 @@ for (const [name, factory] of Object.entries(factories)) {
             }
           : undefined,
       );
+      // The whole-operation deadline also covers the wait for response headers.
+      if (name === "ssrf") await expect(result).rejects.toThrow(/timed out/);
+      else await result;
+      expect(observedAbort).toBe(true);
     });
 
     it("preserves streamed bodies and duplex", async () => {

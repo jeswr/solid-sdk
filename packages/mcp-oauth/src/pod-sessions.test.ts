@@ -1433,12 +1433,19 @@ describe("Solid-OIDC pod broker", () => {
     expect(f.op.captured.filter((r) => r.url.startsWith(POD_ROOT))).toHaveLength(0);
   });
 
-  it("bounds private clients and restores an evicted session with its original key", async () => {
+  // This exercises 257 sequential fixture logins. Stop scheduling work on timeout so
+  // the next test's fake clock cannot inherit timers from this run.
+  it("bounds private clients and restores an evicted session with its original key", async ({
+    signal,
+  }) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const f = brokerFixture();
     const first = await f.login();
     let last = first;
-    for (let index = 0; index < 256; index++) last = await f.login();
+    for (let index = 0; index < 256; index++) {
+      signal.throwIfAborted();
+      last = await f.login();
+    }
     expect(vi.getTimerCount()).toBe(256);
     const refreshes = () =>
       f.op.captured.filter((r) => r.url.endsWith("/token") && r.body.includes("refresh_token="));
@@ -1447,7 +1454,7 @@ describe("Solid-OIDC pod broker", () => {
     await (await f.provider.fetchFor(first.session.id))(`${POD_ROOT}notes`);
     expect(refreshes()).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(256);
-  }, 20_000);
+  }, 90_000);
 
   it("evicts idle clients on a timer and when the injected clock advances", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

@@ -4,7 +4,7 @@ import { type FileHandle, mkdir, open, readFile, rename, rm } from "node:fs/prom
 import { resolve } from "node:path";
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import { expiry } from "./expiry.js";
-import { secureUrl } from "./protocol.js";
+import { discardBody, secureUrl } from "./protocol.js";
 
 /**
  * Opaque ciphertext storage. CAS must be atomic across every worker sharing the store.
@@ -134,9 +134,15 @@ export class FileVaultStore implements VaultStore {
       }
       return true;
     } finally {
-      await rm(temporary, { force: true });
-      await lock.close();
-      await rm(`${path}.lock`);
+      try {
+        await rm(temporary, { force: true });
+      } finally {
+        try {
+          await lock.close();
+        } finally {
+          await rm(`${path}.lock`);
+        }
+      }
     }
   }
 }
@@ -190,7 +196,10 @@ export class KvVaultStore implements VaultStore {
       headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
       body: JSON.stringify(command),
     });
-    if (response.status !== 200) throw new Error("Vault KV request failed");
+    if (response.status !== 200) {
+      discardBody(response);
+      throw new Error("Vault KV request failed");
+    }
     const data = await response.json();
     if (!data || typeof data !== "object" || data.error || !("result" in data))
       throw new Error("Vault KV request failed");

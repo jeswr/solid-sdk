@@ -68,6 +68,11 @@ for `redirect: "follow"`; `redirect: "error"` rejects a resource redirect. Injec
 honour manual redirects. Discarded nonce responses are cancelled on a best-effort basis without
 waiting for cancellation to finish.
 
+The RDF fetch adapter inherits a Request's method, headers, body, and cancellation signal.
+It buffers Request and stream uploads up to 10 MiB for retry, matching the legacy OpenID
+client's default. Explicit string and Uint8Array bodies remain directly replayable.
+Closing a loopback listener rejects any pending wait with `listener_closed`.
+
 For a composed CLI flow, call `startLoopbackListener(path, expectedState)` with the state used in
 the authorization URL, or use the generated `listener.state`. Missing, mismatched, or duplicate
 callback state cannot complete the login. Callback errors use a constant plain-text response.

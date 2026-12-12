@@ -179,6 +179,11 @@ function isTokenEndpointLeg(input: URL | RequestInfo, init: RequestInit | undefi
   return ct?.toLowerCase().includes("application/x-www-form-urlencoded") === true;
 }
 
+/** Initiate cleanup without waiting on other branches of a shared stream. */
+export function discardResponse(response: Response): void {
+  void response.body?.cancel().catch(() => {});
+}
+
 // AUTHORED-BY Codex GPT-6.1-Sol
 /** True iff a 4xx token response explicitly reports the RFC 9449 §8 `use_dpop_nonce` error. */
 async function isUseDpopNonceChallenge(res: Response): Promise<boolean> {
@@ -279,8 +284,7 @@ export function buildDpopCustomFetch(
     if (await isUseDpopNonceChallenge(res)) {
       const serverNonce = res.headers.get("dpop-nonce");
       if (serverNonce) {
-        // Drain the challenge body before retrying (release resources; we discard it). Best-effort.
-        await res.body?.cancel().catch(() => {});
+        discardResponse(res);
         // Retry exactly once with the supplied nonce (NONCE_RETRY_LIMIT === 1) — no loop.
         return send(serverNonce);
       }
@@ -506,14 +510,23 @@ export function buildSolidDpopFetch(
     );
 
     const method = effectiveMethod(input, init);
-    const keyPair = await getKeyPair();
-
     const reqInput = typeof input !== "string" && !(input instanceof URL) ? input : undefined;
 
     // The effective abort signal (explicit init wins, else the Request's) — honoured while BUFFERING
     // a stream body so an abort during the drain rejects promptly and stops the source.
-    const effectiveSignal: AbortSignal | undefined =
-      init && "signal" in init ? (init.signal ?? undefined) : (reqInput?.signal ?? undefined);
+    const { body, headers: suppliedHeaders, ...overrides } = init ?? {};
+    const baseInit: RequestInit = {
+      ...(reqInput ? requestTransportFields(reqInput) : {}),
+      ...overrides,
+      method,
+    };
+    if (baseInit.signal === undefined && reqInput) baseInit.signal = reqInput.signal;
+    const effectiveSignal = baseInit.signal ?? undefined;
+    const requestHeaders = new Headers(reqInput?.headers);
+    new Headers(suppliedHeaders).forEach((v, k) => {
+      requestHeaders.set(k, v);
+    });
+    const keyPair = await getKeyPair();
 
     // BODY: carry over the request body across the original + §8 retry attempts. Precedence matches
     // `fetch`: an explicit `init.body` wins over a `Request`'s own body. A non-replayable stream
@@ -523,12 +536,11 @@ export function buildSolidDpopFetch(
     // and ABORT-CANCELLABLE (a roborev finding). Already-replayable bodies (string / Uint8Array /
     // Blob / URLSearchParams / FormData / ArrayBuffer) pass through unbuffered.
     let bufferedBody: BodyInit | undefined;
-    if (init && "body" in init) {
-      const b = init.body ?? undefined;
+    if (body != null) {
       bufferedBody =
-        b instanceof ReadableStream
-          ? await bufferStream(b, effectiveSignal, maxReplayBodyBytes)
-          : (b as BodyInit | undefined);
+        body instanceof ReadableStream
+          ? await bufferStream(body, effectiveSignal, maxReplayBodyBytes)
+          : body;
     } else if (reqInput && reqInput.body !== null) {
       // A Request body is a stream — buffer it (clone first so the original is untouched).
       bufferedBody = await bufferStream(
@@ -544,24 +556,10 @@ export function buildSolidDpopFetch(
           ? { keyPair, htm: method, htu: url, accessToken }
           : { keyPair, htm: method, htu: url, accessToken, nonce },
       );
-      // Merge headers: the Request's first, then init overrides.
-      const headers = new Headers(reqInput?.headers ?? undefined);
-      if (init?.headers) {
-        new Headers(init.headers).forEach((v, k) => {
-          headers.set(k, v);
-        });
-      }
+      const headers = new Headers(requestHeaders);
       headers.set("authorization", `DPoP ${accessToken}`);
       headers.set("dpop", proof);
-      // Build the per-attempt init from the Request's transport fields first, then init overrides;
-      // `body` is owned by the buffering above (never leak a consumed/original stream).
-      const reqInit: RequestInit = {
-        ...(reqInput ? requestTransportFields(reqInput) : {}),
-        ...(init ?? {}),
-        method,
-        headers,
-      };
-      delete (reqInit as { body?: unknown }).body;
+      const reqInit: RequestInit = { ...baseInit, headers };
       if (bufferedBody !== undefined) {
         reqInit.body = bufferedBody;
       }
@@ -572,7 +570,7 @@ export function buildSolidDpopFetch(
     if (res.status === 401) {
       const serverNonce = res.headers.get("dpop-nonce");
       if (serverNonce) {
-        await res.body?.cancel().catch(() => {});
+        discardResponse(res);
         // Retry exactly once (NONCE_RETRY_LIMIT === 1) — no loop.
         return send(serverNonce);
       }
