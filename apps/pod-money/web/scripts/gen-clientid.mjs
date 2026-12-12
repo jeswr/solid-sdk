@@ -195,7 +195,9 @@ function callbackHtml(origin) {
 `;
 }
 
-async function main() {
+// The HTTPS browser fixture builds in a disposable directory. Generate exactly
+// the deploy artifacts without overwriting the checked-in development copies.
+export async function generateClientFiles(output = publicDir) {
   // Files first (`.env`, `.env.local`), shell origin vars overlaid by priority.
   const envFile = readEnvFile(".env");
   const envLocalFile = readEnvFile(".env.local");
@@ -211,12 +213,12 @@ async function main() {
       envLocalFile,
     }),
   );
-  await mkdir(publicDir, { recursive: true });
+  await mkdir(output, { recursive: true });
   await writeFile(
-    resolve(publicDir, "clientid.jsonld"),
+    resolve(output, "clientid.jsonld"),
     `${JSON.stringify(clientIdDocument(origin, basePath), null, 2)}\n`,
   );
-  await writeFile(resolve(publicDir, "callback.html"), callbackHtml(origin));
+  await writeFile(resolve(output, "callback.html"), callbackHtml(origin));
   console.log(`gen-clientid: wrote clientid.jsonld + callback.html for origin ${origin}`);
 }
 
@@ -237,7 +239,7 @@ function isInvokedDirectly() {
   return real(entry) === real(fileURLToPath(import.meta.url));
 }
 if (isInvokedDirectly()) {
-  main().catch((err) => {
+  generateClientFiles().catch((err) => {
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   });

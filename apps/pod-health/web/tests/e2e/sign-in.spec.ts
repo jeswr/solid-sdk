@@ -1,53 +1,48 @@
-// AUTHORED-BY GPT-6.1 Sol
-// AUTHORED-BY Claude Opus 5.5
-// Shared pod-auth attaches credentials on a 401 challenge, so the former proactive 401 budget no
-// longer applies. This keeps a real popup sign-in and private health-record browsing through the
-// host's explicit auth.fetch, and checks that global fetch stays public.
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { expect, type Page, test } from "@playwright/test";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { expect, test } from "@playwright/test";
+import { createAccount } from "../../../../../packages/app-session/test/standalone/account";
+import { exerciseSession } from "../../../../../packages/app-session/test/standalone/browser";
+import { sessionState } from "../../../../../packages/app-session/test/standalone/traffic";
+import { healthDocuments } from "./seed";
 
-interface Seeded {
-  webId: string;
-  email: string;
-  password: string;
-  podRoot: string;
-  recordDoc: string;
-  observationCount: number;
-}
-function readSeeded(): Seeded {
-  return JSON.parse(
-    readFileSync(fileURLToPath(new URL("./.seeded-account.json", import.meta.url)), "utf8"),
-  );
-}
-
-async function login(page: Page, seeded: Seeded) {
-  await page.goto("/");
-  await page.getByRole("textbox", { name: "WebID", exact: true }).fill(seeded.webId);
-  const popupPromise = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  const popup = await popupPromise;
-  await popup.getByLabel("Email", { exact: true }).fill(seeded.email);
-  await popup.getByLabel("Password", { exact: true }).fill(seeded.password);
-  await popup.getByRole("button", { name: /log ?in/i }).click();
-  // A fresh account must explicitly authorize this app.
-  await popup.getByRole("button", { name: /authorize|consent/i }).click();
-}
-
-test("shared sign-in lists private health records while global fetch stays public", async ({
+test("private Health data survives silent restore and stays gone after logout", async ({
   page,
   request,
-}) => {
-  const seeded = readSeeded();
-  const anonymous = await request.get(seeded.recordDoc);
-  expect([401, 403]).toContain(anonymous.status());
-  await login(page, seeded);
-  await expect
-    .poll(async () => page.locator(".pod-health-table tbody tr.pod-health-row").count(), {
-      timeout: 30_000,
-    })
-    .toBeGreaterThanOrEqual(seeded.observationCount + 1);
-  // Ambient fetch never gains the app's credentials, even after auth.fetch succeeded.
-  const status = await page.evaluate(async (url) => (await fetch(url)).status, seeded.recordDoc);
-  expect([401, 403]).toContain(status);
+  baseURL,
+  context,
+}, info) => {
+  const issuer: string = info.config.metadata.issuer;
+  const account = await createAccount(request, issuer, "Alice Health");
+  const { url, documents } = await healthDocuments(account.podRoot);
+  await account.seed(documents);
+  expect((await request.get(url)).status()).toBe(401);
+  // Keep all browser traffic local. Routing also disables the HTTP cache.
+  const origins = new Set([baseURL, new URL(issuer).origin]);
+  await context.route("**/*", (route) =>
+    origins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort(),
+  );
+  await exerciseSession(page, account, url, {
+    async expectPrivate() {
+      await expect(page.getByRole("heading", { name: "Your health records" })).toBeVisible();
+      await expect(page.locator(".pod-health-table tbody tr.pod-health-row")).toHaveCount(13);
+      const values = page.locator(".pod-health-row-observation .pod-health-cell-value");
+      await expect(values).toHaveCount(12);
+      await expect(values.filter({ hasText: /^71$/ })).toBeVisible();
+    },
+    async expectAccountMenu() {
+      const menu = page.getByRole("menu");
+      await expect(menu.getByText(account.webId, { exact: true })).toBeVisible();
+    },
+    async expectSignedOut() {
+      await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+      await expect(page.getByRole("group", { name: "Pod Health sign-in" })).toBeEnabled();
+      // The gate hides the account before the asynchronous logout has finished.
+      await expect.poll(() => page.evaluate(sessionState)).toEqual({ webId: null, remembered: [] });
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Account menu" })).toHaveCount(0);
+      await expect(page.locator(".pod-health-records, .pod-health-row")).toHaveCount(0);
+      await expect(page.getByText("Your health records")).toHaveCount(0);
+      await expect(page.getByText("71", { exact: true })).toHaveCount(0);
+    },
+  });
 });

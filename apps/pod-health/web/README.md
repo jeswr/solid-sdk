@@ -64,8 +64,15 @@ and the single registered callback are covered by the generator tests.
 The host tests cover the adapter's deployment URLs, exact legacy cleanup keys,
 shared sign-in integration, Type Index discovery and explicit authenticated fetch
 wiring. Session lifecycle, sign-in choices and public profile reads are tested in
-`@jeswr/app-session`. The Playwright
-sign-in spec starts local CSS and Vite, seeds a private health record with twelve
-observations, signs in through a real popup, checks the records are listed, and
-checks ambient fetch still gets 401/403. Run it with `pnpm --filter
-@jeswr/pod-health-web test:e2e` when the local server and browser are available.
+`@jeswr/app-session`.
+
+Run `pnpm --filter @jeswr/pod-health-web test:e2e` from the workspace root
+with Playwright Chromium, Unix sockets and the workspace's CSS 7.2.0
+installation in `tools/storage-conformance`. The test creates a disposable
+account and a synthetic private health record with twelve observations. It
+signs in through a real popup, checks the observations and WebID across a
+reload, then verifies that sign-out clears the view and denies access even
+after a second reload. Each private read must receive one challenge and one
+successful DPoP retry. Ambient fetch must always receive 401. Tracing is off
+to keep the sign-in exchange out of saved traces. Vite and the in-memory CSS
+use loopback ports 5173 and 3000, shared with Money's development test.
