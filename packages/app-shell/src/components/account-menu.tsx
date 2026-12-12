@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Opus 5.5
 //
 // AccountMenu — the top-right account control: avatar + display name, opening a
 // dropdown with the WebID, optional Profile / Settings entries, and Sign out.
@@ -12,6 +13,7 @@
 
 import { LogOut, Settings, UserRound } from "lucide-react";
 import type * as React from "react";
+import { safeAvatarUrl } from "../lib/avatar-url.js";
 import {
   Avatar,
   AvatarFallback,
@@ -43,7 +45,10 @@ export interface AccountMenuProps {
   webId?: string | null;
   /** Human display name (foaf:name). Falls back to the WebID, then "Account". */
   displayName?: string | null;
-  /** Avatar image URL (foaf:img / vcard:hasPhoto). Falls back to initials. */
+  /**
+   * Avatar image URL (foaf:img / vcard:hasPhoto). Only an absolute HTTPS URL without credentials
+   * on a non-loopback host is shown, without a referrer; anything else falls back to initials.
+   */
   avatarUrl?: string | null;
   /** Sign-out callback (required — the menu always offers Sign out). */
   onSignOut: () => void;
@@ -67,13 +72,14 @@ export function AccountMenu({
 }: AccountMenuProps) {
   const name = displayName || webId || "Account";
   const hasIdentity = Boolean(displayName || webId);
+  const avatar = safeAvatarUrl(avatarUrl);
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="h-auto gap-2 px-2 py-1.5" aria-label="Account menu">
           <Avatar className="size-7">
-            {avatarUrl ? <AvatarImage src={avatarUrl} alt="" /> : null}
+            {avatar ? <AvatarImage src={avatar} alt="" /> : null}
             <AvatarFallback>
               {hasIdentity ? initials(name) : <UserRound className="size-4" aria-hidden="true" />}
             </AvatarFallback>

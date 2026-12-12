@@ -916,7 +916,7 @@
       "declarations": [
         {
           "kind": "class",
-          "description": "The suite's keystone login surface as a framework-agnostic Web Component. Wraps\nthe reactive-auth DPoP login flow + silent session restore behind the injected\nLoginController seam. Presentation/auth chrome — no RDF data model (the WebID is\nan identity, surfaced via the `.webId` accessor + the `session-change` event).\nSet `webid-label` / `webIdLabel` to customize the sign-in field's visible and\naccessible label (default \"Your WebID\"). The value is rendered as text, never HTML.",
+          "description": "The suite's keystone login surface as a framework-agnostic Web Component. Wraps\nthe reactive-auth DPoP login flow + silent session restore behind the injected\nLoginController seam. Presentation/auth chrome — no RDF data model (the WebID is\nan identity, surfaced via the `.webId` accessor + the `session-change` event).\nSet `webid-label` / `webIdLabel` to customize the sign-in field's visible and\naccessible label (default \"Your WebID\"). Set `subtitle` and `add-account-label`\n(`addAccountLabel`) to replace the prompt's other copy that names the WebID (defaults\n\"Sign in with your Solid identity (WebID).\" and \"Use a different WebID\"), so a host whose\nvoice rules avoid the term can reword every string. Values are rendered as text, never HTML.",
           "name": "JeswrLoginPanel",
           "cssProperties": [
             {
@@ -1071,6 +1071,30 @@
               "description": "Sign-in field label, rendered as text (default \"Your WebID\"). Reflected to `webid-label`.",
               "default": "\"Your WebID\"",
               "attribute": "webid-label",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "subtitle",
+              "privacy": "public",
+              "type": {
+                "text": "string"
+              },
+              "description": "Prompt line under the heading, rendered as text (default \"Sign in with your Solid identity (WebID).\").",
+              "default": "\"Sign in with your Solid identity (WebID).\"",
+              "attribute": "subtitle",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "addAccountLabel",
+              "privacy": "public",
+              "type": {
+                "text": "string"
+              },
+              "description": "Text of the \"add account\" link button, rendered as text (default \"Use a different WebID\"). Reflected to `add-account-label`.",
+              "default": "\"Use a different WebID\"",
+              "attribute": "add-account-label",
               "reflects": true
             },
             {
@@ -1282,6 +1306,24 @@
               "description": "Sign-in field label, rendered as text (default \"Your WebID\"). Reflected to `webid-label`.",
               "default": "\"Your WebID\"",
               "fieldName": "webIdLabel"
+            },
+            {
+              "name": "subtitle",
+              "type": {
+                "text": "string"
+              },
+              "description": "Prompt line under the heading, rendered as text (default \"Sign in with your Solid identity (WebID).\").",
+              "default": "\"Sign in with your Solid identity (WebID).\"",
+              "fieldName": "subtitle"
+            },
+            {
+              "name": "add-account-label",
+              "type": {
+                "text": "string"
+              },
+              "description": "Text of the \"add account\" link button, rendered as text (default \"Use a different WebID\"). Reflected to `add-account-label`.",
+              "default": "\"Use a different WebID\"",
+              "fieldName": "addAccountLabel"
             },
             {
               "name": "auto-restore",

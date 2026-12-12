@@ -28,12 +28,13 @@ test("Home greets Alice, shows identity, music provenance and app sections", asy
   await expect(page.getByRole("link", { name: "Alice Wilder", exact: true })).toBeVisible();
   await expect(page.getByText("Your storage doesn't report a limit")).toBeVisible();
   // The demo pod shares Work with Bob, health data with MaraCoach, one photo publicly,
-  // and hosts the NoteNest app's public Client ID document and logo.
+  // hosts the NoteNest app's public Client ID document and logo, and has a public-read
+  // groups folder, counted once with its contents (sst-5zxj).
   await expect(
     page.getByRole("link", { name: "2 apps and 1 person have access", exact: true }),
   ).toHaveAttribute("href", "/permissions");
   await expect(
-    page.getByText("Anyone with the link can see 3 items", { exact: true }),
+    page.getByText("Anyone with the link can see 4 items", { exact: true }),
   ).toBeVisible();
   await accessible(page);
   await page.keyboard.press("6");

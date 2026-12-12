@@ -34,6 +34,7 @@ import {
   relativePath,
 } from "../lib/permissions/view";
 import { useHomeCaps } from "./caps";
+import { sessionOwnerOnly } from "./owner-only";
 
 interface RemovedLine {
   row: AgentRow;
@@ -47,6 +48,8 @@ export interface PermissionsState {
   rows: AgentRow[];
   failures: PermissionsSnapshot["failures"];
   truncated: boolean;
+  /** The access records folder isn't proven owner-only, so purposes and expiry aren't shown. */
+  recordsUntrusted?: boolean;
   removed: Record<string, RemovedLine>;
   busy: boolean;
 }
@@ -101,7 +104,14 @@ export function permissionsReducer(
         }
         if (!row.lines.some((l) => l.key === entry.line.key)) row.lines.push(entry.line);
       }
-      return { ...state, ...action.snapshot, rows, removed, status: "ready" };
+      return {
+        ...state,
+        ...action.snapshot,
+        recordsUntrusted: action.snapshot.recordsUntrusted === true,
+        rows,
+        removed,
+        status: "ready",
+      };
     }
     case "error":
       return { ...state, status: "error" };
@@ -362,6 +372,9 @@ export function usePermissions() {
         storage: session.storageUrl,
         webId: session.webId,
         typeIndex: locations,
+        // Purpose and expiry labels come from the records only when, as in History, the
+        // records folder is proven to be the owner's alone (sst-6c73).
+        recordsOwnerOnly: sessionOwnerOnly(session),
       });
       if (snapshot.rows.some((row) => row.kind === "group")) {
         try {

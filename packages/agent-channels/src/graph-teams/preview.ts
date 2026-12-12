@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
 import { digestBytes } from "@jeswr/agent-model";
 import { decodeEnvelopeObject } from "../envelope.js";
 import { ChannelParseError } from "../errors.js";
@@ -8,15 +9,18 @@ import {
   previewJson,
   previewObject,
   previewText,
+  withDestination,
   withSignedMessage,
 } from "../preview.js";
 import { TEAMS_CARD } from "../profiles.js";
 import type { Wire } from "../types.js";
 import { CARD_SCHEMA, CARD_TYPE, htmlFor } from "./card.js";
+import { id } from "./rest.js";
 
 /**
  * Closed world: one card with one text block, an HTML body that says exactly the same, and
  * the signed envelope (delivered to the recipient's agent), which is shown in full.
+ * The sending account and the chat the message is posted to come first.
  */
 export async function preview(wire: Wire): Promise<string> {
   const plan = previewJson(wire, "application/vnd.jeswr.teams-message+json", TEAMS_CARD.maxBytes);
@@ -65,5 +69,11 @@ export async function preview(wire: Wire): Promise<string> {
     throw new ChannelParseError("Teams preview body differs from its card");
   const data = previewObject(card.data);
   exactKeys(data, ["envelope"], "Teams card data");
-  return withSignedMessage(text, decodeEnvelopeObject(data.envelope), TEAMS_CARD.maxBytes);
+  return withDestination(
+    [
+      ["Microsoft Teams account", plan.account],
+      ["Microsoft Teams chat", id(plan.chat)],
+    ],
+    withSignedMessage(text, decodeEnvelopeObject(data.envelope), TEAMS_CARD.maxBytes),
+  );
 }

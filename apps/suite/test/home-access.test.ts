@@ -24,6 +24,6 @@ it("counts access across the full demo pod including nested Docs CRDT files", as
   }
   await mount(h(Probe));
   // NoteNest adds an app grant plus its public Client ID document and logo. The Groups &
-  // family seed's public-read groups folder adds three more public entries.
-  await expect.poll(() => access).toEqual({ apps: 2, people: 1, publicItems: 6 });
+  // family seed's public-read groups folder counts once with its contents (sst-5zxj).
+  await expect.poll(() => access).toEqual({ apps: 2, people: 1, publicItems: 4 });
 });

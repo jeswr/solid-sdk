@@ -1,4 +1,5 @@
 import type { CodeProvider } from "./CodeProvider.js";
+import { ensureDisposeSymbols } from "./disposeSymbols.js";
 import type { IssuerProvider } from "./IssuerProvider.js";
 import {
   CANCEL,
@@ -73,6 +74,7 @@ export class ReactiveFetchWorkerManager {
 
   async #interact(request: InteractionRequest, signal: AbortSignal): Promise<string> {
     if (request.kind === "code") {
+      ensureDisposeSymbols();
       using code = await this.#options.codeProvider.getCode(new URL(request.url), signal);
       if (code.value.length > MAX_URL_LENGTH) throw new Error("Authorization response too long");
       return code.value;

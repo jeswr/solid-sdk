@@ -94,6 +94,12 @@ export function PermissionNotices({ binding }: { binding: PermissionsBinding }) 
           Some access hasn't been checked yet. This list may be incomplete.
         </p>
       )}
+      {binding.recordsUntrusted && (
+        <p role="status" className="hm-permission-muted">
+          Your access records folder (settings/access-records/) couldn't be confirmed as private, so
+          purposes and end dates from it aren't shown.
+        </p>
+      )}
     </>
   );
 }

@@ -11,7 +11,10 @@ description: Use when compiling a runtime SHACL form, designing form descriptors
 Use `compileForm(dataset, namedShapeIri)` to admit shapes before displaying a form.
 It returns frozen descriptors. Use `validate`, then `build`, `serialize`, and `parse`
 for responses. Use `formToShapes` for designer writes, then compile the resulting
-shapes again. Import all six from `@jeswr/shacl-forms`.
+shapes again. Import them from `@jeswr/shacl-forms`. For one shape of a larger
+graph (a federation sector file), use `compileShape(dataset, namedShapeIri)`: it admits
+only that shape's own description and keeps the competing-target and implicit-class
+checks against the rest of the graph. Never hand-slice a graph before `compileForm`.
 
 - This is the generic P2 runtime, not a domain model. Domain model packages still
   use federation-codegen; never hand-write domain accessors or edit generated code.

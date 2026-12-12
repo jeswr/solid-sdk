@@ -3,10 +3,10 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
+import { createTypeIndex, findTolerant, type TypeIndex } from "@jeswr/pod-type-index";
 import { displayNameOf, type StorageClient, StorageError } from "@jeswr/storage-client";
 import type { TemplateApp } from "./builtins.js";
-import { copyTemplateImages } from "./images.js";
+import { copyTemplateImages, MAX_TEMPLATE_IMAGE_BYTES } from "./images.js";
 import { serializeTemplate, TEMPLATE_CLASS, type TemplateData, templateModel } from "./model.js";
 export interface UserTemplate {
   id: string;
@@ -46,23 +46,6 @@ export class TemplateAccessError extends Error {
 }
 function missing(error: unknown): boolean {
   return error instanceof StorageError && error.code === "not-found";
-}
-/** Definite "no usable index" outcomes. Anything else (network, timeout, 5xx, unknown) is
- * transient: it must surface, never lead to creating or registering a second collection. */
-function indexUnusable(error: unknown): boolean {
-  return (
-    error instanceof StorageError &&
-    ["not-found", "scope", "forbidden", "unsupported", "invalid-response", "not-rdf"].includes(
-      error.code,
-    )
-  );
-}
-/** A lookup that may have missed an existing registration (an unreadable or malformed index). */
-function indexDegraded(error: unknown): boolean {
-  return (
-    error instanceof StorageError &&
-    ["forbidden", "invalid-response", "not-rdf"].includes(error.code)
-  );
 }
 function validator(etag: string | null): string {
   if (!etag || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag))
@@ -152,18 +135,15 @@ export function createTemplateStore(options: {
   async function locate(create: boolean): Promise<string | undefined> {
     if (containerUrl) return containerUrl;
     const conventional = new URL("templates/", storage.root).href;
-    let registered: string[] = [];
     let untyped: string | undefined;
-    try {
-      registered = (await index?.find(TEMPLATE_CLASS)) ?? [];
-    } catch (error) {
-      // An absent, out-of-scope, forbidden or malformed index only means there is no usable
-      // entry: the conventional folder is still adopted (after verification). A transient
-      // failure surfaces so a registered collection is never missed and duplicated.
-      if (!indexUnusable(error)) throw error;
-      if (indexDegraded(error)) degraded = (error as StorageError).code;
-      registered = [];
-    }
+    // An absent, out-of-scope, forbidden or malformed index only means there is no usable
+    // entry: the conventional folder is still adopted (after verification). A transient
+    // failure surfaces so a registered collection is never missed and duplicated. A degraded
+    // lookup still reads the private index alone, so a collection registered there is used
+    // rather than an unregistered conventional folder (sst-6n0m).
+    const lookup = await findTolerant(index, TEMPLATE_CLASS);
+    const registered = lookup.locations;
+    if (lookup.degraded) degraded = lookup.degraded;
     for (const url of registered) {
       // A stale or foreign registration must not block the collection for good.
       try {
@@ -178,7 +158,12 @@ export function createTemplateStore(options: {
         if (missing(error)) continue;
         throw error;
       }
-      if (found.kind === "container" && found.url !== storage.root) return remember(found.url);
+      if (found.kind === "container" && found.url !== storage.root) {
+        // Registered in a readable index: this is a normal session for it, even when another
+        // index failed, so `ensure` re-asserts the registration as usual.
+        degraded = undefined;
+        return remember(found.url);
+      }
     }
     try {
       const found = await storage.head(conventional);
@@ -198,7 +183,14 @@ export function createTemplateStore(options: {
     }
     // Solid drops the creation type link (LWS keeps it, and names there are only hints), so a collection created while registration failed or
     // was unavailable has no marker: the conventional folder is adopted once verified.
-    if (untyped) return adopt(untyped);
+    if (untyped) {
+      if (create) return adopt(untyped);
+      // Read paths never fail on an unrelated (for example shared) folder named `templates/`:
+      // an unverified one is simply not used, and only a save reports it (sst-ygci).
+      return (await options.ensurePrivateAccess(untyped, { created: false }))
+        ? remember(untyped)
+        : undefined;
+    }
     if (!create) return undefined;
     try {
       createdUrl = (
@@ -399,15 +391,25 @@ export function createTemplateStore(options: {
               !new URL(url).hash &&
               (await storage.parentOf(url)) === source,
             read: async (url) => {
+              // Bounded: an oversized image is skipped (its reference is kept), never buffered.
+              const tooLarge = (error: unknown) =>
+                error instanceof StorageError && error.code === "payload-too-large";
               let image: Awaited<ReturnType<StorageClient["read"]>>;
               try {
-                image = await storage.read(url);
+                image = await storage.read(url, { maxBytes: MAX_TEMPLATE_IMAGE_BYTES });
               } catch (error) {
-                if (missing(error)) return undefined;
+                if (missing(error) || tooLarge(error)) return undefined;
+                throw error;
+              }
+              let bytes: Uint8Array;
+              try {
+                bytes = await image.bytes();
+              } catch (error) {
+                if (tooLarge(error)) return undefined;
                 throw error;
               }
               return {
-                data: (await image.bytes()).buffer as ArrayBuffer,
+                data: bytes.buffer as ArrayBuffer,
                 contentType: image.contentType ?? "application/octet-stream",
               };
             },

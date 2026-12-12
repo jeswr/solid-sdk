@@ -384,11 +384,21 @@ export function createPlacesRepository(
       )
         throw new Error("The pod returned an unexpected location");
       const etag = created.etag ?? (await head(assigned))?.etag ?? null;
-      await storage.write(assigned, await serialize(assigned), {
-        ifMatch: version(etag),
-        contentType: "text/turtle",
-        ...(signal ? { signal } : {}),
-      });
+      try {
+        await storage.write(assigned, await serialize(assigned), {
+          ifMatch: version(etag),
+          contentType: "text/turtle",
+          ...(signal ? { signal } : {}),
+        });
+      } catch (error) {
+        // A document whose subject names another location would be skipped on every load and
+        // never found again by name: remove it (conditionally, so no newer write is lost).
+        if (etag)
+          await storage.delete(assigned, { ifMatch: etag }).catch(() => {
+            /* Best effort; the original failure is reported. */
+          });
+        throw error;
+      }
       return assigned;
     } catch (error) {
       if (!(error instanceof StorageError && error.code === "conflict")) throw error;

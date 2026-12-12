@@ -21,28 +21,38 @@ a difference or parse refusal records `refused(preview-mismatch)` and a
 `tamper-suspected` audit outcome, like `wire-mismatch`.
 
 Preview strings preserve visible text and whitespace, with LF line endings. Where the
+wire names the provider-side destination (Matrix room, Teams chat, Discord channel,
+Mastodon instance, A2A/MCP endpoint), the preview starts with `Where it is sent:\n`, one
+`<label>: <identifier>` line per identifier exactly as the wire carries it, and a blank
+line, so the owner reads where the message goes before signing (sst-1ihp). Each
+identifier must be one visible, non-empty line. Email shows its destination as the `To:`
+line, and Direct as the signed message's `to`. Where the
 wire also delivers the signed envelope to the recipient's agent (email, Teams, native
 Matrix), the preview starts with `Signed message sent to the recipient's agent:\n`, the
 canonical JSON of the raw JWS payload on one line, then `\n\nWhat the recipient sees:\n`
 and the human text, so the owner approves everything that is sent, not only the summary.
-Human text containing either heading refuses, so it can't imitate the signed section.
+Human text containing any preview heading (including the destination heading) refuses,
+so it can't imitate a section; this also applies to footer-only channels.
 Any preview longer than the proposal record's 16384-character `renderedPreview` limit
 refuses. Character classes come from the runtime's Unicode tables, so run the proposer and
 the executor on the same Node version: otherwise a newly assigned emoji can preview on one
 side and refuse on the other, which the executor records as preview-mismatch.
-Proposals queued before this format change fail the executor's preview check
-(preview-mismatch); drain or re-propose them when deploying.
+Proposals queued before a preview format change (including the destination section)
+fail the executor's preview check (preview-mismatch, or wire-mismatch for Discord, whose
+wire gained the channel) before any mandate, approval, credential or provider work, and
+are never sent under the old digest. Drain or re-propose them under a new proposal ID
+when deploying; the owner approves the new digest.
 
 | Send family | Preview |
 | --- | --- |
 | MIME renderer, Gmail, Graph mail (including Workspace) | `To: <To header>\nSubject: <Subject header>\n\n<decoded text/plain>` (footer included, only decoded CRLF becomes LF), after the signed message. The HTML alternative must equal the renderer's HTML for that text and carrier; any header beyond the renderer's own (Cc, Bcc, Reply-To…) refuses |
-| Matrix | The signed message from the native envelope, then exact `content.body`. Content must be exactly `msgtype: m.text`, `body` and the envelope: edits, relations and formatted bodies refuse |
-| Signal/WhatsApp bridges | Exact `content.body` (bridges send no envelope; the body already includes every body value) |
-| Graph Teams | The signed message from the card data, then the card's single `TextBlock.text`. The HTML chat body must equal that text, escaped, plus the attachment marker; extra card, request or attachment fields refuse |
-| Mastodon | Exact `request.status`; the request must be exactly a `direct` status (no spoiler, poll or media) |
-| Discord | Exact `content`, LF, then the embed `footer.text`; no components, polls or mention changes |
+| Matrix | `Matrix room: <roomId>` and `Matrix transaction ID: <txnId>`, then the signed message from the native envelope, then exact `content.body`. Content must be exactly `msgtype: m.text`, `body` and the envelope: edits, relations and formatted bodies refuse |
+| Signal/WhatsApp bridges | The room and transaction ID as for Matrix, then exact `content.body` (bridges send no envelope; the body already includes every body value) |
+| Graph Teams | `Microsoft Teams account: <account>` and `Microsoft Teams chat: <chat>`, then the signed message from the card data, then the card's single `TextBlock.text`. The HTML chat body must equal that text, escaped, plus the attachment marker; extra card, request or attachment fields refuse |
+| Mastodon | `Mastodon instance: <origin>` and `Mastodon account: <sender>`, then exact `request.status` (which starts with the pinned recipient mention); the request must be exactly a `direct` status (no spoiler, poll or media) |
+| Discord | `Discord channel: <snowflake>`, then exact `content`, LF, then the embed `footer.text`; no components, polls or mention changes. The wire is `{ channel, request }` and only `request` is posted |
 | Direct | The signed message as canonical JSON, decoded from the JWS payload: native carriage has no human text, so the owner approves the message itself |
-| A2A, MCP | The signed message, then the human-text heading and `Carried over A2A to the endpoint the operator pinned:\n<endpoint>` (or `MCP`): the executor's supported layout, so the owner approves the message and where it goes |
+| A2A, MCP | `A2A endpoint the operator pinned: <endpoint>` (or `MCP`), then the signed message: the owner approves where it goes and exactly what the peer receives |
 
 All preview text refuses characters that render as nothing: controls, bidi and other
 format characters, default-ignorable code points (other variation selectors, Hangul
@@ -54,8 +64,9 @@ variation selector directly after a pictograph or keycap base, and a zero-width 
 only between pictographs. Markdown is not interpreted: Discord and Teams may render
 markup in the text differently from the plain preview.
 
-Reserved send scaffolds, including Slack, have no renderer or send capability yet.
-When implemented, their preview must decode the wire's visible text and footer.
+Reserved send scaffolds (Slack, Telegram, Bluesky) have no renderer or send capability
+yet. When implemented, their wire must name the destination and their preview must show
+it with `withDestination`, then decode the wire's visible text and footer.
 
 The root exports the shared legacy `BridgeMessage`, email projection helpers,
 `ChannelAdapter`, explicit-parser `InMemoryChannelAdapter`, `TokenProvider`, profile
@@ -520,6 +531,8 @@ pins select existing guild or bot-DM channels; sending never opens a user DM.
 Rendering verifies the signed proposal locally, emits a deterministic human summary
 in `content`, the configured J2 footer in `embeds[0].footer.text`, disabled mentions,
 and a provider-native nonce binding the signed proposal, rendered body and pinned destination.
+The wire is `{ channel, request }`: the channel is shown in the approval preview and is
+the URL path, and only the canonical `request` is posted.
 No signed envelope is transmitted. `resolveProposal(wire)` must retrieve the
 signed proposal from the executor's local outbox by digest so transmission can
 re-derive and check all approved bytes even after a process restart.

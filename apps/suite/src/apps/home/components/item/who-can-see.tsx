@@ -55,6 +55,7 @@ function PodAccess({
       storage: session.storageUrl,
       webId: session.webId,
       resource: url,
+      records: "skip",
       signal: controller.signal,
     }).then(
       (result) => {

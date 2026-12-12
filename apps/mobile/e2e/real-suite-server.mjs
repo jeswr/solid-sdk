@@ -8,6 +8,7 @@ import { request } from "node:http";
 import { createServer } from "node:https";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { CLIENT_ID, isCssClientDocumentRead, ORIGIN, PRIVATE_BODY } from "./real-suite-checks.ts";
 
 const requireCss = createRequire(
   new URL("../../../tools/storage-conformance/package.json", import.meta.url),
@@ -53,12 +54,6 @@ async function moduleState() {
   };
 }
 
-// An IP-literal host, not localhost: bundled builds refuse every localhost origin other than the
-// app's own https://localhost (SuiteWebViewClient.isOtherLocalOrigin), so CSS cannot share the name.
-export const ORIGIN = "https://127.0.0.1:8443";
-export const CLIENT_ID = `${ORIGIN}/.well-known/solid-client-id-mobile.jsonld`;
-export const PRIVATE_BODY = 'MOB-07 private resource\nExact bytes: quotes " and unicode café.\n';
-
 /** A private Unix socket backs the single IPv4-loopback TLS listener. No wildcard CSS port. */
 export async function startRealSuiteServer(tlsDir, progress = () => {}) {
   progress("load SDK and pinned CSS");
@@ -82,7 +77,8 @@ export async function startRealSuiteServer(tlsDir, progress = () => {}) {
     },
     (incoming, outgoing) => {
       if (incoming.url === "/.well-known/solid-client-id-mobile.jsonld") {
-        clientDocumentReads++;
+        // Only CSS's own dereference counts, never the browser's or this harness's (sst-vum9).
+        if (isCssClientDocumentRead(incoming.headers["user-agent"])) clientDocumentReads++;
         outgoing.writeHead(200, {
           "content-type": "application/ld+json",
           "access-control-allow-origin": "*",
@@ -202,7 +198,7 @@ export async function startRealSuiteServer(tlsDir, progress = () => {}) {
       cid.ok && (await cid.json()).client_id === CLIENT_ID,
       "Client document is not dereferenceable",
     );
-    // The self-check above is not CSS; count only reads after seeding.
+    // The self-check above is not CSS (and sends no node-fetch user agent); reset regardless.
     clientDocumentReads = 0;
     return {
       account,

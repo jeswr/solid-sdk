@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import {
   BUILTIN_TEMPLATES,
   type TemplateApp,
@@ -88,6 +89,8 @@ export function TemplatePicker({
       busy={busy}
       error={error}
       onRetry={() => setAttempt((value) => value + 1)}
+      // Only images in the signed-in storage load without a click; others show text (sst-lxmv).
+      allowPreviewImage={(url) => isWithinPodScope(session.storageUrl, url)}
       onChoose={(item) => {
         const template = templates.find((value) => value.id === item.id);
         if (!template) return;

@@ -1727,7 +1727,11 @@ export interface ClassWalkBudget {
 
 function sharedRead(shared: ClassWalkBudget | undefined): boolean {
   if (!shared) return true;
-  return Number.isSafeInteger(shared.limit) && ++shared.reads <= shared.limit;
+  // A caller-owned `reads` that is negative, fractional or non-finite (-Infinity would
+  // never exceed the limit) fails closed rather than disabling the shared bound.
+  if (!Number.isSafeInteger(shared.limit) || !Number.isSafeInteger(shared.reads)) return false;
+  if (shared.reads < 0) return false;
+  return ++shared.reads <= shared.limit;
 }
 
 /** SHACL class membership is rdf:type followed by rdfs:subClassOf* in the data. */

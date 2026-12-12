@@ -447,6 +447,10 @@
   border-radius: var(--radius-lg);
 }
 
+.ev-cover-load {
+  align-self: flex-start;
+}
+
 .ev-form[hidden] {
   display: none;
 }

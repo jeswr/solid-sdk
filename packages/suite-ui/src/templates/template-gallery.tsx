@@ -24,6 +24,12 @@ export interface TemplateGalleryProps {
   busy?: boolean;
   error?: string | undefined;
   onRetry?: (() => void) | undefined;
+  /**
+   * Whether a preview image may load without a click: only images in the viewer's own storage
+   * should pass. Any other image (a third-party host could log the viewer's address) is never
+   * requested; the card shows its text preview instead. Without this prop no image loads.
+   */
+  allowPreviewImage?: ((url: string) => boolean) | undefined;
 }
 export function TemplateGallery({
   open,
@@ -35,6 +41,7 @@ export function TemplateGallery({
   busy,
   error,
   onRetry,
+  allowPreviewImage,
 }: TemplateGalleryProps) {
   const [category, setCategory] = useState("");
   const [source, setSource] = useState("all");
@@ -159,7 +166,10 @@ export function TemplateGallery({
           }}
         >
           {filtered.map((item, index) => {
-            const image = !!item.previewImage && /^https?:\/\//.test(item.previewImage);
+            const image =
+              !!item.previewImage &&
+              /^https?:\/\//.test(item.previewImage) &&
+              !!allowPreviewImage?.(item.previewImage);
             return (
               <li key={item.id} className="su-template-card">
                 <button

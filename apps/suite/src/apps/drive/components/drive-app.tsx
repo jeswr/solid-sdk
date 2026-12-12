@@ -20,6 +20,7 @@ import { DriveFocusBoundary } from "../state/app-focus";
 import { DriveProvider, DriveRootDiscoveryError, useDrive } from "../state/drive-context";
 import { claimPurge } from "../state/purge-marker";
 import { DriveUiProvider, errorMessage, reportFailure, useDriveUi } from "../state/ui";
+import { dropHistory } from "../state/versions";
 import { DetailsPane } from "./details";
 import { DriveDialogs } from "./dialogs";
 import { DownloadDock } from "./download-dock";
@@ -48,6 +49,10 @@ function DriveChrome({ children }: { children: ReactNode }) {
             reportFailure(error, "Couldn't delete an expired Trash item", client, invalidate);
           if (result.done.length > 0)
             console.debug(`Drive purged ${result.done.length} expired items`);
+          return dropHistory(
+            { client, driveRoot },
+            result.done.map((entry) => entry.url),
+          );
         },
         (error: unknown) =>
           reportFailure(error, "Couldn't finish clearing expired Trash", client, invalidate),

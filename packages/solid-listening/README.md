@@ -258,8 +258,10 @@ What stays in the app, because the generator cannot express it:
   reads one exact datatype per field and drops ambiguous values; aliases are capped at
   four and are migrated away on write.
 - **Playlist entries**: blank `schema:ListItem` nodes with `schema:position` and
-  `schema:item`. Generated wrappers address named subjects only, and composite links hold
-  one child, not an ordered collection.
+  `schema:item`. The generator's ordered collections (federation-codegen README,
+  "Ordered collections") cover this `{ position, value }` encoding, but they mint and
+  require named same-document items and reject blank-node items, so adopting them would
+  change the playlist documents the app has always written.
 - **Instant allocation**: reusing a play's private instant and detaching shared ones.
 - **`media:msPlayed` writes**: the generated `xsd:integer` writer drops integers above
   `Number.MAX_SAFE_INTEGER`, which the app has always written exactly.

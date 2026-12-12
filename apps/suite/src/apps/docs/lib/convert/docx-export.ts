@@ -23,6 +23,7 @@ import {
   TextRun,
   WidthType,
 } from "docx";
+import { imageAlignment, imageCaption } from "../editor/image-figure";
 import { validLink } from "../editor/logic";
 import {
   colourHex,
@@ -309,6 +310,16 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
           break;
         case "image": {
           const alt = String(node.attrs?.alt ?? "");
+          const align = imageAlignment(node.attrs?.textAlign);
+          const aligned = align
+            ? {
+                alignment: {
+                  left: AlignmentType.LEFT,
+                  center: AlignmentType.CENTER,
+                  right: AlignmentType.RIGHT,
+                }[align],
+              }
+            : {};
           try {
             const image = await readImage(String(node.attrs?.src ?? ""));
             const rawWidth = String(node.attrs?.width ?? "100%");
@@ -316,6 +327,7 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
               ? (PAGE_WIDTH * Math.min(100, Math.max(1, Number.parseFloat(rawWidth)))) / 100
               : Math.min(PAGE_WIDTH, Math.max(1, Number(rawWidth)));
             addParagraph({
+              ...aligned,
               children: hyperlink(node.attrs?.link?.href, [
                 new ImageRun({
                   data: image.data,
@@ -326,8 +338,15 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
               ]),
             });
           } catch {
-            addParagraph({ children: [new TextRun(`[Image unavailable: ${alt}]`)] });
+            addParagraph({
+              ...aligned,
+              children: [new TextRun(`[Image unavailable: ${alt}]`)],
+            });
           }
+          // A caption follows its image as an italic paragraph with the same alignment.
+          const caption = imageCaption(node.attrs?.caption);
+          if (caption)
+            addParagraph({ ...aligned, children: [new TextRun({ text: caption, italics: true })] });
           break;
         }
         case "table": {

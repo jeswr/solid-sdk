@@ -33,6 +33,11 @@ restricts discovery and excluded documents are never fetched (no request at all 
 applies). On Solid, code that writes private data must use `sources: ["private"]`; a document the profile also lists publicly is `public`. On LWS only `"lws-search"` applies, so a private-only restriction returns `[]` ("not applicable", not "unregistered"): do not use it there. The private index is
 unlisted, not access-controlled: `source` only names the asserting document.
 
+For an app collection located through the index with a conventional fallback, use
+`findTolerant(index, classIri)` and the shared `isIndexUnusable`/`isIndexDegraded` classifiers
+instead of copying them: it rethrows transient errors, and on a degraded lookup re-reads the
+private index and LWS search alone and reports `degraded` (register nothing in that session).
+
 Find all requested classes with one request per Solid document. Accept legacy namespace aliases,
 return scoped instances and containers, and avoid container crawling. Unregister requires an exact
 location; preserve unrelated registrations/annotations and reject ambiguous registrations.

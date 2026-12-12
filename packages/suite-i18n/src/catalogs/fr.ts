@@ -180,6 +180,10 @@ export const fr = {
       "session-elsewhere":
         "Une session Solid mémorisée est toujours active dans ce navigateur. Connectez-vous avec le WebID de ce compte ou déconnectez-vous dans l'onglet qui l'utilise.",
       "in-progress": "Une connexion est déjà en cours.",
+      "locked-out":
+        "Trop de tentatives de déverrouillage. Déverrouillez votre appareil avec son code, puis réessayez.",
+      "storage-full":
+        "Cet appareil conserve trop de connexions enregistrées. Déconnectez-vous de ce compte, puis reconnectez-vous.",
       "invalid-identity":
         "Ce compte a besoin d'un WebID et d'un stockage de pod pour utiliser Solid Suite.",
       failed: "Connexion impossible. Veuillez réessayer.",

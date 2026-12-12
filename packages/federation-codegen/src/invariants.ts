@@ -9,7 +9,7 @@ import {
   validateConstraintTerm,
 } from "@jeswr/model-runtime";
 import type { Term } from "@rdfjs/types";
-import { AdmissionError } from "./admission.js";
+import { AdmissionError, type AdmissionViolation } from "./admission.js";
 import { Graph, RDF, RDFS, SH, XSD } from "./rdf.js";
 import {
   enumValues,
@@ -77,8 +77,18 @@ export interface ShapeInvariants {
   consumed: Set<string>;
 }
 
-/** Parse the ORIGINAL graph at each call, independently of the compiled manifest. */
-export function shapeInvariants(shapes: NormalizedShapes): ShapeInvariants {
+/**
+ * Parse the ORIGINAL graph at each call, independently of the compiled manifest.
+ *
+ * `propertyViolations` collects each property-level `sh:hasValue` rejection instead of
+ * throwing it, so admission can report it next to every other diagnostic (sst-mrmf).
+ * Undefined (the default) throws, as every compile and fidelity path needs. Structural
+ * rejections of the logical graph always throw.
+ */
+export function shapeInvariants(
+  shapes: NormalizedShapes,
+  propertyViolations?: AdmissionViolation[],
+): ShapeInvariants {
   const graph = new Graph(shapes.quads);
   const consumed = new Set<string>();
   const byClass = new Map<string, EntityInvariant[]>();
@@ -232,7 +242,14 @@ export function shapeInvariants(shapes: NormalizedShapes): ShapeInvariants {
       for (const source of propertySources(c))
         if (graph.objects(source.shapeIri, `${SH}hasValue`).length > 1)
           reject(source.shapeIri, "expected one sh:hasValue");
-      propertyHasValue(c);
+      if (!propertyViolations) propertyHasValue(c);
+      else
+        try {
+          propertyHasValue(c);
+        } catch (error) {
+          if (!(error instanceof AdmissionError)) throw error;
+          propertyViolations.push(...error.violations);
+        }
     }
   }
   return { byClass, consumed };

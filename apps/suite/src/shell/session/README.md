@@ -100,7 +100,16 @@ confined to that account's storage origin.
 On native builds the backend passes pod-auth `refreshTokens`, suite-native's adapter over the
 `SuiteSecureStore` plugin (loaded lazily on first use). The web keeps IndexedDB. The token is
 gated behind Face ID, a fingerprint or the passcode when the device supports user presence and
-the `suite:native-unlock` preference is `on` (default off; no settings toggle exists yet).
+the native unlock preference is on (default off). The preference lives in the native plugin, not
+in `localStorage`, and native code gates every write while it is on, so a page script cannot
+downgrade it; turning it off asks the device owner to confirm (sst-72th). `nativeUnlock()` and
+`setNativeUnlock(enabled)` are the backend's API for a Settings toggle (none ships yet); a change
+re-gates the tokens held in memory at once.
+
+Signing out of an account whose grant stayed locked asks to unlock it first, because pod-auth
+purges a grant it cannot read without revoking it at the issuer. A refused unlock keeps the
+grant and returns a persistent notice (`lockedSignOut`, sst-htgg). Cancelling a sign-in
+dismisses its repeated unlock prompt, and a platform lockout fails with `locked-out` (sst-nmgf).
 
 A refused unlock (`cancelled`, `background`, `lockout`) during a restore is swallowed by
 pod-auth's account manager, so that account stays remembered but not live and nothing is signed

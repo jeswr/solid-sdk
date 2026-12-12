@@ -23,7 +23,11 @@ export interface InboxReaderOptions extends ClientTransportOptions {
   clock?: () => number;
   /** Maximum direct children to read, in listing order (default 50). */
   maxItems?: number;
-  /** Called when a listing holds more eligible children than `maxItems`, so the rest were not read. */
+  /**
+   * Called when a listing was truncated, so some children were not read: it holds more eligible
+   * children than `maxItems`, or the listing exceeded its byte budget (then `listed` counts only
+   * the children parsed before the cut).
+   */
   onTruncated?: (listed: number, read: number) => void;
   /** Preserve readable documents with no identifiable activity subject. */
   includeUnknownActivities?: boolean;
@@ -95,6 +99,7 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
         error instanceof RdfFetchError &&
         ((error.status === undefined && error.contentType !== undefined) || error.status === 404)
       ) {
+        if (budget.truncated) options.onTruncated?.(0, 0);
         return { notifications: [], members: [], truncated: budget.truncated };
       }
       throw error;
@@ -103,7 +108,9 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
     const allMembers = containerMembers(inboxUrl, container.dataset);
     const eligible = allMembers.filter((member) => !isReadMarker(member));
     const members = eligible.slice(0, maxItems);
-    if (eligible.length > members.length) options.onTruncated?.(eligible.length, members.length);
+    // A byte-budget cut also leaves unread children, though `listed` is then only a lower bound.
+    if (budget.truncated || eligible.length > members.length)
+      options.onTruncated?.(eligible.length, members.length);
     const items: InboxNotification[] = [];
     let next = 0;
     await Promise.all(

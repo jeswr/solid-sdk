@@ -78,7 +78,10 @@ type Phase =
  * LoginController seam. Presentation/auth chrome — no RDF data model (the WebID is
  * an identity, surfaced via the `.webId` accessor + the `session-change` event).
  * Set `webid-label` / `webIdLabel` to customize the sign-in field's visible and
- * accessible label (default "Your WebID"). The value is rendered as text, never HTML.
+ * accessible label (default "Your WebID"). Set `subtitle` and `add-account-label`
+ * (`addAccountLabel`) to replace the prompt's other copy that names the WebID (defaults
+ * "Sign in with your Solid identity (WebID)." and "Use a different WebID"), so a host whose
+ * voice rules avoid the term can reword every string. Values are rendered as text, never HTML.
  *
  * @summary Solid WebID login panel with silent session restore.
  * @slot - Content shown in the signed-in state (e.g. account links).
@@ -122,6 +125,9 @@ export class JeswrLoginPanel extends LitElement {
     // Optional pre-filled WebID for the input (e.g. a deep-link).
     initialWebId: { type: String, attribute: "initial-webid" },
     webIdLabel: { type: String, attribute: "webid-label", reflect: true },
+    // Prompt copy that names the WebID; hosts may reword it (rendered as text).
+    subtitle: { type: String, reflect: true },
+    addAccountLabel: { type: String, attribute: "add-account-label", reflect: true },
     // Whether to attempt silent restore on connect. Default TRUE (the suite
     // invariant). A custom converter (NOT the plain Boolean type) so the attribute
     // behaves intuitively for HTML authors: `auto-restore="false"` (or "0"/"off")
@@ -155,6 +161,10 @@ export class JeswrLoginPanel extends LitElement {
   declare initialWebId: string;
   /** Sign-in field label, rendered as text (default "Your WebID"). Reflected to `webid-label`. */
   declare webIdLabel: string;
+  /** Prompt line under the heading, rendered as text (default "Sign in with your Solid identity (WebID)."). */
+  declare subtitle: string;
+  /** Text of the "add account" link button, rendered as text (default "Use a different WebID"). Reflected to `add-account-label`. */
+  declare addAccountLabel: string;
   /** Attempt silent restore on connect (default true). */
   declare autoRestore: boolean;
   /** Optional heading copy (default "Sign in"). */
@@ -448,6 +458,8 @@ export class JeswrLoginPanel extends LitElement {
     super();
     this.initialWebId = "";
     this.webIdLabel = "Your WebID";
+    this.subtitle = "Sign in with your Solid identity (WebID).";
+    this.addAccountLabel = "Use a different WebID";
     this.autoRestore = true;
     this.heading = "Sign in";
     this._phase = "idle";
@@ -725,7 +737,7 @@ export class JeswrLoginPanel extends LitElement {
       this._showInput || accounts.length === 0 || this._webIdInput.trim().length > 0;
     return html`
       <h2 part="heading">${this.heading}</h2>
-      <p class="subtle">Sign in with your Solid identity (WebID).</p>
+      <p class="subtle">${this.subtitle}</p>
       ${
         accounts.length > 0
           ? html`
@@ -747,7 +759,7 @@ export class JeswrLoginPanel extends LitElement {
                   this._showInput = true;
                 }}
               >
-                Use a different WebID
+                ${this.addAccountLabel}
               </button>
             `
           : nothing
