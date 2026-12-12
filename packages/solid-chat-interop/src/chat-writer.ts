@@ -12,9 +12,10 @@ import {
   IDLE,
   MAX_RECOVERY_BYTES,
   planRepair,
+  planReset,
   RedactionIssueError,
   type RepairField,
-  readRecoveryValue,
+  readRecoveryRecord,
   recoveryTurtle,
   resultHash,
 } from "./archive-recovery.js";
@@ -53,7 +54,7 @@ export interface ChatPodPort {
   /** True only when the resource's effective access (its own ACL, or the ancestor's it
    * inherits) is proven to grant every mode to the owner alone. False or a rejection when it
    * is shared or cannot be proven. Optional: without it {@link ChatWriter.migrateRedaction}
-   * does not audit access (sst-3aca). */
+   * does not audit access (sst-3aca). Required for recovery inspection and reset. */
   verifyOwnerOnly?(url: string): Promise<boolean>;
 }
 
@@ -111,7 +112,7 @@ export type ChatRedactionIssue =
   | "request-failed"
   /** A redacted copy left by a replay or a concurrent run does not match. */
   | "copy-mismatch"
-  /** A run of equal timestamps too large to redact as under any stored order. */
+  /** A timestamp tie exceeds the ordering budget or has lost context during reset. */
   | "unverified"
   /** A recovery plan could not be verified, started, resumed or completed. */
   | "unconverged"
@@ -144,9 +145,9 @@ export interface ChatRedactionReport {
   /** Conversations or messages that could not be checked or fixed (unreadable, malformed,
    * no ETag, or a failed request). The run carries on past them; fix and run again. */
   failed: number;
-  /** Conversations with a run of equal-timestamp messages too large to redact as under any
-   * stored order (also counted in `failed`, so a run is never clean). Their PEM blocks and
-   * stored neighbours are checked, other cross-message secrets may remain: check by hand. */
+  /** Conversations with timestamp ties requiring owner review. This includes
+   * oversized runs and any tie in a fresh repair after an explicit reset.
+   * Also counted in `failed` because cross-message secrets may remain. */
   unverified: number;
   /** Messages moved onto a redacted copy that another message of the same conversation
    * produced in this run: two legacy messages that differed only in a secret are now one.
@@ -209,11 +210,31 @@ export function ownerOnlyChatAcl(acl: string, target: string, owner: string): St
   return store;
 }
 
+export type ChatRepairPendingReason = "repair-required" | "reset-required";
+
+/** Durable owner-only audit entry. No raw WebID, validator, URL or chat text. */
+export interface ChatRepairReset {
+  readonly action: "reset";
+  readonly at: string;
+  readonly ownerHash: string;
+  readonly previousHash: string;
+  readonly sourceHash: string;
+}
+
+/** Only the owner's inspection API exposes the pending record's strong ETag. */
+export type ChatRepairStatus =
+  | { state: "idle"; audit: readonly ChatRepairReset[] }
+  | { state: ChatRepairPendingReason; etag: string; audit: readonly ChatRepairReset[] };
+
 /** The conversation has unfinished archive edits. Saving can be retried after repair. */
 export class ChatRepairPendingError extends Error {
   readonly code = "CHAT_REPAIR_PENDING";
-  constructor() {
-    super("Chat repair pending. Run migrateRedaction() before retrying save().");
+  constructor(readonly reason: ChatRepairPendingReason = "repair-required") {
+    super(
+      reason === "reset-required"
+        ? "Chat repair is stale. The owner can review it with inspectRedactionRecovery() and use resetRedactionRecovery() before running migrateRedaction()."
+        : "Chat repair pending. Run migrateRedaction() before retrying save().",
+    );
     this.name = "ChatRepairPendingError";
   }
 }
@@ -346,7 +367,15 @@ export class ChatWriter {
       // Keep that and any underlying port error out of capture diagnostics.
       throw new Error("Cannot save because the chat repair status could not be verified.");
     });
-    if (recovery && recovery.value !== IDLE) throw new ChatRepairPendingError();
+    if (recovery && recovery.value !== IDLE) {
+      // Only inspect the transcript on a blocked save. A read failure is no
+      // evidence that the owner should give up the original recovery context.
+      const reason = await this.pendingRepair(url, conversation.conversationId, recovery).then(
+        ({ state }) => state,
+        () => "repair-required" as const,
+      );
+      throw new ChatRepairPendingError(reason);
+    }
     for (const container of [this.base, `${this.base}${conversation.provider}/`, url]) {
       const containerStore = new Store();
       // Container infrastructure is not part of the canonical message model.
@@ -525,6 +554,117 @@ export class ChatWriter {
     return { conversations };
   }
 
+  /** Inspect one conversation, including the validator needed for explicit
+   * reset. Only expose this result to the authenticated owner. */
+  async inspectRedactionRecovery(
+    provider: ChatProvider,
+    conversationId: string,
+  ): Promise<ChatRepairStatus> {
+    const url = this.conversationUrl(provider, conversationId);
+    try {
+      await this.requireOwnerOnly(url);
+      const record = await this.readRecovery(`${url}_redaction.ttl`, false);
+      if (!record || record.value === IDLE) return { state: "idle", audit: record?.audit ?? [] };
+      const { state } = await this.pendingRepair(url, conversationId, record);
+      return { state, etag: record.etag, audit: record.audit };
+    } catch {
+      throw new Error("Cannot verify owner-only chat recovery status.");
+    }
+  }
+
+  /**
+   * Explicitly abandon an unresolvable plan after owner review. The historical
+   * context of edited fields may be lost. One conditional PUT preserves the
+   * audit and starts a new repair. Run migrateRedaction() before saving again.
+   */
+  async resetRedactionRecovery(
+    provider: ChatProvider,
+    conversationId: string,
+    options: { ifMatch: string },
+  ): Promise<ChatRepairReset> {
+    const url = this.conversationUrl(provider, conversationId);
+    const ifMatch = options?.ifMatch;
+    if (!strongEtag(ifMatch))
+      throw new TypeError("Chat recovery reset requires a strong If-Match.");
+    const resource = `${url}_redaction.ttl`;
+    try {
+      await this.requireOwnerOnly(url);
+      const record = await this.readRecovery(resource, true);
+      if (!record || record.value === IDLE || record.etag !== ifMatch)
+        throw new RedactionIssueError("unconverged");
+      const { state, loaded } = await this.pendingRepair(url, conversationId, record);
+      if (state !== "reset-required") throw new RedactionIssueError("unconverged");
+      const { fields, scope, stored, metadata } = loaded;
+      if (metadata.document) await this.requireOwnerOnly(metadata.metadataUrl);
+      for (const entry of stored) await this.requireOwnerOnly(entry.resource);
+
+      // Validate a fresh projection and every conditional write before giving
+      // up the previous plan. No message, metadata or ACL changes on reset.
+      const entry: ChatRepairReset = {
+        action: "reset",
+        at: new Date().toISOString(),
+        ownerHash: await digest(this.owner),
+        previousHash: await digest(JSON.stringify([ifMatch, record.value, record.audit])),
+        sourceHash: await resultHash(scope, fields),
+      };
+      const audit = [...record.audit, entry];
+      const plan = await planReset(url, scope, fields, metadata.captureWritten, audit);
+      const metadataBody = await this.prepareMetadata(metadata, plan.targets[0]?.text ?? "");
+      if (metadataBody !== undefined && !strongEtag(metadata.document?.etag)) throw missingEtag();
+      if (plan.changes.some((i) => !strongEtag(fields[i]?.etag))) throw missingEtag();
+      if (stored.some((entry, i) => invalidLiterals(entry, plan.targets[i + 1]?.text)))
+        throw new RedactionIssueError("invalid");
+      await this.prepareMessages(url, stored, plan.changes, plan.targets);
+      // Preparation may take time. Recheck access and the requested version
+      // immediately before CAS. Never retry a conflict on a different version.
+      await this.requireOwnerOnly(url);
+      const current = await this.readRecovery(resource, true);
+      if (
+        current?.etag !== ifMatch ||
+        current.value !== record.value ||
+        JSON.stringify(current.audit) !== JSON.stringify(record.audit)
+      )
+        throw new RedactionIssueError("unconverged");
+      await this.beginRecovery(resource, plan.value, current, false, audit);
+      return entry;
+    } catch {
+      // A lost acknowledgement may mean the reset already landed.
+      throw new Error("Chat recovery reset refused or unconfirmed. Inspect recovery again.");
+    }
+  }
+
+  private async requireOwnerOnly(url: string) {
+    if (this.pod.webId !== this.owner || (await this.pod.verifyOwnerOnly?.(url)) !== true)
+      throw new RedactionIssueError("not-owner-only");
+  }
+
+  /** Only a deterministic failure of a recognized pending program, after a
+   * complete read, can justify a reset. Never infer staleness from port errors. */
+  private async pendingRepair(url: string, id: string, record: RecoveryDocument) {
+    const loaded = await this.loadConversation(
+      { url, id },
+      () => {
+        throw new RedactionIssueError("unreadable");
+      },
+      true,
+    );
+    if (!loaded) throw new RedactionIssueError("unreadable");
+    const { scope, fields, metadata } = loaded;
+    try {
+      const plan = await planRepair(url, scope, fields, metadata.captureWritten, record.value);
+      if ("expected" in plan && plan.value !== record.value)
+        await recoveryTurtle(`${url}_redaction.ttl`, plan.value, record.audit);
+      return { state: "repair-required" as const, loaded };
+    } catch (error) {
+      if (
+        !(error instanceof RedactionIssueError) ||
+        (error.issue !== "unconverged" && error.issue !== "copy-mismatch")
+      )
+        throw error;
+      return { state: "reset-required" as const, loaded };
+    }
+  }
+
   /**
    * Owner-run repair for chats stored before every save path redacted (sst-5ax.39).
    * Redacts each conversation as a whole, like {@link ChatWriter.save}: the title and all
@@ -596,11 +736,7 @@ export class ChatWriter {
       // in a different literal (e.g. a task title or a later writer's summary).
       let refused = false;
       for (const [i, entry] of stored.entries()) {
-        if (
-          entry.extraLiterals.length &&
-          (plan.targets[i + 1]?.text !== entry.message.text ||
-            entry.extraLiterals.some((text) => redactSecrets(text) !== text))
-        ) {
+        if (invalidLiterals(entry, plan.targets[i + 1]?.text)) {
           failed(entry.resource, "invalid");
           refused = true;
         }
@@ -705,7 +841,7 @@ export class ChatWriter {
             ) ||
             !(await this.replace(
               recoveryUrl,
-              await recoveryTurtle(recoveryUrl, IDLE),
+              await recoveryTurtle(recoveryUrl, IDLE, recovery.audit),
               recovery.etag,
             ))
           )
@@ -729,11 +865,7 @@ export class ChatWriter {
       if (creating && chatPortStatus(error) === 404) return { acl, expected };
       throw new RedactionIssueError("unconverged");
     }
-    if (
-      current.size !== expected.size ||
-      ![...expected].every((q) => current.has(q)) ||
-      (!creating && this.pod.verifyOwnerOnly && (await this.pod.verifyOwnerOnly(url)) !== true)
-    )
+    if (current.size !== expected.size || ![...expected].every((q) => current.has(q)))
       throw new RedactionIssueError("unconverged");
     return { acl, expected: undefined };
   }
@@ -749,9 +881,15 @@ export class ChatWriter {
     if (!strongEtag(raw.etag)) throw new RedactionIssueError("missing-etag", url);
     if (raw.body.length > MAX_RECOVERY_BYTES) throw new RedactionIssueError("unconverged", url);
     try {
-      await this.recoveryAcl(url, false);
-      const { dataset } = await this.parseDocument(url, raw);
-      return { value: readRecoveryValue(url, dataset), etag: raw.etag };
+      // Keep a live access check on every save, including for an unchanged
+      // IDLE validator. The ACL and effective permissions can change separately.
+      const [{ dataset }, , owned] = await Promise.all([
+        this.parseDocument(url, raw),
+        this.recoveryAcl(url, false),
+        this.pod.verifyOwnerOnly ? this.pod.verifyOwnerOnly(url) : true,
+      ]);
+      if (owned !== true) throw new RedactionIssueError("unconverged");
+      return { ...readRecoveryRecord(url, dataset), etag: raw.etag };
     } catch {
       throw new RedactionIssueError("unconverged", url);
     }
@@ -762,9 +900,10 @@ export class ChatWriter {
     value: string,
     current: RecoveryDocument | undefined,
     dryRun: boolean,
+    audit: readonly ChatRepairReset[] = current?.audit ?? [],
   ): Promise<RecoveryDocument | undefined> {
-    if (current?.value === value) return current;
-    const body = await recoveryTurtle(url, value);
+    if (current?.value === value && current.audit === audit) return current;
+    const body = await recoveryTurtle(url, value, audit);
     if (current) {
       if (dryRun) return;
       if (!(await this.replace(url, body, current.etag)))
@@ -791,7 +930,8 @@ export class ChatWriter {
         throw new RedactionIssueError("unconverged");
     }
     const saved = await this.readRecovery(url, true);
-    if (saved?.value !== value) throw new RedactionIssueError("unconverged");
+    if (saved?.value !== value || JSON.stringify(saved.audit) !== JSON.stringify(audit))
+      throw new RedactionIssueError("unconverged");
     return saved;
   }
   /** Read a conversation for repair. Undefined
@@ -799,17 +939,20 @@ export class ChatWriter {
    * read: the redaction would then lack that message's context (a PEM END, a token's other
    * half), so nothing in the conversation is written until it can be read (sst-0ruv N9). */
   private async loadConversation(
-    candidate: { id: string; url: string; provider: string },
+    candidate: { id: string; url: string },
     failed: (url: string, issue: ChatRedactionIssue) => void,
+    strict = false,
   ) {
     let children: { url: string; isContainer: boolean }[];
     try {
-      children = await this.children(candidate.url);
+      children = strict ? await this.pod.list(candidate.url) : await this.children(candidate.url);
     } catch {
       failed(candidate.url, "unreadable");
       return undefined;
     }
     const hasRecovery = children.some((child) => child.url === `${candidate.url}_redaction.ttl`);
+    const listedMetadata =
+      strict && children.some((child) => child.url === `${candidate.url}_conversation.ttl`);
     children = children.filter((child) => isMessageChild(candidate.url, child));
     const stored: StoredMessage[] = [];
     let incomplete = false;
@@ -818,7 +961,7 @@ export class ChatWriter {
         stored.push(await this.readStoredMessage(candidate.url, child.url));
       } catch (error) {
         // Deleted since listing, for example by a concurrent migration.
-        if (chatPortStatus(error) === 404) continue;
+        if (!strict && chatPortStatus(error) === 404) continue;
         failed(child.url, readIssue(error));
         incomplete = true;
       }
@@ -832,6 +975,7 @@ export class ChatWriter {
       metadataIssue = issue;
       failed(url, issue);
     });
+    if (listedMetadata && !metadata.document) throw new RedactionIssueError("unreadable");
     if (incomplete) return undefined;
     const fields: RepairField[] = [
       {
@@ -1147,6 +1291,14 @@ interface StoredMessage {
   extraLiterals: string[];
 }
 
+function invalidLiterals(entry: StoredMessage, target: string | undefined) {
+  return (
+    entry.extraLiterals.length > 0 &&
+    (target !== entry.message.text ||
+      entry.extraLiterals.some((text) => redactSecrets(text) !== text))
+  );
+}
+
 let savedLiteralPredicates: ReadonlySet<string> | undefined;
 /** The literal predicates a saved message carries, read off a message the writer builds, so
  * the set follows the writer rather than a hand-kept list. */
@@ -1193,6 +1345,7 @@ interface MigrationMetadata {
 interface RecoveryDocument {
   value: string;
   etag: string;
+  audit: readonly ChatRepairReset[];
 }
 
 function strongEtag(etag?: string): etag is string {

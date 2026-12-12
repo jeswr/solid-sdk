@@ -188,9 +188,16 @@ partial saves can be replayed safely.
 
 Before any writes, `save` checks the conversation's `_redaction.ttl` directly.
 An unfinished repair raises the exported `ChatRepairPendingError` with code
-`CHAT_REPAIR_PENDING`. Run `migrateRedaction()` and retry the save after the
-repair finishes. The check is local to this conversation. An unreadable or
-untrusted recovery record also stops the save.
+`CHAT_REPAIR_PENDING`. Hosts can use its `reason` to direct the owner to the
+[recovery procedure](#resetting-a-stale-repair). A `repair-required` result calls
+for running `migrateRedaction()` before retrying the save. A `reset-required`
+result calls for owner review of a stale repair. Neither reason authorizes an
+automatic reset. An unreadable or untrusted recovery record also stops the save.
+
+The check is local to this conversation. An absent record costs one read.
+For an existing record, parsing and the two live access checks run concurrently.
+The writer checks access even when the ETag of a completed record is unchanged.
+Only a pending record triggers a conversation read to distinguish the two reasons.
 
 `list` returns `{conversations, nextCursor?}`, ordered by ascending conversation URL.
 Pass the exclusive URL cursor back with the same provider/since filters. `since`
@@ -465,7 +472,7 @@ What the repair guarantees, and what it does not:
   container. The writer installs the dedicated WAC ACL first, uses
   `If-None-Match: *` to create the record, then reads it back and verifies its ACL,
   contents and strong ETag. The record contains hashes, offsets into the original
-  fields, marker numbers and the tie verification flag. It holds no message text,
+  fields, marker numbers, verification flags and any reset history. It holds no message text,
   title, account, raw ETag or destination URL. The hashes bind outstanding edits to
   the original resource bytes and the expected result to this conversation.
   Ports accepting a caller-supplied `If-None-Match: *` on recovery ACL creation
@@ -489,7 +496,10 @@ What the repair guarantees, and what it does not:
 - **Refusal.** If the inputs cannot produce a stable result, the recovery record
   cannot be trusted, or a necessary record would exceed 256 KiB of Turtle or
   32,768 offset and marker integers, both modes report a failure before editing
-  the conversation. `unconverged` calls for checking the conversation and its
+  the conversation. Membership costs 16 hex characters per distinct source or
+  destination ID. That alone fills 256 KiB at 16,384 IDs, and scripts, audit
+  history and Turtle overhead lower the practical limit.
+  `unconverged` calls for checking the conversation and its
   recovery record, including any concurrent edits. A dry run makes no writes and
   cannot predict later request failures or races. A write conflict, failed
   verification or failed completion write keeps the run from reporting clean.
@@ -564,6 +574,54 @@ is safe. The real run needs the optional `ChatPodPort.delete(url, { ifMatch })`;
 not. Delete must reject an ETag mismatch with status 412, and the server must delete the
 resource's ACL with it, as Solid servers do. `solid-capture redact-archive [--dry-run]` in
 `@jeswr/agent-session-capture` runs it with the owner's MCP configuration.
+
+### Resetting a stale repair
+
+First retry `migrateRedaction()`. If another app edited or deleted an original
+message, or a legacy v1 record lost its validators, the previous plan may no
+longer be verifiable. The owner can inspect that conversation using its stored
+ID and a port with `verifyOwnerOnly`.
+
+```ts
+const status = await writer.inspectRedactionRecovery(provider, conversationId);
+```
+
+The result contains `state` (`idle`, `repair-required` or `reset-required`),
+the reset history in `audit`, and the exact strong `etag` for a pending record.
+Keep this result private. A temporary read failure cannot authorize a reset.
+
+**Reset gives up the previous redaction context.** Stop other repair workers
+and review the current inputs first. Earlier writes may have removed part of
+a split secret or its closing delimiter. A fresh pass can miss a fragment or
+redact an unrelated reply. Check these boundaries by hand. A reset with any
+tied timestamps reports `unverified` when the fresh repair runs.
+
+Only after the owner explicitly accepts this tradeoff, and only for a
+`reset-required` result, pass the validator from that inspection.
+
+```ts
+if (status.state !== "reset-required") throw new Error("Reset is unavailable");
+await writer.resetRedactionRecovery(provider, conversationId, { ifMatch: status.etag });
+const preview = await writer.migrateRedaction({ dryRun: true });
+```
+
+Review the preview, run `migrateRedaction()` to apply the fresh repair, then
+retry capture. Migration covers the archive. The reset itself affects just one
+record. It requires the exact owner-only record ACL and proof of owner-only
+access to the conversation, record, current messages and any metadata. It
+refuses an absent, completed, malformed or resumable plan. A failed preflight
+leaves the old plan intact. A proven direct repair can use a compact result
+hash if its full program would exceed the budget. That compact plan requires
+the exact projected result on every retry.
+
+One `If-Match` PUT records both the new pending plan and an audit entry under
+`_redaction.ttl#resets`. The entry contains the action, UTC time and SHA-256
+hashes of the owner, previous record with its validator, and current conversation
+fields. Subsequent replans, completion and reuse preserve the history. If the
+write conflicts or the response is lost, inspect again before deciding what to
+do. A reset never changes messages, metadata or ACLs. Saves stay blocked until
+the repair verifies completion, even if the owner already removed all affected
+messages.
 
 ## Links
 

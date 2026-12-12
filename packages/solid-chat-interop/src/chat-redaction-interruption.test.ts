@@ -10,7 +10,13 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
-import { digest, readRecoveryValue, recoveryTurtle } from "./archive-recovery.js";
+import {
+  digest,
+  planRepair,
+  planReset,
+  readRecoveryValue,
+  recoveryTurtle,
+} from "./archive-recovery.js";
 import { As2MessageDoc } from "./as2.js";
 import { type ChatConversation, type ChatPodPort, ChatWriter } from "./chat-writer.js";
 import { ChatRepairPendingError } from "./index.js";
@@ -1008,6 +1014,7 @@ describe("archive repair preflight and recovery records (sst-jhvu)", () => {
     await expect(attempt).rejects.toBeInstanceOf(ChatRepairPendingError);
     await expect(attempt).rejects.toMatchObject({
       code: "CHAT_REPAIR_PENDING",
+      reason: "repair-required",
       message: expect.stringContaining("migrateRedaction"),
     });
     expect(pod.operations).toBe(0);
@@ -1018,6 +1025,325 @@ describe("archive repair preflight and recovery records (sst-jhvu)", () => {
     expect(await writer.save(append)).toMatchObject({ saved: 1 });
     expect(pod.text(`${CHAT}m-c.ttl`)).toContain("ordinary follow-up");
     expect(await writer.migrateRedaction()).toMatchObject(CLEAN);
+  });
+
+  describe("explicit owner recovery reset", () => {
+    const inspect = (writer: ChatWriter) => writer.inspectRedactionRecovery("claude", "thread-1");
+    const reset = (writer: ChatWriter, ifMatch: string) =>
+      writer.resetRedactionRecovery("claude", "thread-1", { ifMatch });
+
+    function owner(pod: FaultPod, verify: ChatPodPort["verifyOwnerOnly"] = async () => true) {
+      const port: ChatPodPort = pod;
+      port.verifyOwnerOnly = verify;
+      return new ChatWriter(port);
+    }
+
+    async function stale() {
+      const pod = await interrupted();
+      await swapLiteral(
+        pod,
+        first,
+        'password="sk-fixtureRepeatedLine',
+        "keep ghp_fixtureFreshToken done",
+      );
+      pod.operations = 0;
+      return pod;
+    }
+
+    it("distinguishes a stale repair and atomically records a private, durable reset", async () => {
+      const pod = await stale();
+      const writer = owner(pod);
+      const attempt = writer.save(append);
+      await expect(attempt).rejects.toBeInstanceOf(ChatRepairPendingError);
+      await expect(attempt).rejects.toMatchObject({
+        code: "CHAT_REPAIR_PENDING",
+        reason: "reset-required",
+        message: expect.stringContaining("resetRedactionRecovery"),
+      });
+      const status = await inspect(writer);
+      const tag = (await pod.read(RECOVERY)).etag;
+      expect(status).toEqual({ state: "reset-required", etag: tag, audit: [] });
+      expect(pod.operations).toBe(0);
+      if (status.state !== "reset-required") throw new Error("Expected stale repair");
+      const original = fork(pod);
+      const write = vi.spyOn(pod, "write");
+      const entry = await reset(writer, status.etag);
+      expect(entry).toMatchObject({
+        action: "reset",
+        at: expect.stringMatching(/^\d{4}-.+Z$/),
+        ownerHash: await digest(OWNER),
+        previousHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        sourceHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+      expect(write).toHaveBeenCalledExactlyOnceWith(
+        RECOVERY,
+        expect.any(Uint8Array),
+        "text/turtle",
+        { ifMatch: tag },
+      );
+      expect(pod.operations).toBe(1);
+      original.set(RECOVERY, pod.text(RECOVERY));
+      equalResources(pod, original);
+      expect(JSON.stringify(entry)).not.toMatch(/fixture|secret|password|https:|thread-1/);
+      expect(JSON.stringify(entry)).not.toContain(tag);
+      expect(pod.text(RECOVERY)).not.toMatch(/fixture|secret|password|Plain title/);
+      expect(await inspect(new ChatWriter(pod))).toMatchObject({
+        state: "repair-required",
+        audit: [entry],
+      });
+      await expect(writer.save(append)).rejects.toMatchObject({ reason: "repair-required" });
+      expect(await writer.migrateRedaction({ dryRun: true })).toMatchObject({
+        messagesRewritten: 1,
+        failed: 0,
+      });
+      expect(pod.operations).toBe(1);
+      expect(await writer.migrateRedaction()).toMatchObject({ messagesRewritten: 1, failed: 0 });
+      expect(pod.text(first)).toContain("keep [REDACTED TOKEN] done");
+      expect(await inspect(writer)).toEqual({ state: "idle", audit: [entry] });
+      expect(await writer.save(append)).toMatchObject({ saved: 1 });
+      expect(await writer.migrateRedaction()).toMatchObject(CLEAN);
+      expect(await inspect(writer)).toEqual({ state: "idle", audit: [entry] });
+    });
+
+    it("requires exact, strong consent and never retries a conflict against the newer validator", async () => {
+      const pod = await stale();
+      const writer = owner(pod);
+      const original = fork(pod);
+      const tag = (await pod.read(RECOVERY)).etag;
+      for (const invalid of ["", "*", 'W/"weak"', '"secret"', `${tag}\n`, `${tag}, ${tag}`]) {
+        await expect(reset(writer, invalid)).rejects.toThrow();
+      }
+      pod.epoch++;
+      await expect(reset(writer, tag)).rejects.toThrow();
+      expect(pod.operations).toBe(0);
+      const fresh = (await pod.read(RECOVERY)).etag;
+      const put = pod.write.bind(pod);
+      pod.write = async (...args) => {
+        pod.epoch++;
+        return put(...args);
+      };
+      await expect(reset(writer, fresh)).rejects.toThrow();
+      expect(pod.operations).toBe(1);
+      equalResources(pod, original);
+      expect(await inspect(writer)).toMatchObject({ state: "reset-required", audit: [] });
+    });
+
+    it("never discards a resumable, absent, completed or unknown record", async () => {
+      const pod = await interrupted();
+      const writer = owner(pod);
+      const tag = (await pod.read(RECOVERY)).etag;
+      pod.operations = 0;
+      expect(await inspect(writer)).toEqual({ state: "repair-required", etag: tag, audit: [] });
+      await expect(reset(writer, tag)).rejects.toThrow();
+      expect(pod.operations).toBe(0);
+      expect(await writer.migrateRedaction()).toMatchObject({ failed: 0 });
+      pod.operations = 0;
+      await expect(reset(writer, (await pod.read(RECOVERY)).etag)).rejects.toThrow();
+      pod.set(RECOVERY, await recoveryTurtle(RECOVERY, '["foreign", "fixture"]'));
+      await expect(reset(writer, (await pod.read(RECOVERY)).etag)).rejects.toThrow();
+      pod.resources.delete(RECOVERY);
+      await expect(reset(writer, tag)).rejects.toThrow();
+      expect(pod.operations).toBe(0);
+    });
+
+    it("requires effective owner-only access, the dedicated ACL and readable current inputs", async () => {
+      const pod = await stale();
+      const tag = (await pod.read(RECOVERY)).etag;
+      await expect(inspect(new ChatWriter(pod))).rejects.toThrow();
+      await expect(reset(new ChatWriter(pod), tag)).rejects.toThrow();
+      for (const denied of [CHAT, RECOVERY, first, meta]) {
+        const writer = owner(pod, async (url) => url !== denied);
+        await expect(reset(writer, tag)).rejects.toThrow();
+      }
+      const fail = owner(pod, async () => {
+        throw new Error("fixture private verifier");
+      });
+      await expect(reset(fail, tag)).rejects.toThrow(/^((?!fixture|https:).)*$/);
+      const writer = owner(pod);
+      const read = pod.read.bind(pod);
+      pod.read = async (url) => {
+        if (url === first) throw new Error("fixture private input");
+        return read(url);
+      };
+      await expect(reset(writer, tag)).rejects.toThrow(/^((?!fixture|https:).)*$/);
+      for (const missing of [first, meta]) {
+        pod.read = async (url) => {
+          if (url === missing) throw httpError(404);
+          return read(url);
+        };
+        await expect(inspect(writer)).rejects.toThrow();
+        await expect(reset(writer, tag)).rejects.toThrow();
+      }
+      pod.read = read;
+      pod.set(`${RECOVERY}.acl`, pod.text(`${first}.acl`));
+      await expect(reset(writer, tag)).rejects.toThrow();
+      expect(pod.operations).toBe(0);
+    });
+
+    it("keeps the old record on audit failure and a single audit on a lost acknowledgement", async () => {
+      const pod = await stale();
+      const writer = owner(pod);
+      const tag = (await pod.read(RECOVERY)).etag;
+      const before = fork(pod);
+      pod.failAt = 0;
+      await expect(reset(writer, tag)).rejects.toThrow();
+      equalResources(pod, before);
+      pod.after = () => {
+        throw new Error("fixture response lost");
+      };
+      await expect(reset(writer, tag)).rejects.toThrow(/^((?!fixture|https:).)*$/);
+      pod.after = undefined;
+      await expect(reset(writer, tag)).rejects.toThrow();
+      const status = await inspect(writer);
+      expect(status.state).toBe("repair-required");
+      expect(status.audit).toHaveLength(1);
+      const complete = await checkAllWrites(pod);
+      expect(await inspect(owner(complete))).toEqual({ state: "idle", audit: status.audit });
+    });
+
+    it("verifies completion even if deletion left no current edits to make", async () => {
+      const pod = await interrupted();
+      pod.resources.delete(first);
+      const writer = owner(pod);
+      const entry = await reset(writer, (await pod.read(RECOVERY)).etag);
+      await expect(writer.save(append)).rejects.toMatchObject({ reason: "repair-required" });
+      pod.operations = 0;
+      expect(await writer.migrateRedaction()).toMatchObject(CLEAN);
+      expect(pod.operations).toBe(1);
+      expect(await inspect(writer)).toEqual({ state: "idle", audit: [entry] });
+    });
+
+    it("recovers legacy edits after a validator rotation with explicit owner consent", async () => {
+      const pod = await legacyPending();
+      const writer = owner(pod);
+      expect(await inspect(writer)).toMatchObject({ state: "repair-required" });
+      pod.epoch++;
+      await refused(pod, "unconverged");
+      await expect(writer.save(append)).rejects.toMatchObject({ reason: "reset-required" });
+      const entry = await reset(writer, (await pod.read(RECOVERY)).etag);
+      expect(await writer.migrateRedaction()).toMatchObject({ failed: 0, messagesRewritten: 1 });
+      expect(pod.everything()).not.toContain("fixtureRepeatedLine");
+      expect(await inspect(writer)).toEqual({ state: "idle", audit: [entry] });
+    });
+
+    it("keeps the stale plan if fresh preflight or the last owner check fails", async () => {
+      const pod = await stale();
+      const before = fork(pod);
+      const tag = (await pod.read(RECOVERY)).etag;
+      const read = pod.read.bind(pod);
+      pod.read = async (url) =>
+        url === first ? { ...(await read(url)), etag: 'W/"weak"' } : read(url);
+      await expect(reset(owner(pod), tag)).rejects.toThrow();
+      pod.read = read;
+      let checks = 0;
+      const writer = owner(pod, async (url) => url !== RECOVERY || ++checks === 1);
+      await expect(reset(writer, tag)).rejects.toThrow();
+      expect(checks).toBe(2);
+      expect(pod.operations).toBe(0);
+      equalResources(pod, before);
+    });
+
+    it("cannot clear a reset when a later listing hides an approved input", async () => {
+      const pod = await stale();
+      const writer = owner(pod);
+      const entry = await reset(writer, (await pod.read(RECOVERY)).etag);
+      const list = pod.list.bind(pod);
+      pod.list = async (url) => (await list(url)).filter((row) => row.url !== first);
+      await refused(pod, "unconverged");
+      expect(pod.text(first)).toContain("fixtureFreshToken");
+      pod.list = list;
+      expect(await inspect(writer)).toMatchObject({ state: "repair-required", audit: [entry] });
+      expect(await writer.migrateRedaction()).toMatchObject({ failed: 0, messagesRewritten: 1 });
+    });
+
+    it("retains both audits through another rebaseline, append, interruption and completion", async () => {
+      const pod = await stale();
+      const writer = owner(pod);
+      const earlier = await reset(writer, (await pod.read(RECOVERY)).etag);
+      const repeated = 'password="sk-fixtureRepeatedLine';
+      await swapLiteral(pod, first, "keep ghp_fixtureFreshToken done", repeated);
+      await swapLiteral(pod, `${CHAT}m-b.ttl`, "[REDACTED]", repeated);
+      const later = await reset(writer, (await pod.read(RECOVERY)).etag);
+      expect(later.previousHash).not.toBe(earlier.previousHash);
+      expect(later.sourceHash).not.toBe(earlier.sourceHash);
+      const audit = [earlier, later];
+      const value = readRecoveryValue(
+        RECOVERY,
+        await parseRdf(pod.text(RECOVERY), "text/turtle", { baseIRI: RECOVERY }),
+      );
+      expect(JSON.parse(value)[5]).toBe(false);
+      await addMessages(
+        pod,
+        [{ role: "user", text: "another ghp_fixtureAppendedToken then stop", createdAt: DAY3 }],
+        ["c"],
+      );
+      const complete = await checkAllWrites(pod);
+      expect(complete.everything()).not.toMatch(/fixtureAppendedToken|fixtureRepeatedLine/);
+      expect(await inspect(owner(complete))).toEqual({ state: "idle", audit });
+      pod.set(
+        RECOVERY,
+        await recoveryTurtle(RECOVERY, value, [{ ...earlier, sourceHash: "invalid" }]),
+      );
+      await refused(pod, "unconverged");
+      await expect(reset(writer, (await pod.read(RECOVERY)).etag)).rejects.toThrow();
+      expect(pod.operations).toBe(0);
+    });
+
+    it("reports even a small tie for owner review after context was discarded", async () => {
+      const pod = await stale();
+      await addMessages(pod, [{ role: "user", text: "ordinary reply", createdAt: DAY2 }], ["c"]);
+      const writer = owner(pod);
+      const entry = await reset(writer, (await pod.read(RECOVERY)).etag);
+      for (const dryRun of [true, false]) {
+        expect(await writer.migrateRedaction({ dryRun })).toMatchObject({
+          failed: 1,
+          unverified: 1,
+          messagesRewritten: 1,
+        });
+      }
+      expect(pod.text(first)).not.toContain("fixtureFreshToken");
+      expect(await inspect(writer)).toEqual({ state: "idle", audit: [entry] });
+    });
+
+    it("can commit a proven direct result beyond the membership budget", async () => {
+      const rows = Array.from({ length: 16385 }, (_, i) => ({
+        id: i ? `m${i}` : "",
+        role: i ? "user" : "",
+        createdAt: i ? new Date(i).toISOString() : "",
+        text: i === 1 ? "use ghp_fixtureCompactToken then stop" : "ok",
+      }));
+      const fresh = await planReset(CHAT, CHAT, rows, false, []);
+      expect(fresh.changes).toEqual([1]);
+      expect(fresh.value.length).toBeLessThan(128);
+      const resumed = await planRepair(CHAT, CHAT, rows, false, fresh.value);
+      expect(resumed.targets[1]?.text).toBe("use [REDACTED TOKEN] then stop");
+      rows.pop();
+      await expect(planRepair(CHAT, CHAT, rows, false, fresh.value)).rejects.toMatchObject({
+        issue: "unconverged",
+      });
+    }, 30000);
+
+    it("overlaps access checks and still verifies the idle ACL on every save", async () => {
+      const pod = await interrupted();
+      expect(await new ChatWriter(pod).migrateRedaction()).toMatchObject({ failed: 0 });
+      let verified = false;
+      let checkedBeforeAclRead = false;
+      const writer = owner(pod, async (url) => {
+        if (url === RECOVERY) verified = true;
+        return true;
+      });
+      const read = pod.read.bind(pod);
+      pod.read = async (url) => {
+        if (url === `${RECOVERY}.acl`) checkedBeforeAclRead = verified;
+        return read(url);
+      };
+      expect(await writer.save(append)).toMatchObject({ saved: 1 });
+      expect(checkedBeforeAclRead).toBe(true);
+      pod.set(`${RECOVERY}.acl`, pod.text(`${first}.acl`));
+      pod.operations = 0;
+      await expect(writer.save(append)).rejects.toThrow(/could not be verified/);
+      expect(pod.operations).toBe(0);
+    });
   });
 
   it("fails closed and sanitizes save errors when the recovery check fails", async () => {
@@ -1188,7 +1514,7 @@ describe("archive repair preflight and recovery records (sst-jhvu)", () => {
     }
   });
 
-  it("retains exact resume for v1 records with the original validator", async () => {
+  async function legacyPending() {
     const pod = await interrupted();
     const record = JSON.parse(
       readRecoveryValue(
@@ -1212,6 +1538,11 @@ describe("archive repair preflight and recovery records (sst-jhvu)", () => {
         JSON.stringify(["archive-redaction-v1", record[1], false, [[source, [0, 9, -1]]]]),
       ),
     );
+    return pod;
+  }
+
+  it("retains exact resume for v1 records with the original validator", async () => {
+    const pod = await legacyPending();
     await expect(new ChatWriter(pod).save(append)).rejects.toBeInstanceOf(ChatRepairPendingError);
     const complete = await checkAllWrites(pod);
     expect(complete.text(first)).toContain("password=[REDACTED]");

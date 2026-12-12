@@ -92,6 +92,9 @@ export type {
   ChatProvider,
   ChatRedactionOptions,
   ChatRedactionReport,
+  ChatRepairPendingReason,
+  ChatRepairReset,
+  ChatRepairStatus,
   ChatRole,
   ChatSummary,
 } from "./chat-writer.js";

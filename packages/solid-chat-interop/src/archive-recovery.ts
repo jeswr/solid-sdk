@@ -2,7 +2,7 @@
 import type { DatasetCore } from "@rdfjs/types";
 import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
-import type { ChatRedactionIssue } from "./chat-writer.js";
+import type { ChatRedactionIssue, ChatRepairReset } from "./chat-writer.js";
 import { sanitizeText } from "./iri.js";
 import { storeToTurtle } from "./reconcile.js";
 import {
@@ -151,6 +151,7 @@ const MAX_INSTRUCTIONS = 32768;
 const LEGACY = "archive-redaction-v1";
 const VERSION = "archive-redaction-v2";
 export const IDLE = `${LEGACY} complete`;
+const RESET_VERSION = "archive-redaction-reset-v1";
 const VALUE = `${RDF}value`;
 
 // Short ID hashes classify possible additions, never authorize an edit. A
@@ -226,20 +227,25 @@ function decode(value: string) {
   requireRecovery(Array.isArray(record));
   const [version, expected, unverified, entries, tags, fullSource] = record;
   const legacy = version === LEGACY && record.length === 4;
-  requireRecovery(
-    legacy || (version === VERSION && record.length === 6 && typeof fullSource === "boolean"),
-  );
+  const reset = version === RESET_VERSION;
+  const compact = reset && record.length === 3;
+  requireRecovery(hash(expected) && typeof unverified === "boolean");
   const members = new Set<string>();
+  const edits = new Map<string, number[]>();
+  if (compact)
+    return { expected, unverified, edits, legacy, members, fullSource: false, reset, compact };
+  requireRecovery(
+    legacy ||
+      (record.length === 6 &&
+        (reset ? fullSource === false : version === VERSION && typeof fullSource === "boolean")),
+  );
   if (!legacy) {
     requireRecovery(
       typeof tags === "string" && tags.length % TAG_LENGTH === 0 && /^[0-9a-f]+$/.test(tags),
     );
     for (let i = 0; i < tags.length; i += TAG_LENGTH) members.add(tags.slice(i, i + TAG_LENGTH));
   }
-  requireRecovery(
-    hash(expected) && typeof unverified === "boolean" && Array.isArray(entries) && entries.length,
-  );
-  const edits = new Map<string, number[]>();
+  requireRecovery(Array.isArray(entries) && (entries.length || reset));
   let remaining = MAX_INSTRUCTIONS;
   for (const entry of entries) {
     requireRecovery(Array.isArray(entry) && entry.length === 2);
@@ -262,23 +268,70 @@ function decode(value: string) {
     }
     edits.set(id, script);
   }
-  return { expected, unverified, edits, legacy, members, fullSource: fullSource === true };
+  return {
+    expected,
+    unverified,
+    edits,
+    legacy,
+    members,
+    fullSource: fullSource === true,
+    reset,
+    compact,
+  };
+}
+
+function readAudit(raw: string): ChatRepairReset[] {
+  const audit: unknown = JSON.parse(raw);
+  const hash = (v: unknown) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+  requireRecovery(Array.isArray(audit) && audit.length > 0);
+  for (const entry of audit) {
+    requireRecovery(
+      entry &&
+        Object.keys(entry).length === 5 &&
+        entry.action === "reset" &&
+        typeof entry.at === "string" &&
+        new Date(entry.at).toISOString() === entry.at &&
+        hash(entry.ownerHash) &&
+        hash(entry.previousHash) &&
+        hash(entry.sourceHash),
+    );
+  }
+  return audit;
+}
+
+/** The optional second literal is the reset history. Its exact shape is
+ * checked before carrying it forward across replans, completion and reuse. */
+export function readRecoveryRecord(url: string, dataset: DatasetCore) {
+  requireRecovery(
+    (dataset.size === 1 || dataset.size === 2) &&
+      dataset.match(null, null, null, DataFactory.defaultGraph()).size === dataset.size,
+  );
+  const literal = (fragment: string) =>
+    OptionalFrom.subjectPredicate(
+      new TermWrapper(`${url}#${fragment}`, dataset, DataFactory),
+      VALUE,
+      (term) => {
+        requireRecovery(term.termType === "Literal" && term.datatype.value === `${XSD}string`);
+        return LiteralAs.string(term);
+      },
+    );
+  const value = literal("it");
+  const resets = literal("resets");
+  requireRecovery(value !== undefined && dataset.size === (resets === undefined ? 1 : 2));
+  // Only recognized programs can be replaced, even on explicit reset.
+  if (value !== IDLE) requireRecovery(!decode(value).reset || resets !== undefined);
+  return { value, audit: resets === undefined ? [] : readAudit(resets) };
 }
 
 export function readRecoveryValue(url: string, dataset: DatasetCore) {
-  requireRecovery(
-    dataset.size === 1 && dataset.match(null, null, null, DataFactory.defaultGraph()).size === 1,
-  );
-  const doc = new TermWrapper(`${url}#it`, dataset, DataFactory);
-  const value = OptionalFrom.subjectPredicate(doc, VALUE, (term) => {
-    requireRecovery(term.termType === "Literal" && term.datatype.value === `${XSD}string`);
-    return LiteralAs.string(term);
-  });
-  requireRecovery(value !== undefined);
-  return value;
+  return readRecoveryRecord(url, dataset).value;
 }
 
-export async function recoveryTurtle(url: string, value: string) {
+export async function recoveryTurtle(
+  url: string,
+  value: string,
+  audit: readonly ChatRepairReset[] = [],
+) {
   const store = new Store();
   OptionalAs.object(
     new TermWrapper(`${url}#it`, store, DataFactory),
@@ -286,6 +339,13 @@ export async function recoveryTurtle(url: string, value: string) {
     value,
     LiteralFrom.string,
   );
+  if (audit.length)
+    OptionalAs.object(
+      new TermWrapper(`${url}#resets`, store, DataFactory),
+      VALUE,
+      JSON.stringify(audit),
+      LiteralFrom.string,
+    );
   const turtle = await storeToTurtle(store);
   requireRecovery(encoder.encode(turtle).length <= MAX_RECOVERY_BYTES);
   return turtle;
@@ -339,6 +399,14 @@ async function resume(
   captureWritten: boolean,
   pending: ReturnType<typeof decode>,
 ) {
+  // If a full reset record would exceed the size budget, a proven direct
+  // sequence can still check the complete committed result on every restart.
+  if (pending.compact) {
+    const projected = await project(url, before, redactStored(before), captureWritten);
+    requireRecovery((await resultHash(scope, projected.final)) === pending.expected);
+    requireRecovery(recoverablePrefixes(before, projected.targets, projected.changes));
+    return { ...projected, unverified: pending.unverified, replan: false, fullSource: false };
+  }
   const after = [];
   for (const f of before) {
     const edits = pending.edits.get(await fieldHash(f, pending.legacy ? f.etag : f.bodyHash));
@@ -378,10 +446,47 @@ async function resume(
   const texts = projected.targets.map((target) => byId.get(target.id) as string);
   return {
     ...(await project(url, before, texts, captureWritten)),
-    unverified: pending.unverified || hasUnprovenTies(labels(projected.final)),
+    unverified: pending.unverified || unverifiedOrder(projected.final, pending.reset),
     replan: true,
     fullSource,
   };
+}
+
+function unverifiedOrder(fields: RepairField[], reset: boolean) {
+  // A reset cannot establish the original ordering of even a small tie.
+  return reset
+    ? fields.some((f, i) => f.createdAt === fields[i - 1]?.createdAt)
+    : hasUnprovenTies(labels(fields));
+}
+
+/** A fresh owner-approved baseline always needs a committed result, even for
+ * direct or zero-edit repairs. Prefer the regular scripts for append support. */
+export async function planReset(
+  url: string,
+  scope: string,
+  before: RepairField[],
+  captureWritten: boolean,
+  audit: readonly ChatRepairReset[],
+) {
+  const { targets, changes, final } = await project(
+    url,
+    before,
+    redactStored(before),
+    captureWritten,
+  );
+  requireRecovery(redactStored(final).every((text, i) => text === final[i]?.text));
+  const unverified = unverifiedOrder(before, true);
+  const expected = await resultHash(scope, final);
+  const plan = { targets, changes, unverified, expected };
+  try {
+    const value = await program(scope, before, plan, false, RESET_VERSION);
+    await recoveryTurtle(`${url}_redaction.ttl`, value, audit);
+    return { ...plan, value };
+  } catch (error) {
+    if (!(error instanceof RedactionIssueError) || !recoverablePrefixes(before, targets, changes))
+      throw error;
+    return { ...plan, value: JSON.stringify([RESET_VERSION, expected, unverified]) };
+  }
 }
 
 /** Dry and live runs share the projection, fixed-point and record size checks. */
@@ -409,6 +514,24 @@ export async function planRepair(
   if (pending && !replan) return { ...direct, expected: pending.expected, value: value as string };
   const expected = await resultHash(scope, final);
   if (!changes.length) return { ...direct, expected, value: value as string };
+  const valueNext = await program(
+    scope,
+    before,
+    { ...direct, expected },
+    fullSource,
+    pending?.reset ? RESET_VERSION : VERSION,
+  );
+  return { ...direct, expected, value: valueNext };
+}
+
+async function program(
+  scope: string,
+  before: RepairField[],
+  plan: { targets: RepairField[]; changes: number[]; unverified: boolean; expected: string },
+  fullSource: boolean,
+  version: string,
+) {
+  const { targets, changes, expected, unverified } = plan;
   const members = await membership(scope, before, targets);
   const entries: [string, number[]][] = [];
   let remaining = MAX_INSTRUCTIONS;
@@ -421,9 +544,5 @@ export async function planRepair(
     remaining -= script.length;
     entries.push([await fieldHash(f, f.bodyHash), script]);
   }
-  return {
-    ...direct,
-    expected,
-    value: JSON.stringify([VERSION, expected, unverified, entries, members, fullSource]),
-  };
+  return JSON.stringify([version, expected, unverified, entries, members, fullSource]);
 }
