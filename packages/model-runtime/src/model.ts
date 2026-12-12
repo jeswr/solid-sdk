@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
@@ -1257,6 +1258,74 @@ interface MigrationContext {
   checkAlso: readonly ModelManifest[];
 }
 
+/**
+ * Prove that only one flat scalar projection can be involved in migration.
+ * Recompute from the current manifest. A shared type, subclass edge or
+ * additional migration context could bring other shapes into the audit.
+ */
+function isolatedScalarOwner(owner: ShapeOwner, context: MigrationContext) {
+  if (
+    context.checkAlso.length ||
+    !("subject" in owner) ||
+    owner.typeIris.length !== 1 ||
+    owner.aliasTypeIris?.some((iri) => !isSafeAbsoluteIri(iri)) ||
+    owner.fields.some(
+      (f) => f.collection || f.predicate === RDFS_SUBCLASS || f.predicate === RDF_TYPE,
+    )
+  )
+    return undefined;
+  const types = new Set([...owner.typeIris, ...(owner.aliasTypeIris ?? [])]);
+  const owners = invariantOwners(context.manifest.entities);
+  for (const other of owners) {
+    if (other === owner) continue;
+    if (
+      other.typeIris.some((type) => types.has(type)) ||
+      other.aliasTypeIris?.some((type) => types.has(type))
+    )
+      return undefined;
+  }
+  return { types, ownerCount: owners.length };
+}
+
+/**
+ * Limit a field migration to one subject only if it is the only possible
+ * focus in the data, across all graphs. Require the worst case to fit the
+ * audit too: copying fewer quads can change N3's type iteration order.
+ */
+function canLimitMigration(
+  dataset: DatasetCore,
+  context: MigrationContext,
+  { owner, iri, field }: MigrationRequest,
+): boolean {
+  if (!field) return false;
+  const scope = isolatedScalarOwner(owner, context);
+  if (!scope) return false;
+  // The caller can use a different N3 version, or just DatasetCore.
+  // Iterate bound matches lazily, without materialising their filtered stores.
+  for (const _ of dataset.match(null, N3DataFactory.namedNode(RDFS_SUBCLASS))) return false;
+  let count = 0;
+  for (const q of dataset.match(null, N3DataFactory.namedNode(RDF_TYPE))) {
+    if (
+      q.subject.termType !== "NamedNode" ||
+      q.subject.value !== iri ||
+      q.object.termType !== "NamedNode" ||
+      !scope.types.has(q.object.value)
+    )
+      return false;
+    if (++count > MAX_CLASS_READS) return false;
+  }
+  // Type scan + candidate/class checks + recheck + two scalar projections.
+  // Allow one added canonical term. Repeated predicates may share raw terms.
+  let size = 0;
+  if (dataset instanceof Store) size = dataset.countQuads(iri, null, null, null);
+  else {
+    for (const _ of dataset.match(N3DataFactory.namedNode(iri)))
+      if (++size > MAX_CLASS_READS) return false;
+  }
+  const projection = owner.fields.length * (size + 1);
+  return 2 * count + scope.ownerCount * (1 + count) + 4 + 2 * projection <= MAX_CLASS_READS;
+}
+
 /** Commit only a checked migration; a failed check cannot change the live dataset. */
 function migrateBeforeWrite(
   doc: TermWrapper,
@@ -1281,11 +1350,33 @@ function migrateBeforeWrite(
     )
   )
     return;
-  const output = canonicalizeAliases(doc.dataset, context, doc.factory, request);
-  // Snapshot both sides before mutating: a DatasetCore's match() may be live.
-  const current = [...doc.dataset.match()];
-  for (const quad of current) if (!output.has(quad)) doc.dataset.delete(quad);
-  for (const quad of [...output]) if (!doc.dataset.has(quad)) doc.dataset.add(quad);
+  const { dataset, factory } = doc;
+  // Even a no-op migration must honour the shared audit budget. When the
+  // field has aliases in the data, check their migration on a subject copy.
+  const local = canLimitMigration(dataset, context, request);
+  if (local && dataset instanceof Store) {
+    if (ownAliases?.some((alias) => dataset.countQuads(request.iri, alias, null, null)))
+      canonicalizeAliases(dataset, context, factory, request, true);
+    else auditMigration(dataset, context, factory, request);
+    // writeSingle clears every raw alias and canonical value across graphs.
+    // N3 supports deletion during iteration, so the explicit write can
+    // replace them directly without inserting the old value in between.
+    return;
+  }
+
+  const output = canonicalizeAliases(dataset, context, factory, request, local);
+  // A requested migration changes only this field or this subject's types
+  // (including restored link classes). Snapshot both sides before live edits.
+  const subject = factory.namedNode(request.iri);
+  const predicates = request.field ? [request.field.predicate, ...(ownAliases ?? [])] : [RDF_TYPE];
+  const removed = predicates.flatMap((predicate) =>
+    [...dataset.match(subject, factory.namedNode(predicate))].filter((q) => !output.has(q)),
+  );
+  const added = predicates.flatMap((predicate) =>
+    output.getQuads(subject, predicate, null, null).filter((q) => !dataset.has(q)),
+  );
+  for (const quad of removed) dataset.delete(quad);
+  for (const quad of added) dataset.add(quad);
 }
 
 interface MigrationCheck {
@@ -1453,36 +1544,20 @@ function sameProjection(
   );
 }
 
-/** Canonicalise aliases only at their owning shapes' focus nodes, in a COPY. */
-function canonicalizeAliases(
-  dataset: DatasetCore,
-  context: MigrationContext,
+/** Only ever pass a private store to this mutating step. */
+function migrateAliases(
+  output: Store,
   factory: DataFactory,
+  { scopes, linkClasses }: ReturnType<typeof aliasFocusNodes>,
   request?: MigrationRequest,
-): Store {
-  const { manifest } = context;
-  const store = new Store([...dataset.match()]);
-  const budget: MigrationBudget = { reads: 0 };
-  const { scopes, checks, linkClasses } = aliasFocusNodes(
-    store,
-    manifest,
-    factory,
-    budget,
-    request,
-  );
-  // Every other defining manifest's checks run too, under the same shared budget and
-  // with the same write focus: the wrappers' owners belong to the PRIMARY manifest, so
-  // only its scan can resolve an untyped, unreached composite focus.
-  for (const other of context.checkAlso)
-    checks.push(...aliasFocusNodes(store, other, factory, budget, request).checks);
+): void {
   const selectedScopes = request ? new Map([[request.owner, new Set([request.iri])]]) : scopes;
-  const output = new Store([...store]);
   const migratingTypes = new Set<string>();
   for (const [node, subjects] of selectedScopes)
     for (const iri of subjects) {
       if (
         !request?.field &&
-        node.aliasTypeIris?.some((alias) => store.countQuads(iri, RDF_TYPE, alias, null))
+        node.aliasTypeIris?.some((alias) => output.countQuads(iri, RDF_TYPE, alias, null))
       )
         migratingTypes.add(iri);
     }
@@ -1527,8 +1602,26 @@ function canonicalizeAliases(
       }
     }
   }
+}
+
+/** Snapshot all contexts before any changes, then recheck under the same budget. */
+function auditMigration(
+  store: Store,
+  context: MigrationContext,
+  factory: DataFactory,
+  request: MigrationRequest | undefined,
+  migrate?: (focus: ReturnType<typeof aliasFocusNodes>) => Store,
+): Store {
+  const budget: MigrationBudget = { reads: 0 };
+  const focus = aliasFocusNodes(store, context.manifest, factory, budget, request);
+  // Every other defining manifest's checks run too, under the same shared budget and
+  // with the same write focus: the wrappers' owners belong to the PRIMARY manifest, so
+  // only its scan can resolve an untyped, unreached composite focus.
+  for (const other of context.checkAlso)
+    focus.checks.push(...aliasFocusNodes(store, other, factory, budget, request).checks);
+  const output = migrate?.(focus) ?? store;
   const readOutput = migrationDataset(output, budget);
-  for (const check of checks) {
+  for (const check of focus.checks) {
     migrationRead(budget);
     const doc = new TermWrapper(factory.namedNode(check.iri), output, factory);
     if (
@@ -1562,6 +1655,24 @@ function canonicalizeAliases(
       );
   }
   return output;
+}
+
+/** Keep the original snapshot and iteration order for general migration audits. */
+function canonicalizeAliases(
+  dataset: DatasetCore,
+  context: MigrationContext,
+  factory: DataFactory,
+  request?: MigrationRequest,
+  local = false,
+): Store {
+  const store = new Store([
+    ...(local && request ? dataset.match(factory.namedNode(request.iri)) : dataset.match()),
+  ]);
+  return auditMigration(store, context, factory, request, (focus) => {
+    const output = local ? store : new Store([...store]);
+    migrateAliases(output, factory, focus, request);
+    return output;
+  });
 }
 
 /** Assemble the shared serialize / storeToTurtle / parseDocument members over build + parse. */
@@ -1627,13 +1738,26 @@ function makeEntity(
   const build = (resourceUrl: string, data: EntityData): Store => {
     const store = new Store();
     const doc = new Wrapper(subject(resourceUrl), store, factory);
-    markUnchecked(doc, entity, migrationManifest);
+    // A fresh scalar store has only canonical terms. Even at the manifest
+    // caps the old audit always fits: 64 × 64 owners × (candidate + one
+    // type read), two projections of ≤256 fields and a few focus checks.
+    const migration =
+      factory === N3DataFactory && isolatedScalarOwner(entity, migrationManifest)
+        ? undefined
+        : migrationManifest;
+    markUnchecked(doc, entity, migration);
     for (const plan of plans) {
-      migrateBeforeWrite(doc, migrationManifest, {
-        owner: entity,
-        iri: doc.value,
-        field: plan.field,
-      });
+      // Also check the actual partial store in case the exposed manifest's
+      // aliases were changed after admission.
+      if (
+        migration ||
+        plan.field.aliasPredicates?.some((alias) => store.countQuads(doc.value, alias, null, null))
+      )
+        migrateBeforeWrite(doc, migrationManifest, {
+          owner: entity,
+          iri: doc.value,
+          field: plan.field,
+        });
       writeFlatField(doc, plan, data);
     }
     // Validate the final built state once, so jointly valid fields work in any order.
@@ -2203,8 +2327,12 @@ function typeSet(doc: TermWrapper): Set<string> {
 }
 
 /** `mark()` without staged validation: build validates its final store once instead. */
-function markUnchecked(doc: TermWrapper, owner: ShapeOwner, context: MigrationContext): void {
-  migrateBeforeWrite(doc, context, { owner, iri: doc.value });
+function markUnchecked(
+  doc: TermWrapper,
+  owner: ShapeOwner,
+  context: MigrationContext | undefined,
+): void {
+  if (context) migrateBeforeWrite(doc, context, { owner, iri: doc.value });
   for (const type of owner.typeIris) typeSet(doc).add(type);
 }
 
