@@ -62,15 +62,22 @@ auth-code session; after loading a persisted session, supply development opt-in 
 again through `refreshSession`'s third argument. Token responses must declare `token_type: "DPoP"`
 (case-insensitive). Token HTTP errors expose only status and an allowlisted RFC 6749 error code.
 
+`readOidcJson(response, signal)` reads up to 1 MiB of JSON. If the signal aborts during
+a read, the promise rejects with the abort reason even if the reader stalls during cancellation.
+
 Credential-bearing requests always use `redirect: "manual"`. Token redirects are errors.
 `authedFetch` and `rdfFetchFor` return resource redirects unfollowed, including when the caller asks
 for `redirect: "follow"`; `redirect: "error"` rejects a resource redirect. Injected transports must
 honour manual redirects. Discarded nonce responses are cancelled on a best-effort basis without
 waiting for cancellation to finish.
 
-The RDF fetch adapter inherits a Request's method, headers, body, and cancellation signal.
-It buffers Request and stream uploads up to 10 MiB for retry, matching the legacy OpenID
-client's default. Explicit string and Uint8Array bodies remain directly replayable.
+`rdfFetchFor` uses the Fetch `Request` constructor and inherits the input request's method,
+headers, body, and cancellation signal. String bodies default to `Content-Type: text/plain;charset=UTF-8`.
+In Node.js, the adapter rejects relative URLs, URLs with embedded credentials, and GET or
+HEAD requests with a body before dispatch. It buffers uploads from a `Request`, stream, `Blob`,
+or `ArrayBuffer` up to 10 MiB for retry. Strings and `Uint8Array` values passed directly
+as `init.body` remain replayable without that cap.
+
 Closing a loopback listener rejects any pending wait with `listener_closed`.
 
 For a composed CLI flow, call `startLoopbackListener(path, expectedState)` with the state used in

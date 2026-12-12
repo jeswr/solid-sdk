@@ -107,7 +107,7 @@ for (const [name, factory] of Object.entries(factories)) {
           : undefined,
       );
       // The whole-operation deadline also covers the wait for response headers.
-      if (name === "ssrf") await expect(result).rejects.toThrow(/timed out/);
+      if (name === "ssrf") await expect(result).rejects.toThrow(/aborted by caller/);
       else await result;
       expect(observedAbort).toBe(true);
     });

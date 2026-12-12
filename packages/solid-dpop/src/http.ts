@@ -249,12 +249,9 @@ export async function readBoundedBytes(
   overflowMessage: string,
 ): Promise<Uint8Array> {
   const reader = body.getReader();
-  const cancel = () => void reader.cancel(signal?.reason).catch(() => {});
-  signal?.addEventListener("abort", cancel, { once: true });
   const chunks: Uint8Array[] = [];
   let size = 0;
-  try {
-    signal?.throwIfAborted();
+  const read = async () => {
     for (;;) {
       const { done, value } = await reader.read();
       signal?.throwIfAborted();
@@ -263,13 +260,38 @@ export async function readBoundedBytes(
       if (size > maxBytes) throw new Error(overflowMessage);
       chunks.push(value);
     }
+  };
+  let onAbort: (() => void) | undefined;
+  try {
+    if (signal) {
+      signal.throwIfAborted();
+      // An injected reader may leave read() pending after cancel(). Race the whole
+      // loop once so a long upload doesn't retain one abort handler per chunk.
+      const aborted = new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+      await Promise.race([read(), aborted]);
+      signal.throwIfAborted();
+    } else {
+      await read();
+    }
   } catch (error) {
-    cancel();
+    try {
+      void reader.cancel(signal?.reason).catch(() => {});
+    } catch {
+      // A synchronous cancellation failure must also preserve the original error.
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      // Older readers can refuse to unlock while a read is still pending.
+    }
     throw error;
   } finally {
-    signal?.removeEventListener("abort", cancel);
-    reader.releaseLock();
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
   }
+  reader.releaseLock();
   const bytes = new Uint8Array(size);
   let offset = 0;
   for (const chunk of chunks) {

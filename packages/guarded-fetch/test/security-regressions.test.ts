@@ -337,7 +337,7 @@ describe("DNS deadlines and cancellation", () => {
       if (abort === "caller") ac.abort();
       await vi.advanceTimersByTimeAsync(abort === "deadline" ? 11 : 0);
       expect(outcome).toBeInstanceOf(SsrfError);
-      expect(String(outcome)).toMatch(/timed out/);
+      expect(String(outcome)).toMatch(abort === "deadline" ? /timed out/ : /aborted by caller/);
       resolveLookup?.(PUBLIC);
       await vi.advanceTimersByTimeAsync(0);
       expect(fetch).not.toHaveBeenCalled();
@@ -478,17 +478,17 @@ describe("error URL sanitisation", () => {
     expect(String(error)).toContain("non-public address refused");
     expectSafe(error);
   });
-  it("does not expose a raw timeout cause", async () => {
+  it("does not expose a caller's abort reason or the transport failure", async () => {
     const controller = new AbortController();
     const f = createGuardedFetch({
       dnsLookup,
       pinningFetch: async () => {
-        controller.abort();
+        controller.abort(new Error(secretUrl));
         throw new Error(`aborted at ${secretUrl}`);
       },
     });
     const error = await f(BASE, { signal: controller.signal }).catch((e: unknown) => e);
-    expect(String(error)).toContain("timed out");
+    expect(String(error)).toContain("aborted by caller");
     expectSafe(error);
   });
   for (const { name, wrap } of wrappers) {

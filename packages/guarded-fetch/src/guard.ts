@@ -332,6 +332,8 @@ export function normalizeHostForClassification(hostname: string): string {
 
 /** The guard implementation: URL validation, redirect re-validation, body cap, timeout. */
 class SsrfGuard {
+  // Track the first cause without forwarding caller reasons or changing the transport signal.
+  private readonly callerAborts = new WeakSet<AbortController>();
   private readonly beforeDispatch: (() => void) | undefined;
   private readonly fetcher: typeof globalThis.fetch;
   private readonly injectedLookup: DnsLookup | undefined;
@@ -387,10 +389,14 @@ class SsrfGuard {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const callerSignal = effectiveInit?.signal ?? undefined;
-    const onCallerAbort = () => controller.abort();
+    const onCallerAbort = () => {
+      if (controller.signal.aborted) return;
+      this.callerAborts.add(controller);
+      controller.abort();
+    };
     if (callerSignal) {
       if (callerSignal.aborted) {
-        controller.abort();
+        onCallerAbort();
       } else {
         callerSignal.addEventListener("abort", onCallerAbort, { once: true });
       }
@@ -474,11 +480,7 @@ class SsrfGuard {
       } catch (cause) {
         // Raw errors can retain secret-bearing URLs in their stack, cause or custom fields.
         // Keep only the sanitised diagnostic in our message, including on timeout.
-        if (controller.signal.aborted) {
-          throw new SsrfError(
-            `Fetch timed out for ${sanitizeUrl(currentUrl)} (${this.timeoutMs}ms).`,
-          );
-        }
+        this.throwIfAborted(currentUrl, controller);
         throw new SsrfError(`Fetch failed for ${sanitizeUrl(currentUrl)}: ${message(cause)}`);
       }
 
@@ -519,10 +521,16 @@ class SsrfGuard {
     );
   }
 
+  private abortError(url: string, controller: AbortController): SsrfError {
+    return new SsrfError(
+      this.callerAborts.has(controller)
+        ? `Fetch aborted by caller for ${sanitizeUrl(url)}.`
+        : `Fetch timed out for ${sanitizeUrl(url)} (${this.timeoutMs}ms).`,
+    );
+  }
+
   private throwIfAborted(url: string, controller: AbortController): void {
-    if (controller.signal.aborted) {
-      throw new SsrfError(`Fetch timed out for ${sanitizeUrl(url)} (${this.timeoutMs}ms).`);
-    }
+    if (controller.signal.aborted) throw this.abortError(url, controller);
   }
 
   /** Bound each stage even when an injected transport ignores its signal. */
@@ -534,8 +542,7 @@ class SsrfGuard {
   ): Promise<T> {
     const signal = controller.signal;
     return new Promise<T>((resolve, reject) => {
-      const onAbort = () =>
-        reject(new SsrfError(`Fetch timed out for ${sanitizeUrl(url)} (${this.timeoutMs}ms).`));
+      const onAbort = () => reject(this.abortError(url, controller));
       signal.addEventListener("abort", onAbort, { once: true });
       if (signal.aborted) onAbort();
       work.then(

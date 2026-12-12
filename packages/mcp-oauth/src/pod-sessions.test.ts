@@ -1454,7 +1454,7 @@ describe("Solid-OIDC pod broker", () => {
     await (await f.provider.fetchFor(first.session.id))(`${POD_ROOT}notes`);
     expect(refreshes()).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(256);
-  }, 90_000);
+  }, 45_000);
 
   it("evicts idle clients on a timer and when the injected clock advances", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

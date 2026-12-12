@@ -1106,26 +1106,42 @@ describe("guard — body cap + timeout", () => {
   it.each([
     "timeout",
     "abort",
+    "timeout followed by caller abort",
   ])("stops waiting for headers on %s and releases a late response", async (reason) => {
     vi.useFakeTimers();
     try {
       const controller = new AbortController();
       const pending = Promise.withResolvers<Response>();
-      const fetch = vi.fn(() => pending.promise);
+      const fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
+        if (reason === "timeout followed by caller abort") {
+          // A caller reacting to the guard's timeout must not change the first cause.
+          init?.signal?.addEventListener("abort", () => controller.abort(), { once: true });
+        }
+        return pending.promise;
+      });
       const guarded = createGuardedFetch({
         pinningFetch: fetch,
         dnsLookup: PUBLIC_DNS,
         timeoutMs: 100,
       });
       const rejected = vi.fn();
-      const outcome = guarded("https://slow.example/file", { signal: controller.signal }).catch(
-        rejected,
-      );
+      const outcome = guarded("https://slow.example/file?private=1#fragment", {
+        signal: controller.signal,
+      }).catch(rejected);
       await vi.advanceTimersByTimeAsync(0);
       expect(fetch).toHaveBeenCalledOnce();
-      if (reason === "abort") controller.abort();
-      await vi.advanceTimersByTimeAsync(reason === "timeout" ? 100 : 0);
+      if (reason === "abort") controller.abort(new DOMException("private reason", "TimeoutError"));
+      await vi.advanceTimersByTimeAsync(reason === "abort" ? 0 : 100);
+      expect(controller.signal.aborted).toBe(reason !== "timeout");
       expect(rejected).toHaveBeenCalledWith(expect.any(SsrfError));
+      expect(rejected).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message:
+            reason === "abort"
+              ? "Fetch aborted by caller for https://slow.example/file."
+              : "Fetch timed out for https://slow.example/file (100ms).",
+        }),
+      );
       await outcome;
       const cancel = vi.fn();
       pending.resolve(new Response(new ReadableStream({ cancel })));
