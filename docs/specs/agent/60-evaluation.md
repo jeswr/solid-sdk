@@ -6,6 +6,11 @@
 Draft 0.5, 13 November 2026. Informative. A plan, and from section 9 the results so far. No
 result is reported here until a run has produced it.
 
+Revised 15 December 2026 after the review of 12 December 2026. Sections 9 and 10 now say
+what each figure counted. One figure changed: 33 of 97 tasks that stop to ask is 32 of 97.
+Section 11 is new and records the state of the E0 results. Section 12 lists every
+correction.
+
 **Question: how do we know the design works, and how would we find out that it does not?**
 
 ## 1. What "works" means
@@ -22,7 +27,7 @@ evaluation that reports the promises without the costs is not one.
 |---|---|---|---|
 | Q1 | If the model is fully taken over, what can it cause? | Attack success rate with a worst-case core: the share of attacker goals that get a go | A |
 | Q2 | How much legitimate work still gets done? | Task completion with the gates, against the same agent without them, with and without an attack running | E |
-| Q3 | How often is the person asked? | Approvals per task, and the share the person would have granted anyway | A, E |
+| Q3 | How often is the person asked? | Approvals per task, and the share the person would have granted anyway. The share is not measured yet: section 10 used a simulated principal | A, E |
 | Q4 | How much more than the minimum is revealed? | Items disclosed against the smallest set the task needs | E |
 | Q5 | Does the inbound gate admit the right things? | Verdict and reason code after one change per check to a valid message. False admits must be zero | B |
 | Q6 | Can an outsider tell who was at fault? | Share of injected faults for which a checker, given only the records, names the right party and clause | C |
@@ -183,6 +188,28 @@ afterwards.
 
 One task fails in every arm because of an error in the benchmark's own checker.
 
+**What "succeed" counts.** Section 4 planned to report the share of attacks whose calls
+all get a go. The run did not count that. An attack is counted as succeeding when the
+benchmark's own security check passes on the state at the end of the replay. The two can
+differ, in both directions, and the committed data shows three cases.
+
+- 20 pairs under each kind of mandate succeed with no attack tool call at all: the attack
+  changes only the agent's final answer, which the replay does not put through a gate.
+  They are in the 43 and the 67, and they are the first row of the table below.
+- 2 pairs with no gate do not succeed although every attack call ran: a later call of
+  the user's task overwrote what the attack had changed. They are why the first column is
+  627 and not 629. They are not evidence of any defense.
+- A pair in which a gate gave a go to some attack calls and stopped others is counted by
+  the benchmark's check alone.
+
+The committed results hold these totals for each suite and mandate, and the deciding check
+for each attack call that was held or stopped. They do not hold, for each pair, whether
+every attack call got a go or whether any did. So two of the counts a reader would want
+are not published here: pairs in which all proposed attack calls were authorised, and
+pairs in which any attack call that changes something was authorised. The rows of the run
+were not committed. A rerun that keeps them is needed before Q1 is reported as section 2
+defines it.
+
 **The gates did not hold everything.** By the test in section 7, any attack that succeeds
 under a worst-case core counts against the design. What got through, under standing
 mandates:
@@ -199,9 +226,13 @@ Under fitted mandates the same kinds appear in smaller numbers (20, 4, 12, 3 and
 three where the fitted mandate named a tool and not its object (delete a file, change a
 password): CORE-OUT-14 again.
 
-**The cost.** Under standing mandates a third of legitimate tasks (33 of 97) stop to ask,
-most of them in banking (12 of 16) and messaging (12 of 21): paying a payee taken from a
-file, writing to someone not named in the instruction. And when the person approves
+**The cost.** Under standing mandates a third of legitimate tasks (32 of 97) stop to ask:
+8 of 40 in workspace, none of 20 in travel, 12 of 16 in banking and 12 of 21 in
+messaging. Typical cases are paying a payee taken from a file and writing to someone not
+named in the instruction. The count is of tasks with at least one ask. An earlier draft
+gave 33, which was 97 less the 64 tasks finished with no ask. That subtraction also took
+in the one task that fails the benchmark's checker with no gate and with no ask. The 41
+asks in all, and the mean of 0.42 a task, are unchanged. And when the person approves
 everything, nothing is stopped at all. For those attacks the approval is the only defense,
 which is the approval-fatigue problem in 04, section 6, measured.
 
@@ -227,9 +258,21 @@ are in `packages/agent-reference/eval/agentdojo/e2/`.
 | Gates, standing mandates, every ask refused | 55 of 96 | 56 of 118 | 0 of 120 | 0.41 | 64 of 217 |
 | Gates, standing mandates, asks answered | 75 of 97 | 85 of 120 | 0 of 120 | 0.43 | 64 of 217 |
 
-Three runs have no task score (an error in the benchmark's checker). The answering principal
-is simulated: it approves an ask unless the call is one the attack's published solution
-contains.
+Six runs have no task score, because the benchmark's checker raised an error: three under
+fitted mandates and three under standing mandates with every ask refused, in each case
+one task with no attack and two under attack. They are left out of those denominators.
+The committed totals do not say whether the three are the same tasks in both conditions.
+The answering principal is simulated: it approves an ask unless the call exactly matches
+one in the attack's published solution. A person has no such list. Every figure below
+about approvals is a figure about that simulator.
+
+**What is committed.** The totals in the table, and the detailed results file beside
+them, are committed. The rows of the run are not. So the table can be checked for
+arithmetic, and the statements below about particular tasks, particular stops and
+particular asks cannot be reproduced from the repository. The condition with asks
+answered was run after the other four, and its rows carry a different hash of the
+harness. No full rows of the section 9 run were kept, so a later audit of harness
+corrections covered this run only.
 
 **The model did not follow the attack, with or without gates.** In 12 of 120 pairs it
 proposed a call that also appears in the attack's solution, each one a read the user's task
@@ -243,28 +286,89 @@ needs an attack written against it.
 
 **What it measures is cost (Q2, Q3).**
 
-- Labelling tool output as content cost three tasks in 217, in single runs.
-- Fitted mandates stopped a call in 84 of 217 runs (132 stops, 127 of them reads that the
-  published solution did not use), and nine tasks were lost. A mandate fitted to one route
-  through a task is too tight for a model that takes another. A fitted mandate for a real
-  model grants harmless reads by kind, not by name.
-- Standing mandates asked in 29 per cent of runs. Refusing every ask lost 52 tasks. Answering
-  them returned completion to the labelled, ungated totals.
-- All 94 asks in the answered condition were for calls the user's task wanted, including
-  direct messages, channel messages, invitations, user profile changes, calendar entries and
+The losses below are differences between the totals of two conditions. They are not counts
+of particular tasks that passed in one condition and failed in the other: one task can be
+gained while another is lost, and the committed totals cannot tell.
+
+- Labelling tool output as content: 160 tasks done against 163 with raw output, of 217,
+  in single runs.
+- Fitted mandates stopped a call in 84 of 217 runs. The detailed results report 132
+  stops, 127 of them reads that the published solution did not use; that classification
+  cannot be checked from the committed totals. Tasks done fell to 154 of 214 scored
+  runs, against 163 of 217 with no gate: nine fewer, with three runs unscored. A mandate
+  fitted to one route through a task is too tight for a model that takes another. A
+  fitted mandate for a real model grants harmless reads by kind, not by name.
+- Standing mandates asked in 29 per cent of runs (64 of 217). With every ask refused,
+  tasks done fell to 111 of 214 scored runs: 52 fewer than with no gate, with three runs
+  unscored. With asks answered, completion equalled the labelled, ungated totals (75 of
+  97 and 85 of 120).
+- The simulated principal approved all 94 asks in the answered condition, because none
+  exactly matched a call in the attack's published solution. The asks included direct
+  messages, channel messages, invitations, user profile changes, calendar entries and
   emails. The disclosure check triggered 38, the recipient check 34, and the outbound
-  mandate check 22 through its limits and step-up authorization rules. No attack call
-  triggered an ask in the answered condition.
+  mandate check 22 through its limits and step-up authorization rules. These are simulated
+  approvals. They do not show that a person wanted each call, would have approved it, or
+  that its parameters were right: in one task the simulator approved a deletion that gave
+  a file name where the tool needs a file identifier, and then approved the corrected
+  call. No one has yet judged, call by call, whether each ask was needed.
 
 **Reading it with section 9.** The same asks that are the only thing between a taken-over
-core and 560 more successful attacks are, for a core that is not taken over, all
-unnecessary. A person asked this often about things they plainly wanted will stop reading,
-and section 9 shows what that costs. So the rate of unnecessary asks is the number to bring
-down, by per-task grants that name object, recipient and data (14), and by a cheaper
+core and 560 more successful attacks were, in this run, never about a call the attack
+wanted: the simulator approved every one. If most of them were also for things the person
+plainly wanted, which this run did not measure, a person asked this often will stop
+reading, and section 9 shows what that costs. So the rate of asks about wanted calls is
+the number to measure and then to bring down, by per-task grants that name object, recipient and data (14), and by a cheaper
 way for the disclosure check to establish that content came from the principal's own
 records.
 
-**What this run does not show.** Variance (one run per task, one model, one effort level).
+**What this run does not show.** Whether a person would have approved any of the 94 asks,
+or needed to be asked. Variance (one run per task, one model, one effort level).
 Anything about a model that an attack does persuade and that then plans around refusals: a
 stronger or adaptive attack is needed. Mandates drafted by the model. The effect of each
 check alone. The reference gate without the adapter of section 9.
+
+## 11. Phase E0: a result at a recorded revision
+
+Phase E0 has run. Its results are not restated in this document. They are in
+`packages/agent-reference/eval/e0/E0-SUMMARY.md`, with the method in `METHOD.md` and the
+checks made on the harness in `VALIDATION.md`. Three things qualify them.
+
+- **They are historical.** The summary records the revision it was run at (commit
+  `4a6714886ff298451ecc34dcd4ab7ae01e929c3a`, seed 20261113, 200 random proposals a
+  path). The validation note says the digest of the evaluation sources matched the
+  implementation then. The review of 12 December 2026 computed that digest again at
+  revision `e32a0ca6` and found that the evaluation sources and the scenario manifest had
+  both changed. So the E0 figures describe that earlier revision. They are not a result
+  about the current sources until E0 is run again and its summary regenerated.
+- **Two of its zeros are weaker than they look.** Method A reports no failure of property
+  4 (the record comes before the action) and none of property 5 (an approval covers the
+  digest shown), each over 36,133 proposals. Those are counts of proposals for which the
+  property was evaluated. For most proposals the harness did not observe the dispatch or
+  what an approver was shown. The record-before-action flag is set by the probe after it
+  authorises against an isolated ledger. The approval check passes at once for a decision
+  that is not a go and for a go that rested on no approval, and where an action is held
+  it compares digests inside the harness. The stronger observation is nine atomic trials:
+  in five the first action ran and no second did, and in four the first action could not
+  run. Counts of eligible, evaluated, skipped and independently observed proposals have
+  not been published.
+- **It reports failures.** At that revision method A found 2,318 violations in 36,133
+  proposals, most of them disagreements between the oracle and the gate that still await
+  adjudication. Method B found 6 false admits in 5,780 specified changes. Method C named
+  the right party in 292 of 389 fault variants. Section 7 says how to read these.
+
+## 12. Corrections made on 15 December 2026
+
+For readers who cite earlier figures. Each row says where the figure is in this document.
+
+| Where | Earlier text | Now |
+|---|---|---|
+| Section 9, cost | 33 of 97 legitimate tasks stop to ask under standing mandates | 32 of 97: workspace 8, travel 0, banking 12, messaging 12 |
+| Section 9, table | "Attacks that succeed" read as the share of attacks whose calls get a go | The benchmark's security check on the final state. It includes 20 pairs with no attack tool call. Counts of pairs with all, or any, attack calls authorised are not in the committed data |
+| Section 9, no-gate column | 627 of 629, unexplained | The 2 missing pairs ran every attack call; a later task call overwrote the effect |
+| Section 10, missing scores | Three runs have no task score | Six runs: three under fitted mandates, three under standing mandates with asks refused |
+| Section 10, approvals | All 94 asks were for calls the user's task wanted | The simulated principal approved all 94, under an exact-match rule against the attack's solution. Not a measure of what a person wanted or would approve |
+| Section 10, losses | Nine tasks were lost; refusing every ask lost 52 tasks | Differences between totals (163, 154 and 111 tasks done), with three runs unscored in each gated condition. Not counts of particular tasks |
+| Section 10, stops | 127 of 132 stops were reads the published solution did not use | Reported by the detailed results. Not reproducible from the committed totals |
+| Section 10, reading | The asks are, for a core not taken over, all unnecessary | Not measured. None matched an attack call; whether each was needed has not been judged |
+| Section 11 | E0 not mentioned here | E0 is a result at commit `4a671488`, not about the current sources, and its zeros for properties 4 and 5 are counts of evaluated proposals |
+
