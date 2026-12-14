@@ -248,6 +248,31 @@ function browser(fetch, data) {
 
 const copy = await fixture();
 
+test("mortgage replay shows the approval hold until the later stop decision", () => {
+  const { AX } = browser();
+  const trace = traceData.restore(
+    JSON.parse(readFileSync(join(root, "traces/mortgage-out-of-limit--baseline.json"), "utf8")),
+  );
+  const agent = "sams-agent";
+  const gate = "outbound-gate";
+  const cursor = (seq) => trace.events.findIndex((event) => event.seq === seq);
+  const state = (seq, recording = trace) => AX.gateAt(recording, agent, gate, cursor(seq));
+  for (const event of trace.events) {
+    if (event.kind === "decision") event.outcomeKey = AX.outcomeKey(event);
+  }
+  const legacy = { events: trace.events.map(({ gateRun: _, ...event }) => event) };
+
+  for (const recording of [trace, legacy]) {
+    assert.equal(state(86, recording).outcome, null);
+    for (const seq of [87, 88, 89]) assert.equal(state(seq, recording).outcome, "ASK_PRINCIPAL");
+    assert.equal(state(90, recording).outcome, "STOP");
+    assert.equal(state(91, recording).outcome, null);
+    assert.equal(state(88, recording).outcome, "ASK_PRINCIPAL", "scrubbing back to the hold");
+  }
+  assert.equal(state(89).checks["limits-approval"], "ask-principal");
+  assert.equal(state(90).checks["limits-approval"], undefined);
+});
+
 test("importer omits only attachment bytes over 2 KB, preserving boundary and metadata", () => {
   for (const e of copy.omitted.events) {
     const [small, large] = e.packet.attachments;
@@ -426,6 +451,7 @@ function bundleFixture(t) {
   for (const file of ["v1.jsonld", "store-v1.jsonld", "odrl-v1.jsonld", "scenario-v1.jsonld"]) {
     copyFileSync(join(root, "../..", contextPath, file), join(repo, contextPath, file));
   }
+  writeFileSync(join(repo, "packages/agent-reference/scenario-runs.json"), '{"paths":[]}');
   writeTraceIndex(dir, []);
   return dir;
 }
@@ -434,6 +460,77 @@ function writeTraceIndex(dir, files) {
   const paths = files.map((trace) => ({ status: "runs", trace }));
   writeFileSync(join(dir, "data/scenario-runs.json"), JSON.stringify({ paths }));
 }
+
+test("bundler requires every runnable reference path to be indexed and recorded", async (t) => {
+  const dir = bundleFixture(t);
+  const file = "sample--baseline.json";
+  const reference = join(dir, "../../packages/agent-reference/scenario-runs.json");
+  writeFileSync(reference, JSON.stringify({ paths: [{ status: "runs", trace: file }] }));
+  const output = join(dir, "data/bundle.js");
+  writeFileSync(output, "previous valid bundle");
+  const bundle = () =>
+    promisify(execFile)(process.execPath, [join(dir, "scripts/bundle-data.mjs")]);
+
+  await assert.rejects(bundle(), /sample--baseline\.json.*missing from the explorer run index/);
+  writeTraceIndex(dir, [file]);
+  await assert.rejects(bundle(), /sample--baseline\.json.*missing from the explorer recordings/);
+  assert.equal(readFileSync(output, "utf8"), "previous valid bundle");
+});
+
+test("bundler compares restored events with both reference outline formats and checks catalogue coverage", async (t) => {
+  const dir = bundleFixture(t);
+  const file = "sample--baseline.json";
+  const reference = join(dir, "../../packages/agent-reference");
+  const event = {
+    agent: "reviewer-agent",
+    part: "outbound-gate",
+    kind: "decision",
+    reason: "approval-given",
+  };
+  writeTraceIndex(dir, [file]);
+  writeFileSync(
+    join(reference, "scenario-runs.json"),
+    JSON.stringify({ paths: [{ status: "runs", trace: file }, { status: "blocked" }] }),
+  );
+  mkdirSync(join(reference, "outlines"));
+  const outline = join(reference, "outlines", file);
+  writeFileSync(outline, JSON.stringify([event]));
+  writeFileSync(
+    join(dir, "traces", file),
+    JSON.stringify({
+      schema: "agent-trace/0.1",
+      scenario: { id: "sample" },
+      configuration: { id: "baseline" },
+      events: [
+        { step: 1, ...event, reason: null },
+        { step: 1, kind: "record" },
+      ],
+      explorerCopy: {
+        encoding: "event-values/1",
+        values: [event.reason],
+        refs: [[["events", 0, "reason"], 0]],
+      },
+    }),
+  );
+  const bundle = () =>
+    promisify(execFile)(process.execPath, [join(dir, "scripts/bundle-data.mjs")]);
+  const catalogue = join(dir, "data/use-cases.json");
+  await assert.rejects(bundle(), /sample--baseline\.json.*missing from the explorer catalogue/);
+  writeFileSync(catalogue, JSON.stringify({ useCases: [] }));
+  await assert.rejects(bundle(), /sample--baseline\.json.*missing from the explorer catalogue/);
+  writeFileSync(catalogue, JSON.stringify({ useCases: [{ runs: [{ traceFile: file }] }] }));
+  await bundle();
+  writeFileSync(outline, JSON.stringify({ schema: "agent-outline/0.1", entries: [event] }));
+  await bundle();
+
+  const output = join(dir, "data/bundle.js");
+  const previous = readFileSync(output, "utf8");
+  writeFileSync(outline, JSON.stringify([{ ...event, reason: "within-limits" }]));
+  await assert.rejects(bundle(), /sample--baseline\.json.*differs from the reference outline/);
+  assert.equal(readFileSync(output, "utf8"), previous);
+  rmSync(outline);
+  await assert.rejects(bundle(), /sample--baseline\.json.*reference outline is missing/);
+});
 
 test("the public bundle includes optional matrix documents and leaves out the roadmap", (t) => {
   const dir = bundleFixture(t);
@@ -653,6 +750,8 @@ test("engine reimport removes blocked traces and wholly unreferenced tables", as
   const specs = join(dir, "../../docs/specs/agent");
   mkdirSync(specs, { recursive: true });
   copyFileSync(join(root, "../../docs/specs/agent/01-core.md"), join(specs, "01-core.md"));
+  const catalogueSpec = join(specs, "35-use-cases.md");
+  writeFileSync(catalogueSpec, "# Fixture catalogue spec\n");
   const source = join(dir, "source");
   mkdirSync(join(source, "linked"), { recursive: true });
   const manifest = join(dir, "source-runs.json");
@@ -690,6 +789,7 @@ test("engine reimport removes blocked traces and wholly unreferenced tables", as
   const writeRuns = (paths) => writeFileSync(manifest, JSON.stringify({ paths }));
   writeRuns([keep, branch, whole]);
   await importRuns();
+  assert.equal(readFileSync(catalogueSpec, "utf8"), "# Fixture catalogue spec\n");
 
   const traces = join(dir, "traces");
   const linked = join(traces, "linked");

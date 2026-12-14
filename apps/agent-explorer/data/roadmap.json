@@ -53,7 +53,7 @@
         {
           "id": "P9.7",
           "title": "Authenticity and trust options",
-          "detail": "Data Integrity proof (built with P9.1), served from the source's domain, selective disclosure, own list only, federation membership, trusted index with receipts, reputation. Designed. Done 20 Nov: every authenticity and trust option runs on the mortgage journey.",
+          "detail": "The mortgage journey exercises Data Integrity, publication on the source's domain, selective disclosure, own-list trust, federation membership, a trusted index with receipts and reputation-based trust. Zero-knowledge query proof remains a Sketch without a runnable scenario.",
           "status": "done",
           "owner": "Codex (to Fable's design)"
         },
@@ -67,7 +67,7 @@
         {
           "id": "P9.9",
           "title": "Usage control, commitments and accountability options",
-          "detail": "A model that may tighten the rules, human approval, agreement credential, claim to a regulator, fault passed to the vendor, public reputation, reputation score. Designed. Done 20 Nov: every usage control, commitments and accountability option runs on the mortgage journey.",
+          "detail": "The mortgage journey exercises model-tightened usage rules, human approval, agreement credentials, regulator claims, vendor fault and public reputation posts. The accountability design deliberately excludes aggregate reputation scores.",
           "status": "done",
           "owner": "Codex (to Fable's design)"
         },

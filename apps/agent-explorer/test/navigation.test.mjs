@@ -29,6 +29,7 @@ function browser(bundle, dataDir) {
         classList: { add() {}, remove() {}, toggle() {} },
         setAttribute() {},
         removeAttribute() {},
+        remove() {},
         addEventListener() {},
         closest: node,
         querySelector: (key) => (/^(?:\.(?:tick|scrub)|#ax-)/.test(key) ? null : node(key)),
@@ -79,6 +80,31 @@ test("navigation anchors exist in the bundled production views", async (t) => {
   });
   const bundle = readFileSync(out, "utf8");
   const { ax } = browser(bundle, dataDir);
+
+  await t.test(
+    "evaluation reports the E1 ask count and attributes E2 approvals to the simulator",
+    async () => {
+      const rendered = browser(bundle, dataDir);
+      await rendered.ax.go("#/tests");
+      const html = rendered.html();
+      assert.match(html, /32 of 97 legitimate tasks stop to ask/);
+      assert.match(html, /94 of 94 requests received simulated approval/);
+      assert.doesNotMatch(html, /every ask was one the person would have granted/i);
+    },
+  );
+
+  await t.test("roadmap and memory evidence describe the available scenario coverage", () => {
+    const items = ax.data.roadmap.phases.flatMap((phase) => phase.items);
+    assert.match(items.find(({ id }) => id === "P9.7").detail, /query proof remains a Sketch/);
+    assert.match(
+      items.find(({ id }) => id === "P9.9").detail,
+      /excludes aggregate reputation scores/,
+    );
+    const memory = ax.model.requirements.owaspAgentic.find(({ id }) => id === "ASI06");
+    assert.equal(memory.trace, "mortgage-main--baseline");
+    assert.match(memory.answer, /source, method and provenance/);
+    assert.doesNotMatch(memory.answer, /confidence/);
+  });
 
   await t.test("property documents and configuration layers follow the paper's identifiers-first order", async () => {
     const properties = [

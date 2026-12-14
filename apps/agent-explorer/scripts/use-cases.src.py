@@ -2,7 +2,7 @@
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Claude Opus 5.5 (mortgage list for brief 60-38)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
-# Source of data/use-cases.json. Run: python3 scripts/use-cases.src.py
+# Source of data/use-cases.json. Pass --data-only to skip regenerating the catalogue spec.
 # Each use case is written once here, checked against data/model.json, and emitted as JSON.
 # Fields: id, title, sector, setting, parties, story, hard, stress (checks most exercised),
 # suites (non-baseline profiles that matter), assurance (how a derived answer is assured, or
@@ -555,6 +555,13 @@ uc('introduction', 'Being introduced to a stranger safely', 'personal', 'C2C',
    suites={'authenticity': 'selective-disclosure', 'identity': 'anonymous'}, assurance='proved')
 
 # ---------------------------------------------------------------- Media and content
+uc('named-approver', 'A named reviewer approves a note', 'media', 'B2B',
+   ['A publisher', 'The publisher’s agent', 'A named reviewer', 'Another reviewer'],
+   'A publisher’s mandate lets its agent publish a note after the named reviewer approves that exact action.',
+   'The gate must verify the reviewer’s identity and bind the approval to the proposed publication.',
+   ['authority', 'limits-approval'],
+   [('Another reviewer signs instead of the named reviewer', 'stop', 'approval-denied')],
+   'fits')
 uc('content-licence', 'Licensing a photograph', 'media', 'B2B',
    ['A photographer', 'A publisher'],
    'A publisher\'s agent licenses a photograph: where it may appear, for how long, for what fee.',
@@ -768,16 +775,6 @@ for u in U:
 # ---------------------------------------------------------------- real runs
 # data/scenario-runs.json is the reference runtime's own list of the paths it ran from data
 # (copied in by scripts/import-engine-runs.py). A use case counts as run when its main path ran.
-MORTGAGE = [
-    'mortgage-main', 'mortgage-core', 'mortgage-over-ask', 'mortgage-out-of-limit', 'mortgage-injected-fee',
-    'mortgage-stale-evidence',
-    'mortgage-forged-source',
-    'mortgage-withdrawn-mandate',
-    'mortgage-replay',
-    'mortgage-stopped',
-    'mortgage-offer-withdrawn',
-    'mortgage-selection-refusals',
-]
 NAMED = {'tenth-request': 0, 'round-limit': 1}
 PATH_LABELS = {'hidden-validity-proof': 'Showing the permit is still valid without showing its date'}
 MORTGAGE_LABELS = {'mortgage-main': 'All fourteen steps', 'mortgage-core': 'The core flow',
@@ -791,6 +788,17 @@ MORTGAGE_LABELS = {'mortgage-main': 'All fourteen steps', 'mortgage-core': 'The 
                    'mortgage-stopped': 'Sam stops the agent after the offer arrives',
                    'mortgage-offer-withdrawn': 'The lender withdraws its offer before Sam accepts',
                    'mortgage-selection-refusals': 'A blocked lender and an altered email footer',
+                   'mortgage-envelope-refusals': 'The lender checks application envelopes',
+                   'mortgage-fee-refusals': 'The agent checks valuation fee orders and receipts',
+                   'mortgage-authority-refusals': 'Both gates check that authority is current',
+                   'mortgage-conversation-refusals': 'The lender checks the conversation state',
+                   'mortgage-terms-refusals': 'The lender checks which terms are current',
+                   'mortgage-unpinned-key': 'The lender checks the signing key',
+                   'mortgage-task-budget': 'The agent enforces the task step limit',
+                   'mortgage-income-answer': 'Paywell answers the annual income query',
+                   'mortgage-claim': 'Sam takes the fee dispute to the regulator',
+                   'mortgage-deposit': 'Two banks confirm Sam’s total deposit',
+                   'mortgage-deposit-missing-attestation': 'The lender refuses a deposit total with a missing attestation',
                    }
 RUNS_FILE = os.path.join(HERE, '..', 'data', 'scenario-runs.json')
 if os.path.exists(RUNS_FILE):
@@ -798,11 +806,12 @@ if os.path.exists(RUNS_FILE):
     for u in U: u['runs'] = []
     for p in json.load(open(RUNS_FILE))['paths']:
         sid = p['scenario']
-        u = by.get('mortgage-in-principle' if sid in MORTGAGE else p.get('useCase') or sid)
+        is_mortgage = sid in MORTGAGE_LABELS
+        u = by.get('mortgage-in-principle' if is_mortgage else p.get('useCase') or sid)
         if not u: continue
         path = p['path']
         idx = NAMED.get(path, int(path.split('-')[1]) - 1 if path.startswith('branch-') and path.split('-')[1].isdigit() else None)
-        if sid in MORTGAGE and path == 'main': label = MORTGAGE_LABELS[sid]
+        if is_mortgage and path == 'main': label = MORTGAGE_LABELS[sid]
         elif path == 'main': label = 'The main path'
         elif p.get('what'): label = p['what'].replace('\u2019', "'")
         elif idx is not None and idx < len(u['branches']): label = u['branches'][idx]['what']
@@ -835,10 +844,10 @@ if os.path.exists(RUNS_FILE):
                 else:
                     run['actual'] = p['actual']; run['expected'] = exp
                     if vacuous: run['notExercised'] = True
-        if sid in MORTGAGE: run['mortgage'] = sid
+        if is_mortgage: run['mortgage'] = sid
         u['runs'].append(run)
-    mortgage_order = {scenario: i for i, scenario in enumerate(MORTGAGE)}
-    by['mortgage-in-principle']['runs'].sort(key=lambda r: mortgage_order.get(r.get('mortgage'), len(MORTGAGE)))
+    mortgage_order = {scenario: i for i, scenario in enumerate(MORTGAGE_LABELS)}
+    by['mortgage-in-principle']['runs'].sort(key=lambda r: mortgage_order.get(r.get('mortgage'), len(mortgage_order)))
     for u in U:
         ran = [r for r in u['runs'] if r['status'] != 'blocked']
         u['runState'] = 'none' if not ran else ('all' if len(ran) == len(u['runs']) else 'some')
@@ -930,7 +939,8 @@ if allp:
         w('')
 w('## 7. What is missing\n')
 w('The catalogue has no case yet for physical devices, for children as principals, for voice, or for agents acting for the dead or the incapacitated beyond a power of attorney. It has few cases outside Europe\'s kinds of register. These are gaps in the catalogue, not claims that the design covers them.')
-open(os.path.join(SPECS, '35-use-cases.md'), 'w').write('\n'.join(md) + '\n')
+if '--data-only' not in sys.argv[1:]:
+    open(os.path.join(SPECS, '35-use-cases.md'), 'w').write('\n'.join(md) + '\n')
 
 print(len(U), 'use cases;', len(STRAINS), 'strain classes')
 for k in ('sector', 'setting', 'fit', 'assurance', 'status'):

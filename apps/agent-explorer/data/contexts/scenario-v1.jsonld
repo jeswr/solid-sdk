@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)",
   "@context": {
     "@version": 1.1,
     "awps": "https://w3id.org/jeswr/awp/scenario#",
@@ -1151,7 +1151,13 @@
     },
     "personDecisions": {
       "@id": "awps:personDecisions",
-      "@container": "@list"
+      "@container": "@list",
+      "@context": {
+        "person": {
+          "@id": "awps:person",
+          "@type": "@id"
+        }
+      }
     },
     "personMayRelyOn": {
       "@id": "awps:personMayRelyOn",

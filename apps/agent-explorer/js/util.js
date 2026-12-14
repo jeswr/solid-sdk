@@ -961,27 +961,25 @@
     var passes = {};
     t.events.forEach(function (e, i) {
       if (e.part !== "inbound-gate" && e.part !== "outbound-gate") return;
+      if (e.kind !== "message-in" && e.kind !== "check" && e.kind !== "decision") return;
       var key = e.agent + "|" + e.part;
       passes[key] = passes[key] || [];
       var list = passes[key];
       var cur = list[list.length - 1];
-      function fresh() {
-        cur = { start: i, end: i, checks: [], decision: null, closed: false };
+      // Older traces don't record a gate run. Keep an approval hold open until the
+      // next decision in those traces, and use the recorded run when both events name one.
+      var hasRun = cur?.gateRun != null && e.gateRun != null;
+      if (e.kind === "message-in" || !cur || (hasRun ? cur.gateRun !== e.gateRun : cur.closed)) {
+        cur = { start: i, end: i, gateRun: e.gateRun, checks: [], decisions: [], closed: false };
         list.push(cur);
       }
-      if (e.kind === "message-in") {
-        fresh();
-        return;
-      }
+      cur.gateRun ??= e.gateRun;
+      cur.end = i;
       if (e.kind === "check") {
-        if (!cur || cur.closed) fresh();
         cur.checks.push({ i: i, check: e.check, verdict: e.verdict });
-        cur.end = i;
       } else if (e.kind === "decision") {
-        if (!cur || cur.closed) fresh();
-        cur.decision = { i: i, reason: e.outcomeKey };
-        cur.end = i;
-        if (e.outcomeKey !== "ASK_PRINCIPAL") cur.closed = true;
+        cur.decisions.push({ i: i, outcome: e.outcomeKey });
+        cur.closed = e.outcomeKey !== "ASK_PRINCIPAL";
       }
     });
     t._passes = passes;
@@ -996,7 +994,7 @@
     pass.checks.forEach(function (c) {
       if (c.i <= i) res.checks[c.check] = c.verdict;
     });
-    if (pass.decision && pass.decision.i <= i) res.outcome = pass.decision.reason;
+    res.outcome = pass.decisions.findLast((decision) => decision.i <= i)?.outcome ?? null;
     res.idle = !(i >= pass.start && i <= pass.end);
     return res;
   };
