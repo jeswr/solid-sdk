@@ -180,8 +180,25 @@ carried, what an approver was shown, the outcome of each decision and the record
   message or action. A minimum-group stop also permits the joint protocol's suppression
   outcome in an `invoke` bound to the same session and requester. The broad check rejects
   later stores and effect releases by the deciding agent.
-- **CF-9.** Outlines are published with the specification. An implementation does not write
-  its own.
+- **CF-9. Reviewed expectations.** Outlines are published with the specification. An
+  implementation does not write its own. In full:
+  1. An expected outline is an expectation, not a result. It is kept apart from what a run
+     generates. A run writes its trace and the outline it observed to a results location.
+     A run MUST NOT write to the place where expectations are kept.
+  2. Every run is compared with the expectation for its scenario, branch and configuration.
+     That holds for every configuration, the baseline and every other one. A run MUST fail
+     when its observed outline differs from the expectation, and when there is no
+     expectation for it. An empty outline is no expectation.
+  3. An expectation is written or changed only by an explicit recording step. The step is
+     separate from an ordinary run, names the scenario, branch and configuration it
+     records, and is never taken as a side effect of a run or a build.
+  4. An expectation counts for this clause only once it has been reviewed against the
+     scenario's story and the clauses it exercises, by someone other than the run that
+     produced it. A recorded outline that has not been reviewed shows that the run repeats.
+     It is not evidence for a claim (CF-12).
+  A conformance test asserts that a deliberate change to one verdict under an alternative
+  configuration fails the run, that an ordinary run leaves the expectations unchanged, and
+  that a scenario with no expectation, or an empty one, fails.
 
 Changing the transport profile or the data access profile must not change the verdicts
 (CORE-L-8). So the outline of a scenario under a configuration that differs from the
@@ -417,3 +434,6 @@ recommendations (CORE-C-6, CORE-K-5).
   part. A match with expected outlines is evidence for the engine part only (CF-7, CF-8,
   CF-10). Draft 0.5 read an unqualified claim as a claim to both specifications. It is now
   read as a claim to the engine part.
+- CF-9 says in full what "does not write its own" means: expectations are kept apart from
+  results, every configuration fails on drift, and expectations change only through an
+  explicit, reviewed recording step.

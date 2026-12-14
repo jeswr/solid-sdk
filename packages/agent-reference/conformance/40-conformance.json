@@ -132,12 +132,12 @@
     },
     {
       "id": "CF-9",
-      "status": "partly",
+      "status": "not-met",
       "code": ["src/engine/load.ts", "src/engine/run.ts", "src/engine/compare.ts"],
       "tests": ["test/engine.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The runner can compare a declared expectation, but the repository still supports deriving committed outlines from the implementation's own traces."
+      "note": "The runner compares a baseline run with its committed outline, but a run under an alternative configuration does not fail on drift, scripts/run-scenarios.mjs then writes the observed outline into outlines/ beside the expectations, one published branch has an empty outline, and no outline is marked as reviewed."
     },
     {
       "id": "CF-10",
