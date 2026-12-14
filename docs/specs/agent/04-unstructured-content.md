@@ -81,8 +81,10 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   claim on which an action that binds the principal, pays, or discloses personal data depends.
 - **UNS-5. Ask for the claim.** When an action needs a claim in structured form and it arrived
   only as unstructured content, the agent asks for more with `structured-form-required` and
-  names the kind of claim. Under Answerable Decision Semantics this is the reliance check
-  giving `ask-more`. The agent SHOULD ask the content's
+  names the kind of claim. Under Answerable Decision Semantics this is the support part of
+  the outbound mandate check giving `ask-more` (CORE-OUT-15) when a proposed action needs
+  the claim, and the reliance check giving `ask-more` (CORE-IN-21) when the operation of a
+  received message needs it. The agent SHOULD ask the content's
   source, not its sender, when they differ: the merchant for the receipt, not the customer
   for a better photograph.
 - **UNS-6. Keep the original.** The record keeps the digest of the unstructured content next

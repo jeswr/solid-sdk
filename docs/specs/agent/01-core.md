@@ -11,7 +11,8 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Answerable Core
 
-Draft 0.7, 2 December 2026. Normative unless a section says otherwise.
+Draft 0.8, 14 December 2026. Normative unless a section says otherwise. The changes
+since draft 0.7 are listed at the end.
 
 Answerable Core is the companion specification that ties the drafted specifications to
 existing standards, with "Core" used as in DID Core.
@@ -383,6 +384,18 @@ more** or **refuse**. For an action it is one of **go**, **step-up authorization
 **stop**. Step-up authorization means the action is held until an approval that meets
 CORE-E-7 arrives.
 
+- **CORE-E-14. Holds.** An agent MAY hold a message, as it may hold an action, while its
+  own principal or an approver decides. It MAY do so only where a profile or a rule in
+  force says that person decides. A hold is not an outcome. A held message is not admitted
+  and has no effect (CORE-E-2), and a held action is not taken. The question put to the
+  person is built as CORE-E-7 requires of an approval request, and it counts as one. The
+  record MUST show the hold, the question, who was asked and the answer. After a yes,
+  everything CORE-E-1 or CORE-E-4 requires is established again before the message is
+  admitted or the action is taken. After a no, or when no answer arrives in the time
+  allowed, the message is refused or the action is stopped. An action that is not taken
+  because another party could supply what it lacks is stopped. The agent MAY then ask that
+  party, and the request is a new action.
+
 ### 5.4 Status and freshness
 
 - **CORE-S-1.** Mandates, credentials, register entries and agreements can be withdrawn. A
@@ -746,3 +759,8 @@ The order in which an implementation settled its questions, and the names it giv
 checks, are not part of this claim. An implementation whose trace also matches the outline
 check by check conforms to [Answerable Decision Semantics](06-decision-semantics.md) as
 well. That is a separate and stronger claim, and it is one way to show this one.
+
+## Changes since draft 0.7
+
+- CORE-E-14 is new. It says when a message or an action may be held for the agent's own
+  principal or an approver, and that a hold is not an outcome.

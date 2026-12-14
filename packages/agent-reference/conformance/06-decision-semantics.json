@@ -53,7 +53,7 @@
     },
     {
       "id": "CORE-C-3",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/quality.ts"],
       "tests": [
         "test/terms-rulings.test.ts",
@@ -65,7 +65,7 @@
         "expenses--baseline.json"
       ],
       "reasons": ["indeterminate-policy"],
-      "note": "The gates keep indeterminate results from becoming permission and can seek a remedy or approval when allowed."
+      "note": "The gates keep indeterminate results from becoming permission and can seek a remedy or approval when allowed, but when the independent record store is unreachable the outbound gate records the outcome ask-more after an indeterminate evidence verdict, where CORE-C-3 and CORE-OUT-15 require stop."
     },
     {
       "id": "CORE-C-4",
@@ -84,6 +84,28 @@
       "traces": ["mortgage-main--baseline.json", "mortgage-main--trust-federation.json"],
       "reasons": [],
       "note": "Verdicts carry registry reason codes and clause refs, and settlement checks cite their commitments clauses (CM-10 to CM-15), but refs from every other layer name only the core clause, not the layer clause applied."
+    },
+    {
+      "id": "CORE-C-7",
+      "status": "partly",
+      "code": [
+        "src/runtime/agent.ts",
+        "src/gates/inbound.ts",
+        "src/gates/outbound.ts",
+        "src/trace/types.ts"
+      ],
+      "tests": [
+        "test/capabilities.test.ts",
+        "test/no-step-down.test.ts",
+        "test/approval-release.test.ts"
+      ],
+      "traces": [
+        "flat-share--baseline.json",
+        "consent-for-a-child--baseline.json",
+        "mortgage-out-of-limit--baseline.json"
+      ],
+      "reasons": ["source-unknown", "approval-required"],
+      "note": "Messages from an unknown sender, under a weaker configuration or under a recorded objection are held without reaching the core, and step-up holds bind the exact action, but no test shows a held message expiring into a refusal, and the trace, audit and registry types do not yet name the outcome table at version 0.2."
     },
     {
       "id": "CORE-IN-1",
@@ -447,6 +469,15 @@
       "note": "Missing required claim kinds elicit a challenge before core execution while fit statements are retained."
     },
     {
+      "id": "CORE-IN-22",
+      "status": "partly",
+      "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
+      "tests": ["test/no-step-down.test.ts", "test/authority-chain.test.ts"],
+      "traces": ["consent-for-a-child--baseline.json"],
+      "reasons": ["approval-required"],
+      "note": "The inbound gate holds a message offered under a weaker configuration and one that meets a recorded objection, with approval-required, but no test asserts that inbound ask-principal appears only in these cases and under CORE-IN-19."
+    },
+    {
       "id": "CORE-OUT-1",
       "status": "partly",
       "code": ["src/gates/outbound.ts", "src/runtime/agent.ts", "src/runtime/transmission.ts"],
@@ -706,6 +737,19 @@
       ],
       "reasons": [],
       "note": "The mandate evaluates named effects and their scoped parameters without widening an unspecified grant."
+    },
+    {
+      "id": "CORE-OUT-15",
+      "status": "partly",
+      "code": ["src/gates/outbound.ts"],
+      "tests": ["test/content-parts.test.ts", "test/claim-failures.test.ts"],
+      "traces": [
+        "discharge-letter--baseline.json",
+        "insurance-claim-photos--baseline.json",
+        "mortgage-main--mirror-unreachable--accountability-pod-mirror.json"
+      ],
+      "reasons": ["structured-form-required"],
+      "note": "The outbound gate records the support verdict under fitness and stops with a request for structured evidence, but it also records ask-more with record-unavailable when the independent record store is unreachable, which this clause makes a stop."
     }
   ]
 }

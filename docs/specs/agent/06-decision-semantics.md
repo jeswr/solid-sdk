@@ -95,6 +95,7 @@ obligation in section 5 of Answerable Core.
 | CORE-E-6. What an outgoing message carries | CORE-OUT-5, CORE-OUT-11, the accountability check |
 | CORE-E-7. Approval of an exact action | CORE-OUT-6, CORE-OUT-7, CORE-OUT-8 |
 | CORE-E-8. A question that is not decided | CORE-C-2, CORE-C-3, CORE-C-4 |
+| CORE-E-14. Holds | CORE-C-7, CORE-IN-19, CORE-IN-22, CORE-OUT-7, CORE-OUT-15 |
 | CORE-E-9. What the other party is told | CORE-C-5, CORE-IN-3, CORE-IN-8, CORE-IN-20, CORE-IN-21 |
 
 The verdicts map to the three results Answerable Core distinguishes (its section 5.3).
@@ -120,8 +121,8 @@ Each check gives one verdict.
 |---|---|
 | `pass` | The check's question is answered yes, with support |
 | `fail` | The question is answered no |
-| `ask-more` | Inbound only. The question could be answered yes if the sender supplied something more |
-| `ask-principal` | Outbound only. The action is allowed only with step-up authorization by the principal or a designated approver |
+| `ask-more` | The question could be answered yes if another party supplied something more. Inbound, that party is the sender. Outbound, the verdict is given only by the support part of the mandate check (CORE-OUT-15) |
+| `ask-principal` | The agent's own principal, or a designated approver, can decide. Outbound, the action is allowed only with step-up authorization (CORE-OUT-7). Inbound, the verdict is given only where CORE-IN-19 or CORE-IN-22 lets the gate hold the message |
 | `indeterminate` | The question could not be decided: a term was not understood, a lookup failed, a required fact was missing |
 | `not-applicable` | The question does not arise for this message or action, and the check says why |
 
@@ -136,6 +137,24 @@ A run of inbound checks ends in one of three outcomes: **admit**, **ask for more
 **refuse**. A run of outbound checks ends in one of three outcomes: **go**, **step-up
 authorization**, or **stop**. For step-up authorization, the gate holds the action and asks
 the principal, or a designated approver, to approve that exact action.
+
+A gate run can also end in a **hold**: the evaluation is suspended while the agent's own
+principal, or a designated approver, decides. A hold is not a fourth outcome. Step-up
+authorization is the hold of an action, and Answerable Core already counts it among its
+outcomes. The hold of a message is new in this draft. The table lists every value the
+`outcome` field of a `decision` event can take, by gate. It is version 0.2 of the outcome
+table. A value that the table does not list for a gate is a defect.
+
+| Gate | Name | `outcome` | `verdict` on the decision | What it is | Allowed by |
+|---|---|---|---|---|---|
+| Inbound | Admit | `admit` | `pass` | Final | CORE-C-2 |
+| Inbound | Ask for more | `ask-more` | `ask-more` | Final for this message. The reply is a `challenge`. The answer is a new message and a new gate run | CORE-C-3, CORE-IN-8, CORE-IN-20, CORE-IN-21 |
+| Inbound | Refuse | `refuse` | `fail` | Final | CORE-C-3, and any `fail` |
+| Inbound | Hold for the principal | `ask-principal` | `ask-principal` | A hold (CORE-C-7) | CORE-IN-19 and CORE-IN-22 only |
+| Outbound | Go | `go` | `pass` | Final | CORE-C-2 |
+| Outbound | Step-up authorization | `ask-principal` | `ask-principal` | A hold (CORE-C-7) | CORE-C-3, CORE-OUT-7, CORE-OUT-8 |
+| Outbound | Stop | `stop` | `fail` | Final | CORE-C-3, and any `fail` |
+| Outbound | Stop and ask for more | `ask-more` | `ask-more` | Final for this action. It is a stop for Answerable Core, with a request to a named party | CORE-OUT-15 only |
 
 - **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3, as CORE-C-1a
   to CORE-C-1c make precise. The outbound mandate check runs in two parts, as section 5.3
@@ -195,6 +214,18 @@ the principal, or a designated approver, to approve that exact action.
   principal, or a designated approver, to decide such cases.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
+- **CORE-C-7. Holds.** A gate MUST hold only in the cases the outcome table names. While a
+  message is held, none of it reaches the core or memory, and it has no effect (CORE-E-2).
+  While an action is held, it is not taken. The gate builds the question it puts to the
+  principal or approver from the subject and the rule that requires the decision. The
+  question MUST NOT be text written by the core, and MUST NOT present words taken from a
+  held message as anything but what the sender says. The record MUST show the hold, its
+  reason code, the question, who was asked and the answer. After a yes the subject is
+  evaluated again from the start, in a new gate run, and that run decides the outcome.
+  After a no the outcome is refuse for a message and stop for an action. A hold MUST end:
+  when no answer arrives in the time the rule or the mandate allows, the outcome is the
+  same as after a no. (CORE-C-6 is a recommendation in the reference architecture. The
+  number is not reused.)
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 of
   Answerable Core and MUST identify the rule that decided it, when a rule did. A code that
   a profile adds is carried as CORE-X-2a says: the verdict carries the code the message
@@ -283,6 +314,8 @@ rules. Deciding to accept an issuer is validation, not verification.
   it will accept them from one sender, and MUST refuse beyond those limits before doing any
   costly work.
 - **CORE-IN-19.** Where no register covers a sender, a domain profile MAY let the principal decide.
+  The trust framework check then gives `ask-principal` with `source-unknown`, and the run
+  ends in a hold (CORE-C-7).
   The gate then holds the message, shows none of it to the core, and asks the principal
   whether to add the sender's key to their own list. The request is built by the gate: the
   key, how the message arrived, and what the sender says it is. The record shows
@@ -306,6 +339,17 @@ rules. Deciding to accept an issuer is validation, not verification.
   The receiver names each kind that is missing and what it would accept. Statements in the
   message that passed stay admitted. The operation does not go ahead, and the core is not
   handed the message as a request to act on.
+
+- **CORE-IN-22. A message that a rule sends to the receiver's own principal.** A rule in
+  force at the receiver MAY name a person or a role who decides whether a message of some
+  kind is admitted. There are two cases today. A counterparty opens a conversation under a
+  weaker configuration than the one last used with it, and the baseline requires the
+  principal to be asked (BL-9). The authority register records an objection by another
+  holder of authority over the same subject, and names the role that decides. The mandate
+  check then gives `ask-principal` with `approval-required`, and the gate holds the message
+  under CORE-C-7. The approver is established as CORE-OUT-7 requires. Without such a rule
+  the inbound gate MUST NOT give `ask-principal`: a question it cannot decide is answered
+  under CORE-C-3.
 
 CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
 [reliance document](16b-reliance.md), as follows. This reading is part of this document.
@@ -462,6 +506,22 @@ CORE-OUT-7. A prohibition still stops the action.
   delete this file", and "may write to this person" does not cover everything that could be
   written.
 
+- **CORE-OUT-15. Support, and asking for it.** The mandate check has a support part. It
+  asks whether every claim the action depends on is admitted, or is covered for this action
+  under RL-8. It runs with the first part of the mandate check, and a trace records its
+  verdicts under the check id `fitness` at the outbound gate. Where a claim the action
+  depends on was not admitted, the verdict is `fail` with the reason that claim failed for,
+  and the outcome is stop (CORE-IN-20). There is one exception. Where the claim arrived
+  only as unstructured content and the action needs it in structured form (UNS-5), the
+  verdict is `ask-more` with `structured-form-required`, and the outcome is stop and ask
+  for more: the action is not taken, and the gate names the kind of claim and the party to
+  ask. The request to that party is a new action and passes the outbound checks itself.
+  When the claim arrives, the core proposes the action again and it is evaluated in a new
+  gate run. No other outbound check gives `ask-more`. In particular, when the record
+  cannot be written the accountability check gives `indeterminate` with
+  `record-unavailable` and the outcome is stop (CORE-OUT-9, CORE-C-3). The agent MAY
+  propose the action again later.
+
 ## 6. Engine conformance
 
 An implementation conforms to this document under a named configuration when, for each
@@ -486,6 +546,10 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
 
 ## Open questions
 
+- Whether the time window of a held message is judged when it first arrived or when the
+  evaluation starts again after the principal's answer. CORE-C-7 does not say. Until it
+  does, a hold SHOULD be answered inside the message's window.
+
 - A complete table for combining verdicts. CORE-C-2 and CORE-C-3 settle the common cases.
   What an evaluation gives when one check fails and another asks for more is fixed today by
   the published outlines, not by a clause.
@@ -506,3 +570,9 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
   evaluation, that a check can give more than one verdict, and the ordering assertion for a
   gate run. CORE-C-1 now points to them. The engine's behaviour did not change: draft 0.1
   described one disclosure verdict where the published outlines have had two.
+- The outcome table of section 5.1 is at version 0.2. It names the hold of a message
+  (CORE-C-7, CORE-IN-19, CORE-IN-22) and the outbound stop and ask for more (CORE-OUT-15).
+  `ask-more` is no longer inbound only and `ask-principal` is no longer outbound only: each
+  is allowed in the other direction in the cases those clauses name, and nowhere else.
+  The SKOS definitions of the two verdicts and of the gate outcomes in the registry still
+  say "inbound only" and "outbound only" and have to follow.

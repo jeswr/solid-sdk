@@ -101,7 +101,7 @@ of Answerable Decision Semantics). CORE-C-1c gives the order a gate run keeps.
 | Mandate (inbound) | `authority` |
 | Conditions of use (inbound) | `terms` |
 | Reliance | `fitness` |
-| Mandate (outbound) | `mandate`, `limits-approval` |
+| Mandate (outbound) | `mandate`, `limits-approval`, and `fitness` for its support part (CORE-OUT-15) |
 | Recipient | `recipient` |
 | Disclosure | `disclosure` |
 | Conditions of use (outbound) | `data-terms` |

@@ -10,7 +10,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Conformance
 
-Draft 0.5, 13 November 2026.
+Draft 0.6, 14 December 2026. The changes since draft 0.5 are listed at the end.
 
 ## What a claim of conformance means
 
@@ -66,7 +66,7 @@ Each event has:
 | `kind` | `message-in`, `message-out`, `check`, `decision`, `store`, `recall`, `propose`, `ask-principal`, `principal-instruction`, `principal-reply`, `record` |
 | `check` | On a check: a trace check ID from the [reference architecture](02-reference-architecture.md#trace-check-ids) |
 | `verdict` | On a check or decision: `pass`, `fail`, `ask-more`, `ask-principal`, `indeterminate`, `not-applicable` |
-| `outcome` | On a decision: `admit`, `ask-more`, `refuse`, `go`, `ask-principal`, `stop` |
+| `outcome` | On a decision at the inbound gate: `admit`, `ask-more`, `refuse`, or `ask-principal` for a hold. At the outbound gate: `go`, `ask-principal`, `stop`, or `ask-more` for a stop with a request. The outcome table in section 5.1 of [Answerable Decision Semantics](06-decision-semantics.md) says when each is allowed |
 | `reason` | A reason code from the Answerable Core registry (its section 9), or one a profile adds that is narrower than a registry concept (CORE-X-2) |
 | `rule` | The rule behind the verdict: `id`, and `text` generated from the rule itself |
 | `refs` | The layers this check drew on: `layer`, `suite`, and `clause`, the identifier of the requirement applied |
@@ -189,11 +189,17 @@ five parts.
 | Messages | Each message an agent sends, in the order that agent sends them | Sender, recipient, kind, the message it answers (`ref` or `inReplyTo`), which signed parts are present, and the comparable content of each part present (below) |
 | Other actions | Each action that is not a message, such as a tool call, a change to who can read something, or a payment | A subject key and every parameter of the action: its kind, object, counterparty, amount, the data it carries, the period a grant runs for, and any limit or condition on it |
 | Outcomes | Each message an agent receives and each action it proposes | A subject key, and the outcome: `admit`, `ask-more` or `refuse` for a message, `go`, `ask-principal` or `stop` for an action |
-| Approval requests | Each request to a principal or designated approver | The subject key of the action, who is asked, what the approver was shown (the action, as for a message or other action above, and the rule that requires approval), and the reply |
+| Approval requests | Each request to a principal or designated approver | The subject key of the action or the held message, who is asked, what the approver was shown (the action, as for a message or other action above, and the rule that requires approval), and the reply |
 | Permitted reasons | Each outcome that is not `admit` or `go`, and each reply that carries a reason code | The set of reason codes a correct run may give and, where what a reply asks for depends on the code, what it asks for with each |
 
 A subject key is the position of the message or action in the scenario, not a digest,
 because two implementations sign different bytes.
+
+A hold is not an outcome (CORE-E-14). A message held for the receiver's principal has an
+entry under approval requests, and its entry under outcomes is the outcome its evaluation
+ends in after the answer. In a trace, a `decision` at the inbound gate with the outcome
+`ask-principal` is such a hold and gives no entry under outcomes. A `decision` at the
+outbound gate with the outcome `ask-more` gives the entry `stop`.
 
 **Comparable content.** The comparable content of a signed part is the part in its canonical
 form ([05](05-model-and-wire.md)) with exactly these values left out, and no others:
@@ -388,3 +394,9 @@ recommendations (CORE-C-6, CORE-K-5).
   test keys.
 - Outlines for model-driven cores: the verdicts must match, and the proposals a model makes
   will vary. The outline format above already leaves `propose` events out for this reason.
+
+## Changes since draft 0.5
+
+- The trace `outcome` field and the Core projection follow version 0.2 of the outcome table
+  in Answerable Decision Semantics: a held message is an approval request, and an outbound
+  `ask-more` is compared as `stop`.
