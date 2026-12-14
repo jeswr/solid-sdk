@@ -52,23 +52,29 @@ export type Configuration = ReturnType<typeof configuration>;
 export function record(
   config: Configuration,
   context: ModelCall["context"],
-  usage: Usage,
+  usage: Usage | undefined,
   toolCalls: number,
   latencyMs: number,
   retries: number,
+  failed = false,
 ): ModelCall {
-  const input = config.provider === "anthropic" ? anthropicInputTokens(usage) : usage.input_tokens;
-  return {
+  const call = {
     id: `urn:uuid:${crypto.randomUUID()}`,
     context,
     provider: config.provider,
     model: config.model,
-    tokens: { input, output: usage.output_tokens },
-    inputTokens: input,
-    outputTokens: usage.output_tokens,
     toolCalls,
     latencyMs: Math.max(0, latencyMs),
     retries,
+    ...(failed ? { failed: true as const } : {}),
+  };
+  if (!usage) return call;
+  const input = config.provider === "anthropic" ? anthropicInputTokens(usage) : usage.input_tokens;
+  return {
+    ...call,
+    tokens: { input, output: usage.output_tokens },
+    inputTokens: input,
+    outputTokens: usage.output_tokens,
   };
 }
 
@@ -84,8 +90,9 @@ export function transport(options: GatewayOptions, config: Configuration) {
   ): Promise<unknown> => {
     const start = now();
     let retries = 0;
-    let usage: Usage = { input_tokens: 0, output_tokens: 0 };
+    let usage: Usage | undefined;
     let toolCalls = 0;
+    let failed = false;
     try {
       const key = await options.tokens.read(config.account);
       if (!key || /\s/.test(key)) throw new GatewayError();
@@ -128,9 +135,10 @@ export function transport(options: GatewayOptions, config: Configuration) {
         return value;
       }
     } catch {
+      failed = true;
       throw new GatewayError(calls);
     } finally {
-      calls.push(record(config, context, usage, toolCalls, now() - start, retries));
+      calls.push(record(config, context, usage, toolCalls, now() - start, retries, failed));
     }
   };
 }

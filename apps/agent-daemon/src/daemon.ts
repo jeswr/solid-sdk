@@ -41,7 +41,7 @@ import {
   outboundAuditDecision,
   type ParseRefusal,
 } from "./gate.js";
-import type { TaskContext } from "./instrumentation.js";
+import { modelCallRecord, type TaskContext } from "./instrumentation.js";
 import { scrubLog } from "./logging.js";
 import { checkedProposalResult } from "./proposal-results.js";
 import type {
@@ -221,17 +221,11 @@ export function createDaemon(o: DaemonOptions): Daemon {
   async function calls(records: readonly ModelCall[], task: TaskContext, proposal?: string) {
     for (const call of records)
       await append({
-        type: "model-call",
-        id: call.id,
-        context: call.context,
-        provider: call.provider,
-        model: call.model,
-        tokens: call.inputTokens + call.outputTokens,
-        inputTokens: call.inputTokens,
-        outputTokens: call.outputTokens,
-        toolCalls: call.toolCalls,
+        ...modelCallRecord(call),
+        ...(call.inputTokens !== undefined && call.outputTokens !== undefined
+          ? { tokens: call.inputTokens + call.outputTokens }
+          : {}),
         latencyMs: Math.round(call.latencyMs),
-        retries: call.retries,
         ...(proposal ? { proposal } : {}),
         ...task,
       });

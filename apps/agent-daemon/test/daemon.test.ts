@@ -320,10 +320,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const measuredCall = (context: ModelCall["context"], id = context): ModelCall => ({
+const measuredCall = (context: ModelCall["context"], id = context) => ({
   id: `urn:model-call:${id}`,
   context,
-  provider: "openai",
+  provider: "openai" as const,
   model: "fixture",
   tokens: { input: 7, output: 3 },
   inputTokens: 7,
@@ -419,7 +419,16 @@ it.each([
   "proposer",
 ] as const)("failed %s model calls retain daemon-derived task context", async (context) => {
   const h = harness();
-  const call = measuredCall(context);
+  const call: ModelCall = {
+    id: "urn:model-call:failed",
+    context,
+    provider: "openai",
+    model: "fixture",
+    toolCalls: 0,
+    latencyMs: 2.4,
+    retries: 1,
+    failed: true,
+  };
   if (context === "reader")
     vi.spyOn(h.options.gateway.reader, "extract").mockRejectedValueOnce(new GatewayError([call]));
   else
@@ -433,7 +442,15 @@ it.each([
         r.type !== "ledger-checkpoint" && r.type !== "gate-decision" && r.type !== "record-anchor",
     );
   const failure = records.find((r) => r.type === "model-call");
-  expect(failure).toMatchObject({ taskId: records[0]?.taskId, inputTokens: 7, outputTokens: 3 });
+  expect(failure).toMatchObject({
+    taskId: records[0]?.taskId,
+    reason: "model-call-failed",
+    latencyMs: 2,
+    retries: 1,
+  });
+  expect(failure).not.toHaveProperty("tokens");
+  expect(failure).not.toHaveProperty("inputTokens");
+  expect(failure).not.toHaveProperty("outputTokens");
   expect(failure?.taskId).toMatch(/^task-[a-f0-9]{64}$/);
   expect(h.state.cursors.size).toBe(0);
   expect(h.executor.runOutboxOnce).not.toHaveBeenCalled();

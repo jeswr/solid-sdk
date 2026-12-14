@@ -50,7 +50,8 @@ Records accept the DESIGN §5 kinds: `ingest`, `proposal`, `decision`,
 `gate-decision` and `record-anchor`, plus internal `ledger-checkpoint` records.
 Unknown fields, bodies, prompt text, raw recipient arrays, malformed timestamps,
 non-JSON values and oversized records are rejected. Records are capped at 64 KiB.
-`model-call` accepts identifiers, provider/context and numeric counts only.
+`model-call` carries identifiers, provider and context, and available numeric counts.
+The daemon records `model-call-failed` for failed requests and omits unmeasured token counts.
 Use `hashRecipient(handle, accountId, salt)` with a secret random salt of at least
 32 bytes, retained only in the private runtime store. Hashes are account-bound
 HMAC-SHA-256 (`sha256:<hex>`), matching agent-mandate's recipient vocabulary.
