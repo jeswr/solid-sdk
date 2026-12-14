@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { expect, it } from "vitest";
 import { CORE_REASON_CODES } from "../src/core/types.js";
+import { contextReasonOf, type TraceFile } from "../src/trace/types.js";
 
 const packageRoot = join(import.meta.dirname, "..");
 const specRoot = join(packageRoot, "../../docs/specs/agent");
@@ -95,6 +96,19 @@ function reasonsIn(trace: string) {
   return reasons;
 }
 
+function showsReason(trace: string, reason: string) {
+  const contextReason = contextReasonOf(reason);
+  if (contextReason === reason) return reasonsIn(trace).has(reason);
+  const { events } = JSON.parse(
+    readFileSync(join(packageRoot, "traces", trace), "utf8"),
+  ) as TraceFile;
+  return (
+    contextReason !== undefined &&
+    reasonsIn(trace).has(contextReason) &&
+    events.some((event) => event.reason === reason && event.contextReason === contextReason)
+  );
+}
+
 // The title and indented continuation lines belong to the same numbered clause.
 const numberedClause = /^- \*\*([A-Z][\w-]*-\d+[a-z]?)\.(.*(?:\n[ \t]+[^\n]*)*)/gm;
 const gateClause = /^(?:CORE-(?:C|IN|OUT)-|CM-1[0-5]$)/;
@@ -153,7 +167,7 @@ it.each(documents)("%s covers the spec with valid evidence", (document) => {
       }
       for (const reason of row.reasons) {
         expect(
-          row.traces.some((trace) => reasonsIn(trace).has(reason)),
+          row.traces.some((trace) => showsReason(trace, reason)),
           `${label}: trace for ${reason}`,
         ).toBe(true);
       }
@@ -183,7 +197,7 @@ const published = [
   "bounds-exceeded",
   "representation-expired",
   "mandate-invalid",
-  "receipt-mismatch",
+  "evidence-invalid",
   "conversation-closed",
   "protocol-violation",
   "unsupported-operation",

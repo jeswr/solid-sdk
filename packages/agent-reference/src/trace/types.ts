@@ -134,6 +134,8 @@ export interface TraceEvent {
   readonly outcome?: InboundOutcome | OutboundOutcome | "indeterminate";
   /** A reason code from the pilot model (or a gate code for `not-applicable`). */
   readonly reason?: string;
+  /** Context v1 comparison code when the detailed reason is a local refinement. */
+  readonly contextReason?: string;
   readonly rule?: { readonly id: string; readonly text: string };
   readonly gateRun?: number;
   readonly messageId?: string;
@@ -264,18 +266,31 @@ export const OUTLINE_KINDS: readonly EventKind[] = [
   "ask-principal",
 ];
 
+const SETTLEMENT_CONTEXT_REASONS = new Map([
+  ["amount-differs", "no-agreement"],
+  ["payee-differs", "no-agreement"],
+  ["receipt-mismatch", "evidence-invalid"],
+]);
+
+export function contextReasonOf(reason: string | undefined): string | undefined {
+  return reason === undefined ? undefined : (SETTLEMENT_CONTEXT_REASONS.get(reason) ?? reason);
+}
+
 /** The expected outline of a trace: every check, decision, message and ask-principal event. */
 export function outlineOf(trace: Pick<TraceFile, "events">): OutlineEntry[] {
   return trace.events
     .filter((e) => OUTLINE_KINDS.includes(e.kind))
-    .map((e) => ({
-      agent: e.agent,
-      part: e.part,
-      kind: e.kind,
-      ...(e.check ? { check: e.check } : {}),
-      ...(e.verdict ? { verdict: e.verdict } : {}),
-      ...(e.reason ? { reason: e.reason } : {}),
-    }));
+    .map((e) => {
+      const reason = e.contextReason ?? contextReasonOf(e.reason);
+      return {
+        agent: e.agent,
+        part: e.part,
+        kind: e.kind,
+        ...(e.check ? { check: e.check } : {}),
+        ...(e.verdict ? { verdict: e.verdict } : {}),
+        ...(reason ? { reason } : {}),
+      };
+    });
 }
 
 /**

@@ -27,7 +27,12 @@ import {
 import { linkedViewOfProjection, storeProjection } from "../wire/store-document.js";
 import { writeNQuads } from "../wire/store-quads.js";
 import type { TraceLinkedInput } from "./linked.js";
-import type { TraceEvent, TraceEventInput, TraceLinkedView } from "./types.js";
+import {
+  contextReasonOf,
+  type TraceEvent,
+  type TraceEventInput,
+  type TraceLinkedView,
+} from "./types.js";
 
 export interface VerifiedStatement {
   readonly statement: JsonObject;
@@ -183,7 +188,10 @@ export class TraceRecorder {
           linkedInputs,
           ...plain
         } = event;
-        const view = jointLogView(plain);
+        const contextReason = contextReasonOf(plain.reason);
+        const view = jointLogView(
+          contextReason !== plain.reason ? { ...plain, contextReason } : plain,
+        );
         const displayed = this.presentation
           ? this.presentation.labels.annotations(view, this.presentation.meaningSuite)
           : view;
