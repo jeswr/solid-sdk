@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { expect, it, vi } from "vitest";
 import {
@@ -353,6 +354,19 @@ it("refuses a POST the server stored under another name, and surfaces other fail
   http.mockImplementationOnce(async () => new Response(null, { status: 404 }));
   http.mockImplementationOnce(async () => new Response(null, { status: 403 }));
   await expect(store.create("No write", actor, anchor)).rejects.toMatchObject({ status: 403 });
+});
+
+it.each([
+  ["malformed", ["not a URL"]],
+  ["non-HTTP", ["mailto:bob@example.org"]],
+  ["credentialed", ["https://user@pod.example/profile#me"]],
+  ["too many distinct", Array.from({ length: 21 }, (_, i) => `https://pod.example/${i}#me`)],
+] as const)("rejects %s mention WebIDs before writing a comment", async (_, mentions) => {
+  const { store, http } = setup();
+  await expect(store.create("Review", actor, anchor, undefined, mentions)).rejects.toThrow(
+    "Choose up to 20 people with valid WebIDs.",
+  );
+  expect(http.mock.calls.map(([, init]) => init?.method)).toEqual(["HEAD"]);
 });
 
 it("rejects read-only comments before POST and round trips deduplicated mentions and tombstones", async () => {

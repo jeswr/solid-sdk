@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it, vi } from "vitest";
 import { CALENDAR_CACHE_PREFIX } from "../src/apps/calendar/state/offline-cache";
 import {
@@ -254,6 +255,16 @@ describe("diagnostics", () => {
 });
 
 import { largestItems, measureUsage } from "../src/shell/lib/settings-usage";
+
+it("breaks equal-size ties by URL even when the last place in the top ten is contested", () => {
+  const root = "https://pod.example/";
+  const top = largestItems(root);
+  for (let i = 1; i <= 9; i++) top.add(`${root}large-${i}`, 100 + i);
+  top.add(`${root}z`, 100);
+  top.add(`${root}a`, 100);
+  expect(top.items).toHaveLength(10);
+  expect(top.items.at(-1)).toEqual({ url: `${root}a`, size: 100 });
+});
 
 it("collects the ten largest visible files during a bounded, partially successful usage scan", async () => {
   const root = "https://pod.example/";

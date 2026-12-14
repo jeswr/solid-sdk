@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // The Permissions History over an in-memory WAC pod: the owner's access records as
 // `@jeswr/pod-access/requests-solid` writes them, and revocation through the real
 // `@jeswr/pod-access/roles` removeGrant against the pod's ACL documents.
 import { parseRdf } from "@jeswr/fetch-rdf";
+import * as roles from "@jeswr/pod-access/roles";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -880,8 +882,8 @@ describe("revoking a folder approval whose rules were copied into items inside i
     return memory;
   }
 
-  async function legacy() {
-    const memory = withItem(copied(Run, `${FOLDER}.acl`), "<manual.ttl>, <run.ttl>");
+  async function legacy(listing = "<manual.ttl>, <run.ttl>") {
+    const memory = withItem(copied(Run, `${FOLDER}.acl`), listing);
     const manual = `${FOLDER}manual.ttl`;
     memory.resource(
       manual,
@@ -906,6 +908,81 @@ describe("revoking a folder approval whose rules were copied into items inside i
     expect(await agentsOn(memory, manual)).toContain(BOB);
     expect((await check()).removed).toEqual([]);
     expect(memory.writes()).toEqual([`${Run}.acl`]);
+  });
+
+  it("rejects active approvals and the owner's own access before reading any folder", async () => {
+    const { memory, entry } = await legacy();
+    const opts = { ...options(memory), ownerOnly: async () => true };
+    memory.fetch.mockClear();
+    await expect(checkRevokedFolders({ ...entry, status: "granted" }, opts)).rejects.toBeInstanceOf(
+      HistoryChangedError,
+    );
+    await expect(checkRevokedFolders({ ...entry, recipient: OWNER }, opts)).rejects.toBeInstanceOf(
+      UnsupportedAccessError,
+    );
+    expect(memory.fetch).not.toHaveBeenCalled();
+  });
+
+  it("can check a revoked grant while its receipt still records consent", async () => {
+    const { memory, entry, manual } = await legacy();
+    memory.put(RECEIPT, receiptBody());
+    const result = await checkRevokedFolders(entry, {
+      ...options(memory),
+      ownerOnly: async () => true,
+    });
+    expect(result).toEqual({ partial: false, removed: [Run], remaining: [manual], skipped: [] });
+    expect(memory.writes()).toEqual([`${Run}.acl`]);
+  });
+
+  it("stops before the next batch if the root folder's access changed", async () => {
+    const { memory, entry, manual } = await legacy();
+    const result = await checkRevokedFolders(entry, {
+      ...options(memory),
+      ownerOnly: async () => true,
+      maxResources: 1,
+      fetch: async (input, init) => {
+        const response = await memory.fetch(input, init);
+        if (String(input) === manual)
+          memory.put(
+            `${FOLDER}.acl`,
+            `${PREFIXES} ${ownerRule(FOLDER, true)} ${bobRule(FOLDER, true)}`,
+          );
+        return response;
+      },
+    });
+    expect(result).toEqual({ partial: true, removed: [], remaining: [manual], skipped: [] });
+    expect(memory.writes()).toEqual([]);
+    expect(await agentsOn(memory, Run)).toContain(BOB);
+  });
+
+  it("bounds the total number of pending folder checks across batches", async () => {
+    // Every batch queues ten more inheriting folders. Rechecking 10 + 20 + ... + 450
+    // hits the budget before the next batch can reach run.ttl.
+    const folders = Array.from({ length: 450 }, (_, i) => `${FOLDER}${i}/`);
+    const { memory, entry } = await legacy([...folders, Run].map((url) => `<${url}>`).join(", "));
+    for (const url of folders) memory.resource(url, PREFIXES);
+    const inherited = await roles.readAccessModes(FOLDER, {
+      fetch: memory.fetch,
+      root: ROOT,
+      kind: "folder",
+    });
+    const checks = vi.spyOn(roles, "readAccessModes").mockImplementation(async (url) => ({
+      ...inherited,
+      url,
+    }));
+    try {
+      const result = await checkRevokedFolders(entry, {
+        ...options(memory),
+        ownerOnly: async () => true,
+        maxResources: 10,
+      });
+      expect(checks).toHaveBeenCalledTimes(10_000);
+      expect(result).toMatchObject({ partial: true, removed: [] });
+      expect(memory.writes()).toEqual([]);
+      expect(await agentsOn(memory, Run)).toContain(BOB);
+    } finally {
+      checks.mockRestore();
+    }
   });
 
   it.each([
@@ -1034,6 +1111,12 @@ describe("revoking a folder approval whose rules were copied into items inside i
     await expect(check()).rejects.toBeInstanceOf(HistoryChangedError);
     expect(memory.writes()).toEqual([]);
     expect(await agentsOn(memory, Run)).toContain(BOB);
+    memory.put(
+      `${RECORDS}other.ttl`,
+      grantBody([`${ROOT}notes/`]).replace(GRANT, `${RECORDS}other.ttl`),
+    );
+    expect(await check()).toMatchObject({ partial: false, skipped: [], removed: [Run] });
+    expect(memory.writes()).toEqual([`${Run}.acl`]);
   });
 
   it("removes the copies, keeps everyone else, and marks the approval revoked", async () => {

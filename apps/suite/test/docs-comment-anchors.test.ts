@@ -1,18 +1,26 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { Editor, getSchema } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
 import { prosemirrorJSONToYDoc, ySyncPluginKey } from "@tiptap/y-tiptap";
 import { afterEach, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extensions";
 import {
   captureCommentAnchor,
+  markedRange,
   quoteRange,
   resolveCommentAnchor,
 } from "../src/apps/docs/lib/editor/comment-anchors";
-import { commentKey, createCommentPlugin } from "../src/apps/docs/lib/editor/comment-decorations";
+import {
+  commentKey,
+  createCommentPlugin,
+  removeCommentMark,
+  restoreCommentMarks,
+} from "../src/apps/docs/lib/editor/comment-decorations";
 import type { DocumentComment } from "../src/apps/docs/lib/model/comments";
 
 const editors: Editor[] = [];
@@ -27,6 +35,20 @@ function setup(text = "Before word after") {
   docs.push(doc);
   editor.commands.setTextSelection({ from: 8, to: 12 });
   return { doc, editor };
+}
+function commentFor(editor: Editor) {
+  const anchor = captureCommentAnchor(editor.state);
+  return {
+    url: "https://pod.example/comment.ttl",
+    etag: '"one"',
+    text: "Discuss",
+    creator: "https://me.example/#me",
+    created: "2026-01-01",
+    kind: "root",
+    target: "https://pod.example/doc.ttl",
+    anchor,
+    resolved: false,
+  } satisfies DocumentComment;
 }
 afterEach(() => {
   for (const editor of editors.splice(0)) editor.destroy();
@@ -120,18 +142,8 @@ it("caps quote contexts at 32 Unicode characters and treats collapsed positions 
 });
 it("renders only anchored decorations, activates by click, and never adds marks to document state", () => {
   const { editor, doc } = setup();
-  const anchor = captureCommentAnchor(editor.state);
-  const comment: DocumentComment = {
-    url: "https://pod.example/comment.ttl",
-    etag: '"one"',
-    text: "Discuss",
-    creator: "https://me.example/#me",
-    created: "2026-01-01",
-    kind: "root",
-    target: "https://pod.example/doc.ttl",
-    anchor,
-    resolved: false,
-  };
+  const comment = commentFor(editor);
+  const { anchor } = comment;
   const activate = vi.fn();
   const before = Array.from(encodeStateAsUpdate(doc));
   editor.view.dispatch(
@@ -188,18 +200,7 @@ it("never moves a comment to another occurrence when its own text is deleted", (
 // AUTHORED-BY Claude Opus 5.5
 it("keeps the highlight on its text through local typing (mapped) and remote edits (re-resolved)", () => {
   const { doc, editor } = setup();
-  const anchor = captureCommentAnchor(editor.state);
-  const comment: DocumentComment = {
-    url: "https://pod.example/comment.ttl",
-    etag: '"one"',
-    text: "Discuss",
-    creator: "https://me.example/#me",
-    created: "2026-01-01",
-    kind: "root",
-    target: "https://pod.example/doc.ttl",
-    anchor,
-    resolved: false,
-  };
+  const comment = commentFor(editor);
   editor.view.dispatch(editor.state.tr.setMeta(commentKey, { comments: [comment] }));
   const highlighted = () =>
     Array.from(editor.view.dom.querySelectorAll(".docs-comment-anchor")).map(
@@ -230,4 +231,50 @@ it("keeps the highlight on its text through local typing (mapped) and remote edi
   });
   expect(highlighted()).toEqual(["word"]);
   peer.destroy();
+});
+
+it("joins contiguous formatting runs but falls back to Yjs when a mark was copied elsewhere", () => {
+  const { editor } = setup();
+  const comment = commentFor(editor);
+  restoreCommentMarks(editor, [comment]);
+  const mark = editor.schema.mark("comment", { id: comment.url });
+  editor.view.dispatch(editor.state.tr.addMark(8, 10, editor.schema.mark("bold")));
+  expect(markedRange(editor.state.doc, comment.url)).toEqual({ from: 8, to: 12 });
+  editor.view.dispatch(editor.state.tr.addMark(1, 7, mark).addMark(13, 18, mark));
+  expect(markedRange(editor.state.doc, comment.url)).toBeNull();
+  expect(resolveCommentAnchor(editor.state, comment.anchor, comment.url)).toEqual({
+    from: 8,
+    to: 12,
+  });
+  removeCommentMark(editor, comment.url);
+  expect(markedRange(editor.state.doc, comment.url)).toBeUndefined();
+  expect(editor.getHTML()).toContain("<strong>wo</strong>");
+});
+
+it("does not rewrite existing marks or restore stale or guessed quotes", () => {
+  const { editor } = setup();
+  const comment = commentFor(editor);
+  restoreCommentMarks(editor, [comment]);
+  editor.commands.insertContentAt(10, "r");
+  const dispatch = vi.spyOn(editor.view, "dispatch");
+  restoreCommentMarks(editor, [
+    comment,
+    { ...comment, url: "stale" },
+    { ...comment, url: "guess", anchor: { ...comment.anchor, start: "!", exact: "worrd" } },
+    { ...comment, url: "missing", anchor: undefined },
+  ]);
+  removeCommentMark(editor, "missing");
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(markedRange(editor.state.doc, comment.url)).toEqual({ from: 8, to: 13 });
+});
+
+it("leaves an editor without a comment mark in its schema untouched", () => {
+  const comment = commentFor(setup().editor);
+  const plain = new Editor({ extensions: [StarterKit], content: "<p>Before word after</p>" });
+  editors.push(plain);
+  const dispatch = vi.spyOn(plain.view, "dispatch");
+  restoreCommentMarks(plain, [comment]);
+  removeCommentMark(plain, comment.url);
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(plain.getText()).toBe("Before word after");
 });

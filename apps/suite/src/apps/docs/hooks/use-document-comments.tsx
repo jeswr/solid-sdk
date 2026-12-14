@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { docContainerUrls } from "@jeswr/solid-docs/layout";
 import { toast } from "@jeswr/suite-ui";
@@ -113,11 +114,10 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     },
     [threads, searchPeople, authorName, runtime.session],
   );
-  const posted = async (comment: DocumentComment) => {
-    if (!resource) return;
+  const posted = async (documentUrl: string, comment: DocumentComment) => {
     const warning = await afterCommentPosted(
-      { ...runtime.session, fetch: documentScopedFetch(runtime.session, () => resource) },
-      resource,
+      { ...runtime.session, fetch: documentScopedFetch(runtime.session, () => documentUrl) },
+      documentUrl,
       comment,
       SUITE_TEST_CAPS.notifyAgents !== false && runtime.notifyAgents,
     );
@@ -406,7 +406,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
             // shared mark. Opening the sidebar must never edit the document.
             if (writable && !runtime.readOnly && !editor.isDestroyed && editor.isEditable)
               restoreCommentMarks(editor, [root]);
-            await posted(root);
+            await posted(current.document, root);
             setActive(root.url);
           })
         }
@@ -414,7 +414,10 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
           owner,
           reply: (root, text, mentions) =>
             act(async (current) =>
-              posted(await current.reply(root, text, runtime.session.webId, undefined, mentions)),
+              posted(
+                current.document,
+                await current.reply(root, text, runtime.session.webId, undefined, mentions),
+              ),
             ),
           edit: (comment, text) =>
             act((current) => current.edit(comment, text, runtime.session.webId)),
