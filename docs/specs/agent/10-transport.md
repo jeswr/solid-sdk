@@ -3,7 +3,7 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 # Transport
 
-Draft 0.5, 13 November 2026. Layer: plumbing.
+Draft 0.6, 14 December 2026. Layer: plumbing.
 
 **Question: how does a message get there?**
 
@@ -34,9 +34,13 @@ carriage, and everything that matters is inside the signed message.
 - **TR-4. Correlation.** How a reply is matched to a request, using identifiers inside the
   signed message and not channel features alone.
 - **TR-5. Failure and retry.** What a sender does when it gets no reply, and how a retry is
-  made safe. A retry MUST reuse the same message identifier so that the receiver's replay
-  check treats it as the same message. A sender MUST NOT retry in a way that could cause a
-  lasting effect twice.
+  made safe. A retry MUST resend the same signed message, with the same message identifier
+  and the same signed bytes, so that the receiver treats it as the message it has already
+  seen. A receiver that gets the same signed message again MUST NOT evaluate it again or
+  repeat any effect, and answers with the reply it gave the first time. A message that
+  reuses an identifier with different content is refused with `replay-conflict`
+  (CORE-IN-2a in Answerable Decision Semantics gives the three cases). A sender MUST NOT
+  retry in a way that could cause a lasting effect twice.
 - **TR-6. What the channel reveals.** What the channel's operator and any intermediaries can
   see: at least who is talking to whom, and when.
 - **TR-7. Channel credentials.** Any credentials the channel itself needs, such as a mailbox

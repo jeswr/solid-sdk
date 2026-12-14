@@ -169,6 +169,19 @@
       "note": "Time, audience and replay checks run, and published runs refuse a wrong audience, an expired, not-yet-valid or over-long window and changed content under a seen identifier."
     },
     {
+      "id": "CORE-IN-2a",
+      "status": "partly",
+      "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
+      "tests": [
+        "test/sender-rate.test.ts",
+        "test/scenario-runs.test.ts",
+        "test/refusal-scenarios.test.ts"
+      ],
+      "traces": ["mortgage-replay--baseline.json"],
+      "reasons": ["replay-conflict"],
+      "note": "An exact redelivery is reported as a duplicate and returns the first reply without a second evaluation, and changed content under a seen identifier fails with replay-conflict, but no test covers a redelivery while the first evaluation is held or after the window has closed."
+    },
+    {
       "id": "CORE-IN-3",
       "status": "met",
       "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],

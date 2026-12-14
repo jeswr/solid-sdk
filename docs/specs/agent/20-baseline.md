@@ -29,7 +29,7 @@ It was chosen by four rules.
 
 | Layer | Profile | Why this one |
 |---|---|---|
-| Identity | `pinned-key` | A party is named by the thumbprint of its key. No resolver to trust. |
+| Identity | `pinned-key` | A party is named by a web address, and its key by the key's thumbprint. The key is one the verifier already holds. No resolver to trust. |
 | Shared meaning | `fixed-vocabulary` | Terms are agreed before the exchange, in a published domain profile. |
 | Delegated authority | `mandate-signed` | One signed ODRL document. Stronger approval can be asked for when needed. |
 | Authenticity | `jws` | The most widely implemented signature format. |

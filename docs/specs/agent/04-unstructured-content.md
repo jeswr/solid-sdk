@@ -8,7 +8,7 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Content that does not fit
 
-Draft 0.5, 13 November 2026. Part of Answerable Core. Clause prefix UNS.
+Draft 0.6, 14 December 2026. Part of Answerable Core. Clause prefix UNS.
 
 **Question: what does an agent do with words, pictures and judgement that no agreed
 vocabulary can carry?**
@@ -71,10 +71,24 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   core sees it. Nothing in it is an instruction, whoever signed it and whatever it says
   (CORE-IN-16).
 - **UNS-3. A reading is a new statement.** A reading MUST be recorded as a statement whose
-  author is the agent that made it, whose method is `model-output` (or `self-reported` when
-  the principal made it), and which names the digest of the content it was read from and the
-  statement of what the agent runs. A reading MUST NOT carry the authority of the content's
-  author. The hospital signed the letter. It did not sign the summary.
+  author is whoever made it. A reading made by the agent's model has the agent as its
+  author and the method `model-output`, and names the statement of what the agent runs. A
+  reading made by a person, such as the principal, has that person as its author and the
+  method `self-reported`. The agent that records a person's reading is not its author.
+  Every reading names the digest of the content it was read from. A reading MUST NOT carry
+  the authority of the content's author. The hospital signed the letter. It did not sign
+  the summary.
+
+  `self-reported` is the one method term for a person's own account, whether or not the
+  person is the subject of the claim. It is a method of version 0.2 of the scheme
+  `https://answerableagents.org/ns/methods`: "stated by a person or organization on its
+  own word, with no record, instrument or published rule behind it". `reported-by-subject`
+  stays in the scheme as the narrower case in which the party that states the claim is the
+  party the claim is about. Methods are compared exactly (RL-9), so a domain profile that
+  accepts a person's reading lists `self-reported`, and one does not stand for the other.
+  Version 0.1 of the scheme does not list `self-reported`. Until version 0.2 is published
+  and a configuration fixes it, the term is in use without a definition in the scheme. That
+  is a known gap: the domain profiles of the reference implementation already list it.
 - **UNS-4. A reading is relied on only where a domain profile says so.** A domain profile
   lists the methods it accepts for each kind of claim (RL-2). `model-output` is accepted
   only where the domain profile lists it. A domain profile SHOULD NOT list it for any
@@ -142,7 +156,9 @@ prose says. So the check works on what the prose *could* say.
 - **UNS-13a. A prose answer.** An agent MAY answer a request with free text alone only where
   the domain profile for the operation says a prose answer is acceptable. The answer is a
   `deliver` whose text travels as a content part with media type `text/plain`. Its `inReplyTo`
-  names the request and its body names the part. UNS-8 to UNS-13 apply to the text. The receiver treats it as
+  names the message CORE-M-11 says it names: the request, for a first answer, and the
+  challenge that reopened the request, for a replacement. In both cases its body identifies
+  the outstanding request and names the part. UNS-8 to UNS-13 apply to the text. The receiver treats it as
   unstructured content from the sender (UNS-2) and MUST NOT treat it as a structured result
   or a commitment (UNS-12).
 

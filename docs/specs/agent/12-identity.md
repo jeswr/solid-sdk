@@ -66,6 +66,16 @@ only in what the verifier already holds: its principal's own list, or an answer 
 through the trust framework profile, which carries the key for the party it names. A key
 offered by the message itself, or a link in the message to a key, MUST be refused.
 
+The two identifiers are kept apart everywhere. The party's web address names the party, and
+it keys everything that has to survive a change of key: an entry in the principal's own
+list or in a register (which binds a party to a key for a period), an agreement and its
+parties, the counterparty of a mandate, the configuration remembered for a party (BL-9) and
+the rate limit for a sender. The thumbprint names one key, and it keys only what is about
+that key: the pin and its validity window, the block list, and the key identifier in a
+proof. Rotating a key gives the same party a new thumbprint. It does not make a new party,
+and nothing keyed by the party's address is lost or has to be agreed again. An approval pin
+is bound to both the party and the exact key, as the paragraphs below say.
+
 Nothing is fetched at verification time, so a party cannot be impersonated by taking over a
 web page. The cost is that keys must be obtained beforehand or through a register. In the
 baseline configuration, the register answer that says "North Bank is an authorized lender"

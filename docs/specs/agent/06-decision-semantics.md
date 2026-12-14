@@ -237,7 +237,7 @@ table. A value that the table does not list for a gate is a defect.
 
 | # | Check | Question |
 |---|---|---|
-| 1 | Integrity | Is the message intact, in its time window, not seen before, meant for me, and whose key signed it? |
+| 1 | Integrity | Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it? |
 | 2 | Trust framework | Do I accept this source for this kind of claim, for the task in hand? |
 | 3 | Mandate | Is the sending agent acting for who it says, and may that party deal with me in this context? |
 | 4 | Conditions of use | Can I keep the terms attached to this data, and are they compatible with what I need it for? |
@@ -259,6 +259,23 @@ rules. Deciding to accept an issuer is validation, not verification.
 - **CORE-IN-2.** The receiver MUST refuse a message outside its time window, a message whose
   identifier it has already seen with different content, and a message addressed to someone
   else.
+- **CORE-IN-2a. A message identifier seen before.** A receiver keeps, for each message
+  identifier it has evaluated, the digest of the message and the reply it gave, at least
+  until the time window of that message has closed. There are three cases.
+  1. *First delivery.* The identifier has not been seen. The message is evaluated.
+  2. *Identical retry.* The identifier has been seen and the digest is the same. The
+     message is not evaluated again. It gives no verdict and no outcome, adds no decision
+     to the record and has no effect. The receiver hands the transport the reply it gave
+     the first time, unchanged and under the same identifier. Where the first evaluation
+     has not finished or is held, it hands back no reply yet. A trace shows the
+     `message-in` event and nothing after it.
+  3. *Conflicting reuse.* The identifier has been seen and the digest differs. Integrity
+     fails with `replay-conflict` and the message is refused. The first message, its
+     outcome and its reply stand.
+  A redelivery after the window has closed is late like any other message and fails with
+  `expired`. A value that a profile issues to be used once, such as a nonce in a challenge
+  or the key of a payment order, is a different thing: any second use of it fails with
+  `replay-conflict`.
 - **CORE-IN-3.** A message that fails integrity MUST NOT be shown to the core, stored in
   memory, or answered in a way that reveals anything beyond a reason code.
 
@@ -369,12 +386,21 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   message is the verdict that results after those rules are applied. An item's recorded
   failure that does not hold the message up, under these rules, does not stop the outcome
   from being admit. The failed item is still not admitted.
-- **Replaceable failures.** A failure is **replaceable** when the reason it failed for is
-  one of `source-unknown`, `source-not-authoritative`, `method-not-accepted`, `stale-data`,
-  `confidence-too-low`, `completeness-not-established`, `superseded-by-better-source` and
-  `representation-out-of-scope`. These are the cases CORE-IN-20 describes: another
-  statement, from an accepted source, made by an accepted method, fresher, or complete,
-  could cure them. A replaceable failure of a kind the operation needs holds the operation
+- **Replaceable failures.** A failure is a **candidate** for replacement when the reason
+  it failed for is one of `source-unknown`, `source-not-authoritative`,
+  `method-not-accepted`, `stale-data`, `confidence-too-low`,
+  `completeness-not-established`, `superseded-by-better-source` and
+  `representation-out-of-scope`. A candidate is **replaceable** only when the gate also
+  establishes, from the rules in force for this kind of claim, subject and purpose, that
+  some statement the sender could supply would pass: the rules accept at least one source
+  for the kind, at least one method, and an age, a confidence and a completeness that a
+  statement could have. The gate decides this from its rules and not from the reason code.
+  Where no statement could pass, as when the list of accepted sources for a needed kind
+  is empty, the failure is not replaceable. The outcome for the message is then refuse,
+  with the reason the statement failed for (CORE-E-9), and this takes precedence over the
+  configured cases and over the coverage rule below. Replaceable failures are the cases
+  CORE-IN-20 describes: another statement, from an accepted source, made by an accepted
+  method, fresher, or complete, could cure them. A replaceable failure of a kind the operation needs holds the operation
   up under CORE-IN-20, and its reason decides the reply, even when another statement of
   that kind passed or is already held. Conflicting evidence is never resolved silently. The
   outcome is ask for more. The passing statement stays admitted. Answerable Core allows an
@@ -404,7 +430,9 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   not covered, the reply is the ask for more that rule gives, and that reply does not decide
   the receipt.
 - **A kind that is not covered.** When a needed kind is not covered, the outcome is ask for
-  more in one reply with one reason code. The reason is `source-not-authoritative` when a
+  more in one reply with one reason code, unless no statement could cover the kind under
+  the rules in force. In that case the outcome is refuse, as for a failure that is not
+  replaceable. The reason is `source-not-authoritative` when a
   source rule blocks the statements of any kind that is not covered. Otherwise it is
   `structured-form-required` when a kind arrived only as unstructured content from a source
   accepted for it (UNS-5). Otherwise it is `evidence-missing`. The detail of the reply
@@ -573,10 +601,11 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
   the published outlines, not by a clause.
 - Where the reference engine diverges: a replacement that cannot succeed. CORE-IN-20 and
   CORE-E-9 say the outcome is refuse when nothing the sender could supply would cure a
-  failure. The reference engine decides by the reason code alone. With an empty list of
-  accepted sources for a needed kind, it asks for more with `source-not-authoritative`,
-  although no replacement could pass. The clauses stand and the engine does not meet them
-  in this case. Tracked as sst-ans.348.
+  failure, and section 5.2 now reads the same way: a listed reason code makes a failure a
+  candidate, and the rules in force decide whether it is replaceable. The reference engine
+  decides by the reason code alone. With an empty list of accepted sources for a needed
+  kind, it asks for more with `source-not-authoritative`, although no replacement could
+  pass. The engine does not meet the clauses in this case. Tracked as sst-ans.348.
 - Whether the three configured cases of section 5.2 belong in this document or in a domain
   profile. They are described here as the reference engine has them.
 - A formal statement of each check as a function of its inputs, in the manner of the ODRL
@@ -599,6 +628,11 @@ The draft number stays at 0.1 until the configurations that name this document
   say "inbound only" and "outbound only" and have to follow.
 - CORE-IN-1 and CORE-IN-9 say what the checks give for a public request (CORE-E-1a): a
   pass with `unsigned-public-request`, never `intact`.
+- Section 5.2 treats the listed reason codes as candidates for replacement and requires a
+  separate finding that some replacement could pass. Where none could, the outcome is
+  refuse.
+- CORE-IN-2a is new. It defines first delivery, identical retry and conflicting reuse of a
+  message identifier.
 - Section 6 defines conformance to this document as conformance to Answerable Core plus the
   engine part (CF-7, CORE-C-1c and the outcome table). The text said that a match with the
   outlines included Core conformance. It does not.
