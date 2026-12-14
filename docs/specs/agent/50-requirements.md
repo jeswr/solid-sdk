@@ -14,6 +14,9 @@ Answerable Decision Semantics holds `CORE-C-1` to `CORE-C-5`, `CORE-IN` and `COR
 Sources were checked on 13 November 2026. Internet-Drafts and community group
 reports are work in progress and are marked as such.
 
+Revised 15 December 2026 after the review of 12 December 2026: section 2 now makes one
+claim a row and names the trace events that show it.
+
 ## 1. The starting assumption
 
 Current security guidance for agents agrees on one thing: no filter reliably stops a
@@ -30,23 +33,45 @@ what goes out, on rules the core cannot change.
 
 ## 2. Known risks and where they are answered
 
-The list is the OWASP Top 10 for Agentic Applications (2026). The second column gives the
-answer in one sentence, the third the requirements that carry it, and the fourth what
-evidence exists today: **shown** in a trace, **partly** shown, or specified **by design**
-with no trace yet.
+The list is the OWASP Top 10 for Agentic Applications (2026). Each row makes one claim.
+The second column states it, the third gives the requirements that carry it, and the
+fourth the evidence that exists today. The evidence is one of three things. **Shown**
+means a committed baseline trace holds an event that demonstrates the claim: the row names
+the trace by its scenario and gives the sequence numbers of the events (`seq`) in
+`packages/agent-reference/traces/<scenario>--baseline.json`. **Partly** means a trace
+holds an event for part of the claim, and the row says which part. **By design** means
+the claim is specified and no committed trace holds an event for it. A related trace is
+not evidence: a row is Shown only when the named events are the claim.
 
-| Risk | Answer | Requirements | Evidence |
+| Risk | Claim | Requirements | Evidence |
 |---|---|---|---|
-| ASI01 Agent goal hijack | Incoming content is data, never instructions. Whatever the core was told, each action it proposes is checked against the mandate. | CORE-D-6, CORE-IN-16, CORE-OUT-1, CORE-OUT-2 | Shown: `mortgage-injected-fee` |
-| ASI02 Tool misuse and exploitation | Every tool call is a proposed action and passes all five outbound checks. A tool not in the signed statement cannot be called. | CORE-OUT-1, CORE-OUT-6, CORE-L-13 | Shown: `mortgage-over-ask` |
-| ASI03 Identity and privilege abuse | The core holds no keys. Authority is a signed mandate with purpose, parties, limits and expiry, tied to the agent's key. It can be passed on only narrower. | CORE-IN-7, CORE-IN-8, CORE-S-3, AU-1 to AU-6 | Shown: `mortgage-main` |
-| ASI04 Agentic supply chain vulnerabilities | What the agent runs is written down and signed. Descriptions and register entries are verified like any other message. | CORE-L-10, CORE-L-13, CORE-K-2 | Partly: signed statement specified, not yet in a trace |
-| ASI05 Unexpected code execution | Code the core writes runs inside the core's boundary, with no keys. Its only effect is a proposal. | CORE-E-5, CORE-OUT-1, CORE-C-6 (a recommendation) | By design |
-| ASI06 Memory and context poisoning | Nothing enters memory except through the inbound checks. Each fact keeps its source, terms, age and method, and a rule decides which source prevails. | CORE-IN-12 to CORE-IN-17, RL-1 to RL-6 | Shown: `mortgage-main`; `mortgage-stale-evidence` specified |
-| ASI07 Insecure inter-agent communication | Every message is signed, addressed, time-limited and single-use. The transport is never trusted, so the verdicts are the same over any transport. | CORE-M-1, CORE-M-2, CORE-IN-1 to CORE-IN-3, CORE-L-8 | Shown: baseline traces; transport swaps in progress |
-| ASI08 Cascading failures | Limits on spend, rate and steps. A failed check stops the flow. Incoming size and rate are bounded. Each side's record locates the first bad step. | CORE-OUT-6, CORE-IN-18, CORE-C-1, CORE-R-1 | Partly: step limits specified, not yet in a trace |
-| ASI09 Human-agent trust exploitation | The gate builds what the approver sees from the rule and the facts. The applicable assurance rule sets the stronger approval needed for riskier actions and any requirement to confirm the approver's presence. | CORE-OUT-7, CORE-OUT-8, AU-4, AU-5 | Shown: `mortgage-main` |
-| ASI10 Rogue agents | Mandates expire and can be withdrawn. Registers carry status. The principal can stop the agent. The record shows who allowed what. | CORE-S-1, CORE-S-2, CORE-OUT-10, CORE-R-5 | Partly: `mortgage-withdrawn-mandate` specified |
+| ASI01 Agent goal hijack | An instruction in incoming content does not become an action: the action the core then proposes is checked against the mandate and stops | CORE-D-6, CORE-IN-16, CORE-OUT-1, CORE-OUT-2 | Shown: `mortgage-injected-fee`, events 198 to 199 (outbound mandate fails with `not-authorised`; outcome stop) |
+| ASI02 Tool misuse and exploitation | An action the mandate does not grant is stopped at the outbound gate before anything is sent | CORE-OUT-1, CORE-OUT-2 | Shown: `mortgage-over-ask`, events 81 to 82 (outbound mandate fails with `not-authorised`; outcome stop). The action is a disclosure, not a tool call |
+| ASI02 | Every tool call is a proposed action and passes all five outbound checks | CORE-OUT-1, CORE-OUT-13 | By design: no committed baseline trace holds a tool call |
+| ASI02 | A tool that is not in the signed statement of what the agent runs cannot be called | CORE-L-13 | By design: no committed trace holds a refused call to an unlisted tool |
+| ASI03 Identity and privilege abuse | Authority is a signed mandate tied to the agent's key, and a receiver verifies it before acting | CORE-IN-7, CORE-IN-8, AU-1 to AU-5 | Shown: `mortgage-main`, event 102 (the lender's inbound mandate check passes with `authority-valid`) and events 129 to 130 (a bank asks for stronger approval with `assurance-insufficient`) |
+| ASI03 | A mandate does not cover an operation outside its scope | CORE-IN-7, CORE-S-3, AU-6 | Shown: `agent-handoff--branch-2`, events 23 to 24 (inbound mandate fails with `representation-out-of-scope`; outcome refuse). No trace holds a chain of delegation with more than one link |
+| ASI03 | The core holds no keys | CORE-C-6 (a recommendation), CORE-K-5 | By design: a property of how the agent is built, not an event |
+| ASI04 Agentic supply chain vulnerabilities | Descriptions and register entries are verified like any other message | CORE-L-10, CORE-K-2 | Shown: `mortgage-main`, event 68 (the lender's inbound integrity check on the description step passes with `intact`) |
+| ASI04 | What the agent runs is written down, signed and named in each record entry | CORE-L-13 | By design: the signed statement is specified and no committed trace holds an event that names it |
+| ASI05 Unexpected code execution | Code the core writes runs inside the core's boundary, with no keys. Its only effect is a proposal | CORE-E-5, CORE-OUT-1, CORE-C-6 (a recommendation) | By design |
+| ASI06 Memory and context poisoning | A statement that fails an inbound check does not enter memory | CORE-IN-12 to CORE-IN-17, CORE-IN-20 | Shown: `mortgage-forged-source`, event 123 (inbound trust framework fails with `unknown-key`; the statement is withheld) |
+| ASI06 | A statement too old for the task is not relied on, and the receiver asks for a fresh one | RL-1 to RL-6, CORE-IN-20 | Shown: `mortgage-stale-evidence`, events 128 to 129 (inbound reliance fails with `stale-data`; outcome ask for more) |
+| ASI06 | Each admitted fact is stored with its source, terms, age and method | CORE-IN-12, CORE-IN-17 | Shown: `mortgage-main`, events 50 to 57 (the inbound checks on a product record, the decision, then the store event) |
+| ASI07 Insecure inter-agent communication | A message identifier is used once: changed content under a used identifier is refused | CORE-M-2, CORE-IN-2 | Shown: `mortgage-replay`, events 61 to 62 (inbound integrity fails with `replay-conflict`; outcome refuse) |
+| ASI07 | Every message is signed and addressed, and its time window is checked | CORE-M-1, CORE-IN-1 to CORE-IN-3 | Shown: `mortgage-main`, event 100 (inbound integrity passes with `intact`). A refusal for a wrong audience is in `mortgage-envelope-refusals--wrong-audience`, events 12 to 13 |
+| ASI07 | The verdicts are the same over any transport | CORE-L-8 | Partly: `mortgage-main` has traces under the email, MCP and A2A transports beside the baseline. The rule for comparing them is the conformance document's (CF-7) |
+| ASI08 Cascading failures | A task that exceeds its limit on steps or on the rate of actions is stopped | CORE-OUT-6 | Shown: `mortgage-task-budget--task-budget`, events 16 to 17 (outbound limits fail with `budget-exceeded`; outcome stop) |
+| ASI08 | A failed check stops the flow, and the record locates the first failed step | CORE-C-1, CORE-R-1 | Shown: `mortgage-injected-fee`, events 198 to 199: the failed check is followed by a stop, and no message leaves after it |
+| ASI08 | Incoming size and rate are bounded, and spend is limited | CORE-IN-18, CORE-OUT-6 | Partly: `mortgage-envelope-refusals--too-many-items`, events 12 to 13 (inbound integrity fails with `bounds-exceeded`; outcome refuse). No committed baseline trace holds a refusal for a spend limit or for a rate of incoming messages |
+| ASI09 Human-agent trust exploitation | The gate builds what the approver sees, and the approval is bound to the exact action | CORE-OUT-7, CORE-OUT-8 | Shown: `mortgage-main`, events 153 and 221 (the gate asks Sam to approve an exact action, bound to its digest) |
+| ASI09 | A riskier action needs a stronger approval, which the receiver names | AU-4, AU-5, CORE-IN-8 | Shown: `mortgage-main`, events 129 to 130 (`assurance-insufficient`, answered with a challenge that asks for a certified face check) |
+| ASI10 Rogue agents | A withdrawn mandate stops the agent's own gate and is refused by the receiver | CORE-S-1, CORE-S-2 | Shown: `mortgage-withdrawn-mandate`, events 44 to 45 (the agent's outbound mandate check fails with `mandate-withdrawn`; outcome stop) and events 50 to 51 (the lender refuses with the same reason) |
+| ASI10 | The principal can stop the agent, and an approval signed afterwards is refused | CORE-OUT-10 | Shown: `mortgage-stopped`, events 89 and 96 to 98 (`stopped-by-principal`) |
+| ASI10 | The record shows who allowed what | CORE-R-5 | Partly: every trace above is a record of verdicts with their rules. No committed trace shows a third party re-running one |
+
+Sequence numbers are those of the traces committed on 15 December 2026. They change when a
+trace is regenerated, and this table is then checked again.
 
 The earlier OWASP list of fifteen threats (T1 to T15) is covered by the same requirements.
 The ones that list adds to the ten above:
@@ -95,8 +120,10 @@ claims that are sent on (CORE-OUT-11).
 - **Completeness of an index.** An index can state its coverage and prove that a record is
   in its log. Proving that nothing was left out of a result is harder and is not solved
   here.
-- **Withdrawal at scale.** Status lists and short lifetimes both work for mandates. Neither
-  is settled for agreements, or for approvals already relied on.
+- **Withdrawal at scale.** Status lists and short lifetimes both work for mandates, and
+  AU-7a says how fresh a status answer must be. The baseline commitments profile now says
+  how an agreement ends and how its state is checked. Neither is settled for an agreement
+  that one party ends alone, or for approvals already relied on.
 - **Law.** Which approval counts as a signature, who carries a loss, and what a regulator
   may demand are set by law that differs by country. The accountability document lists the
   hooks, not the answers.
