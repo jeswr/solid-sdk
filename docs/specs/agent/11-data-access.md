@@ -19,7 +19,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Data access
 
-Draft 0.5, 13 November 2026. Layer: plumbing.
+Draft 0.6, 14 December 2026. Layer: plumbing.
 
 **Question: how does the content get there?**
 
@@ -88,6 +88,25 @@ outbound checks run on both.
 - Withdrawing the grant ends access to the source. It does not undo copies the receiver was
   permitted to make, so the terms of use MUST say whether copying is allowed.
 - The pod's operator sees each read. The profile's description says so (DA-2).
+- **DA-17. The exchanges this profile adds.** Compared with `by-value`, a disclosure under
+  this profile adds three evaluations, and a conforming run shows each of them (CF-18).
+  1. *The grant.* The sender's outbound gate evaluates "change who can read this resource"
+     as an action, with the resource, the reader, the period and the terms as its
+     parameters. Where the grant and the pointer are released as one action, one gate run
+     covers both, and its disclosure and conditions of use verdicts cover the resource the
+     pointer names.
+  2. *The read.* The receiver's inbound gate evaluates what the pod returns as content
+     that arrived: integrity against the digest in the signed pointer and the pod's
+     receipt, then the trust framework, mandate, conditions of use and reliance checks on
+     the statement itself. Nothing read from the pod reaches the core or memory before
+     this run admits it.
+  3. *The receipt.* The receiver tells the sender that it read the resource, in a
+     `receipt`. That message passes the receiver's outbound gate and the sender's inbound
+     gate like any other.
+  The verdicts on the messages the scenario shares with `by-value` change only in the
+  checks that look at the data disclosed (CF-18). A statement that travels by reference
+  is judged for its source and its fitness when it is read, not when the pointer arrives.
+  No other verdict changes (CORE-L-8).
 
 ### `by-query`
 

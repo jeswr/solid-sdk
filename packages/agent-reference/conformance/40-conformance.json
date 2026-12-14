@@ -247,6 +247,18 @@
       "reasons": [],
       "note": "Startup refuses a claim whose required scenarios lack passing runs in the host manifest and the committed manifest supports the baseline claim, but whether a claim for a non-baseline configuration must also cover the baseline scenarios is undecided (sst-ans.96), so that behaviour stays as it is.",
       "bead": "sst-ans.96"
+    },
+    {
+      "id": "CF-18",
+      "status": "partly",
+      "code": ["src/engine/confinement.ts", "src/suites/feeds.ts", "src/engine/run.ts"],
+      "tests": ["test/confinement.test.ts", "test/solid-by-reference.test.ts"],
+      "traces": [
+        "mortgage-main--data-access-by-reference-solid.json",
+        "mortgage-main--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The runner stamps the events a configuration adds, compares the unfed checks of the shared events with the baseline in order and judges each added segment on its own, but the added segments have no separately published outline and a run under an alternative configuration does not fail on outline drift."
     }
   ]
 }

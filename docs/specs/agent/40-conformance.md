@@ -79,6 +79,8 @@ Each event has:
 | `resolution` | On a check that rested on a lookup: `question`, `path`, `answer` |
 | `packet` | On a message event: the message as seen at the gate (below) |
 | `fact` | On a store or recall: the item with its labels |
+| `addedBy` | On every event of an exchange that the configuration adds to the scenario (CF-18): the identifier of that configuration |
+| `segment`, `segmentEnd` | `added` on the first and on the last event of an added exchange |
 | `chat` | What the principal saw or said: `who`, `text` |
 | `caption` | One plain sentence saying what happened |
 
@@ -200,10 +202,35 @@ carried, what an approver was shown, the outcome of each decision and the record
   configuration fails the run, that an ordinary run leaves the expectations unchanged, and
   that a scenario with no expectation, or an empty one, fails.
 
-Changing the transport profile or the data access profile must not change the verdicts
-(CORE-L-8). So the outline of a scenario under a configuration that differs from the
-baseline only in those layers is the baseline's outline with the `message-in` and
-`message-out` events adjusted, and the conformance suite checks exactly that.
+Changing the transport profile or the data access profile must not change a verdict other
+than through the data actually disclosed (CORE-L-8). CF-18 says how that is compared. A
+run under such a configuration is still compared with its own expected outline (CF-7,
+CF-9).
+
+- **CF-18. Comparing a configuration with the baseline.** For a scenario under a
+  configuration that differs from the baseline only in transport or in data access:
+  1. **Added exchanges.** A profile can require exchanges the baseline does not have. The
+     by-reference profile requires a grant, a pointer and a read (DA-17). The layer
+     document lists them. Every event of an added exchange carries `addedBy`. Every other
+     event is a **shared** event.
+  2. **The common projection.** The common projection of a trace is the ordered list of
+     `{ agent, part, check, verdict, reason }` for its shared `check` events, leaving out
+     the checks the changed layer feeds. The transport layer feeds no check. The data
+     access layer feeds `disclosure` and `data-terms` at the outbound gate and `source`
+     and `fitness` at the inbound gate, because those are the checks that look at the data
+     actually disclosed. The common projection of the run MUST equal the common projection
+     of the baseline run of the same scenario and branch, entry for entry.
+  3. **The fed checks.** A shared verdict of a fed check MAY differ from the baseline's
+     only where the data disclosed at that point differs. The expected outline of the
+     configuration fixes what it is.
+  4. **The added outline.** Each added exchange has its own required outline: the ordered
+     list of `{ agent, part, kind, check, verdict, reason }` of its events, published as
+     part of the expected outline of the configuration. On the main path every gate run
+     inside an added exchange gives a verdict for every check of its gate, in the order of
+     CORE-C-1c, and ends in admit or go, and the exchange ends with the message the
+     scenario declares for it.
+  5. `message-in` and `message-out` events are not part of the common projection. Their
+     number and carriage can differ with the transport.
 
 ### 2.1 The Core projection
 
@@ -434,6 +461,10 @@ recommendations (CORE-C-6, CORE-K-5).
   part. A match with expected outlines is evidence for the engine part only (CF-7, CF-8,
   CF-10). Draft 0.5 read an unqualified claim as a claim to both specifications. It is now
   read as a claim to the engine part.
+- CF-18 replaces the rule that a transport or data access substitution changes only message
+  events. It compares shared evaluations through a common projection and gives the added
+  exchanges of a profile their own required outline. The trace fields `addedBy`, `segment`
+  and `segmentEnd` are defined.
 - CF-9 says in full what "does not write its own" means: expectations are kept apart from
   results, every configuration fails on drift, and expectations change only through an
   explicit, reviewed recording step.
