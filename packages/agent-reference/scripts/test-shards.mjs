@@ -50,14 +50,16 @@ export const durations = durationsFile.files;
 export const REGENERATION_SECONDS = durationsFile.regeneration;
 
 /** What the regeneration writes, relative to the package root. */
-export const ARTEFACTS = ["traces", "outlines", "scenario-runs.json"];
+// The committed outlines are reviewed expectations that ordinary runs only read (H11), so
+// they are not withheld: a library run of an alternative compares with them on any shard.
+export const ARTEFACTS = ["traces", "scenario-runs.json"];
 // A path segment that names one of them, or a script that writes them (run-scenarios
 // writes all three): the name after a quote or slash, then a quote, slash or extension.
 // Code names a path in a string or template literal, so this finds `join(root, "traces")`,
-// `traces/${name}` and "../outlines/"; a name computed from parts would escape it, and the
+// `traces/${name}` and "../traces/"; a name computed from parts would escape it, and the
 // withholding then makes the read fail instead. The pattern is assembled so that this
 // module's own text does not match it.
-const NAMES = ["trace", "outline", "scenario-run"].map((word) => `${word}s`);
+const NAMES = ["trace", "scenario-run"].map((word) => `${word}s`);
 const GENERATED = new RegExp(
   `["'\`/](?:${[...NAMES, `run-${"scenarios"}`, `generate-${NAMES[0]}`].join("|")})["'\`/.]`,
 );
@@ -205,7 +207,8 @@ export const WITHHELD = ".withheld-generated";
 export function restoreGenerated(directory = root) {
   const aside = join(directory, WITHHELD);
   if (!existsSync(aside)) return;
-  for (const name of ARTEFACTS)
+  // A run interrupted before outlines became read-only inputs may have moved them too.
+  for (const name of [...ARTEFACTS, "outlines"])
     if (existsSync(join(aside, name))) {
       if (existsSync(join(directory, name)))
         throw new Error(`Both ${name} and ${WITHHELD}/${name} exist; resolve by hand`);
