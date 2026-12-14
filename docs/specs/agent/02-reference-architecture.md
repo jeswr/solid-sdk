@@ -90,7 +90,9 @@ A message that needs nothing from the core, such as a receipt, still passes both
 
 The check names above map to the following protocol identifiers in a trace. The outbound
 mandate check spans two trace IDs. The trace keeps its recorded event order, and the explorer
-shows both results on the Mandate row.
+shows both results on the Mandate row. The disclosure and conditions of use checks give
+verdicts in both stages of an outbound evaluation, under the same IDs each time (CORE-C-1a
+of Answerable Decision Semantics). CORE-C-1c gives the order a gate run keeps.
 
 | Check name | Trace check ID |
 |---|---|

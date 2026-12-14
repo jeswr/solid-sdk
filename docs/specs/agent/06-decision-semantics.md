@@ -2,7 +2,8 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 # Answerable Decision Semantics
 
-Draft 0.1, 2 December 2026. Optional. Normative for an implementation that claims it.
+Draft 0.2, 14 December 2026. Optional. Normative for an implementation that claims it.
+The changes since draft 0.1 are listed at the end.
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
 acts, and what its record must show. It does not say how. This document defines one standard
@@ -67,7 +68,7 @@ An evaluation gives these results.
 
 | Result | What it is |
 |---|---|
-| Verdicts | One per check, in the order the checks ran, each with a reason code and the rule that decided it (CORE-C-5) |
+| Verdicts | One or more per check (CORE-C-1b), in the order the checks ran, each with a reason code and the rule that decided it (CORE-C-5) |
 | Outcome | One per evaluation, worked out from the verdicts (CORE-C-2, CORE-C-3) |
 | Record entries | One per verdict and one for the outcome, as Answerable Core requires (CORE-R-1, CORE-R-2) |
 
@@ -136,10 +137,56 @@ A run of inbound checks ends in one of three outcomes: **admit**, **ask for more
 authorization**, or **stop**. For step-up authorization, the gate holds the action and asks
 the principal, or a designated approver, to approve that exact action.
 
-- **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3. The outbound
-  mandate check runs in two parts, as section 5.3 states: its limits part runs after the
-  conditions of use check and before the accountability check. A later check MUST NOT run on
-  a message whose integrity check did not pass.
+- **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3, as CORE-C-1a
+  to CORE-C-1c make precise. The outbound mandate check runs in two parts, as section 5.3
+  states: its limits part runs after the conditions of use check and before the
+  accountability check. A later check MUST NOT run on a message whose integrity check did
+  not pass.
+- **CORE-C-1a. The two stages of an outbound evaluation.** An outbound evaluation has an
+  **action stage** and a **message stage**. The action stage evaluates the action as
+  proposed: mandate, recipient, disclosure, conditions of use, then the limits part of the
+  mandate check. The message stage evaluates the message the gate has built to carry the
+  action out: disclosure and conditions of use on what that message actually carries, then
+  accountability. The message stage MUST NOT run unless every verdict of the action stage
+  is `pass` or `not-applicable`. It MUST evaluate the content that will be signed, not a
+  description of it. In the message stage the disclosure and conditions of use checks give
+  a verdict for each item the built message carries that the action stage did not evaluate
+  as that item, and for the payload as a whole when the action stage could not see it.
+  Where there is no such item, they MAY give no further verdict, and their action-stage
+  verdicts stand. An action that sends no message has a message stage of the accountability
+  check alone. Both stages belong to one evaluation and end in one outcome.
+- **CORE-C-1b. More than one verdict from one check.** A check MAY give more than one
+  verdict in one evaluation: one for each item it evaluates, and, outbound, one in each
+  stage. A message-stage verdict is recorded under the same check id as the action-stage
+  verdict of that check. Every verdict is recorded with its own reason code (CORE-C-5). For
+  CORE-C-2 and CORE-C-3 every verdict counts, subject inbound to the rules for an item and
+  the message in section 5.2. Within one stage the disclosure and conditions of use checks
+  MAY alternate item by item.
+- **CORE-C-1c. The ordering assertion.** A **gate run** is the verdicts that one gate of
+  one agent gives in one evaluation, ended by the outcome or the hold of that evaluation
+  (CORE-C-7). Each verdict belongs to one phase in the table below. Within a gate run the
+  phase number MUST NOT decrease from one verdict to the next. A run MAY end at any phase,
+  once a verdict has decided the outcome. An evaluation of the same subject that starts
+  again, after an approval, a hold or an answer to a challenge, is a new gate run and
+  starts at phase 1. A check that a profile adds under its own check id (the settlement
+  checks `P1` to `P8` and `receipt` are the cases today) has no phase here. The profile
+  says where it runs, and it is left out before the assertion is applied.
+
+  | Phase | Inbound check ids | Outbound check ids |
+  |---|---|---|
+  | 1 | `integrity` | `mandate`, and `fitness` for the support part (CORE-OUT-15) |
+  | 2 | `source` | `recipient` |
+  | 3 | `authority` | `disclosure`, `data-terms` (action stage) |
+  | 4 | `terms` | `limits-approval` |
+  | 5 | `fitness` | `disclosure`, `data-terms` (message stage) |
+  | 6 | | `evidence` |
+
+  An outbound `disclosure` or `data-terms` verdict is in phase 3 when no `limits-approval`
+  verdict precedes it in the run, and in phase 5 otherwise. A conformance test asserts,
+  for every gate run of every required trace, that the sequence of check ids matches
+  `integrity* source* authority* terms* fitness*` inbound, and
+  `(mandate|fitness)* recipient* (disclosure|data-terms)* limits-approval* (disclosure|data-terms)* evidence*`
+  outbound. The assertion is about order. Which checks must give a verdict is CORE-C-4.
 - **CORE-C-2.** The outcome is admit, or go, only when every check gave `pass` or
   `not-applicable`.
 - **CORE-C-3.** `indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate
@@ -337,7 +384,18 @@ tool, changing who can read something, making a payment, accepting an offer.
 The mandate check runs in two parts. Its first part, at row 1, asks whether the mandate
 allows the action. Its second part applies the limits in CORE-OUT-6 and runs after the
 conditions of use check and before the accountability check. A trace records the two parts
-under the check ids `mandate` and `limits-approval`. Where the mandate permits an exception
+under the check ids `mandate` and `limits-approval`.
+
+The table gives the checks in the order of their first verdict. Disclosure and conditions
+of use run twice, once in each stage (CORE-C-1a). In the action stage they ask their
+question of the action as proposed and of the items it names. In the message stage they
+ask it of the message as built, after the limits part and after any approval the action
+needed. The second look is what ties the approval of an action to the bytes that leave:
+a message that carries more than the action that was evaluated does not go. So a gate run
+that goes reads `mandate`, `recipient`, `disclosure`, `data-terms`, `limits-approval`, then
+`disclosure` and `data-terms` again where CORE-C-1a calls for them, then `evidence`.
+
+Where the mandate permits an exception
 or requires exact-action approval, the gate holds the action for step-up authorization under
 CORE-OUT-7. A prohibition still stops the action.
 
@@ -441,3 +499,10 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
   profile. They are described here as the reference engine has them.
 - A formal statement of each check as a function of its inputs, in the manner of the ODRL
   Formal Semantics, so that two engines can be compared check by check without a trace.
+
+## Changes since draft 0.1
+
+- CORE-C-1a, CORE-C-1b and CORE-C-1c are new. They state the two stages of an outbound
+  evaluation, that a check can give more than one verdict, and the ordering assertion for a
+  gate run. CORE-C-1 now points to them. The engine's behaviour did not change: draft 0.1
+  described one disclosure verdict where the published outlines have had two.
