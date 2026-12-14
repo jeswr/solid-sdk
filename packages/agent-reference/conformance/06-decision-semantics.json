@@ -65,7 +65,7 @@
         "expenses--baseline.json"
       ],
       "reasons": ["indeterminate-policy"],
-      "note": "The gates keep indeterminate results from becoming permission and can seek a remedy or approval when allowed, but when the independent record store is unreachable the outbound gate records the outcome ask-more after an indeterminate evidence verdict, where CORE-C-3 and CORE-OUT-15 require stop."
+      "note": "The gates keep indeterminate results from becoming permission and can seek a remedy or approval when allowed, but two published runs end an outbound gate run in ask-more outside CORE-OUT-15: a wait for an unreachable record store, and a missed acknowledgement recorded with result-uncertain."
     },
     {
       "id": "CORE-C-4",
@@ -690,6 +690,15 @@
       "bead": "sst-ans.327"
     },
     {
+      "id": "CORE-OUT-9a",
+      "status": "partly",
+      "code": ["src/gates/outbound.ts", "src/runtime/agent.ts"],
+      "tests": ["test/pod-mirror.test.ts"],
+      "traces": ["mortgage-main--mirror-unreachable--accountability-pod-mirror.json"],
+      "reasons": ["record-unavailable"],
+      "note": "The gate keeps the approved action waiting while the independent record store is unreachable and releases it once the write succeeds, but it records a decision with the outcome ask-more for the wait, and no test shows the wait ending in a stop when the time allowed runs out."
+    },
+    {
       "id": "CORE-OUT-10",
       "status": "met",
       "code": ["src/runtime/agent.ts", "src/gates/outbound.ts"],
@@ -767,10 +776,11 @@
       "traces": [
         "discharge-letter--baseline.json",
         "insurance-claim-photos--baseline.json",
-        "mortgage-main--mirror-unreachable--accountability-pod-mirror.json"
+        "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
+        "incident-notice--branch-1--baseline.json"
       ],
       "reasons": ["structured-form-required"],
-      "note": "The outbound gate records the support verdict under fitness and stops with a request for structured evidence, but it also records ask-more with record-unavailable when the independent record store is unreachable, which this clause makes a stop."
+      "note": "The outbound gate records the support verdict under fitness and stops with a request for structured evidence, but published runs also record ask-more for a wait on the record store (record-unavailable) and for a missed acknowledgement (result-uncertain), and the payment path can end in ask-more from a settlement check."
     }
   ]
 }

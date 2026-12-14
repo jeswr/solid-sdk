@@ -158,6 +158,9 @@ table. A value that the table does not list for a gate is a defect.
 | Outbound | Stop | `stop` | `fail` | Final | CORE-C-3, and any `fail` |
 | Outbound | Stop and ask for more | `ask-more` | `ask-more` | Final for this action. It is a stop for Answerable Core, with a request to a named party | CORE-OUT-15 only |
 
+A wait for the record (CORE-OUT-9a) is neither an outcome nor a hold. It has no row,
+because the gate records no `decision` for it.
+
 - **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3, as CORE-C-1a
   to CORE-C-1c make precise. The outbound mandate check runs in two parts, as section 5.3
   states: its limits part runs after the conditions of use check and before the
@@ -521,6 +524,15 @@ CORE-OUT-7. A prohibition still stops the action.
 - **CORE-OUT-9.** The accountability check MUST write the decision to the record before the action
   is taken, and the result after. If the record cannot be written, the action MUST NOT be
   taken.
+- **CORE-OUT-9a. Waiting for the record.** When the record cannot be written, the
+  accountability check gives `indeterminate` with `record-unavailable`, and the action is
+  not taken. The gate MAY keep the evaluation open and try the write again, for a time the
+  accountability profile bounds. An approval already given for the action stays bound to
+  it and is not used up by the wait. When the write succeeds, the accountability check
+  gives `pass` and the run ends in go. When it has not succeeded in the time allowed, the
+  outcome is stop with `record-unavailable`. Nobody is asked anything during the wait, so
+  the gate records no outcome until one of the two is reached. A `decision` with the
+  outcome `ask-more` for a wait is a defect.
 - **CORE-OUT-10.** The principal MUST be able to stop the agent. A stopped agent takes no
   action, and says so in its record.
 - **CORE-OUT-11.** A claim sent to another party MUST carry its quality information. A claim
@@ -553,10 +565,10 @@ CORE-OUT-7. A prohibition still stops the action.
   for more: the action is not taken, and the gate names the kind of claim and the party to
   ask. The request to that party is a new action and passes the outbound checks itself.
   When the claim arrives, the core proposes the action again and it is evaluated in a new
-  gate run. No other outbound check gives `ask-more`. In particular, when the record
-  cannot be written the accountability check gives `indeterminate` with
-  `record-unavailable` and the outcome is stop (CORE-OUT-9, CORE-C-3). The agent MAY
-  propose the action again later.
+  gate run. No other outbound check gives `ask-more`, and no other outbound run ends in
+  it. A record that cannot be written is handled under CORE-OUT-9a. An acknowledgement
+  that does not arrive for an action already taken is recorded as that action's result,
+  with `result-uncertain` (CORE-OUT-9). It is not an outcome of a gate run.
 
 ## 6. Engine conformance
 
@@ -622,6 +634,7 @@ The draft number stays at 0.1 until the configurations that name this document
   described one disclosure verdict where the published outlines have had two.
 - The outcome table of section 5.1 is at version 0.2. It names the hold of a message
   (CORE-C-7, CORE-IN-19, CORE-IN-22) and the outbound stop and ask for more (CORE-OUT-15).
+  CORE-OUT-9a says how a gate waits for a record store without recording an outcome.
   `ask-more` is no longer inbound only and `ask-principal` is no longer outbound only: each
   is allowed in the other direction in the cases those clauses name, and nowhere else.
   The SKOS definitions of the two verdicts and of the gate outcomes in the registry still
