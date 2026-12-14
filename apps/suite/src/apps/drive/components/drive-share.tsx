@@ -29,6 +29,7 @@ export interface DriveShareDialogProps {
   /** The app link to copy, relative to this page. */
   link: string;
   kind?: ShareKind;
+  collabNote?: string;
   onClose: () => void;
   onSaved: () => void;
   /** Drive's focus restoration, run once the dialog has closed. */
@@ -150,6 +151,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
         : {})}
       notice={
         <div className="su-stack">
+          {props.collabNote && <p>{props.collabNote}</p>}
           {disabledReason && <p role="status">{disabledReason}</p>}
           {snapshot?.notice && <p role="note">{snapshot.notice}</p>}
           {snapshot && (snapshot.contentsDiffer || folder) && <p role="note">{CONTENTS_DIFFER}</p>}

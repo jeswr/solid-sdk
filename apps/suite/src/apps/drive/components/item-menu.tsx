@@ -24,17 +24,20 @@ import {
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   AppWindow,
   Check,
   Circle,
+  CloudDownload,
   Copy,
   Download,
   FileText,
   FolderInput,
   FolderOpen,
   Info,
+  Link,
   Link2,
   type LucideIcon,
   Palette,
@@ -53,6 +56,8 @@ import { FOLDER_COLOURS, type FolderColour } from "../lib/model/prefs";
 import { useDrive } from "../state/drive-context";
 import { useOpenWithDocs } from "../state/open-with-docs";
 import { useOpenWithSheets } from "../state/open-with-sheets";
+import { pinItem, unpin } from "../state/pins";
+import { pinRoot, toggleShortcut, useSavedItems } from "../state/saved-items";
 import type { DriveActions } from "../state/ui";
 import { useDriveUi } from "../state/ui";
 
@@ -87,6 +92,7 @@ export function useItemMenu(
 ): MenuEntry[] {
   const ui = useDriveUi();
   const { session } = useDrive();
+  const saved = useSavedItems(session);
   const openWithDocs = useOpenWithDocs(targets.length === 1 ? targets[0] : undefined);
   const openWithSheets = useOpenWithSheets(targets.length === 1 ? targets[0] : undefined);
   const hasWorkbook = targets.some(isWorkbookLike);
@@ -219,6 +225,57 @@ export function useItemMenu(
     shortcut: "S",
     onSelect: () => actions.toggleStar(targets),
   });
+  if (
+    single &&
+    !hasWorkbook &&
+    !first.protectionRequired &&
+    !("announced" in first && first.announced) &&
+    (writable || (first.kind === "file" && "publicFetch" in session)) &&
+    pinRoot(first.url, session.storageUrl)
+  ) {
+    const pinned = saved.pins.some((pin) => pin.url === first.url);
+    entries.push({
+      id: "offline",
+      label: pinned ? "Remove from offline" : "Make available offline",
+      icon: CloudDownload,
+      onSelect: async () => {
+        const progress = toast.loading(pinned ? "Removing offline copy…" : "Saving offline copy…");
+        try {
+          if (pinned) {
+            await unpin(session, first.url);
+            toast.success("Removed from offline");
+          } else {
+            const result = await pinItem(session, first.url);
+            if (result.partial)
+              toast.error("Only some items were saved. Check Settings › Offline.");
+            else toast.success("Available offline in Settings");
+          }
+        } catch {
+          if (session.active?.() !== false)
+            toast.error(
+              pinned ? "Couldn't remove all offline copies." : "Couldn't save this item offline.",
+            );
+        } finally {
+          toast.dismiss(progress);
+        }
+      },
+    });
+    if (writable)
+      entries.push({
+        id: "shortcut",
+        label: saved.shortcuts.some((row) => row.item === first.url)
+          ? "Remove shortcut"
+          : "Add shortcut",
+        icon: Link,
+        onSelect: () => {
+          try {
+            toggleShortcut(session, first.url);
+          } catch {
+            toast.error("Couldn't save your shortcuts.");
+          }
+        },
+      });
+  }
   if (single && first.kind === "folder" && !hasWorkbook) {
     const current = actions.colours?.[first.url];
     entries.push({

@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 "use client";
+import { en } from "@jeswr/suite-i18n";
+import { useT } from "@jeswr/suite-i18n/react";
 
 import { X } from "lucide-react";
 import { Avatar } from "radix-ui";
@@ -37,8 +39,17 @@ export function validatePersonEntry(
   entry: string,
   contacts: readonly SharingPerson[],
 ): PersonValidation {
+  const result = validateEntry(entry, contacts);
+  return result.valid ? result : { valid: false, message: en.sharing[result.code] };
+}
+
+type EntryError = "enter" | "invalid" | "noEmail" | "duplicate";
+function validateEntry(
+  entry: string,
+  contacts: readonly SharingPerson[],
+): { valid: true; person: SharingPerson } | { valid: false; code: EntryError } {
   const value = entry.trim();
-  if (!value) return { valid: false, message: "Enter a name, email or account ID" };
+  if (!value) return { valid: false, code: "enter" };
   if (validAccountId(value)) {
     return {
       valid: true,
@@ -51,11 +62,9 @@ export function validatePersonEntry(
         person.emails?.some((email) => email.toLowerCase() === value.toLowerCase()) &&
         validAccountId(person.webId),
     );
-    return contact
-      ? { valid: true, person: contact }
-      : { valid: false, message: "No account found for this email — paste their account ID" };
+    return contact ? { valid: true, person: contact } : { valid: false, code: "noEmail" };
   }
-  return { valid: false, message: "Enter an account ID starting with http:// or https://" };
+  return { valid: false, code: "invalid" };
 }
 
 function personName(person: SharingPerson, profile: SharingProfile | undefined) {
@@ -96,6 +105,7 @@ function PersonLabel({
   person: SharingPerson;
   profile: SharingProfile | undefined;
 }) {
+  const t = useT();
   const name = personName(person, profile);
   return (
     <>
@@ -105,8 +115,10 @@ function PersonLabel({
       </Avatar.Root>
       <span className="su-person-label">
         <strong>{name}</strong>
-        <span className="su-account-id">Account ID: {person.webId}</span>
-        {profile?.loading && <span className="su-muted">Loading profile…</span>}
+        <span className="su-account-id">
+          {t("account.id")}: {person.webId}
+        </span>
+        {profile?.loading && <span className="su-muted">{t("sharing.profile")}</span>}
       </span>
     </>
   );
@@ -125,8 +137,8 @@ export interface PeoplePickerProps {
 }
 
 export function PeoplePicker({
-  label = "Add people",
-  addLabel = "Add person",
+  label,
+  addLabel,
   contacts,
   value,
   onChange,
@@ -134,12 +146,16 @@ export function PeoplePicker({
   onQueryChange,
   useProfile,
 }: PeoplePickerProps) {
+  const t = useT();
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [activeWebId, setActiveWebId] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [announcement, setAnnouncement] = useState("");
+  const [error, setError] = useState<EntryError>();
+  const [announcement, setAnnouncement] = useState<{
+    key: "sharing.added" | "sharing.removed";
+    name: string;
+  }>();
   const [profiles, setProfiles] = useState<Record<string, SharingProfile>>({});
   const onProfileResolve = useCallback((webId: string, profile: SharingProfile) => {
     setProfiles((current) => ({ ...current, [webId]: profile }));
@@ -159,12 +175,16 @@ export function PeoplePicker({
   );
   const active = results.findIndex((person) => person.webId === activeWebId);
   const activePerson = results[active];
+  // The unfiltered picker can open a dismissible prompt for entering an ID. Filter
+  // misses and contact load states are inline feedback, not an open suggestion list.
+  const prompt = !query && !results.length && contacts.state.kind === "ready";
+  const expanded = open && !offline && (results.length > 0 || prompt);
   useEffect(() => {
-    if (open && active >= 0)
+    if (expanded && active >= 0)
       document.getElementById(`${id}-option-${active}`)?.scrollIntoView?.({ block: "nearest" });
-  }, [id, active, open]);
+  }, [id, active, expanded]);
   useEffect(() => {
-    if (!open) return;
+    if (!expanded) return;
     const input = inputRef.current;
     const ownerWindow = input?.ownerDocument.defaultView;
     if (!input || !ownerWindow) return;
@@ -178,25 +198,25 @@ export function PeoplePicker({
     }
     ownerWindow.addEventListener("keydown", dismissSuggestions, true);
     return () => ownerWindow.removeEventListener("keydown", dismissSuggestions, true);
-  }, [open]);
+  }, [expanded]);
 
   function add(person: SharingPerson) {
     if (offline) return;
     if (value.some((selected) => new URL(selected.webId).href === new URL(person.webId).href)) {
-      setError("This person is already added");
+      setError("duplicate");
       return;
     }
     onChange([...value, person]);
     onQueryChange("");
     setOpen(false);
     setActiveWebId(null);
-    setError("");
-    setAnnouncement(`Added ${person.displayName || person.webId}`);
+    setError(undefined);
+    setAnnouncement({ key: "sharing.added", name: person.displayName || person.webId });
   }
   function addEntry() {
-    const result = validatePersonEntry(query, contacts.people);
+    const result = validateEntry(query, contacts.people);
     if (result.valid) add(result.person);
-    else setError(result.message);
+    else setError(result.code);
   }
   return (
     <div className="su-people-picker su-stack">
@@ -210,21 +230,24 @@ export function PeoplePicker({
         />
       ))}
       <label className="su-label" htmlFor={`${id}-input`}>
-        {label}
+        {label ?? t("sharing.addPeople")}
       </label>
       {value.length > 0 && (
-        <ul className="su-stack" aria-label="Selected people">
+        <ul className="su-stack" aria-label={t("sharing.selected")}>
           {value.map((person) => (
             <li className="su-person-chip" key={person.webId}>
               <SelectedPersonLabel person={person} useProfile={useProfile} />
               <Button
                 className="su-icon-button"
                 disabled={offline}
-                aria-label={`Remove ${person.displayName || person.webId}`}
-                title={`Remove ${person.displayName || person.webId}`}
+                aria-label={t("common.remove", { name: person.displayName || person.webId })}
+                title={t("common.remove", { name: person.displayName || person.webId })}
                 onClick={() => {
                   onChange(value.filter((selected) => selected.webId !== person.webId));
-                  setAnnouncement(`Removed ${person.displayName || person.webId}`);
+                  setAnnouncement({
+                    key: "sharing.removed",
+                    name: person.displayName || person.webId,
+                  });
                 }}
               >
                 <X size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -243,11 +266,11 @@ export function PeoplePicker({
           value={query}
           disabled={offline}
           aria-autocomplete="list"
-          aria-expanded={open}
+          aria-expanded={expanded}
           aria-controls={`${id}-list`}
-          aria-activedescendant={open && activePerson ? `${id}-option-${active}` : undefined}
+          aria-activedescendant={expanded && activePerson ? `${id}-option-${active}` : undefined}
           aria-invalid={!!error}
-          aria-describedby={`${id}-help${error ? ` ${id}-error` : ""}`}
+          aria-describedby={`${id}-help${expanded && prompt ? ` ${id}-prompt` : ""}${error ? ` ${id}-error` : ""}`}
           onFocus={() => setOpen(true)}
           onBlur={() => {
             setOpen(false);
@@ -257,7 +280,7 @@ export function PeoplePicker({
             onQueryChange(event.target.value);
             setOpen(true);
             setActiveWebId(null);
-            setError("");
+            setError(undefined);
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -284,26 +307,36 @@ export function PeoplePicker({
           }}
         />
         <Button disabled={offline} onClick={addEntry}>
-          {addLabel}
+          {addLabel ?? t("sharing.addPerson")}
         </Button>
       </div>
       <p className="su-muted" id={`${id}-help`}>
-        {offline
-          ? "Reconnect to change sharing"
-          : "Search contacts or enter an email or account ID"}
+        {offline ? t("sharing.reconnect") : t("sharing.lookup")}
       </p>
       {error && (
         <p className="su-error" role="alert" id={`${id}-error`}>
-          {error}
+          {t(`sharing.${error}`)}
         </p>
       )}
       <div
         role="listbox"
         id={`${id}-list`}
-        aria-label="Contacts"
+        aria-label={t("apps.contacts")}
         className="su-contact-list"
-        hidden={!open || results.length === 0}
+        hidden={!expanded}
       >
+        {prompt && (
+          <div
+            role="option"
+            id={`${id}-prompt`}
+            tabIndex={-1}
+            aria-disabled="true"
+            aria-selected="false"
+            className="su-muted"
+          >
+            {t("sharing.noMore")}
+          </div>
+        )}
         {results.map((person, index) => (
           <div
             role="option"
@@ -324,20 +357,18 @@ export function PeoplePicker({
       </div>
       <SharingStatus
         state={contacts.state}
-        empty="No contacts yet. Add someone using their account ID."
+        empty={t("sharing.noContacts")}
         onRetry={contacts.onRetry}
         onClear={() => onQueryChange("")}
       />
       {/* Hiding instead of removing on blur preserves a host dialog's native Tab focus. */}
-      {hasSharingContent(contacts.state) && results.length === 0 && (
+      {query && hasSharingContent(contacts.state) && results.length === 0 && (
         <p role="status" className="su-muted" hidden={!open}>
-          {query
-            ? `No results for '${query}'`
-            : "No more contacts. Enter an account ID to add someone."}
+          {t("navigation.noResults", { filter: query })}
         </p>
       )}
       <span className="su-sr-only" role="status">
-        {announcement}
+        {announcement && t(announcement.key, { name: announcement.name })}
       </span>
     </div>
   );

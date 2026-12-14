@@ -1,5 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import { en } from "@jeswr/suite-i18n";
+import { useT } from "@jeswr/suite-i18n/react";
 
 import { RadioGroup } from "radix-ui";
 import { useId } from "react";
@@ -7,11 +10,11 @@ import type { DisabledReason } from "./role-select.js";
 
 export type SharingDuration = "until-revoked" | "day" | "month" | "year" | "custom";
 export const sharingDurations = [
-  ["until-revoked", "Until revoked"],
-  ["day", "1 day"],
-  ["month", "1 month"],
-  ["year", "1 year"],
-  ["custom", "Custom"],
+  ["until-revoked", en.sharing["until-revoked"]],
+  ["day", en.sharing.day],
+  ["month", en.sharing.month],
+  ["year", en.sharing.year],
+  ["custom", en.sharing.custom],
 ] as const;
 export type DurationChipsProps = {
   value: SharingDuration;
@@ -31,6 +34,7 @@ export function DurationChips({
   disabled = false,
   reason,
 }: DurationChipsProps) {
+  const t = useT();
   const id = useId();
   return (
     <fieldset
@@ -39,26 +43,26 @@ export function DurationChips({
       title={disabled ? reason : undefined}
       aria-describedby={disabled ? `${id}-reason` : undefined}
     >
-      <legend className="su-label">Duration</legend>
+      <legend className="su-label">{t("sharing.duration")}</legend>
       <RadioGroup.Root
         className="su-wrap"
         value={value}
         disabled={disabled}
-        aria-label="Duration"
+        aria-label={t("sharing.duration")}
         aria-describedby={disabled ? `${id}-reason` : undefined}
         onValueChange={(next) => onChange(next as SharingDuration)}
       >
         {sharingDurations
           .filter(([key]) => !durations || durations.includes(key))
-          .map(([key, label]) => (
+          .map(([key]) => (
             <RadioGroup.Item className="su-chip" value={key} key={key}>
-              {label}
+              {t(`sharing.${key}`)}
             </RadioGroup.Item>
           ))}
       </RadioGroup.Root>
       {value === "custom" && (
         <label className="su-stack" htmlFor={`${id}-date`}>
-          Access ends on
+          {t("sharing.ends")}
           <input
             className="su-input"
             type="date"

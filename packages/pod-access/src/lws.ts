@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.3-Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -8,12 +9,16 @@ import {
   policyToJsonLd,
 } from "@jeswr/solid-odrl";
 import { StorageError } from "@jeswr/storage-client";
+import { isReservedTarget, reservedTargets } from "./roles/targets.js";
 import { fail } from "./sharing-rdf.js";
 import type {
   AccessClientOptions,
   AccessGrant,
   AccessMode,
   AccessRequest,
+  AccessRequestListing,
+  LwsReadEvidence,
+  LwsReadIssue,
   RevocationKey,
 } from "./types.js";
 
@@ -21,6 +26,11 @@ const LWS = "https://www.w3.org/ns/lws#";
 const CONTEXT = "https://www.w3.org/ns/lws/v1";
 const PUBLIC = "http://xmlns.com/foaf/0.1/Agent";
 const MEDIA = "application/lws+json";
+/** Separate bounds on returned records and reported issues for display listings. */
+const MAX_LWS_RECORDS = 100;
+export const MAX_LWS_REQUESTS = MAX_LWS_RECORDS;
+/** Grant targets are only known after decoding. Bound scans of unrelated members too. */
+const MAX_GRANT_SCAN = 1_000;
 const ACTIONS = { read: "read", modify: "write", create: "append", delete: "delete" } as const;
 const BUILD_ACTIONS = {
   read: "read",
@@ -76,7 +86,7 @@ export interface ListedRecord {
   id: string;
   etag: string | null;
   grants: AccessRequest[] | null;
-  /** A nested container listed inside the request service. */
+  /** A nested container listed inside the service. */
   container?: true;
 }
 
@@ -265,11 +275,12 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
     return { id: url, etag: read.etag, grants };
   }
   /**
-   * Tolerant read of one listed member of the requester-writable request service: anything that
+   * Tolerant read of one listed member of an access service: anything that
    * cannot be read or decoded, including a nested container, becomes `grants: null` with the
    * validator its read (or HEAD) returned.
    */
   async function tolerantRecord(
+    type: "AccessGrant" | "AccessRequest",
     url: string,
     kind: string,
     endpoint: string,
@@ -280,30 +291,74 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
     }
     const seen = { etag: null as string | null };
     try {
-      return await readRecord("AccessRequest", url, endpoint, seen);
+      return await readRecord(type, url, endpoint, seen);
     } catch {
       return { id: url, etag: seen.etag, grants: null };
     }
   }
   /**
-   * List the request service tolerantly: at most `limit` members are read (`truncated` when more
-   * are listed), duplicates are skipped and one bad member never blocks the others. Listing
-   * scope still fails closed.
+   * Display reads only. Preserve good records across bad siblings or a later page failure.
+   * Discovery and opening the service still fail closed. Never use this to plan a write.
    */
-  async function listRequestRecords(
-    limit: number,
-  ): Promise<{ records: ListedRecord[]; truncated: boolean }> {
-    const endpoint = service("accessRequests");
+  async function listRecords(
+    ...selection:
+      | [type: "AccessRequest"]
+      | [type: "AccessGrant", matches: (grant: AccessRequest) => boolean]
+  ): Promise<LwsReadEvidence & { records: ListedRecord[] }> {
+    const [type, matches] = selection;
+    const endpoint = service(type === "AccessGrant" ? "accessGrants" : "accessRequests");
+    const maxReads = type === "AccessGrant" ? MAX_GRANT_SCAN : MAX_LWS_REQUESTS;
     const records: ListedRecord[] = [];
+    const issues: LwsReadIssue[] = [];
     const seen = new Set<string>();
-    for await (const entry of storage.listAll(endpoint)) {
-      scoped(entry.url);
-      if (entry.url === endpoint || seen.has(entry.url)) continue;
-      seen.add(entry.url);
-      if (records.length >= limit) return { records, truncated: true };
-      records.push(await tolerantRecord(entry.url, entry.kind, endpoint));
+    let truncated = false;
+    try {
+      for await (const entry of storage.listAll(endpoint)) {
+        // Unusable members must also be bounded, even when no records can be read.
+        if (issues.length >= MAX_LWS_RECORDS) {
+          truncated = true;
+          break;
+        }
+        try {
+          scoped(entry.url);
+        } catch {
+          issues.push({ reason: "invalid-member" });
+          continue;
+        }
+        const id = entry.url;
+        if (id === endpoint) {
+          issues.push({ reason: "invalid-member" });
+          continue;
+        }
+        if (seen.has(id)) {
+          issues.push({ id, reason: "duplicate" });
+          continue;
+        }
+        if (seen.size >= maxReads) {
+          truncated = true;
+          break;
+        }
+        seen.add(id);
+        const record = await tolerantRecord(type, id, entry.kind, endpoint);
+        if (!record.grants)
+          issues.push({ id, reason: record.container ? "container" : "unreadable" });
+        if (matches) {
+          // Keep the whole envelope once if it contributes anywhere in the displayed scope.
+          // Only a further match proves that the 100-record display limit omitted access.
+          if (!record.grants?.some(matches)) continue;
+          if (records.length >= MAX_LWS_RECORDS) {
+            truncated = true;
+            break;
+          }
+        }
+        records.push(record);
+      }
+    } catch (error) {
+      if (!seen.size) throw error;
+      if (issues.length >= MAX_LWS_RECORDS) truncated = true;
+      else issues.push({ reason: "listing-failed" });
     }
-    return { records, truncated: false };
+    return { records, issues, truncated, partial: truncated || issues.length > 0 };
   }
   /** Find one listed member of the request service by id and read only that member. */
   async function findRequestRecord(id: string): Promise<ListedRecord | undefined> {
@@ -311,7 +366,7 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
     for await (const entry of storage.listAll(endpoint)) {
       scoped(entry.url);
       if (entry.url === id && id !== endpoint)
-        return tolerantRecord(entry.url, entry.kind, endpoint);
+        return tolerantRecord("AccessRequest", entry.url, entry.kind, endpoint);
     }
     return undefined;
   }
@@ -389,6 +444,16 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
         .map(({ target: _target, inbox: _inbox, ...grant }) => grant),
     );
   }
+  function requests(options: { allowPartial: true }): Promise<AccessRequestListing>;
+  function requests(): Promise<readonly AccessRequest[]>;
+  async function requests(options?: {
+    allowPartial: true;
+  }): Promise<AccessRequestListing | readonly AccessRequest[]> {
+    if (options?.allowPartial !== true)
+      return (await records("AccessRequest")).flatMap((r) => r.grants);
+    const { records: listed, ...evidence } = await listRecords("AccessRequest");
+    return { ...evidence, requests: listed.flatMap((record) => record.grants ?? []) };
+  }
   const client = {
     grants,
     async share(
@@ -398,7 +463,7 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
     ): Promise<AccessGrant> {
       const endpoint = service("accessGrants");
       scoped(url);
-      if (opts.inherit === true) unsupported();
+      if (opts.inherit === true || isReservedTarget(url, reservedTargets(storage))) unsupported();
       const snapshot = grant(value);
       const body = encode("AccessGrant", url, snapshot);
       const result = await storage.create(endpoint, body, { contentType: MEDIA });
@@ -443,9 +508,7 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
       for (const record of chosen)
         await storage.delete(record.id, { ifMatch: record.etag as string });
     },
-    async requests(): Promise<readonly AccessRequest[]> {
-      return (await records("AccessRequest")).flatMap((r) => r.grants);
-    },
+    requests,
     async request(value: AccessRequest): Promise<{ url: string }> {
       const endpoint = service("accessRequests");
       scoped(value.target);
@@ -487,7 +550,7 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
     grant,
     encode,
     records,
-    listRequestRecords,
+    listRecords,
     findRequestRecord,
   };
 }

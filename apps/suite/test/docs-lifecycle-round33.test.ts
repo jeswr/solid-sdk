@@ -9,7 +9,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyUpdate, encodeStateAsUpdate } from "yjs";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
-import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
+import { DocumentPersistence, loadDocumentContent } from "../src/apps/docs/editor/persistence";
 import { useDocument } from "../src/apps/docs/hooks/use-document";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -282,4 +282,174 @@ it.each([
     if (mounted) await act(async () => root.unmount());
     host.remove();
   }
+});
+
+it("does not hydrate a previous account's unsent edits even at the same document URL", async () => {
+  const { session } = await fixture();
+  let disconnected = false;
+  const owner = new DocumentPersistence(
+    {
+      ...session,
+      fetch: (input, init) =>
+        disconnected ? Promise.reject(new Error("offline")) : session.fetch(input, init),
+    },
+    undefined,
+    {},
+  );
+  runtimes.push(owner);
+  const url = `${DEMO_ROOT}docs/launch.ttl`;
+  await owner.open(url);
+  expect(owner.collaboration?.mode).toBe("poll");
+  const log = owner.stored?.data.updateLog as string;
+  const before = await (await session.fetch(log)).text();
+  disconnected = true;
+  owner.online = false;
+  owner.rename("private pending title");
+  owner.doc.getMap("local").set("draft", "unsent");
+  await owner.flush();
+  expect(await (await session.fetch(log)).text()).toBe(before);
+  const other = new DocumentPersistence(
+    { ...session, webId: "https://second.example/#me" },
+    undefined,
+    {},
+  );
+  runtimes.push(other);
+  await other.open(url);
+  expect(other.local?.name).not.toBe(owner.local?.name);
+  expect(other.title).toBe("Launch plan");
+  expect(other.doc.getMap("local").has("draft")).toBe(false);
+});
+
+it("uses the read-only snapshot without claiming the log or writing as a viewer", async () => {
+  const { session } = await fixture();
+  const url = `${DEMO_ROOT}docs/launch.ttl`;
+  const read = vi.fn<typeof fetch>(async (input, init) => {
+    const response = await session.fetch(input, init);
+    if (String(input) === url) response.headers.set("WAC-Allow", 'user="read",public=""');
+    return response;
+  });
+  const viewer = new DocumentPersistence({ ...session, fetch: read }, undefined, {});
+  runtimes.push(viewer);
+  await viewer.open(url);
+  expect(viewer.readOnly).toBe(true);
+  expect(viewer.accessConflict).toBeUndefined();
+  expect(viewer.collaboration).toBeUndefined();
+  expect(viewer.notifyAgents).toBe(true);
+  expect(viewer.title).toBe("Launch plan");
+  expect(
+    read.mock.calls.every(([, init]) => !init?.method || ["GET", "HEAD"].includes(init.method)),
+  ).toBe(true);
+});
+
+it("copies a pending title when Write disappears during title conflict resolution", async () => {
+  const { session } = await fixture();
+  const url = `${DEMO_ROOT}docs/launch.ttl`;
+  let viewer = false;
+  const runtime = new DocumentPersistence({
+    ...session,
+    fetch: async (input, init) => {
+      const response = await session.fetch(input, init);
+      if (viewer && String(input) === url) response.headers.set("WAC-Allow", 'user="read"');
+      return response;
+    },
+  });
+  runtimes.push(runtime);
+  await runtime.open(url);
+  const original = runtime.stored;
+  if (!original) throw new Error("Missing document");
+  runtime.online = false;
+  runtime.stageTitle("Local title");
+  await runtime.flush();
+  await runtime.store.save(original, { title: "Remote title" });
+  runtime.online = true;
+  await runtime.flush();
+  expect(runtime.conflict?.localTitle).toBe("Local title");
+  expect(runtime.conflict?.remoteTitle).toBe("Remote title");
+  viewer = true;
+  await runtime.resolveTitle(true);
+  expect(runtime.conflict).toBeUndefined();
+  expect(runtime.accessConflict?.url).toBe(url);
+  expect(runtime.provider).toBeUndefined();
+  await runtime.resolveAccessConflict(true);
+  expect((await runtime.store.read(runtime.recoveredCopy as string))?.data.title).toContain(
+    "Local title",
+  );
+  expect((await runtime.store.read(url))?.data.title).toBe("Remote title");
+});
+
+it.each([
+  "reopen",
+  "reconnect",
+])("offers the offline draft as a separate copy on a read-only %s", async (mode) => {
+  const { session, client } = await fixture();
+  const url = `${DEMO_ROOT}docs/launch.ttl`;
+  let offline = false;
+  let viewer = false;
+  let refuseCopy = true;
+  const writes: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (offline) throw new TypeError("offline");
+    if (viewer && init?.method && !["GET", "HEAD"].includes(init.method)) {
+      writes.push(String(input));
+      if (refuseCopy) return new Response(null, { status: 403 });
+    }
+    const response = await session.fetch(input, init);
+    if (viewer && String(input) === url) response.headers.set("WAC-Allow", 'user="read"');
+    return response;
+  };
+  const open = async (recover = false) => {
+    const runtime = new DocumentPersistence({ ...session, fetch });
+    runtimes.push(runtime);
+    await runtime.open(url, recover);
+    return runtime;
+  };
+  const editor = await open();
+  const original = editor.stored?.data.body;
+  offline = true;
+  editor.online = false;
+  edit(editor, "Unpublished changes");
+  editor.stageTitle("My offline draft");
+  await editor.flush();
+  expect(await editor.local?.get("pending")).toBe(1);
+  await editor.destroy();
+  const cached = mode === "reconnect" ? await open() : undefined;
+  offline = false;
+  viewer = true;
+  const conflict = cached ?? (await open());
+  if (cached) await cached.reconnect();
+  expect(conflict.accessConflict?.url).toBe(url);
+  expect(conflict.readOnly).toBe(true);
+  expect(conflict.provider).toBeUndefined();
+  expect(conflict.doc.getXmlFragment("prosemirror").toString()).toContain("Unpublished changes");
+  await conflict.flush();
+  expect(writes).toEqual([]);
+  await expect(conflict.resolveAccessConflict(true)).rejects.toThrow();
+  expect(await conflict.local?.get("pending")).toBe(1);
+  await conflict.resolveAccessConflict(false);
+  expect(conflict.doc.getXmlFragment("prosemirror").toString()).not.toContain(
+    "Unpublished changes",
+  );
+  expect(conflict.json).toEqual(yDocToProsemirrorJSON(conflict.doc));
+  expect(await loadDocumentContent(url, { ...session, fetch })).toEqual(conflict.json);
+  await conflict.destroy();
+  refuseCopy = false;
+  const retry = await open(true);
+  expect(retry.accessConflict?.url).toBe(url);
+  await retry.resolveAccessConflict(true);
+  expect(retry.accessConflict).toBeUndefined();
+  expect(retry.title).toBe("Launch plan");
+  const copy = await retry.store.read(retry.recoveredCopy as string);
+  expect(copy?.data.body).toContain("Unpublished changes");
+  expect(copy?.data.title).toContain("My offline draft");
+  expect((await retry.store.read(url))?.data.body).toBe(original);
+  expect(writes.some((target) => target === url || target.startsWith(`${url.slice(0, -4)}/`))).toBe(
+    false,
+  );
+  await retry.destroy();
+  expect((await open()).accessConflict).toBeUndefined();
+  const restored = client();
+  await restored.open(url);
+  expect(restored.doc.getXmlFragment("prosemirror").toString()).not.toContain(
+    "Unpublished changes",
+  );
 });

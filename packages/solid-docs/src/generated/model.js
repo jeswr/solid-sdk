@@ -51,6 +51,14 @@ const manifest = {
           }
         },
         {
+          "name": "modified",
+          "predicate": "http://purl.org/dc/terms/modified",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "text",
           "predicate": "http://www.w3.org/ns/oa#bodyValue",
           "kind": "literal",
@@ -102,6 +110,21 @@ const manifest = {
           }
         },
         {
+          "name": "invalidatedAt",
+          "predicate": "http://www.w3.org/ns/prov#invalidatedAtTime",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "invalidatedBy",
+          "predicate": "http://www.w3.org/ns/prov#wasInvalidatedBy",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "end",
           "predicate": "https://jeswr.org/ns/pod-docs#anchorEnd",
           "kind": "literal",
@@ -145,6 +168,19 @@ const manifest = {
           "kind": "iri",
           "maxCount": 1,
           "guards": {}
+        },
+        {
+          "name": "mentions",
+          "predicate": "https://schema.org/mentions",
+          "kind": "iri",
+          "aliasPredicates": [
+            "http://schema.org/mentions"
+          ],
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
         }
       ]
     },

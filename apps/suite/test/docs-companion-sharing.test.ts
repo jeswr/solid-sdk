@@ -843,3 +843,117 @@ it("reports a companion grant it could not revert", async () => {
     `Access added to ${layout.container} could not be reverted; review it in Drive.`,
   );
 });
+
+import { DocumentCommentStore } from "../src/apps/docs/lib/model/comments";
+import {
+  afterCommentPosted,
+  confirmCommentAccess,
+} from "../src/apps/docs/lib/sharing/comment-access";
+
+const quote = { exact: "Hello", prefix: "", suffix: "", start: "AA==", end: "AQ==" };
+it("creates a private annotation ACL for the manager, reduces other editors to readers and only then attempts delivery", async () => {
+  const env = await setup();
+  await env.access(DOC, [[BOB, ["Read", "Write"]]]);
+  await env.access(layout.comments, [[BOB, ["Read", "Write"]]]);
+  const store = new DocumentCommentStore(layout.comments, DOC, env.fetch);
+  const annotation = await store.create("Review", ALICE, quote, undefined, [ALICE, BOB, BOB]);
+  const publicFetch = vi.fn();
+  const session = {
+    ...env.session,
+    mode: "solid" as const,
+    displayName: "Alice",
+    subscribe: () => () => {},
+    publicFetch,
+  };
+  const notify = vi.fn(async () => {
+    expect(env.writes()).toContain(`${annotation.url}.acl`);
+    return { delivered: false as const, inbox: null, reason: "no-inbox" as const };
+  });
+  const factory = vi.fn(() => notify);
+  expect(await afterCommentPosted(session, DOC, annotation, true, factory)).toContain(
+    "couldn't be delivered",
+  );
+  expect(factory).toHaveBeenCalledWith({ webId: ALICE, fetch: publicFetch });
+  expect(notify).toHaveBeenCalledExactlyOnceWith(BOB, {
+    actor: ALICE,
+    type: "Create",
+    object: annotation.url,
+    target: DOC,
+  });
+  expect((await env.roles(annotation.url))[0]).toEqual(
+    expect.arrayContaining([
+      [ALICE, "owner"],
+      [BOB, "viewer"],
+    ]),
+  );
+  expect(await store.list()).toHaveLength(1);
+  expect(env.fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  const reply = await store.reply(annotation, "Done", ALICE, undefined, [BOB]);
+  expect(await afterCommentPosted(session, DOC, reply, false, factory)).toBeUndefined();
+  expect(notify).toHaveBeenCalledOnce();
+});
+it("verifies the distinct author's Write and owner's Control on an Append-provisioned child and refuses a missing owner", async () => {
+  const env = await setup();
+  await env.access(DOC, [[BOB, ["Read"]]]);
+  const store = new DocumentCommentStore(layout.comments, DOC, env.fetch);
+  const comment = await store.create("Request", BOB, quote);
+  await env.access(comment.url, [[BOB, ["Read", "Write"]]]);
+  await confirmCommentAccess(DOC, comment.url, { ...env.session, webId: BOB });
+  expect(env.writes()).toEqual([]);
+  await env.access(comment.url, [[BOB, ["Read", "Write", "Control"]]]);
+  await expect(
+    confirmCommentAccess(DOC, comment.url, { ...env.session, webId: BOB }),
+  ).rejects.toThrow("confirm");
+  expect(env.writes()).toEqual([]);
+});
+
+it("retains creator Write through document sharing, limits a new editor to Read on annotations and revokes a removed person", async () => {
+  const env = await setup();
+  const before = await env.load();
+  const shared = await applyDocumentSharing(env.session, before, select(before.state, "viewer"));
+  const store = new DocumentCommentStore(layout.comments, DOC, env.fetch);
+  const comment = await store.create("Mine", BOB, quote);
+  await env.access(comment.url, [[BOB, ["Read", "Write"]]]);
+  const current = await env.load();
+  expect(current.repairFirst).toBeUndefined();
+  expect(current.needsSave).toBeUndefined();
+  const next = await applyDocumentSharing(env.session, current, {
+    ...shared.state,
+    people: [...shared.state.people, { webId: CAROL, role: "editor" }],
+  });
+  expect((await env.roles(comment.url))[0]).toEqual(
+    expect.arrayContaining([
+      [ALICE, "owner"],
+      [BOB, "editor"],
+      [CAROL, "viewer"],
+    ]),
+  );
+  await applyDocumentSharing(env.session, next, {
+    ...next.state,
+    people: next.state.people.filter((person) => person.webId !== BOB),
+  });
+  expect((await env.roles(comment.url))[0]).toEqual([
+    [ALICE, "owner"],
+    [CAROL, "viewer"],
+  ]);
+});
+
+it("reports an inherited Append-only child's unconfirmed policy separately and suppresses delivery", async () => {
+  const env = await setup();
+  await env.access(DOC, [[BOB, ["Read"]]]);
+  const store = new DocumentCommentStore(layout.comments, DOC, env.fetch);
+  const annotation = await store.create("Saved", BOB, quote, undefined, [ALICE]);
+  const publicFetch = vi.fn();
+  const session = {
+    ...env.session,
+    webId: BOB,
+    mode: "solid" as const,
+    displayName: "Bob",
+    subscribe: () => () => {},
+    publicFetch,
+  };
+  expect(await afterCommentPosted(session, DOC, annotation, true)).toContain("owner needs to set");
+  expect(publicFetch).not.toHaveBeenCalled();
+  expect(env.writes()).toEqual([]);
+  expect(await store.list()).toHaveLength(1);
+});

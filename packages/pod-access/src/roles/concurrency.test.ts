@@ -2,7 +2,7 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { Term } from "@rdfjs/types";
 import { DataFactory } from "n3";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   bob,
   fixture,
@@ -21,6 +21,7 @@ import {
   type GrantSnapshot,
   grantsWithRoles,
   isRoleError,
+  readAccessModes,
   readGrants,
   removeGrant,
   setGrants,
@@ -379,11 +380,25 @@ for (const model of ["wac", "acp"] as const)
     expect((await addGrant([resource], selection("commenter"), options)).failed).toEqual([]);
     expect(mem.writes().filter((w) => w.url === endpoint)).toHaveLength(1);
     failComments = true;
-    expect(
-      (await removeGrant([resource], selection().agent, options)).failed[0]?.error,
-    ).toMatchObject({ code: "conflict" });
+    const notifier = vi.fn(async () => ({ delivered: true, inbox: "https://bob.example/inbox/" }));
+    const notifying = { ...options, notify: true, notifier };
+    const partial = await removeGrant([resource], selection().agent, notifying);
+    expect(partial.failed[0]?.error).toMatchObject({ code: "conflict" });
+    expect(partial.applied).toEqual([]);
+    expect(partial.notification.deliveries).toEqual([]);
+    // The direct resource role is already gone, while the container still allows Append.
+    expect((await readAccessModes(resource, mem.options)).resource).not.toContainEqual(
+      expect.objectContaining({ agent: selection().agent }),
+    );
+    const append = { agent: selection().agent, modes: ["append"] };
+    expect((await readAccessModes(comments, mem.options)).resource).toContainEqual(append);
     failComments = false;
-    expect((await removeGrant([resource], selection().agent, options)).failed).toEqual([]);
+    const retry = await removeGrant([resource], selection().agent, notifying);
+    expect(retry.applied).toEqual([resource]);
+    expect(retry.notification.deliveries).toEqual([]);
+    expect((await readAccessModes(comments, mem.options)).resource).not.toContainEqual(append);
+    // An Append-only row alone cannot establish a prior role on this resource.
+    expect(notifier).not.toHaveBeenCalled();
     expect(mem.writes().filter((w) => w.url === endpoint)).toHaveLength(2);
     const count = mem.writes().length;
     expect((await removeGrant([resource], selection().agent, options)).failed).toEqual([]);
@@ -480,7 +495,23 @@ it("keeps inherited comments while removing direct Read, and refuses to discard 
   properties(auth, inherited).add(`${ACL}mode`, `${ACL}Append`);
   mem.attach(parent, await serialize(inherited));
   const options = { ...mem.options, webId: owner, commentsContainer: comments };
-  expect((await removeGrant([resource], selection().agent, options)).failed).toEqual([]);
+  const notifier = vi.fn(async () => ({ delivered: true, inbox: "https://bob.example/inbox/" }));
+  const result = await removeGrant([resource], selection().agent, {
+    ...options,
+    notify: true,
+    notifier,
+  });
+  expect(result.failed).toEqual([]);
+  expect(result.notification.deliveries).toMatchObject([
+    { outcome: "removed", role: "commenter", inheritedComments: true },
+  ]);
+  expect(notifier).toHaveBeenCalledWith(
+    bob,
+    expect.objectContaining({
+      summary:
+        "Your direct commenter role on this resource was removed. You still have inherited access to comments.",
+    }),
+  );
   expect(mem.writes()).toHaveLength(1);
   expect(mem.writes()[0]?.url).toBe(`${resource}.acl`);
   const own = memoryAccess();

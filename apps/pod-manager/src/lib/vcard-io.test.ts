@@ -231,3 +231,14 @@ describe("vCard round-trip", () => {
     expect(items[0].data.fn).toBe("Bad Email");
   });
 });
+
+it("round-trips escaped and folded ORG names and keeps units alongside the note", () => {
+  const organization = `Lab; Makers, Inc. ${"A".repeat(80)}`;
+  const cards = [{ fn: "Ada", organization }, { fn: "Grace" }];
+  const text = exportVCard(cards);
+  expect(text.match(/^ORG:/gm)).toHaveLength(1);
+  expect(importVCard(text)).toEqual(cards);
+  expect(importVCard("BEGIN:VCARD\nFN:X\nORG:  \nORG:Second\nEND:VCARD")).toEqual([{ fn: "X" }]);
+  expect(importVCard("BEGIN:VCARD\nFN:Ada\nORG:Lab\\; West;Science;QA\nNOTE:Met today\nEND:VCARD")[0])
+    .toMatchObject({ organization: "Lab; West", note: "Met today\nOrganization: Science — QA" });
+});

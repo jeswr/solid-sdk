@@ -5,11 +5,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useSuiteEnvironment } from "@/shell/environment";
 import { currentDraftId } from "../editor/drafts";
 import { DocumentPersistence } from "../editor/persistence";
 import { startPollMerge } from "../lib/editor/poll-merge";
 export function useDocument(session: PodSession, resource: string | undefined) {
   const router = useRouter();
+  const { SUITE_TEST_CAPS: caps } = useSuiteEnvironment();
   const draft = useSearchParams().get("draft");
   const current = useRef<DocumentPersistence | null>(null);
   const [runtime, setRuntime] = useState<DocumentPersistence | null>(null);
@@ -41,7 +43,7 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       !recovering
     )
       return;
-    const next = new DocumentPersistence(session, resource ? undefined : currentDraftId());
+    const next = new DocumentPersistence(session, resource ? undefined : currentDraftId(), caps);
     const previous = current.current;
     current.current = next;
     if (previous) {
@@ -67,7 +69,7 @@ export function useDocument(session: PodSession, resource: string | undefined) {
         if (current.current === next) setError(cause);
       },
     );
-  }, [session, resource, router, recovery, draft]);
+  }, [session, resource, router, recovery, draft, caps]);
   useEffect(() => {
     const flush = () => {
       void current.current?.flush();
@@ -100,7 +102,10 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     // Poll-based merge (DOC-06 §6.1): one run at a time, only while visible and online.
     const stopPolling = startPollMerge(() => current.current?.reconnect(), {
       visible: () => document.visibilityState === "visible",
-      online: () => !!current.current?.online && navigator.onLine !== false,
+      online: () =>
+        !!current.current?.online &&
+        navigator.onLine !== false &&
+        (current.current.collaboration?.shouldPoll ?? true),
       tick: () => current.current?.notify(),
       onVisible: (listener) => {
         const changed = () => {
@@ -123,7 +128,7 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     };
   }, []);
   return {
-    runtime,
+    runtime: runtime?.session === session ? runtime : null,
     error,
     recover: () => {
       setRecovery({ session, resource, draft });

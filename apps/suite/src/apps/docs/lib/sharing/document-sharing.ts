@@ -1,8 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
+import { readComment } from "@jeswr/solid-docs/comments";
+import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { createConcurrentMapper } from "../../../../lib/parallel";
@@ -35,6 +38,7 @@ export const REPAIR_FIRST =
 export const NOT_A_COMPANION =
   "This document's folder of updates, images and comments couldn't be confirmed, so it can't be shared here. Share it from Drive instead.";
 export interface DocumentSharingSnapshot extends SharingSnapshot {
+  readonly annotationAuthors?: ReadonlyMap<string, string>;
   readonly companions: readonly SharingSnapshot[];
   readonly pins: ReadonlyMap<string, string>;
   /** A part with its own, different access exists; only the repair Save may proceed. */
@@ -47,6 +51,32 @@ const rank: Record<SharingRole | "none", number> = {
   editor: 3,
   owner: 4,
 };
+/** Never turn document editors into editors of other people's annotations.
+ * Authorship alone cannot grant Write. Only retain a verified existing writer,
+ * while still removing their ACL row if the document selection drops them. */
+function partSelection(
+  part: SharingSnapshot,
+  selection: SharingSelection,
+  authors?: ReadonlyMap<string, string>,
+): SharingSelection {
+  const author = authors?.get(part.resource);
+  if (!author) return selection;
+  const writer = part.state.people.some(
+    (person) => person.webId === author && person.role === "editor" && person.explicit,
+  );
+  return {
+    ...selection,
+    link: selection.link === "editor" ? "viewer" : selection.link,
+    people: selection.people.map((person) =>
+      person.role === "owner"
+        ? person
+        : {
+            webId: person.webId,
+            role: person.webId === author && writer ? "editor" : "viewer",
+          },
+    ),
+  };
+}
 function signature(selection: SharingSelection): string {
   return JSON.stringify([
     selection.people.map(({ webId, role }) => [webId, role]).sort(),
@@ -222,7 +252,26 @@ export async function loadDocumentSharing(
   // The standard containers first, in a fixed order; deeper parts after their parents.
   for (const url of [...[...standard].filter((url) => found.includes(url)), ...found])
     if (!companions.some((part) => part.resource === url)) companions.push(await load(url));
-  const differing = companions.filter((part) => signature(part.state) !== signature(main.state));
+  const annotationAuthors = new Map<string, string>();
+  const readAnnotations = createConcurrentMapper(PART_CHECKS);
+  await readAnnotations(companions, async (part) => {
+    if (!isDirectChild(part.resource, layout.comments) || !part.resource.endsWith(".ttl")) return;
+    const { dataset, etag } = await fetchRdf(part.resource, {
+      fetch: refuseRedirects(listing.fetch),
+    });
+    const comment = readComment(part.resource, dataset, etag);
+    if (
+      comment.kind === "root"
+        ? comment.target !== resource
+        : !isDirectChild(comment.target, layout.comments)
+    )
+      throw new SharingError(NOT_A_COMPANION);
+    annotationAuthors.set(part.resource, comment.creator);
+  });
+  const differing = companions.filter(
+    (part) =>
+      signature(part.state) !== signature(partSelection(part, main.state, annotationAuthors)),
+  );
   const groupsDiffer = companions.filter((part) => groupSignature(part) !== groupSignature(main));
   const unmanaged = companions.find((part) => !part.canManage);
   const name = (parts: readonly SharingSnapshot[]) =>
@@ -238,6 +287,7 @@ export async function loadDocumentSharing(
   return {
     ...main,
     companions,
+    annotationAuthors,
     pins,
     // Only a repair Save may rewrite a member that was given its own, different access.
     ...(differing.some(
@@ -332,6 +382,7 @@ async function revert(
   root: string,
   sources: ReadonlySet<string>,
   restriction: SharingSelection,
+  authors?: ReadonlyMap<string, string>,
 ): Promise<string> {
   const failed: string[] = [];
   for (const part of [...widened].reverse()) {
@@ -340,7 +391,7 @@ async function revert(
       await applySharing(
         session,
         part.resource === root ? current : managedPart(current, sources),
-        restriction,
+        partSelection(part, restriction, authors),
       );
     } catch {
       failed.push(part.resource);
@@ -378,7 +429,12 @@ export async function applyDocumentSharing(
   toGrants(session, document, restriction);
   toGrants(session, document, selection);
   toGrants(session, root, selection);
-  for (const target of targets) toGrants(session, managedPart(target, sources), selection);
+  for (const target of targets)
+    toGrants(
+      session,
+      managedPart(target, sources),
+      partSelection(target, selection, document.annotationAuthors),
+    );
   // Refreshing a descendant after our parent write must not rebase over somebody else's
   // edits. Pin every access-document GET; only our accepted conditional PUTs advance pins.
   const pins = new Map(document.pins);
@@ -429,7 +485,11 @@ export async function applyDocumentSharing(
       active = target.resource;
       const current = await loadSharing(applying, target.resource);
       widened.push(target);
-      await applySharing(applying, managedPart(current, sources), selection);
+      await applySharing(
+        applying,
+        managedPart(current, sources),
+        partSelection(target, selection, document.annotationAuthors),
+      );
       confirmed.push(`companion access matches the selection (${target.resource})`);
     }
     active = main.resource;
@@ -446,7 +506,14 @@ export async function applyDocumentSharing(
     // whole plan, showing the actual entry point and a Save repair action when parts differ.
     const reverted =
       !documentShared && signature(restriction) !== signature(selection)
-        ? await revert(applying, widened, root.resource, sources, restriction)
+        ? await revert(
+            applying,
+            widened,
+            root.resource,
+            sources,
+            restriction,
+            document.annotationAuthors,
+          )
         : "";
     const error = new SharingRefreshError(cause, false);
     error.message = `Document sharing is incomplete. Confirmed: ${confirmed.length ? confirmed.join("; ") : "no targets"}. Not confirmed: ${active}. Later steps were not attempted.${reverted} Retry to reload current access, then review and save again to finish.`;

@@ -6,7 +6,29 @@
  * carries no size is counted as unsized, and a walk that hits its budget or an unreadable folder is
  * reported as incomplete, so the page can say "at least" or "unknown" instead of a wrong number.
  */
+
 import type { Entry, PageCursor, StorageClient } from "@jeswr/storage-client";
+import { visibleTarget } from "@/apps/drive/state/saved-items";
+
+export type LargestItem = { url: string; size: number };
+/** A bounded ranking from the same listing pages that produce usage. */
+export function largestItems(root: string) {
+  const items: LargestItem[] = [];
+  const add = (url: string, size: number) => {
+    if (
+      !Number.isSafeInteger(size) ||
+      size < 0 ||
+      url.endsWith("/") ||
+      !visibleTarget(url, root) ||
+      items.some((item) => item.url === url)
+    )
+      return;
+    items.push({ url, size });
+    items.sort((a, b) => b.size - a.size || a.url.localeCompare(b.url));
+    if (items.length > 10) items.pop();
+  };
+  return { items, add };
+}
 
 export interface UsageBudget {
   /** Listing requests across the whole walk (pages included). */
@@ -48,6 +70,7 @@ export async function measureUsage(
   storage: UsageStorage,
   signal: AbortSignal,
   budget: UsageBudget = USAGE_BUDGET,
+  include?: (url: string, size: number) => void,
 ): Promise<UsageMeasurement> {
   const result: UsageMeasurement = {
     used: 0,
@@ -100,6 +123,7 @@ export async function measureUsage(
       if (entry.kind === "container") queue.push(entry.url);
       else if (entry.size === null) result.unsized++;
       else {
+        include?.(entry.url, entry.size);
         result.used += entry.size;
         result.sized++;
       }

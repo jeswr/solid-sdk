@@ -301,6 +301,44 @@ describe("session private-destination checks", () => {
     expect(mutations()).toEqual([]);
   });
 
+  it.each([
+    "none",
+    "wac",
+    "acp",
+  ] as const)("uses WAC detection when a discovered Solid root has %s OPTIONS evidence", async (model) => {
+    const { verify, mutations } = checks((url, init) => {
+      if (url !== TEST_POD_ROOT) return;
+      if (init?.method === "OPTIONS") {
+        const headers = new Headers();
+        if (model === "wac") headers.set("link", '<.acl>; rel="acl"');
+        if (model === "acp")
+          headers.set("link", '<.acr>; rel="http://www.w3.org/ns/solid/acp#accessControl"');
+        return new Response(null, { status: 204, headers });
+      }
+      return new Response(null, {
+        headers: {
+          "updates-via": "wss://pod.example/socket",
+          "content-type": "text/turtle",
+          etag: '"root"',
+          "wac-allow": 'user="read write append control"',
+          link: `<${TEST_POD_ROOT}.acl>; rel="acl", <http://www.w3.org/ns/ldp#BasicContainer>; rel="type", <http://www.w3.org/ns/pim/space#Storage>; rel="type"`,
+        },
+      });
+    });
+    expect(await verify(target)).toBe(model !== "acp");
+    if (model === "acp") expect(mutations()).toEqual([]);
+  });
+
+  it("refuses a discovered root with neither OPTIONS nor HEAD evidence", async () => {
+    const { verify, mutations } = checks((url) =>
+      url === TEST_POD_ROOT
+        ? new Response(null, { headers: { "updates-via": "wss://pod.example/socket" } })
+        : undefined,
+    );
+    expect(await refusedOrFalse(verify)).toBe(false);
+    expect(mutations()).toEqual([]);
+  });
+
   it("accepts the legacy WAC storage root of the memory pod", async () => {
     const { verify } = checks(() => undefined);
     expect(await verify(target)).toBe(true);

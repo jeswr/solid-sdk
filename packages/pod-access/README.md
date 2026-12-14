@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.3-Astra -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 
@@ -464,6 +465,15 @@ unknown policy fields and malformed documents fail closed instead of becoming un
 grants. Only purpose `eq` and expiry `lteq` constraints fit the current API; other constraints
 return `unsupported`. Date strings require a timezone, a four-digit year and at most millisecond precision.
 
+For display, `createAccessClient(...).requests({ allowPartial: true })` returns an
+`AccessRequestListing` with `{ requests, partial, issues, truncated }`. Each decoded envelope
+contributes all its entries. A malformed envelope contributes none, even if some policies
+inside it are valid. This option uses the same bounded reader as `listLwsRequests` below.
+Pass a definite `storageId` to the factory to get the `AccessClientWithListings` overload
+in TypeScript. The original `AccessClient` interface and no-argument strict array API stay
+available. Raw requests describe what was asked for. Use
+`listLwsRequests` and `decideLwsRequest` for role-based approval and its additional checks.
+
 Revocation resolves ids/agent selectors against the advertised grant listing; it never deletes
 an arbitrary URL supplied as a key. It requires each record's non-wildcard ETag and uses a
 conditional DELETE without retry. Before any deletion it validates all selected envelopes;
@@ -793,7 +803,7 @@ without scoping the target first.
 ```ts
 import { readGrants, setGrants } from "@jeswr/pod-access/roles";
 
-const options = { fetch: authFetch, webId, root: "https://pod.example/" };
+const options = { fetch: authFetch, webId, root: "https://pod.example/", notifier };
 const snapshot = await readGrants(resourceUrl, options);
 const result = await setGrants([resourceUrl], [
   ...snapshot.grants,
@@ -1049,9 +1059,35 @@ announcement was sent and all were delivered. `notify: true` requires an explici
 I/O without one: no default is built from the roles `fetch`, because delivery reads each
 recipient's WebID profile and POSTs to the inbox it names, on origins the recipient chooses, and
 that fetch may carry the session's credentials. Build the notifier from a transport that is safe
-on foreign origins. Behaviour change: `notify: true` used to be record-only.
-`movePreservingAccess` never notifies (a move is not a share), and `removeGrant` and
-`setScopedGrants` only record the flags.
+on foreign origins. `movePreservingAccess` never notifies.
+
+`removeGrant` and `setScopedGrants` now use that same explicit opt-in and require a notifier
+before any I/O. All four Solid mutations capture the notification settings and selected
+principals before the first read. `removeGrant` and `setScopedGrants` deliveries also carry
+`scope` and `outcome`. Read the outcome before interpreting `role`.
+
+| Outcome | Meaning of the notice and delivery |
+| --- | --- |
+| `granted` | A new direct role in this scope. `role` names that direct grant. |
+| `changed` | An existing direct role changed, including a downgrade. `previousRole` names the former role and `role` names its replacement. |
+| `removed` | The former direct `role` was removed. Other access may still apply. `inheritedComments: true` reports remaining inherited comments access. |
+| `inherited` | The former direct `role` was removed and the same WebID still has inherited access in this scope. `inheritedRole` names the remaining role when those modes express one. |
+
+`setScopedGrants` sends one Announce per changed WebID and scope (`folder` or `contents`).
+Changing both can produce two deliveries for one person. Its comparison uses the actual
+direct modes and the validator-checked ancestor modes. Untouched inherited rows stay silent.
+`removeGrant` announces a removed direct role on the `resource`, or `folder-and-contents`
+for a folder edit. The existing refusal for inherited resource grants still applies. Raw
+permissions with no projectable resource role and comments-only cleanup produce no role
+notice. A direct removal makes no promise about groups, public access, or copies on children.
+Only fully applied URLs announce, so an auxiliary write failure, stale snapshot or 412 stays
+silent. A delivery failure leaves the committed permissions in place.
+
+**Interrupted removals can go unannounced.** If the resource ACL or ACR write succeeds
+but the comments-container write fails, `removeGrant` reports the URL in `failed` and
+sends no notice. Re-read both resources before retrying. A retry that only removes Append
+on the comments container sends no resource notice either. That permission alone cannot
+establish which role the recipient previously held on the resource.
 
 All requests use the required injected guarded/authenticated fetch, disable redirects and
 caching, and restrict discovery to `root` (default the origin root). Supply the actual pod
@@ -1105,6 +1141,18 @@ it holds comments-container access that is not the Append of one of its commente
 the agents an unchanged round-trip through `setLwsGrants` reports in `kept`; show them beside the
 rows so the list is not read as complete. `setLwsGrants` ignores `unshown` in `expected`.
 
+For display, `readLwsGrants(url, { ...options, allowPartial: true })` also returns
+`partial`, `issues` and `truncated`. Show known grants and `unshown` alongside the warning
+when `partial` is true. Even an empty partial result leaves access unknown. Its version
+never matches a complete read, including when passed in a version map. Refresh before editing.
+The display limit is 100 grant records that target this resource or its configured comments
+container. A record that targets both counts once. Unrelated grants do not use that limit.
+The storage lists record URLs without their targets, so the reader must decode records to
+check relevance. It scans at most 1,000 distinct service members and reports up to 100
+issues. On larger storages this scan limit can still leave relevant grants unseen.
+The default read, `grants()`, `effective()`, `revoke()`, role edits and approval checks all
+retain strict grant reads.
+
 `setLwsGrants(urls, grants, options)` validates the whole selection before any I/O: WebIDs and the
 public only (agent classes such as `acp:PublicAgent`, `acp:AuthenticatedAgent`,
 `acl:AuthenticatedAgent`, `foaf:Agent` and `odrl:All`, under `http:` or `https:`, are refused as
@@ -1133,9 +1181,15 @@ Failures are reported per URL in `failed`.
 Notifications work as on Solid but need an explicit `notifier` (LWS storage exposes no session
 fetch). Use one comments container per call: version tokens include its records.
 
-`listLwsRequests(options)` returns `{ requests, truncated }`, reading at most `MAX_LWS_REQUESTS`
-(100) members of the access request service (`truncated` when more are listed; duplicates are
-skipped). Because anyone may post there, a member that cannot be read or decoded is listed as
+The service comparison also treats whole `~` path segments as aliases on either side, so
+`~/.lws/grants/` and `.lws/grants/` reserve the same service. Ordinary names such as
+`~notes` remain distinct. This check applies to direct LWS `share`, scoped targets and
+comments containers in `setLwsGrants`, and requests at listing and decision time. It never
+rewrites the URL used for storage I/O.
+
+`listLwsRequests(options)` returns `{ requests, partial, issues, truncated }`, reading at most
+`MAX_LWS_REQUESTS` (100) members of the access request service. Because anyone may post
+there, a member that cannot be read or decoded is listed as
 `{ status: "unreadable", reason: "malformed" }` instead of failing the listing, as are nested
 containers (`container`), envelopes naming several agents (`multiple-agents`), the public
 (`public`) or an agent class (`agent-class`), envelopes with a non-canonical target
@@ -1149,8 +1203,18 @@ purpose?, expiresAt? }` per resource, modes merged) and optional `inbox`. Every 
 id (for example from an LDN notification) is still reachable: `readLwsRequest(id, options)`
 reads only that member of the service and returns its entry, classified as the listing would, or
 `undefined` when the service does not list it; pass the entry to `decideLwsRequest`.
-`createAccessClient().requests()`
-keeps its strict, fail-closed behaviour.
+
+The display readers share `LwsReadEvidence`. `partial` is true for truncation or any
+`LwsReadIssue`. An unreadable member, nested container or duplicate has a scoped `id` and
+reason `unreadable`, `container` or `duplicate`. Invalid member URLs and self-links are skipped
+as `invalid-member` without exposing the URL. A later page failure keeps prior records with
+`listing-failed`. Failure to discover or open the service still rejects. Evidence covers
+entries and errors exposed by `StorageClient.listAll`. Entries filtered inside a backend
+cannot be reported. Tolerant request listings read up to 100 members. Both display readers
+report up to 100 issues. If any limit prevents a complete listing, both `truncated` and
+`partial` are true. Strict reads have no such cap. Role-specific refusals such as a
+reserved request target still appear as unreadable rows even when every record was
+successfully decoded.
 
 `decideLwsRequest(entry, { approve, role?, expiresAt? }, options)` finds the record in the service
 listing, reads only that record, and refuses with `conflict` unless it is still listed with the
@@ -1314,9 +1378,28 @@ missing, or non-request member becomes `{ id, status: "unreadable" }`; container
 Other statuses are `pending`, `approving`, `approved`, and `denied`. Entries carry `requester`,
 notification-local `requesterName?`, `purpose?` (IRI or label), `message?` (the requester's
 `dct:description` note), `dataTypes`, `modes`
-(`read`, `write`, `append`), `modesByType` (a rule targeting a data type applies to that type
-only; a rule with any other target applies to every requested type), `requestedDuration?`, `expiresAt?`, `created?`, `decidedAt?`,
+(`read`, `write`, `append` across the entire offer), `modesByType` (only the rules targeting each
+type, including known aliases), `requestedDuration?`, `expiresAt?`, `created?`, `decidedAt?`,
 and `recorded?`. Foreign dates and durations retain lexical strings. Listing never dereferences requesters or purposes.
+
+Each readable entry also has `declaredDataTypes` (only explicit `accm:dataClass` values),
+`targets` (original ODRL targets other than those classes, comparing known vocabulary aliases),
+and `modesByTarget` (recognized modes on each original target IRI, including class IRIs).
+Repeated targets and modes appear once. Multiple distinct ODRL policies in one notification
+make it unreadable, as do multiple or non-IRI targets or actions on a single permission.
+These fields are optional in the type for older stored entries.
+Class-only offers have empty `targets`. Without declarations, `declaredDataTypes` is empty
+and `dataTypes` falls back to the original targets. Each fallback target gets only its own
+modes. Read on A and Write on B stay separate in `modesByType` and in the decision key.
+In mixed offers only declared classes enter `dataTypes`. Use `modesByTarget` to display
+the individual rules, `modesByType` for class permissions and `previewDecision` for the
+actual resolved grants. A Write rule
+on an explicit document cannot elevate a class with only Read. A class with no rule of
+its own receives no modes. Approving only such classes fails before any write. No listed
+URL is granted directly. The mixed-offer fix changes the decision key for in-flight
+approvals where a resource permission previously widened a declared class. Those
+approvals cannot resume under the narrower key. Existing grants are unchanged.
+
 A pending or Approving entry carries `recorded: RecordedChoices` (`{ dataTypes, grantedTypes,
 role?, expiresAt? }`) when the owner's own records already pin an approval of it, for example one
 another tab started and did not finish. `dataTypes` are the owner's chosen types, sorted (the

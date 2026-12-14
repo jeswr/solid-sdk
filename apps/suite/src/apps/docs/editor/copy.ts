@@ -90,6 +90,8 @@ export async function copyDocument(
   );
   const assets: string[] = [];
   function visit(node: JSONContent, mapping?: ReadonlyMap<string, string>) {
+    // A copy owns a fresh comments container. Keep the text without links to old threads.
+    if (node.marks) node.marks = node.marks.filter((mark) => mark.type !== "comment");
     if (node.type === "image" && node.attrs?.src) {
       const source = String(node.attrs.src);
       if (mapping?.get(source) === "") {

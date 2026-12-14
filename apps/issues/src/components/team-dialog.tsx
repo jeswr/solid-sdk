@@ -140,6 +140,9 @@ export function TeamDialog({
                     <PersonAvatar webId={webId} className="size-8" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{person?.name ?? "…"}</span>
+                      {person?.organization && (
+                        <span className="block truncate text-xs text-muted-foreground">{person.organization}</span>
+                      )}
                       <span className="block truncate text-xs text-muted-foreground">{webId}</span>
                     </span>
                     <Button

@@ -24,6 +24,7 @@ const capabilities = z.strictObject({
   grantExpiry: z.boolean().optional(),
   grantPurpose: z.boolean().optional(),
   accessRequests: z.boolean().optional(),
+  realtimeCollab: z.boolean().optional(),
   liveUpdates: z.boolean().optional(),
   serverSearch: z.boolean().optional(),
   notifyAgents: z.boolean().optional(),

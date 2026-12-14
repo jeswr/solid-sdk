@@ -216,6 +216,9 @@ export function friendlyType(
 
 /** How Drive previews a file. */
 export type PreviewKind =
+  | "docx"
+  | "xlsx"
+  | "pptx"
   | "image"
   | "pdf"
   | "text"
@@ -228,6 +231,13 @@ export type PreviewKind =
 
 export function previewKind(contentType: string | undefined, name = ""): PreviewKind {
   const type = resolveContentType(name, contentType) ?? "";
+  for (const kind of ["docx", "xlsx", "pptx"] as const) {
+    if (
+      type === resolveContentType(`file.${kind}`) ||
+      (type === "application/octet-stream" && name.toLowerCase().endsWith(`.${kind}`))
+    )
+      return kind;
+  }
   if (type.startsWith("image/") && type !== "image/svg+xml") return "image";
   if (type === "application/pdf") return "pdf";
   if (type === "text/markdown") return "markdown";

@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   CachingAuthorizationServerProvider,
   CachingClientProvider,
@@ -24,6 +25,7 @@ import {
   interactionRequired,
   nonReactiveFetch,
   OidcIdTokenSource,
+  OidcSession,
   oidcSessionKey,
   ReactiveFetchManager,
   type RefreshSessionRecord,
@@ -35,7 +37,7 @@ import {
   WebIdIssuerProvider,
   XASProvider,
 } from "@jeswr/reactive-authentication";
-import { createAgentSession } from "./agent-session.js";
+import { createAgentSession, createCidSession } from "./agent-session.js";
 import { boundProxy } from "./bound-proxy.js";
 import { createBoundary } from "./boundary.js";
 import { ResourceGrantError } from "./grants.js";
@@ -64,13 +66,31 @@ export type AgentPolicy = Pick<
   "boundary" | "allowInsecureLoopback" | "clock" | "maxReplayBodyBytes"
 > & {
   fetch?: typeof fetch;
-  /** Client-credentials agents only: where the access token and its DPoP key are kept. */
+  /** Opt-in Node agent persistence, configured only by the Node factories. */
   sessionStore?: KvStore;
   onSessionStoreError?: (error: unknown) => void;
 };
 export type AgentConfiguration =
   | { kind: "cid"; cid: CidSubject }
   | { kind: "client-credentials"; issuer: string; clientId: string; clientSecret: string };
+
+/** A store or shared lookup may outlive the caller. Never publish its result after cancellation. */
+async function agentWait<T>(pending: Promise<T>, signal: AbortSignal) {
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+  });
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const result = Promise.race([pending, aborted]);
+    if (signal.aborted) onAbort();
+    const value = await result;
+    signal.throwIfAborted();
+    return value;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
 
 /** Node agent composition uses the same transport, boundary and generation fences as browser auth. */
 export function createAgentProviders(
@@ -93,7 +113,8 @@ export function createAgentProviders(
   let prepare: (signal: AbortSignal) => Promise<void>;
   let identity: Omit<Identity, "storages">;
   // Without a session store neither is replaced: nothing is persisted and nothing can be restored.
-  let restore = async (): Promise<boolean> => false;
+  let restore = async (_signal: AbortSignal): Promise<boolean> => false;
+  let save: (() => Promise<void>) | undefined;
   let stored = async (logout: () => Promise<void>): Promise<void> => await logout();
   if (config.kind === "cid") {
     const cid = { ...config.cid };
@@ -105,11 +126,10 @@ export function createAgentProviders(
     });
     // Validate the published authentication method and prove possession before publishing an identity
     // or releasing a subject credential. Never fetch a remote JSON-LD context or follow redirects.
-    let resolved: Promise<void> | undefined;
-    prepare = async (signal) => {
+    let resolved: Promise<CryptoKey> | undefined;
+    const resolveKey = async (signal: AbortSignal, resolutionSignal: AbortSignal) => {
       signal.throwIfAborted();
-      // Resolution belongs to the session; individual callers only cancel their own wait.
-      const resolutionSignal = fence.signal;
+      // The shared lookup belongs to the session. A standalone restore owns its lookup.
       resolved ??= (async () => {
         const response = await http.fetch!(cid.documentUrl, {
           headers: { accept: "application/cid, application/ld+json" },
@@ -162,25 +182,36 @@ export function createAgentProviders(
         )
           throw new Error("CID signing key does not match the published authentication method");
         resolutionSignal.throwIfAborted();
+        return publicKey;
       })();
       // Handle failures even when all waiters leave; a late failure must not evict a newer session.
       const pending = resolved;
       pending.catch(() => {
         if (resolved === pending) resolved = undefined;
       });
-      signal.throwIfAborted();
-      let onAbort!: () => void;
-      const aborted = new Promise<never>((_resolve, reject) => {
-        onAbort = () => reject(signal.reason);
-      });
-      signal.addEventListener("abort", onAbort, { once: true });
-      try {
-        await Promise.race([pending, aborted]);
-        signal.throwIfAborted();
-      } finally {
-        signal.removeEventListener("abort", onAbort);
-      }
+      return await agentWait(pending, signal);
     };
+    prepare = async (signal) => {
+      await resolveKey(signal, fence.signal);
+    };
+    if (policy.sessionStore !== undefined) {
+      const session = createCidSession(
+        {
+          store: policy.sessionStore,
+          clock: policy.clock ?? Date.now,
+          onError: policy.onSessionStoreError,
+        },
+        { ...cid, privateKey: cid.privateKey! },
+      );
+      stored = session.logout;
+      save = session.save;
+      restore = async (signal) => {
+        if (!(await session.restore(() => resolveKey(signal, signal), signal))) return false;
+        signal.throwIfAborted();
+        hooks.session(signal);
+        return true;
+      };
+    }
     provider = createLwsProvider(
       {
         id: source.id,
@@ -250,17 +281,19 @@ export function createAgentProviders(
         },
       });
       stored = session.logout;
-      restore = async () => {
-        const token = await session.load();
-        if (token === null) return false;
+      restore = async (signal) => {
         const generation = await fence.generation();
-        const signal = AbortSignal.any([fence.signal, fence.signalFor(generation)]);
+        signal.throwIfAborted();
+        const token = await session.load(signal);
+        if (token === null) return false;
+        signal.throwIfAborted();
         restoring = true;
         try {
           // Discovery only. The engine's cache key names the issuer its metadata reports.
           const metadata = await as.getAuthorizationServer(
             new Request(boundary.roots()[0]!, { signal }),
           );
+          signal.throwIfAborted();
           session.seed(
             await contextKey("client-credentials", [
               namespace,
@@ -277,6 +310,7 @@ export function createAgentProviders(
         } catch {
           // Transient failures keep the stored record; the engine removes one it found unusable.
           session.unseed();
+          signal.throwIfAborted();
           return false;
         } finally {
           restoring = false;
@@ -334,7 +368,11 @@ export function createAgentProviders(
     identity,
     manager,
     /** Establish the identity from a stored session without a grant; false when there is none. */
-    restore: () => restore(),
+    restore: async (abort?: AbortSignal) => {
+      const signal = abort === undefined ? fence.signal : AbortSignal.any([abort, fence.signal]);
+      signal.throwIfAborted();
+      return await agentWait(restore(signal), signal);
+    },
     /** Logout; with a session store it also removes the stored record and reports a failed removal. */
     logout: () => stored(() => manager.logout()),
     login: async () => {
@@ -342,6 +380,7 @@ export function createAgentProviders(
       const generation = await fence.generation();
       const signal = AbortSignal.any([initial, fence.signalFor(generation)]);
       await prepare(signal);
+      if (save !== undefined) await fence.commit(generation, save, signal);
       hooks.session(signal);
     },
   };
@@ -400,7 +439,7 @@ export function createProviders(
   const insecure = options.allowInsecureLoopback === true;
   // Enforce loopback on EVERY protocol hop, even after discovery. Never broaden the engine's HTTP flag.
   const supplied = options.fetch;
-  const http: HttpOptions = {
+  const http = {
     allowInsecureRequests: insecure,
     fetch: (input, init) => {
       const request = new Request(input, init);
@@ -409,7 +448,7 @@ export function createProviders(
       if (supplied === undefined || !isPublicRequest(request)) return transport(request);
       return viaSupplied(supplied, request);
     },
-  };
+  } satisfies HttpOptions;
   const boundary = createBoundary(options, http);
   const native = options.nativeRedirect === true;
   const redirectUri = options.redirectUri;
@@ -728,6 +767,52 @@ export function createProviders(
     persistence.credentials,
     sessionOptions,
   );
+  // RFC 7009 belongs to the engine. A private copy and an isolated fence let forget()
+  // revoke just this grant without superseding the newly published session.
+  const revokeReplaced = async (record: RefreshSessionRecord) => {
+    const sessions = memoryStore<RefreshSessionRecord>();
+    await sessions.setItem("retired", record);
+    const isolated = new SessionFence(crypto.randomUUID(), { broadcast: false });
+    // A 401 can carry a WWW-Authenticate challenge that the engine checks before
+    // parsing the body. Inspect a copy inside its revocation deadline. Headers alone
+    // (including headers followed by a stalled body) never permit local deletion.
+    let terminal = false;
+    const session = new OidcSession(redirectUri, codeProvider, clientProvider, {
+      namespace: isolated.namespace,
+      fence: isolated,
+      sessionStore: sessions,
+      http: {
+        ...http,
+        fetch: async (input, init) => {
+          const response = await http.fetch(input, init);
+          if (
+            (response.status === 400 || response.status === 401) &&
+            /^application\/json\s*(?:;|$)/i.test(response.headers.get("content-type") ?? "")
+          ) {
+            const body = await response
+              .clone()
+              .json()
+              .catch(() => null);
+            const code = body?.error;
+            terminal =
+              code === "invalid_client" ||
+              code === "invalid_grant" ||
+              code === "unauthorized_client";
+          }
+          return response;
+        },
+      },
+      serverQuirks: true,
+      revocationSignal: lifetime,
+    });
+    try {
+      await session.forget(["retired"]);
+      return true;
+    } catch (error) {
+      if (!terminal) throw error;
+      return false;
+    }
+  };
   // Interpose on the shared session read, so the exact ID token selected by UMA is checked before exchange.
   const umaSession = boundProxy(solidProvider.session, {
     get: async (...args: Parameters<typeof solidProvider.session.get>) => {
@@ -1147,11 +1232,16 @@ export function createProviders(
       try {
         await persistence.exclusive(async () => await persistence.begin(ownership));
         await loginAttempt(value, signal, grant, ownership.reauthorize !== undefined);
+        await persistence.retireReplaced(revokeReplaced);
       } catch (error) {
-        // A host refusal after the grant arrived (verification or storage discovery) fails the login
+        // A host refusal or a failed native publication after the grant arrived fails the login
         // with no pointer written: discard only this attempt's new grant rather than orphan it. A
         // storage failure while discarding propagates, as storage failures do everywhere else.
-        if (obtained && !signal.aborted && injectedFetchFailure(error) !== undefined) {
+        if (
+          obtained &&
+          !signal.aborted &&
+          (options.refreshTokens !== undefined || injectedFetchFailure(error) !== undefined)
+        ) {
           boundary.clear();
           await persistence.discard();
         }
@@ -1232,7 +1322,9 @@ export function createProviders(
       // Bypass only this context's stored credential, keyed exactly as the engine's OidcSession keys it.
       // Other contexts still refresh normally.
       const as = await asProvider.getAuthorizationServer(request);
-      persistence.bypass(await oidcSessionKey(redirectUri, sessionOptions, as.issuer, context));
+      const key = await oidcSessionKey(redirectUri, sessionOptions, as.issuer, context);
+      await persistence.retryRetirement(key, revokeReplaced);
+      persistence.bypass(key);
     }
     await solidProvider.upgrade(request);
     granted();

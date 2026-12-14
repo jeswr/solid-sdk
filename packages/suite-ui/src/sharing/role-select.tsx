@@ -1,16 +1,20 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import { en } from "@jeswr/suite-i18n";
+import { useT } from "@jeswr/suite-i18n/react";
 
 import { Check, ChevronDown } from "lucide-react";
 import { Select } from "radix-ui";
-import { useId } from "react";
+import { useId, useState } from "react";
+import { InertOutside } from "../lib/inert-outside.js";
 
 export type SharingRole = "viewer" | "commenter" | "editor" | "manager";
 export const sharingRoles = [
-  { value: "viewer", label: "Viewer", description: "Can see" },
-  { value: "commenter", label: "Commenter", description: "Can comment" },
-  { value: "editor", label: "Editor", description: "Can change" },
-  { value: "manager", label: "Manager", description: "Can manage access" },
+  { value: "viewer", label: en.sharing.viewer, description: en.sharing.viewerHelp },
+  { value: "commenter", label: en.sharing.commenter, description: en.sharing.commenterHelp },
+  { value: "editor", label: en.sharing.editor, description: en.sharing.editorHelp },
+  { value: "manager", label: en.sharing.manager, description: en.sharing.managerHelp },
 ] as const;
 export type DisabledReason =
   | { disabled: true; reason: string }
@@ -32,16 +36,23 @@ export function RoleSelect({
   options = {},
   roles,
   disabled = false,
-  label = "Role",
+  label,
   onRemove,
 }: RoleSelectProps) {
+  const t = useT();
   const id = useId();
+  // The menu is portalled outside any disabled fieldset. Close it on disable
+  // without replacing the trigger or reopening when the save completes.
+  const [open, setOpen] = useState(false);
+  if (disabled && open) setOpen(false);
   return (
     <div className="su-stack">
       <label className="su-label" htmlFor={id}>
-        {label}
+        {label ?? t("sharing.role")}
       </label>
       <Select.Root
+        open={open}
+        onOpenChange={setOpen}
         disabled={disabled}
         value={value}
         onValueChange={(next) =>
@@ -49,31 +60,32 @@ export function RoleSelect({
         }
       >
         <Select.Trigger className="su-input su-role-trigger" id={id}>
-          <Select.Value>{sharingRoles.find((role) => role.value === value)?.label}</Select.Value>
+          <Select.Value>{t(`sharing.${value}`)}</Select.Value>
           <Select.Icon>
             <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" />
           </Select.Icon>
         </Select.Trigger>
         <Select.Portal>
           <Select.Content className="su-role-menu" position="popper" sideOffset={4}>
+            <InertOutside />
             <Select.Viewport>
               {sharingRoles
-                .filter((role) => !roles || roles.includes(role.value))
-                .map((role) => {
-                  const option = options[role.value];
+                .filter(({ value }) => !roles || roles.includes(value))
+                .map(({ value: role }) => {
+                  const option = options[role];
                   return (
                     <Select.Item
                       className="su-role-option"
-                      value={role.value}
-                      key={role.value}
+                      value={role}
+                      key={role}
                       disabled={option?.disabled ?? false}
                       title={option?.disabled ? option.reason : undefined}
-                      aria-label={role.label}
-                      aria-describedby={`${id}-${role.value}-description`}
+                      aria-label={t(`sharing.${role}`)}
+                      aria-describedby={`${id}-${role}-description`}
                     >
-                      <Select.ItemText>{role.label}</Select.ItemText>
-                      <span className="su-muted" id={`${id}-${role.value}-description`}>
-                        {role.description}
+                      <Select.ItemText>{t(`sharing.${role}`)}</Select.ItemText>
+                      <span className="su-muted" id={`${id}-${role}-description`}>
+                        {t(`sharing.${role}Help`)}
                         {option?.disabled && <> · {option.reason}</>}
                       </span>
                       <Select.ItemIndicator className="su-role-indicator">
@@ -84,7 +96,7 @@ export function RoleSelect({
                 })}
               {onRemove && (
                 <Select.Item className="su-role-option su-error" value="remove-access">
-                  <Select.ItemText>Remove access</Select.ItemText>
+                  <Select.ItemText>{t("sharing.remove")}</Select.ItemText>
                 </Select.Item>
               )}
             </Select.Viewport>

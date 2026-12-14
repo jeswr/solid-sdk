@@ -1,0 +1,82 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import type { IWorkbookData } from "@univerjs/core";
+import { zipSync } from "fflate";
+import { extractOfficeParts, readXlsx } from "@/apps/sheets/lib/xlsx/read";
+
+export const OFFICE_LIMIT = 8 * 1024 * 1024;
+export type OfficeKind = "docx" | "xlsx" | "pptx";
+const maxText = 100_000;
+function xml(bytes: Uint8Array | undefined) {
+  if (!bytes) throw new Error("Missing part");
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw new Error("Unsupported declarations");
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  if (doc.getElementsByTagName("parsererror").length) throw new Error("Invalid XML");
+  return doc;
+}
+
+/** No downloaded HTML, embedded media, formula evaluation, editing or external relationships. */
+export async function officePreview(kind: OfficeKind, data: Uint8Array): Promise<string> {
+  if (data.byteLength > OFFICE_LIMIT) throw new Error("Too large");
+  let result = "";
+  if (kind === "xlsx") {
+    const book = readXlsx(data, { title: "Preview" }) as unknown as IWorkbookData;
+    for (const id of book.sheetOrder.slice(0, 5)) {
+      const sheet = book.sheets[id];
+      if (!sheet) continue;
+      result += `${sheet.name}\n`;
+      for (let r = 0; r < 100 && result.length < maxText; r++) {
+        const row = sheet.cellData?.[r];
+        if (!row) continue;
+        const cells = Array.from({ length: 26 }, (_, column) => {
+          const cell = row[column];
+          return String(cell?.v ?? cell?.f ?? "").slice(0, 512);
+        });
+        result += `${r + 1}\t${cells.join("\t").trimEnd()}\n`;
+      }
+    }
+  } else {
+    const slide = /^ppt\/slides\/slide[1-9]\d{0,4}\.xml$/;
+    const parts = extractOfficeParts(
+      data,
+      (name) =>
+        name === "[Content_Types].xml" ||
+        (kind === "docx" ? name === "word/document.xml" : slide.test(name)),
+      { total: 0, limit: 4 * 1024 * 1024 },
+    );
+    const types = xml(parts.files.get("[Content_Types].xml"));
+    if (/macroEnabled/i.test(types.documentElement.outerHTML))
+      throw new Error("Unsupported macros");
+    if (kind === "docx") {
+      const part = parts.files.get("word/document.xml");
+      if (!part || xml(part).documentElement.localName !== "document")
+        throw new Error("Missing document");
+      // Mammoth receives only the bounded main part. The original archive and its
+      // external links, images and embedded objects never reach the converter.
+      const onlyText = zipSync({ "word/document.xml": part }, { level: 0 });
+      const mammoth = await import("mammoth/mammoth.browser");
+      result = (
+        await mammoth.default.extractRawText({ arrayBuffer: Uint8Array.from(onlyText).buffer })
+      ).value;
+    } else {
+      const names = [...parts.files.keys()]
+        .filter((name) => slide.test(name))
+        .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+      for (const name of names.slice(0, 30)) {
+        const doc = xml(parts.files.get(name));
+        if (doc.documentElement.localName !== "sld") throw new Error("Invalid slide");
+        result += `Slide ${name.match(/\d+/)?.[0]}\n`;
+        for (const run of doc.getElementsByTagNameNS(
+          "http://schemas.openxmlformats.org/drawingml/2006/main",
+          "t",
+        )) {
+          result += `${run.textContent}\n`;
+          if (result.length >= maxText) break;
+        }
+        if (result.length >= maxText) break;
+      }
+    }
+  }
+  if (!result.trim()) throw new Error("No readable text");
+  return result.slice(0, maxText).trimEnd();
+}

@@ -19,7 +19,8 @@
  */
 import { Store } from "n3";
 import { RdfFetchError } from "@jeswr/fetch-rdf";
-import { ItemReadError } from "./errors.js";
+import type { DatasetCore } from "@rdfjs/types";
+import { ItemReadError, MissingEtagError } from "./errors.js";
 import {
   deleteResource,
   listContainer,
@@ -77,6 +78,14 @@ export interface StoreConfig<T> {
   parse(itemUrl: string, dataset: import("@rdfjs/types").DatasetCore): T | undefined;
   /** Serialise a payload into a fresh dataset rooted at `${itemUrl}#it`. */
   build(itemUrl: string, data: T): Store;
+  /** Edit a shared document in place, keeping fields owned by other apps. */
+  edit?(
+    itemUrl: string,
+    data: T,
+    dataset: DatasetCore,
+    current: T,
+    context: { podRoot: string; fetchImpl?: typeof fetch },
+  ): void | Promise<void>;
 }
 
 /**
@@ -198,18 +207,20 @@ export class ProductivityStore<T> {
    *   underlying `RdfFetchError`; 404 surfaces as `.status === 404`).
    */
   async read(url: string): Promise<StoredItem<T> | undefined> {
+    const { dataset, etag } = await this.readDocument(url);
+    const data = this.cfg.parse(url, dataset);
+    if (data === undefined) return undefined;
+    return { url, etag, data };
+  }
+
+  private async readDocument(url: string) {
     this.assertInContainer(url);
-    let dataset: import("@rdfjs/types").DatasetCore;
-    let etag: string | null;
     try {
-      ({ dataset, etag } = await readResource(url, this.fetchImpl));
+      return await readResource(url, this.fetchImpl);
     } catch (e) {
       if (e instanceof RdfFetchError) throw new ItemReadError(url, e.status ?? 0, { cause: e });
       throw e;
     }
-    const data = this.cfg.parse(url, dataset);
-    if (data === undefined) return undefined;
-    return { url, etag, data };
   }
 
   /**
@@ -241,8 +252,23 @@ export class ProductivityStore<T> {
     data: T,
     etag?: string | null,
   ): Promise<{ etag: string | null }> {
-    this.assertInContainer(url);
-    const dataset = this.cfg.build(url, data);
+    let dataset: DatasetCore;
+    if (this.cfg.edit) {
+      const document = await this.readDocument(url);
+      dataset = document.dataset;
+      const current = this.cfg.parse(url, dataset);
+      if (current === undefined) throw new ItemReadError(url, 422);
+      // Never upgrade a stale editor to the fresh read's validator.
+      if (etag === undefined) etag = document.etag;
+      if (!etag?.trim() || etag.trim() === "*") throw new MissingEtagError();
+      await this.cfg.edit(url, data, dataset, current, {
+        podRoot: this.podRoot,
+        fetchImpl: this.fetchImpl,
+      });
+    } else {
+      this.assertInContainer(url);
+      dataset = this.cfg.build(url, data);
+    }
     return writeResource(url, dataset, {
       etag,
       fetchImpl: this.fetchImpl,

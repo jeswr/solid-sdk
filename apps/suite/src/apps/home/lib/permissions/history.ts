@@ -9,7 +9,14 @@
  */
 
 import { ACCM, DCT, DPV as DPV_TERMS, requireStrongEtag } from "@jeswr/pod-access/requests-solid";
-import { grantsWithRoles, removeCopiedGrants, removeGrant } from "@jeswr/pod-access/roles";
+import {
+  grantsWithRoles,
+  isGrantableTarget,
+  readAccessModes,
+  readScopedGrants,
+  removeCopiedGrants,
+  removeGrant,
+} from "@jeswr/pod-access/roles";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { LiteralFrom, NamedNodeFrom, RequiredAs } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
@@ -619,11 +626,191 @@ export async function revokeHistoryGrant(
   return { removed, alreadyGone: gone, copiesRemoved, stillHeld, keptForOther, endedForOther };
 }
 
+export interface FolderCheck {
+  partial: boolean;
+  removed: string[];
+  remaining: string[];
+  skipped: string[];
+}
+
+export function canCheckFolders(entry: HistoryEntry): entry is HistoryEntry & {
+  grant: HistoryGrant;
+  recipient: string;
+} {
+  return (
+    entry.status === "revoked" &&
+    !!entry.recipient &&
+    !!entry.grant?.revokedAt &&
+    entry.grant.targets.some((url) => url.endsWith("/"))
+  );
+}
+
+/**
+ * A revoked receipt authorises no direct grant edits. Reconfirm the private records and
+ * their association on every user action. Cursors live only during this check. An interrupted
+ * action can safely restart from the beginning (the SDK removes only obsolete WAC copies).
+ */
+export async function checkRevokedFolders(
+  entry: HistoryEntry,
+  options: RevokeHistoryOptions & {
+    ownerOnly: OwnerOnlyCheck;
+    signal?: AbortSignal;
+    maxResources?: number;
+  },
+): Promise<FolderCheck> {
+  if (!canCheckFolders(entry)) throw new HistoryChangedError();
+  const { storage, webId, signal } = options;
+  const { grant, recipient } = entry;
+  await assertTrustedRecords(entry, storage, options.ownerOnly);
+  if (webId === recipient || !grant.targets.every((url) => isGrantableTarget(url, storage)))
+    throw new UnsupportedAccessError();
+  const scoped = podScoped(options.fetch, storage);
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    signal?.throwIfAborted();
+    return scoped(input, { ...init, cache: "no-store", ...(signal && { signal }) });
+  };
+  const records = await readRecordsDataset(fetch, storage);
+  const entries = historyFrom(records);
+  const current = entries.find((other) => other.receipt === entry.receipt);
+  // Other listed resources may describe these same subjects. Only the two
+  // canonical documents can authorise this action.
+  const { dataset: policy } = await readResource(fetch, grant.url);
+  const { dataset: proof } = await readResource(fetch, entry.receipt);
+  const actual = grantOf(policy, grant.url);
+  const named = assignees(policy, grant.url);
+  const receipt = subjectOf(proof, entry.receipt);
+  const [status] = receipt.iris(DPV_TERMS.hasConsentStatus);
+  if (
+    !current ||
+    !canCheckFolders(current) ||
+    current.recipient !== recipient ||
+    current.grant.url !== grant.url ||
+    current.grant.revokedAt !== grant.revokedAt ||
+    current.grant.targets.join("\n") !== grant.targets.join("\n") ||
+    grant.targets.some((url) => current.grant.targetRoles[url] !== grant.targetRoles[url]) ||
+    named.length !== 1 ||
+    named[0] !== recipient ||
+    !actual ||
+    actual.revokedAt !== grant.revokedAt ||
+    actual.targets.join("\n") !== grant.targets.join("\n") ||
+    grant.targets.some((url) => actual.targetRoles[url] !== grant.targetRoles[url]) ||
+    subjectOf(policy, grant.url).iris(`${ODRL}assigner`).join("\n") !== webId ||
+    !receipt.types.includes(DPV_TERMS.ConsentRecord) ||
+    receipt.iris(DPV_TERMS.hasDataSubject).join("\n") !== webId ||
+    receipt.iris(ACCM.grantRef).join("\n") !== grant.url ||
+    receipt.iris(DPV_TERMS.hasRecipient).join("\n") !== recipient ||
+    (status !== DPV_TERMS.ConsentWithdrawn && status !== DPV_TERMS.ConsentGiven) ||
+    receipt.iris(DPV_TERMS.hasConsentStatus).length !== 1
+  )
+    throw new HistoryChangedError();
+  const protectedPlaces = entries
+    .filter(
+      (other) =>
+        other.recipient === recipient &&
+        (other.status === "granted" || other.status === "approving"),
+    )
+    .flatMap((other) => {
+      if (
+        !other.grant?.targets.length ||
+        !other.grant.targets.every((url) => isGrantableTarget(url, storage))
+      )
+        throw new HistoryChangedError();
+      return other.grant.targets;
+    });
+  // Overestimate overlap on stores which fold case or percent-encoded names.
+  const path = (url: string) =>
+    decodeURIComponent(new URL(url).pathname).normalize("NFC").toUpperCase().toLowerCase();
+  const outcome: FolderCheck = { partial: false, removed: [], remaining: [], skipped: [] };
+  let checks = 0;
+  for (const folder of grant.targets.filter((url) => url.endsWith("/"))) {
+    // An active approval on a child might rely on a copied grant. We cannot distinguish
+    // that from an obsolete copy, so leave this subtree for manual review.
+    if (
+      protectedPlaces.some(
+        (url) =>
+          path(url).startsWith(path(folder)) ||
+          (url.endsWith("/") && path(folder).startsWith(path(url))),
+      )
+    ) {
+      outcome.skipped.push(folder);
+      outcome.partial = true;
+      continue;
+    }
+    try {
+      const context = { fetch, webId, root: storage, kind: "folder" as const };
+      const version = async () => JSON.stringify((await readScopedGrants(folder, context)).version);
+      const baseline = await version();
+      const remainingStart = outcome.remaining.length;
+      let restarted = false;
+      let cursor: import("@jeswr/pod-access/roles").RemoveCopiedGrantsCursor | undefined;
+      batches: for (let batch = 0; ; batch++) {
+        if (batch >= 100 || (batch > 0 && (await version()) !== baseline)) {
+          outcome.partial = true;
+          break;
+        }
+        // Compare only what children inherit. A direct grant on the pending
+        // folder itself can differ without invalidating the walk.
+        if (cursor)
+          for (const pending of cursor.pending) {
+            if (pending.url === folder || pending.reaches === null) continue;
+            if (++checks > 10000) throw new HistoryChangedError();
+            const { members } = await readAccessModes(pending.url, context);
+            const modes =
+              members.find(({ agent }) => agent.type === "webid" && agent.id === recipient)
+                ?.modes ?? [];
+            if (
+              modes.length !== pending.reaches.length ||
+              !modes.every((mode) => pending.reaches?.includes(mode))
+            ) {
+              // Do not resume with stale defaults. A single fresh walk can
+              // re-evaluate the folder and its copies under the same limits.
+              // Keep successful removals and never drop an earlier failure.
+              if (restarted || cursor.partial) throw new HistoryChangedError();
+              restarted = true;
+              cursor = undefined;
+              outcome.remaining.length = remainingStart;
+              continue batches;
+            }
+          }
+        const page = await removeCopiedGrants(
+          folder,
+          { type: "webid", id: recipient },
+          {
+            ...context,
+            maxResources: options.maxResources ?? 100,
+            ...(signal && { signal }),
+            ...(cursor && { resumeFrom: cursor }),
+          },
+        );
+        outcome.removed.push(...page.removed);
+        outcome.remaining.push(...page.remaining);
+        if (page.status !== "more" || !page.next) {
+          if (
+            page.status !== "done" ||
+            page.incomplete ||
+            page.failed.length ||
+            (await version()) !== baseline
+          )
+            outcome.partial = true;
+          break;
+        }
+        cursor = page.next;
+      }
+    } catch {
+      outcome.partial = true;
+      if (signal?.aborted) break;
+    }
+  }
+  outcome.removed = [...new Set(outcome.removed)];
+  outcome.remaining = [...new Set(outcome.remaining)];
+  return outcome;
+}
+
 const STATUS_TEXT: Readonly<Record<HistoryStatus, string>> = {
   granted: "Shared",
   approving: "Not finished",
   denied: "Denied",
-  revoked: "Access removed",
+  revoked: "Approval revoked",
   unknown: "Status unknown",
 };
 

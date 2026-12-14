@@ -43,7 +43,13 @@ export interface ConnectorConnectionHealth {
   readonly health: "ok" | "stale" | "failing" | "needs-reauth" | "invalid-config";
   readonly nextRunAt?: string;
 }
+type Recheck = (
+  destination: "settings" | Pick<ConnectorConnection, "connectorId" | "account">,
+  signal?: AbortSignal,
+) => Promise<boolean>;
 export interface ConnectorsJob {
+  /** Explicit owner operation on the live job. Never invoked by a poll or health listing. */
+  recheckPrivateDestination?: Recheck;
   tick(signal?: AbortSignal): Promise<void>;
   /** The per-run limit; the daemon also bounds a once-mode pass by it. */
   readonly runTimeoutMs?: number;
@@ -94,7 +100,10 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 /** Both launchd and cloud hosts use this job under their existing exclusive process lease. */
-export function createConnectorsJob(o: ConnectorsJobOptions): ConnectorsJob {
+export function createConnectorsJob(
+  options: ConnectorsJobOptions,
+): ConnectorsJob & { recheckPrivateDestination: Recheck } {
+  const o = { ...options };
   const registry = o.registry ?? createRegistry();
   const runTimeoutMs = o.runTimeoutMs ?? DEFAULT_CONNECTOR_RUN_TIMEOUT_MS;
   const checks =
@@ -124,7 +133,7 @@ export function createConnectorsJob(o: ConnectorsJobOptions): ConnectorsJob {
         beforeWrite: (url: string, guard: MutationGuard) =>
           fresh((c) => {
             const verify = c.verifyPrivateDestination;
-            if (!verify) return Promise.resolve(false);
+            if (!verify || !c.confirmPrivateWrite) return Promise.resolve(false);
             return verify.beforeWrite ? verify.beforeWrite(url, guard) : verify(url);
           }),
       },
@@ -143,8 +152,8 @@ export function createConnectorsJob(o: ConnectorsJobOptions): ConnectorsJob {
       privateDestination: storeChecks,
     });
   // Long-lived stores protect their ACL once; polling uses conditional GETs.
-  const poll = settings();
-  const updates = settings();
+  let poll = settings();
+  let updates = settings();
   let saving: Promise<unknown> = Promise.resolve();
   const saveConnection = (
     c: ConnectorConnection,
@@ -220,9 +229,63 @@ export function createConnectorsJob(o: ConnectorsJobOptions): ConnectorsJob {
     return scheduler;
   }
   let pending: Promise<void> | undefined;
+  let polling = false;
+  // A recheck can never publish over a newer poll, run or owner action. Leave the
+  // running job (including back-off and claims) alone during policy discovery.
+  let generation = 0;
+  const recheckPrivateDestination: Recheck = async (destination, signal) => {
+    if (pending || polling || signal?.aborted) return false;
+    const started = ++generation;
+    const target = destination === "settings" ? undefined : { ...destination };
+    const store = target ? states.get(target.connectorId) : poll;
+    if (!store) return false;
+    const connection = async (c: NonNullable<typeof target>) => {
+      const rows = await poll.peek(signal);
+      return parseConnectorConnections(rows ?? [], registry).connections.find(
+        (row) =>
+          row.connectorId === c.connectorId &&
+          row.account === c.account &&
+          row.enabled &&
+          row.status !== "needs-reauth",
+      );
+    };
+    try {
+      await scheduler?.idle();
+      await saving;
+      if (generation !== started || signal?.aborted) return false;
+      const before = target && (await connection(target));
+      if (target && !before) return false;
+      const freshChecks = checks(signal);
+      const verify = freshChecks.verifyPrivateDestination;
+      if (!verify || !freshChecks.confirmPrivateWrite) return false;
+      // The normal verifier may provision missing parents. A recheck is read-only.
+      const allowed = verify.beforeWrite
+        ? await verify.beforeWrite(store.url, () => Promise.reject(new Error("Read-only check")))
+        : await verify(store.url);
+      if (allowed !== true || signal?.aborted) return false;
+      if (target) {
+        const after = await connection(target);
+        if (!after || after.enabledAt !== before?.enabledAt) return false;
+      }
+      if (generation !== started || signal?.aborted) return false;
+      // Discard stale policy discovery, ACL targets and validators for this destination.
+      // All subsequent mutations still go through normal pre- and post-write checks.
+      inner = checks();
+      if (target) states.delete(target.connectorId);
+      else {
+        poll = settings();
+        updates = settings();
+        seen = -1;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const tick = (signal?: AbortSignal): Promise<void> => {
     if (pending) return pending;
     if (signal?.aborted) return Promise.resolve();
+    generation++;
     pending = (async () => {
       const current = await refresh(signal);
       if (signal?.aborted) return;
@@ -240,22 +303,28 @@ export function createConnectorsJob(o: ConnectorsJobOptions): ConnectorsJob {
   };
   return {
     tick,
+    recheckPrivateDestination,
     runTimeoutMs,
     async run(signal) {
       let failures = 0;
       try {
         while (!signal.aborted) {
           try {
+            generation++;
+            polling = true;
             (await refresh(signal)).dispatch(signal);
             failures = 0;
           } catch {
             if (signal.aborted) break;
             failures++;
             o.log?.(scrubLog("Connectors pass failed"));
+          } finally {
+            polling = false;
           }
           if (!signal.aborted) await (o.sleep ?? pause)(connectorsPollDelay(failures), signal);
         }
       } finally {
+        generation++;
         // Workers observe the same signal; drain them before the host drains its executor.
         await scheduler?.idle();
       }
