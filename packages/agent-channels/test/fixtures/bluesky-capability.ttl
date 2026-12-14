@@ -1,0 +1,22 @@
+# AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+@prefix agent: <https://jeswr.org/ns/agent#>.
+@prefix as: <https://www.w3.org/ns/activitystreams#>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix schema: <https://schema.org/>.
+
+<urn:agent:binding:bluesky> a agent:ChannelCapability;
+    agent:channel "bluesky";
+    agent:binding "bluesky";
+    agent:carriage "bluesky-footer/0.1";
+    <http://purl.org/dc/terms/description> "Notifications and pinned chat conversations through the account PDS. Chat sends carry a card link only.";
+    agent:structuredPayload false;
+    agent:endToEndEncrypted false;
+    agent:deliveryReceipts false;
+    agent:historyWindow "P0D"^^<http://www.w3.org/2001/XMLSchema#duration>;
+    agent:maxMessageBytes 256;
+    agent:sendSupported true;
+    agent:costPerMessage "0"^^<http://www.w3.org/2001/XMLSchema#decimal>;
+    agent:rateLimit <urn:agent:node:45592f3a867e7afb5753f5b3021fbb27>;
+    agent:credentialState "connected".
+<urn:agent:node:45592f3a867e7afb5753f5b3021fbb27> agent:perRecipient 0;
+    agent:perDay 0.

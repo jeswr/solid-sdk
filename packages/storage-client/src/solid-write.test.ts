@@ -489,7 +489,10 @@ describe("mutation validation before requests", () => {
       "method-not-allowed",
     );
     await rejection(
-      storage.writeRdf(URL, [], { ifMatch: "*", contentType: "application/ld+json" }),
+      storage.writeRdf(URL, [], {
+        ifMatch: "*",
+        contentType: "application/rdf+xml" as "text/turtle",
+      }),
       "unsupported",
     );
     await expect(

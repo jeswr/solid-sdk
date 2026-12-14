@@ -81,6 +81,30 @@ describe("DiscourseFeedSource.listThreads", () => {
 });
 
 describe("DiscourseFeedSource.getThread", () => {
+  it("keeps valid posts in chronological order and respects later topic activity", async () => {
+    const [a, b] = DISCOURSE_TOPIC_9856.post_stream.posts;
+    const { fetch } = stubFetch([
+      {
+        match: () => true,
+        body: {
+          ...DISCOURSE_TOPIC_9856,
+          last_posted_at: "2026-02-01T00:00:00Z",
+          post_stream: {
+            posts: [
+              { ...a, created_at: "2026-01-01T12:00:00+06:00" },
+              { ...b, created_at: "2026-01-01T08:00:00Z" },
+              { ...b, created_at: 42 },
+            ],
+          },
+        },
+      },
+    ]);
+    const thread = await new DiscourseFeedSource({ baseUrl: BASE }, { fetch }).getThread(9856, 1);
+    expect(thread.messages?.map((m) => m.id)).toEqual(["discourse:p:26400", "discourse:p:26358"]);
+    expect(thread.lastActivityAt).toBe("2026-02-01T00:00:00.000Z");
+    expect(thread.unreadCount).toBe(1);
+  });
+
   it("returns a topic with messages newest-first and HTML→text", async () => {
     const { fetch } = stubFetch([
       { match: (u) => u.includes("/t/9856.json"), body: DISCOURSE_TOPIC_9856 },

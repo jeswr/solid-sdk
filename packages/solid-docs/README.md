@@ -112,6 +112,8 @@ Pinned in `test/divergences.test.ts` (int6 pr532 F5/F6/F11):
   used the first target and accepted the date).
 - Versions: two `dct:creator` IRIs read as no creator (the old model used the first); an
   `xsd:date` `dct:created` rejects the version.
+- `buildComment` preserves a resolved comment and rejects a root without an anchor
+  or a reply with one. Replies point directly at the parent.
 - Comment anchors: quotes up to 10,000 UTF-16 units and positions up to 1,024 are accepted,
   longer ones reject the comment, and context is truncated to 32 code points.
 

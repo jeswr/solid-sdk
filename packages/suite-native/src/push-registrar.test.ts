@@ -33,6 +33,7 @@ function fixture(
   let now = 1_800_000_000_000;
   let stored = settings.saved ? structuredClone(settings.saved) : null;
   let installations = 0;
+  let subscription = 0;
   const registrations = new Set<string>();
   const requests: { url: string; method: string; body: unknown; init: RequestInit }[] = [];
   let intercept:
@@ -103,7 +104,7 @@ function fixture(
         index: topic.index,
         kind: topic.kind,
         topic: topic.topic,
-        channel: "https://pod.example/subscriptions/1",
+        channel: `https://pod.example/subscriptions/${++subscription}`,
         expiresAt: request.requestedExpiresAt,
       })),
     ),
@@ -451,12 +452,49 @@ test("failed replacement binding retains both old and new channels for cleanup",
   f.at(f.now() + 6 * DAY);
   let put = 0;
   f.intercept((_url, init) =>
-    init.method === "PUT" && ++put === 2 ? new Response(null, { status: 503 }) : undefined,
+    init.method === "PUT" && ++put >= 2 ? new Response(null, { status: 503 }) : undefined,
   );
   await expect(f.registrar.renew(spec.accountId)).rejects.toThrow();
   expect(required((await f.registrar.snapshot()).registrations[0]).cleanupTopics).toHaveLength(1);
+  const pending = required(f.saved());
+  await expect(f.registrar.renew(spec.accountId)).rejects.toThrow();
+  expect(f.subscriptions.remove).not.toHaveBeenCalled();
+  expect(f.saved()).toEqual(pending);
+  // A recreated registration returns its new inbox only once. A failed deletion
+  // must not leave the old secret in storage for the next retry.
+  const restart = fixture({ saved: pending });
+  const registrationId = required(pending.registrations[0]).registrationId;
+  restart.intercept((_url, init) =>
+    init.method === "PUT"
+      ? Response.json(
+          {
+            registrationId,
+            inbox: `${relayUrl}/inbox/${registrationId}/${"C".repeat(43)}`,
+          },
+          { status: 201 },
+        )
+      : undefined,
+  );
+  restart.subscriptions.remove.mockRejectedValueOnce(new Error("offline"));
+  await expect(restart.registrar.renew(spec.accountId)).rejects.toThrow("offline");
+  expect(restart.saved()?.registrations[0]?.inbox).toBeNull();
+  expect(restart.saved()?.registrations[0]?.cleanupTopics).toHaveLength(1);
+  restart.intercept((_url, init) =>
+    init.method === "PUT" ? Response.json({ registrationId }) : undefined,
+  );
+  await restart.registrar.renew(spec.accountId);
+  expect(restart.requests.some(({ url }) => url.endsWith("/rotate-inbox"))).toBe(true);
+  expect(restart.saved()?.registrations[0]?.inbox).toBe(
+    `${relayUrl}/inbox/${registrationId}/${"B".repeat(43)}`,
+  );
+
   f.intercept(undefined);
   await f.registrar.renew(spec.accountId);
+  expect(f.subscriptions.remove).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      topics: required(pending.registrations[0]).cleanupTopics,
+    }),
+  );
   expect(required((await f.registrar.snapshot()).registrations[0]).cleanupTopics).toEqual([]);
 });
 
@@ -874,4 +912,112 @@ test("last-installation network cleanup cannot block signout and preserves keys 
   await f.registrar.retryCleanup();
   expect((await f.registrar.snapshot()).installationId).toBeNull();
   expect(f.push.disable).toHaveBeenCalledWith({ deleteLocalData: true });
+});
+
+test("a failed load can be retried without recreating the registrar", async () => {
+  const f = fixture();
+  f.store.load.mockRejectedValueOnce(new Error("disk unavailable"));
+  await expect(f.registrar.enable(spec)).rejects.toThrow("disk unavailable");
+  expect(f.transport).not.toHaveBeenCalled();
+  await f.registrar.enable(spec);
+  expect(f.store.load).toHaveBeenCalledTimes(2);
+  expect(f.saved()?.registrations).toHaveLength(1);
+});
+
+test("renewal never deletes a channel the pod renewed in place, including after restart", async () => {
+  const f = await enabled();
+  f.at(f.now() + 6 * DAY);
+  const existing = required(required(f.saved()).registrations[0]).topics;
+  f.subscriptions.subscribe.mockResolvedValueOnce(
+    existing.map((topic) => ({ ...topic, expiresAt: f.now() + 7 * DAY })),
+  );
+  await f.registrar.renew(spec.accountId);
+  expect(f.subscriptions.subscribe).toHaveBeenCalledTimes(2);
+  expect(f.subscriptions.remove).not.toHaveBeenCalled();
+  const saved = required(f.saved());
+  const registration = required(saved.registrations[0]);
+  expect(registration.topics[0]?.expiresAt).toBe(f.now() + 7 * DAY);
+  expect(registration.cleanupTopics).toEqual([]);
+  registration.cleanupTopics = structuredClone(registration.topics);
+  const reloaded = fixture({ saved });
+  await reloaded.registrar.renew(spec.accountId);
+  expect(reloaded.subscriptions.remove).not.toHaveBeenCalled();
+  expect(reloaded.saved()?.registrations[0]?.cleanupTopics).toEqual([]);
+});
+
+test("a reminder failure cannot strand local or relay cleanup", async () => {
+  const f = await enabled();
+  vi.mocked(f.push.scheduleRenewalReminder).mockRejectedValueOnce(new Error("busy"));
+  await f.registrar.remove(spec.accountId);
+  expect(f.subscriptions.remove).toHaveBeenCalledOnce();
+  expect(f.requests.filter((r) => r.method === "DELETE")).toHaveLength(2);
+  expect(f.push.disable).toHaveBeenCalledWith({ deleteLocalData: true });
+  expect(f.push.scheduleRenewalReminder).toHaveBeenLastCalledWith({ expiresAt: null });
+});
+
+test("signout interrupts a stuck superseded subscription delete even if the adapter ignores abort", async () => {
+  const f = await enabled();
+  const waiting = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<AbortSignal>();
+  f.subscriptions.remove.mockImplementationOnce(({ signal }) => {
+    started.resolve(signal);
+    return waiting.promise;
+  });
+  const changing = f.registrar.enable({
+    ...spec,
+    topics: [{ ...required(spec.topics[0]), label: "Renamed" }],
+  });
+  const interrupted = expect(changing).rejects.toThrow("cancelled");
+  const signal = await started.promise;
+  const removing = f.registrar.remove(spec.accountId);
+  expect(signal.aborted).toBe(true);
+  await Promise.all([interrupted, removing]);
+  expect(f.requests.some(({ method }) => method === "DELETE")).toBe(true);
+  waiting.reject(new Error("late rejection"));
+  expect(f.saved()?.registrations).toEqual([]);
+});
+
+test("replacement cleanup has its own ten-second deadline", async () => {
+  const f = await enabled();
+  const controller = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+  f.subscriptions.remove.mockImplementationOnce(async ({ signal }) => {
+    controller.abort();
+    expect(signal.aborted).toBe(true);
+    return new Promise(() => {});
+  });
+  try {
+    await expect(
+      f.registrar.enable({ ...spec, topics: [{ ...required(spec.topics[0]), label: "Renamed" }] }),
+    ).rejects.toThrow("cancelled");
+    expect(timeout).toHaveBeenLastCalledWith(10_000);
+    expect(f.saved()?.registrations[0]?.topics).toHaveLength(1);
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
+test.each([503, 302])("cancels unused response bodies on HTTP %i", async (status) => {
+  const f = fixture();
+  const cancel = vi.fn(async () => {
+    throw new Error("broken body");
+  });
+  f.intercept(
+    () =>
+      new Response(new ReadableStream({ cancel }), {
+        status,
+        headers: status === 302 ? { location: relayUrl } : {},
+      }),
+  );
+  await expect(f.registrar.enable(spec)).rejects.toThrow();
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+test("cleanup cancels a 404 response without waiting on the stream", async () => {
+  const f = await enabled();
+  const cancel = vi.fn(() => new Promise<void>(() => {}));
+  f.intercept(() => new Response(new ReadableStream({ cancel }), { status: 404 }));
+  await f.registrar.remove(spec.accountId);
+  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(f.push.disable).toHaveBeenCalledOnce();
 });

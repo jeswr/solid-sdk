@@ -62,6 +62,7 @@ import {
   type ClassGrant,
   decideClassAccess,
   grantsForSession,
+  isGrantExpired,
   modeSatisfies,
   type PinnedTarget,
   pruneExpiredGrants,
@@ -179,13 +180,6 @@ async function purgeGrantSlices(gone: readonly ClassGrant[], retainPool: readonl
   }
 }
 
-/**
- * Prune expired class grants AND purge each expired grant's replica slice (access-management
- * residual b). Returns the LIVE grants (the same value the callers previously got from
- * `pruneExpiredClassGrants`). The store prune is the authoritative deny; the byte purge is
- * best-effort. The surviving `live` grants are the retain-pool so an expiring grant that overlaps a
- * still-live one does not evict the survivor's data.
- */
 const originGrants = new OriginGrantStore({
   read: async () => (await chrome.storage.local.get('solid:origin-grants'))['solid:origin-grants'],
   write: async (grants) => chrome.storage.local.set({ 'solid:origin-grants': grants }),
@@ -195,17 +189,33 @@ async function originGrantFor(origin: string): Promise<OriginGrant | null> {
   return liveOriginGrant(await originGrants.list(), origin, Date.now());
 }
 
+function pruneClasses(
+  grant: OriginGrant,
+  now: number,
+  expired: ClassGrant[],
+  live: ClassGrant[],
+): OriginGrant {
+  if (!grant.scope.classes) return grant;
+  const classes = grant.scope.classes.filter((child) => {
+    const gone = isGrantExpired(child, now);
+    (gone ? expired : live).push(child);
+    return !gone;
+  });
+  return { ...grant, scope: { ...grant.scope, classes } };
+}
+
+/**
+ * Prune expired class grants AND purge each expired grant's replica slice (access-management
+ * residual b). Returns the LIVE grants (the same value the callers previously got from
+ * `pruneExpiredClassGrants`). The store prune is the authoritative deny; the byte purge is
+ * best-effort. The surviving `live` grants are the retain-pool so an expiring grant that overlaps a
+ * still-live one does not evict the survivor's data.
+ */
 async function pruneAndPurgeExpiredGrants(profileId: string, now: number): Promise<ClassGrant[]> {
   const expired: ClassGrant[] = [];
   const live: ClassGrant[] = [];
   await originGrants.update((grants) =>
-    grants.map((g) => {
-      if (g.profileId !== profileId || g.scope.classes === undefined) return g;
-      const keep = pruneExpiredGrants(g.scope.classes, now);
-      expired.push(...g.scope.classes.filter((c) => !keep.includes(c)));
-      live.push(...keep);
-      return { ...g, scope: { ...g.scope, classes: keep } };
-    }),
+    grants.map((g) => (g.profileId === profileId ? pruneClasses(g, now, expired, live) : g)),
   );
   await purgeGrantSlices(expired, live);
   return live;
@@ -227,14 +237,19 @@ async function reconcileOriginGrants(): Promise<void> {
   const active = new Set(profiles.filter((p) => p.sessionState === 'active').map((p) => p.id));
   await formFill.reconcile(profiles);
   const gone: OriginGrant[] = [];
-  await originGrants.update((grants) =>
-    grants.filter((g) => {
-      const keep =
-        active.has(g.profileId) && (g.expiresAt === undefined || g.expiresAt > Date.now());
-      if (!keep) gone.push(g);
-      return keep;
-    }),
-  );
+  const expired: ClassGrant[] = [];
+  const live: ClassGrant[] = [];
+  await originGrants.update((grants) => {
+    const now = Date.now();
+    return grants
+      .filter((g) => {
+        const keep = active.has(g.profileId) && (g.expiresAt === undefined || g.expiresAt > now);
+        if (!keep) gone.push(g);
+        return keep;
+      })
+      .map((g) => pruneClasses(g, now, expired, live));
+  });
+  await purgeGrantSlices(expired, live);
   for (const g of gone) {
     cancelProfileOperations(g.profileId);
     const profile = profiles.find((p) => p.id === g.profileId);
@@ -258,12 +273,16 @@ async function refreshOriginGrantRegistrations(): Promise<void> {
   );
   // An overdue grant still needs its replica purged by reconciliation. Request an immediate
   // alarm instead of losing that cleanup when another origin refreshes registrations.
-  const expiries = grants.flatMap((g) => (g.expiresAt === undefined ? [] : [g.expiresAt]));
   if (chrome.alarms) {
+    let next = Number.POSITIVE_INFINITY;
+    for (const grant of grants) {
+      if (grant.expiresAt !== undefined) next = Math.min(next, grant.expiresAt);
+      for (const child of grant.scope.classes ?? []) next = Math.min(next, child.expiresAt);
+    }
     await chrome.alarms.clear('solid-origin-expiry');
-    if (expiries.length)
+    if (Number.isFinite(next))
       await chrome.alarms.create('solid-origin-expiry', {
-        when: Math.max(now, Math.min(...expiries)),
+        when: Math.max(now, next),
       });
   }
 }

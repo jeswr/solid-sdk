@@ -8,13 +8,10 @@
 // A Pod Mail mailbox is a DOCUMENT (`…/mail/folders/inbox.ttl`), not a container
 // — so the host must hand the component a document URL, not a bare pod root.
 //
-// DISCOVERY ORDER (first that yields a usable mail container wins):
-//   1. the user's Type Index — read the `solid:publicTypeIndex` (else
-//      `solid:privateTypeIndex`) pointer off the WebID profile, fetch that index
-//      document, and `locate(schema:EmailMessage)`. A registration points at the
-//      app's MAIL ROOT CONTAINER (Pod Mail registers its primary class against
-//      `<podRoot>mail/`), so the inbox DOCUMENT is derived as
-//      `<mailContainer>folders/inbox.ttl` inside it.
+// DISCOVERY ORDER (first usable registration wins):
+//   1. Read the private then public Type Index for schema:EmailMessage.
+//      Use a registered document directly, or derive folders/inbox.ttl
+//      inside a registered mail root container.
 //   2. fallback: the conventional path `folderDocument(podRoot, inbox)` =
 //      `<podRoot>mail/folders/inbox.ttl`. The host surfaces a small banner when
 //      this fallback is used (no Type-Index registration was found).
@@ -88,11 +85,6 @@ export function isMailContainerInPod(container: string, podRoot: string): boolea
   );
 }
 
-/** Ensure a container URL ends in a single trailing slash. */
-function asContainer(url: string): string {
-  return url.endsWith("/") ? url : `${url}/`;
-}
-
 /**
  * The conventional inbox mailbox document for a pod root —
  * `<podRoot>mail/folders/inbox.ttl` (via the data layer's `folderDocument`),
@@ -119,23 +111,17 @@ export function conventionalMailbox(
  * so the container's own path is honoured.
  */
 function inboxDocInContainer(mailContainer: string): string {
-  return new URL(`folders/${WellKnownFolders.inbox}.ttl`, asContainer(mailContainer)).toString();
+  return new URL(
+    `folders/${WellKnownFolders.inbox}.ttl`,
+    normalizePodBase(mailContainer),
+  ).toString();
 }
 
-/**
- * Read a Type-Index document and return every container registered for
- * `schema:EmailMessage` (empty when none is, or when the document does not
- * exist), or `"unreadable"` when the fetch/parse fails for any other reason
- * (401, 403, 5xx, network) — "could not look" is not "nothing registered". A
- * registration may use `solid:instance` (a single resource) or
- * `solid:instanceContainer` (a container); Pod Mail registers a container, so
- * we prefer `container` and accept `instance`'s parent as a last resort. Never
- * throws — discovery failure degrades to the convention.
- */
-async function mailContainersFromIndex(
+/** Keep the registration kind until the document URL is derived. */
+async function mailLocationsFromIndex(
   indexUrl: string,
   fetchImpl?: typeof fetch,
-): Promise<string[] | "unreadable"> {
+): Promise<ReturnType<TypeIndexDataset["locate"]> | "unreadable"> {
   let dataset: DatasetCore;
   try {
     ({ dataset } = await fetchRdf(indexUrl, fetchImpl ? { fetch: fetchImpl } : undefined));
@@ -144,14 +130,7 @@ async function mailContainersFromIndex(
     return status === 404 || status === 410 ? [] : "unreadable";
   }
   const index = new TypeIndexDataset(dataset, DataFactory);
-  const containers: string[] = [];
-  for (const entry of index.locate(Classes.EmailMessage)) {
-    if (entry.container !== undefined) containers.push(entry.container);
-    // A single-instance registration: the mail container is its parent.
-    else if (entry.instance !== undefined && URL.canParse(entry.instance))
-      containers.push(new URL("./", entry.instance).toString());
-  }
-  return containers;
+  return index.locate(Classes.EmailMessage);
 }
 
 /**
@@ -192,20 +171,22 @@ export async function discoverMailbox(
   );
   let reason: NonNullable<DiscoveredMailbox["reason"]> = "unregistered";
   for (const indexUrl of indexUrls) {
-    const containers = await mailContainersFromIndex(
+    const locations = await mailLocationsFromIndex(
       indexUrl,
       credentialRoots.some((root) => isMailContainerInPod(indexUrl, root))
         ? fetchImpl
         : publicFetch,
     );
-    if (containers === "unreadable") {
+    if (locations === "unreadable") {
       reason = "unreadable";
       continue;
     }
-    for (const container of containers) {
-      if (isMailContainerInPod(container, podRoot))
+    for (const { container, instance } of locations) {
+      const target = container ?? instance;
+      if (!target) continue;
+      if (isMailContainerInPod(target, podRoot))
         return {
-          mailboxUrl: inboxDocInContainer(container),
+          mailboxUrl: container ? inboxDocInContainer(container) : target,
           isFallback: false,
           source: "type-index",
         };

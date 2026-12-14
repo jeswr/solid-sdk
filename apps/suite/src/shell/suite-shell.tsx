@@ -25,6 +25,7 @@ import { useRoutePathname } from "@/lib/route-params";
 import { WalkthroughDock } from "@/welcome/walkthrough";
 import { AccountMenu } from "./account/account-menu";
 import { useSuiteEnvironment } from "./environment";
+import { setDocumentTitle } from "./lib/document-title";
 import { parseRailPreferences } from "./lib/preferences";
 import { withCreateActions } from "./lib/registry";
 import type { SearchSource } from "./lib/search-results";
@@ -116,7 +117,7 @@ function Frame({
     ? `${pageTitle === app.name ? app.name : `${pageTitle} · ${app.name}`} · Solid Suite`
     : undefined;
   useEffect(() => {
-    if (title) document.title = title;
+    if (title) setDocumentTitle(title);
   }, [title]);
   useRecentTitle(title);
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);

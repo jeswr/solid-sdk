@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
@@ -324,6 +325,28 @@ of `sh:severity`.
 
 The generator derives aliases exclusively from explicit extra `sh:targetClass` values and
 bounded `sh:alternativePath` lists. Vocabulary alignment annotations never grant aliases.
+
+### Write costs and limits
+
+For a fresh, isolated flat entity with one type, scalar fields and the default factory,
+`build` can use just its result store. The partial graph has one subject, only canonical
+writes, no subclass edges and a bounded number of values. The runtime checks for alias
+collisions as it builds and still validates the completed graph. Collections, overlapping
+owners and additional migration manifests fall outside this shortcut.
+
+On a live scalar edit, the runtime checks the current graph on every write. When the
+edited subject is the only possible focus and the worst-case audit fits the budget, it
+can audit just that subject across all graphs. With a native N3 store and no matching
+alias the audit is read-only. Otherwise it works on a private subject copy. Native
+N3 singleton setters then replace the old terms directly, avoiding an intermediate
+write of the migrated value. A second typed subject, an unrelated class on the
+focus, or any subclass edge brings back the general audit. Large typed datasets
+can still exhaust the 10,000-read limit even if
+the requested alias is absent. Serialisation and staged constraint checks keep their
+private snapshots.
+
+The workspace [write benchmark](./bench/README.md) measures actual document builds,
+calendar setters and listening writes, with separate counters and timing runs.
 
 ## Composite (document-projection) entities
 

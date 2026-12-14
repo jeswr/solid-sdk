@@ -5,11 +5,12 @@
  * note), the OFF attribution, the data-quality caveat, and "Ate it now" writes an
  * owner-only-ACL'd meal to the pod optimistically.
  */
-import { screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { OffProduct } from "@/lib/off/off";
-import { renderWithSession } from "../../test/session-harness";
+import { SessionContext } from "@/lib/session/context";
+import { makeSession, renderWithSession } from "../../test/session-harness";
 import { ProductView } from "./product-view";
 
 const APRICOTS: OffProduct = {
@@ -44,14 +45,25 @@ describe("ProductView", () => {
 
   it("'Ate it now' writes an owner-only meal to the pod + caches it optimistically", async () => {
     const user = userEvent.setup();
-    const { store, fetchMock } = renderWithSession(<ProductView product={APRICOTS} />);
+    const { value, store, fetchMock } = makeSession();
+    const gate = Promise.withResolvers<void>();
+    value.storage = async () => {
+      await gate.promise;
+      return fetchMock.storage;
+    };
+    render(<SessionContext.Provider value={value}><ProductView product={APRICOTS} /></SessionContext.Provider>);
     await user.click(screen.getByRole("button", { name: /Ate it now/i }));
 
-    // Optimistic: shown as saved + present in the durable cache immediately.
+    expect((await store.pending()).meals).toHaveLength(1);
+    expect(screen.queryByText(/Saved to your pod/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Saved on this device/i)).toBeInTheDocument();
+    gate.resolve();
     await waitFor(() => expect(screen.getByText(/Saved to your pod/i)).toBeInTheDocument());
     const meals = await store.allMeals();
     expect(meals).toHaveLength(1);
     expect(meals[0].items[0].name).toBe("Dried Apricots");
+    await user.selectOptions(screen.getByRole("combobox"), screen.getAllByRole("option")[1]);
+    expect(screen.queryByText("Saved to your pod")).not.toBeInTheDocument();
 
     // The pod write happened: an owner-only ACL then the meal resource.
     await waitFor(() => {

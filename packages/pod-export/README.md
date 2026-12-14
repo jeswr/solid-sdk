@@ -83,7 +83,9 @@ independent RDF completeness reader through this seam. `numericContentLength` pr
 legacy Number-based estimates. The ordinary export path keeps strict decimal lengths and the
 shared LDP listing helper. `createPodFetch({ root, fetch, signal?, canonical? })` supplies the
 shared redirect-refusing transport, validates Request URLs, response URLs and Location, and
-allows migration's stricter URL validator without weakening the pod fence.
+allows migration's stricter URL validator without weakening the pod fence. When you pass
+a `Request` with an upload body, the helper buffers the body before dispatch so browsers
+can send it without streaming upload support. Export GETs and HEADs carry no upload body.
 
 The suite asks for a save file before exporting when the browser supports it and streams ZIP
 chunks there. Its Blob fallback refuses estimates or actual archive bytes at 1 GiB and warns

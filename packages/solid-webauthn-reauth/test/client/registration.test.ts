@@ -145,8 +145,12 @@ describe("registerPasskey", () => {
   });
 
   it("does not mutate the OP's returned options payload", async () => {
-    const optionsBody = JSON.parse(JSON.stringify(CREATION_OPTIONS));
-    const { fn } = authFetchMock({ optionsBody });
+    const optionsBody = structuredClone(CREATION_OPTIONS);
+    const selection = optionsBody.authenticatorSelection;
+    const response = Response.json(optionsBody);
+    const decode = vi.spyOn(response, "json").mockResolvedValue(optionsBody);
+    const { fn } = authFetchMock();
+    fn.mockResolvedValueOnce(response);
 
     await registerPasskey({
       registerOptionsUrl: OPTIONS_URL,
@@ -155,10 +159,17 @@ describe("registerPasskey", () => {
       fetch: fn,
     });
 
-    // The forced resident-key fields were merged into a NEW object, not the
-    // parsed OP payload template.
-    expect(CREATION_OPTIONS.authenticatorSelection).toEqual({
-      userVerification: "preferred",
+    expect(decode).toHaveBeenCalledOnce();
+    expect(optionsBody).toEqual(CREATION_OPTIONS);
+    expect(optionsBody.authenticatorSelection).toBe(selection);
+    expect(startRegistrationMock).toHaveBeenCalledOnce();
+    const optionsJSON = startRegistrationMock.mock.calls[0]?.[0].optionsJSON;
+    expect(optionsJSON).not.toBe(optionsBody);
+    expect(optionsJSON.authenticatorSelection).not.toBe(selection);
+    expect(optionsJSON.authenticatorSelection).toEqual({
+      ...selection,
+      residentKey: "required",
+      requireResidentKey: true,
     });
   });
 

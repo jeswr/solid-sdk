@@ -6,7 +6,7 @@
  * StorageClient-driven invalidation in the credential-free worker. The page
  * forwards normalized pod-notifications changes; this pipeline revalidates or
  * purges cached data and broadcasts correlated, metadata-free lifecycle events.
- * Matching notification state/ETag is a no-op, with no network or broadcast.
+ * Matching state on Create or Update is a no-op. Delete always invalidates.
  */
 
 import type { StorageClient } from '@jeswr/storage-client';
@@ -44,7 +44,7 @@ export type InvalidateOutcome =
   | { kind: 'not-cached' } // we hold nothing for this resource → nothing to do
   | { kind: '304-confirmed' } // revalidation confirmed the bytes are still fresh
   | { kind: 'updated'; etag?: string } // bytes replaced + broadcast
-  | { kind: 'deleted' } // resource gone (Delete, or 403/404 on revalidate) → purged + broadcast
+  | { kind: 'deleted' } // resource gone (Delete, or 403/404/410 on revalidate) → purged + broadcast
   | { kind: 'listing-refreshed' } // Add/Remove → container listing re-fetched + broadcast
   | { kind: 'skipped' } // nothing actionable (e.g. no ETag to revalidate against)
   | { kind: 'error'; error: unknown };
@@ -57,7 +57,8 @@ function rdfRequest(url: string): Request {
  * Handle one change notification frame. The single entry point the SW message
  * handler calls; tests call it directly with mocked deps.
  *
- *  - `Create`/`Update`/`Delete` → look up the `object`; ETag short-circuit, else
+ *  - `Delete` → invalidate the object even if its last ETag matches.
+ *  - `Create`/`Update` → look up the `object`, skip matching ETags, otherwise
  *    revalidate (`If-None-Match`) and update Cache+metadata, then broadcast.
  *  - `Add`/`Remove` → re-fetch the `target` *container listing* (membership
  *    changed; a bare ETag can't tell us the new member set), then broadcast.
@@ -99,7 +100,7 @@ export async function handleNotification(
 /**
  * Invalidate a single (Create/Update/Delete) resource.
  *
- * ETag short-circuit FIRST: if the frame's `state` equals an ETag we already
+ * For Create and Update, if the frame's `state` equals an ETag we already
  * hold for this URL, the change is already reflected in our cache (we caused it)
  * — record `lastState` and return without any network or broadcast.
  */
@@ -111,7 +112,7 @@ async function invalidateResource(
 ): Promise<InvalidateOutcome> {
   const records = await deps.meta.getByUrl(url);
   // THE ETAG SHORT-CIRCUIT: a self-caused change is free.
-  if (state !== undefined && records.some((r) => r.etag === state)) {
+  if (!opts.deleted && state !== undefined && records.some((r) => r.etag === state)) {
     // Remember the state so a later identical frame is still recognized as a no-op.
     await deps.meta.setLastState(url, state);
     return { kind: 'short-circuit' };
@@ -178,7 +179,7 @@ async function purgeStaleVariants(
  * Revalidate a changed resource with a conditional GET (`If-None-Match`).
  *  - 304 → confirm (touch fetchedAt + record the new state).
  *  - 2xx → replace bytes + metadata, broadcast an update without response metadata.
- *  - 403/404 → resource gone/forbidden: purge + broadcast (no-leak parity).
+ *  - 403/404/410 → resource gone/forbidden: purge + broadcast (no-leak parity).
  */
 async function revalidateResource(
   url: string,
@@ -220,7 +221,10 @@ async function readResource(
         return purge(url, records, deps);
     }
   } catch (error) {
-    if (error instanceof StorageError && (error.status === 403 || error.status === 404))
+    if (
+      error instanceof StorageError &&
+      (error.status === 403 || error.status === 404 || error.status === 410)
+    )
       return purge(url, records, deps);
     if (error instanceof StorageError && error.status !== null) return { kind: 'skipped' };
     throw error;
@@ -239,7 +243,7 @@ async function readResource(
   }
 
   // ReadResult.status is 200 | 206 | 304, and 304 is handled above, so this is a 2xx.
-  // A 403/404 (or any other failure) arrives as a StorageError, handled in the catch.
+  // A 403/404/410 (or any other failure) arrives as a StorageError, handled in the catch.
   const decision = classifyResponse(rl, resLike(fresh));
   const newEtag = fresh.headers.get('etag') ?? undefined;
   if (decision.cacheable) {
@@ -304,7 +308,10 @@ async function refreshListing(
         return purge(container, records, deps);
       fresh = new Response(result.body, { status: result.status, headers: observed.headers });
     } catch (error) {
-      if (error instanceof StorageError && (error.status === 403 || error.status === 404))
+      if (
+        error instanceof StorageError &&
+        (error.status === 403 || error.status === 404 || error.status === 410)
+      )
         return purge(container, records, deps);
       if (error instanceof StorageError && error.status !== null) return { kind: 'skipped' };
       throw error;
@@ -334,7 +341,7 @@ async function refreshListing(
       // We don't eagerly pull it: the warm budget owns proactive byte-warming.)
       return { kind: 'listing-refreshed' };
     }
-    // ReadResult.status is 200 | 206 | 304 (403/404 throw StorageError, handled above):
+    // ReadResult.status is 200 | 206 | 304 (403/404/410 throw StorageError, handled above):
     // an unrequested 304 carries no listing to store.
     return { kind: 'skipped' };
   });
@@ -367,7 +374,7 @@ export interface SweepResult {
   confirmed: number;
   /** Entries whose bytes were replaced (200). */
   replaced: number;
-  /** Entries purged (403/404). */
+  /** Entries purged (403/404/410). */
   purged: number;
   /** Entries that could not be reconciled (scope, transport or server failure). */
   skipped: number;

@@ -209,6 +209,7 @@ export class JeswrAccountMenu extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._open = false;
     document.removeEventListener("pointerdown", this.onDocPointer, true);
   }
 
@@ -229,6 +230,7 @@ export class JeswrAccountMenu extends LitElement {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (e.key === "Escape" && this._open) {
+      this.renderRoot.querySelector<HTMLButtonElement>(".trigger")?.focus();
       this._open = false;
       document.removeEventListener("pointerdown", this.onDocPointer, true);
     }

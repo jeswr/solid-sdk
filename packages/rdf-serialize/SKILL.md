@@ -9,7 +9,8 @@ description: Use when working on @jeswr/rdf-serialize, the shared Turtle-family 
 
 Use `serialize(quads, options?)`, or `legacySerialize(quads, format?, prefixes?, emptyAsEmptyString?)`
 for the positional API. The default format is `text/turtle`. N-Triples, N-Quads and TriG use
-`n3.Writer`; unknown formats retain its Turtle fallback. Preserve valid RDF's lexical identity.
+`n3.Writer`; unknown formats retain its Turtle fallback. Match media types without case or parameters.
+Turtle and N-Triples reject named graphs. Preserve valid RDF's lexical identity.
 Before N3, rebuild every quad from validated RDF/JS fields using the factory, without invoking
 caller methods or trusting private IDs. Reject invalid term positions, non-string fields,
 IRIREF-forbidden IRIs (including lone surrogates). Relative references such as `<>` stay legal, except ones spelled `?x` or `_:x` (N3 term-id collisions); datatypes and named graphs must be absolute, and relative prefix namespaces are omitted, malformed language tags

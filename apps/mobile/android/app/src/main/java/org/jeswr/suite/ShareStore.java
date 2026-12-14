@@ -325,7 +325,30 @@ public final class ShareStore {
         Properties manifest = new Properties();
         try (InputStream in = new FileInputStream(manifestFile)) {
             manifest.load(in);
-            return new Batch(id, Long.parseLong(manifest.getProperty("receivedAt")), manifest);
+            Batch batch = new Batch(id, Long.parseLong(manifest.getProperty("receivedAt")), manifest);
+            // Check every field the bridge consumes while failure can still be isolated to one batch.
+            int count = batch.size();
+            if (count < 1 || count > MAX_ITEMS) throw new IOException("invalid item count");
+            long total = 0;
+            for (int i = 0; i < count; i++) {
+                String kind = batch.get(i, "kind");
+                if ("file".equals(kind)) {
+                    long size = Long.parseLong(batch.get(i, "size"));
+                    File item = new File(manifestFile.getParentFile(), "item-" + i);
+                    if (size < 0 || size > MAX_ITEM_BYTES || total + size > MAX_BATCH_BYTES
+                            || !item.isFile() || item.length() != size
+                            || batch.get(i, "name") == null || batch.get(i, "mimeType") == null) {
+                        throw new IOException("invalid file");
+                    }
+                    total += size;
+                } else if ("text".equals(kind)) {
+                    String text = batch.get(i, "text");
+                    if (text == null || text.length() > MAX_TEXT_CHARS) throw new IOException("invalid text");
+                } else if (!"url".equals(kind) || httpUrl(batch.get(i, "url")) == null) {
+                    throw new IOException("invalid share item");
+                }
+            }
+            return batch;
         } catch (IOException | RuntimeException e) {
             delete(new File(root, id));
             return null;

@@ -2,14 +2,88 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
+import { once } from "events";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { join } from "path";
 import { createInterface } from "readline";
-import { PassThrough } from "stream";
+import { PassThrough, Writable } from "stream";
 import { expect, test } from "vitest";
 import { recordMirror } from "../src/adapter.js";
 import { serveMcp } from "../src/mcp.js";
 import { mortgageFixture } from "./mortgage.js";
+
+test("preserves the original MCP write failure while waiting for drain", async () => {
+  const fixture = await mortgageFixture();
+  const input = new PassThrough();
+  const output = new Writable({
+    highWaterMark: 1,
+    write(_chunk, _encoding, callback) {
+      callback(new Error("disk full"));
+    },
+  });
+  const errors: Error[] = [];
+  output.on("error", (error) => errors.push(error));
+  try {
+    input.end('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+    await expect(serveMcp(fixture.adapter, input, output)).rejects.toThrow("disk full");
+    expect(errors).toHaveLength(1);
+    expect(output.listenerCount("drain")).toBe(0);
+  } finally {
+    input.destroy();
+    output.destroy();
+    await fixture.close();
+  }
+});
+
+test("does not write a response to a finished MCP output", async () => {
+  const fixture = await mortgageFixture();
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const errors: Error[] = [];
+  output.on("error", (error) => errors.push(error));
+  try {
+    output.end();
+    await once(output, "finish");
+    input.end('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+    await expect(serveMcp(fixture.adapter, input, output)).rejects.toThrow("MCP output closed");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(errors).toEqual([]);
+  } finally {
+    input.destroy();
+    output.destroy();
+    await fixture.close();
+  }
+});
+
+test.each([
+  true,
+  false,
+])("cleans up MCP backpressure listeners (close before drain: %s)", async (close) => {
+  const fixture = await mortgageFixture();
+  const input = new PassThrough();
+  const output = new PassThrough({ highWaterMark: 1 });
+  try {
+    const done = serveMcp(fixture.adapter, input, output).catch((error: Error) => error.message);
+    input.end('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+    await once(output, "readable");
+    expect(output.writableNeedDrain).toBe(true);
+    if (close) {
+      const closed = once(output, "close");
+      output.destroy();
+      await closed;
+    } else {
+      output.resume();
+      await once(output, "drain");
+    }
+    expect(output.listenerCount("drain")).toBe(0);
+    expect(await done).toBe(close ? "MCP output closed" : undefined);
+    expect(output.listenerCount("close")).toBe(0);
+  } finally {
+    input.destroy();
+    output.destroy();
+    await fixture.close();
+  }
+});
 
 async function assistant(host: Parameters<typeof serveMcp>[0]) {
   const input = new PassThrough();

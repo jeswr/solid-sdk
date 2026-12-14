@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # 7. Sharing and permissions
 
@@ -24,18 +25,18 @@ const model = access.state === 'available' ? access.detail.model : null;
 ```
 
 A feature being available means the server supports it. It does not mean this user may change
-permissions on a given resource. On Solid servers that send it, `read()` and `head()` fill
-`result.allow` with `{ read, write, append, control }`. `null` means "the server did not say",
-not "no". Always handle `forbidden` errors anyway.
+permissions on a given resource. On Solid, `read()` and `head()` may return a WAC-Allow
+hint in `result.allow`. A missing or ambiguous hint gives `null`, as does LWS. Treat it
+as unknown and handle `forbidden` errors.
 
 ## Which part to use
 
 | Job | Use | Works on |
 | --- | --- | --- |
-| A share dialog: everyone with access, by role (viewer, commenter, editor, manager) | `@jeswr/pod-access/roles` | Solid (WAC, ACP) |
+| A share dialog with roles | `@jeswr/pod-access/roles` | Solid (WAC, ACP) and LWS grants through separate functions |
 | Add, list or revoke rules on one item from code | `createAccessClient` from `@jeswr/pod-access` | Solid (WAC, ACP) and LWS |
-| An inbox where the owner approves or denies access requests | `@jeswr/pod-access/requests-solid` | Solid (WAC) |
-| Ask someone for access on LWS | `access.request()` from `createAccessClient` | LWS |
+| Approve or deny Solid inbox requests | `@jeswr/pod-access/requests-solid` | WAC and supported CSS ACP policies |
+| Send or review LWS requests | `access.request()` from `createAccessClient`, `listLwsRequests` and `decideLwsRequest` from `@jeswr/pod-access/roles` | LWS with the required services |
 | Tell someone you shared something | `@jeswr/pod-access/notify`, or `useNotify()` from `@jeswr/suite-sdk` in React | Solid inboxes |
 
 Both the roles layer and `createAccessClient` need to know some server details that the pod's own
@@ -48,8 +49,7 @@ for example its configuration, and never work them out from pod data:
 
 ## A share dialog with roles
 
-A share dialog shows everyone who has access, lets the user change their roles, and saves the
-whole list at once. `readGrants` returns the list, including rows inherited from parent folders,
+On Solid, `readGrants` returns supported roles, including rows inherited from parent folders,
 with a version token. Pass the token back to `setGrants` so the save fails with a `conflict` if
 someone else changed the permissions in the meantime.
 
@@ -101,6 +101,13 @@ Things to know:
   never lowers a higher role.
 - Saving several URLs is not one transaction. Check `result.failed`, then re-read before trying
   again; nothing is retried for you.
+- A role list can omit access that maps to no role. For a privacy check use
+  [`checkOwnerOnly`](../../packages/pod-access/README.md#checking-owner-only-storage).
+
+On LWS use [`readLwsGrants` and `setLwsGrants`](../../packages/pod-access/README.md#lws-roles-and-access-request-decisions)
+from `@jeswr/pod-access/roles` with `{ storage, storageId: description.id }`.
+Check `unshown` for grants outside the role list. LWS grants apply to exact targets
+and cannot express the manager role.
 
 ## Rules on one item from code
 
@@ -128,8 +135,7 @@ await access.revoke(fileUrl, grant.id ?? 'https://bob.example/profile/card#me');
 
 Things to know:
 
-- **`grants()` is not "who has access".** On Solid it lists only the rules in the item's own
-  access document, not rules inherited from its folders. Use `readGrants` for a full list.
+- **`grants()` lists direct rules.** On Solid use `readGrants` to include inherited roles.
 - **On Solid, `share` edits an existing access document; it never creates one.** An item that
   only inherits from its folder fails with `not-found`. The roles layer handles that case.
 - An agent is a WebID or `{ public: true }`. On Solid it can also be `{ authenticated: true }`,
@@ -147,8 +153,13 @@ Things to know:
 
 ## Access requests
 
-Someone without access can send an access request to the owner's inbox. An owner-side app lists
-the requests, and the owner approves or denies each one by hand:
+On LWS, requests require `features.accessRequests`. Grants independently require
+`features.accessGrants` and the `odrl-grants` access model. Check each required service
+for `available`, an in-scope endpoint and the LWS Access Profile. For an owner decision,
+show the targets from `listLwsRequests` and pass the reviewed entry to `decideLwsRequest`.
+
+On Solid, someone without access can send a request to the owner's inbox. An owner-side
+app lists the requests so the owner can review each one.
 
 ```ts
 import { type AccessRequestEntry, decide, listRequests } from '@jeswr/pod-access/requests-solid';
@@ -172,21 +183,26 @@ Things to know:
 - **`request.requester` is what the sender claims**, not a checked identity, and the same goes
   for `requesterName` and `purpose`. Say so to the owner.
 - Never approve requests automatically. Each decision should come from the owner.
+- `decide` resolves requested data types through the owner's Type Index. A request for a
+  single resource can be listed and denied. Approval for that case is unsupported.
 - Approval grants Viewer or Editor through the roles layer, never Control, and never on the
   storage root, the `settings/` folder or access documents.
 - Each decision is recorded in an owner-only `settings/access-records/` folder, so a decision
   interrupted half-way can be retried safely.
-- On WAC an expiry date is recorded but not enforced. The result says so with
+- On WAC and CSS ACP the receipt records any expiry date without enforcing it. The result says so with
   `expiryEnforced: false`, so do not tell the owner that access will end on that date.
 - The requester is told about the decision only when you pass `publicFetch` (in Node, a
   DNS-checking one such as `createGuardedFetch()` from `@jeswr/guarded-fetch`). Otherwise the
   result has `notified: false`.
-- On ACP, or when the model is unknown, `decide` throws `UnsupportedAccessModelError` before it
-  writes anything.
+- Approval requires consistent WAC or supported CSS ACP policies on the storage root,
+  records folder and targets. Mixed, unknown or unsupported models such as ESS ACP are
+  refused. See the [ACP approval tests](../../packages/pod-access/src/requests-solid/acp-approval.test.ts).
 
 ## Tell people you shared something
 
-Sharing does not tell anyone. Send a notification to the person's inbox:
+For a separate notification, send to the person's Solid inbox. If you already asked
+`setGrants` or `addGrant` to notify with `notify: true` and a `notifier`, check the
+delivery results to avoid sending twice.
 
 ```ts
 import { createNotify, shareNotification } from '@jeswr/pod-access/notify';

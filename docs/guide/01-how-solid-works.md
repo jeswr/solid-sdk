@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # 1. How Solid works
 
@@ -6,13 +7,13 @@
 
 In a normal web app, your server holds everyone's data. In a Solid app, each user keeps their
 data in a **pod**: web storage they choose and control. Your app asks for permission, reads and
-writes the pod over HTTP, and holds no user data of its own. A user can switch apps and keep
+writes the pod over HTTP, and can cache data locally for offline use. A user can switch apps and keep
 their data, or use several apps on the same data.
 
 ## The pieces
 
 **WebID.** A URL that names a person, such as `https://id.example/alice#me`. Fetching it gives
-a small profile document. The profile lists where the person's pods are and which identity
+a small profile document. The profile can list where the person's pods are and which identity
 providers can sign them in.
 
 **Identity provider (issuer).** The service that signs a person in, using Solid-OIDC, a profile
@@ -67,12 +68,13 @@ your app (UI, state, business logic)
    plumbing: @jeswr/fetch-rdf, @jeswr/rdf-serialize, @jeswr/guarded-fetch, @solid/object, n3
 ```
 
-Three objects make up an app's data layer:
+A typical app uses three SDK clients. The local reading list needs only storage. React apps
+can also get sessions, reads and subscriptions through [`SuiteSdkProvider` and hooks](03-sign-in.md#react).
 
-- **`auth`** from `createPodAuth` signs the user in and gives you `auth.fetch`. That fetch adds
-  credentials only inside storage roots it trusts (chapter 3 says which), never to other sites.
+- **`auth`** from `createPodAuth` signs the user in and gives you a fetch that limits where
+  credentials go. Use `auth.nonInteractiveFetch` for background requests.
 - **`storage`** from `createPodClient` is one API over the user's pod, whatever protocol it
-  speaks. It needs `auth.fetch`.
+  speaks. Pass the appropriate fetch from `auth`.
 - **`notifications`** from `createNotifications` tells you when something in the pod changed.
 
 Apps use these three and leave the protocol back ends (`@jeswr/storage-client/solid` and `/lws`)

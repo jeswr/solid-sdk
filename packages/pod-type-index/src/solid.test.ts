@@ -11,6 +11,7 @@ import { createMemoryStorage as testingMemory } from "./testing.js";
 
 const ROOT = "https://pod.example/alice/";
 const WEBID = `${ROOT}profile/card#me`;
+const UNNORMALIZED_WEBID = "https://POD.EXAMPLE:443/alice/profile/card#me";
 const CARD = `${ROOT}profile/card`;
 const CLASS = `${NS.POD_DOCS}Document`;
 const LEGACY = "https://w3id.org/jeswr/pod-docs#Document";
@@ -82,6 +83,130 @@ describe.each([
 });
 
 describe("Solid discovery and bootstrap adversarial cases", () => {
+  it("keeps named creates for adapters that handle ordinary settings files", async () => {
+    const { storage, index } = await setup();
+    const create = vi.spyOn(storage, "create");
+    await index.register(CLASS, LOCATION);
+    const documents = create.mock.calls.filter(([, body]) => body !== null);
+    expect(documents.map(([, , options]) => [options?.name, options?.exactUrl])).toEqual([
+      ["privateTypeIndex.ttl", undefined],
+      ["prefs.ttl", undefined],
+    ]);
+    expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+  });
+
+  it.each([
+    ["solid:privateTypeIndex", "index:old.ttl"],
+    ["pim:preferencesFile", "preferences+old.ttl"],
+  ])("creates missing %s at its exact linked URL", async (predicate, name) => {
+    const url = `${ROOT}settings/${name}`;
+    const { storage, index } = await setup(`<${WEBID}> ${predicate} <${url}>.`);
+    await index.register(CLASS, LOCATION);
+    expect((await storage.readRdf(url)).url).toBe(url);
+    expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+    const create = vi.spyOn(storage, "create");
+    await index.register(CLASS, LOCATION);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    false,
+    true,
+  ])("keeps the lexical WebID for discovery via preferences (%s)", async (viaPrefs) => {
+    const profile = `${CARD}#José`;
+    const pointer = `<${profile}> solid:privateTypeIndex <${IDX}>.`;
+    const { storage } = await setup(
+      viaPrefs ? `<${profile}> pim:preferencesFile <${PREF}>.` : pointer,
+    );
+    if (viaPrefs) await put(storage, PREF, pointer);
+    await put(storage, IDX, `<> a solid:TypeIndex. ${reg()}`);
+    const index = createTypeIndex({ storage, features: storage.features, profile });
+    expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+    await index.register(CLASS, LOCATION, { index: "public" });
+    const { dataset } = await storage.readRdf(CARD);
+    expect([...dataset].map((q) => q.subject.value)).toEqual([profile, profile]);
+    expect(await index.find(CLASS, { sources: ["public"] })).toEqual([LOCATION.container]);
+  });
+
+  it.each([
+    ["public", UNNORMALIZED_WEBID, "#me"],
+    ["public", "https://POD.EXAMPLE:443/alice/profile/card", ""],
+    ["private", `${ROOT}profilé/card#me`, "#me"],
+    ["private", "https://POD.EXAMPLE:443/alice/profile/card#José", "#José"],
+    ["public", `${CARD}#José`, "#Jos%C3%A9"],
+  ] as const)("reuses the %s index linked from WebID %s via <%s>", async (visibility, profile, fragment) => {
+    const storage = testingMemory({ root: ROOT });
+    const card = new URL(profile);
+    card.hash = "";
+    const url = `${ROOT}settings/custom.ttl`;
+    if (visibility === "private") {
+      await put(storage, card.href, `<${fragment}> pim:preferencesFile <${PREF}>.`);
+      await put(storage, PREF, `<${card.href}${fragment}> solid:privateTypeIndex <${url}>.`);
+    } else {
+      await put(storage, card.href, `<${fragment}> solid:publicTypeIndex <${url}>.`);
+    }
+    await put(storage, url, `<> a solid:TypeIndex. ${reg()}`);
+    const index = createTypeIndex({ storage, features: storage.features, profile });
+    const create = vi.spyOn(storage, "create");
+    const write = vi.spyOn(storage, "writeRdf");
+    expect(await index.findRegistrations(CLASS)).toEqual([
+      { location: LOCATION.container, source: visibility },
+    ]);
+    await index.register(CLASS, LOCATION, { index: visibility });
+    expect(create).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    await index.unregister(CLASS, LOCATION, { index: visibility });
+    expect(write.mock.calls.map(([target]) => target)).toEqual([url]);
+    expect(await index.find(CLASS)).toEqual([]);
+  });
+
+  it("uses the relative WebID's resolved subject for new profile and preferences links", async () => {
+    const { storage, index } = await setup("<#me> a <urn:Person>.");
+    const client = createTypeIndex({
+      storage,
+      features: storage.features,
+      profile: UNNORMALIZED_WEBID,
+    });
+    await client.register(CLASS, LOCATION);
+    for (const url of [CARD, PREF]) {
+      const { dataset } = await storage.readRdf(url);
+      expect(new Set([...dataset].map((q) => q.subject.value))).toEqual(new Set([WEBID]));
+    }
+    expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+  });
+
+  it("prefers the exact WebID on each document without mixing subjects", async () => {
+    const profile = UNNORMALIZED_WEBID;
+    const { storage } = await setup(
+      `<#me> solid:publicTypeIndex <${ROOT}public>. <${profile}> pim:preferencesFile <${PREF}>.`,
+    );
+    await put(
+      storage,
+      PREF,
+      `<${WEBID}> solid:privateTypeIndex <${ROOT}other>. <${profile}> solid:privateTypeIndex <${IDX}>.`,
+    );
+    await put(storage, IDX, `<> a solid:TypeIndex. ${reg()}`);
+    const index = createTypeIndex({ storage, features: storage.features, profile });
+    const read = vi.spyOn(storage, "readRdf");
+    expect(await index.findRegistrations(CLASS)).toEqual([
+      { location: LOCATION.container, source: "private" },
+    ]);
+    expect(read.mock.calls.map(([url]) => url)).toEqual([CARD, PREF, IDX]);
+  });
+
+  it("checks resolved preferences links for conflicts with an exact legacy WebID", async () => {
+    const profile = UNNORMALIZED_WEBID;
+    const { storage } = await setup(
+      `<${profile}> solid:privateTypeIndex <${IDX}>; pim:preferencesFile <${PREF}>.`,
+    );
+    await put(storage, PREF, `<${WEBID}> solid:privateTypeIndex <${ROOT}other>.`);
+    await put(storage, IDX, `<> a solid:TypeIndex. ${reg()}`);
+    const index = createTypeIndex({ storage, features: storage.features, profile });
+    const write = vi.spyOn(storage, "writeRdf");
+    await expect(index.unregister(CLASS, LOCATION)).rejects.toMatchObject({ code: "conflict" });
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("exports the public memory fixture and makes no request for an empty batch", async () => {
     expect(testingMemory).toBe(createMemoryStorage);
     const { storage, index } = await setup();

@@ -302,6 +302,17 @@ describe("list", () => {
     await expect(store(f404).list()).resolves.toEqual([]);
     const { fetch: f403 } = mockFetch({ [`GET ${CONTAINER}`]: { status: 403, body: "no" } });
     await expect(store(f403).list()).resolves.toEqual([]);
+    await expect(store(f403).list({ reportForbidden: true })).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+
+  it("reports a 403 after a successful listing, even if that listing was empty", async () => {
+    const response = { status: 200, body: "" };
+    const docs = store(mockFetch({ [`GET ${CONTAINER}`]: response }).fetch);
+    await expect(docs.list({ reportForbidden: "known" })).resolves.toEqual([]);
+    response.status = 403;
+    await expect(docs.list({ reportForbidden: "known" })).rejects.toMatchObject({ status: 403 });
   });
 
   it("propagates a non-404/403 container read failure", async () => {

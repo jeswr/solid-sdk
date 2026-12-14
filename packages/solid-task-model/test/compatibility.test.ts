@@ -5,9 +5,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { generateModel } from "@jeswr/federation-codegen";
+import { parseRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { DataFactory, Parser, Store } from "n3";
 import { expect, it, vi } from "vitest";
+import { birthdayOrUndefined, Contact } from "../src/contacts.js";
 import { entities } from "../src/generated/model.js";
 import {
   buildTask,
@@ -21,6 +23,61 @@ import {
 import { dct, prov, RDF_TYPE, schema, TASK_CLASS, WF_CLOSED, WF_OPEN, wf } from "../src/vocab.js";
 
 const RES = "https://pod.example/tasks/1";
+
+async function contacts() {
+  const dataset = await parseRdf(
+    JSON.stringify({
+      "@context": { v: "http://www.w3.org/2006/vcard/ns#" },
+      "@graph": [
+        { "@id": "#a", "v:hasEmail": { "@id": "_:shared" } },
+        { "@id": "#b", "v:hasEmail": { "@id": "_:shared" }, "v:fn": "B" },
+        { "@id": "_:shared", "v:value": { "@id": "mailto:shared@example.org" } },
+        {
+          "@id": "#d",
+          "v:hasEmail": { "v:value": ["not an IRI", { "@id": "mailto:d@example.org" }] },
+        },
+        { "@id": "#c", "v:hasEmail": [{ "v:value": "not an IRI" }, { "@id": "_:shared" }] },
+      ],
+    }),
+    "application/ld+json",
+    { baseIRI: RES },
+  );
+  const contact = (id: string) => new Contact(`${RES}#${id}`, dataset, DataFactory);
+  return { dataset, contact };
+}
+
+it("ignores a request to remove an address that isn't attached", async () => {
+  const { dataset, contact } = await contacts();
+  const before = [...dataset];
+  contact("a").removeAddress(DataFactory.namedNode(`${RES}#b`));
+  expect([...dataset]).toEqual(before);
+});
+it("retains a shared email when replacing one person's values", async () => {
+  const { contact } = await contacts();
+  const a = contact("a"),
+    b = contact("b");
+  expect(a.emails).toEqual(["mailto:shared@example.org"]);
+  a.setEmails(["new@example.org"]);
+  expect(a.emails).toEqual(["mailto:new@example.org"]);
+  expect(b.emails).toEqual(["mailto:shared@example.org"]);
+});
+it("ignores structured literals without dropping valid siblings", async () => {
+  const { contact } = await contacts();
+  expect(contact("c").emails).toEqual(["mailto:shared@example.org"]);
+});
+it("keeps valid values on the same structured node as a literal", async () => {
+  const { contact } = await contacts();
+  expect(contact("d").emails).toEqual(["mailto:d@example.org"]);
+});
+it.each([
+  "T",
+  "Tgarbage",
+  "T25:00:00",
+  "+99:99",
+  "+14:01",
+])("rejects a malformed birthday suffix %s", (suffix) => {
+  expect(birthdayOrUndefined(`2000-02-29${suffix}`)).toBeUndefined();
+});
 const PREFIXES = `@prefix wf: <http://www.w3.org/2005/01/wf/flow#> .
 @prefix dct: <http://purl.org/dc/terms/> . @prefix schema: <http://schema.org/> .
 @prefix prov: <http://www.w3.org/ns/prov#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .

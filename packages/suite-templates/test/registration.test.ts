@@ -190,6 +190,17 @@ describe.each(["solid", "lws"] as const)("%s Type Index registration", (protocol
       });
       return { store, failures };
     };
+    it("registers on a clean save lookup after listing found no collection", async () => {
+      const index = fakeIndex(async () => undefined);
+      index.find.mockRejectedValue(new StorageError("forbidden", { method: "GET", url: root }));
+      const { store, failures } = reporting(pod());
+      expect(await store.list()).toEqual([]);
+      index.find.mockResolvedValue([]);
+      await store.save(input);
+      expect(store.registration).toEqual({ state: "registered" });
+      expect(failures).toEqual([]);
+      expect(index.register).toHaveBeenCalledOnce();
+    });
     it.each([
       "forbidden",
       "not-rdf",

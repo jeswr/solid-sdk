@@ -125,6 +125,35 @@ test("JSON-LD base resolution preserves default and named graphs", async () => {
   );
 });
 
+test.each([
+  { key: "@graph", context: undefined, base: "https://example/profile" },
+  { key: "items", context: { items: "@graph" }, base: "https://example/profile" },
+  {
+    key: "items",
+    context: [{ items: "@graph" }, { "@base": "https://other/doc" }],
+    base: "https://other/doc",
+  },
+])("JSON-LD keeps anonymous root $key in the default graph with $context", async ({
+  key,
+  context,
+  base,
+}) => {
+  const input = {
+    "@context": context,
+    [key]: [
+      { "@id": "#me", "urn:name": "Alice" },
+      { "@id": "#group", "@graph": [{ "@id": "#me", "urn:status": "active" }] },
+    ],
+  };
+  const data = await engine.parse(JSON.stringify(input), "application/ld+json", {
+    baseIri: "https://example/profile",
+  });
+  expect(await engine.canonicalize(data)).toBe(
+    `<${base}#me> <urn:name> "Alice" .\n<${base}#me> <urn:status> "active" <${base}#group> .\n`,
+  );
+  expect(await engine.serialize(data, "text/turtle")).toContain("Alice");
+});
+
 test("JSON-LD explicit base directives override or clear the supplied base", async () => {
   for (const base of ["https://other.example/", null]) {
     const data = await engine.parse(
@@ -318,6 +347,24 @@ test("LocalIndex preserves blank nodes across rows, OPTIONAL unbound variables a
       await index.construct("CONSTRUCT { ?s ?p ?o } { GRAPH ?g { ?s ?p ?o } }"),
     ),
   ).toBe(await engine.canonicalize(before));
+});
+
+test("snapshot labels stay bounded and preserve shared blank nodes across graphs", async () => {
+  const { gunzipSync } = await import("node:zlib");
+  const index = await engine.createIndex();
+  const data = await engine.parse("_:a <urn:p> _:b .", "text/turtle");
+  await index.put("https://example/one", data);
+  await index.put("https://example/two", data);
+  const snapshot = await index.snapshot();
+  for (let i = 0; i < 10; i++) await index.restore(await index.snapshot());
+  expect(gunzipSync(await index.snapshot()).toString()).toBe(gunzipSync(snapshot).toString());
+  expect(
+    await index.ask(`ASK {
+    GRAPH <https://example/one> { ?a <urn:p> ?b }
+    GRAPH <https://example/two> { ?a <urn:p> ?b }
+    FILTER (?a != ?b)
+  }`),
+  ).toBe(true);
 });
 
 test("LocalIndex restores existing gzip/fromCompressed and zstd snapshots", async () => {

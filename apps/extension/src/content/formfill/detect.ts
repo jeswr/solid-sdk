@@ -193,25 +193,22 @@ function around(start: Element, view: (Window & typeof globalThis) | null): Arou
 
 /**
  * A field in a frame the person cannot see is not filled either: each frame element up
- * the chain is held to the rules for a field. `frameElement` is null in the top window,
- * and also where the parent document has another origin: such a parent cannot be read
- * from here, so nothing above it is judged (the controller already refuses every frame
- * whose origin differs from the top page's).
+ * the chain is held to the rules for a field. A same-origin top and leaf can have
+ * an unreadable intermediate parent. Only the top window may end the walk.
  */
 function frameRefusal(view: Window): string | null {
   const known = remembered<Window, { reason: string | null }>('hidden-frame');
   const found = known.get(view);
   if (found) return found.reason;
   let reason: string | null = null;
-  for (let inner: Window | null = view; inner && !reason; ) {
-    const frame: Element | null = inner.frameElement;
-    if (!frame) break;
-    inner = prop(prop(frame, 'ownerDocument'), 'defaultView');
-    if (
-      around(frame, inner as (Window & typeof globalThis) | null).hidden ||
-      visibilityRefusal(frame)
-    )
+  for (let inner = view; inner !== inner.top; ) {
+    const frame = inner.frameElement;
+    const parent = frame && prop(prop(frame, 'ownerDocument'), 'defaultView');
+    if (!parent || around(frame, parent).hidden || visibilityRefusal(frame)) {
       reason = 'hidden-frame';
+      break;
+    }
+    inner = parent;
   }
   known.set(view, { reason });
   return reason;

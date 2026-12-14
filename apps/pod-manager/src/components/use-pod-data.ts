@@ -2,7 +2,7 @@
 
 import { freshRdf } from "@/lib/rdf-read";
 import { useSession } from "@/components/session-provider";
-import { useSwrRead } from "@/components/use-swr-read";
+import { useSwrRead, type SwrReadState } from "@/components/use-swr-read";
 import { discoverRegistrations } from "@/lib/type-index";
 import {
   listCategoryItems,
@@ -41,28 +41,22 @@ async function loadCategorySummaries(webId: string, podFetch: typeof fetch): Pro
  * refreshes them; the profile is watched so a type-index change invalidates the
  * cache. Pod requests use the session transport explicitly.
  */
-export function useCategorySummaries(): RevalidatableState<CategorySummary[]> {
+export function useCategorySummaries(): SwrReadState<CategorySummary[]> {
   const { webId, podFetch } = useSession();
-  const { data, error, loading, revalidating } = useSwrRead<CategorySummary[]>(
+  return useSwrRead<CategorySummary[]>(
     "category-summaries",
     (id) => loadCategorySummaries(id, podFetch),
     // Watch the profile doc: a type-index link change there invalidates this.
     { topicUrl: webId },
   );
-  return { data, error, loading, revalidating };
 }
 
 /** A single category summary, looked up by its route id. */
 export function useCategorySummary(
   categoryId: string,
-): AsyncState<CategorySummary | undefined> {
-  const { data, loading, error } = useCategorySummaries();
-  if (loading) return { loading: true };
-  if (error) return { loading: false, error };
-  return {
-    loading: false,
-    data: data?.find((s) => s.category.id === categoryId),
-  };
+): SwrReadState<CategorySummary> {
+  const { data, ...state } = useCategorySummaries();
+  return { ...state, data: data?.find((s) => s.category.id === categoryId) };
 }
 
 /**

@@ -280,8 +280,14 @@ export function openProjectDocumentStore(
         accept: rdf ? DESCRIPTION_ACCEPT : "*/*",
         maxBytes,
       });
-      checkResource(dir, url, response);
-      const type = checkType(response, rdf);
+      let type: string;
+      try {
+        checkResource(dir, url, response);
+        type = checkType(response, rdf);
+      } catch (cause) {
+        void Promise.allSettled([response.body?.cancel()]);
+        throw cause;
+      }
       const bytes = await response.bytes();
       let text: string;
       try {
@@ -1065,12 +1071,12 @@ export function openProjectDocumentStore(
                 items.push({ state: "damaged", key });
                 continue;
               }
-              const journal = files.get(namesFor(key).intent);
-              if (journal) {
-                items.push({ state: "pending", key, ...(await pendingTiming(dir, journal)) });
-                continue;
-              }
               try {
+                const journal = files.get(namesFor(key).intent);
+                if (journal) {
+                  items.push({ state: "pending", key, ...(await pendingTiming(dir, journal)) });
+                  continue;
+                }
                 const { descriptionEtag, ...item } = await summary(dir, key, files);
                 const head = await storage.head(item.contentUrl, { signal, revalidate: true });
                 checkResource(dir, item.contentUrl, head);

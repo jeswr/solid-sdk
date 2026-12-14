@@ -231,6 +231,78 @@ describe("per-class forms register + mount the editable form", () => {
 });
 
 describe("per-class form §10 end-to-end save (conditional merge write)", () => {
+  async function mountDraft() {
+    const el = document.createElement("jeswr-task-form");
+    el.src = "https://pod.example/tasks/1";
+    const requests: string[] = [];
+    const bodies: string[] = [];
+    el.fetch = async (url, init) => {
+      const method = init?.method ?? "GET";
+      requests.push(`${method} ${url}`);
+      if (method === "GET") return ttlRes(TASKS_TTL, '"v1"');
+      bodies.push(String(init?.body));
+      return statusRes(bodies.length === 1 ? 412 : 205);
+    };
+    document.body.appendChild(el);
+    await waitFor(el, (e) => !!e.querySelector("shacl-form"));
+    const draft = parseTurtle(
+      '<urn:m> a <http://www.w3.org/2005/01/wf/flow#Task> ; <http://purl.org/dc/terms/title> "Draft" .',
+      el.src,
+    );
+    const inner = el.querySelector("shacl-form") as HTMLElement;
+    Object.assign(inner, {
+      toRDF: () => draft,
+      validate: async () => ({ conforms: true, results: [] }),
+    });
+    return { el, inner, requests, bodies };
+  }
+
+  it("does not send a draft to another resource when validation finishes late", async () => {
+    const { el, inner, requests, bodies } = await mountDraft();
+    let finish!: (report: { conforms: boolean }) => void;
+    const validate = vi.fn(
+      () =>
+        new Promise<{ conforms: boolean }>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    Object.assign(inner, { validate });
+    const save = el.save();
+    expect(validate).toHaveBeenCalledOnce();
+    el.src = "https://pod.example/tasks/2";
+    await waitFor(
+      el,
+      (e) => !!e.querySelector("shacl-form") && e.querySelector("shacl-form") !== inner,
+    );
+    finish({ conforms: false });
+    await expect(save).resolves.toBe(false);
+    expect(bodies).toEqual([]);
+    expect(requests).toEqual([
+      "GET https://pod.example/tasks/1",
+      "GET https://pod.example/tasks/2",
+    ]);
+    expect(el.querySelector('[part="warning"], [part="status"]')).toBeNull();
+  });
+
+  it("keeps the draft mounted after a 412 so a retry saves the same edits", async () => {
+    const { el, inner, requests, bodies } = await mountDraft();
+    await expect(el.save()).resolves.toBe(false);
+    await el.updateComplete;
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain("Draft");
+    expect(el.querySelector("shacl-form")).toBe(inner);
+    expect(el.querySelector('[data-state="error"]')).not.toBeNull();
+    await expect(el.save()).resolves.toBe(true);
+    expect(bodies[1]).toContain("Draft");
+    expect(requests.map((request) => request.split(" ")[0])).toEqual([
+      "GET",
+      "GET",
+      "PUT",
+      "GET",
+      "PUT",
+    ]);
+  });
+
   it.each([
     BOOK,
     LEGACY_BOOK,

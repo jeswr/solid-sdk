@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 {
   "extends": ["//"],
   "tasks": {
@@ -7,6 +8,14 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/docs/guide/*.md",
         "$TURBO_ROOT$/skills/build-solid-app/SKILL.md",
+        "$TURBO_ROOT$/skills/lws-vs-solid/SKILL.md",
+        "$TURBO_ROOT$/skills/solid-notifications/SKILL.md",
+        "$TURBO_ROOT$/skills/solid-reactive-authentication/SKILL.md",
+        "$TURBO_ROOT$/packages/storage-capabilities/SKILL.md",
+        "$TURBO_ROOT$/packages/storage-client/SKILL.md",
+        "$TURBO_ROOT$/packages/pod-auth/SKILL.md",
+        "$TURBO_ROOT$/packages/pod-notifications/SKILL.md",
+        "$TURBO_ROOT$/packages/pod-access/SKILL.md",
         "$TURBO_ROOT$/scripts/check-sdk-skill-examples.mjs"
       ]
     }

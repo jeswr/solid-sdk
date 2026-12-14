@@ -1,5 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { assertWithinPodScope, normalizePodBase, refuseRedirects } from "@jeswr/guarded-fetch";
+import {
+  assertWithinPodScope,
+  normalizePodBase,
+  refuseRedirects,
+  snapshotRequest,
+} from "@jeswr/guarded-fetch";
 import { parseLinkHeaders } from "@jeswr/storage-capabilities";
 import type { ExportError, ExportKind, ExportOptions } from "./types.js";
 
@@ -86,10 +91,39 @@ export function createPodFetch(options: {
   };
   const transport = refuseRedirects(options.fetch);
   return async (input, init) => {
-    const url = canonical(input instanceof Request ? input.url : String(input));
-    const signal = options.signal ?? init?.signal ?? undefined;
+    const request = input instanceof Request ? snapshotRequest(input, init) : undefined;
+    const url = canonical(request?.url ?? String(input));
+    // Keep the checked URL as the transport input. Request fields are prototype getters,
+    // so spreading a Request into init would silently turn even a HEAD into a GET.
+    const individual = request?.signal ?? init?.signal ?? undefined;
+    const signal =
+      options.signal && individual && options.signal !== individual
+        ? AbortSignal.any([options.signal, individual])
+        : (options.signal ?? individual);
     signal?.throwIfAborted();
-    const pending = transport(url, { ...init, signal }).then((response) => {
+    // Request exposes even a string body as a stream. Buffer the upload for
+    // browsers and propagate cancellation to the source while reading it.
+    let body: ArrayBuffer | null = null;
+    if (request?.body) {
+      const stream = request.body.pipeThrough(new TransformStream(), { signal });
+      body = await abortable(new Response(stream).arrayBuffer(), signal);
+      signal?.throwIfAborted();
+    }
+    const forwarded = request
+      ? {
+          method: request.method,
+          headers: request.headers,
+          body,
+          cache: request.cache,
+          credentials: request.credentials,
+          integrity: request.integrity,
+          keepalive: request.keepalive,
+          mode: request.mode,
+          referrer: request.referrer,
+          referrerPolicy: request.referrerPolicy,
+        }
+      : init;
+    const pending = transport(url, { ...forwarded, signal }).then((response) => {
       try {
         signal?.throwIfAborted();
         if (

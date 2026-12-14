@@ -134,10 +134,9 @@ function pickLedgerUrl(
 ): string | null {
   for (const loc of locations) {
     try {
-      // `new URL("ledger.ttl", container)` resolves the file within the container,
-      // whether or not the container URL ends in a slash (it should).
       const ledgerUrl =
-        loc.instance ?? (loc.container ? new URL("ledger.ttl", loc.container).toString() : null);
+        loc.instance ??
+        (loc.container ? new URL("ledger.ttl", normalizePodBase(loc.container)).href : null);
       if (ledgerUrl && ledgerInPod(ledgerUrl, podRoot)) return ledgerUrl;
     } catch {
       // A malformed URL is skipped; try the next registration.

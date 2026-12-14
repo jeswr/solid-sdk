@@ -26,6 +26,8 @@ import type {
   TriggerSlug,
   Verdict,
 } from "@jeswr/solid-health-diary";
+import { ulid } from "ulid";
+import { serializeWrite } from "../serialize-write";
 import type { Kv } from "./kv";
 
 /** The persistence/sync state of an optimistically-written record. */
@@ -74,6 +76,8 @@ export interface StoredSymptom {
  */
 export interface StoredProtocol {
   readonly kind: "protocol";
+  /** Local write identity, absent on records cached before revision tracking. */
+  rev?: string;
   ulid: string;
   url: string;
   targetTrigger: TriggerSlug;
@@ -406,7 +410,9 @@ export class DiaryStore {
   // --- protocols (Phase 2B) — updated in place across the lifetime -------------
 
   async putProtocol(protocol: StoredProtocol): Promise<void> {
-    await this.write(() => this.kv.set(this.key("protocol", protocol.ulid), protocol));
+    const key = this.key("protocol", protocol.ulid);
+    const snapshot = { ...protocol, rev: ulid() };
+    await this.write(() => serializeWrite(key, () => this.kv.set(key, snapshot)));
   }
   async getProtocol(ulid: string): Promise<StoredProtocol | undefined> {
     return (await this.kv.get<StoredProtocol>(this.key("protocol", ulid))) ?? undefined;
@@ -419,12 +425,19 @@ export class DiaryStore {
       .filter((p): p is StoredProtocol => !!p)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
-  async markProtocolSync(ulid: string, sync: SyncState, error?: string): Promise<void> {
-    const p = await this.kv.get<StoredProtocol>(this.key("protocol", ulid));
-    if (!p) return;
-    p.sync = sync;
-    p.error = sync === "error" ? error : undefined;
-    await this.write(() => this.kv.set(this.key("protocol", ulid), p));
+  /** A delayed result may settle only the snapshot that was sent to the pod. */
+  async markProtocolSync(expected: StoredProtocol, sync: SyncState, error?: string): Promise<boolean> {
+    const key = this.key("protocol", expected.ulid);
+    let applied = false;
+    // Serialize the whole read-modify-write with putProtocol. This queue is
+    // independent of network I/O, so a slow PUT never blocks local editing.
+    await this.write(() => serializeWrite(key, async () => {
+      const current = await this.getProtocol(expected.ulid);
+      if (!current || current.rev !== expected.rev) return;
+      await this.kv.set(key, { ...current, sync, error: sync === "error" ? error : undefined });
+      applied = true;
+    }));
+    return applied;
   }
 
   // --- conclusions (Phase 2B) --------------------------------------------------

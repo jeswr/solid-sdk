@@ -2,8 +2,15 @@
 // AUTHORED-BY Claude Opus 5.5
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
+import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { describe, expect, it, vi } from "vitest";
-import { createTripsStore, serializeReservation, type Trip } from "../src/index.js";
+import {
+  createTripsStore,
+  entities,
+  serializeReservation,
+  serializeTrip,
+  type Trip,
+} from "../src/index.js";
 
 const root = "https://pod.example/";
 const trip: Trip = {
@@ -33,6 +40,177 @@ const input = {
   start: "2026-12-01T12:00:00Z",
 };
 describe("load recovery and pagination", () => {
+  it("returns the same normalized trip that was stored", async () => {
+    const { store } = await fixture();
+    const saved = await store.saveTrip({ ...trip, name: "A\u0000B" });
+    expect(saved.name).toBe("AB");
+    expect((await store.load()).trips).toEqual([saved]);
+  });
+  it("returns the same normalized booking that was stored", async () => {
+    const { store } = await fixture();
+    const saved = await store.addReservation({ ...input, title: "A\u0000B" });
+    expect(saved.title).toBe("AB");
+    // Only the create receipt includes the validator for compensating this write.
+    const { etag, ...record } = saved;
+    expect(etag).toBeTruthy();
+    expect((await store.load()).reservations).toEqual([record]);
+  });
+  it.each(["trip", "booking"])("rejects a %s past the read budget before writing", async (kind) => {
+    const { store, storage } = await fixture();
+    const existing = await store.saveTrip(trip);
+    const write = vi.spyOn(storage, "write");
+    const large = "é".repeat(256 * 1024);
+    const attempted =
+      kind === "booking"
+        ? store.addReservation({ ...input, title: large })
+        : store.saveTrip({ ...existing, notes: large });
+    await expect(attempted).rejects.toThrow(RangeError);
+    expect(write).not.toHaveBeenCalled();
+    const loaded = await store.load();
+    expect(loaded.trips).toEqual([existing]);
+    expect(loaded.reservations).toEqual([]);
+  }, 30000);
+  it("does not fetch an edit body when the PUT supplies its own version", async () => {
+    const { store, storage } = await fixture();
+    const saved = await store.saveTrip(trip);
+    const read = vi.spyOn(storage, "read");
+    const edited = await store.saveTrip({ ...saved, name: "Edit" });
+    expect(edited.etag).toBeTruthy();
+    expect(edited.etag).not.toBe(saved.etag);
+    expect(read).not.toHaveBeenCalled();
+  });
+  it("keeps queued edits and move rollback conditional when PUT omits its ETag", async () => {
+    const url = `${root}trips/target.ttl`;
+    const existing = { ...trip, id: `${url}#it`, etag: '"v0"' };
+    const conditions: (string | null)[] = [];
+    let body = await serializeTrip(existing);
+    const pod = createSolidBackend({
+      root,
+      fetch: async (target, init) => {
+        expect(String(target)).toBe(url);
+        const etag = `"v${conditions.length}"`;
+        if (init?.method === "PUT") {
+          const condition = new Headers(init.headers).get("if-match");
+          conditions.push(condition);
+          if (condition !== etag) return new Response(null, { status: 412 });
+          body = String(init.body);
+          return new Response(null, { status: 204 });
+        }
+        if (init?.method === "HEAD") return new Response(null, { headers: { etag: '"stale"' } });
+        expect(new Headers(init?.headers).get("cache-control")).toBe("no-cache");
+        return new Response(body, { headers: { "content-type": "text/turtle", etag } });
+      },
+    });
+    const { store } = await fixture({ read: pod.read, write: pod.write });
+    const edited = await store.saveTrip({ ...existing, name: "A\u0000B" });
+    expect(edited).toMatchObject({ name: "AB", etag: '"v1"' });
+    const target = await store.saveTrip({ ...edited, reservations: [`${root}booking#it`] });
+    const restored = await store.saveTrip({ ...edited, etag: target.etag });
+    expect(conditions).toEqual(['"v0"', '"v1"', '"v2"']);
+    expect(restored).toMatchObject({ name: "AB", reservations: [], etag: '"v3"' });
+    expect(body).toBe(await serializeTrip(restored));
+  });
+  it.each([
+    null,
+    'W/"weak"',
+  ])("recovers a newly created trip's version after a %s write tag", async (etag) => {
+    const { store, storage, original } = await fixture();
+    storage.write = async (...args) => {
+      const { url, created } = await original.write(...args);
+      return { url, created, etag, ...(etag && { etagSource: "response" as const }) };
+    };
+    const saved = await store.saveTrip(trip);
+    expect(saved.etag).toBeTruthy();
+    expect((await store.load()).trips).toEqual([saved]);
+  });
+  it.each([
+    "renamed trip",
+    "extra RDF",
+  ])("does not adopt a concurrent version from HEAD or GET (%s)", async (change) => {
+    const { store, storage, original } = await fixture();
+    const saved = await store.saveTrip(trip);
+    storage.write = async (url, body, options) => {
+      const result = await original.write(url, body, options);
+      let changed = await serializeTrip({ ...saved, name: "Other" });
+      if (change === "extra RDF") {
+        const { dataset } = await original.readRdf(url);
+        const graph = entities.Trip.build(`${url}#other`, {
+          name: "Other",
+          startDate: new Date(trip.startDate),
+          endDate: new Date(trip.endDate),
+        });
+        graph.addQuads([...dataset]);
+        changed = await entities.Trip.storeToTurtle(graph);
+      }
+      const concurrent = await original.write(url, changed, {
+        ...options,
+        ifMatch: result.etag as string,
+      });
+      return { ...concurrent, etagSource: "follow-up" };
+    };
+    const read = vi.spyOn(storage, "read");
+    const edited = await store.saveTrip({ ...saved, name: "Edit" });
+    expect(read).toHaveBeenCalledOnce();
+    expect(edited).toMatchObject({ name: "Edit", etag: null });
+    await expect(store.saveTrip(edited)).rejects.toThrow("version");
+    expect((await store.load()).trips[0]?.name).toBe(change === "extra RDF" ? "Edit" : "Other");
+  });
+  it.each([
+    null,
+    'W/"weak"',
+    "*",
+    '"a","b"',
+  ])("refuses an unsafe read-back ETag %s", async (etag) => {
+    const { store, storage, original } = await fixture();
+    const saved = await store.saveTrip(trip);
+    storage.write = async (...args) => ({
+      ...(await original.write(...args)),
+      etagSource: "follow-up",
+    });
+    const read = vi.spyOn(storage, "read").mockImplementation(async (...args) => ({
+      ...(await original.read(...args)),
+      etag,
+    }));
+    const edited = await store.saveTrip({ ...saved, name: "Edit" });
+    expect(read).toHaveBeenCalledOnce();
+    expect(edited.etag).toBeNull();
+    await expect(store.saveTrip(edited)).rejects.toThrow("version");
+  });
+  it("keeps a committed creation when reading back its version fails", async () => {
+    const { store, storage, original } = await fixture();
+    const remove = vi.spyOn(storage, "delete");
+    const read = vi.spyOn(storage, "read");
+    storage.write = async (...args) => {
+      const result = await original.write(...args);
+      read.mockRejectedValueOnce(new Error("offline"));
+      return { ...result, etagSource: "follow-up" };
+    };
+    const saved = await store.saveTrip(trip);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(saved.etag).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+    expect((await store.load()).trips[0]?.id).toBe(saved.id);
+  });
+  it("includes discovery in the scan deadline and retains manual records on timeout", async () => {
+    const { store, index } = await fixture();
+    const known = await store.addReservation(input);
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    try {
+      index.findAll.mockImplementationOnce(async () => {
+        controller.abort();
+        throw controller.signal.reason;
+      });
+      expect(await store.scan([], [known])).toMatchObject({
+        reservations: [known],
+        sources: 0,
+        notice: { skipped: 1, capped: true },
+      });
+      expect(index.findAll).toHaveBeenCalledWith(expect.any(Array), { signal: controller.signal });
+    } finally {
+      timeout.mockRestore();
+    }
+  });
   it("loads more than 200 trips and manual bookings across more than eight pages", async () => {
     const { store } = await fixture();
     for (let n = 0; n < 205; n++) {

@@ -16,6 +16,8 @@ import { containerMembers, sortInboxNotifications } from "./inbox.js";
 import { findActivitySubject, isDirectChild, parseInboxNotification, readInbox } from "./read.js";
 import type { GuardedFetchResult } from "./security/guardedFetch.js";
 
+import { buildTaskNotification } from "./task.js";
+
 const inbox = "https://8.8.4.4/inbox/";
 const as = "@prefix as: <https://www.w3.org/ns/activitystreams#>.";
 const documents = new Map([
@@ -45,6 +47,13 @@ function result(url: string, text = documents.get(url) ?? ""): GuardedFetchResul
     finalUrl: url,
   };
 }
+
+test("does not request read markers as inbox messages", async () => {
+  const listing = `<> <http://www.w3.org/ns/ldp#contains> <a>, <a.read.ttl>, <b.read%2Ettl>.`;
+  const fetchImpl = vi.fn(async (url: string) => result(url, url === inbox ? listing : undefined));
+  expect((await readInbox(inbox, { fetchImpl })).map((n) => n.url)).toEqual([`${inbox}a`]);
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}a`]);
+});
 
 test("keeps the Node reader's transport options, member parsing and ordering unchanged", async () => {
   const fetchImpl = vi.fn(async (url: string) => result(url));
@@ -262,6 +271,18 @@ test("auxiliary resources and LDP containers never become notifications through 
   expect(parseInboxNotification(`${inbox}folder/`, new Store())).toBeUndefined();
 });
 
+test.each([
+  '<#it> as:actor <https://alice.example/#me>; as:summary "Meeting".',
+  '_:note a <urn:custom>; as:summary "Meeting".',
+])("reads activity properties alongside LDP document metadata (%s)", async (body) => {
+  const url = `${inbox}mixed`;
+  const ds = await parseRdf(
+    `${as} <> a <http://www.w3.org/ns/ldp#Resource>. ${body}`,
+    "text/turtle",
+    { baseIRI: url },
+  );
+  expect(parseInboxNotification(url, ds)?.summary).toBe("Meeting");
+});
 test("an ActivityStreams subject wins over an LDP-typed document subject", async () => {
   const url = `${inbox}mixed`;
   const ds = await parseRdf(
@@ -364,4 +385,18 @@ test.each([
     url,
     type: type.endsWith("#Resource") ? "Notification" : "UnknownActivity",
   });
+});
+
+test("preserves requested activity provenance", () => {
+  const Alice = "https://alice.example/#me";
+  const TaskIri = "https://alice.example/task";
+  const published = new Date("2026-03-04T05:06:09.000Z");
+  const graph = buildTaskNotification(
+    { task: TaskIri },
+    { actor: Alice, published, provenance: true },
+  );
+  const prov = (name: string) =>
+    [...graph].find((q) => q.predicate.value === `http://www.w3.org/ns/prov#${name}`)?.object.value;
+  expect(prov("wasAttributedTo")).toBe(Alice);
+  expect(prov("generatedAtTime")).toBe(published.toISOString());
 });

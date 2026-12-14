@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   createDecipheriv,
   createECDH,
@@ -22,6 +23,23 @@ import type { AppSession } from "./css.js";
 export const bundleId = "org.jeswr.suite";
 const wait = { timeout: 15_000, interval: 10 };
 
+export function createHostDelivery() {
+  const sinks = createFakeSinks();
+  const outcomes: DeliveryOutcome[] = [];
+  // Model zero queue time for the immediate fake providers. Even 1 ms between
+  // acceptance and dispatch costs a whole second of FCM TTL after rounding down.
+  // Keep CSS, token verification and the relay's payload timestamps on real time.
+  const providerTime = Date.now();
+  const delivery = createDeliverySink({
+    now: () => providerTime,
+    fcm: sinks.fcm,
+    apns: sinks.apns,
+    bundleId,
+    onOutcome: (entry) => outcomes.push(entry),
+  });
+  return { sinks, outcomes, delivery };
+}
+
 /**
  * The relay's own Node entry (`configuredRelay` + `nodeHandler`) on an ephemeral loopback port,
  * with the documented test-only loopback transport (P10) and the fake FCM/APNs transports
@@ -32,14 +50,7 @@ export async function startRelay(mobileClientId: string) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const sinks = createFakeSinks();
-  const outcomes: DeliveryOutcome[] = [];
-  const delivery = createDeliverySink({
-    fcm: sinks.fcm,
-    apns: sinks.apns,
-    bundleId,
-    onOutcome: (entry) => outcomes.push(entry),
-  });
+  const { sinks, outcomes, delivery } = createHostDelivery();
   let accepted = 0;
   const fault = { dropActivity: false };
   const pushSink: PushSink = {

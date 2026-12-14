@@ -128,6 +128,7 @@ export function App({
             key={c.id}
             type="button"
             className={`rail-item ${view === "chat" && c.id === state.activeChat ? "active" : ""}`}
+            aria-current={view === "chat" && c.id === state.activeChat ? "page" : undefined}
             onClick={() => {
               engine.openChat(c.id);
               go("chat");
@@ -143,6 +144,7 @@ export function App({
             key={n.id}
             type="button"
             className={`rail-item ${view === n.id ? "active" : ""}`}
+            aria-current={view === n.id ? "page" : undefined}
             onClick={() => go(n.id)}
           >
             <Icon name={n.icon} size={18} /> {n.label === "Can do" ? "What it can do" : n.label}
@@ -282,6 +284,7 @@ export function App({
             key={n.id}
             type="button"
             className={`tab ${view === n.id ? "active" : ""}`}
+            aria-current={view === n.id ? "page" : undefined}
             onClick={() => go(n.id)}
           >
             <Icon name={n.icon} />

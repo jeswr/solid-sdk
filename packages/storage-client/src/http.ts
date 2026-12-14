@@ -159,10 +159,14 @@ export async function failed(
   url: string,
   response: Response,
   signal?: AbortSignal,
+  body?: Body,
 ): Promise<never> {
-  const error = await storageErrorFrom(method, url, response);
+  const error = await storageErrorFrom(method, url, response, undefined, signal);
   throwIfAborted(method, url, signal);
-  throw error;
+  // A streaming request body has already been consumed.
+  throw body instanceof ReadableStream
+    ? new StorageError(error.code, { ...error, message: error.message, retryable: false })
+    : error;
 }
 
 /** Lower-cased media type of a Content-Type value, without parameters, or null. */
@@ -340,34 +344,52 @@ function mappedBody(
 ): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   let size = 0;
+  let finished = false;
+  let abort: () => void;
+  const finish = () => {
+    finished = true;
+    signal?.removeEventListener("abort", abort);
+    reader.releaseLock();
+  };
   return new ReadableStream<Uint8Array>(
     {
+      start(controller) {
+        abort = () => {
+          void reader.cancel(signal?.reason).catch(() => undefined);
+          finish();
+          controller.error(bodyFailure(url, signal, signal?.reason));
+        };
+        if (signal?.aborted) abort();
+        else signal?.addEventListener("abort", abort, { once: true });
+      },
       async pull(controller) {
-        const abort = () => void reader.cancel(signal?.reason).catch(() => undefined);
-        if (maxBytes !== undefined) signal?.addEventListener("abort", abort, { once: true });
         try {
-          if (maxBytes !== undefined) throwIfAborted("GET", url, signal);
           const chunk = await reader.read();
-          if (maxBytes !== undefined) throwIfAborted("GET", url, signal);
+          // Cancelling the source also settles any outstanding read.
+          if (finished) return;
           if (chunk.done) {
+            finish();
             controller.close();
             return;
           }
           size += chunk.value.byteLength;
           if (maxBytes !== undefined && size > maxBytes) {
-            abort();
+            void reader.cancel().catch(() => undefined);
+            finish();
             controller.error(readTooLarge(url, maxBytes));
             return;
           }
           controller.enqueue(chunk.value);
         } catch (cause) {
-          if (maxBytes !== undefined) abort();
+          finish();
           controller.error(bodyFailure(url, signal, cause));
-        } finally {
-          signal?.removeEventListener("abort", abort);
         }
       },
-      cancel: (reason) => reader.cancel(reason),
+      cancel(reason) {
+        const cancelled = reader.cancel(reason);
+        finish();
+        return cancelled;
+      },
     },
     // Pull only on demand, so a failure is classified (abort or transport) when it is read.
     { highWaterMark: 0 },
@@ -379,9 +401,13 @@ async function collect(body: ReadableStream<Uint8Array> | null): Promise<Uint8Ar
   let size = 0;
   if (body) {
     const reader = body.getReader();
-    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-      chunks.push(chunk.value);
-      size += chunk.value.byteLength;
+    try {
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        chunks.push(chunk.value);
+        size += chunk.value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
     }
   }
   const bytes = new Uint8Array(size);

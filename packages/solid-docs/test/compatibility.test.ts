@@ -33,6 +33,24 @@ function graph(body: string) {
 }
 
 describe("Exact divergences", () => {
+  const root: DocumentComment = {
+    url: `${url}/root.ttl`,
+    etag: null,
+    text: "Review",
+    creator: "https://pod.example/#me",
+    created: "2026-11-11T12:00:00.000Z",
+    target: `${url}#it`,
+    kind: "root",
+    resolved: true,
+    anchor: { exact: "quote", prefix: "", suffix: "", start: "1", end: "2" },
+  };
+  it("preserves resolution when rebuilding comments", () => {
+    expect(readComment(root.url, buildComment(root), null)).toEqual(root);
+  });
+  it("requires an anchor on roots only", () => {
+    expect(() => buildComment({ ...root, anchor: undefined })).toThrow("anchor");
+    expect(() => buildComment({ ...root, kind: "reply" })).toThrow("anchor");
+  });
   it("reads the first literal of a language-tagged, duplicated or differently-typed scalar, and still drops non-literals and non-dates", () => {
     const data = parseDocument(
       url,

@@ -191,10 +191,20 @@ export function useOfflineResource<T = Response>(
   const { fetch: customFetch, init, select, skip } = options;
   const channelName = options.channelName ?? DEFAULT_CHANNEL_NAME;
 
-  const [data, setData] = useState<T | undefined>(undefined);
-  const [state, setState] = useState<ResourceState>(skip ? 'idle' : 'loading');
-  const [stale, setStale] = useState(false);
-  const [error, setError] = useState<unknown>(undefined);
+  // A URL change must hide the previous response even in the render before
+  // the effect runs. A refresh of the same resource may keep its last value.
+  type Read = Pick<UseOfflineResourceResult<T>, 'data' | 'state' | 'stale' | 'error'> & {
+    url: string | undefined;
+  };
+  const initial: Read = {
+    url,
+    data: undefined,
+    state: skip || !url ? 'idle' : 'loading',
+    stale: false,
+    error: undefined,
+  };
+  const [read, setRead] = useState(initial);
+  const { data, state, stale, error } = read.url === url ? read : initial;
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
   );
@@ -267,7 +277,11 @@ export function useOfflineResource<T = Response>(
     // The skip guard is bypassed while a manual load is pending (set by reload()
     // and not yet settled) FOR THIS url, so a mid-flight re-trigger keeps loading.
     if ((skip && !manualPendingRef.current) || !url) {
-      setState('idle');
+      setRead((previous) =>
+        previous.url === url
+          ? { ...previous, state: 'idle' }
+          : { url, state: 'idle', data: undefined, stale: false, error: undefined },
+      );
       return;
     }
     // Touch the triggers so they are honestly part of this effect's data flow.
@@ -278,13 +292,23 @@ export function useOfflineResource<T = Response>(
     const { init: curInit, select: curSelect, customFetch: curFetch } = inputsRef.current;
     const doFetch = curFetch ?? (typeof fetch !== 'undefined' ? fetch : undefined);
     if (!doFetch) {
-      setState('error');
-      setError(new Error('[solid-offline] no fetch available'));
+      setRead({
+        url,
+        state: 'error',
+        error: new Error('[solid-offline] no fetch available'),
+        data: undefined,
+        stale: false,
+      });
       return;
     }
 
-    setState('loading');
-    setError(undefined);
+    setRead((previous) => ({
+      url,
+      state: 'loading',
+      error: undefined,
+      data: previous.url === url ? previous.data : undefined,
+      stale: previous.url === url && previous.stale,
+    }));
 
     const headers = new Headers(curInit?.headers);
     if (!headers.has('accept')) headers.set('accept', 'text/turtle');
@@ -293,11 +317,16 @@ export function useOfflineResource<T = Response>(
       try {
         const response = await doFetch(url, { ...curInit, headers });
         if (cancelled) return;
-        setStale(response.headers.get('x-offline') === 'stale');
+        const responseStale = response.headers.get('x-offline') === 'stale';
         const value = curSelect ? await curSelect(response.clone()) : (response as unknown as T);
         if (cancelled) return;
-        setData(value as T);
-        setState('success');
+        setRead({
+          url,
+          state: 'success',
+          stale: responseStale,
+          data: value as T,
+          error: undefined,
+        });
         // Mark the broadcast version we've now caught up to, so `outdated`
         // becomes false until the NEXT `updated` for this url.
         readVersionRef.current = versionAtRead;
@@ -306,8 +335,7 @@ export function useOfflineResource<T = Response>(
         manualUrlRef.current = undefined;
       } catch (err) {
         if (cancelled) return;
-        setError(err);
-        setState('error');
+        setRead((previous) => ({ ...previous, state: 'error', error: err }));
         manualPendingRef.current = false;
         manualUrlRef.current = undefined;
       }

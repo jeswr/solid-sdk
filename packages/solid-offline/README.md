@@ -86,7 +86,10 @@ or discovers its own credential-free StorageClient when that evidence is absent.
 HTTP cache policy remains authoritative: invalidation retains original response headers at
 the worker transport boundary. A low-level injected storage without that HTTP evidence
 conservatively evicts changed bytes instead of inventing cacheable responses.
-React/status surfaces, BroadcastChannel updates, and `purgeForWebId` retain their contracts.
+Delete notifications invalidate every variant even when the last ETag matches.
+A 410 response during revalidation removes cached data. Only 403 and 404 responses
+are eligible for the bounded negative cache. Changing the URL passed to
+`useOfflineResource` clears the previous URL's data and errors immediately.
 
 ## Native page cache (MOB-P3e)
 

@@ -4,7 +4,7 @@ import type { TypeIndex } from "@jeswr/pod-type-index";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
-import { newDeck } from "../src/deck.js";
+import { newDeck, newSlide } from "../src/deck.js";
 import { serializeDeck } from "../src/model.js";
 import {
   createDeckRepository,
@@ -163,6 +163,74 @@ it("re-reads after a write that returns no strong version of its own", async () 
     etag: null,
   }));
   expect((await repo.save(item, { ...item.deck, name: "Saved" })).deck.name).toBe("Saved");
+});
+it("rejects a deck exceeding the UTF-8 read budget before replacing any bytes", async () => {
+  const { storage, repo } = setup();
+  await repo.initialise();
+  const item = await repo.create(newDeck("Keep"));
+  const large = { ...item.deck, description: "é".repeat(DECK_BYTE_LIMIT / 2) };
+  const write = vi.spyOn(storage, "write");
+  await expect(repo.save(item, large)).rejects.toThrow(RangeError);
+  await expect(repo.create(large, "large.ttl")).rejects.toThrow(RangeError);
+  await expect(repo.ensure(large, "large.ttl")).rejects.toThrow(RangeError);
+  expect(write).not.toHaveBeenCalled();
+  expect(await repo.read(item.url)).toEqual(item);
+});
+it.each([
+  "response",
+  "follow-up",
+] as const)("orders tied slides consistently with a %s validator", async (etagSource) => {
+  const { repo, storage } = setup();
+  await repo.initialise();
+  const write = storage.write.bind(storage);
+  vi.spyOn(storage, "write").mockImplementationOnce(async (...args) => ({
+    ...(await write(...args)),
+    etagSource,
+  }));
+  const deck = newDeck();
+  const slides = ["z", "b", "a"].map((id) => ({ ...newSlide(id), position: id === "z" ? 1 : 0 }));
+  const item = await repo.create({ ...deck, slides });
+  expect(item.deck.slides.map((s) => s.id)).toEqual(["a", "b", "z"]);
+  expect(item).toEqual(await repo.read(item.url));
+  expect(slides.map((s) => s.id)).toEqual(["z", "b", "a"]);
+});
+it("returns the exact generated text stored under a response validator", async () => {
+  const { repo } = setup();
+  await repo.initialise();
+  const item = await repo.create(newDeck("One\u0000Two"));
+  expect(item.deck.name).toBe("OneTwo");
+  expect(await repo.read(item.url)).toEqual(item);
+});
+it("returns the saved positions and line endings under the new version", async () => {
+  const { repo } = setup();
+  await repo.initialise();
+  const item = await repo.create(newDeck("First\rTitle"));
+  expect(item).toEqual(await repo.read(item.url));
+  const slides = item.deck.slides.map((slide) => ({ ...slide, body: "a\rb", position: 8 }));
+  const saved = await repo.save(item, { ...item.deck, slides });
+  expect(saved.deck.slides[0]).toMatchObject({ position: 0, body: "a\nb" });
+  expect(saved).toEqual(await repo.read(item.url));
+});
+it.each(["create", "repair"])("detects a writer intervening during %s", async (operation) => {
+  const { storage, repo } = setup();
+  await repo.initialise();
+  const name = "race.ttl";
+  if (operation === "repair")
+    await storage.create(repo.container, "", { name, contentType: "text/turtle" });
+  const write = storage.write.bind(storage);
+  vi.spyOn(storage, "write").mockImplementationOnce(async (...args) => {
+    const saved = await write(...args);
+    const other = await write(saved.url, await serializeDeck(saved.url, newDeck("Other")), {
+      contentType: "text/turtle",
+      ifMatch: saved.etag as string,
+    });
+    return { ...other, etagSource: "follow-up" };
+  });
+  await expect(repo.ensure(newDeck("Mine"), name)).rejects.toMatchObject({
+    local: { name: "Mine" },
+    remote: { deck: { name: "Other" } },
+  });
+  expect(await names(repo)).toEqual(["Other"]);
 });
 it("rechecks snapshots when a write returns only a follow-up ETag, and detects an intervening writer", async () => {
   const { repo, storage } = setup();

@@ -243,5 +243,10 @@ export class IndexedDbSessionStore implements SessionStore {
 
 /** Whether a usable IndexedDB exists (browser, non-SSR, not a locked-down env). */
 export function indexedDbAvailable(): boolean {
-  return typeof globalThis.indexedDB !== "undefined";
+  try {
+    return typeof globalThis.indexedDB?.open === "function";
+  } catch {
+    // Browser storage policy can deny access even to the factory getter.
+    return false;
+  }
 }

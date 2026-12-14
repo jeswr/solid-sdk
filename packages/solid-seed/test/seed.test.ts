@@ -53,6 +53,83 @@ function instanceResources() {
 }
 
 describe("pod layouts and modes", () => {
+  it.each([
+    "ensure",
+    "replace",
+  ] as const)("handles existing container conflicts for %s", async (mode) => {
+    const pod = new MemoryPod("https://pod.example");
+    pod.containerPutConflict = true;
+    const layout = {
+      pods: [
+        {
+          account: { target: pod },
+          resources: [{ path: "/folder/", source: { body: "# original" } }],
+        },
+      ],
+    };
+    pod.failNextPut("/folder/", 409);
+    await expect(seedPods({ layout, mode })).rejects.toMatchObject({ cause: { status: 409 } });
+    await seedPods({ layout });
+    await expect(seedPods({ layout, mode: "create" })).rejects.toMatchObject({
+      cause: { status: 409 },
+    });
+    await expect(seedPods({ layout, mode })).resolves.toMatchObject({
+      pods: [{ resources: [{ status: "skipped" }] }],
+    });
+    expect(pod.resources.get("https://pod.example/folder/")?.body).toBe("# original");
+  });
+
+  it.each([
+    "graph",
+    "media type",
+    "instance",
+  ] as const)("rejects incompatible RDF %s before issuing writes", async (kind) => {
+    const pod = new MemoryPod("https://pod.example");
+    const dataset = new Store([
+      quad(
+        EXTERNAL,
+        NAME,
+        literal("Carol"),
+        kind === "graph" ? namedNode("urn:graph") : DataFactory.defaultGraph(),
+      ),
+    ]);
+    const resource = {
+      path: "/test",
+      source: kind === "instance" ? instanceResources()[1].source : { dataset },
+      contentType: kind === "graph" ? "text/turtle" : "application/ld+json",
+    };
+    const layout = {
+      pods: [
+        {
+          account: { target: pod },
+          resources: [{ path: "/first", source: { body: "# first" } }, resource],
+        },
+      ],
+    };
+    await expect(seedPods({ layout, data: generatedData() })).rejects.toThrow(/Turtle/i);
+    expect(pod.requests).toEqual([]);
+  });
+
+  it("orders subjects by code units and accepts a parameterized Turtle type", async () => {
+    const pod = new MemoryPod("https://pod.example");
+    const subjects = ["urn:z", "urn:Z", "urn:a", "urn:A"];
+    const dataset = new Store(subjects.map((s) => quad(namedNode(s), NAME, literal("v"))));
+    const contentType = "Text/Turtle; charset=utf-8";
+    const layout = {
+      pods: [
+        {
+          account: { target: pod },
+          resources: [{ path: "/sorted", source: { dataset }, contentType }],
+        },
+      ],
+    };
+    await seedPods({ layout });
+    const result = pod.resources.get("https://pod.example/sorted");
+    expect(result?.contentType).toBe(contentType);
+    const quads = new Parser({ format: "text/turtle" }).parse(result?.body ?? "");
+    expect(quads.map((q) => q.subject.value)).toEqual(["urn:A", "urn:Z", "urn:a", "urn:z"]);
+  });
+
   it("provisions a multi-pod layout with nested resources and exact content types", async () => {
     const provisioner = new MemoryProvisioner();
     const layout: PodLayout = {

@@ -51,9 +51,9 @@ before(async () => {
   });
 });
 after(async () => {
-  await cid.close();
-  await lws.close();
-  await op.close();
+  await cid?.close();
+  await lws?.close();
+  await op?.close();
 });
 
 function lwsManager(source, options = {}) {

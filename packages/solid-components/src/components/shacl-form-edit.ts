@@ -214,8 +214,21 @@ export class JeswrShaclForm extends LitElement {
   override willUpdate(changed: PropertyValues<this>): void {
     const changedKeys = changed as unknown as Map<string, unknown>;
     if (INPUT_PROPS.some((k) => changedKeys.has(k))) {
+      this.#resetSave();
       void this.#resolve();
     }
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#resetSave();
+  }
+
+  #resetSave(): void {
+    ++this.#saveToken;
+    this.saveStatus = "idle";
+    this.saveErrorMessage = "";
+    this.validationWarning = "";
   }
 
   /**
@@ -299,7 +312,8 @@ export class JeswrShaclForm extends LitElement {
     if (!form) {
       throw new Error("Cannot save: the editable form is not ready (no inner <shacl-form>).");
     }
-    if (!this.mergeSave) {
+    const mergeSave = this.mergeSave;
+    if (!mergeSave) {
       throw new Error(
         "Cannot save: no `mergeSave` callback is set. The editable form refuses a naive write " +
           "(it would drop triples outside the shape + break dual-predicate compat). Use a " +
@@ -307,29 +321,28 @@ export class JeswrShaclForm extends LitElement {
       );
     }
 
-    // Read the edited shaped-node graph (the form's delta — only the shape's triples).
-    const formGraph = form.toRDF();
-
-    // ADVISORY client validation — surfaces a warning, NEVER gates the save. Client
-    // SHACL is UX, not authz (the server's WAC + SHACL are authoritative). A
-    // validate() throw is itself non-fatal (we still save).
-    let conforms = true;
-    try {
-      const report = await form.validate(true);
-      conforms = report.conforms;
-      this.validationWarning = report.conforms
-        ? ""
-        : "Some fields don't satisfy the shape. Saving anyway (validation is advisory).";
-    } catch {
-      // A validation engine error is advisory too — do not block the save.
-      this.validationWarning = "";
-    }
-
     const token = ++this.#saveToken;
     this.saveStatus = "saving";
     this.saveErrorMessage = "";
+    this.validationWarning = "";
     try {
-      await this.mergeSave(formGraph);
+      const formGraph = form.toRDF();
+      let conforms = true;
+      try {
+        conforms = (await form.validate(true)).conforms;
+      } catch {
+        // Validation is advisory. A validator failure does not block a save.
+      }
+      if (token !== this.#saveToken) return false;
+      if (mergeSave !== this.mergeSave) {
+        this.#resetSave();
+        return false;
+      }
+      if (!conforms) {
+        this.validationWarning =
+          "Some fields don't satisfy the shape. Saving anyway (validation is advisory).";
+      }
+      await mergeSave.call(this, formGraph);
       if (token !== this.#saveToken) return true; // a newer save superseded us.
       this.saveStatus = "saved";
       this.#emit("jeswr-save", { formGraph, conforms });

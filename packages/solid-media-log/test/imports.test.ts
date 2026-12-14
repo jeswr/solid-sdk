@@ -15,6 +15,15 @@ import {
 const lb = "Name,Year,Watched Date,Rating,Review,Rewatch,Letterboxd URI\n";
 const gr =
   "Title,Author,Exclusive Shelf,My Rating,Date Read,Read Count,Book Id,Original Publication Year,Year Published,My Review\n";
+it("deduplicates abandoned rows without suppressing a later read of the same book", () => {
+  const result = parseGoodreadsCsv(
+    "Title,Author,Exclusive Shelf,Book Id,Date Read\nA,B,dnf,42,\nA,B,dnf,42,\nA,B,read,42,2026/2/5",
+  );
+  expect(result.entries.map(({ status }) => status)).toEqual(["abandoned", "finished"]);
+  const pending = { title: "A", kind: "book", status: "in-progress", creator: "B" } as const;
+  const index = mediaImportIndex([pending, { ...pending, status: "abandoned" }]);
+  expect(index.completionTarget({ ...pending, status: "finished" })).toBe(pending);
+});
 describe("Letterboxd CSV", () => {
   it("reads quoted commas, quotes, multiline review, BOM and CRLF", () => {
     const result = parseLetterboxdCsv(

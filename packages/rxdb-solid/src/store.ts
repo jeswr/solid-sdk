@@ -139,6 +139,8 @@ const DOC_SUFFIX = ".json";
  * {@link META_RESOURCE_NAME}).
  */
 export function keyToResourceName(key: string): string {
+  // TextEncoder silently replaces lone surrogates with U+FFFD, aliasing keys.
+  if (/[\uD800-\uDFFF]/u.test(key)) throw new TypeError("[rxdb-solid] invalid Unicode key");
   const bytes = new TextEncoder().encode(key);
   let out = "";
   for (const b of bytes) {
@@ -193,7 +195,7 @@ export function resourceNameToKey(name: string): string {
       bytes.push(code);
     }
   }
-  return new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(bytes));
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(new Uint8Array(bytes));
 }
 
 /** True iff `name` is the metadata resource name (never a document). */

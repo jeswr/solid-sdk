@@ -7,11 +7,10 @@
  */
 "use client";
 import { type MealContext, MEAL_CONTEXTS } from "@jeswr/solid-health-diary";
-import { useState } from "react";
-import { podErrorMessage } from "@/lib/pod/errors";
+import { useId, useState } from "react";
 import { useDiaryActions } from "@/lib/session/use-diary-actions";
 
-type Phase = "idle" | "saving" | "saved" | "error";
+import { useLogStatus } from "./use-log-status";
 
 export function ManualMeal({
   onLogged,
@@ -20,12 +19,12 @@ export function ManualMeal({
   onLogged?: () => void;
   initialName?: string;
 }) {
+  const itemId = useId();
   const { logMeal } = useDiaryActions();
   const [items, setItems] = useState<string[]>(initialName ? [initialName] : []);
   const [draft, setDraft] = useState("");
   const [context, setContext] = useState<MealContext>("home");
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { phase, message, save, reset } = useLogStatus();
 
   function addDraft() {
     const name = draft.trim();
@@ -36,29 +35,25 @@ export function ManualMeal({
 
   async function log() {
     const names = draft.trim() ? [...items, draft.trim()] : items;
-    if (names.length === 0) return;
-    setPhase("saving");
-    setErrorMsg(null);
-    try {
-      const { syncing } = await logMeal({
+    if (phase === "saving" || names.length === 0) return;
+    await save(
+      () => logMeal({
         items: names.map((name) => ({ name, sourceConfidence: "manual" as const })),
         context,
-      });
-      setPhase("saved");
-      setItems([]);
-      setDraft("");
-      onLogged?.();
-      await syncing;
-    } catch (err) {
-      setPhase("error");
-      setErrorMsg(podErrorMessage(err));
-    }
+      }),
+      () => {
+        setItems([]);
+        setDraft("");
+        onLogged?.();
+      },
+    );
   }
 
   return (
     <form
       className="manual-meal"
       aria-label="Log a meal by hand"
+      onChange={reset}
       onSubmit={(e) => {
         e.preventDefault();
         void log();
@@ -72,7 +67,11 @@ export function ManualMeal({
               <button
                 type="button"
                 aria-label={`Remove ${name}`}
-                onClick={() => setItems((xs) => xs.filter((_, j) => j !== i))}
+                disabled={phase === "saving"}
+                onClick={() => {
+                  reset();
+                  setItems((xs) => xs.filter((_, j) => j !== i));
+                }}
               >
                 ×
               </button>
@@ -81,20 +80,21 @@ export function ManualMeal({
         </ul>
       ) : null}
       <div className="manual-meal__add">
-        <label htmlFor="item-name">Food / drink</label>
+        <label htmlFor={itemId}>Food / drink</label>
         <input
-          id="item-name"
+          id={itemId}
+          disabled={phase === "saving"}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="e.g. porridge with oat milk"
         />
-        <button type="button" className="btn" onClick={addDraft} disabled={!draft.trim()}>
+        <button type="button" className="btn" onClick={addDraft} disabled={phase === "saving" || !draft.trim()}>
           Add another
         </button>
       </div>
       <label className="manual-meal__context">
         Where?
-        <select value={context} onChange={(e) => setContext(e.target.value as MealContext)}>
+        <select disabled={phase === "saving"} value={context} onChange={(e) => setContext(e.target.value as MealContext)}>
           {MEAL_CONTEXTS.map((c) => (
             <option key={c} value={c}>
               {c}
@@ -109,9 +109,7 @@ export function ManualMeal({
       >
         {phase === "saving" ? "Saving…" : phase === "saved" ? "Saved ✓" : "Ate it now"}
       </button>
-      <span aria-live="polite" className="manual-meal__status">
-        {phase === "saved" ? "Saved to your pod" : phase === "error" ? `Couldn't sync: ${errorMsg} (will retry)` : ""}
-      </span>
+      <span role={phase === "error" ? "alert" : "status"} className="manual-meal__status">{message}</span>
     </form>
   );
 }

@@ -280,7 +280,7 @@ export function sparqLwsTarget(env: NodeJS.ProcessEnv = process.env): Conformanc
         };
         const ownerAuth = await login(owner);
         const session = recordingSession("sparq-lws", ownerAuth.fetch);
-        const { storage } = await createPodClient({
+        const { storage, description } = await createPodClient({
           fetch: session.fetch,
           storage: root,
           capabilities: createMemoryCache(),
@@ -289,13 +289,14 @@ export function sparqLwsTarget(env: NodeJS.ProcessEnv = process.env): Conformanc
           root,
           webId: owner.documentUrl,
           storage,
+          description,
           ...session,
           serviceEndpoints: {
             trash: `${root}.trash/`,
             versioning: `${root}.versions/?resource={resource}`,
             // LWS mode serves webhook subscriptions only (sparq-lws-core, `/.lws/subscriptions/`).
             notifications: `${base}.lws/subscriptions/`,
-            realtimeCollab: `${root}.sync/`,
+            realtimeCollab: `${root}.sync/tickets`,
             sparql: `${root}sparql`,
           },
           claims: { protocol: "lws" },

@@ -72,6 +72,8 @@ ontology (OWL/RDFS) + SHACL profile + codegen config
   safe integer (integer bounds compile to guards the runtime compares by exact value);
   fidelity requires its config provenance. Unconfigured
   fields keep the number mapping and byte-identical output.
+- Each flat entity must refer to a canonical NodeShape target. The name `Entity` is
+  reserved because the generated wrapper would shadow the runtime's `EntityWrapper`.
 - **Closed config keys:** `codegen.config.json` is a closed vocabulary. An unknown key at the
   top level (other than `$comment`), on an entity, subject, composite node or field config
   throws before generation, so a misspelt `"decimals": "exact"` cannot silently fall back to

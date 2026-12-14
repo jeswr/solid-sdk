@@ -38,6 +38,7 @@ import { applyJsonPatch, type JsonPatchError } from "./json-patch.js";
 import {
   applyQuadPatch,
   mediaType,
+  RDF_WRITE_FORMATS,
   type RdfPatchError,
   serializeQuads,
   TRIPLE_FORMATS,
@@ -803,7 +804,7 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
 
     async writeRdf(url, dataset, opts) {
       const contentType = opts?.contentType ?? "text/turtle";
-      if (contentType !== "application/ld+json" && !WRITABLE_RDF.has(contentType)) {
+      if (!RDF_WRITE_FORMATS.has(contentType)) {
         throw fail("unsupported", "PUT", url, null, {
           feature: "rdfConneg",
           message: `Serialising ${contentType} is not supported; use text/turtle`,

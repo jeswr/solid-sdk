@@ -135,6 +135,7 @@ export function mountAccountSurface(els: AccountSurfaceElements): MountedAccount
   // A monotonic generation token: each refresh() bumps + captures its own value so a slower
   // in-flight refresh resolving AFTER a newer one cannot apply a stale view.
   let refreshGeneration = 0;
+  let cleaned = false;
 
   /**
    * Show the signed-out surface with the panel reset to the login prompt. Builds a fresh
@@ -182,6 +183,7 @@ export function mountAccountSurface(els: AccountSurfaceElements): MountedAccount
    * refresh cannot apply an outdated view.
    */
   async function refresh(): Promise<void> {
+    if (cleaned) return;
     const generation = ++refreshGeneration;
     const state = await send<SessionState>({ type: 'SOLID_GET_STATE' });
     if (generation !== refreshGeneration) return; // a newer refresh superseded this one
@@ -253,7 +255,6 @@ export function mountAccountSurface(els: AccountSurfaceElements): MountedAccount
   show('busy');
   void refresh();
 
-  let cleaned = false;
   const cleanup = (): void => {
     if (cleaned) return; // idempotent
     cleaned = true;

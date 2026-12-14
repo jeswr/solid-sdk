@@ -137,6 +137,11 @@ raw causes, which can contain credentials in their stacks or custom properties.
 
 `maxBytes` and `maxRedirects` must be finite non-negative integers; `timeoutMs` must be
 finite and positive. Invalid limits throw `TypeError` at construction.
+If the caller aborts or the deadline expires while waiting for response headers, the
+guard rejects with `SsrfError` even when the transport ignores its signal. The message
+distinguishes caller cancellation from a timeout. The guard cancels any response body
+that arrives late on a best-effort basis.
+
 The bare `createPinningDispatcher` accepts `PinningDispatcherOptions`: only
 `allowLoopback`, `resolveAll`, and `ca`. Existing `NodePinningOptions` values remain
 assignable, but any defined unsupported option throws `TypeError`. Use

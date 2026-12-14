@@ -1,12 +1,15 @@
 // AUTHORED-BY Codex GPT-6
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { quoteAndroidShell } from "../e2e/checks.ts";
 import {
   CLIENT_ID,
   checkPrivateRead,
   checkShare,
+  checkShareSlices,
   isCssClientDocumentRead,
   type LoginEvidence,
   ORIGIN,
@@ -54,6 +57,7 @@ describe("real-suite authentication evidence", () => {
     expect(checkPrivateRead({} as LoginEvidence, 401, body, body)).toHaveLength(5);
   });
   test("partial, running, deferred and timed-out reports never pass", () => {
+    expect(REAL_SUITE_STEPS).toBe(14);
     const passed = Array.from({ length: REAL_SUITE_STEPS }, () => ({ status: "passed" }));
     expect(reportStatus(passed)).toBe("passed");
     expect(reportStatus([])).toBe("failed");
@@ -64,17 +68,39 @@ describe("real-suite authentication evidence", () => {
 });
 
 describe("real Android share intents and DOM observations", () => {
+  test("requires the exact bounded prefix and short EOF read from native intake", () => {
+    const source = Buffer.from("0123456789abcdefghijklmnopqrstuv");
+    const head = { data: Buffer.from("0123456789abcdef").toString("base64"), eof: false };
+    const tail = { data: Buffer.from("stuv").toString("base64"), eof: true };
+    expect(checkShareSlices(source, { head, tail })).toEqual([]);
+    for (const change of [
+      { head: { ...head, eof: true } },
+      { head: { ...head, data: source.toString("base64") } },
+      { tail: { ...tail, data: head.data } },
+      { tail: { ...tail, eof: false } },
+      { tail: {} },
+    ])
+      expect(checkShareSlices(source, { head, tail, ...change })).toHaveLength(1);
+  });
   test("preserves text as a single shell argument", () => {
     const text = "quotes ' \" & $literal; `command`";
     const args = sendIntent(text);
     expect(args[args.indexOf("android.intent.extra.TEXT") + 1]).toBe(text);
     // A POSIX shell (the device runs `adb shell` through one) splits the quoted command line back
     // into exactly these arguments, with no expansion (sst-xwv4).
-    const parsed = execFileSync("sh", [
-      "-c",
-      `printf '%s\\0' ${args.map(quoteAndroidShell).join(" ")}`,
-    ]).toString("utf8");
-    expect(parsed.split("\0").slice(0, -1)).toEqual(args);
+    // A normal file also works on hosts where Node's child-process pipes require a socket.
+    const dir = mkdtempSync(join(tmpdir(), "mobile-shell-"));
+    try {
+      const output = join(dir, "argv");
+      execFileSync(
+        "sh",
+        ["-c", `printf '%s\\0' ${args.map(quoteAndroidShell).join(" ")} > "$1"`, "sh", output],
+        { stdio: "inherit" },
+      );
+      expect(readFileSync(output, "utf8").split("\0").slice(0, -1)).toEqual(args);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
     expect(args).toContain("android.intent.action.SEND");
     expect(args).not.toContain("--eu");
   });

@@ -58,6 +58,7 @@ describe("key sanitisation — keyToResourceName / resourceNameToKey", () => {
     "\u0000", // a real NUL byte (escape, not a literal NUL in source)
     "日本語",
     "emoji-🔥-key",
+    "\uFEFFalpha",
     ".",
     ".leading-dot",
     "trailing-dot.",
@@ -111,6 +112,13 @@ describe("key sanitisation — keyToResourceName / resourceNameToKey", () => {
     expect(() => resourceNameToKey("foo")).toThrow(/document resource name/);
     expect(() => resourceNameToKey("doc._GG.json")).toThrow(/malformed escape/);
     expect(() => resourceNameToKey("doc.has space.json")).toThrow(/unexpected character/);
+  });
+
+  it("rejects malformed Unicode instead of mapping distinct keys to the replacement character", () => {
+    expect(() => keyToResourceName("\uD800")).toThrow(TypeError);
+    expect(() => keyToResourceName("\uDFFF")).toThrow(TypeError);
+    expect(() => resourceNameToKey("doc._FF.json")).toThrow(TypeError);
+    expect(resourceNameToKey("doc._EF_BF_BD.json")).toBe("\uFFFD");
   });
 });
 

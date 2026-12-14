@@ -44,6 +44,8 @@ export interface FieldDescriptor {
   message?: string;
   /** sh:class, checked against the response data graph. */
   hasClass?: string;
+  /** A nested sh:node link that explicitly requires sh:nodeKind sh:IRI. */
+  iriOnly?: true;
   /** `dash:singleLine true`: text values containing CR or LF are rejected on write and dropped on read. */
   singleLine?: true;
 }

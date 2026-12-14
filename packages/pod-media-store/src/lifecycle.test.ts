@@ -602,7 +602,7 @@ describe.each(["solid", "lws"] as const)("odd storage behaviour (%s)", (protocol
     });
   });
 
-  it("falls back to If-Match * when the create response carries no usable ETag", async () => {
+  it("recovers a validator when the create response carries no usable ETag", async () => {
     const h = await harness(
       protocol,
       {},
@@ -653,10 +653,28 @@ describe("LWS parent lookups", () => {
       kind: "container",
       name: "nested",
     });
-    expect(await h.store.get(nested.url)).toEqual({
+    let cancelled = false;
+    const store = await h.reopen({
+      storage: intercept(
+        h.storage,
+        () => {},
+        ({ method }, result) => {
+          if (method === "read")
+            Object.assign(result as object, {
+              body: new ReadableStream({
+                cancel: () => {
+                  cancelled = true;
+                },
+              }),
+            });
+        },
+      ),
+    });
+    expect(await store.get(nested.url)).toEqual({
       ok: false,
       error: { kind: "failed", reason: "not-a-document" },
     });
+    expect(cancelled).toBe(true);
   });
 
   it("resume survives a failing containment proof and an abort mid-way", async () => {

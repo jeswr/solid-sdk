@@ -736,6 +736,43 @@ describe("onIgnored", () => {
     }
   });
 
+  test("an async log failure does not escape or block the next callback", async () => {
+    const fake = fakeHost();
+    const reasons: IgnoredReason[] = [];
+    const onIgnored = async (reason: IgnoredReason) => {
+      reasons.push(reason);
+      throw new Error("log failed");
+    };
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const session = createDesktopAuthSession({ host: fake.host, ...timers(), onIgnored });
+      const result = session.authenticate({ url: authorizationUrl(), callbackScheme: SCHEME });
+      await flush();
+      fake.deliver(["not a url", callback()]);
+      await expect(result).resolves.toEqual({ url: callback() });
+      expect(reasons).toEqual(["not-a-url"]);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  test("stops reporting the batch when the hook cancels", async () => {
+    const fake = fakeHost();
+    const onIgnored = vi.fn(() => {
+      void session.cancel();
+    });
+    const session = createDesktopAuthSession({ host: fake.host, ...timers(), onIgnored });
+    const result = session.authenticate({ url: authorizationUrl(), callbackScheme: SCHEME });
+    await flush();
+    fake.deliver(["first", "second", callback()]);
+    await expect(result).rejects.toMatchObject({ code: USER_CANCELLED });
+    expect(onIgnored).toHaveBeenCalledOnce();
+    expect(fake.unlisten).toHaveBeenCalledOnce();
+  });
+
   test("swallows a throwing hook and keeps waiting", async () => {
     const fake = fakeHost();
     const session = createDesktopAuthSession({

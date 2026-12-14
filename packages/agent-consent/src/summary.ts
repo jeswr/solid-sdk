@@ -6,6 +6,7 @@
  */
 import { formatMoney, type Money } from "./money.js";
 import type { RuleScope, SpendingRule } from "./rules.js";
+import type { SpendCheck } from "./spend.js";
 import type { RuleDraft } from "./types.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -26,6 +27,14 @@ function where(scope: RuleScope): string {
 }
 
 type Describable = Pick<SpendingRule, "kind" | "limit" | "period" | "scope">;
+
+/** The limit that triggered this request may be a cap within a larger budget. */
+export function exceededLimit(spend: Extract<SpendCheck, { outcome: "exceeds" }>): Describable {
+  const rule = spend.usage.rule;
+  return spend.reason === "per-purchase-cap" && rule.perPurchaseMax
+    ? { kind: "per-purchase", scope: rule.scope, limit: rule.perPurchaseMax }
+    : rule;
+}
 
 /** Short name of a rule: "your $100 a month at Stride & Co". */
 export function describeRule(rule: Describable): string {

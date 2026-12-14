@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
-import { createRxDatabase, type RxCollection, type WithDeleted } from "rxdb";
+import { addRxPlugin, createRxDatabase, type RxCollection, type WithDeleted } from "rxdb";
+import { RxDBAttachmentsPlugin } from "rxdb/plugins/attachments";
 import { getRxStorageMemory } from "rxdb/plugins/storage-memory";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { replicateSolid, type SolidReplicationOptions } from "./replication.js";
@@ -36,13 +37,16 @@ const schema = {
 // Track every created database so we can tear them down (memory storage is global).
 const dbs: { remove(): Promise<unknown> }[] = [];
 
-async function makeCollection(): Promise<RxCollection<Item>> {
+async function makeCollection(attachments = false): Promise<RxCollection<Item>> {
   const db = await createRxDatabase({
+    multiInstance: false, // Each replica has its own in-memory database.
     name: `rxdbsolid${Math.random().toString(36).slice(2)}`,
     storage: getRxStorageMemory(),
   });
   dbs.push(db);
-  const cols = await db.addCollections({ items: { schema } });
+  const cols = await db.addCollections({
+    items: { schema: attachments ? { ...schema, attachments: {} } : schema },
+  });
   return cols.items as unknown as RxCollection<Item>;
 }
 
@@ -68,6 +72,23 @@ afterEach(async () => {
 });
 
 describe("1. round-trip — push then a fresh collection pulls the same docs", () => {
+  it("pushes attachment-only edits to an existing document", async () => {
+    addRxPlugin(RxDBAttachmentsPlugin);
+    const pod = makePod(CONTAINER);
+    const collection = await makeCollection(true);
+    const doc = await collection.insert({ id: "a", title: "First", n: 1 });
+    await replicateOnce(collection, pod);
+    await doc.putAttachmentBase64({ id: "photo", data: "YWJj", type: "text/plain", length: 3 });
+    await replicateOnce(collection, pod);
+    const remote = pod.store.get(CONTAINER + keyToResourceName("a"));
+    expect(JSON.parse(new TextDecoder().decode(remote?.body)).doc._attachments.photo).toMatchObject(
+      {
+        type: "text/plain",
+        data: "YWJj",
+      },
+    );
+  });
+
   it("syncs inserted documents to the pod and back into a fresh collection", async () => {
     const pod = makePod(CONTAINER);
     const c1 = await makeCollection();
@@ -281,6 +302,63 @@ describe("6. key sanitisation — adversarial primary keys replicate end-to-end"
 });
 
 describe("conflict detection delegates to RxDB's conflictHandler", () => {
+  it.each([
+    "corrupt",
+    "wrong key",
+    "no ETag",
+    "wildcard ETag",
+    "weak ETag",
+  ])("retries a push when the stored master has %s", async (fault) => {
+    const pod = makePod(CONTAINER);
+    const collection = await makeCollection();
+    const item = { id: "a", title: "First", n: 1 };
+    await collection.insert(item);
+    await replicateOnce(collection, pod);
+    const url = CONTAINER + keyToResourceName(item.id);
+    const edit = { ...item, title: "Retain this edit" };
+    await collection.upsert(edit);
+    let broken = true;
+    const replication = replicateSolid<Item>({
+      collection,
+      container: CONTAINER,
+      live: false,
+      retryTime: 25,
+      fetch: async (input, init) => {
+        const res = await pod.fetchImpl(input, init);
+        if (broken && String(input) === url && (init?.method ?? "GET") === "GET") {
+          if (fault === "no ETag") {
+            res.headers.delete("etag");
+          } else if (fault === "wildcard ETag" || fault === "weak ETag") {
+            res.headers.set("etag", fault === "wildcard ETag" ? "*" : 'W/"old"');
+          } else {
+            const other = withDeleted({ ...item, id: "b" }, false);
+            return new Response(fault === "corrupt" ? "{" : JSON.stringify({ v: 1, doc: other }), {
+              headers: res.headers,
+            });
+          }
+        }
+        return res;
+      },
+    });
+    const errors = vi.fn();
+    const subscription = replication.error$.subscribe(errors);
+    try {
+      await vi.waitFor(() => expect(errors).toHaveBeenCalled());
+      expect(errors.mock.calls[0]?.[0]).toMatchObject({ code: "RC_PUSH" });
+      expect((await collection.findOne(item.id).exec())?.toJSON()).toEqual(edit);
+      expect(pod.calls.putCount).toBe(2);
+      broken = false;
+      await replication.awaitInitialReplication();
+      expect(JSON.parse(new TextDecoder().decode(pod.store.get(url)?.body)).doc).toEqual(
+        withDeleted(edit, false),
+      );
+    } finally {
+      broken = false;
+      subscription.unsubscribe();
+      await replication.cancel();
+    }
+  });
+
   it("reports a missing-parent create conflict and retries without deleting the local insert", async () => {
     const pod = makePod(CONTAINER);
     let parentExists = false;
@@ -368,7 +446,7 @@ describe("concurrency — the conditional write closes the read-then-write race 
   function racingPod() {
     const data = new Map<string, { body: string; ct: string; etag: string }>();
     let seq = 0;
-    const calls = { getCount: 0, putCount: 0, deleteCount: 0, otherCount: 0 };
+    const calls = { getCount: 0, putCount: 0, deleteCount: 0, otherCount: 0, staleWrites: 0 };
     // After the handler reads `raceOn` (a doc resource), the next time it is GET
     // we mutate it once (a concurrent writer landing in the race window).
     let raceArmedFor: string | null = null;
@@ -399,7 +477,9 @@ describe("concurrency — the conditional write closes the read-then-write race 
         // just-read resource, bumping its ETag so our pending if-match goes stale.
         if (raceArmedFor === url && e) {
           raceArmedFor = null;
-          data.set(url, { ...e, etag: `"e${++seq}"`, body: e.body });
+          const winner = JSON.parse(e.body);
+          winner.doc.n = 3;
+          data.set(url, { ...e, etag: `"e${++seq}"`, body: JSON.stringify(winner) });
         }
         return resp;
       }
@@ -408,6 +488,7 @@ describe("concurrency — the conditional write closes the read-then-write race 
         const existing = data.get(url);
         if (h.get("if-none-match") === "*" && existing) return new Response(null, { status: 412 });
         if (h.has("if-match") && (!existing || existing.etag !== h.get("if-match"))) {
+          calls.staleWrites++;
           return new Response(null, { status: 412 });
         }
         const etag = `"e${++seq}"`;
@@ -456,12 +537,123 @@ describe("concurrency — the conditional write closes the read-then-write race 
     // The raced (stale if-match) write was rejected, so the body is not the naive
     // n=2 overwrite that a non-conditional put would have produced in that window.
     expect(JSON.parse(beforeBody ?? "{}").doc.n).toBe(1);
-    // After reconciliation the value is a DEFINED converged state (not lost).
-    expect(typeof JSON.parse(afterBody ?? "{}").doc.n).toBe("number");
+    expect(pod.calls.staleWrites).toBe(1);
+    expect(JSON.parse(afterBody ?? "{}").doc.n).toBe(3);
+    expect((await b.findOne("z").exec())?.n).toBe(3);
   });
 });
 
 describe("durability — an orphaned document (written but unindexed) is self-healed (Finding B)", () => {
+  it.each([
+    "{",
+    '{"v":1,"index":{"doc.a.json":9},"counter":1}',
+    '{"v":1,"index":[],"counter":2}',
+    '{"v":1,"index":{},"counter":9007199254740991}',
+  ])("keeps invalid metadata intact until repaired (%s)", async (badMeta) => {
+    const pod = makePod(CONTAINER);
+    const collection = await makeCollection();
+    const store = new SolidDocStore({ container: CONTAINER, fetch: pod.fetchImpl });
+    await store.putDoc("meta.json", badMeta, "application/json");
+    await collection.insert({ id: "new", title: "Pending", n: 2 });
+    const replication = replicateSolid<Item>({
+      collection,
+      container: CONTAINER,
+      fetch: pod.fetchImpl,
+      live: false,
+      retryTime: 25,
+    });
+    const errors = vi.fn();
+    const subscription = replication.error$.subscribe(errors);
+    try {
+      await vi.waitFor(() => expect(errors).toHaveBeenCalled());
+      expect((await store.getDoc("meta.json"))?.body).toBe(badMeta);
+      await store.putDoc(
+        "meta.json",
+        JSON.stringify({ v: 1, counter: 10, index: {} }),
+        "application/json",
+      );
+      await replication.awaitInitialReplication();
+      const restored = JSON.parse((await store.getDoc("meta.json"))?.body ?? "{}");
+      expect(restored.index["doc.new.json"]).toBe(11);
+    } finally {
+      subscription.unsubscribe();
+      await replication.cancel();
+    }
+  });
+
+  it("does not attempt to create existing metadata with a missing ETag", async () => {
+    const pod = makePod(CONTAINER);
+    const writer = await makeCollection();
+    await writer.insert({ id: "a", title: "First", n: 1 });
+    await replicateOnce(writer, pod);
+    await writer.upsert({ id: "a", title: "Next", n: 2 });
+    let broken = true;
+    let docWrites = 0;
+    let metaWrites = 0;
+    const replication = replicateSolid<Item>({
+      collection: writer,
+      container: CONTAINER,
+      live: false,
+      retryTime: 25,
+      fetch: async (input, init) => {
+        const res = await pod.fetchImpl(input, init);
+        if (String(input) === `${CONTAINER}meta.json`) {
+          if (init?.method === "PUT") metaWrites++;
+          else if (broken) res.headers.delete("etag");
+        } else if (init?.method === "PUT") docWrites++;
+        return res;
+      },
+    });
+    const errors = vi.fn();
+    const subscription = replication.error$.subscribe(errors);
+    try {
+      await vi.waitFor(() => expect(errors).toHaveBeenCalled());
+      expect(metaWrites).toBe(0);
+      broken = false;
+      await replication.awaitInitialReplication();
+      expect(metaWrites).toBe(1);
+      expect(docWrites).toBe(1);
+    } finally {
+      broken = false;
+      subscription.unsubscribe();
+      await replication.cancel();
+    }
+  });
+
+  it.each([
+    "insert",
+    "edit",
+  ])("repairs the index on retry of a partially committed %s", async (operation) => {
+    const pod = makePod(CONTAINER);
+    const writer = await makeCollection();
+    const reader = await makeCollection();
+    if (operation === "edit") {
+      await writer.insert({ id: "a", title: "Original", n: 1 });
+      await replicateOnce(writer, pod);
+      await replicateOnce(reader, pod);
+      expect((await reader.findOne("a").exec())?.n).toBe(1);
+    }
+    const update = { id: "a", title: "Updated", n: 2 };
+    await writer.upsert(update);
+    let metaAttempts = 0;
+    let bodyWrites = 0;
+    await replicateOnce(writer, pod, {
+      retryTime: 25,
+      fetch: async (input, init) => {
+        if (init?.method === "PUT") {
+          if (String(input) === `${CONTAINER}meta.json`) {
+            if (++metaAttempts === 1) return new Response(null, { status: 503 });
+          } else bodyWrites++;
+        }
+        return pod.fetchImpl(input, init);
+      },
+    });
+    await replicateOnce(reader, pod);
+    expect(bodyWrites).toBe(1);
+    expect(metaAttempts).toBe(2);
+    expect((await reader.findOne("a").exec())?.toJSON()).toEqual(update);
+  });
+
   it("re-indexes a document present on the pod but missing from the metadata index", async () => {
     const pod = makePod(CONTAINER);
     const store = new SolidDocStore({ container: CONTAINER, fetch: pod.fetchImpl });

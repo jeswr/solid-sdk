@@ -91,7 +91,9 @@ test('add two local profiles, switch default across surfaces and manage them by 
     await context.clearCookies();
     await surface.getByRole('button', { name: 'Add account', exact: true }).focus();
     await surface.keyboard.press('Enter');
-    const input = surface.getByRole('textbox', { name: 'Account ID', exact: true });
+    const input = surface
+      .getByRole('form', { name: 'Add account' })
+      .getByRole('textbox', { name: 'Account ID', exact: true });
     await expect(input).toBeFocused();
     await checkAccessibility(surface);
     await input.fill(webId);

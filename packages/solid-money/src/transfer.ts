@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 
+import { DataFactory } from "n3";
 import { type MoneyDocument, putTransaction, V } from "./rdf.js";
 import type { Money } from "./types.js";
 import { instant, iri, validateMoney } from "./validation.js";
@@ -30,11 +31,13 @@ export function createTransfer(
   };
   const debit = { ...shared, id: `${id}-debit`, account: from, amount: `-${money.amount}` };
   const credit = { ...shared, id: `${id}-credit`, account: to, amount: money.amount };
-  if (document.node(debit.id).types.size || document.node(credit.id).types.size)
+  // An untyped record can still have data. Reserve both IDs before writing either leg.
+  const legs = [debit, credit];
+  if (legs.some((leg) => document.dataset.match(DataFactory.namedNode(leg.id)).size > 0))
     throw new TypeError("Transfer already exists");
-  for (const value of [debit, credit]) {
+  for (const value of legs) {
     putTransaction(document, value);
     document.node(value.id).types.add(V.transferClass);
   }
-  return [debit, credit];
+  return legs;
 }

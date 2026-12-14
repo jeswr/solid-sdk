@@ -9,7 +9,7 @@ import { createSessionVault } from "./vault.js";
 
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof fs>();
-  return { ...actual, open: vi.fn(actual.open) };
+  return { ...actual, open: vi.fn(actual.open), rm: vi.fn(actual.rm) };
 });
 
 import { FileVaultStore, KvVaultStore, MemoryVaultStore } from "./vault-stores.js";
@@ -150,6 +150,22 @@ describe("authenticated session vault", () => {
 });
 
 describe("file ciphertext store", () => {
+  it("still releases the file lock if temporary cleanup fails", async () => {
+    const directory = await fs.mkdtemp(join(tmpdir(), "mcp-vault-"));
+    try {
+      const store = new FileVaultStore(directory);
+      const cleanup = vi.mocked(fs.rm).mockRejectedValueOnce(new Error("cleanup failed"));
+      await expect(store.compareAndSwap("id", undefined, "first")).rejects.toThrow(
+        "cleanup failed",
+      );
+      expect(cleanup).toHaveBeenCalledWith(expect.stringMatching(/\.tmp$/), { force: true });
+      expect((await fs.readdir(directory)).filter((name) => name.endsWith(".lock"))).toEqual([]);
+      expect(await store.compareAndSwap("id", "first", "second")).toBe(true);
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("persists across instances, restricts modes, hashes paths and handles CAS contention", async () => {
     const directory = await fs.mkdtemp(join(tmpdir(), "mcp-vault-"));
     try {
@@ -263,8 +279,12 @@ describe("Upstash REST ciphertext store", () => {
       fetcher.mockResolvedValueOnce(Response.json(body));
       await expect(store.get("id")).rejects.toThrow("Vault KV request failed");
     }
-    fetcher.mockResolvedValueOnce(new Response("fixture-private-error", { status: 302 }));
+    const cancel = vi.fn(async () => {
+      throw new Error("cleanup failed");
+    });
+    fetcher.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 302 }));
     await expect(store.get("id")).rejects.toThrow("Vault KV request failed");
+    expect(cancel).toHaveBeenCalledOnce();
     fetcher.mockResolvedValueOnce(Response.json({ result: {} }));
     await expect(store.get("id")).rejects.toThrow("Invalid vault KV result");
     fetcher.mockResolvedValueOnce(Response.json({ result: 2 }));

@@ -12,6 +12,10 @@ export const PRESENTATION_CLASS = "http://schema.org/PresentationDigitalDocument
 
 /** Repeated children cannot be composite projections. Each is still a generated entity. */
 export function buildDeck(resource: string, input: Deck): Store {
+  return prepareDeck(resource, input).store;
+}
+/** Keep the projection validated by the builder for repository receipts. */
+export function prepareDeck(resource: string, input: Deck) {
   const deck = normaliseLineEndings(input);
   const urls = deck.slides.map((slide) => `${resource}#slide-${encodeURIComponent(slide.id)}`);
   if (new Set(urls).size !== urls.length) throw new TypeError("Slide identifiers must be unique");
@@ -21,8 +25,9 @@ export function buildDeck(resource: string, input: Deck): Store {
     if (!entities.Slide.parse(urls[index] as string, child)) throw new TypeError("Invalid slide");
     store.addQuads([...child]);
   });
-  if (!parseDeck(resource, store)) throw new TypeError("Invalid presentation");
-  return store;
+  const projected = parseDeck(resource, store);
+  if (!projected) throw new TypeError("Invalid presentation");
+  return { store, deck: projected };
 }
 function parseDeckAt(resource: string, dataset: DatasetCore): Deck | undefined {
   const presentation = entities.Presentation.parse(resource, dataset);

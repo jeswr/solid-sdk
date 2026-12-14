@@ -32,7 +32,7 @@ import { serialize } from "@jeswr/rdf-serialize";
 import { serializePerson } from "@jeswr/solid-task-model/contacts";
 import type { Quad } from "@rdfjs/types";
 import { Store } from "n3";
-import { findComponents, parseComponents } from "./ical.js";
+import { findComponents, getProperty, parseComponents } from "./ical.js";
 import { type MappedContact, type MappedEvent, vcardToContact, veventToEvent } from "./map.js";
 import { type DavAuth, fetchDav } from "./remote.js";
 import { EVENT_PREFIXES } from "./vocab.js";
@@ -42,6 +42,9 @@ export type Conditional = "if-none-match" | "overwrite" | "none";
 
 /** Characters not safe in a resource slug, collapsed to `-`. */
 const UNSAFE_SLUG = /[^a-zA-Z0-9._-]+/g;
+
+/** Exporters may refresh these fields without changing the event itself. */
+const EVENT_REVISION_FIELDS = new Set(["DTSTAMP", "LAST-MODIFIED", "SEQUENCE"]);
 
 /** The outcome of writing one imported item. */
 export interface ImportItemResult {
@@ -59,7 +62,7 @@ export interface ImportItemResult {
 
 /** The aggregate report returned by an import. */
 export interface ImportResult {
-  /** How many items were extracted from the source. */
+  /** How many items were processed, up to and including any failure that stopped the import. */
   readonly total: number;
   /** How many were written successfully (2xx). */
   readonly written: number;
@@ -96,9 +99,10 @@ export interface BaseImportOptions {
   /** Cap on the number of items imported (default unbounded). */
   readonly maxItems?: number;
   /**
-   * When `true`, a per-item write failure is recorded and the import CONTINUES;
-   * when `false` (the default — fail-closed) the import stops on the first write
-   * error and rethrows it after recording the partial report.
+   * Continue after a failed write or duplicate default destination. By default,
+   * stop and return the partial report for duplicates and HTTP failures. Thrown
+   * write errors carry the partial report in `result`. Colliding custom slugs
+   * always reject before any write.
    */
   readonly continueOnError?: boolean;
   /**
@@ -153,7 +157,8 @@ export function defaultEventSlug(event: MappedEvent, index: number): string {
 
 /** A stable, filesystem-safe slug for a contact, derived from its `UID`. */
 export function defaultContactSlug(contact: MappedContact, index: number): string {
-  const seed = contact.uid ?? contact.data.name ?? String(index);
+  void index; // The public callback signature includes the position, but identity is stable across reordering.
+  const seed = contact.uid ?? JSON.stringify(contact.data);
   return `contact-${fnv1a(seed)}.ttl`;
 }
 
@@ -253,14 +258,34 @@ export async function importCalendar(options: ImportCalendarOptions): Promise<Im
     // The subject is the resource `#it` — but we need the slug (from the UID) to
     // mint the URL, so map first with a placeholder subject, then re-key.
     const tmp = veventToEvent(vevent, { subject: "urn:placeholder" });
-    const url = resourceUrl(base, slug(tmp, count));
+    const recurrence = getProperty(vevent, "RECURRENCE-ID");
+    // An override shares its UID with the master. Without any UID, use the source
+    // component rather than the temporary RDF subject or the order of the feed.
+    const seed = !tmp.uid
+      ? JSON.stringify({
+          ...vevent,
+          properties: vevent.properties.filter(({ name }) => !EVENT_REVISION_FIELDS.has(name)),
+        })
+      : recurrence
+        ? JSON.stringify([tmp.uid, recurrence.params.TZID, recurrence.value.trim()])
+        : tmp.uid;
+    const url = resourceUrl(
+      base,
+      slug === defaultEventSlug ? defaultEventSlug({ ...tmp, uid: seed }, count) : slug(tmp, count),
+    );
     const subject = `${url}#it`;
     const mapped = veventToEvent(vevent, { subject });
     prepared.push({ url, serialise: () => eventToTurtle(mapped.quads) });
     count++;
   }
 
-  return runWrite(prepared, writeFetch, conditional, continueOnError);
+  return runWrite(
+    prepared,
+    writeFetch,
+    conditional,
+    continueOnError,
+    slug === defaultEventSlug ? "report" : "reject",
+  );
 }
 
 /**
@@ -305,7 +330,13 @@ export async function importAddressBook(options: ImportAddressBookOptions): Prom
     count++;
   }
 
-  return runWrite(prepared, writeFetch, conditional, continueOnError);
+  return runWrite(
+    prepared,
+    writeFetch,
+    conditional,
+    continueOnError,
+    slug === defaultContactSlug ? "report" : "reject",
+  );
 }
 
 /**
@@ -338,20 +369,34 @@ async function runWrite(
   writeFetch: typeof globalThis.fetch,
   conditional: Conditional,
   continueOnError: boolean,
+  duplicates: "report" | "reject",
 ): Promise<ImportResult> {
   const items: ImportItemResult[] = [];
+  // A custom naming error invalidates the plan. With default names, keep the
+  // first record and report each later collision at its original source index.
+  const firstIndex = new Map<string, number>();
+  const duplicate = "import: duplicate resource destination";
+  for (const [index, { url }] of prepared.entries()) {
+    if (!firstIndex.has(url)) firstIndex.set(url, index);
+    else if (duplicates === "reject") throw new Error(duplicate);
+  }
   let written = 0;
   let failed = 0;
 
-  for (let index = 0; index < prepared.length; index++) {
-    const item = prepared[index];
-    if (!item) continue;
+  for (const [index, item] of prepared.entries()) {
     const { url } = item;
+    if (firstIndex.get(url) !== index) {
+      failed++;
+      items.push({ index, url, written: false, error: duplicate });
+      if (!continueOnError) return { total: index + 1, written, failed, items };
+      continue;
+    }
     try {
       const body = await item.serialise();
       const headers: Record<string, string> = { "content-type": "text/turtle" };
       if (conditional === "if-none-match") headers["if-none-match"] = "*";
       const res = await writeFetch(url, { method: "PUT", headers, body });
+      void res.body?.cancel().catch(() => {});
       const ok = res.status >= 200 && res.status < 300;
       items.push({ index, url, written: ok, status: res.status });
       if (ok) {

@@ -101,9 +101,8 @@ export interface MediaStoreOptions<T, I> {
 
 export interface PutInput<I> {
   /**
-   * A `Blob` or `File` is handed to storage-client as this very instance (never converted to
-   * bytes), so the authenticated fetch can stream it: pass large uploads this way. See the
-   * README, "Large bodies".
+   * A `Blob` or `File` is read once. The store uploads a new Blob from the bytes it hashed.
+   * See the README's discussion of large bodies.
    */
   bytes: Blob | Uint8Array;
   /** Declared type. Not trusted: it must agree with the sniffed type or the put is refused. */
@@ -293,7 +292,7 @@ export interface SweepOptions {
 export interface SweepSummary {
   /** Unreferenced media and abandoned empty descriptions that were removed. */
   deleted: number;
-  /** Unreferenced media left because they are younger than `minAgeMs`. */
+  /** Candidates in readable shards retained due to age, incomplete scans or a safety check. */
   retained: number;
   /** Shards left alone because a description in them could not be read or understood. */
   shardsSkipped: number;
@@ -371,7 +370,8 @@ export interface MediaStore<T, I> {
   withdrawPending(descriptionUrl: string, signal?: AbortSignal): Promise<Result<WithdrawResult>>;
   /**
    * Remove media no description references and empty descriptions a failed put left on LWS,
-   * once they are old enough. A shard whose descriptions cannot all be read is left alone.
+   * once they are old enough. An unreadable description prevents media deletion in every
+   * shard and prevents empty description cleanup in its own shard.
    */
   sweepOrphans(options?: SweepOptions): Promise<Result<SweepSummary>>;
 }

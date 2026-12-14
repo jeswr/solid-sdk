@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # Notification relay
 
@@ -111,7 +112,7 @@ installation IDs are generated as 128-bit hex. Push tokens are nonempty strings 
 characters. The decryption key is a canonical base64url uncompressed P-256 point (65 bytes),
 `authSecret` is canonical base64url (16 bytes), and `deviceSigningKey` is a public P-256 JWK
 with exactly `kty`, `crv`, `x`, `y`. URL fields pass `safeUrl`; topic indices are distinct
-nonnegative safe integers; expiry timestamps are positive integer Unix **milliseconds**.
+integers from 0 through 15. Expiry timestamps are positive integer Unix **milliseconds**.
 At most four registrations attach to an installation and sixteen topics to a registration.
 Registration expiry is thirty days from the last PUT. A minute sweep and request-time checks
 expire registrations; removal of the last registration deletes its installation atomically.
@@ -131,22 +132,26 @@ requires P2. The two DELETE routes work after offline sign-out without a token.
 
 ### Push sink and delivery (MOB-P2b)
 
-The relay hands every push to `pushSink: { send(installation, payload) }` as a plaintext
-payload: `{ v: 1, id, kind: "challenge", nonce, sentAt }` for activation, or
+The relay hands every push to `pushSink: { send(installation, payload) }` in plaintext.
+It sends `{ v: 1, id, kind: "challenge", registrationId: installationId, topicIndex: 0, nonce, sentAt }`
+for activation, or
 `{ v: 1, id, kind: "inbox" | "chat", registrationId, topicIndex, sentAt }` for an accepted
 webhook (`kind` and `topicIndex` come from the stored topic, never from the webhook body).
 Challenge nonces are random 128-bit values and only their hashes are stored. No activity push
 is sent to an inactive installation. Without a sink, installation creation and challenge
-retries return 503.
+retries return 503. If encryption or queue admission fails, the response reports
+`challengeSent: false`. A new challenge supersedes pending retries for that installation.
 
 The delivery sink (`createDeliverySink`) encrypts each payload to the installation's device key
 with RFC 8291 (`aes128gcm`) and sends it through FCM HTTP v1 or token-authenticated APNs over
-HTTP/2, both with a 24-hour TTL. It applies the per-registration limits (10 a minute, 60 an
-hour, then coalescing to the latest activity per topic), retries 429/5xx and network failures
+HTTP/2. The 24-hour lifetime includes queue time and retries. The sink applies per-registration
+limits (10 a minute, 60 an hour, then coalescing to the latest activity per topic). It retries
+429/5xx and network failures
 with exponential backoff (at most six attempts, `Retry-After` as a minimum), drops permanent
 payload errors, pauses a platform on provider auth errors, and reports dead tokens to
-`invalidatePush`, which removes the installation only if its `tokenVersion` (and, for APNs,
-the provider timestamp) still matches. Outcome logs hold ids, kinds and outcomes only.
+`invalidatePush`. Removal requires the current `tokenVersion` plus FCM `UNREGISTERED` on
+400 or 404, or APNs 410 with a timestamp newer than the last token update.
+Outcome logs hold ids, kinds and outcomes only.
 
 `configuredRelay` builds that sink when provider variables are present; a partly configured
 provider refuses startup:
@@ -337,11 +342,26 @@ state are shared across processes; SSE still needs sticky routing. The SDK
 rediscover/register/subscribe path recovers from terminal stream failures; native EventSource
 retries retain Last-Event-ID while the same registration survives.
 
-Validate with `pnpm --filter @jeswr/app-notification-relay test` and the repository gate.
-`test` runs two suites in turn; `typecheck` also checks `test/**` (`tsconfig.test.json`,
-no emit), though not yet the `src/**/*.test.ts` files:
+## Testing
 
-- `test:unit`: everything under `src/**/*.test.ts`, with 100% coverage enforced.
+Run `pnpm --filter @jeswr/app-notification-relay test` for the fast suite.
+CI runs two independent live checks on affected changes and full runs. Local
+`pnpm run gate` and `pnpm run gate:full` omit both jobs. The unit suite can still
+exercise Redis when installed. Before pushing relay changes, run both checks from
+the workspace root.
+
+```sh
+pnpm --filter @jeswr/app-notification-relay run test:redis-live
+pnpm --filter @jeswr/app-notification-relay run test:e2e
+```
+
+`typecheck` also checks `test/**` (`tsconfig.test.json`, no emit), though not yet the
+`src/**/*.test.ts` files.
+
+- `test` runs `test:unit`, everything under `src/**/*.test.ts`, with 100% coverage enforced.
+- `test:redis-live` requires `redis-server` on `PATH` and permission to open a temporary
+  Unix socket. A missing executable fails the run. CI also checks that the live contract
+  actually ran and that no case was skipped.
 - `test:e2e`: `test/e2e/push-e2e.test.ts`, the host stage of the push end-to-end test. It
   starts a real Community Solid Server 7.2.0 in process (a devDependency of this app) behind
   a loopback HTTPS front, signs in through the real authorization-code flow as the mobile
@@ -359,4 +379,4 @@ a local HTTP listener and Node's native EventSource into a normalized ChangeEven
 `test/store-contract.ts` is one `RelayStore` contract run against the in-memory store, against
 two `RedisRelayStore` instances over an in-process fake Redis (`test/fake-redis.ts`), and,
 when a `redis-server` binary is on `PATH`, against two connections to a real throwaway Redis
-(`src/redis-live.test.ts`; skipped otherwise).
+(`src/redis-live.test.ts`, optional only during `test:unit`).

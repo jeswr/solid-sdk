@@ -287,6 +287,20 @@ describe('sites with access view', () => {
     expect(tab()).toBe(false);
   });
 
+  it('keeps focus on a control outside the editor when a save finishes', async () => {
+    const { doc, button, dialog, controller, send } = await fixture();
+    const settings = doc.createElement('button');
+    doc.body.append(settings);
+    button('Revoke').focus();
+    button('Revoke').click();
+    send.mockResolvedValueOnce({ ok: true, grants: [] });
+    button('Revoke access', dialog).click();
+    expect(controller.state.phase).toBe('saving');
+    settings.focus();
+    await vi.waitFor(() => expect(controller.state.phase).toBe('ready'));
+    expect(doc.activeElement === settings).toBe(true);
+  });
+
   it('confirms revocation, announces the result and focuses the heading when the site is removed', async () => {
     const { root, button, dialog, send, doc, controller } = await fixture();
     const revoke = button('Revoke');

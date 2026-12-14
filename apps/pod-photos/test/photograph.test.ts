@@ -160,3 +160,13 @@ describe('buildPhoto + parsePhoto round-trip', () => {
     expect(parsed?.exif.location).toBeUndefined();
   });
 });
+
+it('preserves camera metadata without a location and drops incomplete coordinates', () => {
+  const onlyMake = buildPhoto(ITEM, { ...FULL, exif: { make: 'Example' } });
+  expect(parsePhoto(ITEM, onlyMake)?.exif).toEqual({ make: 'Example' });
+  const store = buildPhoto(ITEM, FULL);
+  for (const quad of [...store.match(null, namedNode(`${GEO}long`), null)]) store.delete(quad);
+  const parsed = parsePhoto(ITEM, store);
+  expect(parsed?.exif.make).toBe(FULL.exif.make);
+  expect(parsed?.exif.location).toBeUndefined();
+});

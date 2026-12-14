@@ -12,7 +12,7 @@
  * (`authedFetch`) is identical, only `acquireToken` differs.
  */
 import { createDpopProof, type DpopKeyPair, generateDpopKeyPair } from "./dpop.js";
-import { discardBody, discover, type HttpOptions, requestToken } from "./http.js";
+import { discardBody, discover, type HttpOptions, readBoundedBytes, requestToken } from "./http.js";
 
 export interface ClientCredentials extends HttpOptions {
   /** OIDC issuer base URL (the pod's IdP), e.g. http://localhost:3099/ */
@@ -172,9 +172,11 @@ export async function authedFetch(
     headers?: Record<string, string>;
     body?: string | Uint8Array;
     redirect?: NonNullable<RequestInit["redirect"]>;
+    signal?: AbortSignal;
   } = {},
   fetchImpl: FetchLike = defaultFetch,
 ): Promise<Response> {
+  init.signal?.throwIfAborted();
   if (creds && Date.now() >= session.expiresAt) {
     const refreshed = await acquireToken(creds, session.keyPair, fetchImpl);
     session.accessToken = refreshed.accessToken;
@@ -195,8 +197,10 @@ export async function authedFetch(
       authorization: `DPoP ${session.accessToken}`,
       dpop,
     };
+    init.signal?.throwIfAborted();
     const response = await fetchImpl(url, {
       method,
+      ...(init.signal ? { signal: init.signal } : {}),
       headers,
       redirect: "manual",
       ...(init.body !== undefined ? { body: init.body } : {}),
@@ -240,23 +244,27 @@ export function rdfFetchFor(
   fetchImpl: FetchLike = defaultFetch,
 ): typeof globalThis.fetch {
   return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const url =
-      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    const method = init?.method ?? "GET";
-    const headers: Record<string, string> = {};
-    if (init?.headers) {
-      new Headers(init.headers).forEach((v, k) => {
-        headers[k] = v;
-      });
-    }
-    const body = init?.body as string | Uint8Array | undefined;
-    const redirect = init?.redirect ?? (input instanceof Request ? input.redirect : undefined);
+    const request = new Request(input, init);
+    const { method, url, redirect, signal } = request;
+    const headers = Object.fromEntries(request.headers);
+    // The narrow transport needs reusable bytes for a possible second attempt.
+    const body =
+      typeof init?.body === "string" || init?.body instanceof Uint8Array
+        ? init.body
+        : request.body
+          ? await readBoundedBytes(
+              request.body,
+              signal,
+              10 * 1024 * 1024,
+              "RDF upload exceeds 10 MiB replay limit",
+            )
+          : undefined;
     return authedFetch(
       session,
       creds,
       method,
       url,
-      { headers, ...(body !== undefined ? { body } : {}), ...(redirect ? { redirect } : {}) },
+      { headers, ...(body !== undefined ? { body } : {}), redirect, signal },
       fetchImpl,
     );
   }) as typeof globalThis.fetch;

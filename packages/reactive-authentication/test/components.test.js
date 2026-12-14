@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterAll as after, beforeAll as before, test } from "vitest";
+import { afterEach, test } from "vitest";
 import {
   ClientCredentialsTokenProvider,
   ClientIdClientProvider,
@@ -19,9 +19,13 @@ import {
   WindowBridge,
 } from "../src/service-worker.js";
 import { insecure, serve, transport } from "./helpers/http.js";
-import { startOpenIdProvider, verifyDPoP } from "./helpers/openid.js";
+import { verifyDPoP } from "./helpers/openid.js";
 
 const ports = [];
+afterEach(() => {
+  // Keep page-side ports from holding Node open, including after a failed assertion.
+  for (const port of ports.splice(0)) port.close();
+});
 
 /** A service worker scope with one window client that answers through `respond`. */
 function fakeScope(respond) {
@@ -103,9 +107,6 @@ test("window bridge: validated request/reply, page errors, malformed replies, ti
     ),
     /No window/,
   );
-  ports.forEach((port) => {
-    port.close();
-  }); // page-side ports would otherwise keep Node alive
 });
 
 test("interaction messages are strictly validated", () => {
@@ -188,14 +189,6 @@ test("issuer identifiers compare exactly, except origin-only forms", () => {
   assert.equal(sameIssuer("https://op.example/tenant", "https://op.example/tenant/"), false);
   assert.equal(sameIssuer("https://op.example/tenant", "https://op.example/tenant"), true);
   assert.equal(sameIssuer("https://op.example", "https://OP.example"), false);
-});
-
-let op;
-before(async () => {
-  op = await startOpenIdProvider();
-});
-after(async () => {
-  await op.close();
 });
 
 test("client ID documents must name themselves and list the redirect URI", async () => {

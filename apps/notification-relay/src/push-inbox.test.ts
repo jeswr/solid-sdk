@@ -617,3 +617,18 @@ test("token timestamps change only with the token, and invalidations compare ins
   spy.mockRestore();
   expect((await f.state()).installations.has(f.id)).toBe(true);
 });
+
+test("APNs invalidation requires a valid timestamp after the last token change", async () => {
+  const f = await setup();
+  const id = await f.create({ ...f.owner, body: { ...f.owner.body, platform: "ios" } });
+  for (const providerTimestamp of [undefined, Number.POSITIVE_INFINITY, epoch]) {
+    await f.relay.invalidatePush({ installationId: id, tokenVersion: 1, providerTimestamp });
+    expect((await f.state()).installations.has(id)).toBe(true);
+  }
+  await f.relay.invalidatePush({
+    installationId: id,
+    tokenVersion: 1,
+    providerTimestamp: epoch + 1,
+  });
+  expect((await f.state()).installations.has(id)).toBe(false);
+});

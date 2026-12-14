@@ -27,8 +27,8 @@ Solid write side (ADR-003 §6, T-022; implementation isolated in `src/solid-writ
   `client.head` when `etagFollowUp` (default true). Any follow-up HEAD failure, including abort or
   redirect, yields null: the mutation already committed. `etagFollowUp: false` disables the HEAD.
 - `write` PUTs Content-Type and If-Match (except '*'); a container path is method-not-allowed.
-  `writeRdf` uses `serializeQuads`, default text/turtle, only WRITABLE_RDF formats. JSON-LD writing
-  remains unsupported (`feature: 'rdfConneg'`, documented deviation sst-3n68).
+  `writeRdf` uses `serializeQuads`, default text/turtle, and accepts context-free application/ld+json.
+  A server 415 is propagated without retry or conversion.
 - `create` requires a trailing-slash container; kind defaults to resource. Names must be strings,
   nonempty, neither '.' nor '..', with no slash/control characters; encode with encodeURIComponent.
   Named creates PUT the exact child (+ '/' for containers), `If-None-Match: *`; a 412 becomes

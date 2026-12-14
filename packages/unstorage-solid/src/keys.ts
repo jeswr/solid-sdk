@@ -33,27 +33,17 @@ const TRAVERSAL_SEGMENTS = new Set([".", ".."]);
  * Map a single URL path segment back to a KEY segment that round-trips exactly
  * through {@link keyToUrl}.
  *
- * The segment is decoded for readability (so a space stays a space, `#`/`?` stay
- * literal), BUT the four characters that carry meaning at the KEY level — `%`
- * (escape introducer), `:` (the key separator), and `/`/`\` (rejected as raw
- * traversal vectors) — are re-escaped so the produced key segment:
- *   - contains no raw `:`/`/`/`\` (cannot introduce a false separator or be
- *     rejected by the raw-slash guard), and
- *   - decodes cleanly back to the original value (escaping `%` first keeps any
- *     literal `%` in the decoded value a well-formed `%25`).
- *
- * So a single URL segment always maps to a single key segment, and
- * `keyToUrl(base, urlToKey(base, url)) === url` for every scope-checked member URL
- * we emit. Encoded path delimiters are refused by the scope guard.
- * (A "nice" segment with none of those four characters is returned decoded
- * verbatim — the human-readable canonical form.)
+ * Decode ordinary characters for readability. Escape percent first, then the
+ * separators that unstorage normalizes and the question mark where it strips
+ * query parameters. A listed key must still identify exactly the same URL.
  */
 function urlSegmentToKeySegment(urlSegment: string): string {
   const decoded = decodeURIComponent(urlSegment);
   // Escape `%` FIRST (so an already-literal `%` becomes `%25` and the result is
-  // well-formed), then the key-level separators `:`, `/`, `\`.
+  // well-formed), then the query marker and key-level separators `:`, `/`, `\`.
   return decoded
     .replace(/%/g, "%25")
+    .replace(/\?/g, "%3F")
     .replace(/:/g, "%3A")
     .replace(/\//g, "%2F")
     .replace(/\\/g, "%5C");
@@ -194,7 +184,7 @@ export function assertWithinBase(base: string, url: string): void {
  * cannot inject a foreign URL into the key space).
  *
  * The returned key is `:`-delimited; each path segment is decoded for
- * readability but its key-level meta-characters (`%`, `:`, `/`, `\`) are
+ * readability but its key-level meta-characters (`%`, `?`, `:`, `/`, `\`) are
  * re-escaped (see {@link urlSegmentToKeySegment}) so the key round-trips exactly
  * through {@link keyToUrl} for scope-checked members. Encoded delimiter URLs
  * cannot be used as keys even if this lexical decoder can represent them. A

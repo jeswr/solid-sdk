@@ -270,6 +270,94 @@ describe('SharedReplica.read — gate FIRST, then never-authoritative SWR', () =
     expect(egress.calls[1]?.headers['If-None-Match']).toBe('W/"v1"');
   });
 
+  it.each([
+    ['GET', 'If-None-Match', '"caller"', 304],
+    ['HEAD', 'IF-Modified-Since', 'Mon, 11 May 2026 00:00:00 GMT', 304],
+    ['GET', 'range', 'bytes=0-1', 206],
+  ] as const)('preserves caller %s %s and never replaces the full entry', async (method, header, value, status) => {
+    const egress = scriptedEgress([
+      () => new Response('cached', { headers: { etag: '"v1"' } }),
+      () => new Response(status === 206 ? 'ca' : null, { status }),
+    ]);
+    const replica = new SharedReplica({ gate: allow(SCOPE_PM), egress, cache, db, webId: WEBID_A });
+    await replica.read(URL, 'GET', {}, undefined);
+    const headers = { [header]: value };
+    const result = await replica.read(URL, method, headers, undefined);
+    if ('deny' in result) throw new Error('unexpected deny');
+    expect(egress.calls[1].headers).toEqual(headers);
+    expect(result.fromCache).toBe(false);
+    expect(result.response.status).toBe(status);
+    expect(await result.response.text()).toBe(status === 206 ? 'ca' : '');
+    expect([...cache.bytes.values()][0].body).toBe('cached');
+    expect([...db.rows.values()][0].etag).toBe('"v1"');
+  });
+
+  it.each([
+    true,
+    false,
+  ])('still checks the final target of a conditional read (allowed=%s)', async (allowed) => {
+    const target = 'https://other.example/doc';
+    const gate = vi.fn(async (url: string) =>
+      url === target && !allowed ? { deny: DENY_RES } : { grantScope: SCOPE_PM },
+    );
+    const egress = { fetch: async () => ({ response: new Response('result'), url: target }) };
+    const replica = new SharedReplica({ gate, egress, cache, db, webId: WEBID_A });
+    const result = await replica.read(URL, 'GET', { 'If-Match': '"v1"' }, undefined);
+    expect(gate.mock.calls.map(([url]) => url)).toEqual([URL, target]);
+    expect('deny' in result).toBe(!allowed);
+    expect([...db.rows.values()].map((row) => row.resourceUrl)).toEqual(allowed ? [target] : []);
+  });
+
+  it('uses a complete conditional GET response for the next write precondition', async () => {
+    const egress = scriptedEgress([
+      () => new Response('old', { headers: { etag: '"v1"' } }),
+      () => new Response('new', { headers: { etag: '"v2"' } }),
+      () => new Response(null, { status: 204 }),
+    ]);
+    const replica = new SharedReplica({ gate: allow(SCOPE_PM), egress, cache, db, webId: WEBID_A });
+    await replica.read(URL, 'GET', {}, undefined);
+    await replica.read(URL, 'GET', { 'If-None-Match': '"v1"' }, undefined);
+    await replica.write(URL, 'PUT', {}, 'write', undefined);
+    expect(egress.calls[2].headers['If-Match']).toBe('"v2"');
+  });
+
+  it('does not revalidate bytes with the ETag from a different update', async () => {
+    const egress = scriptedEgress([
+      () => new Response('old', { headers: { etag: '"v1"' } }),
+      () => new Response(null, { status: 304 }),
+    ]);
+    const replica = new SharedReplica({ gate: allow(SCOPE_PM), egress, cache, db, webId: WEBID_A });
+    await replica.read(URL, 'GET', {}, undefined);
+    await db.putMetadata({ ...[...db.rows.values()][0], etag: '"v2"' });
+    const result = await replica.read(URL, 'GET', {}, undefined);
+    expect(egress.calls[1].headers).toEqual({});
+    expect(result).toMatchObject({ fromCache: false, response: { status: 304 } });
+  });
+
+  it('a pending 304 cannot restore metadata invalidated by a successful write', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const egress = scriptedEgress([
+      () => new Response('old', { headers: { etag: '"v1"' } }),
+      () => new Response(null, { status: 204 }),
+    ]);
+    const replica = new SharedReplica({ gate: allow(SCOPE_PM), egress, cache, db, webId: WEBID_A });
+    await replica.read(URL, 'GET', {}, undefined);
+    const waiting = vi.spyOn(egress, 'fetch').mockImplementationOnce(async () => {
+      await pending;
+      return { response: new Response(null, { status: 304 }) };
+    });
+    const read = replica.read(URL, 'GET', {}, undefined);
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalledOnce());
+    await replica.write(URL, 'PUT', {}, 'updated', undefined);
+    release();
+    await read;
+    expect(cache.bytes.size).toBe(0);
+    expect(db.rows.size).toBe(0);
+  });
+
   it('a 200 on revalidation REPLACES the stale cache (cache is never authoritative)', async () => {
     const egress = scriptedEgress([
       () => new Response('old', { status: 200, headers: { etag: 'W/"v1"' } }),

@@ -43,7 +43,8 @@ targets, hostile listing members, and redirects are rejected. Encoded path delim
 (`%2F` / `%5C`, case-insensitive) are refused, including pre-encoded key segments, because
 Solid servers disagree about decoding them, which can change path boundaries. The key mapper
 throws for these segments, and listings skip these member URLs. Encoded colons (`%3A`) and
-percent signs (`%25`) remain supported.
+percent signs (`%25`) remain supported. Keep question marks encoded as `%3F` in keys.
+Listing preserves that encoding so unstorage does not discard the rest of the key.
 
 ## Key API
 

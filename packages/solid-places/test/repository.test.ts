@@ -1,13 +1,27 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFileSync } from "node:fs";
-import { checkOwnerOnly, ownerPolicy, writeWac } from "@jeswr/pod-access";
+import { parseRdf } from "@jeswr/fetch-rdf";
+import {
+  ACP,
+  type AcpDialect,
+  checkOwnerOnly,
+  ownerPolicy,
+  writeAcp,
+  writeWac,
+} from "@jeswr/pod-access";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { entities } from "../src/model.js";
-import { createPlacesRepository, importId, PlacesPrivacyError } from "../src/repository.js";
+import {
+  createPlacesRepository,
+  importId,
+  openPlacesRepository,
+  PlacesPrivacyError,
+} from "../src/repository.js";
 import { parseGoogleTimeline } from "../src/timeline.js";
 
 const actual = await vi.importActual<typeof import("@jeswr/pod-access")>("@jeswr/pod-access");
@@ -46,12 +60,20 @@ const input = parseGoogleTimeline(
     ],
   }),
 );
-async function fixture() {
+async function fixture(acpDialect?: AcpDialect, rel = "acl") {
+  const suffix = acpDialect ? ".acr" : ".acl";
+  const model = acpDialect ? "acp" : "wac";
   const memory = createMemoryStorage({ root });
-  await memory.create(root, await writeWac(ownerPolicy(owner, true), root, `${root}.acl`), {
-    name: ".acl",
-    contentType: "text/turtle",
-  });
+  const policy = (url: string) =>
+    acpDialect
+      ? writeAcp(ownerPolicy(owner, url.endsWith("/")), url, url + suffix, acpDialect)
+      : writeWac(ownerPolicy(owner, true), url, url + suffix);
+  const provision = async (url: string) =>
+    memory.create(new URL(".", url).href, await policy(url), {
+      name: `${url.slice(url.lastIndexOf("/") + 1)}${suffix}`,
+      contentType: "text/turtle",
+    });
+  await provision(root);
   await memory.create(root, null, { name: "profile", kind: "container" });
   await memory.create(
     `${root}profile/`,
@@ -64,25 +86,35 @@ async function fixture() {
     `<${root}settings/privateTypeIndex.ttl> a <http://www.w3.org/ns/solid/terms#TypeIndex>.`,
     { name: "privateTypeIndex.ttl", contentType: "text/turtle" },
   );
+  if (acpDialect) {
+    await provision(`${root}settings/`);
+    await provision(`${root}settings/privateTypeIndex.ttl`);
+  }
   const storage: StorageClient = {
     ...memory,
     features: {
       ...memory.features,
-      accessControl: { state: "available", detail: { model: "wac" }, evidence: "fixture" },
+      accessControl: { state: "available", detail: { model }, evidence: "fixture" },
     },
     head: vi.fn(async (...args: Parameters<StorageClient["head"]>) => {
       const info = await memory.head(...args);
       return {
         ...info,
-        links: new Map([...info.links, ["acl", [{ target: `${args[0]}.acl`, params: {} }]]]),
+        allow: acpDialect ? null : info.allow,
+        links: new Map([
+          ...info.links,
+          [rel.toLowerCase(), [{ target: args[0] + suffix, params: {} }]],
+        ]),
       };
     }),
     readRdf: vi.fn(memory.readRdf),
     create: vi.fn(memory.create),
     read: vi.fn(memory.read),
     write: vi.fn(memory.write),
+    writeRdf: vi.fn(memory.writeRdf),
+    delete: vi.fn(memory.delete),
   };
-  const transport: typeof fetch = async (input, init) => {
+  const transport: typeof globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     const method = init?.method ?? "GET";
     try {
@@ -113,7 +145,7 @@ async function fixture() {
         headers: {
           "content-type": value.contentType ?? "text/turtle",
           etag: value.etag!,
-          link: `<${url}.acl>; rel="acl"`,
+          link: `<${url}${suffix}>; rel="${rel}"`,
           "wac-allow": 'user="read write control",public=""',
         },
       });
@@ -125,7 +157,13 @@ async function fixture() {
       throw error;
     }
   };
-  return { memory, storage, transport, repo: createPlacesRepository(storage, transport, owner) };
+  const fetch = vi.fn(transport);
+  return {
+    memory,
+    storage,
+    transport: fetch,
+    repo: createPlacesRepository(storage, fetch, owner, { acpDialect }),
+  };
 }
 describe("privacy proofs", () => {
   it("hashes stable keys without disclosing source identifiers", async () => {
@@ -846,6 +884,60 @@ it.each([
   }
   expect(originalRead).toBeDefined();
 });
+it("refuses an oversized import before creating a record", async () => {
+  const f = await fixture();
+  await f.repo.initialize();
+  const place = input.places[0]!;
+  await expect(
+    f.repo.importTimeline({
+      ...input,
+      places: [{ ...place, data: { ...place.data, notes: "x".repeat(128 * 1024) } }],
+    }),
+  ).rejects.toThrow(RangeError);
+  expect((await f.repo.load()).places).toHaveLength(0);
+});
+it("refuses an edit that adds a quad beyond the read limit", async () => {
+  const f = await fixture();
+  await f.repo.initialize();
+  await f.repo.importTimeline(input);
+  const before = (await f.repo.load()).places[0]!;
+  const { dataset } = await f.memory.readRdf(before.url);
+  const types = Array.from({ length: 2000 - dataset.size }, (_, i) => `urn:example:${i}`);
+  const json = { "@id": "urn:example:other", "@type": types };
+  const extra = await parseRdf(JSON.stringify(json), "application/ld+json");
+  for (const quad of extra) dataset.add(quad);
+  expect(dataset.size).toBe(2000);
+  await f.memory.writeRdf(before.url, dataset, { ifMatch: before.etag! });
+  const loaded = (await f.repo.load()).places[0]!;
+  expect(loaded.url).toBe(before.url);
+  await expect(f.repo.savePlace(loaded, { notes: "extra" })).rejects.toThrow(RangeError);
+});
+it("returns unedited lexical values from the merged place", async () => {
+  const f = await fixture();
+  await f.repo.initialize();
+  const url = `${root}places/places/external.ttl`;
+  const body = await entities.Place.serialize(url, { ...input.places[0]!.data, notes: "Original" });
+  await f.memory.create(`${root}places/places/`, body.replace("Original", "A\\u0000B"), {
+    name: "external.ttl",
+    contentType: "text/turtle",
+  });
+  const before = (await f.repo.load()).places[0]!;
+  expect(before.data.notes).toBe("A\u0000B");
+  const saved = await f.repo.savePlace(before, { saved: true });
+  expect(saved.data.notes).toBe(before.data.notes);
+  expect(saved).toEqual((await f.repo.load()).places[0]);
+});
+it("prevents oversized place edits and returns the stored text", async () => {
+  const f = await fixture();
+  await f.repo.initialize();
+  await f.repo.importTimeline(input);
+  const before = (await f.repo.load()).places[0]!;
+  await expect(f.repo.savePlace(before, { notes: "é".repeat(70000) })).rejects.toThrow(RangeError);
+  expect((await f.repo.load()).places[0]).toEqual(before);
+  const saved = await f.repo.savePlace(before, { notes: "A\u0000B" });
+  expect(saved.data.notes).toBe("AB");
+  expect((await f.repo.load()).places[0]).toEqual(saved);
+});
 it("rejects invalid or concurrently malformed edits and unreadable follow-up bodies", async () => {
   const f = await fixture();
   await f.repo.initialize();
@@ -1161,6 +1253,7 @@ describe("documents name the server-assigned location (C18)", () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
   it.each([
+    ["the container itself", (parent: string) => parent],
     ["another folder", () => `${root}places/visits/stray.ttl`],
     ["a query", (parent: string) => `${parent}x.ttl?q=1`],
     ["a fragment", (parent: string) => `${parent}x.ttl#frag`],
@@ -1177,5 +1270,367 @@ describe("documents name the server-assigned location (C18)", () => {
   it("never writes an access document itself", () => {
     const source = readFileSync(new URL("../src/repository.ts", import.meta.url), "utf8");
     expect(source).not.toMatch(/writeWac|writeAcp|ownerPolicy|\$\{[^}]*\}\.(acl|acr)/);
+  });
+});
+
+describe("trusted access configuration", () => {
+  function required<T>(value: T | null | undefined): T {
+    if (value === undefined || value === null) throw new Error("Missing test fixture value");
+    return value;
+  }
+  const collection = `${root}places/places/`;
+  const index = `${root}settings/privateTypeIndex.ttl`;
+  const policyPuts = (f: Awaited<ReturnType<typeof fixture>>) =>
+    f.transport.mock.calls.filter(([, init]) => init?.method === "PUT");
+  const noWrites = (f: Awaited<ReturnType<typeof fixture>>) => {
+    expect(policyPuts(f)).toEqual([]);
+    for (const method of ["create", "write", "writeRdf", "delete"] as const)
+      expect(f.storage[method]).not.toHaveBeenCalled();
+  };
+  it.each([
+    ["css", "acl"],
+    ["css", `${ACP}accessControl`],
+    ["ess", "acl"],
+  ] as const)("verifies %s folders and records through %s, resumes and preserves edits", async (acpDialect, rel) => {
+    const f = await fixture(acpDialect, rel);
+    const repo = await openPlacesRepository({
+      storage: f.storage,
+      storageUrl: root,
+      owner,
+      fetch: f.transport,
+      acpDialect,
+    });
+    expect(await repo.initialize()).toEqual({});
+    expect((await f.memory.readRdf(index)).dataset.size).toBeGreaterThan(1);
+    const stop = new AbortController();
+    await expect(
+      repo.importTimeline(
+        input,
+        (done) => {
+          if (done === 1) stop.abort();
+        },
+        stop.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    const first = await repo.load();
+    expect(first.places).toHaveLength(1);
+    expect(first.visits).toEqual([]);
+    const record = required(first.places[0]);
+    const edited = await repo.savePlace(record, { name: "My park" });
+    await expect(repo.savePlace(record, { name: "Stale" })).rejects.toThrow("changed elsewhere");
+    await f.repo.initialize();
+    await f.repo.importTimeline(input);
+    const snapshot = await f.repo.load();
+    expect(snapshot.places).toEqual([edited]);
+    expect(snapshot.visits).toHaveLength(1);
+    expect(snapshot.visits[0]?.data.place).toBe(entities.Place.subject(record.url));
+    expect(snapshot.journeys).toHaveLength(1);
+    expect(snapshot.skipped).toBe(0);
+    const creates = vi
+      .mocked(f.storage.create)
+      .mock.calls.filter(([, , opts]) => opts?.name?.endsWith(".ttl"));
+    expect(creates.map(([, body]) => body)).toEqual(["", "", ""]);
+    expect(policyPuts(f)).toHaveLength(11);
+    for (const [url, init] of policyPuts(f)) {
+      expect(new Headers(init?.headers).get("if-none-match")).toBe("*");
+      expect(String(url)).toMatch(/\.acr$/);
+      expect(
+        await actual.checkOwnerOnly({
+          storage: {
+            ...f.storage,
+            head: async (...args) => {
+              const result = await f.storage.head(...args);
+              return {
+                ...result,
+                links: new Map([
+                  ...result.links,
+                  [rel, required(result.links.get(rel.toLowerCase()))],
+                ]),
+              };
+            },
+          },
+          url: String(url).slice(0, -4),
+          ownerWebId: owner,
+          acpDialect,
+        }),
+      ).toEqual({ private: true });
+    }
+  });
+  it("keeps WAC semantics when the host also supplies an ACP dialect", async () => {
+    const f = await fixture();
+    const repo = createPlacesRepository(f.storage, f.transport, owner, { acpDialect: "ess" });
+    expect(await repo.initialize()).toEqual({});
+    await repo.importTimeline(input);
+    expect((await repo.load()).places).toHaveLength(1);
+    expect(policyPuts(f).map(([url]) => String(url))).toEqual(
+      Array(8).fill(expect.stringMatching(/\.acl$/)),
+    );
+  });
+  it.each([
+    "unknown",
+    "absent",
+    "invalid",
+    "wrong",
+    "lws",
+    "mixed",
+    "shared-members",
+    "ambiguous",
+  ])("refuses %s evidence before writing", async (scenario) => {
+    const f = await fixture("css");
+    if (scenario === "unknown") f.storage.features.accessControl.state = "unknown";
+    if (scenario === "lws") Object.defineProperty(f.storage, "protocol", { value: "lws" });
+    if (scenario === "mixed" || scenario === "shared-members") {
+      const url = `${root}.acr`;
+      const current = await f.memory.read(url);
+      const extra =
+        scenario === "mixed"
+          ? await writeWac(ownerPolicy(owner, true), root, url)
+          : await writeAcp(
+              ownerPolicy("https://stranger.example/me", true),
+              root,
+              url,
+              "css",
+              `${url}-other`,
+            );
+      await f.memory.write(url, (await current.text()) + extra, {
+        ifMatch: required(current.etag),
+        contentType: "text/turtle",
+      });
+    }
+    if (scenario === "ambiguous") {
+      const head = f.storage.head;
+      f.storage.head = async (...args) => {
+        const info = await head(...args);
+        return {
+          ...info,
+          links: new Map([
+            ...info.links,
+            [`${ACP}accessControl`.toLowerCase(), [{ target: `${root}other`, params: {} }]],
+          ]),
+        };
+      };
+    }
+    const acpDialect =
+      scenario === "absent"
+        ? undefined
+        : scenario === "invalid"
+          ? ("other" as AcpDialect)
+          : scenario === "wrong"
+            ? "ess"
+            : "css";
+    const repo = createPlacesRepository(f.storage, f.transport, owner, { acpDialect });
+    await expect(repo.initialize()).rejects.toThrow();
+    await expect(repo.importTimeline(input)).rejects.toThrow("Open private");
+    noWrites(f);
+  });
+  it("skips an overridden file, refuses to edit or resume it, and warns on a shared private index", async () => {
+    const f = await fixture("css");
+    await f.repo.initialize();
+    await f.repo.importTimeline(input);
+    const place = required((await f.repo.load()).places[0]);
+    for (const url of [place.url, index]) {
+      const acr = `${url}.acr`;
+      await f.memory.write(acr, await writeAcp(ownerPolicy("https://other.example/me"), url, acr), {
+        ifMatch: required((await f.memory.head(acr)).etag),
+        contentType: "text/turtle",
+      });
+    }
+    vi.clearAllMocks();
+    await expect(f.repo.savePlace(place, { notes: "Secret" })).rejects.toThrow(PlacesPrivacyError);
+    await expect(f.repo.importTimeline(input)).rejects.toThrow(PlacesPrivacyError);
+    expect(await f.repo.load()).toMatchObject({ places: [], skipped: 1 });
+    expect(await f.repo.initialize()).toMatchObject({
+      registrationWarning: expect.stringContaining("Type Index"),
+    });
+    expect(vi.mocked(f.storage.read).mock.calls.some(([url]) => url === place.url)).toBe(false);
+    noWrites(f);
+  });
+  it("only writes a record after independently confirming its own ACR and removes a failed empty create conditionally", async () => {
+    const f = await fixture("css");
+    await f.repo.initialize();
+    const url = `${collection}${await importId(required(input.places[0]).id)}.ttl`;
+    const acr = `${url}.acr`;
+    const transport = required(f.transport.getMockImplementation());
+    f.transport.mockImplementation(async (target, init) => {
+      if (String(target) === acr && init?.method === "PUT") {
+        expect(await (await f.memory.read(url)).text()).toBe("");
+        return transport(target, {
+          ...init,
+          body: await writeAcp(ownerPolicy("https://other.example/me"), url, acr),
+        });
+      }
+      return transport(target, init);
+    });
+    await expect(f.repo.importTimeline(input)).rejects.toThrow(PlacesPrivacyError);
+    expect(f.storage.write).not.toHaveBeenCalled();
+    expect(f.storage.delete).toHaveBeenCalledWith(url, {
+      ifMatch: expect.stringMatching(/^".+"$/),
+    });
+    await expect(f.memory.head(url)).rejects.toMatchObject({ code: "not-found" });
+    f.transport.mockImplementation(transport);
+    // The memory pod keeps the orphaned ACR. Its owner must fix it before retrying.
+    await expect(f.repo.importTimeline(input)).rejects.toThrow(PlacesPrivacyError);
+    await f.memory.delete(acr, { ifMatch: required((await f.memory.head(acr)).etag) });
+    await f.repo.importTimeline(input);
+    expect((await f.repo.load()).places).toHaveLength(1);
+  });
+  it.each([
+    "resource",
+    "members",
+  ] as const)("checks public root Read in %s scope", async (scope) => {
+    const f = await fixture("css");
+    const rootPolicy = ownerPolicy(owner, true);
+    rootPolicy.grants.push({
+      ...required(rootPolicy.grants[0]),
+      who: [[{ kind: "public" }]],
+      modes: new Set(["read"]),
+      appliesTo: scope,
+    });
+    const url = `${root}.acr`;
+    await f.memory.write(url, await writeAcp(rootPolicy, root, url), {
+      ifMatch: required((await f.memory.head(url)).etag),
+      contentType: "text/turtle",
+    });
+    if (scope === "members") {
+      await expect(f.repo.initialize()).rejects.toThrow(PlacesPrivacyError);
+      noWrites(f);
+    } else {
+      expect(await f.repo.initialize()).toEqual({});
+      await f.repo.importTimeline(input);
+      expect((await f.repo.load()).places).toHaveLength(1);
+    }
+  });
+  it("never replaces an ACR created between initial discovery and role planning", async () => {
+    const f = await fixture("css");
+    const transport = required(f.transport.getMockImplementation());
+    const url = `${root}places/`;
+    const acr = `${url}.acr`;
+    const winner = await writeAcp(ownerPolicy("https://other.example/me", true), url, acr);
+    f.transport.mockImplementationOnce(async (...args) => {
+      await f.memory.create(url, winner, { name: ".acr", contentType: "text/turtle" });
+      return transport(...args);
+    });
+    await expect(f.repo.initialize()).rejects.toThrow(PlacesPrivacyError);
+    expect(policyPuts(f)).toEqual([]);
+    expect(await (await f.memory.read(acr)).text()).toBe(winner);
+  });
+  it.each([
+    true,
+    false,
+  ])("checks an assigned file's body with a follow-up validator (changed=%s)", async (changed) => {
+    const f = await fixture("ess");
+    await f.repo.initialize();
+    const url = `${collection}assigned.ttl`;
+    vi.mocked(f.storage.create).mockImplementationOnce(async (parent, body, options) => {
+      const result = await f.memory.create(parent, body, { ...options, name: "assigned.ttl" });
+      if (changed)
+        await f.memory.write(url, "x", {
+          ifMatch: required(result.etag),
+          contentType: "text/turtle",
+        });
+      return { ...result, etagSource: "follow-up", etag: '"later"' };
+    });
+    if (changed) {
+      await expect(f.repo.importTimeline(input)).rejects.toThrow("no longer empty");
+      expect(f.storage.write).not.toHaveBeenCalled();
+      expect(f.storage.delete).not.toHaveBeenCalled();
+      expect(await (await f.memory.read(url)).text()).toBe("x");
+    } else {
+      await f.repo.importTimeline(input);
+      const snapshot = await f.repo.load();
+      expect(snapshot.places[0]?.url).toBe(url);
+      expect(snapshot.visits[0]?.data.place).toBe(entities.Place.subject(url));
+    }
+  });
+  it("does not seal another folder when a fixed-name container is renamed", async () => {
+    const f = await fixture("css");
+    vi.mocked(f.storage.create).mockImplementationOnce((parent, body, options) =>
+      f.memory.create(parent, body, { ...options, name: "assigned" }),
+    );
+    await expect(f.repo.initialize()).rejects.toThrow("requested location");
+    expect(policyPuts(f)).toEqual([]);
+  });
+  it("does not reuse an earlier ACP decision after a model change", async () => {
+    const f = await fixture("css");
+    await f.repo.initialize();
+    vi.clearAllMocks();
+    f.storage.features.accessControl.detail.model = "wac";
+    await expect(f.repo.importTimeline(input)).rejects.toThrow("supported owner-only");
+    noWrites(f);
+  });
+  it("rechecks inheritance without the container cache before the private index write", async () => {
+    const f = await fixture("css");
+    const acr = `${root}.acr`;
+    let changed = false;
+    vi.mocked(f.storage.readRdf).mockImplementation(async (...args) => {
+      const result = await f.memory.readRdf(...args);
+      if (args[0] === index) {
+        changed = true;
+        await f.memory.write(
+          acr,
+          await writeAcp(ownerPolicy("https://other.example/me", true), root, acr),
+          {
+            ifMatch: required((await f.memory.head(acr)).etag),
+            contentType: "text/turtle",
+          },
+        );
+      }
+      return result;
+    });
+    expect(await f.repo.initialize()).toMatchObject({
+      registrationWarning: expect.stringContaining("Type Index"),
+    });
+    expect(changed).toBe(true);
+    expect(f.storage.writeRdf).not.toHaveBeenCalled();
+  });
+  it.each([
+    "mismatched",
+    "mixed",
+  ])("does not provision WAC when the root is %s", async (scenario) => {
+    const f = await fixture();
+    const url = `${root}.acl`;
+    const current = await f.memory.read(url);
+    const body =
+      (scenario === "mixed" ? await current.text() : "") +
+      (await writeAcp(ownerPolicy(owner, true), root, url));
+    await f.memory.write(url, body, {
+      ifMatch: required(current.etag),
+      contentType: "text/turtle",
+    });
+    await expect(f.repo.initialize()).rejects.toThrow(PlacesPrivacyError);
+    noWrites(f);
+  });
+  it("refuses ambiguous WAC root links even when the empty Places folder exists", async () => {
+    const f = await fixture();
+    await f.memory.create(root, null, { name: "places", kind: "container" });
+    const head = f.storage.head;
+    f.storage.head = async (...args) => {
+      const result = await head(...args);
+      if (args[0] !== root) return result;
+      return {
+        ...result,
+        links: new Map([
+          ...result.links,
+          [`${ACP}accessControl`, [{ target: `${root}.acr`, params: {} }]],
+        ]),
+      };
+    };
+    await expect(f.repo.initialize()).rejects.toThrow(PlacesPrivacyError);
+    expect(policyPuts(f)).toEqual([]);
+    expect(f.storage.create).not.toHaveBeenCalled();
+  });
+  it.each([
+    "kind",
+    "url",
+  ])("refuses an unexpected %s before provisioning an ACR", async (problem) => {
+    const f = await fixture("css");
+    const original = required(vi.mocked(f.storage.head).getMockImplementation());
+    vi.mocked(f.storage.head).mockImplementation(async (...args) => {
+      const info = await original(...args);
+      if (args[0] !== `${root}places/`) return info;
+      return problem === "kind" ? { ...info, kind: "resource" } : { ...info, url: root };
+    });
+    await expect(f.repo.initialize()).rejects.toThrow(PlacesPrivacyError);
+    expect(policyPuts(f)).toEqual([]);
   });
 });

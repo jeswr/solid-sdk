@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import {
@@ -47,12 +48,25 @@ async function activate(page: Page, target: Locator) {
   await page.keyboard.press("Enter");
 }
 
+/**
+ * In a select just opened with Enter, move to an option by typing its label and pick it with
+ * Enter. Radix Select focuses the selected option only once its content is positioned, and moves
+ * focus to a typeahead match in a deferred task: keys sent before either lands reach the wrong
+ * element, so Enter would re-pick the option that still has focus. Wait for each focus move.
+ */
+async function pick(page: Page, option: string) {
+  const listbox = page.getByRole("listbox");
+  await expect(listbox.locator('[role="option"]:focus')).toHaveCount(1);
+  await page.keyboard.type(option);
+  await expect(listbox.getByRole("option", { name: option, exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+}
+
 /** Open a select with Enter, move to an option by typing its label, and pick it with Enter. */
 async function choose(page: Page, select: Locator, option: string) {
   await reach(page, select);
   await page.keyboard.press("Enter");
-  await page.keyboard.type(option);
-  await page.keyboard.press("Enter");
+  await pick(page, option);
   await expect(select).toBeFocused();
 }
 
@@ -204,8 +218,7 @@ test("scenario 7: keyboard-only file share and revoke keep visible focus and res
     await key(page, "Shift+Tab");
     await reach(page, bobRole);
     await page.keyboard.press("Enter");
-    await page.keyboard.type("Remove access");
-    await page.keyboard.press("Enter");
+    await pick(page, "Remove access");
     await expect(bobRow).toHaveCount(0);
     await denied();
     const revokedWrite = await bob.fetch(url, {

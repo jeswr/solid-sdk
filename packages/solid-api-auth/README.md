@@ -79,8 +79,9 @@ const verified = await jwtVerify(token, jwks, {
 Construct the resolver once. Each discovery/JWKS cache lasts ten minutes, holds at most
 1,000 entries and permits at most 1,000 distinct in-flight loads (`maxEntries` overrides
 these limits). Additional loads fail closed at capacity; existing callers can still join
-their URL's load. Loads and body reads have a five-second deadline (`timeoutMs` overrides
-it); timeout aborts the transport and releases the slot even if the transport ignores abort.
+their URL's load. Loads and body reads have a five-second deadline (`timeoutMs` accepts
+positive values up to 2,147,483,647 milliseconds). A timeout aborts the transport and
+releases the slot even if the transport ignores abort.
 Late completion cannot replace a newer cached value. Expired cache entries go before the
 oldest live entry.
 

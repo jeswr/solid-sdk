@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # 9. Testing
 
@@ -6,23 +7,44 @@ Test in three layers, from fastest to most realistic.
 
 ## 1. The data layer on a memory pod
 
-`@jeswr/storage-client/memory` is a complete storage in memory. It enforces the same rules as real
-servers: ETags, scoping, paging, and on LWS, server-chosen URLs. Run every data-layer test in both
-modes. Code that passes on both is protocol-neutral.
+Run the [reading list](02-first-app.md#step-6-test-it-on-an-in-memory-pod) on both
+`@jeswr/storage-client/memory` protocols. Both enforce URL scope and conditional writes.
+Solid uses exact names and a single listing page. LWS can assign a different name and
+return opaque cursors. Pass `pageSize: 1` and create several items to exercise paging.
+
+Here is a small check you can adapt to your own data layer.
 
 ```ts
+import assert from 'node:assert/strict';
 import { createMemoryStorage } from '@jeswr/storage-client/memory';
 
 for (const protocol of ['solid', 'lws'] as const) {
   const storage = createMemoryStorage({ protocol });
-  const created = await storage.create(storage.root, 'hello', { contentType: 'text/plain' });
-  console.log(protocol, created.url, (await (await storage.read(created.url)).text()) === 'hello');
+  const contentType = 'text/plain';
+  const { url } = await storage.create(storage.root, 'hello', { contentType });
+  const draft = await storage.read(url);
+  assert.equal(await draft.text(), 'hello');
+  assert.ok(draft.etag);
+  await storage.write(url, 'edited', { contentType, ifMatch: draft.etag });
+  await assert.rejects(storage.write(url, 'stale', { contentType, ifMatch: draft.etag }),
+    { code: 'precondition-failed', status: 412 });
+  const current = await storage.read(url);
+  assert.equal(await current.text(), 'edited');
+  assert.ok(current.etag);
+  await storage.write(url, 'edited again', { contentType, ifMatch: current.etag });
+  assert.equal(await (await storage.read(url)).text(), 'edited again');
 }
 ```
 
-The tutorial's tests,
-[`tools/guide-examples/test/reading-list.test.ts`](../../tools/guide-examples/test/reading-list.test.ts),
-are a worked example, including a conflicting edit.
+The [adoption tests](../../tools/guide-examples/test/adoption.test.ts) also reopen the
+collection and check the result through a second reader. The [full reading-list tests](../../tools/guide-examples/test/reading-list.test.ts)
+force a name collision and a race during a retry. Creating a new memory storage starts with
+an empty pod. Memory tests exercise SDK behavior without testing a server's HTTP responses.
+For optional services check both defaults and opt-ins (`trash: true` and `versioning: true`).
+
+For React tests, `createFakeSuite` from `@jeswr/suite-sdk/testing` provides a provider,
+accounts and memory storage. See the [session tests](../../packages/suite-sdk/src/react/facade.test.ts)
+for switching and offline writes. Those tests supply IndexedDB separately.
 
 Inject everything that touches the outside world, such as `fetch`, clocks and timers, so tests do
 not depend on the network or the time of day. `@jeswr/pod-notifications/testing` and

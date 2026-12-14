@@ -244,6 +244,13 @@ export function normalizeRepo(raw?: string): string | undefined {
   return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(s) ? s : undefined;
 }
 
+function replaceAppTokens(source: string, name: string, repo?: string): string {
+  // A supplied value can itself contain a token or a replacement pattern like $&.
+  return source.replace(/__CSA_(?:APP_NAME|REPO)__/g, (token) =>
+    token === "__CSA_APP_NAME__" ? name : (repo ?? token),
+  );
+}
+
 /**
  * Rewrite the `__CSA_APP_NAME__` / `__CSA_REPO__` placeholder tokens in the
  * scaffolded `lib/app-shell-config.ts`. The template's runtime fallbacks keep
@@ -257,13 +264,15 @@ async function substituteAppShellConfig(
 ): Promise<void> {
   const configPath = join(targetDir, "lib", "app-shell-config.ts");
   if (!existsSync(configPath)) return; // template without the config — nothing to do.
-  let src = await readFile(configPath, "utf8");
+  const src = await readFile(configPath, "utf8");
   // Substitute inside the string literals only (the tokens are quoted in the
   // template). `appName` is escaped for a JS double-quoted string; `repo` is
   // already validated to a safe `owner/repo` charset by normalizeRepo.
-  src = src.replaceAll("__CSA_APP_NAME__", jsStringEscape(values.appName));
-  if (values.repo) src = src.replaceAll("__CSA_REPO__", values.repo);
-  await writeFile(configPath, src, "utf8");
+  await writeFile(
+    configPath,
+    replaceAppTokens(src, jsStringEscape(values.appName), values.repo),
+    "utf8",
+  );
 }
 
 /**
@@ -295,9 +304,8 @@ async function substituteDocTokens(
   for (const rel of DOC_TOKEN_FILES) {
     const docPath = join(targetDir, rel);
     if (!existsSync(docPath)) continue; // a template without the doc — nothing to do.
-    let src = await readFile(docPath, "utf8");
-    src = src.replaceAll("__CSA_APP_NAME__", values.appName).replaceAll("__CSA_REPO__", repo);
-    await writeFile(docPath, src, "utf8");
+    const src = await readFile(docPath, "utf8");
+    await writeFile(docPath, replaceAppTokens(src, values.appName, repo), "utf8");
   }
 }
 

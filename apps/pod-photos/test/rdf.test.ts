@@ -164,3 +164,9 @@ describe('toSlug', () => {
     expect(toSlug('a'.repeat(100)).length).toBeLessThanOrEqual(48);
   });
 });
+
+it('accepts Gone for a deletion, but reports a failed container creation', async () => {
+  const gone: typeof fetch = async () => new Response(null, { status: 410 });
+  await expect(deleteResource('https://x.example/photo.ttl', gone)).resolves.toBeUndefined();
+  await expect(ensureContainer('https://x.example/photos/', gone)).rejects.toMatchObject({ status: 410 });
+});

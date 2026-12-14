@@ -4,6 +4,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, it } from "vitest";
 import {
   allResources,
+  buildModel,
   descriptions,
   harness,
   intercept,
@@ -232,6 +233,26 @@ describe("LWS: the empty document made for a description is never left to poison
     );
     const result = await h.store.put(putInput());
     expect(result.ok === false && result.error.orphans).toHaveLength(1);
+  });
+
+  it.each([
+    null,
+    "follow-up",
+  ] as const)("never overwrites an intervening LWS edit with a %s validator", async (source) => {
+    const h = await harness("lws", {}, (s) => withoutResponseEtags(s, source));
+    let shell = "";
+    const store = await h.reopen({
+      build: async (url, ...rest) => {
+        shell = url;
+        await h.storage.write(url, "{}", {
+          contentType: "application/ld+json",
+          ifMatch: (await h.storage.head(url)).etag as string,
+        });
+        return buildModel(url, ...rest);
+      },
+    });
+    expect(await store.put(putInput())).toMatchObject({ ok: false, error: { kind: "conflict" } });
+    expect(await text(h.storage, shell)).toBe("{}");
   });
 
   it("writes on the validator it observed, from a HEAD when the create gave none, never on *", async () => {

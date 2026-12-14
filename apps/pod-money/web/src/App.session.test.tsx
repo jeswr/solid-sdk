@@ -214,17 +214,21 @@ it.each([
   expect(seams.view).toHaveBeenCalled();
 });
 
-it("opens a registered ledger inside the pod root, skipping an earlier one outside it", async () => {
+it.each([
+  "books",
+  "books/",
+  "books?view=recent#x",
+])("opens a ledger inside %s, skipping an earlier one outside the pod", async (path) => {
   const fake = fakePodAuth();
   fake.auth.restore.mockResolvedValue(identity);
   seams.discover.mockResolvedValue([
     { instance: "https://evil.example/finance/ledger.ttl" },
-    { container: `${POD_ROOT}books` },
+    { container: `${POD_ROOT}${path}` },
   ]);
   mountSession(fake);
   await screen.findByRole("heading", { name: "Your accounts" });
   expect(seams.view).toHaveBeenLastCalledWith(
-    expect.objectContaining({ ledgerUrl: `${POD_ROOT}ledger.ttl` }),
+    expect.objectContaining({ ledgerUrl: `${POD_ROOT}books/ledger.ttl` }),
   );
 });
 

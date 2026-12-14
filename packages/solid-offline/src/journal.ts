@@ -117,7 +117,14 @@ export class DurableJournal<T extends { id: string; startedAt: string }> {
         this.forget(key);
       },
       () => {
-        memory.delete(key);
+        // A full store can still allow removal. Leaving a previous checkpoint
+        // on disk would replay a completed operation after the next reload.
+        try {
+          this.storage().removeItem(key);
+        } catch {
+          // The namespace is already in fallback mode and has warned the caller.
+        }
+        this.forget(key);
       },
     );
   }

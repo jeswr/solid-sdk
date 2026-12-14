@@ -28,6 +28,7 @@ import { SaveTemplateDialog } from "@/components/templates/save-template-dialog"
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { editorActions } from "../editor/actions";
 import { copyDocument } from "../editor/copy";
 import { documentScopedFetch } from "../editor/document-fetch";
@@ -318,7 +319,7 @@ function HydratedEditor({
     setTitle(runtime.title);
   }, [runtime.title]);
   useEffect(() => {
-    document.title = `${title || "Untitled document"} · Docs · Solid Suite`;
+    setDocumentTitle(`${title || "Untitled document"} · Docs · Solid Suite`);
   }, [title]);
   useEffect(() => {
     const viewport = window.visualViewport;

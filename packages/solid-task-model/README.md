@@ -170,6 +170,13 @@ express first-valid recovery with exact lexical identity. State uses generated `
 and `endedAt` accessors, descriptions use two generated fields, and IRI reads retain the
 package's existing guarded object-by-object policy. No generator or runtime code is changed.
 
+## Contact edits
+
+Removing an address affects only an attached address. Replacing structured values
+preserves child nodes still used by another contact. Email and telephone reads skip
+structured literals while retaining valid siblings. Birthday reads validate the full
+four-digit-year XSD date or date-time, including the timezone, before returning its date part.
+
 ## Links
 
 - [Source](https://github.com/jeswr/solid-task-model)

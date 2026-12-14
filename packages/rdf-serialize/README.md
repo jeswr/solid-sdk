@@ -38,6 +38,10 @@ const turtle = await serialize(
 `application/ld+json`, and set
 `emptyAsEmptyString: false` if an empty graph should retain its prefix preamble.
 
+The media type is case-insensitive and may include parameters. If trimming whitespace and
+removing parameters leaves an empty media type, both APIs default to Turtle. Turtle and
+N-Triples reject datasets containing named graphs. Use TriG, N-Quads or JSON-LD to retain them.
+
 Every N3 format (including the unknown-format Turtle fallback) rebuilds quads from validated
 RDF/JS fields before writing; caller methods and N3 private term IDs are never trusted.
 Named-node and datatype IRIs must be absolute and contain no IRIREF-forbidden characters

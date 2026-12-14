@@ -18,6 +18,58 @@ function jsonFetch(body: unknown, status = 200, contentType = "application/activ
 }
 
 describe("fetchGranary", () => {
+  it("rejects malformed UTF-8 inside otherwise parseable JSON", async () => {
+    const fetch = async () => new Response(Uint8Array.of(123, 34, 120, 34, 58, 34, 255, 34, 125));
+    await expect(fetchGranary("https://example.org/", { fetch })).rejects.toMatchObject({
+      name: "GranaryFetchError",
+      status: 200,
+      cause: expect.any(TypeError),
+    });
+  });
+  it("wraps interrupted response streams with the response status and cause", async () => {
+    const cause = new Error("interrupted");
+    const fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(cause);
+          },
+        }),
+      );
+    await expect(fetchGranary("https://example.org/", { fetch })).rejects.toMatchObject({
+      name: "GranaryFetchError",
+      status: 200,
+      cause,
+    });
+  });
+
+  it("cancels an oversized stream before collecting the rest", async () => {
+    const cancel = vi.fn();
+    const fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(8));
+            controller.enqueue(new Uint8Array(1));
+          },
+          pull(controller) {
+            controller.close();
+          },
+          cancel,
+        }),
+      );
+    await expect(fetchGranary("https://example.org/", { fetch, maxBytes: 4 })).rejects.toThrow(
+      "exceeds",
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("rejects array roots instead of treating them as an empty post", async () => {
+    await expect(
+      fetchGranary("https://example.org/", { fetch: jsonFetch([]) }),
+    ).rejects.toBeInstanceOf(GranaryFetchError);
+  });
+
   it("returns the parsed AS2 payload from a granary endpoint", async () => {
     const payload = await fetchGranary("https://granary.io/url?output=as2", {
       fetch: jsonFetch(rssFeed),
@@ -78,13 +130,19 @@ describe("fetchGranary", () => {
   });
 
   it("fails closed on a 3xx redirect (does not follow it)", async () => {
+    const cancel = vi.fn();
     const f = vi.fn(
-      async () => new Response(null, { status: 302, headers: { location: "https://evil/" } }),
+      async () =>
+        new Response(new ReadableStream({ cancel }), {
+          status: 302,
+          headers: { location: "https://evil/" },
+        }),
     ) as unknown as typeof globalThis.fetch;
     await expect(fetchGranary("https://granary.io/x", { fetch: f })).rejects.toMatchObject({
       name: "GranaryFetchError",
       message: expect.stringContaining("redirect"),
     });
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("fails closed on an opaqueredirect response", async () => {

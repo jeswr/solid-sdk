@@ -286,6 +286,15 @@ describe("Meal untrusted-input discipline", () => {
     await expect(parseMealTtl(URL_, wrongType)).resolves.toBeUndefined();
   });
 
+  it.each([
+    mealSubject(URL_),
+    exposureSubject(URL_, 0),
+  ])("keeps FoodItem IDs distinct from generated subject %s", (id) => {
+    const data = fullMeal();
+    const items = data.items.map((item, i) => (i === 0 ? { ...item, id } : item));
+    expect(() => buildMeal(URL_, { ...data, items })).toThrow(/FoodItem subject/);
+  });
+
   it("buildMeal FAILS CLOSED on duplicate FoodItem ids (silent overwrite guard)", () => {
     const dup = foodItemSubject(URL_, 0);
     expect(() =>

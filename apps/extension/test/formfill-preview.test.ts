@@ -218,6 +218,23 @@ it('keeps Fill disabled if remembered categories have no matching values', async
     'Choose at least one kind of detail to fill.',
   );
 });
+it('retains the requesting site and account picker on a worker error reply', async () => {
+  await mount();
+  const doc = dom.window.document;
+  await vi.waitFor(() => expect(doc.querySelectorAll('dd')).toHaveLength(2));
+  const picker = doc.querySelector('select')!;
+  send.mockResolvedValueOnce({ requestId: 'fixture', error: 'Load failed' });
+  picker.value = '2';
+  picker.dispatchEvent(new dom.window.Event('change'));
+  await vi.waitFor(() =>
+    expect(doc.querySelector('#error')?.textContent).toContain('Could not load'),
+  );
+  expect(doc.querySelector('#origin')?.textContent).toBe(view().origin);
+  expect(picker.value).toBe('2');
+  expect(doc.querySelectorAll('dd')).toHaveLength(0);
+  expect(doc.querySelector<HTMLButtonElement>('#fill')?.disabled).toBe(true);
+});
+
 it('keeps Fill disabled when there are no available values', async () => {
   await mount(undefined, { ...view(), values: [] });
   const document = dom.window.document;
@@ -240,9 +257,11 @@ it('does not enable Fill from old category controls during a profile load or aft
       }),
   );
   const picker = document.querySelector('select')!;
+  const contact = document.querySelector('fieldset input') as HTMLInputElement;
   picker.value = '2';
   picker.dispatchEvent(new dom.window.Event('change'));
-  const contact = document.querySelector('fieldset input') as HTMLInputElement;
+  expect(document.querySelectorAll('dd')).toHaveLength(0);
+  expect(document.querySelector<HTMLInputElement>('#remember')?.checked).toBe(false);
   const fill = document.querySelector('#fill') as HTMLButtonElement;
   contact.click();
   expect(fill.disabled).toBe(true);
@@ -252,6 +271,7 @@ it('does not enable Fill from old category controls during a profile load or aft
   );
   contact.click();
   expect(fill.disabled).toBe(true);
+  expect(document.querySelectorAll('dd')).toHaveLength(0);
   picker.value = '1';
   picker.dispatchEvent(new dom.window.Event('change'));
   await vi.waitFor(() => expect(fill.disabled).toBe(false));

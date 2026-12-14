@@ -33,7 +33,7 @@ Rules that must survive any change:
   Solid. On LWS the empty shell is filled with a write conditional on its own validator, never on `*`.
 - Never delete media on a failed put (no compensation): media are content-named, so retries adopt them. The only
   thing a failed put removes is an empty LWS shell it made itself, and only while still empty. `sweepOrphans`
-  (age-gated, shard left alone when any description is unreadable) is the cleanup.
+  (age-gated, media retained across all shards when any description is unreadable) is the cleanup.
 - Every outcome is a `Result` with the closed error union. Messages, URLs with queries and credentials never
   appear in an error. An abort is `failed` / `aborted` and outranks other errors. No operation throws.
 - Verify an existing binary's SHA-256 before reusing it. Adopt a description only after it parses

@@ -644,6 +644,15 @@
             },
             {
               "kind": "field",
+              "name": "#dialogVersion",
+              "privacy": "private",
+              "type": {
+                "text": "number"
+              },
+              "default": "0"
+            },
+            {
+              "kind": "field",
               "name": "previouslyFocused",
               "type": {
                 "text": "HTMLElement | null"

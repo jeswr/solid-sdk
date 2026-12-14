@@ -43,6 +43,7 @@
  * server-only.
  */
 
+import { isXsdDate, isXsdDateTime } from "@jeswr/model-runtime";
 import { escapeIri, isHttpIri as isRdfHttpIri } from "@jeswr/rdf-serialize";
 import type { BlankNode, DatasetCore, NamedNode, Term } from "@rdfjs/types";
 import {
@@ -186,13 +187,8 @@ export interface ContactData {
  * which is how vCard and SolidOS producers often write it.
  */
 export function birthdayOrUndefined(value: string | undefined): string | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T|(?:Z|[+-]\d{2}:\d{2})?$)/.exec(value ?? "");
-  if (!match) return undefined;
-  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-    ? (match[0].slice(0, 10) as string)
-    : undefined;
+  if (!value || !/^\d{4}-/.test(value)) return undefined;
+  return isXsdDate(value) || isXsdDateTime(value) ? value.slice(0, 10) : undefined;
 }
 
 // AUTHORED-BY Claude Opus 5.5
@@ -361,28 +357,17 @@ function addStructuredValue(
  * value-less nodes are skipped. The result preserves canonical `mailto:`/`tel:` IRIs.
  */
 function readStructuredValues(parent: TermWrapper, predicate: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
+  const values = new Set<string>();
   const p = parent.factory.namedNode(predicate);
-  for (const q of parent.dataset.match(parent as unknown as Term, p)) {
-    const obj = q.object;
-    if (obj.termType === "NamedNode") {
-      if (!seen.has(obj.value)) {
-        seen.add(obj.value);
-        out.push(obj.value);
-      }
-      continue;
-    }
-    if (obj.termType === "BlankNode") {
-      const child = new TermWrapper(obj, parent.dataset, parent.factory);
-      const value = OptionalFrom.subjectPredicate(child, VCARD_VALUE, NamedNodeAs.string);
-      if (value !== undefined && !seen.has(value)) {
-        seen.add(value);
-        out.push(value);
-      }
+  const value = parent.factory.namedNode(VCARD_VALUE);
+  for (const { object } of parent.dataset.match(parent as unknown as Term, p)) {
+    if (object.termType === "NamedNode") values.add(object.value);
+    if (object.termType === "BlankNode") {
+      for (const child of parent.dataset.match(object, value))
+        if (child.object.termType === "NamedNode") values.add(child.object.value);
     }
   }
-  return out;
+  return [...values];
 }
 
 /**
@@ -616,8 +601,9 @@ export class Contact extends TermWrapper {
    */
   removeAddress(node: Term): void {
     const p = this.factory.namedNode(VCARD_HAS_ADDRESS);
-    for (const q of [...this.dataset.match(this as unknown as Term, p, node)])
-      this.dataset.delete(q);
+    const edges = [...this.dataset.match(this as unknown as Term, p, node)];
+    if (!edges.length) return;
+    for (const edge of edges) this.dataset.delete(edge);
     if (node.termType !== "BlankNode" && node.termType !== "NamedNode") return;
     if (node.equals(this as unknown as Term) || this.dataset.match(null, null, node).size) return;
     for (const inner of [...this.dataset.match(node)]) this.dataset.delete(inner);
@@ -684,16 +670,16 @@ export class Contact extends TermWrapper {
   /**
    * Remove every `predicate` edge AND any blank-node value node it pointed at, so a
    * replace leaves no orphan structured node behind. Direct-IRI objects are removed by
-   * the edge deletion alone; blank-node objects have their own triples cleared too.
+   * the edge deletion alone; blank nodes shared with other contacts keep their data.
    */
   private clearStructured(predicate: string): void {
     const p = this.factory.namedNode(predicate);
     const edges = [...this.dataset.match(this as unknown as Term, p)];
     for (const q of edges) {
-      if (q.object.termType === "BlankNode") {
+      this.dataset.delete(q);
+      if (q.object.termType === "BlankNode" && !this.dataset.match(null, null, q.object).size) {
         for (const inner of [...this.dataset.match(q.object)]) this.dataset.delete(inner);
       }
-      this.dataset.delete(q);
     }
   }
 }

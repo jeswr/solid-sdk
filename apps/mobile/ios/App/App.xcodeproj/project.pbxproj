@@ -31,6 +31,7 @@
 		7652880DB5DA161429CFF54A /* ShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 456C42C6348DCCE2ABC80904 /* ShareStore.swift */; };
 		893AD332353FE6DBA483E06A /* ShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 456C42C6348DCCE2ABC80904 /* ShareStore.swift */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		2D50F33CC19241FFBBA3517B /* RealSuiteController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4529E4E6BDAB449EACF66165 /* RealSuiteController.swift */; };
 		973000E1EEE199A06F44788C /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8F663C331DB1675E0B53A98E /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA399F4EA6B1E600E74A36ED /* SuiteAuthSessionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A2319185F3B90F139C05EFD /* SuiteAuthSessionPlugin.swift */; };
 		C4FB9110CBA07C628BFD8FB9 /* SuiteShareIntakePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3531ECFDEC29FDB44678B88B /* SuiteShareIntakePlugin.swift */; };
@@ -143,6 +144,7 @@
 		86715AC00533AB53B5552859 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		8F663C331DB1675E0B53A98E /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		4529E4E6BDAB449EACF66165 /* RealSuiteController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealSuiteController.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		972ED7D72093E17922DEAB5B /* SuiteOriginTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SuiteOriginTests.swift; sourceTree = "<group>"; };
 		F76DAAC37EC9C6F21D26A402 /* SuiteSchemeHandlerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SuiteSchemeHandlerTests.swift; sourceTree = "<group>"; };
@@ -305,6 +307,7 @@
 				D59193B7E7F4F0199753B91F /* PushActivation.swift */,
 				16AC80F6DF6B1E14BF65201F /* PushSigningKey.swift */,
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
+				4529E4E6BDAB449EACF66165 /* RealSuiteController.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				4FDC852D88EB015D4D001F2A /* SuiteOrigin.swift */,
@@ -609,6 +612,7 @@
 				3B7B002C458CDFD34D5C2F69 /* SuitePushPlugin.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				2D50F33CC19241FFBBA3517B /* RealSuiteController.swift in Sources */,
 				186DFAEB4660B57133868B0A /* SuiteOrigin.swift in Sources */,
 				606BC23CE5C6B1A8DBF10B14 /* BridgeOriginGuard.swift in Sources */,
 				1DDC1CD42450C91A74B05BE7 /* SuiteNavigationPlugin.swift in Sources */,

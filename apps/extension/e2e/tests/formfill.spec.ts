@@ -1,8 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, test } from '../fixtures';
-import { clickClosingControl, performLogin } from './helpers';
+import {
+  addDemoProfiles,
+  addProfile,
+  clickClosingControl,
+  performLogin,
+  SAI_WEBID,
+  TEST_WEBID,
+  WORK_WEBID,
+} from './helpers';
 
 const site = 'http://localhost:8080/address-form.html';
+const phoneSite = 'http://localhost:8080/phone-form.html';
+const phoneValues = ['+1 (202) 555-0142', '+1', '(202) 555-0142', 'OX1 1AA'];
 
 test('fills approved categories after preview and remembers consent separately from API access', async ({
   context,
@@ -183,25 +193,28 @@ for (const navigation of ['history', 'hash'] as const) {
   });
 }
 
-for (const navigation of ['navigation', 'reload'] as const) {
+for (const navigation of ['navigation', 'reload', 'phone reload'] as const) {
   test(`same-origin ${navigation} gives the replacement document no values from the old review`, async ({
     context,
     extensionId,
   }) => {
     await performLogin(context, extensionId);
     const page = await context.newPage();
-    await page.goto(site);
+    const phone = navigation === 'phone reload';
+    await page.goto(phone ? phoneSite : site);
     await page.locator('form').evaluate((form) => form.setAttribute('data-original-document', ''));
     const previewPromise = context.waitForEvent('page');
     await page.locator('[data-solid-formfill]').click();
     const preview = await previewPromise;
-    await expect(preview.locator('dd')).toContainText(['Alex Wilder', 'test@example.com']);
+    if (phone) await expect(preview.locator('dd')).toHaveText(phoneValues);
+    else await expect(preview.locator('dd')).toContainText(['Alex Wilder', 'test@example.com']);
     const requestId = new URL(preview.url()).searchParams.get('requestId')!;
     await preview.getByLabel('Contact details', { exact: true }).check();
     await preview.getByLabel('Address', { exact: true }).check();
 
+    await preview.getByLabel('Remember for this site').check();
     const response =
-      navigation === 'reload' ? await page.reload() : await page.goto(`${site}?replacement=1`);
+      navigation === 'navigation' ? await page.goto(`${site}?replacement=1`) : await page.reload();
     expect(response?.status()).toBe(200);
     await expect(page.locator('form[data-original-document]')).toHaveCount(0);
     await expect(page.locator('[data-solid-formfill]')).toBeVisible();
@@ -236,7 +249,10 @@ for (const navigation of ['navigation', 'reload'] as const) {
     const freshPromise = context.waitForEvent('page');
     await page.locator('[data-solid-formfill]').click();
     const fresh = await freshPromise;
+    if (phone) await expect(fresh.locator('dd')).toHaveText(phoneValues);
     await expect(fresh.getByLabel('Contact details', { exact: true })).not.toBeChecked();
+    await expect(fresh.getByLabel('Address', { exact: true })).not.toBeChecked();
+    await expect(fresh.getByLabel('Remember for this site')).not.toBeChecked();
     expect(new URL(fresh.url()).searchParams.get('requestId')).not.toBe(requestId);
     await clickClosingControl(fresh, fresh.getByRole('button', { name: 'Cancel' }));
   });
@@ -257,14 +273,95 @@ test('cross-origin iframe refuses icons and a worker-routed trigger', async ({
   const frame = page.frameLocator('iframe');
   await expect(frame.getByLabel('Full name', { exact: true })).toBeVisible();
   await expect(frame.locator('[data-solid-formfill]')).toHaveCount(0);
-  await frame.getByLabel('Full name', { exact: true }).focus();
+  const name = frame.getByLabel('Full name', { exact: true });
+  await name.evaluate((node) =>
+    node.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      node.setAttribute('data-menu', String(event.isTrusted));
+    }),
+  );
+  await name.click({ button: 'right' });
+  await expect(name).toHaveAttribute('data-menu', 'true');
   // Browser context menus are outside Playwright's page surface; exercise the worker delivery seam.
   await context.serviceWorkers()[0].evaluate(async () => {
     const tabs = await chrome.tabs.query({ url: 'http://localhost:8080/*' });
-    for (const tab of tabs)
-      if (tab.id !== undefined)
-        await chrome.tabs.sendMessage(tab.id, { type: 'SOLID_FORMFILL_TRIGGER' }).catch(() => {});
+    if (tabs.length !== 1 || tabs[0].id === undefined) throw new Error('No unique test tab');
+    await chrome.tabs.sendMessage(tabs[0].id, { type: 'SOLID_FORMFILL_TRIGGER' });
   });
   await expect(frame.getByLabel('Full name', { exact: true })).toHaveValue('');
   expect(context.pages().some((p) => p.url().includes('/formfill/preview.html'))).toBe(false);
+});
+
+test('telephone parts need an explicit contact choice and stay with the selected account', async ({
+  context,
+  extensionId,
+}) => {
+  test.setTimeout(120_000);
+  for (const webId of [TEST_WEBID, WORK_WEBID, SAI_WEBID]) {
+    const anonymous = await context.request.get(new URL('../private/address', webId).href);
+    expect([401, 403]).toContain(anonymous.status());
+  }
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup/popup.html`);
+  await addDemoProfiles(context, popup);
+  await addProfile(context, popup, SAI_WEBID, 'sai@example.com');
+  const page = await context.newPage();
+  const phone = page.getByLabel('Phone', { exact: true });
+  const calling = page.getByLabel('Calling code');
+  const national = page.getByLabel('National number');
+  const postal = page.getByLabel('Postal code');
+  async function review() {
+    await page.goto(phoneSite);
+    const opened = context.waitForEvent('page');
+    await page.locator('[data-solid-formfill]').click();
+    const preview = await opened;
+    await expect(preview.locator('dt')).toHaveText([
+      'Phone',
+      'Phone country code',
+      'Phone (national)',
+      'Postal code',
+    ]);
+    await expect(preview.locator('dd')).toHaveText(phoneValues);
+    await expect(preview.getByRole('button', { name: 'Fill', exact: true })).toBeDisabled();
+    return preview;
+  }
+  const addressOnly = await review();
+  await addressOnly.getByLabel('Address', { exact: true }).check();
+  await clickClosingControl(
+    addressOnly,
+    addressOnly.getByRole('button', { name: 'Fill', exact: true }),
+  );
+  await expect(postal).toHaveValue('OX1 1AA');
+  for (const field of [phone, calling, national]) await expect(field).toHaveValue('');
+
+  const personal = await review();
+  await personal.getByLabel('Contact details', { exact: true }).check();
+  await clickClosingControl(personal, personal.getByRole('button', { name: 'Fill', exact: true }));
+  await expect(national).toHaveValue('(202) 555-0142');
+  await expect(calling).toHaveValue('+1');
+  await expect(phone).toHaveValue(phoneValues[0]);
+  await expect(postal).toHaveValue('');
+
+  for (const [label, number, code] of [
+    ['Morgan Chen', '(+44) 20 7946 0000', '+44'],
+    ['Riley Sato', '011 44 20 7946 0001', ''],
+  ]) {
+    const preview = await review();
+    const contact = preview.getByLabel('Contact details', { exact: true });
+    await contact.check();
+    await preview.getByLabel('Use account').selectOption({ label });
+    await expect(preview.locator('dd')).toHaveText(
+      code ? [number, code, 'OX1 1AA'] : [number, 'OX1 1AA'],
+    );
+    await expect(contact).not.toBeChecked();
+    const fill = preview.getByRole('button', { name: 'Fill', exact: true });
+    await expect(fill).toBeDisabled();
+    await contact.check();
+    await clickClosingControl(preview, fill);
+    await expect(phone).toHaveValue(number);
+    await expect(calling).toHaveValue(code);
+    await expect(national).toHaveValue('');
+    await expect(postal).toHaveValue('');
+    expect(page.url()).toBe(phoneSite);
+  }
 });

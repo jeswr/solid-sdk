@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   allResources,
   harness,
+  intercept,
   lwsTypeIndex,
   must,
   type Protocol,
@@ -919,6 +920,48 @@ async function plantIntent(
   );
   return { ...result, url };
 }
+
+it("a journal disappearing during listing does not hide unrelated projects", async () => {
+  const { open, storage, docs } = await setup();
+  const a = must(await docs.put(board));
+  const b = must(await docs.put({ ...board, localId: "second" }));
+  const journal = await plantIntent(storage, a.descriptionUrl, { base: a.version });
+  const mirror = open({
+    storage: intercept(storage, async ({ method, args }) => {
+      if (method === "read" && args[0] === journal.url) {
+        await storage.delete(journal.url, { ifMatch: journal.etag as string });
+      }
+    }),
+  });
+  expect(must(await mirror.list())).toMatchObject([{ state: "ok", key: b.key }]);
+  expect(
+    must(await mirror.list())
+      .map((entry) => entry.key)
+      .sort(),
+  ).toEqual([a.key, b.key].sort());
+});
+
+it("cancels a project response rejected before reading its body", async () => {
+  const { open, storage, docs } = await setup();
+  const a = must(await docs.put(board));
+  const cancel = vi.fn();
+  const store = open({
+    storage: intercept(
+      storage,
+      () => {},
+      ({ method, args }, result) => {
+        if (method === "read" && args[0] === a.descriptionUrl) {
+          Object.assign(result as object, {
+            contentType: "image/jpeg",
+            body: new ReadableStream({ cancel }),
+          });
+        }
+      },
+    ),
+  });
+  expect(await store.get(board.localId)).toMatchObject(rejected("unsupported", "type-mismatch"));
+  expect(cancel).toHaveBeenCalledOnce();
+});
 
 it("derives distinct keys for the same copy ID in different storage roots", async () => {
   const { docs, options } = await setup();

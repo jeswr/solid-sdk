@@ -39,6 +39,35 @@ const env = (fetchImpl: Transport, t: AccessTokenProvider = tokens()): ProviderE
   tokens: t,
 });
 
+it.each([
+  { start: WINDOW.end, end: WINDOW.start },
+  { start: WINDOW.start, end: WINDOW.start },
+  { start: "2026-02-29T00:00:00Z", end: WINDOW.end },
+  { start: WINDOW.start, end: "invalid" },
+])("blocks invalid calendar windows before I/O (%j)", async (timeWindow) => {
+  const transport = vi.fn(async () =>
+    json({
+      timeMin: WINDOW.start,
+      timeMax: WINDOW.end,
+      calendars: { primary: { busy: [] } },
+      value: [],
+    }),
+  );
+  const google = await googleFreeBusy(
+    env(transport),
+    { connectionId: "g", calendarIds: ["primary"], window: timeWindow },
+    at,
+  );
+  const microsoft = await microsoftCalendarView(
+    env(transport),
+    { connectionId: "m", calendarId: "primary", ownerTimeZone: "UTC", window: timeWindow },
+    at,
+  );
+  expect(google.get("primary")).toMatchObject({ ok: false, status: "blocked" });
+  expect(microsoft).toMatchObject({ ok: false, status: "blocked" });
+  expect(transport).not.toHaveBeenCalled();
+});
+
 describe("Google freeBusy adapter", () => {
   const ok = (calendars: Record<string, unknown>, over: Record<string, unknown> = {}) =>
     vi.fn(async () => json({ timeMin: WINDOW.start, timeMax: WINDOW.end, calendars, ...over }));

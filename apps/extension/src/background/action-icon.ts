@@ -50,11 +50,7 @@ function drawInitials(size: number, name: string, seed: string): ImageData {
   return ctx.getImageData(0, 0, size, size);
 }
 
-async function drawPhoto(size: number, photoUrl: string): Promise<ImageData> {
-  const response = await fetch(photoUrl);
-  if (!response.ok) throw new Error(`photo ${response.status}`);
-  const blob = await response.blob();
-  const bitmap = await createImageBitmap(blob);
+function drawPhoto(size: number, bitmap: ImageBitmap): ImageData {
   const canvas = new OffscreenCanvas(size, size);
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('No 2d context');
@@ -69,8 +65,39 @@ async function drawPhoto(size: number, photoUrl: string): Promise<ImageData> {
   const h = bitmap.height * scale;
   ctx.drawImage(bitmap, (size - w) / 2, (size - h) / 2, w, h);
   ctx.restore();
-  bitmap.close();
   return ctx.getImageData(0, 0, size, size);
+}
+
+async function photoIcons(url: string): Promise<Record<number, ImageData>> {
+  const controller = new AbortController();
+  const { signal } = controller;
+  // Bitmap decoding itself isn't abortable. Bound the wait as well as the fetch, and
+  // dispose of any bitmap that finishes decoding after we have switched to initials.
+  const timer = setTimeout(() => controller.abort(), 5000);
+  const deadline = new Promise<never>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  async function render(): Promise<Record<number, ImageData>> {
+    const response = await fetch(url, { signal });
+    if (!response.ok || signal.aborted) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error('Photo unavailable');
+    }
+    const blob = await response.blob();
+    signal.throwIfAborted();
+    const bitmap = await createImageBitmap(blob);
+    try {
+      signal.throwIfAborted();
+      return Object.fromEntries(SIZES.map((size) => [size, drawPhoto(size, bitmap)]));
+    } finally {
+      bitmap.close();
+    }
+  }
+  try {
+    return await Promise.race([render(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -86,21 +113,15 @@ export async function setSignedInIcon(
   isCurrent: () => boolean,
 ): Promise<void> {
   const label = profile.name ?? profile.webId;
-  const imageData: Record<number, ImageData> = {};
-
-  for (const size of SIZES) {
+  let imageData = profile.photoUrl ? await photoIcons(profile.photoUrl).catch(() => null) : null;
+  if (!imageData) {
     try {
-      imageData[size] = profile.photoUrl
-        ? await drawPhoto(size, profile.photoUrl)
-        : drawInitials(size, label, profile.webId);
+      imageData = Object.fromEntries(
+        SIZES.map((size) => [size, drawInitials(size, label, profile.webId)]),
+      );
     } catch {
-      // photo fetch/decoder failed for this size — fall back to initials.
-      try {
-        imageData[size] = drawInitials(size, label, profile.webId);
-      } catch {
-        // canvas unavailable entirely — leave the default bundled icon.
-        return;
-      }
+      // Canvas unavailable entirely — leave the default bundled icon.
+      return;
     }
   }
 

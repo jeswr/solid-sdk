@@ -61,7 +61,8 @@ URIs, and attempts `abort` on every failure after a valid ID is allocated. Optio
 `maxFileBytes` and `chunkBytes` limits can only lower the 100 MiB and 512 KiB caps.
 No credentials or fetch URLs enter the staging plugin. `shareFiles` accepts 1–20 files,
 preflights their combined size against the 100 MiB cache cap, and calls `share()` with
-the resulting `files` array. It requires native sharing.
+the resulting `files` array. It requires native sharing. If staging fails before the sheet
+opens, the SDK asks the plugin to discard every file staged for that share.
 
 Both platforms return `file://` URLs: Capacitor Share 8.0.3 on Android wraps those paths
 in its FileProvider; iOS passes the file URLs to its activity controller. Android exposes
@@ -244,7 +245,9 @@ proof. Authentication, refresh, access tokens and DPoP keys stay inside pod-auth
 - `renew(accountId)` refreshes the relay and OS token on launch/resume; it asks the pod for seven
   days when less than two days remain. It stores the expiry the pod actually returned, and schedules
   the native availability reminder from the earliest active expiry. Expired relay installations
-  are recreated; lost inbox responses are recovered through `rotate-inbox`.
+  are recreated. Lost inbox responses are recovered through `rotate-inbox`. Replacement
+  channels must bind at the relay before cleanup retires the previous channels. A channel
+  renewed at the same URL stays active.
 - `remove(accountId)` aborts that account's in-flight work, silences its native registrations first,
   then attempts pod cleanup and proof-only relay cleanup within ten seconds per operation. Other
   accounts retain their maps. Failed cleanup remains durable for `retryCleanup()` on a later launch.

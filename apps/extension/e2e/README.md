@@ -6,6 +6,7 @@ Use Node.js 24 and the workspace lockfile, from the solid-sdk root:
 ```sh
 pnpm install --frozen-lockfile
 pnpm --filter @jeswr/app-extension exec playwright install chromium
+pnpm exec turbo run build --filter=@jeswr/app-suite --filter=@jeswr/app-extension^...
 pnpm --filter @jeswr/app-extension run test:e2e
 ```
 
@@ -15,12 +16,18 @@ setup starts an in-memory Community Solid Server on port 3000, seeded from
 `setup/seed.json` and `setup/templates/pod/`, with an isolated Components.js module root
 (see `setup/css-server.ts`). It discovers the unpacked
 extension's ID and starts the test sites on ports 8080 and 8081 with matching Client
-ID Documents. No separately running server or live pod is needed.
+ID Documents. The Drive test starts the Suite production build on another loopback
+port. No separately running server or live pod is needed.
 
-The seed has two independent accounts (`test@example.com` / `test-pod` for Alex Wilder
-and `work@example.com` / `work-pod` for Morgan Chen), both with password
-`test-password-123`. Each pod's private note includes its own text and owner WebID;
-its public type index resolves only that pod's note.
+The seed has three independent accounts with password `test-password-123`.
+
+| Account | Pod | Private telephone fixture |
+|---|---|---|
+| Alex Wilder · `test@example.com` | `test-pod` | `+1 (202) 555-0142` |
+| Morgan Chen · `work@example.com` | `work-pod` | `(+44) 20 7946 0000` |
+| Riley Sato · `sai@example.com` | `sai-pod` | `011 44 20 7946 0001` |
+
+Each pod has its own private note. Riley's pod exercises SAI registry discovery.
 
 Each test loads the real extension in a fresh persistent context using headless
 Chromium (`channel: 'chromium'`, which supports extensions). No display server is
@@ -32,7 +39,7 @@ grant it through the real flow: a user click calls `window.solid.requestAccess`,
 test approves the consent window (profile picker included). The revocation test checks
 that a captured `fetch` stops working on the next request.
 
-`multi-profile.spec.ts` adds both accounts through the profile controls, explicitly
+`multi-profile.spec.ts` adds Alex and Morgan through the profile controls, explicitly
 binds `http://localhost:8080` to Alex and `http://localhost:8081` to Morgan in the
 consent picker, and checks private reads and denials in both directions, including
 after a default-profile switch. It uses `http://127.0.0.1:8080` as a third, ungranted
@@ -51,8 +58,17 @@ axe WCAG A/AA checks with colour contrast explicitly enabled. Contrast must prod
 passing results with no violations or incomplete contrast checks. The preview is
 cancelled after checking, leaving the site's form untouched.
 
-`surfaces-a11y.spec.ts` applies the same checks to the popup (signed out with the pin
-reminder, and with two accounts) and to a populated consent window. Fallback initials under
+`formfill.spec.ts` checks anonymous denial for all three private address records,
+then compares the exact telephone suggestions and written fields after each account
+and category choice. Reloading during review requires fresh consent.
+`formfill-visibility.spec.ts` exercises changes between selection and individual writes,
+replaced controls, focus changes, nested frames and forms in scroll containers.
+Playwright opens the context menu with a trusted right-click and delivers the worker's
+trigger directly because the native menu is outside the page.
+
+`surfaces-a11y.spec.ts` checks the rendered **Account ID** textbox and sign-in button in
+the popup and side panel at the same three widths in both themes. It also covers the
+popup with two accounts and a populated consent window. Fallback initials under
 a loaded account photo cannot be measured for contrast, so the spec first proves the photo
 covers them, leaves them out of that scan, and then measures them with the photos blocked.
 It also opens the settings page from the popup's Settings button by keyboard.

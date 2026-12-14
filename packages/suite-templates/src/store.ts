@@ -122,15 +122,17 @@ export function createTemplateStore(options: {
   let containerUrl: string | undefined;
   // A collection this store created; kept until access is established so a retry provisions.
   let createdUrl: string | undefined;
-  function remember(url: string) {
+  function remember(url: string, reason?: string) {
+    // Only the lookup that selected our collection determines registration status.
+    degraded = reason;
     containerUrl = url;
     return url;
   }
   /** Adopts an existing folder only when it is verifiably owner-only; never changes its sharing. */
-  async function adopt(url: string): Promise<string> {
+  async function adopt(url: string, reason?: string): Promise<string> {
     if (!(await options.ensurePrivateAccess(url, { created: false })))
       throw new TemplateAccessError(false);
-    return remember(url);
+    return remember(url, reason);
   }
   async function locate(create: boolean): Promise<string | undefined> {
     if (containerUrl) return containerUrl;
@@ -143,7 +145,6 @@ export function createTemplateStore(options: {
     // rather than an unregistered conventional folder (sst-6n0m).
     const lookup = await findTolerant(index, TEMPLATE_CLASS);
     const registered = lookup.locations;
-    if (lookup.degraded) degraded = lookup.degraded;
     for (const url of registered) {
       // A stale or foreign registration must not block the collection for good.
       try {
@@ -161,15 +162,14 @@ export function createTemplateStore(options: {
       if (found.kind === "container" && found.url !== storage.root) {
         // Registered in a readable index: this is a normal session for it, even when another
         // index failed, so `ensure` re-asserts the registration as usual.
-        degraded = undefined;
-        return remember(found.url);
+        return remember(found.url, undefined);
       }
     }
     try {
       const found = await storage.head(conventional);
       if (found.kind !== "container") throw new Error("The templates location is not a container");
       if (found.links.get("type")?.some((link) => link.target === TEMPLATE_CLASS))
-        return remember(found.url);
+        return remember(found.url, lookup.degraded);
       if (storage.protocol === "solid") untyped = found.url;
     } catch (error) {
       if (!missing(error)) throw error;
@@ -178,17 +178,17 @@ export function createTemplateStore(options: {
     if (storage.protocol === "lws") {
       for await (const entry of storage.listAll(storage.root)) {
         if (entry.kind === "container" && entry.types.includes(TEMPLATE_CLASS))
-          return remember(entry.url);
+          return remember(entry.url, lookup.degraded);
       }
     }
     // Solid drops the creation type link (LWS keeps it, and names there are only hints), so a collection created while registration failed or
     // was unavailable has no marker: the conventional folder is adopted once verified.
     if (untyped) {
-      if (create) return adopt(untyped);
+      if (create) return adopt(untyped, lookup.degraded);
       // Read paths never fail on an unrelated (for example shared) folder named `templates/`:
       // an unverified one is simply not used, and only a save reports it (sst-ygci).
       return (await options.ensurePrivateAccess(untyped, { created: false }))
-        ? remember(untyped)
+        ? remember(untyped, lookup.degraded)
         : undefined;
     }
     if (!create) return undefined;
@@ -200,14 +200,14 @@ export function createTemplateStore(options: {
           links: [{ rel: "type", target: TEMPLATE_CLASS }],
         })
       ).url;
-      return remember(createdUrl);
+      return remember(createdUrl, lookup.degraded);
     } catch (error) {
       if (error instanceof StorageError && error.code === "conflict") {
         const found = await storage.head(conventional);
         if (found.kind === "container") {
           if (found.links.get("type")?.some((link) => link.target === TEMPLATE_CLASS))
-            return remember(found.url);
-          if (storage.protocol === "solid") return adopt(found.url);
+            return remember(found.url, lookup.degraded);
+          if (storage.protocol === "solid") return adopt(found.url, lookup.degraded);
         }
       }
       throw error;
@@ -409,7 +409,7 @@ export function createTemplateStore(options: {
                 throw error;
               }
               return {
-                data: bytes.buffer as ArrayBuffer,
+                data: new Uint8Array(bytes).buffer,
                 contentType: image.contentType ?? "application/octet-stream",
               };
             },

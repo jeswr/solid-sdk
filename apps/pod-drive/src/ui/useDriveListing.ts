@@ -75,8 +75,10 @@ export function useDriveListing(
   const { fetch: authedFetch } = options;
   const [currentUrl, setCurrentUrl] = useState(rootUrl);
   const [trail, setTrail] = useState([rootUrl]);
+  // Keep the requested identifier separate from the server's normalized URL.
   const [listing, setListing] = useState<ContainerListing | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [requested, setRequested] = useState(rootUrl);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isAccessError, setIsAccessError] = useState(false);
   // Bumped to force a re-fetch of the same URL (refresh) without a URL change.
@@ -103,7 +105,16 @@ export function useDriveListing(
     setPrevRoot(rootUrl);
     setCurrentUrl(rootUrl);
     setTrail([rootUrl]);
+    // The new root may already be the selected subfolder.
+    setReloadToken((n) => n + 1);
+  }
+
+  // Reset synchronously before painting a new breadcrumb. A same-folder
+  // refresh keeps the last successful listing on screen.
+  if (prevRoot !== rootUrl || requested !== currentUrl) {
+    setRequested(prevRoot !== rootUrl ? rootUrl : currentUrl);
     setListing(null);
+    setLoading(true);
     setError(null);
     setIsAccessError(false);
   }
@@ -138,6 +149,7 @@ export function useDriveListing(
         if (requestId !== requestIdRef.current) {
           return;
         }
+        setListing(null);
         if (err instanceof DriveAccessError) {
           setIsAccessError(true);
           setError(

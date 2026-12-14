@@ -185,7 +185,10 @@ export function toStorageError(
 }
 
 /** Read at most MAX_PROBLEM_BYTES of an error body, only for JSON media types. */
-export async function readErrorBody(response: Response): Promise<string | undefined> {
+export async function readErrorBody(
+  response: Response,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
   const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
   if (mediaType !== "application/problem+json" && mediaType !== "application/json") {
     // Never await a cancel: on a tee'd (cloned) body it settles only once the sibling is consumed.
@@ -196,19 +199,25 @@ export async function readErrorBody(response: Response): Promise<string | undefi
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
+  const cancel = () => void reader.cancel(signal?.reason).catch(() => undefined);
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
+    if (signal?.aborted) cancel();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
       if (size > MAX_PROBLEM_BYTES) {
-        void reader.cancel().catch(() => undefined);
+        cancel();
         return undefined;
       }
       chunks.push(value);
     }
   } catch {
     return undefined;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    reader.releaseLock();
   }
   const bytes = new Uint8Array(size);
   let offset = 0;
@@ -225,6 +234,7 @@ export async function storageErrorFrom(
   url: string,
   response: Response,
   now: number = Date.now(),
+  signal?: AbortSignal,
 ): Promise<StorageError> {
-  return toStorageError(method, url, response, await readErrorBody(response), now);
+  return toStorageError(method, url, response, await readErrorBody(response, signal), now);
 }

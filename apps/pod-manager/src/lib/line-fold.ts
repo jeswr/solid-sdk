@@ -46,3 +46,42 @@ export function foldContentLine(line: string): string {
   out.push(buf);
   return out.length === 1 ? out[0] : out.map((p, i) => (i === 0 ? p : ` ${p}`)).join("\r\n");
 }
+
+/** Split an iCalendar or vCard content line at the first unquoted colon.
+ * A quoted parameter (such as an ALTREP URI) may contain both delimiters.
+ * Keep parameter values in their original case, including charset names.
+ * vCard 2.1 also allows bare flags alongside named parameters.
+ */
+export function splitContentLine(line: string): {
+  name: string;
+  params: Map<string, string>;
+  flags: Set<string>;
+  value: string;
+} | undefined {
+  let quoted = false;
+  let start = 0;
+  let name = "";
+  const params = new Map<string, string>();
+  const flags = new Set<string>();
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') quoted = !quoted;
+    if (quoted || (ch !== ":" && ch !== ";")) continue;
+    const token = line.slice(start, i);
+    if (start === 0) {
+      name = token.trim().toUpperCase();
+    } else {
+      const equals = token.indexOf("=");
+      if (equals > 0) {
+        const key = token.slice(0, equals).trim().toUpperCase();
+        const value = token.slice(equals + 1).trim().replace(/^"(.*)"$/, "$1");
+        params.set(key, value);
+      } else if (equals === -1 && token.trim()) {
+        flags.add(token.trim().toUpperCase());
+      }
+    }
+    if (ch === ":") return { name, params, flags, value: line.slice(i + 1) };
+    start = i + 1;
+  }
+  return undefined;
+}

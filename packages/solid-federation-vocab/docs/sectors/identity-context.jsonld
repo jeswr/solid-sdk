@@ -2,93 +2,94 @@
   "@context": {
     "@version": 1.1,
     "@protected": true,
-    "id": "@id",
+    "identity": "https://jeswr.org/ns/sectors/identity#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
     "skos": "http://www.w3.org/2004/02/skos/core#",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "id": "@id",
     "type": "@type",
     "additionalName": {
-      "@id": "id:additionalName",
+      "@id": "identity:additionalName",
       "@type": "xsd:string"
     },
     "assertedAt": {
-      "@id": "id:assertedAt",
+      "@id": "identity:assertedAt",
       "@type": "xsd:dateTime"
     },
     "assertedBy": {
-      "@id": "id:assertedBy",
+      "@id": "identity:assertedBy",
       "@type": "@id"
     },
     "assertionActivity": {
-      "@id": "id:assertionActivity",
+      "@id": "identity:assertionActivity",
       "@type": "@id"
     },
     "assuranceLevel": {
-      "@id": "id:assuranceLevel",
+      "@id": "identity:assuranceLevel",
       "@type": "@id"
     },
-    "AttributeAssertion": "id:AttributeAssertion",
+    "AttributeAssertion": "identity:AttributeAssertion",
     "attributeName": {
-      "@id": "id:attributeName",
+      "@id": "identity:attributeName",
       "@type": "xsd:string"
     },
-    "attributeValue": "id:attributeValue",
-    "Country": "id:Country",
-    "CountryCode": "id:CountryCode",
+    "attributeValue": "identity:attributeValue",
+    "Country": "identity:Country",
+    "CountryCode": "identity:CountryCode",
     "dateOfBirth": {
-      "@id": "id:dateOfBirth",
+      "@id": "identity:dateOfBirth",
       "@type": "xsd:date"
     },
     "familyName": {
-      "@id": "id:familyName",
+      "@id": "identity:familyName",
       "@type": "xsd:string"
     },
     "fullName": {
-      "@id": "id:fullName",
+      "@id": "identity:fullName",
       "@type": "xsd:string"
     },
-    "GenderIdentity": "id:GenderIdentity",
+    "GenderIdentity": "identity:GenderIdentity",
     "givenName": {
-      "@id": "id:givenName",
+      "@id": "identity:givenName",
       "@type": "xsd:string"
     },
     "hasLegalName": {
-      "@id": "id:hasLegalName",
+      "@id": "identity:hasLegalName",
       "@type": "@id"
     },
     "honorificPrefix": {
-      "@id": "id:honorificPrefix",
+      "@id": "identity:honorificPrefix",
       "@type": "xsd:string"
     },
     "honorificSuffix": {
-      "@id": "id:honorificSuffix",
+      "@id": "identity:honorificSuffix",
       "@type": "xsd:string"
     },
-    "IdentityDocumentNumber": "id:IdentityDocumentNumber",
-    "IssuingAuthority": "id:IssuingAuthority",
-    "LegalName": "id:LegalName",
-    "NameToUse": "id:NameToUse",
-    "NationalIdentifier": "id:NationalIdentifier",
+    "IdentityDocumentNumber": "identity:IdentityDocumentNumber",
+    "IssuingAuthority": "identity:IssuingAuthority",
+    "LegalName": "identity:LegalName",
+    "NameToUse": "identity:NameToUse",
+    "NationalIdentifier": "identity:NationalIdentifier",
     "nationality": {
-      "@id": "id:nationality",
+      "@id": "identity:nationality",
       "@type": "@id"
     },
-    "NaturalPerson": "id:NaturalPerson",
-    "PassportNumber": "id:PassportNumber",
+    "NaturalPerson": "identity:NaturalPerson",
+    "PassportNumber": "identity:PassportNumber",
     "placeOfBirth": {
-      "@id": "id:placeOfBirth",
+      "@id": "identity:placeOfBirth",
       "@type": "@id"
     },
-    "Pronouns": "id:Pronouns",
-    "RecordedSexOrGender": "id:RecordedSexOrGender",
-    "sector": "id:sector",
-    "SexParameterForClinicalUse": "id:SexParameterForClinicalUse",
-    "SocialSecurityNumber": "id:SocialSecurityNumber",
-    "TaxIdentifier": "id:TaxIdentifier",
+    "Pronouns": "identity:Pronouns",
+    "RecordedSexOrGender": "identity:RecordedSexOrGender",
+    "sector": "identity:sector",
+    "SexParameterForClinicalUse": "identity:SexParameterForClinicalUse",
+    "SocialSecurityNumber": "identity:SocialSecurityNumber",
+    "TaxIdentifier": "identity:TaxIdentifier",
     "underTrustFramework": {
-      "@id": "id:underTrustFramework",
+      "@id": "identity:underTrustFramework",
       "@type": "@id"
     },
-    "VerifiableAttribute": "id:VerifiableAttribute"
+    "VerifiableAttribute": "identity:VerifiableAttribute"
   }
 }

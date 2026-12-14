@@ -8,10 +8,17 @@ describe("catalog route", () => {
   it.each(["/", "./", "/solid-sdk/app-store/"])("resolves the catalog within base %s", (base) => {
     vi.stubEnv("BASE_URL", base);
     const root = new URL(base, "https://jeswr.github.io/").href;
-    for (const route of ["catalog", "catalog/", "#/catalog"]) {
+    for (const route of ["catalog", "catalog/", "catalog#it", "#/catalog"]) {
       expect(isCatalogRoute(new URL(route, root))).toBe(true);
     }
-    for (const route of ["", "catalog.ttl", "catalog.jsonld", "nested/catalog"]) {
+    for (const route of [
+      "",
+      "catalog#/",
+      "catalog/#/",
+      "catalog.ttl",
+      "catalog.jsonld",
+      "nested/catalog",
+    ]) {
       expect(isCatalogRoute(new URL(route, root))).toBe(false);
     }
     if (base.startsWith("/solid-sdk/")) {

@@ -642,6 +642,12 @@ it("copies images into sibling resources before publishing metadata and normaliz
     name: "source.png",
     contentType: "image/png",
   });
+  const read = storage.read.bind(storage);
+  vi.spyOn(storage, "read").mockImplementation(async (url, options) => {
+    const result = await read(url, options);
+    if (url !== asset.url) return result;
+    return { ...result, bytes: async () => new Uint8Array([0, 1, 2, 3, 4]).subarray(1, 4) };
+  });
   const store = createTemplateStore({ storage });
   const saved = await store.save({
     ...input,

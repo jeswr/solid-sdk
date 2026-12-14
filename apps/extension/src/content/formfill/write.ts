@@ -123,6 +123,9 @@ export function prepareWrite(
 
 /** Sets the value. Dispatches nothing, so no page code runs. False when it did not take. */
 export function applyWrite({ element, setter, property, next }: PendingWrite): boolean {
+  // A previous native setter can change :valid, :placeholder-shown or :has() and
+  // hide this field synchronously, even though we have sent no events yet.
+  if (fieldRefusalReason(element)) return false;
   const previousValue = element.value;
   setter.call(element, next);
   // Native setters may sanitize unsupported numbers or line endings. Fail without events.
