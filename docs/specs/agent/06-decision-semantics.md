@@ -70,7 +70,7 @@ An evaluation gives these results.
 | Result | What it is |
 |---|---|
 | Verdicts | One or more per check (CORE-C-1b), in the order the checks ran, each with a reason code and the rule that decided it (CORE-C-5) |
-| Outcome | One per evaluation, worked out from the verdicts (CORE-C-2, CORE-C-3) |
+| Outcome | One per evaluation, worked out from the verdicts (CORE-C-2, CORE-C-3), or a hold while a person decides (CORE-C-7) |
 | Record entries | One per verdict and one for the outcome, as Answerable Core requires (CORE-R-1, CORE-R-2) |
 
 The results depend on the inputs and on nothing else. That is what lets a third party, given

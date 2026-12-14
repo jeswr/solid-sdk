@@ -5,7 +5,7 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Reference architecture
 
-Draft 0.6, 2 December 2026. Not normative. This document is a guide to building an agent
+Draft 0.6, 2 December 2026, revised 14 December 2026. Not normative. This document is a guide to building an agent
 that meets [Answerable Core](01-core.md) with the engine of
 [Answerable Decision Semantics](06-decision-semantics.md). It describes one way to build
 such an agent and the variants that fit different settings. Where it cites a requirement of
@@ -101,11 +101,15 @@ of Answerable Decision Semantics). CORE-C-1c gives the order a gate run keeps.
 | Mandate (inbound) | `authority` |
 | Conditions of use (inbound) | `terms` |
 | Reliance | `fitness` |
-| Mandate (outbound) | `mandate`, `limits-approval`, and `fitness` for its support part (CORE-OUT-15) |
+| Mandate (outbound) | `mandate`, `limits-approval` |
 | Recipient | `recipient` |
 | Disclosure | `disclosure` |
 | Conditions of use (outbound) | `data-terms` |
 | Accountability | `evidence` |
+
+The support part of the outbound mandate check (CORE-OUT-15) records its verdicts under
+`fitness` at the outbound gate. Checks that a profile adds keep their own identifiers:
+`P1` to `P8` and `receipt` for settlement.
 
 ## 3. Where the lines are
 
