@@ -44,6 +44,7 @@ vi.mock("../src/apps/music/lib/browser/audio", () => ({
   createAudioEngine: () => ({ load: vi.fn(), stop: vi.fn(), dispose: vi.fn(), volume: vi.fn() }),
 }));
 const root = "https://state.test/";
+const owner = { webId: `${root}profile#me`, mode: "demo" as const };
 let music: ReturnType<typeof useMusic>;
 function Probe() {
   music = useMusic();
@@ -56,7 +57,7 @@ async function fixture(
   notifications = true,
 ) {
   const pod = createDemoPod({ root });
-  await provision(pod.fetch, root);
+  await provision(pod.fetch, root, owner);
   const dataset = new Store();
   const tracks = names.map((name, i) => {
     const track = new Track(`${musicRoot(root)}tracks/a.ttl#${i}`, dataset).stampType();

@@ -103,23 +103,36 @@ function dropRules(
   document?: string,
   detached: readonly BlankNode[] = [],
 ): void {
-  const candidates = new Map<string, Node>();
-  const queue: Node[] = [];
-  const consider = (term: Node) => {
-    if (term.termType === "NamedNode" && term.value === document) return;
-    if (candidates.has(termKey(term))) return;
-    candidates.set(termKey(term), term);
-    queue.push(term);
-  };
+  const seeds: Node[] = [];
   for (const term of dropped) {
     const node = properties(term, dataset);
     for (const quad of [...dataset.match(term)].filter(isWac)) {
       node.terms(quad.predicate.value).delete(quad.object);
-      if (quad.object.termType === "BlankNode") consider(quad.object as BlankNode);
+      if (quad.object.termType === "BlankNode") seeds.push(quad.object as BlankNode);
     }
-    consider(term);
+    seeds.push(term);
   }
-  for (const term of detached) consider(term);
+  seeds.push(...detached);
+  sweep(
+    dataset,
+    seeds.filter((term) => !(term.termType === "NamedNode" && term.value === document)),
+    (term) => [...dataset.match(term)].some(isWac),
+  );
+}
+/**
+ * Erase `seeds` and every blank node reachable from them, unless something outside that set
+ * refers to one, or `live` says it still means something; a kept node keeps the nodes it reaches.
+ * References between removed nodes do not keep each other, whatever their order.
+ */
+function sweep(dataset: Store, seeds: readonly Node[], live: (term: Node) => boolean): void {
+  const candidates = new Map<string, Node>();
+  const queue: Node[] = [];
+  const consider = (term: Node) => {
+    if (candidates.has(termKey(term))) return;
+    candidates.set(termKey(term), term);
+    queue.push(term);
+  };
+  for (const term of seeds) consider(term);
   // Blank nodes the candidates still point at go with them unless referred to from elsewhere.
   for (let index = 0; index < queue.length; index++)
     for (const quad of dataset.match(queue[index] as Node))
@@ -133,11 +146,24 @@ function dropRules(
   };
   for (const term of candidates.values())
     if (
-      [...dataset.match(term)].some(isWac) ||
+      live(term) ||
       [...dataset.match(null, null, term)].some((quad) => !candidates.has(termKey(quad.subject)))
     )
       keep(term);
   for (const [key, term] of candidates) if (!kept.has(key)) erase(term, dataset);
+}
+/**
+ * Erase ACP nodes an edit detached (unlinked policies, matchers and controls, and discarded
+ * clones) with every blank node only they reach, as `dropRules` does for WAC. Only blank nodes
+ * are swept: nothing outside this document can name one, so a detached blank node is junk. Named
+ * nodes may be named from elsewhere; `pruneAcp` clears their ACP statements and keeps the rest.
+ */
+function dropDetachedAcp(dataset: Store, detached: readonly Term[]): void {
+  sweep(
+    dataset,
+    detached.filter((term): term is BlankNode => term.termType === "BlankNode"),
+    () => false,
+  );
 }
 export function agentSubject(agent: AgentRef): Subject {
   switch (agent.type) {
@@ -562,6 +588,8 @@ export function removeAcpAgent(
   members = false,
 ): void {
   const key = agentKey(agent);
+  // Everything this edit unlinks or discards; swept at the end with what only it reaches.
+  const detached: Term[] = [];
   // A matcher this edit emptied (no agent, client, issuer or VC left) matches nobody. Leaving it
   // in place yields an inert policy no verifier can place, so the policy is dropped instead:
   // an allOf with an emptied matcher, or an anyOf whose alternatives were all emptied, could
@@ -611,10 +639,9 @@ export function removeAcpAgent(
       }
       if (name === "anyOf" && matchers.length && !kept) never = true;
     }
-    if (never) for (const node of made) erase(node, dataset);
+    if (never) detached.push(...made);
     else
-      for (const node of made.slice(1))
-        if (emptied(properties(node, dataset))) erase(node, dataset);
+      for (const node of made.slice(1)) if (emptied(properties(node, dataset))) detached.push(node);
     return never ? undefined : (copy as Term);
   }
   for (const root of roots(dataset)) {
@@ -624,7 +651,9 @@ export function removeAcpAgent(
     for (const name of ["access", ...(members ? ["memberAccess"] : [])])
       for (const policy of [...node.nodes(ACP + name)]) {
         const next = withoutAgent(policy as Term);
+        if (next === policy) continue;
         node.terms(ACP + name).delete(policy as Term);
+        detached.push(policy as Term);
         if (next) node.terms(ACP + name).add(next);
       }
     for (const name of ["accessControl", ...(members ? ["memberAccessControl"] : [])])
@@ -635,17 +664,23 @@ export function removeAcpAgent(
         const split = clone(control as Term, dataset, dataset, [`${ACP}apply`]);
         for (const policy of next) if (policy) split.terms(`${ACP}apply`).add(policy);
         node.terms(ACP + name).delete(control as Term);
+        detached.push(
+          control as Term,
+          ...policies.filter((policy, index) => next[index] !== policy).map((p) => p as Term),
+        );
         // A control left with no policy grants nothing; drop it rather than leave it inert.
         if (split.terms(`${ACP}apply`).size) node.terms(ACP + name).add(split as Term);
-        else erase(split as Term, dataset);
+        else detached.push(split as Term);
       }
   }
+  dropDetachedAcp(dataset, detached);
 }
 /**
  * Unlink, from this resource's controls, every allow policy that can match nobody: one with no
  * matcher, or whose matchers name no one. Such a policy grants nothing, so removing it changes
  * no access, but a strict verifier refuses a document that holds one. `members` also covers the
- * member controls. Returns whether anything changed. Callers prune the detached nodes.
+ * member controls. Returns whether anything changed. The unlinked blank nodes go whole, with every
+ * blank node only they reach.
  */
 export function dropInertAcp(
   dataset: Store,
@@ -654,7 +689,7 @@ export function dropInertAcp(
   implementation: PodImplementation,
   members = false,
 ): boolean {
-  let changed = false;
+  const detached: Term[] = [];
   const inert = (policy: Term) =>
     !policySubjects(new Policy(policy, dataset, DataFactory), implementation).length;
   for (const root of roots(dataset)) {
@@ -665,7 +700,7 @@ export function dropInertAcp(
       for (const policy of node.nodes(ACP + name))
         if (inert(policy as Term)) {
           node.terms(ACP + name).delete(policy as Term);
-          changed = true;
+          detached.push(policy as Term);
         }
     for (const name of ["accessControl", ...(members ? ["memberAccessControl"] : [])])
       for (const control of node.nodes(ACP + name)) {
@@ -673,15 +708,16 @@ export function dropInertAcp(
         for (const policy of applied.nodes(`${ACP}apply`))
           if (inert(policy as Term)) {
             applied.terms(`${ACP}apply`).delete(policy as Term);
-            changed = true;
+            detached.push(policy as Term);
           }
         if (!applied.terms(`${ACP}apply`).size) {
           node.terms(ACP + name).delete(control as Term);
-          changed = true;
+          detached.push(control as Term);
         }
       }
   }
-  return changed;
+  dropDetachedAcp(dataset, detached);
+  return detached.length > 0;
 }
 /**
  * Choose the subject that anchors this resource's controls. ESS resolves an ACR by its canonical

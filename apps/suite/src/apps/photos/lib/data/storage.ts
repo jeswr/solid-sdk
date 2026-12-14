@@ -1,13 +1,23 @@
 // AUTHORED-BY Codex GPT-6
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
-import { PhotoIoError, type PreparedPhoto, photoStorage, type UploadInput } from "../model";
+import {
+  PhotoIoError,
+  type PhotoStorageOptions,
+  type PreparedPhoto,
+  photoStorage,
+  type UploadInput,
+} from "../model";
 import { googlePhotosStorage } from "./google-photos";
 import { requireEtag } from "./shared";
 /** Strong validators prove which partial writes this adapter may clean up.
  * Successful creates without validators and every unsuccessful create retain
  * their prepared bytes for the same byte-verified resume path. An HTTP failure
  * (including a gateway error) cannot prove that the PUT did not commit. */
-export function photoDataStorage(fetch: typeof globalThis.fetch, storage: string) {
+export function photoDataStorage(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  options: PhotoStorageOptions,
+) {
   const root = new URL("photos/", storage).href;
   const createdBinaries = new Map<string, string>();
   const ambiguousBinaries = new Map<string, Blob>();
@@ -67,7 +77,7 @@ export function photoDataStorage(fetch: typeof globalThis.fetch, storage: string
     return response;
   };
   return {
-    ...photoStorage(observed, storage),
+    ...photoStorage(observed, storage, options),
     googlePhotos: googlePhotosStorage(fetch, storage),
     createdBinaries,
     uploads,
@@ -75,14 +85,15 @@ export function photoDataStorage(fetch: typeof globalThis.fetch, storage: string
       createdBinaries.delete(url);
       ambiguousBinaries.delete(url);
     },
-    async ownsBinary(url: string) {
+    /** The ETag of a binary this client created, while the pod still holds that version; else null. */
+    async ownedBinary(url: string): Promise<string | null> {
       const owned = createdBinaries.get(url);
-      if (!owned) return false;
+      if (!owned) return null;
       const current = await scoped(url, {
         method: "HEAD",
         headers: { "if-match": owned, "cache-control": "no-cache" },
       });
-      return current.ok && current.headers.get("etag") === owned;
+      return current.ok && current.headers.get("etag") === owned ? owned : null;
     },
   };
 }

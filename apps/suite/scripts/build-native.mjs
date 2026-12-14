@@ -13,8 +13,10 @@ import { checkServerFeatures, filesUnder, writeManifest } from "./route-manifest
 import {
   clearStage,
   includeNativeSource,
+  nativeLocaleBootScript,
   pruneFullPayloads,
   stageCalendarRoutes,
+  stageLocaleBoot,
 } from "./stage-native.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -30,7 +32,8 @@ const adaptations = [
   ".well-known/ route handlers excluded (the Client ID Document is served by the deployed suite)",
   "native / entry redirects to /drive/my (the web / chooses by session)",
   "app sessions follow the native shell account, with signed-out fallback outside the shell",
-  "shell demo account disabled; demo-pod modules replaced by inert stand-ins",
+  "shell demo account disabled; demo-pod and Health knowledge sample modules replaced by inert stand-ins",
+  "the root layout's language script is one static file in _next/static, not inline in every page",
   "Drive preview interception uses the plain /drive/p/[ref] route on native",
   "Univer hyphenation patterns for languages other than en-us are excluded (auto-hyphenation is never enabled)",
   "__next._full.txt RSC payloads excluded; static-export navigation reads the identical index.txt",
@@ -45,6 +48,8 @@ await cp(join(root, "src"), join(stage, "src"), {
   filter: (path) => includeNativeSource(path, root),
 });
 await stageCalendarRoutes(join(stage, "src"));
+const localeBoot = await nativeLocaleBootScript(join(stage, "src"));
+const localeBootFile = await stageLocaleBoot(join(stage, "src"), localeBoot);
 // The web deployment has no / route; the local WebView starts at /.
 await writeFile(
   join(stage, "src/app/page.tsx"),
@@ -106,6 +111,15 @@ await writeFile(
 import type { LocalSearchItem } from "./local-source";
 export function demoSearchItems(_seed: readonly unknown[]): LocalSearchItem[] {
   return [];
+}
+`,
+);
+// Health's knowledge view loads its fictional sample only in a demo session, which native never has.
+await writeFile(
+  join(stage, "src/apps/health/lib/knowledge/demo.ts"),
+  `// AUTHORED-BY Claude Opus 5.5
+export async function createKnowledgeDemo(): Promise<never> {
+  throw new Error("The native app has no demo pod");
 }
 `,
 );
@@ -209,6 +223,7 @@ await new Promise((resolve, reject) => {
   );
 });
 await cp(join(stage, "out"), www, { recursive: true });
+await writeFile(join(www, localeBootFile), localeBoot);
 const pruned = await pruneFullPayloads(www);
 console.log(`Native export: ${pruned} bytes of duplicate __next._full.txt payloads removed`);
 await writeFile(join(www, "build-info.json"), `${JSON.stringify(info, null, 2)}\n`);

@@ -50,8 +50,9 @@ function Probe() {
 }
 it("keeps occurrence identities, restarts repeat/previous, supports keyboard navigation and records each qualified occurrence once", async () => {
   const root = "https://player.test/";
+  const owner = { webId: `${root}profile#me`, mode: "demo" as const };
   const pod = createDemoPod({ root });
-  await provision(pod.fetch, root);
+  await provision(pod.fetch, root, owner);
   const data = new Store();
   for (const [i, title] of ["First", "Second"].entries()) {
     const track = new Track(`${musicRoot(root)}tracks/a.ttl#${i}`, data).stampType();

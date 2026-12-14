@@ -409,7 +409,13 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
   if (state.status === "signed-out") return <p role="status">Sign in to open your Calendar</p>;
   if (state.status === "loading") return <LoadingSkeleton preset="grid" label="Opening Calendar" />;
   if (state.status === "error")
-    return <ErrorState error="unreachable" actions={{ retry: () => location.reload() }} />;
+    return (
+      <ErrorState
+        error="unreachable"
+        actions={{ retry: () => location.reload() }}
+        headingLevel={2}
+      />
+    );
   return (
     <SessionCalendarProvider
       key={JSON.stringify([state.session.webId, state.session.storageUrl])}

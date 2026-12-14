@@ -161,6 +161,48 @@ function finishSignOut(
   if (failures.length > 1) throw new AggregateError(failures, "Sign-out cleanup failed");
 }
 
+/** The longest an account switch waits for its before-switch handlers. */
+export const BEFORE_SWITCH_BOUND_MS = 3000;
+/** Resolving to `false` reports work that could not finish under the account being left. */
+type SwitchHandler = (from: SuiteAccount) => unknown;
+interface SwitchRegistration {
+  run: SwitchHandler;
+  unfinished?: (() => void) | undefined;
+}
+const switchHandlers = new Set<SwitchRegistration>();
+
+/**
+ * Work that must finish under the current account before an in-place switch, such as a delete
+ * confirmed inside its Undo window. `switchTo` waits for every handler, at most
+ * `BEFORE_SWITCH_BOUND_MS`, then switches. `unfinished` runs after the switch for a handler
+ * that was still running at the bound or resolved to `false`, so the person is told that the
+ * work may not have finished instead of losing it silently.
+ */
+export function onBeforeSwitch(handler: SwitchHandler, unfinished?: () => void): () => void {
+  const registration = { run: handler, unfinished };
+  switchHandlers.add(registration);
+  return () => {
+    switchHandlers.delete(registration);
+  };
+}
+
+/** Resolves with the notices of the handlers that did not finish. */
+function beforeSwitch(from: SuiteAccount | undefined): Promise<(() => void)[]> | undefined {
+  if (!from || !switchHandlers.size) return undefined;
+  const open = new Set<SwitchRegistration>();
+  const handlers = [...switchHandlers].map(async (registration) => {
+    open.add(registration);
+    if ((await registration.run(from)) !== false) open.delete(registration);
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, BEFORE_SWITCH_BOUND_MS);
+  });
+  return Promise.race([Promise.allSettled(handlers), bound])
+    .finally(() => clearTimeout(timer))
+    .then(() => [...open].flatMap(({ unfinished }) => (unfinished ? [unfinished] : [])));
+}
+
 export interface AccountsContextValue {
   status: SessionStatus;
   active: SuiteAccount | null;
@@ -214,6 +256,7 @@ export function AccountsProvider({
   const sessions = useRef(new Map<string, SessionBackend>());
   const retiring = useRef(new Set<string>());
   const generation = useRef(0);
+  const switching = useRef(0);
   const signInAttempt = useRef(0);
   /** The sign-in attempts a backend has not answered yet. */
   const signInAttempts = useRef(new Set<number>());
@@ -649,7 +692,29 @@ export function AccountsProvider({
         backendKinds: backends.map((backend) => backend.kind),
         add: signIn,
         // Not a generation change: a sign-in still in progress completes and is recorded.
-        switchTo: (id) => dispatch({ type: "switch", id }),
+        switchTo: (id) => {
+          const request = ++switching.current;
+          const switchNow = (unfinished: (() => void)[] = []) => {
+            // A later switch request supersedes this one.
+            if (request !== switching.current) return;
+            // An Undo, View or error toast raised for one account must not stay on screen, or
+            // be actionable, under the next (sst-78ot). Sign-out notices are raised after a
+            // sign-out switches accounts, so only this in-place switch clears them.
+            if (id !== current.current.activeId) toast.dismiss();
+            dispatch({ type: "switch", id });
+            // Raised after the dismissal above, so the person sees it under the new account.
+            for (const notify of unfinished) notify();
+          };
+          // Pending work of the account being left (Tasks' confirmed deletes) commits first.
+          const waiting =
+            id === current.current.activeId
+              ? undefined
+              : beforeSwitch(
+                  current.current.accounts.find((item) => item.id === current.current.activeId),
+                );
+          if (waiting) void waiting.then(switchNow);
+          else switchNow();
+        },
         signOut,
         signOutAll,
         reauth,

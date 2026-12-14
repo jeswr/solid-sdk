@@ -108,6 +108,22 @@ proven public-readable too, may go to a looser Docs. Source images are read thro
 streaming cap. In the demo pod, which has no storage description,
 the check cannot be established and the copy is refused.
 
+After the write, unless the note and its images are proven public, the new document and each
+image the copy created are confirmed owner-only again at the ETag written
+(`confirmPrivateWrite`). If that fails, the document is removed with its images and folders and
+the copy is refused; a Move keeps the note. The document is removed only with If-Match on the
+strong ETag its own write returned: a fresh HEAD could name someone else's later write, so
+without that ETag nothing is deleted and the copy is reported as not removed. If the document
+cannot be removed, the message says so and links to it.
+
+A copy that fails or is abandoned removes what it reserved in Docs. So that a reload, a closed
+tab or a lost response cannot orphan it, each unfinished copy keeps a record in this browser's
+`localStorage` (`suite.notes.docs-reservations.*`: addresses and ETags only, no content); a
+later Notes session removes the leftovers of records over a day old with the same conditional
+clean-up. A record is kept while the pod answers 401, 403 or 5xx (or not at all), and dropped
+once the document turns out to be published. A folder at the address of an existing document
+is never removed.
+
 Clean up unused images never offers an image that is referenced by an unsaved draft in any
 tab or by the in-memory drafts, changed in the last 24 hours, or without a usable
 Last-Modified; drafts and age are checked again immediately before each delete. An image whose

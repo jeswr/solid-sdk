@@ -12,6 +12,7 @@ const sharing = vi.hoisted(() => ({
   revokeCopiedAccess: vi.fn(),
   lowerCopiedAccess: vi.fn(),
   extendCopiedAccess: vi.fn(),
+  holdsAccess: vi.fn(),
 }));
 vi.mock("@/lib/sharing", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/sharing")>()),
@@ -42,6 +43,7 @@ afterEach(() => {
 
 function setup(role: "editor" | "admin" = "editor") {
   sharing.listRoleAssignments.mockResolvedValue([{ subject: BOB, kind: "agent", role }]);
+  sharing.holdsAccess.mockResolvedValue(true);
   sharing.revokeCopiedAccess.mockImplementation(async () => void calls.push("copies"));
   sharing.revokeAccess.mockImplementation(async (url: string) => void calls.push(`revoke:${url}`));
   sharing.lowerCopiedAccess.mockImplementation(async () => void calls.push("lower-copies"));
@@ -90,6 +92,7 @@ describe("ShareDialog", () => {
 
   it("extends a share to every current member with its own ACL, read at share time (int10 625 I-8)", async () => {
     sharing.listRoleAssignments.mockResolvedValue([]);
+    sharing.holdsAccess.mockResolvedValue(false);
     sharing.assignRole.mockImplementation(async (url: string) => void calls.push(`assign:${url}`));
     sharing.extendCopiedAccess.mockImplementation(async () => void calls.push("extend-copies"));
     sharing.revokeCopiedAccess.mockImplementation(async () => void calls.push("copies"));
@@ -123,6 +126,33 @@ describe("ShareDialog", () => {
     fireEvent.change(screen.getByPlaceholderText(/webid|https/i), { target: { value: BOB } });
     fireEvent.click(screen.getByRole("button", { name: /^(share|grant|add)/i }));
     await waitFor(() => expect(calls).toContain("extend-copies"));
+    expect(sharing.extendCopiedAccess).toHaveBeenCalledWith([ISSUE], OWNER, BOB, "editor", {
+      trackerUrl: TRACKER,
+      newGrantee: false,
+    });
+  });
+
+  it("derives a new grantee from the tracker's actual access, not the role list (sst-ea42)", async () => {
+    // Bob holds modes that map to no role (or was added in another tab): not listed, not new.
+    sharing.listRoleAssignments.mockResolvedValue([]);
+    sharing.holdsAccess.mockResolvedValue(true);
+    sharing.assignRole.mockImplementation(async (url: string) => void calls.push(`assign:${url}`));
+    sharing.extendCopiedAccess.mockImplementation(async () => void calls.push("extend-copies"));
+    render(
+      <ShareDialog
+        open
+        onOpenChange={() => {}}
+        resourceUrl={TRACKER}
+        extraResourceUrls={[CONFIG]}
+        memberUrls={[ISSUE]}
+        ownerWebId={OWNER}
+      />,
+    );
+    await screen.findByText(/Not shared with anyone yet/);
+    fireEvent.change(screen.getByPlaceholderText(/webid|https/i), { target: { value: BOB } });
+    fireEvent.click(screen.getByRole("button", { name: /^(share|grant|add)/i }));
+    await waitFor(() => expect(calls).toContain("extend-copies"));
+    expect(sharing.holdsAccess).toHaveBeenCalledWith(TRACKER, OWNER, BOB);
     expect(sharing.extendCopiedAccess).toHaveBeenCalledWith([ISSUE], OWNER, BOB, "editor", {
       trackerUrl: TRACKER,
       newGrantee: false,

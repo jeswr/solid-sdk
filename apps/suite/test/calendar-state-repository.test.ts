@@ -17,11 +17,13 @@ import {
 } from "../src/apps/calendar/lib/model";
 import {
   type CalendarAccount,
+  type CalendarPrivacyChecks,
   CalendarPrivacyError,
   CalendarUnconfirmedError,
+  type CreateCalendarOptions,
   calendarDocument,
   calendarSlug,
-  createCalendar,
+  createCalendar as createCalendarWith,
   discoverCalendars,
   type EventWrite,
   eventContainer,
@@ -44,6 +46,20 @@ import {
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { seedCalendar } from "../src/lib/demo-pod/seed-calendar";
+
+/** The checks travel beside the account (review B6); these tests attach them to it for brevity. */
+type TestAccount = CalendarAccount & { privateDestination?: CalendarPrivacyChecks };
+const createCalendar = (
+  account: TestAccount,
+  title: string,
+  colour: string,
+  options: CreateCalendarOptions = {},
+) =>
+  // The same account object: creation attempts are keyed by it.
+  createCalendarWith(account, title, colour, {
+    ...options,
+    ...(account.privateDestination && { privacy: account.privateDestination }),
+  });
 
 const now = Date.UTC(2026, 10, 1, 12);
 const root = DEMO_ROOT;
@@ -674,7 +690,7 @@ describe("Calendar creation privacy", () => {
       ),
     );
     // One account object, as the app holds one per session: the attempt is resumed.
-    const session: CalendarAccount = {
+    const session: TestAccount = {
       ...shared.account,
       privateDestination: {
         verify: async (url) => !(refuse && url.endsWith("/events.ttl")),
@@ -768,7 +784,7 @@ describe("Calendar creation privacy", () => {
       await gate;
       return false;
     });
-    const session: CalendarAccount = { ...account, privateDestination: { verify, confirm } };
+    const session: TestAccount = { ...account, privateDestination: { verify, confirm } };
     const first = createCalendar(session, "Twice", PALETTE[0] as string);
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
     // The first call is still confirming: the second must not skip verification and register.
@@ -924,6 +940,18 @@ describe("Calendar creation privacy", () => {
     const { mode: _loose, ...looseModeless } = loose.account;
     await expect(
       createCalendar(looseModeless, "Modeless Loose", PALETTE[0] as string),
+    ).rejects.toBeInstanceOf(CalendarPrivacyError);
+    expect(loose.writes).toEqual([]);
+  });
+  it("ignores checks carried on a wider account object (review B6)", async () => {
+    const loose = await wacPod(readGrant({ kind: "public" }));
+    // A field spread in from elsewhere no longer replaces the real check.
+    const wider = {
+      ...loose.account,
+      privateDestination: { verify: async () => true, confirm: async () => true },
+    };
+    await expect(
+      createCalendarWith(wider, "Wider Loose", PALETTE[0] as string),
     ).rejects.toBeInstanceOf(CalendarPrivacyError);
     expect(loose.writes).toEqual([]);
   });

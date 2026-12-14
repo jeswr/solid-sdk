@@ -8,6 +8,7 @@ import * as accounts from "../src/apps/money/lib/data/accounts";
 import * as categories from "../src/apps/money/lib/data/categories";
 import {
   type MoneyClient,
+  type MoneyOwnerClient,
   moneyRoot,
   provision,
   storeOf,
@@ -25,7 +26,12 @@ const today = "2026-11-01";
 const range = { start: "2026-09-01", end: "2026-11-30T23:59:59Z" };
 function setup() {
   const pod = createDemoPod({ root: "https://money.example/", latency: 0 });
-  const client = { fetch: pod.fetch, storageUrl: pod.root };
+  const client = {
+    fetch: pod.fetch,
+    storageUrl: pod.root,
+    webId: `${pod.root}profile#me`,
+    mode: "demo" as const,
+  };
   const session: PodSession = {
     ...client,
     mode: "demo",
@@ -36,7 +42,7 @@ function setup() {
   };
   return { pod, client, session, store: storeOf(client) };
 }
-async function account(client: MoneyClient, key = "current", currency = "GBP") {
+async function account(client: MoneyOwnerClient, key = "current", currency = "GBP") {
   return accounts.createAccount(client, key, {
     name: key,
     type: "current",

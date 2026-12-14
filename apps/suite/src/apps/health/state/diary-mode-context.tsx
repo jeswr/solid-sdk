@@ -13,13 +13,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { DiaryPrivacyError } from "../lib/data/diary-confirm";
 import {
   createDiaryPreferencesStore,
   DEFAULT_DIARY_PREFERENCES,
   type DiaryPreferences,
   DiarySettingsInvalidError,
 } from "../lib/data/diary-preferences";
+import { HealthPrivacyError } from "../lib/model/privacy";
 import { useHealth } from "./health-context";
 
 interface DiaryMode {
@@ -114,13 +114,13 @@ export function DiaryModeProvider({ children }: { children: ReactNode }) {
       setVisitTrigger(undefined);
     } catch (error) {
       // Stored but unconfirmed: the pod holds the new value, so show it under the message (D1).
-      if (error instanceof DiaryPrivacyError && !error.removed) {
+      if (error instanceof HealthPrivacyError && !error.removed) {
         setPreferences(value);
         setReadError(false);
         setInvalid(false);
       }
       setError(
-        error instanceof DiaryPrivacyError
+        error instanceof HealthPrivacyError
           ? error.message
           : "Couldn't save diary settings. Check your connection and try again.",
       );

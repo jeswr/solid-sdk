@@ -14,7 +14,10 @@ const FORMAT = "http://purl.org/dc/elements/1.1/format";
 export const DELETED_COMMENT = "[Comment deleted]";
 /** Matches the Sheets comment cap. Longer bodies are refused on write and malformed on read. */
 export const MAX_COMMENT_LENGTH = 10_000;
-/** A listing reads at most this many comment resources, so a hostile writer cannot make it unbounded. */
+/**
+ * A listing reads at most this many comment resources, so a hostile writer cannot make it
+ * unbounded. When the container listing reports modification times, the newest are kept.
+ */
 export const MAX_LISTED_COMMENTS = 500;
 export interface TaskComment {
   url: string;
@@ -191,11 +194,21 @@ export class TaskCommentStore {
     const entries: (Resource & { comment: TaskComment })[] = [];
     const failed = new Set<string>();
     if (!strict) this.failed = failed;
-    let read = 0;
-    for (const url of await this.io.list(this.container)) {
-      if (!isDirectChild(url, this.container) || !url.endsWith(".ttl")) continue;
-      if (!forTask(url, this.name)) continue;
-      if (!strict && ++read > MAX_LISTED_COMMENTS) break;
+    let candidates = (await this.io.members(this.container)).filter(
+      ({ url }) =>
+        isDirectChild(url, this.container) && url.endsWith(".ttl") && forTask(url, this.name),
+    );
+    if (!strict && candidates.length > MAX_LISTED_COMMENTS)
+      // Keep the newest the listing reports, not the first it happens to list (sst-fz69).
+      candidates = candidates
+        .map((entry, index) => ({ ...entry, index }))
+        .sort(
+          (a, b) =>
+            (b.modified ?? Number.NEGATIVE_INFINITY) - (a.modified ?? Number.NEGATIVE_INFINITY) ||
+            a.index - b.index,
+        )
+        .slice(0, MAX_LISTED_COMMENTS);
+    for (const { url } of candidates) {
       // Transport/redirect failures must abort a move, even when they are TypeErrors. A comment
       // deleted after the listing has nothing to move and must not block it (int10 590-F8).
       let resource: Resource | undefined;

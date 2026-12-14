@@ -9,6 +9,9 @@ import type { ImageEncoder } from "../../src/apps/photos/lib/model/upload.js";
 import { tiffFixture } from "./fixtures.js";
 import { mockPod } from "./pod.js";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const storage = "https://pod.example/";
 const url = `${storage}photos/items/a.ttl`;
 const photo = {
@@ -31,7 +34,9 @@ it("continues following in-scope photo reads", async () => {
         ? new Response(null, { status: 307, headers: { location: "next.ttl" } })
         : new Response("", { headers: { "content-type": "text/turtle", etag: '"v2"' } }),
   );
-  expect((await photoStorage(fetch, storage).read(url)).etag).toBe('"v2"');
+  expect(
+    (await photoStorage(fetch, storage, { verifyDestination: ownerOnly }).read(url)).etag,
+  ).toBe('"v2"');
   expect(fetch.mock.calls.map(([input]) => input)).toEqual([
     url,
     `${storage}photos/items/next.ttl`,
@@ -47,7 +52,7 @@ for (const operation of ["PUT", "container PUT", "DELETE"] as const) {
           ? new Response(null, { status, headers: { location: "next.ttl" } })
           : new Response(null, { status: 200 }),
     );
-    const io = photoStorage(fetch, storage);
+    const io = photoStorage(fetch, storage, { verifyDestination: ownerOnly });
     await expect(
       operation === "PUT"
         ? io.savePhoto(url, photo, { create: true })
@@ -61,7 +66,7 @@ for (const operation of ["PUT", "container PUT", "DELETE"] as const) {
 }
 it("loads/saves photo and album through typed parsing and conditional Turtle writes", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   const { etag } = await io.savePhoto(url, photo, { create: true });
   expect(etag).toBe('"1"');
   const loaded = await io.loadPhoto(url);
@@ -86,7 +91,7 @@ it("loads/saves photo and album through typed parsing and conditional Turtle wri
 });
 it("creates containers safely and reads typed LDP listings", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.ensureContainers(["", "albums/"]);
   await io.ensureContainers(["", "albums/"]);
   const root = `${storage}photos/`;
@@ -104,7 +109,7 @@ it.each([
   "Container",
 ])("accepts a container PUT conflict only after reading its LDP %s type", async (type) => {
   const pod = mockPod({ existingContainerStatus: 409 });
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   const existing = {
     body: `<> a <http://www.w3.org/ns/ldp#${type}>.`,
     type: "text/turtle",
@@ -122,7 +127,7 @@ it.each([
   "<other/> a <http://www.w3.org/ns/ldp#Container>.",
 ])("preserves a container conflict for a non-container representation (%j)", async (body) => {
   const pod = mockPod({ existingContainerStatus: 409 });
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   const existing = { body, type: "text/turtle", etag: '"resource"' };
   pod.files.set(io.root, existing);
   await expect(io.ensureContainers(["", "thumbs/"])).rejects.toMatchObject({ status: 409 });
@@ -133,7 +138,7 @@ it.each([
   404, 410, 403, 503,
 ])("refuses a container conflict when its read-back fails with %s", async (status) => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   pod.failures.set(`PUT ${io.root}`, 409);
   pod.failures.set(`GET ${io.root}`, status);
   await expect(io.ensureContainers(["", "thumbs/"])).rejects.toMatchObject({
@@ -143,7 +148,7 @@ it.each([
 });
 it("refuses malformed container RDF types after a PUT conflict", async () => {
   const pod = mockPod({ existingContainerStatus: 409 });
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   pod.files.set(io.root, {
     body: '<> a "container".',
     type: "text/turtle",
@@ -154,7 +159,7 @@ it("refuses malformed container RDF types after a PUT conflict", async () => {
 });
 it("uses ETags for deletion and exposes fetch/HTTP errors", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   const { etag } = await io.savePhoto(url, photo, { create: true });
   await expect(io.savePhoto(url, photo, { etag: " " })).rejects.toThrow(TypeError);
   await expect(io.remove(url, "stale")).rejects.toMatchObject({ status: 412 });
@@ -169,7 +174,7 @@ it("uses ETags for deletion and exposes fetch/HTTP errors", async () => {
 });
 it("rejects scope escapes before fetch and follows no foreign redirects", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await expect(
     io.savePhoto(`${storage}other/a.ttl`, photo, { create: true }),
   ).rejects.toBeInstanceOf(PodScopeError);
@@ -180,20 +185,26 @@ it("rejects scope escapes before fetch and follows no foreign redirects", async 
   );
   await expect(io.loadPhoto(url)).rejects.toThrow();
   expect(pod.fetch).toHaveBeenCalledTimes(1);
-  expect(() => photoStorage(pod.fetch, storage.slice(0, -1))).toThrow();
-  expect(() => photoStorage(pod.fetch, `${storage}?x/`)).toThrow();
-  expect(() => photoStorage(pod.fetch, `${storage}#x/`)).toThrow();
+  expect(() =>
+    photoStorage(pod.fetch, storage.slice(0, -1), { verifyDestination: ownerOnly }),
+  ).toThrow();
+  expect(() =>
+    photoStorage(pod.fetch, `${storage}?x/`, { verifyDestination: ownerOnly }),
+  ).toThrow();
+  expect(() =>
+    photoStorage(pod.fetch, `${storage}#x/`, { verifyDestination: ownerOnly }),
+  ).toThrow();
 });
 it("uploads original, thumbnail, then metadata with create-only preconditions", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   const input = {
     id: "a",
     name: "TIFF",
     original: new Blob([tiffFixture()], { type: "image/tiff" }),
     stripLocation: false,
   };
-  const [uploaded] = await io.uploadPhotos([input], encoder, now, allow);
+  const [uploaded] = await io.uploadPhotos([input], encoder, now, allow, allow);
   expect(uploaded?.photo.contentUrl).toBe(`${storage}photos/originals/a.tif`);
   expect((await io.loadPhoto(url)).photo?.thumbnailUrl).toBe(`${storage}photos/thumbs/a.webp`);
   expect([...pod.files.keys()].slice(-3)).toEqual([
@@ -201,29 +212,33 @@ it("uploads original, thumbnail, then metadata with create-only preconditions", 
     `${storage}photos/thumbs/a.webp`,
     url,
   ]);
-  expect(await io.uploadPhotos([], encoder, now, allow)).toEqual([]);
-  await expect(io.uploadPhotos([input], encoder, now, allow)).rejects.toMatchObject({
+  expect(await io.uploadPhotos([], encoder, now, allow, allow)).toEqual([]);
+  await expect(io.uploadPhotos([input], encoder, now, allow, allow)).rejects.toMatchObject({
     status: 412,
   });
   const next = { ...input, id: "b" };
   pod.failures.set(`PUT ${storage}photos/thumbs/b.webp`, 507);
-  await expect(io.uploadPhotos([next], encoder, now, allow)).rejects.toMatchObject({ status: 507 });
+  await expect(io.uploadPhotos([next], encoder, now, allow, allow)).rejects.toMatchObject({
+    status: 507,
+  });
   expect(pod.files.has(`${storage}photos/items/b.ttl`)).toBe(false);
 });
 
 it("uploads batches and later photos, then recovers trash with CSS response behavior", async () => {
   const pod = mockPod({ existingContainerStatus: 409, putEtags: false });
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   const input = {
     id: "a",
     name: "TIFF",
     original: new Blob([tiffFixture()], { type: "image/tiff" }),
     stripLocation: false,
   };
-  expect(await io.uploadPhotos([input, { ...input, id: "b" }], encoder, now, allow)).toHaveLength(
-    2,
+  expect(
+    await io.uploadPhotos([input, { ...input, id: "b" }], encoder, now, allow, allow),
+  ).toHaveLength(2);
+  expect(await io.uploadPhotos([{ ...input, id: "c" }], encoder, now, allow, allow)).toHaveLength(
+    1,
   );
-  expect(await io.uploadPhotos([{ ...input, id: "c" }], encoder, now, allow)).toHaveLength(1);
   const actor = `${storage}profile/card#me`;
   const trash = await trashPhoto(io, url, "a", actor, now);
   expect(await restorePhoto(io, trash)).toBe(url);
@@ -241,7 +256,7 @@ it.each([
   "https://POD.example/",
 ])("uses canonical photo identities from upload through purge for %s", async (base) => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, base);
+  const io = photoStorage(pod.fetch, base, { verifyDestination: ownerOnly });
   const [uploaded] = await io.uploadPhotos(
     [
       {
@@ -253,6 +268,7 @@ it.each([
     ],
     encoder,
     now,
+    allow,
     allow,
   );
   expect(io.root).toBe(`${storage}photos/`);

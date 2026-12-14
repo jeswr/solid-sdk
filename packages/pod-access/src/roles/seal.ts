@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // Generalises the requests-solid records-folder seal (Codex GPT-6): a mark that only the holder of
-// Control on a resource can write, stating that its owner verified what the resource governs.
+// Control on a resource can write. It records that an agent with Control wrote the named WebID's
+// seal; it does not by itself prove that the named WebID wrote it.
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { serialize } from "../rdf.js";
@@ -49,7 +50,9 @@ export function sealDataset(
 }
 /**
  * Whether `url`'s OWN access document carries the caller's seal. An inherited document never
- * counts, and a missing own document is unsealed.
+ * counts, and a missing own document is unsealed. A seal shows that some agent with Control on
+ * `url` wrote it naming `options.webId`, not that `options.webId` wrote it: any other Control
+ * holder could have. Treat it as the owner's verification only where the owner alone holds Control.
  */
 export async function isSealed(url: string, options: GrantMutationOptions): Promise<boolean> {
   const { own } = await load(url, options);
@@ -75,8 +78,11 @@ async function setSeal(url: string, options: GrantMutationOptions, sealed: boole
     !(sealed && hasSecuringMark(own.dataset, own.url, options.webId))
   )
     return;
-  if (own.etag === null || !/^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/.test(own.etag))
-    throw roleError("precondition-required", own.url, "An ETag is required to change a seal");
+  // A seal rewrites the whole access document, so it needs a strong validator: under RFC 9110
+  // strong comparison a weak one never matches, and a lenient server would weaken the lost-update
+  // protection of an ACL rewrite.
+  if (own.etag === null || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(own.etag))
+    throw roleError("precondition-required", own.url, "A strong ETag is required to change a seal");
   const dataset = new Store([...own.dataset]);
   sealDataset(dataset, own.url, options.webId, sealed);
   requireOk(

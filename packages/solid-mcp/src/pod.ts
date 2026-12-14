@@ -21,10 +21,16 @@ import {
 import { parseBoundedRdf, RdfLimitError } from "./bounded-rdf.js";
 import { MAX_CONTENT_BYTES, mediaType, RDF_MEDIA_TYPES, resourceTitle } from "./content.js";
 import { strongWriteEtag, WRITE_CONFLICT, WRITE_ETAG_REQUIRED } from "./generic-mutation.js";
-import { PodOutput } from "./output.js";
-import { requireGenericPodAccess } from "./personal-data.js";
+import { PodOutput, registeredContextUrls, withholdRegisteredContext } from "./output.js";
+import { requireContextReadAccess, requireGenericPodAccess } from "./personal-data.js";
 import { withPodDataAccess, withPodFetchLimits, withPodReadLimits } from "./pod-operation.js";
-import { asPodPort, type PodReadResult, type PodSource, podSearchLimits } from "./pod-port.js";
+import {
+  asPodPort,
+  type PodPort,
+  type PodReadResult,
+  type PodSource,
+  podSearchLimits,
+} from "./pod-port.js";
 
 import { SearchBudget, searchLimit } from "./search-budget.js";
 
@@ -154,11 +160,9 @@ export async function readResource(source: PodSource, url: string): Promise<Read
     const pod = asPodPort(source);
     const target = requirePodScopedUrl({ podRoot: pod.root }, url);
     const output = new PodOutput(pod);
-    const {
-      body,
-      contentType: rawContentType,
-      etag,
-    } = await output.representation(target, await output.read(target));
+    const read = await output.read(target);
+    await withholdRegisteredContext(pod, [target, read.url], source);
+    const { body, contentType: rawContentType, etag } = await output.representation(target, read);
     const contentType = (rawContentType.split(";").shift() ?? "").trim().toLowerCase();
     const result: ReadResult = {
       ...(contentType ? { contentType } : {}),
@@ -185,6 +189,7 @@ export async function readRdf(source: PodSource, url: string): Promise<ReadRdfRe
     const read = await output.read(target, {
       accept: `${RDF_ACCEPT}, application/lws+json;q=0.8`,
     });
+    await withholdRegisteredContext(pod, [target, read.url], source);
     let dataset = await output.containerRdf(target, read);
     let etag: string | undefined;
     if (!dataset) {
@@ -435,7 +440,17 @@ export async function search(
       if (!budget.claim(url)) throw new Error("Search resource/time budget exhausted.");
       return pod.list(url);
     },
+    // Shared-context discovery verifies its private pointers' ACLs through HEAD.
+    ...(pod.head
+      ? {
+          async head(url: string) {
+            if (!budget.claim(url)) throw new Error("Search resource/time budget exhausted.");
+            return (pod.head as NonNullable<PodPort["head"]>)(url);
+          },
+        }
+      : {}),
   };
+  let contexts: readonly string[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<void>((resolve) => {
     timer = setTimeout(() => {
@@ -447,13 +462,31 @@ export async function search(
     withPodFetchLimits(
       (fetcher) => budget.wrap(fetcher),
       async () => {
+        // Discover first, on the same budget and deadline: when discovery cannot finish,
+        // the crawl that follows has no budget left to find (and disclose) the context.
+        try {
+          contexts = await registeredContextUrls(asPodPort(bounded), source);
+        } catch (error) {
+          // A spent budget ends the search with nothing crawled; otherwise the registered
+          // context cannot be identified, so the search refuses rather than risk a hit.
+          if (budget.spent) return;
+          throw error;
+        }
         const seeds = await seedContainers(bounded, q, scope, matches, budget);
         await scanContainers(bounded, q, seeds, maxDepth, matches, budget);
       },
     );
   try {
     await Promise.race([crawl(), deadline]);
-    return matches.ranked();
+    // A registered shared context never appears as a hit, nor leaks its text as a snippet.
+    return matches.ranked().filter((match) => {
+      try {
+        requireContextReadAccess(match.url, contexts);
+        return true;
+      } catch {
+        return false;
+      }
+    });
   } finally {
     clearTimeout(timer);
     budget.stop();

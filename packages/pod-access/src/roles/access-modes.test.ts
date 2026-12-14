@@ -218,6 +218,15 @@ describe("isGrantableTarget", () => {
     `${storage}drive./x`,
     `${storage}drive /x`,
     `${storage}drive/x::$DATA`,
+    // Review int3 A-12: the standalone helper does its own canonical and userinfo checks.
+    "https://user:pass@pod.example/alice/drive/x",
+    "https://user@pod.example/alice/drive/x",
+    "HTTPS://pod.example/alice/drive/x",
+    "https://POD.example/alice/drive/x",
+    "https://pod.example:443/alice/drive/x",
+    "https://pod.example/alice/drive/./x",
+    "https://pod.example/alice/other/../drive/x",
+    "https://pod.example/alice/drive/\\x",
   ])("refuses %s", (target) => {
     expect(isGrantableTarget(target, storage, ["groups"])).toBe(false);
   });
@@ -229,5 +238,7 @@ describe("isGrantableTarget", () => {
       false,
     );
     expect(isGrantableTarget("https://pod.example/x", "https://pod.example/%ff/")).toBe(false);
+    expect(isGrantableTarget(`${storage}x`, "https://user:pass@pod.example/alice/")).toBe(false);
+    expect(isGrantableTarget(`${storage}x`, "https://user@pod.example/alice/")).toBe(false);
   });
 });

@@ -249,9 +249,11 @@ export async function applySeriesPlan({
 }): Promise<void> {
   // Finish a failed compensation before retrying, so a retry cannot duplicate replacements.
   await removeReplacement(mutations, replacement);
+  // A document split off a stored series keeps the series' Place or IRI location (sst-j7vy).
+  const retained = source.url ? { retainFrom: source.url } : {};
   const create = async (event: CalendarEvent, compound: boolean) => {
     const url = new URL(`${newId()}.ttl`, target.container).href;
-    await mutations.create(url, { ...event, uid: newId() }, compound);
+    await mutations.create(url, { ...event, uid: newId(), ...retained }, compound);
     if (compound) {
       replacement.current = { url, etag: null };
       replacement.current.etag = await mutations.resolve(url, null);
@@ -282,7 +284,7 @@ export async function applySeriesPlan({
         {
           kind: "create",
           url: new URL(`${newId()}.ttl`, target.container).href,
-          data: { ...createdData, uid: newId() },
+          data: { ...createdData, uid: newId(), ...retained },
         },
         plan.original && !moving
           ? { kind: "update", url: source.url, data: plan.original, etag }

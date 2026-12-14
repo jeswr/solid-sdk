@@ -7,7 +7,7 @@ import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { trimIds } from "@/lib/account-id-set";
 import { encodeRef } from "@/lib/refs";
-import type { Invitation } from "../lib/client";
+import { classifyChatError, type Invitation } from "../lib/client";
 import { useAsync, useChat } from "../state/chat-context";
 import {
   DISMISSALS_CHANGED,
@@ -30,6 +30,20 @@ function senderHost({ actor, senders }: Invitation): string {
       : "Unknown sender";
   } catch {
     return "Unknown sender";
+  }
+}
+/**
+ * Why the inbox could not be read. A listing refused with 401 or 403 rejects (fail closed, never
+ * an empty list), so it gets its own wording instead of an invitation-free panel (sst-8z7s).
+ */
+function failureText(error: unknown): string {
+  switch (classifyChatError(error)) {
+    case "reauth":
+      return "Couldn't load invitations: sign in again to read your inbox.";
+    case "forbidden":
+      return "Couldn't load invitations: this account isn't allowed to read its inbox.";
+    default:
+      return "Couldn't load invitations.";
   }
 }
 /** Host and room slug: short enough to tell rows apart in a button name. */
@@ -256,7 +270,7 @@ export function Invitations() {
   }, [result.data, hidden, store]);
   const failure = result.status === "error" && (
     <p className="chat-hint" role="status">
-      Couldn't load invitations.{" "}
+      {failureText(result.error)}{" "}
       <Button variant="ghost" size="sm" onClick={result.retry}>
         Retry invitations
       </Button>

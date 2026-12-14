@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -666,4 +668,19 @@ it("validates saved preferences without accepting malformed fields", () => {
     detailsOpen: true,
   });
   expect(shellDocumentTitle("Budget", "Docs")).toBe("Budget · Docs · Solid Suite");
+});
+it("reserves the fixed tab bar's height in the phone tab-bar row (sst-ig5t)", () => {
+  // jsdom has no layout; the 375px Playwright check lives in the suite app. The bar is
+  // position: fixed (navigation.css), so without a min-height the grid row is only its 1px
+  // border and the bar covers the end of main (Chat's Join room button, composers).
+  const shell = readFileSync("src/styles/shell.css", "utf8");
+  const phone = shell.slice(shell.indexOf("@media (max-width: 767px)"));
+  const start = phone.indexOf(".suite-tabbar-slot {");
+  const rule = phone.slice(start, phone.indexOf("}", start));
+  expect(rule).toMatch(/box-sizing: border-box;/);
+  expect(rule).toMatch(/min-height: calc\(56px \+ env\(safe-area-inset-bottom\)\);/);
+  const nav = readFileSync("src/styles/navigation.css", "utf8");
+  expect(nav).toMatch(
+    /\.suite-bottom-tabs \{\n {2}position: fixed;[^}]*height: calc\(56px \+ env\(safe-area-inset-bottom\)\);/,
+  );
 });

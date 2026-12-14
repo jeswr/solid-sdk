@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import {
   buildNanopublications,
   createFactAssertion,
@@ -108,6 +109,14 @@ export async function correctHealthFact(
     );
     links.clear();
     links.add(df.namedNode(previous.assertionId));
+    // Scope the correction to the corrected envelope, as NanopubStore.retract does:
+    // other envelopes that corroborate the same assertion stay current.
+    SetFrom.subjectPredicate(
+      new TermWrapper(revision.id, scoped, df),
+      "http://www.w3.org/ns/prov#wasRevisionOf",
+      TermAs.term,
+      TermFrom.itself,
+    ).add(df.namedNode(previous.id));
     const anchor = built.nanopubs.find((np) => np.identifier === `${options.batchId}/previous`);
     if (!anchor) throw new HealthGraphError("invalid-correction");
     const omitted = new Set([

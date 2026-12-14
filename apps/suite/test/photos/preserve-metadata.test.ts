@@ -5,6 +5,9 @@ import { photoStorage } from "../../src/apps/photos/lib/model/io.js";
 import { parseTrash, restorePhoto, trashPhoto } from "../../src/apps/photos/lib/model/trash.js";
 import { mockPod } from "./pod.js";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const storage = "https://pod.example/";
 const itemUrl = `${storage}photos/items/a.ttl`;
 const actor = `${storage}profile/card#me`;
@@ -21,7 +24,7 @@ const FOREIGN = `
 async function seeded() {
   const pod = mockPod();
   pod.files.set(itemUrl, { body: FOREIGN, type: "text/turtle", etag: '"seed"' });
-  return { pod, io: photoStorage(pod.fetch, storage) };
+  return { pod, io: photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly }) };
 }
 const survivors = {
   name: "Sunset",
@@ -66,7 +69,7 @@ it("never exposes a non-http(s) contentUrl or thumbnail from a pod document", as
     type: "text/turtle",
     etag: '"seed"',
   });
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   const { photo } = await io.loadPhoto(itemUrl);
   expect(photo?.contentUrl).toBe("");
   expect(photo?.thumbnailUrl).toBeUndefined();

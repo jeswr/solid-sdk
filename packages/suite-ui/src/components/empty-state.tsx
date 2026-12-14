@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { File, LockKeyhole, Search, WifiOff } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -8,6 +9,7 @@ export type EmptyVariant =
   | "filtered-empty"
   | "no-access"
   | "not-available-offline";
+export type AsyncHeadingLevel = 2 | 3 | 4;
 export interface EmptyStateProps {
   variant?: EmptyVariant;
   title?: string | undefined;
@@ -18,6 +20,8 @@ export interface EmptyStateProps {
   secondaryAction?: ReactNode;
   onClearFilters?: (() => void) | undefined;
   onRetry?: (() => void) | undefined;
+  /** Heading level of the title (default 3); 2 where the state sits directly below an h1. */
+  headingLevel?: AsyncHeadingLevel | undefined;
 }
 
 export function EmptyState({
@@ -30,7 +34,9 @@ export function EmptyState({
   secondaryAction,
   onClearFilters,
   onRetry,
+  headingLevel = 3,
 }: EmptyStateProps) {
+  const Heading = `h${headingLevel}` as const;
   const filtered = variant === "filtered-empty" || variant === "no-results";
   const offline = variant === "not-available-offline";
   const Icon = offline ? WifiOff : variant === "no-access" ? LockKeyhole : filtered ? Search : File;
@@ -68,7 +74,7 @@ export function EmptyState({
       <span className="suite-async-tile" aria-hidden="true">
         {icon ?? <Icon size={24} strokeWidth={1.5} aria-hidden="true" />}
       </span>
-      <h3>{heading}</h3>
+      <Heading>{heading}</Heading>
       <p>{description}</p>
       {(action || secondaryAction) && (
         <div className="suite-async-actions">

@@ -242,8 +242,9 @@ it.each([
     );
     runtime.doc.transact(() => runtime.doc.getMap("probe").set("edit", 1));
     await runtime.provider.flush();
+    // The check may HEAD the snapshot (cached ETag) or GET it: answer both.
     h.setHook((call) =>
-      call.method === "GET" && call.url.endsWith("workbook.json")
+      (call.method === "GET" || call.method === "HEAD") && call.url.endsWith("workbook.json")
         ? new Response(null, { status })
         : undefined,
     );

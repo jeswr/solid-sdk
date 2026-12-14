@@ -10,7 +10,7 @@ import {
 import { type CategoryRule, categoriseTransactions } from "../import";
 import { MoneyIoError } from "../model";
 import { type MoneyClient, storeOf } from "./container";
-import { allTransactions, categorised } from "./ledger";
+import { allTransactions, categorised, isStoredTransfer } from "./ledger";
 import { reconcileMutation } from "./mutations";
 
 export const RULE_MATCHES = ["contains", "startsWith", "endsWith", "equals"] as const;
@@ -226,8 +226,15 @@ export function ruleMatches(
   categories: readonly Category[],
   transactions: readonly Transaction[],
 ): Map<string, string[]> {
+  return matchRows(saved, categories, transactions.filter(stillUncategorised));
+}
+/** Group the given rows by the category the user's own rules file them under. */
+function matchRows(
+  saved: readonly SavedRule[],
+  categories: readonly Category[],
+  candidates: readonly Transaction[],
+): Map<string, string[]> {
   const rules = ownRules(saved, categories);
-  const candidates = transactions.filter(stillUncategorised);
   const filed = categoriseTransactions(
     candidates.map((row) => ({
       date: row.postingTime.slice(0, 10),
@@ -257,6 +264,15 @@ export function stillUncategorised(row: Transaction | undefined): row is Transac
   );
 }
 
+/** How many rows a rule run filed, and how many matching rows it left because Money can't change them. */
+export interface RuleRun {
+  filed: number;
+  skipped: number;
+}
+/** Uncategorised, not a transfer leg, but holding links Money can't read. */
+function isUnchangeable(row: Transaction): boolean {
+  return !row.category && !row.debitAccount && !row.creditAccount && !isTransactionWritable(row);
+}
 /**
  * Files the uncategorised transactions the saved rules match, reading the latest
  * ledger first and skipping any row that gained a category or became a transfer
@@ -267,10 +283,15 @@ export async function categoriseByRules(
   client: MoneyClient,
   saved: readonly SavedRule[],
   categories: readonly Category[],
-): Promise<number> {
+): Promise<RuleRun> {
+  const rows = await allTransactions(client);
   const wanted = new Map<string, string>();
-  for (const [category, ids] of ruleMatches(saved, categories, await allTransactions(client)))
+  for (const [category, ids] of ruleMatches(saved, categories, rows))
     for (const id of ids) wanted.set(id, category);
+  // Rows a rule matches but Money cannot change (unreadable links) are reported, not filed.
+  let skipped = 0;
+  for (const ids of matchRows(saved, categories, rows.filter(isUnchangeable)).values())
+    skipped += ids.length;
   const months = new Map<string, string[]>();
   for (const id of wanted.keys()) {
     const key = id.slice(0, id.indexOf("#"));
@@ -285,6 +306,12 @@ export async function categoriseByRules(
       for (const id of ids) {
         const latest = loaded.document.transactions().find((value) => value.id === id);
         if (!stillUncategorised(latest)) continue;
+        // An older producer's standalone transfer node without account links lists like an
+        // ordinary row; skip it rather than let it abort every run (int6 money F2).
+        if (isStoredTransfer(loaded.document, id)) {
+          skipped += 1;
+          continue;
+        }
         putTransaction(loaded.document, categorised(latest, wanted.get(id)));
         changed += 1;
       }
@@ -297,5 +324,5 @@ export async function categoriseByRules(
       );
     }
   }
-  return filed;
+  return { filed, skipped };
 }
