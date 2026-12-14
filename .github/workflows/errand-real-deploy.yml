@@ -195,6 +195,7 @@ jobs:
     timeout-minutes: 30
     env:
       VITE_ERRAND_MODEL_PROXY: https://errand-model-proxy.vercel.app/api/model
+      VITE_ERRAND_MODEL: claude-sonnet-5-5
       VITE_ERRAND_SHOP_ORIGIN: https://errand-test-shop.vercel.app
       VITE_ERRAND_RPC_URL: https://sepolia.base.org
       VITE_ERRAND_REAL_ORIGIN: https://errand-real.vercel.app
