@@ -13,12 +13,11 @@
     "entry_point": "dist/cli.js",
     "mcp_config": {
       "command": "node",
-      "args": [
-        "${__dirname}/dist/cli.js"
-      ],
+      "args": ["${__dirname}/dist/cli.js"],
       "env": {
         "SOLID_MCP_POD_ROOT": "${user_config.SOLID_MCP_POD_ROOT}",
         "SOLID_MCP_READONLY": "${user_config.SOLID_MCP_READONLY}",
+        "SOLID_MCP_CLIENT_IRI": "${user_config.SOLID_MCP_CLIENT_IRI}",
         "SOLID_MCP_CLIENT_ID": "${user_config.SOLID_MCP_CLIENT_ID}",
         "SOLID_MCP_CLIENT_SECRET": "${user_config.SOLID_MCP_CLIENT_SECRET}",
         "SOLID_MCP_OIDC_ISSUER": "${user_config.SOLID_MCP_OIDC_ISSUER}"
@@ -108,6 +107,14 @@
       "required": false,
       "sensitive": false,
       "default": true
+    },
+    "SOLID_MCP_CLIENT_IRI": {
+      "type": "string",
+      "title": "Client IRI",
+      "description": "http(s) IRI identifying this client to the memory, profile, address and health tools; the owner policy names it. The default names this bundle; change it to tell installations apart.",
+      "required": true,
+      "sensitive": false,
+      "default": "https://github.com/jeswr/solid-mcp"
     },
     "SOLID_MCP_CLIENT_ID": {
       "type": "string",

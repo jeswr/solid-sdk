@@ -59,3 +59,21 @@ it("serializes legacy federation metadata without changing the caller's dataset"
   };
   expect(await serializeTurtle(readOnly as unknown as Store)).not.toContain("w3id.org/jeswr");
 });
+
+it("canonicalizes legacy federation metadata held in a named graph", async () => {
+  const { canonicalizeFederationDataset } = await import("../src/lib/canonical-vocab.js");
+  const graph = factory.namedNode("urn:graph");
+  const legacy = new Store([
+    factory.quad(
+      factory.namedNode("urn:app"),
+      factory.namedNode(`${NS.RDF}type`),
+      factory.namedNode("https://w3id.org/jeswr/fed#App"),
+      graph,
+    ),
+  ]);
+  const copy = canonicalizeFederationDataset(legacy, factory);
+  const quads = copy.getQuads(null, null, null, graph);
+  expect(quads).toHaveLength(1);
+  expect(quads[0]?.object.value).not.toContain("w3id.org/jeswr");
+  expect(legacy.size).toBe(1);
+});

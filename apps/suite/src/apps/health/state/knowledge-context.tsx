@@ -6,21 +6,19 @@ import {
   forgetHealthFact,
   type HealthFact,
   type HealthGraphView,
-  importHealthExport,
   projectHealthFacts,
 } from "@jeswr/pkg-health";
 import type { Fact, NanopubStore } from "@jeswr/pkg-memory";
 import { toast } from "@jeswr/suite-ui";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
-import { createKnowledgeDemo } from "../lib/knowledge/demo";
-import { MAX_KNOWLEDGE_FACTS, MAX_KNOWLEDGE_FILE_BYTES } from "../lib/knowledge/view-model";
+import { parseKnowledgeInWorker } from "../lib/knowledge/parse-client";
+import { MAX_KNOWLEDGE_FILE_BYTES } from "../lib/knowledge/view-model";
 
 const TOO_LARGE_FILE =
   "This file is larger than 16 MiB, so it was not opened. Choose a smaller knowledge graph export.";
 const TOO_MANY_FACTS =
   "This file holds more health facts than this view can show safely, so it was not opened. Choose a smaller export.";
-class RefusedFile extends Error {}
 
 type KnowledgeData = {
   view: HealthGraphView;
@@ -44,11 +42,18 @@ interface KnowledgeContextValue {
   correct(fact: HealthFact, replacement: Fact): Promise<boolean>;
 }
 const Context = createContext<KnowledgeContextValue | null>(null);
+/**
+ * The knowledge view reads only the fictional sample and local files, so the Health layout lets
+ * it skip the boot owner-only storage check (`HealthProvider enabled={false}`). It therefore gets
+ * no pod access: before this provider reads or writes the pod, run that boot check on this route
+ * first (sst-fz07). `test/health-knowledge-boot.test.ts` holds this line.
+ */
+export type KnowledgeSession = Pick<PodSession, "mode" | "webId">;
 export function KnowledgeProvider({
   session,
   children,
 }: {
-  session: PodSession;
+  session: KnowledgeSession;
   children: ReactNode;
 }) {
   const [data, setData] = useState<KnowledgeData | null>(null);
@@ -57,13 +62,21 @@ export function KnowledgeProvider({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [hasFile, setHasFile] = useState(false);
-  const fileText = useRef<string | null>(null);
+  // The open file itself, not its text: re-reading it for a new owner keeps up to 16 MiB of
+  // text off the UI thread's heap between opens (sst-vpfm).
+  const openedFile = useRef<Blob | null>(null);
   const generation = useRef(0);
   const working = useRef(false);
+  const parsing = useRef<AbortController | null>(null);
+  // Ends a running parse worker when the view unmounts.
+  useEffect(() => () => parsing.current?.abort(), []);
   useEffect(() => {
     const request = ++generation.current;
     if (session.mode === "demo") {
-      void createKnowledgeDemo()
+      // The sample is built with pkg-health's and pkg-memory's `/demo` fixtures over an
+      // in-memory port. Load it on demand so only demo sessions fetch that code (sst-21o7).
+      void import("../lib/knowledge/demo")
+        .then(({ createKnowledgeDemo }) => createKnowledgeDemo())
         .then(({ owner: demoOwner, store, value }) => {
           const view = projectHealthFacts(value, { owner: demoOwner });
           if (generation.current !== request) return;
@@ -82,9 +95,9 @@ export function KnowledgeProvider({
     };
   }, [session.mode]);
 
-  async function loadFile(read: () => Promise<string>, size = 0) {
+  async function loadFile(file: Blob) {
     if (working.current) return;
-    if (size > MAX_KNOWLEDGE_FILE_BYTES) {
+    if (file.size > MAX_KNOWLEDGE_FILE_BYTES) {
       // Refused before reading: nothing from the file is held, and the message holds no values.
       // Checked before the generation bump, so an in-flight sample load still finishes (K-B).
       setError(TOO_LARGE_FILE);
@@ -92,31 +105,28 @@ export function KnowledgeProvider({
     }
     working.current = true;
     const request = ++generation.current;
+    const controller = new AbortController();
+    parsing.current = controller;
     setBusy(true);
     setError("");
-    try {
-      const text = await read();
-      const imported = await importHealthExport(text, { owner: owner.trim() });
-      const view = projectHealthFacts(imported.value, { owner: owner.trim() });
-      if (view.facts.length > MAX_KNOWLEDGE_FACTS) throw new RefusedFile();
-      if (generation.current !== request) return;
-      fileText.current = text;
+    const fileOwner = owner.trim();
+    // Read, parsed and projected in a Web Worker; the UI thread gets only the finished view.
+    const result = await parseKnowledgeInWorker(file, fileOwner, controller.signal);
+    working.current = false;
+    parsing.current = null;
+    if (generation.current !== request) return;
+    if (result.ok) {
+      openedFile.current = file;
       setHasFile(true);
-      setData({ owner: owner.trim(), source: "file", skipped: imported.skipped, view });
-    } catch (cause) {
-      if (generation.current === request)
-        setError(
-          cause instanceof RefusedFile
-            ? TOO_MANY_FACTS
-            : "Couldn't open this knowledge graph. Check the file and the owner's HTTP(S) WebID.",
-        );
-    } finally {
-      working.current = false;
-      if (generation.current === request) {
-        setBusy(false);
-        setLoading(false);
-      }
-    }
+      setData({ owner: fileOwner, source: "file", skipped: result.skipped, view: result.view });
+    } else
+      setError(
+        result.reason === "too-many"
+          ? TOO_MANY_FACTS
+          : "Couldn't open this knowledge graph. Check the file and the owner's HTTP(S) WebID.",
+      );
+    setBusy(false);
+    setLoading(false);
   }
   async function mutate(fact: HealthFact, replacement?: Fact): Promise<boolean> {
     if (
@@ -172,11 +182,9 @@ export function KnowledgeProvider({
         busy,
         error,
         hasFile,
-        openFile: (file) => loadFile(() => file.text(), file.size),
+        openFile: (file) => loadFile(file),
         applyOwner: () =>
-          fileText.current === null
-            ? Promise.resolve()
-            : loadFile(async () => fileText.current as string),
+          openedFile.current === null ? Promise.resolve() : loadFile(openedFile.current),
         forget: (fact) => mutate(fact),
         correct: (fact, replacement) => mutate(fact, replacement),
       }}

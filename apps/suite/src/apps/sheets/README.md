@@ -34,7 +34,9 @@ credentials or embedded controls are allowed. Links open in a new tab with
 `noopener,noreferrer`, including links to other suite documents. Unsafe link targets on
 insert/update are refused; pasted rich text and stored snapshots with unsafe links become
 plain cell text before rendering. A cell containing any unsafe rich-text link is flattened
-as a unit, keeping its visible label. Workbook snapshots retain safe links through normal
+as a unit, keeping its visible label. A co-editor's unsafe link from the collaboration log
+is flattened the same way on this screen; reconcile compares the log with that flattened
+cell, so it is not rewritten on every remote change. Workbook snapshots retain safe links through normal
 save, reload and copy. CSV exports use link URL text instead of its label when the link
 covers the whole cell; a cell that mixes linked and unlinked text exports its visible text
 followed by the URLs in parentheses. CSV imports never
@@ -211,10 +213,16 @@ appends updates.
 
 A writer that opens a log with 100 or more readable members besides the seed compacts it in
 the background: it writes the doc's full state as one new member (at most 16 MiB), then deletes
-the members it read. The canonical `seed` stays, members it could not read or decode are never
-folded, a log with pending structs is left alone, and viewers never compact. A client that
-listed the log before a compaction and finds a member gone when reading re-reads the log once,
-picking up the merged member that was written before any delete.
+the members it read, four at a time and stopping at the first refused DELETE. Live syncs wait
+only for the merged member, not for the deletes, so a long log does not delay the first sync
+after open. The canonical `seed` stays, members it could not read or decode are never
+folded, a log with pending structs is left alone, and viewers never compact. Closing the
+writer right after open waits for the compaction rather than skipping it, and the writer
+records the merged member as already read, so its next sync does not download it. A client
+that listed the log before a compaction and finds a member gone when reading re-reads the log
+once, picking up the merged member that was written before any delete. Skips and refusals are
+classified on y-solid's typed `SolidStoreError` and `CorruptUpdateError`, never on message
+text.
 
 Saves record only a pod-confirmed `collaboration.stateVector` (base64) and each sheet's row/column IDs in
 `workbook.json`. The IDs locate snapshot coordinates when the vector is behind the log,
@@ -301,6 +309,18 @@ is unchanged: charts are **not exported to XLSX**, and imported Excel charts are
 Version history (SHT-13) stores immutable copies of `workbook.json` under the workbook's
 `versions/` container, with JSON sidecars for creation time, claimed author WebID and an
 optional name. It inherits workbook sharing without adding RDF fields or child ACLs.
+Before every capture of an owned workbook (`lib/versions/access.ts`, pr564 F4), the app reads
+the access documents of `workbook.json`, `versions/` and, when one of those inherits, the
+workbook folder, and proves with `@jeswr/pod-access` (`readWac`/`readAcp`, `assertNotWider`)
+that neither `versions/` nor the copies created in it reach anyone but the owner that the
+workbook itself does not. A wider folder refuses with a message saying so; anything the check
+cannot establish (no or several ACL links, a document outside the workbook folder, unreadable
+or unrepresentable rules, ESS ACP modes, workbook ACP denials, an inheritance source above the
+workbook folder) refuses as unverified. Automatic captures then skip, as for any other capture
+failure; naming the current version and restoring (which captures first) show the message.
+A refusal stands for automatic captures for two minutes per open workbook, so saves on a pod
+where the check cannot be established do not repeat its requests each time; explicit captures
+always check again.
 The first accepted save after opening preserves the previous stored snapshot; later saves
 capture at most once per 30 minutes. Failed saves retain their safety snapshot for retry.
 Automatic capture failures allow the save to continue and retry capture on the next save;
@@ -317,7 +337,9 @@ keeps them.
 
 File > Version history opens a side panel (a dialog on phones) with independent read-only engine previews.
 Viewers can browse and copy into a new spreadsheet. Editors can name current or earlier
-versions and restore after confirmation. Restore flushes pending edits, captures the current
+versions, restore after confirmation, and delete a version (named ones are never cleaned
+up) after confirmation: its sidecar first against the listed ETag, so a rename elsewhere
+refuses the delete, then its snapshot against a fresh strong ETag. Restore flushes pending edits, captures the current
 stored workbook even inside the automatic interval, and uses the normal ETag-guarded save
 queue and conflict reload path, including comment anchors and charts. A failed restore safety
 snapshot aborts the workbook write. Public shared history uses the same anonymous, redirect-refusing

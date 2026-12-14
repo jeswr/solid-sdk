@@ -46,10 +46,10 @@ export function observationSeries(
     });
     groups.set(id, group);
   }
-  const series = [...groups.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const series = [...groups.values()].sort((a, b) => codePointOrder(a.id, b.id));
   for (const group of series)
     group.points.sort(
-      (a, b) => Date.parse(a.x) - Date.parse(b.x) || a.factId.localeCompare(b.factId),
+      (a, b) => Date.parse(a.x) - Date.parse(b.x) || codePointOrder(a.factId, b.factId),
     );
   return { series, skipped };
 }
@@ -106,12 +106,15 @@ export function healthTimeline(
         ...(fact.affectedBySkipped ? { affectedBySkipped: true as const } : {}),
         ...(fact.provenanceUnavailable ? { provenanceUnavailable: true as const } : {}),
         // An unreadable later update means the fact may have changed: never show it as active.
+        // Only a definite belief is active; "might" and "mentioned" stay neutral.
         tone:
           fact.belief === "past" || ended === true
             ? "past"
             : ended === undefined
               ? "neutral"
-              : fact.validity === "Current" && !fact.affectedBySkipped
+              : fact.belief === "definitely" &&
+                  fact.validity === "Current" &&
+                  !fact.affectedBySkipped
                 ? "active"
                 : "neutral",
         time: start === undefined ? undefined : lexicalTime(start),

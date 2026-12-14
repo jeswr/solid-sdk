@@ -78,6 +78,44 @@ function record(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isLoopback(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+}
+
+/**
+ * The `ssd:roomTemplate` of a y-protocol-v1 relay (ADR-008 A5), only when it is usable as the
+ * room a client checks its socket against: exactly one distinct string value, with a `{room}`
+ * variable, that expands to an absolute `wss:` URL (`ws:` only on a loopback host for an
+ * `http:` loopback endpoint) on the endpoint's host, with no credentials, query or fragment.
+ * Anything else is omitted: the feature stays available and clients fall back to the
+ * endpoint-host check.
+ */
+function liveRoomTemplate(entry: ServiceEntry): string | undefined {
+  const found = new Set(values(entry.extra ?? {}, "roomTemplate"));
+  const [template] = found;
+  if (found.size !== 1 || typeof template !== "string" || !template.includes("{room}"))
+    return undefined;
+  try {
+    const endpoint = new URL(entry.endpoint);
+    const room = new URL(template.split("{room}").join(encodeURIComponent(endpoint.href)));
+    const secure = room.protocol === "wss:";
+    const loopback =
+      room.protocol === "ws:" && endpoint.protocol === "http:" && isLoopback(room.hostname);
+    if (
+      (secure || loopback) &&
+      room.hostname === endpoint.hostname &&
+      room.username === "" &&
+      room.password === "" &&
+      room.search === "" &&
+      room.hash === ""
+    )
+      return template;
+  } catch {
+    // Not an absolute URL once expanded.
+  }
+  return undefined;
+}
+
 function feature<T>(state: Feature<T>["state"], evidence: string, detail: T): Feature<T> {
   return { state, evidence, detail };
 }
@@ -185,11 +223,13 @@ export function deriveFeatures(d: StorageDescription, probe?: ProbeResult): Feat
 
   // realtimeCollab
   const crdt = authoritative ? profiledService(Y_PROTOCOL_V1, SSD.CrdtSyncService) : undefined;
+  const roomTemplate = crdt ? liveRoomTemplate(crdt) : undefined;
   const realtimeCollab = crdt
     ? feature("available", cite(SSD.CrdtSyncService, crdt.endpoint), {
         endpoint: crdt.endpoint,
         // The find above only matches entries whose conformsTo is an array.
         protocols: [...(crdt.conformsTo as readonly string[])],
+        ...(roomTemplate === undefined ? {} : { roomTemplate }),
       })
     : missing(SSD.CrdtSyncService, { protocols: [] as string[] });
 

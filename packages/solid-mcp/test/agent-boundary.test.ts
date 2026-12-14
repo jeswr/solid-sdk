@@ -288,7 +288,8 @@ describe.each(["portable", "fetch"])("owner-only agent boundary: %s", (adapter) 
     }
     // Discovery may read only the profile and ordinary index, never protected hints.
     for (const [url] of vi.mocked(f.portable.read).mock.calls) {
-      if (url === PROFILE) continue;
+      // Shared-context discovery reads the profile document (sst-ofi).
+      if (url === PROFILE || url === PROFILE.split("#")[0]) continue;
       expect(() => requireGenericPodAccess(f.pod, url)).not.toThrow();
     }
     for (const [input] of f.fetch.mock.calls) {

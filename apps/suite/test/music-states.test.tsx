@@ -33,6 +33,7 @@ vi.mock("../src/apps/music/lib/browser/audio", () => ({
 }));
 
 const root = "https://states.test/";
+const owner = { webId: `${root}profile#me`, mode: "demo" as const };
 const base = musicRoot(root);
 let music: ReturnType<typeof useMusic>;
 function Probe() {
@@ -64,7 +65,7 @@ async function open({
   wrap?: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch;
 } = {}) {
   const pod = createDemoPod({ root });
-  if (existing || songs) await provision(pod.fetch, root);
+  if (existing || songs) await provision(pod.fetch, root, owner);
   if (songs) {
     for (const name of ["Good", "Broken"]) {
       const url = `${base}tracks/${name}.ttl`;

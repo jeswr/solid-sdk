@@ -13,6 +13,7 @@ import {
   MANUAL_EXPOSURE_NOTE,
 } from "../../src/apps/health/lib/data/diary";
 import { createDiaryPreferencesStore } from "../../src/apps/health/lib/data/diary-preferences";
+import { createHealthDataStore } from "../../src/apps/health/lib/data/store";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { BASE, OWNER, podFixture } from "./pod-fixture";
 
@@ -278,6 +279,8 @@ it("prunes UTC legacy history outside the widened range and bounds every listing
 });
 it("keeps legacy documents across suite saves/removes and invalidates only the notified legacy path or Retry", async () => {
   const pod = createDemoPod({ root: storage });
+  // Health sets up its owner-only folder before another app (Coeliac) writes inside it.
+  await createHealthDataStore(pod.fetch, storage, OWNER).initialize();
   const folder = `${storage}health/diary/meals/2026/11/`,
     url = `${folder}legacy.ttl`;
   for (const path of [

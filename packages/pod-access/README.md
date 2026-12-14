@@ -74,27 +74,106 @@ permissions, before the lossy roles projection. Its result is `{ private: true }
 `modes` (lowercase access modes), and `reason` (`non-owner`, `unknown`, `unrepresentable`,
 `unsupported-model`, `not-storage-root`, or `undecided`, which only `checkOwnerOnlyAuto` returns). No policy text, principal identifiers or error messages are returned.
 The only allowed owner is the exact supplied WebID; listing another owner is non-owner access.
+An optional `signal` goes on every HEAD and access-document read; once it aborts the check
+rejects with its reason, even if a request ignores it. Without one the walk is bounded in count
+(64 resources, 1 MiB per document) but not in time.
 
-Use `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal? })`
+Use `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`
 when a Solid document's parent containers may need provisioning. The factory returns
 an async boolean verifier callable as `verify(url)`. It lazily opens storage, creates missing containers
 parent-first at their exact URLs, and verifies each resulting container and the policy of
 an existing target. It never sends the document body. Use a storage transport that observes
 the run signal throughout policy reads. A failed privacy proof resolves to `false`; a scope
 violation, abort, or failure while probing or creating a destination can reject. Use
-`checkOwnerOnly` directly for an existing resource or container.
+`checkOwnerOnly` directly for an existing resource or container. Only `beforeWrite(url, guard)`
+honours a session's refusal; plain `verify(url)` may still create missing empty containers (only
+under a parent proven owner-only). Its single client observes the run signal, so a cancellation
+can interrupt a dispatched container create. Without `acpDialect` (trusted deployment knowledge,
+as for `checkOwnerOnly`) both factories verify WAC pods only: on an ACP pod every check is false.
+`acpDialect: 'detect'` runs every check through `checkOwnerOnlyAuto` instead, which takes the
+model and the ACP dialect from each access document (CSS `acl:*` or ESS `acp:*` modes), so a caller
+without deployment knowledge can verify ACP pods too. It stays fail closed: an undecided model, an
+ambiguous dialect or a document that changes between detection and check refuses, and a dialect
+read from a document only ever decides how that owner-controlled document's modes are read.
+A rejected `openStorage` is not cached; the next call opens again.
 
-Use `createOwnerOnlyDestinationChecks({ podRoot, ownerWebId, openStorage, signal? })` to
+When a verification that created missing containers then refuses (`false`), it removes those
+containers again, deepest first, so a refused copy leaves no empty folder behind (sst-uxnd E3).
+Only containers this call created are candidates; one another writer created first (a 412 on
+create) never is. Each delete lists the container, needs an empty listing with a validator, and
+is sent with `If-Match` on it through the client a run cancellation cannot stop, with the
+`confirmationTimeoutMs` deadline; `beforeWrite`'s guard is asked before each delete, and a
+refusal ends the clean-up quietly (the verdict stays `false`). The first container that cannot
+be removed ends it as well, since its parents are then not empty. Clean-up is best effort and
+never changes the verdict. A verification that rejects after creating containers (a failed
+HEAD, a create that fails other than with 412 or times out, an owner-only conflict, an abort)
+removes them the same way before the rejection propagates; only a guard refusal removes nothing.
+The clean-up races other writers: a concurrent verifier that met one of these containers (a 412
+on its create) may be about to write into it when this clean-up deletes it, and its write then
+recreates the container implicitly with inherited access. The parent was proven owner-only and
+the after-write confirmation re-checks, so this can cost that write, not privacy.
+
+**Audience comparison for shared documents.** `checkAudienceWithin({ storage, source,
+destination, ownerWebId, acpDialect?, signal? })` resolves `{ within: true }` when everyone the
+destination's access lets in (other than the exact owner) already has at least the same modes on
+the source, else `{ within: false, reason: 'wider' | 'undecided' }`. It is the library side of
+copying a document shared with specific people into a folder that is not owner-only (Notes'
+Copy to Docs): owner-only destinations stay the simple case, and a destination whose audience is a
+subset of the note's reaches nobody new. Both audiences are read as `checkOwnerOnly` reads
+access (the effective WAC ACL with inheritance, or every ACP ancestor's member policies, and a
+destination container's member defaults; a source container's own members-only grants, WAC
+`acl:default`-only rules or ACP `acp:memberAccessControl`, are left out because they admit nobody
+to the source itself), on the model `storage.features` names with a trusted `acpDialect`,
+or per URL as detected (`acpDialect: 'detect'`). It is conservative both ways: the source counts
+only unconditional single-principal grants (public, authenticated agents, a WebID, a group IRI)
+without exclusions, and any source denial makes it `undecided`; every destination grant counts,
+and a destination clause is covered when one of its principals is (an app- or client-restricted
+grant to a person the source admits is within). Public covers everyone, authenticated agents
+cover any WebID or group, and groups match only the same group IRI (membership is never read).
+Whatever the owner-only check would refuse (a missing `WAC-Allow`, unrepresentable or unreadable
+documents, an undecided model) is `undecided`. Like the owner-only check it is a read-time
+comparison, not a lock: compare again after the write (for example with the written document as
+`destination`) and treat anything but `within: true` as a refusal. Only an aborted `signal`
+rejects; no identifiers or policy text are returned.
+
+**Pre-set access of a missing document.** A server may hold a document's ACL (or ACR) before
+the document exists, and it governs the document from the moment it is written. By default the
+verifiers check only the container for a missing document, so only the after-write confirmation
+sees such an access document. Pass `checkPresetAccess: true` to either factory to check it before
+writing as well, or call `checkPresetAccess({ storage, url, ownerWebId, acpDialect?, signal? })`
+directly (`Promise<boolean>`). A missing document's 404 advertises no link, so the candidate is
+named the way its container names its own access document: the container's advertised document
+minus the container URL must be a suffix such as `.acl`, `.acr` or `?ext=acr`, else it refuses. An
+absent candidate (revalidated 404) passes. An existing one passes only when every rule naming the
+document is held by the exact owner, read under the vocabulary it shows: WAC, or ACP in
+`acpDialect` (`'detect'`: the dialect its modes show; without a dialect ACP refuses). The model
+it shows must be the pod's: the one `storage.features` names, else ACP when the container
+advertises an `acp:accessControl` relation or `acpDialect` is `'css'` or `'ess'` (so a WAC-shaped
+document on an ACP pod refuses). Empty, unreadable, unparseable or unexpected documents refuse. It only ever adds a refusal, and a server
+that names access documents in another way is not covered: the after-write confirmation remains
+the check of record. Only an aborted `signal` rejects.
+
+Use `createOwnerOnlyDestinationChecks({ podRoot, ownerWebId, openStorage, signal?, acpDialect?,
+confirmationTimeoutMs? })` to
 verify before writing and confirm the written version afterward. It returns
 `verifyPrivateDestination(url)` and `confirmPrivateWrite(url, { etag }, observeEtag?)`.
 Both factories expose `beforeWrite(url, guard)` on the verifier. Pass a `MutationGuard`
 (`() => Promise<never> | undefined`) to recheck the session immediately before each
 missing container is created. A returned promise rejects verification with the refusal.
 The factory passes the run signal to `openStorage` for verification and opens storage without
-that signal for confirmation. Confirmation requires an exact HEAD 200 with a strong ETag
+that signal for confirmation and for creating missing containers, so a cancelled run never
+interrupts a dispatched container create; each create instead has its own deadline of
+`confirmationTimeoutMs` and rejects with a `TimeoutError` when it passes. Confirmation requires an exact HEAD 200 with a strong ETag
 that matches the supplied write ETag, if present. The resource HEAD during policy discovery
 and the final revalidation must see the same version. Confirmation also checks the containing
-policy. If supplied, `observeEtag` receives the first strong validator before the policy checks.
+policy. If supplied, `observeEtag` receives the first strong validator before the policy checks,
+and with a write ETag only when it equals that ETag (or a weak write ETag's opaque tag, which
+cannot bind confirmation but still identifies the version), so a bound confirmation never reports
+another version. Without a write ETag the observed validator is the only one there is, and it may
+belong to a concurrent replacement: callers should not delete on it alone. Each confirmation has
+a deadline (`confirmationTimeoutMs`, default 30 000) carried by its requests; at the deadline it
+resolves `false` even if a request never settles. `confirmationTimeoutMs` must be an integer
+from 1 to 2 147 483 647; any other value throws a `RangeError` when the checks are created.
 Treat false or rejection as a refusal.
 
 `checkOwnerOnly` uses the same public `storage` and optional trusted `acpDialect: 'css' | 'ess'`
@@ -112,8 +191,8 @@ Access documents are read with `storage.read` and parsed by `@jeswr/fetch-rdf`.
 ```ts
 checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOnlyResult>
 // OwnerOnlyOptions adds `accessModel?: 'wac' | 'acp'` to storage, url, ownerWebId, acpDialect?
-detectAccessControl(o: { storage; url }): Promise<DetectedAccessControl>
-checkOwnerOnlyAuto(o: { storage; url; ownerWebId }): Promise<OwnerOnlyAutoResult>
+detectAccessControl(o: { storage; url; signal? }): Promise<DetectedAccessControl>
+checkOwnerOnlyAuto(o: { storage; url; ownerWebId; signal? }): Promise<OwnerOnlyAutoResult>
 isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
 ```
 
@@ -145,7 +224,10 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   discovered model or dialect the document contradicts stays a refusal
   (`unrepresentable`/`unknown`), as before. The message holds no
   document text. No error class is exported, so there is no mutable prototype.
-- **`detectAccessControl`** never throws and returns a closed result: `{ model: 'wac',
+- **Cancellation.** Both also take an optional `signal`, as `checkOwnerOnly` does: every HEAD and
+  access-document read carries it, and once it aborts they reject with its reason, even when a
+  request ignores it (and even when the cancelled request would otherwise read as a refusal).
+- **`detectAccessControl`** never throws (apart from an aborted `signal`) and returns a closed result: `{ model: 'wac',
   accessDocument }`, `{ model: 'acp', dialect: 'css' | 'ess', accessDocument }` or `{ model: 'undecided',
   reason }`. It reads only what the package already trusts: the resource's `acl` /
   `acp:accessControl` link relation and the access document it names, through the storage
@@ -644,7 +726,8 @@ no live service is needed. Run `pnpm run gate` after the package checks.
 their documented types (`Role`, `ResourceKind`, `AgentRef`,
 `RoleGrant`, `GrantSnapshot`, `RoleModes`, `RoleContext`, `RoleError`, `RolesOptions`,
 `GrantMutationOptions`, `SetGrantsOptions`, `SetGrantsResult`, `PrincipalModes`,
-`AccessModesSnapshot`, `RemoveCopiedGrantsOptions`, `RemoveCopiedGrantsResult`, `ShareDelivery`).
+`AccessModesSnapshot`, `RemoveCopiedGrantsOptions`, `RemoveCopiedGrantsResult`,
+`RemoveCopiedGrantsCursor`, `ShareDelivery`).
 For LWS it adds `readLwsGrants`, `setLwsGrants`, `listLwsRequests`, `decideLwsRequest`,
 `dismissLwsRequest`, `readLwsRequest`, `MAX_LWS_REQUESTS` and their types (`LwsRolesOptions`, `LwsGrantSnapshot`,
 `LwsSetGrantsOptions`, `LwsSetGrantsResult`, `LwsKeptGrant`, `LwsRequestListing`,
@@ -672,9 +755,12 @@ that a document inherits its folder's access instead of carrying its own. Its `v
 (`<doc> pa:sealedBy <webId>`, `pa:` = `https://jeswr.org/ns/pod-access#`), conditionally on its
 ETag and keeping every other statement; `isSealed(url, options)` reads it, counting only the
 caller's seal on the resource's own document (never an inherited one); `unsealAccess` removes it
-(a no-op without an own document). Only an agent with Control on the resource can write the seal,
-so it records that its owner verified what the resource governs (for example that a folder was
-empty when it was made owner-only). Seal last, after that verification, so a failure part-way
+(a no-op without an own document). Changing a seal needs a strong ETag on the access document
+(`precondition-required` otherwise, including for a weak `W/` validator). Only an agent with
+Control on the resource can write the seal, so it records that an agent with Control wrote the named
+WebID's seal, not that the named WebID wrote it: treat it as the owner's verification of what the
+resource governs (for example that a folder was empty when it was made owner-only) only where the
+owner alone holds Control. Seal last, after that verification, so a failure part-way
 leaves the resource unsealed. Role edits keep the seal: unseal before widening access. An editor
 that rewrites the access document without unknown statements drops the seal, so treat "unsealed"
 as "ask the owner", never as "delete".
@@ -700,7 +786,9 @@ any extra top-level folder named in `reserved`, with everything under them, `.ac
 documents, queries, fragments, empty segments, path parameters (a raw `;`, including `..;/`;
 an encoded `%3B` is a literal character and allowed), ambiguous percent-encodings and Windows
 aliases (a segment ending in a dot or space, raw or `%20`, and `::`), compared case-insensitively
-by decoded path.
+by decoded path. It also refuses a target that is not already in its serialised form
+(`new URL(target).href`) and any userinfo in the target or `storage`, so it is safe on its own
+without scoping the target first.
 
 ```ts
 import { readGrants, setGrants } from "@jeswr/pod-access/roles";
@@ -868,9 +956,21 @@ source ACL. `removeGrant([folder], agent)` changes only the folder's ACL, so the
 copies. After removing the folder role, call:
 
 ```ts
-const copies = await removeCopiedGrants(folderUrl, agent, { fetch: authFetch, webId });
-// copies.failed and copies.incomplete: not everything was cleared; try again.
-// copies.remaining: places where the agent still holds access of their own.
+const all = { removed: [] as string[], remaining: [] as string[], failed: [] as unknown[], unchecked: [] as string[] };
+let copies = await removeCopiedGrants(folderUrl, agent, { fetch: authFetch, webId });
+for (;;) {
+  // Each call reports only its own places: accumulate them.
+  all.removed.push(...copies.removed);
+  all.remaining.push(...copies.remaining);
+  all.failed.push(...copies.failed);
+  all.unchecked.push(...copies.unchecked);
+  if (copies.status !== 'more') break;
+  copies = await removeCopiedGrants(folderUrl, agent, { fetch: authFetch, webId, resumeFrom: copies.next });
+}
+// The last status is sticky across the walk: the cursor carries earlier calls' failures, so
+// 'done' means everything was reached and nothing failed in any call; 'partial' means some
+// places failed or could not be checked (all.failed, all.unchecked).
+// all.remaining: places where the agent still holds (or may hold) access of their own.
 ```
 
 It lists the folder breadth first (`maxResources` default 1000, `maxDepth` default 16; listings
@@ -890,7 +990,33 @@ another principal's conditional rule (`acl:origin`) never blocks the sweep, whil
 rule naming the agent fails that place. Each
 change is re-read and saved with If-Match; races, unreadable places and refused documents go to
 `failed` and the walk continues. `incomplete` is set when a limit is hit, a listing has a
-member that cannot be used or does not describe the folder, so the result never claims a full sweep it did not make. A folder
+member that cannot be used or does not describe the folder, so the result never claims a full sweep it did not make.
+
+The walk is resumable and its final state is explicit (sst-2zug). Members are handled in URL
+order. When `maxResources` (per call) is reached, or a folder lies more than `maxDepth` levels
+below the first folder the call lists, the result carries `next`, a JSON-safe cursor (the folders
+still to list, each with what its members inherit for the agent and the last member handled, plus
+the access documents whose copies count as made inside the folder), and `status: 'more'`. Pass it
+back as `resumeFrom` with the same folder and agent to go on; the cursor is checked against the
+folder, the agent and `root` before any request, and its source documents against the folder
+(each must lie inside it, or be the folder's own access document) once that is read, and refused
+(`unsupported`) otherwise. `maxResources` must be a positive integer and `maxDepth` an integer of
+at least 0; other values throw a `RangeError` before any request. A resumed call reports only
+the places it reaches (the folder's own access is reported by the first call), but the cursor
+carries a `partial` mark once any call failed or left a folder unchecked, so the walk's final
+`status` is `partial` rather than `done`. The cursor's per-folder `reaches` are a snapshot from
+the call that made it and are not re-read: a folder's sharing changed between calls (the agent
+shared again on a folder, say) is not seen by the resumed walk, which may then remove copies that
+should now stay. After changing sharing inside the folder, start a new walk instead of resuming.
+An edited cursor can only make the walk remove copies inside the folder, never touch others.
+Folders whose listing could not be read, or not in full (a member `@jeswr/ldp-container`
+rejects, a listing that does not describe the folder), are listed in `unchecked`. When the walk
+is over, `status` is `done` if nothing failed and nothing was left unchecked, else `partial`:
+retrying will not get further, so the caller should say what was removed and which places must
+be finished by hand (in Permissions). A place whose own rule for the agent is conditional
+(`acl:origin`, say) is reported in `remaining` (its access cannot be told, never cleared), even
+after its copy was removed and saved, rather than in `failed`; copies below it are kept and
+reported as remaining too. A folder
 on ACP returns `model: "acp"` without walking: ACP never copies rules. It refuses the caller's
 own WebID (`owner-lockout`), agents other than a WebID and a non-folder URL (`unsupported`) and URLs outside `root` (`scope`).
 

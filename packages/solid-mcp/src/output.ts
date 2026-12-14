@@ -16,7 +16,14 @@ import { podScopedUrlOrUndefined, requirePodScopedUrl, requirePodScopedWriteUrl 
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { requireContainerCreationBody } from "./container-mutation.js";
 import { MAX_CONTENT_BYTES, mediaType, RDF_MEDIA_TYPES, resourceTitle } from "./content.js";
-import { contextTypeIndex, SHARED_CONTEXT_PATH } from "./context-discovery.js";
+import {
+  contextTypeIndex,
+  noteRegistrationWrite,
+  ProfileUnavailableError,
+  registeredContextCandidates,
+  registrationWriteCount,
+  SHARED_CONTEXT_PATH,
+} from "./context-discovery.js";
 import {
   AUXILIARY_MUTATION_DENIED,
   MUTATION_DISCOVERY_UNAVAILABLE,
@@ -31,6 +38,7 @@ import {
   PERSONAL_DATA_DENIED,
   requireAuxiliaryMutationAccess,
   requireContextMutationAccess,
+  requireContextReadAccess,
   requireGenericPodAccess,
 } from "./personal-data.js";
 import type { PodChild, SearchMatch } from "./pod.js";
@@ -301,14 +309,22 @@ export class PodOutput {
           throw new Error(WRITE_ETAG_REQUIRED);
         await requireContainerCreationBody(target, body, contentType);
       }
-      return this.pod.write(target, body, contentType, cond);
+      try {
+        return await this.pod.write(target, body, contentType, cond);
+      } finally {
+        noteRegistrationWrite();
+      }
     });
   }
 
   async delete(url: string, cond?: PodConditions): Promise<void> {
     return this.mutate(url, async (target) => {
       if (!this.personal) await this.mutationMetadata(target);
-      return this.pod.delete(target, cond);
+      try {
+        return await this.pod.delete(target, cond);
+      } finally {
+        noteRegistrationWrite();
+      }
     });
   }
 
@@ -440,6 +456,73 @@ export class PodOutput {
         : read;
     });
   }
+}
+
+/**
+ * Every document the owner's private Type Index registers as the shared context, wherever it
+ * lives. The conventional `agent/context/` path is reserved by every generic operation; a
+ * registration elsewhere must not let generic reads bypass context_read's ACL checks and
+ * redaction (sst-ofi). Withholding fails closed: it does not depend on strict discovery, which
+ * refuses ambiguous, container, malformed or outside-pod registrations and untrusted pointer
+ * ACLs, but reads the private Type Index permissively and withholds every instance any
+ * SharedContext registration names. When a preferences or private-index document the profile
+ * names cannot be read (other than 404/410), this throws the fixed personal-data diagnostic so
+ * the caller refuses. Without an owner WebID, or when the profile itself cannot be read, there is
+ * no private Type Index to consult and nothing is withheld beyond the reserved path.
+ */
+export async function registeredContextUrls(
+  pod: PodPort,
+  session: object = pod,
+): Promise<readonly string[]> {
+  if (!pod.webId) return [];
+  const cached = contextDiscoveryCache.get(session);
+  const now = Date.now();
+  if (
+    cached &&
+    cached.root === pod.root &&
+    cached.webId === pod.webId &&
+    cached.writes === registrationWriteCount() &&
+    now >= cached.at &&
+    now - cached.at < CONTEXT_DISCOVERY_TTL_MS
+  )
+    return cached.urls;
+  contextDiscoveryCache.delete(session);
+  const writes = registrationWriteCount();
+  let urls: readonly string[];
+  try {
+    urls = Object.freeze(await withPodReadLimits(() => registeredContextCandidates(pod)));
+  } catch (error) {
+    if (error instanceof ProfileUnavailableError) return [];
+    throw new Error(PERSONAL_DATA_DENIED);
+  }
+  // A write that landed during discovery may have changed the index after it was read.
+  if (writes === registrationWriteCount())
+    contextDiscoveryCache.set(session, { root: pod.root, webId: pod.webId, at: now, writes, urls });
+  return urls;
+}
+
+/**
+ * How long one session reuses a completed discovery of its registered shared contexts
+ * ("cache context-withholding discovery"). Only a complete discovery is reused: a refusal
+ * (any unreadable in-pod pointer or index) and an unreadable profile are never cached, so
+ * every such call reads again and still fails closed. A write or delete through this server,
+ * or a context registration, discards every cached list at once. A registration another client
+ * adds is honoured at the latest when the window ends.
+ */
+export const CONTEXT_DISCOVERY_TTL_MS = 10_000;
+const contextDiscoveryCache = new WeakMap<
+  object,
+  { root: string; webId: string; at: number; writes: number; urls: readonly string[] }
+>();
+
+/** Refuse generic disclosure of a registered shared context (request or final URL). */
+export async function withholdRegisteredContext(
+  pod: PodPort,
+  urls: readonly (string | undefined)[],
+  session: object = pod,
+): Promise<void> {
+  const contexts = await registeredContextUrls(pod, session);
+  for (const url of urls) if (url !== undefined) requireContextReadAccess(url, contexts);
 }
 
 /** Fixed setup diagnostics. They name configuration and fixed pod paths, never values. */

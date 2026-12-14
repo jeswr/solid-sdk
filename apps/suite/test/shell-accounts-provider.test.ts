@@ -6,19 +6,22 @@
 import { de } from "@jeswr/suite-i18n";
 import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AccountsProvider, useAccounts } from "../src/shell/session/accounts-provider";
+import {
+  AccountsProvider,
+  BEFORE_SWITCH_BOUND_MS,
+  onBeforeSwitch,
+  useAccounts,
+} from "../src/shell/session/accounts-provider";
 import { EXTENSION_STILL_CONNECTED_NOTICE } from "../src/shell/session/extension-backend";
 import { onBeforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/session/types";
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
 import { act, h, mount } from "./drive-ui-dom";
 
-const notices = vi.hoisted(() => ({
-  toast: Object.assign(vi.fn(), { dismiss: vi.fn() }),
-}));
+const notices = vi.hoisted(() => ({ toast: vi.fn(), dismiss: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
-  toast: notices.toast,
+  toast: Object.assign(notices.toast, { dismiss: notices.dismiss }),
 }));
 
 const nativeCache = vi.hoisted(() => ({ purge: vi.fn() }));
@@ -104,7 +107,7 @@ beforeEach(() => {
   reminders.retire.mockClear();
   reminders.clearTray.mockClear();
   notices.toast.mockClear();
-  notices.toast.dismiss.mockClear();
+  notices.dismiss.mockClear();
   nativeCache.purge.mockClear();
   localStorage.clear();
   localStorage.setItem(
@@ -779,7 +782,7 @@ it("takes back the sign-out notice when that account signs in again (review D6)"
   await act(async () => {
     await accounts.signIn({ webId: one.webId });
   });
-  expect(notices.toast.dismiss).toHaveBeenCalledExactlyOnceWith("notice-1");
+  expect(notices.dismiss).toHaveBeenCalledExactlyOnceWith("notice-1");
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
     "1 note you made offline is still waiting on this device. It will be saved when you sign in again.",
     expect.anything(),
@@ -792,11 +795,11 @@ it("takes back the sign-out notice when that account signs in again (review D6)"
   const closed = notices.toast.mock.calls[0]?.[1]?.onDismiss as () => void;
   closed();
   notices.toast.mockClear();
-  notices.toast.dismiss.mockClear();
+  notices.dismiss.mockClear();
   await act(async () => {
     await accounts.signInWith("extension", { webId: two.webId });
   });
-  expect(notices.toast.dismiss).not.toHaveBeenCalled();
+  expect(notices.dismiss).not.toHaveBeenCalled();
   expect(notices.toast).not.toHaveBeenCalled();
   notices.toast.mockReset();
 });
@@ -1241,6 +1244,135 @@ describe("several accounts from one backend (SH-03)", () => {
   });
 });
 
+it("dismisses the previous account's toasts on an in-place switch only (sst-78ot)", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.switchTo(one.id));
+  expect(notices.dismiss).not.toHaveBeenCalled();
+  // Dismissed while the previous account is still the active one. Sonner runs the dismissed
+  // toasts' callbacks a frame later; a commit they start (Tasks' pending delete) goes through
+  // the previous account's own session, which rejects it after the switch and never sends it
+  // as the next account (shell-pod-session-account-fetch.test.tsx).
+  let activeAtDismiss: unknown;
+  notices.dismiss.mockImplementationOnce(() => {
+    activeAtDismiss = accounts.active;
+  });
+  await act(() => accounts.switchTo(two.id));
+  expect(notices.dismiss).toHaveBeenCalledExactlyOnceWith();
+  expect(activeAtDismiss).toEqual(one);
+  expect(accounts.active).toEqual(two);
+});
+
+it("waits, bounded, for before-switch work of the account being left", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.switchTo(one.id));
+  let release!: () => void;
+  const handler = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const failing = vi.fn(() => {
+    throw new Error("cannot commit");
+  });
+  const stop = onBeforeSwitch(handler);
+  const stopFailing = onBeforeSwitch(failing);
+  try {
+    // Re-selecting the active account runs nothing.
+    await act(() => accounts.switchTo(one.id));
+    expect(handler).not.toHaveBeenCalled();
+    await act(() => accounts.switchTo(two.id));
+    expect(handler).toHaveBeenCalledExactlyOnceWith(one);
+    // Not switched, and toasts kept, until the pending work has settled.
+    expect(accounts.active).toEqual(one);
+    expect(notices.dismiss).not.toHaveBeenCalled();
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(accounts.active).toEqual(two);
+    expect(notices.dismiss).toHaveBeenCalledOnce();
+    // Work that never settles holds the switch for at most the bound.
+    handler.mockImplementation(() => new Promise<void>(() => {}));
+    vi.useFakeTimers();
+    try {
+      accounts.switchTo(one.id);
+      // A later request supersedes the earlier one.
+      accounts.switchTo(one.id);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(BEFORE_SWITCH_BOUND_MS - 1);
+      });
+      expect(accounts.active).toEqual(two);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(accounts.active).toEqual(one);
+    } finally {
+      vi.useRealTimers();
+    }
+  } finally {
+    stop();
+    stopFailing();
+  }
+  handler.mockClear();
+  await act(() => accounts.switchTo(two.id));
+  expect(handler).not.toHaveBeenCalled();
+  expect(accounts.active).toEqual(two);
+});
+
+it("tells the person, after switching, about before-switch work that did not finish", async () => {
+  await mount(h(AccountsProvider, { backends: [backend(one), backend(two)], children: h(Probe) }));
+  await act(() => accounts.switchTo(one.id));
+  const order: string[] = [];
+  notices.dismiss.mockImplementation(() => order.push("dismiss"));
+  const stuck = vi.fn();
+  const declined = vi.fn();
+  const finished = vi.fn();
+  const failed = vi.fn();
+  const stops = [
+    onBeforeSwitch(
+      () => new Promise<void>(() => {}),
+      () => {
+        order.push("stuck");
+        stuck();
+      },
+    ),
+    onBeforeSwitch(async () => false, declined),
+    onBeforeSwitch(async () => true, finished),
+    onBeforeSwitch(() => {
+      throw new Error("cannot commit");
+    }, failed),
+    // A handler with no notice is never reported.
+    onBeforeSwitch(async () => false),
+  ];
+  vi.useFakeTimers();
+  try {
+    accounts.switchTo(two.id);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BEFORE_SWITCH_BOUND_MS);
+    });
+    expect(accounts.active).toEqual(two);
+    // Raised after the switch dismissed the old account's toasts, so it stays visible.
+    expect(order).toEqual(["dismiss", "stuck"]);
+    expect(declined).toHaveBeenCalledOnce();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(finished).not.toHaveBeenCalled();
+    // A superseded switch reports nothing; the switch that replaces it reports once.
+    stuck.mockClear();
+    accounts.switchTo(one.id);
+    accounts.switchTo(one.id);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BEFORE_SWITCH_BOUND_MS);
+    });
+    expect(accounts.active).toEqual(one);
+    expect(stuck).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    for (const stop of stops) stop();
+    notices.dismiss.mockReset();
+  }
+});
+
 it.each([
   ["signOut", [one], "2 unsent Chat messages are"],
   ["signOutAll", [one, two], "4 unsent Chat messages are"],
@@ -1372,7 +1504,7 @@ it("counts a same-WebID account's Chat text when its storage differs (review L1)
   await act(async () => {
     await accounts.signIn({ webId: one.webId });
   });
-  expect(notices.toast.dismiss).toHaveBeenCalledExactlyOnceWith("notice-all");
+  expect(notices.dismiss).toHaveBeenCalledExactlyOnceWith("notice-all");
   expect(notices.toast).not.toHaveBeenCalled();
   notices.toast.mockReset();
 });
@@ -1413,7 +1545,7 @@ it("counts a WebID's Chat drafts once, and never while another account of it is 
   await act(async () => {
     await accounts.signIn({ webId: one.webId });
   });
-  expect(notices.toast.dismiss).toHaveBeenCalledExactlyOnceWith("notice-all");
+  expect(notices.dismiss).toHaveBeenCalledExactlyOnceWith("notice-all");
   expect(chat.local).not.toHaveBeenCalled();
   expect(notices.toast).toHaveBeenCalledExactlyOnceWith(
     "1 unsent Chat message is still waiting on this device. It will be back in Chat when you sign in again.",

@@ -13,6 +13,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, h, mount } from "./drive-ui-dom";
+import { withoutHealthSample } from "./health-no-sample";
 
 const notifications = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -42,6 +43,7 @@ async function setup(
   fetchFor?: (pod: ReturnType<typeof createDemoPod>) => typeof globalThis.fetch,
 ) {
   const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
   const fetch = fetchFor?.(pod) ?? pod.fetch;
   const store = createHealthDataStore(fetch, ROOT, OWNER);
   await store.initialize();

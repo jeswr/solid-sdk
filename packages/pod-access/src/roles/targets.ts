@@ -10,7 +10,9 @@
  * `reserved`, with everything under them, compared case-insensitively by decoded path, and path
  * segments ending in a dot or space or containing `::` (Windows aliases). Ordinary encoded names
  * (spaces, non-ASCII) stay grantable. The target is compared by its decoded path, never as a
- * raw string.
+ * raw string. The target must already be in its WHATWG-serialised form (`new URL(target).href`)
+ * and neither it nor `storage` may carry userinfo, so the helper is safe to call on its own,
+ * without scoping the target first.
  */
 export function isGrantableTarget(
   target: string,
@@ -25,7 +27,15 @@ export function isGrantableTarget(
   } catch {
     return false;
   }
-  if (url.origin !== base.origin) return false;
+  if (
+    url.origin !== base.origin ||
+    url.href !== target ||
+    url.username ||
+    url.password ||
+    base.username ||
+    base.password
+  )
+    return false;
   const path = canonicalPath(target, url.pathname);
   const root = decoded(base.pathname);
   if (path === undefined || root === undefined || !root.endsWith("/") || !path.startsWith(root))

@@ -142,6 +142,28 @@ export function listRoleAssignments(
 }
 
 /**
+ * Whether a person holds any access mode on a resource, whatever role it maps to (or none),
+ * read from the resource's actual access modes rather than a role list that may be stale.
+ */
+export function holdsAccess(
+  resourceUrl: string,
+  ownerWebId: string,
+  webId: string,
+  fetchImpl?: typeof fetch,
+): Promise<boolean> {
+  return guard(resourceUrl, async () => {
+    // A folder's own access and what its members inherit: either means the person is on it.
+    const { resource, members } = await readAccessModes(
+      resourceUrl,
+      roleOptions(resourceUrl, ownerWebId, fetchImpl),
+    );
+    return [...resource, ...members].some(
+      (p) => p.agent.type === "webid" && p.agent.id === webId && p.modes.length > 0,
+    );
+  });
+}
+
+/**
  * Set one principal's role on a resource, replacing any direct role it had
  * (raising or lowering it). Other grants are left as pod-access read them, and
  * the write is conditional on the snapshot it was planned from.

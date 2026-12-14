@@ -23,7 +23,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { ChatClient, classifyChatError, type JoinedRoom, type Message } from "../lib/client";
 import { ChatModelError, type ReadPreferences } from "../lib/model";
 import { liveQueueFactory } from "./discard-unsent";
-import { ChatLocalState, INVITATIONS_JOINED } from "./local-state";
+import { ChatLocalState, dismissRoomInvitations, INVITATIONS_JOINED } from "./local-state";
 import {
   ChatOutbox,
   chatOutboxNamespace,
@@ -469,6 +469,7 @@ export function useChatActions() {
       },
       async leave(url: string) {
         await client.leave(url);
+        dismissRoomInvitations(client.webId, url);
         invalidate();
       },
       async edit(url: string, subject: string, text: string) {

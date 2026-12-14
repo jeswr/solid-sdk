@@ -64,7 +64,13 @@ export const FACT_KINDS = Object.freeze(Object.keys(models) as HealthFactKind[])
 function codingSystem(iri: string): HealthCode["system"] {
   if (/^https?:\/\/snomed\.info\/id\//.test(iri)) return "snomed";
   if (/^https?:\/\/loinc\.org\//.test(iri)) return "loinc";
-  if (/^https?:\/\/(?:id\.who\.int\/icd|purl\.bioontology\.org\/ontology\/ICD10)/i.test(iri))
+  // id.who.int also serves ICD-11 (whose codes resemble ICD-10 chapters): only the
+  // ICD-10 release path is ICD-10; other WHO ICD IRIs fall through to "other".
+  if (
+    /^https?:\/\/(?:id\.who\.int\/icd\/release\/10\/|purl\.bioontology\.org\/ontology\/ICD10)/i.test(
+      iri,
+    )
+  )
     return "icd10";
   if (/^https?:\/\/(?:www\.)?(?:whocc\.no\/atc|purl\.bioontology\.org\/ontology\/ATC)/i.test(iri))
     return "atc";
@@ -115,10 +121,27 @@ function envelopeProvenance(np: Nanopublication): FactProvenance {
     evidence: np.evidence.map(({ source, quote, locator }) => ({ source, quote, locator })),
   };
 }
+/**
+ * A self-report is the owner's own statement. A `SelfReportedExplicit` nanopub
+ * attributed to any other agent (an assistant export labelling its own facts) is
+ * the other agent's claim, so it never projects above `might` until the owner
+ * confirms it (a correction is attributed to the owner).
+ */
+function beliefOf(
+  np: ClassifiedNanopublication,
+  owner: string,
+): ClassifiedNanopublication["belief"] {
+  return np.belief === "definitely" &&
+    np.epistemic === "SelfReportedExplicit" &&
+    np.attributedTo.some((agent) => agent !== owner)
+    ? "might"
+    : np.belief;
+}
 function base(
   { provenance, unavailable }: { provenance: FactProvenance; unavailable: boolean },
   np: ClassifiedNanopublication,
   node: ReadNode,
+  owner: string,
 ): HealthFactBase {
   return {
     ...(unavailable ? { provenanceUnavailable: true as const } : {}),
@@ -129,7 +152,7 @@ function base(
     label: node.label ?? "Health fact",
     code: readCode(node),
     period: readPeriod(node),
-    belief: np.belief,
+    belief: beliefOf(np, owner),
     affectedBySkipped: np.affectedBySkipped,
     validity: np.validity,
     epistemic: np.epistemic,
@@ -229,7 +252,7 @@ function subjectNodes(graph: DatasetCore): ReadNode[] {
   }
   return [...ids.values()]
     .map((term) => new ReadNode(term, graph))
-    .sort((a, b) => a.value.localeCompare(b.value));
+    .sort((a, b) => codePointOrder(a.value, b.value));
 }
 const observationModels = [
   entities.Observation,
@@ -444,7 +467,7 @@ export function projectHealthFacts(
         np.categories.length > 0,
       );
       for (const { node, kind } of plan.entries) {
-        const metadata = base(provenance(np), np, node);
+        const metadata = base(provenance(np), np, node, options.owner);
         const fact = project(metadata, kind, node);
         if (fact) {
           view.facts.push(fact);
@@ -453,7 +476,8 @@ export function projectHealthFacts(
         if (tooLarge()) throw new HealthGraphError("too-large");
       }
       // At most one per envelope, so bounded by the nanopub cap.
-      if (plan.fallback) view.unrecognised.push(base(provenance(np), np, plan.fallback));
+      if (plan.fallback)
+        view.unrecognised.push(base(provenance(np), np, plan.fallback, options.owner));
       if (plan.excluded) view.excludedOtherSubjects += 1;
     }
     // Keyed by batch and IRI: another batch citing the same IRI adds its own record
@@ -473,7 +497,7 @@ export function projectHealthFacts(
       ),
     );
     view.sources = [...sources.values()].sort(
-      (a, b) => a.iri.localeCompare(b.iri) || codePointOrder(a.batch, b.batch),
+      (a, b) => codePointOrder(a.iri, b.iri) || codePointOrder(a.batch, b.batch),
     );
     return view;
   } catch (error) {

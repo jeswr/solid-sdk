@@ -592,6 +592,14 @@ describe("ACP approval and sealed owner records", () => {
     `${ACP}AuthenticatedAgent`,
     `${ACL.ns}AuthenticatedAgent`,
     "http://xmlns.com/foaf/0.1/Agent",
+    // sst-65lz (int8 610a-F10): every class CSS gives meaning as acp:agent, and https: spellings.
+    `${ACP}CreatorAgent`,
+    `${ACP}OwnerAgent`,
+    `${ACL.ns}Agent`,
+    "http://www.w3.org/ns/odrl/2/All",
+    "https://www.w3.org/ns/solid/acp#PublicAgent",
+    "https://www.w3.org/ns/solid/acp#AuthenticatedAgent",
+    "https://xmlns.com/foaf/0.1/Agent",
   ])("refuses agent class %s as the requester before any write", async (agentClass) => {
     for (const relation of ["acl", `${ACP}accessControl`]) {
       const pod = await acpPod(relation);

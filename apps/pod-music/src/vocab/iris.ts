@@ -25,6 +25,8 @@ export const DCTERMS = "http://purl.org/dc/terms/" as const;
 export const FOAF = "http://xmlns.com/foaf/0.1/" as const;
 export const LDP = "http://www.w3.org/ns/ldp#" as const;
 export const SOLID = "http://www.w3.org/ns/solid/terms#" as const;
+/** pim:space (the WebID profile's preferences-file link). */
+export const SPACE = NS.PIM;
 export const ACL = "http://www.w3.org/ns/auth/acl#" as const;
 export const MO = "http://purl.org/ontology/mo/" as const;
 export const SCHEMA = "http://schema.org/" as const;
@@ -84,6 +86,9 @@ export const SOLID_TYPE_REGISTRATION = `${SOLID}TypeRegistration` as const;
 export const SOLID_FOR_CLASS = `${SOLID}forClass` as const;
 export const SOLID_INSTANCE = `${SOLID}instance` as const;
 export const SOLID_INSTANCE_CONTAINER = `${SOLID}instanceContainer` as const;
+
+// --- WebID preferences (where the private type index is linked) ---
+export const SPACE_PREFERENCES_FILE = `${SPACE}preferencesFile` as const;
 
 // --- LDP container listing ---
 export const LDP_CONTAINS = `${LDP}contains` as const;

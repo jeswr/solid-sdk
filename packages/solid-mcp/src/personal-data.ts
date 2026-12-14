@@ -202,6 +202,24 @@ export function requireGenericPodAccess(
   }
 }
 
+/** Generic reads never disclose a registered shared-context document, wherever the owner's
+ * private Type Index places it (sst-ofi). Values never enter errors.
+ */
+export function requireContextReadAccess(url: string, contexts: readonly string[]): void {
+  try {
+    const target = new URL(url);
+    for (const context of contexts) {
+      const protectedTarget = new URL(context);
+      if (target.origin !== protectedTarget.origin) continue;
+      const prefixes = pathAliases(protectedTarget);
+      if (pathAliases(target).some((path) => prefixes.some((prefix) => within(path, prefix))))
+        throw new Error();
+    }
+  } catch {
+    throw new Error(PERSONAL_DATA_DENIED);
+  }
+}
+
 /** Current private discovery controls generic mutations too: models cannot replace the
  * context, its ACL, an ancestor, or the pointers that select it. Values never enter errors.
  */

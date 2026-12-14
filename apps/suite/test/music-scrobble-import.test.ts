@@ -30,6 +30,7 @@ import { ScrobbleError } from "../src/apps/music/lib/scrobbles";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const root = "https://scrobbles.test/alice/";
+const owner = { webId: `${root}profile#me`, mode: "demo" as const };
 const base = musicRoot(root);
 const now = new Date("2026-11-01T12:00:00Z");
 const lastFm = [
@@ -48,7 +49,7 @@ const listenBrainz = (artist: string, track: string, seconds: number) =>
 
 async function fixture() {
   const pod = createDemoPod({ root });
-  await provision(pod.fetch, root);
+  await provision(pod.fetch, root, owner);
   const dataset = new Store();
   const artist = new Artist(`${base}artists/j.ttl#it`, dataset).stampType();
   artist.title = "The Junipers";

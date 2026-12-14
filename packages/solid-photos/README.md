@@ -142,7 +142,10 @@ Additional differences outside that oracle are pinned in
   compatibility pin).
 - **Direct generated accessors:** invalid integer writes drop, unsafe/relative or
   non-NamedNode subjects throw, and direct ListItem positions are read strictly as
-  integers (`drops invalid integer writes…`). The documented blank-node adapters
+  integers (`drops invalid integer writes…`). Album reads do not depend on that: a
+  named ListItem's position is read as any numeric literal, as for a blank one, so
+  `schema:position 1.0` reads on either and `1.5` refuses on either (`reads a named
+  ListItem's whole decimal position…`). The documented blank-node adapters
   remain available for existing memberships and capture points.
 
 Text sanitization is explicitly disabled in config to preserve the original text

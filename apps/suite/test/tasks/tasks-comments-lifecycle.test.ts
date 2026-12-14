@@ -770,6 +770,7 @@ describe("comment lifecycle with projects and task moves", () => {
     });
     expect(pod.files.has(task.url)).toBe(false);
     expect(pod.files.has(`${target.tracker.stateStore}moved.ttl`)).toBe(true);
+    expect(move.moved?.url).toBe(`${target.tracker.stateStore}moved.ttl`);
     pod.intercept = undefined;
     const moved = await move.run();
     expect(pod.files.has(root.url)).toBe(false);

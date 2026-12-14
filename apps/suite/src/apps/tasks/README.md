@@ -43,5 +43,6 @@ skipped rather than moved; the series keeps its wall-clock time on later days.
 
 `count` is measured in closed copies of the series. Skipping an occurrence does not
 use up the count, so a skipped series can run past its RRULE extent. Skipping the
-final counted occurrence closes the task, as completing it would.
+final counted occurrence ends the series and closes the task, but records no
+completion time: nothing was completed.
 

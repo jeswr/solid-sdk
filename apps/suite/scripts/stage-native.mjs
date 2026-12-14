@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { filesUnder } from "./route-manifest.mjs";
 
 /**
@@ -72,6 +74,54 @@ export default function Page() {
 }
 `,
   );
+}
+
+const inlineBoot = "const LOCALE_BOOT = { __html: LOCALE_BOOT_SCRIPT };";
+const inlineBootElement = "<script dangerouslySetInnerHTML={LOCALE_BOOT} />";
+
+/**
+ * The root layout's pre-hydration language script, evaluated from the staged source. Node runs
+ * the TypeScript module directly once its one relative import names its file; the copy that does
+ * so is removed again before Next type-checks the stage.
+ */
+export async function nativeLocaleBootScript(sourceRoot) {
+  const lib = join(sourceRoot, "shell/lib");
+  const source = await readFile(join(lib, "locale-boot.ts"), "utf8");
+  const relative = 'from "./storage-keys";';
+  if (!source.includes(relative)) throw new Error("locale-boot.ts changed its storage-keys import");
+  const copy = join(lib, "locale-boot.native-eval.ts");
+  await writeFile(copy, source.replace(relative, 'from "./storage-keys.ts";'));
+  try {
+    const { LOCALE_BOOT_SCRIPT } = await import(pathToFileURL(copy).href);
+    if (typeof LOCALE_BOOT_SCRIPT !== "string" || !LOCALE_BOOT_SCRIPT)
+      throw new Error("locale-boot.ts exported no script");
+    return LOCALE_BOOT_SCRIPT;
+  } finally {
+    await rm(copy, { force: true });
+  }
+}
+
+/**
+ * Every exported page carries the root layout's language script three times (inline in the HTML,
+ * in the HTML's RSC payload and in index.txt), about 0.6 MB across the native export. Native
+ * staging serves it instead as one static file from `/_next/static/`, which the native CSP's
+ * script-src already allows. A parser-inserted script without async or defer still runs before
+ * anything after it, so the first paint keeps its language. Returns the file's export path.
+ */
+export async function stageLocaleBoot(sourceRoot, script) {
+  const name = `locale-boot-${createHash("sha256").update(script).digest("hex").slice(0, 16)}.js`;
+  const path = join(sourceRoot, "app/layout.tsx");
+  const layout = await readFile(path, "utf8");
+  if (!layout.includes(inlineBoot) || !layout.includes(inlineBootElement))
+    throw new Error("The root layout no longer renders the inline language script");
+  await writeFile(
+    path,
+    layout
+      .replace(inlineBoot, `const LOCALE_BOOT_SRC = "/_next/static/${name}";`)
+      .replace(inlineBootElement, "<script src={LOCALE_BOOT_SRC} />")
+      .replace(/^import \{ LOCALE_BOOT_SCRIPT \} from "@\/shell\/lib\/locale-boot";\n/m, ""),
+  );
+  return join("_next/static", name);
 }
 
 /**

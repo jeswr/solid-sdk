@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskComments } from "../../src/apps/tasks/components/detail/comments";
 import { act, click, h, mount } from "../drive-ui-dom";
@@ -121,6 +122,107 @@ describe("task comment hardening", () => {
     expect(
       pod.requests.filter((request) => request.url.endsWith(".ttl")).length,
     ).toBeLessThanOrEqual(500);
+  });
+  it("keeps the newest comments the listing reports when it caps (sst-fz69)", async () => {
+    const { comments, pod } = await setup();
+    const first = await comments.create("seed");
+    const file = pod.files.get(first.url);
+    if (!file) throw new Error("missing");
+    const name = (i: number) =>
+      first.url.replace(/[^/]+\.ttl$/, `c${String(i).padStart(4, "0")}.ttl`);
+    for (let i = 0; i < 510; i++) pod.seed(name(i), file.body.replaceAll(first.url, name(i)));
+    // The listing names the oldest first; the last ten are the newest. One reports stat:mtime.
+    const container = first.url.replace(/[^/]+\.ttl$/, "");
+    const members = [first.url, ...Array.from({ length: 510 }, (_, i) => name(i))];
+    const listing = [
+      `<${container}> a <http://www.w3.org/ns/ldp#BasicContainer>;`,
+      `  <http://www.w3.org/ns/ldp#contains> ${members.map((url) => `<${url}>`).join(", ")}.`,
+      ...members
+        .slice(1)
+        .map((url, i) =>
+          i === 509
+            ? `<${url}> <http://www.w3.org/ns/posix/stat#mtime> ${1_800_000_000 + i}.`
+            : `<${url}> <http://purl.org/dc/terms/modified> "${new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString()}"^^<http://www.w3.org/2001/XMLSchema#dateTime>.`,
+        ),
+    ].join("\n");
+    pod.intercept = (request) =>
+      request.method === "GET" && request.url === container
+        ? new Response(listing, { headers: { "Content-Type": "text/turtle" } })
+        : undefined;
+    pod.requests.length = 0;
+    await comments.list();
+    const read = pod.requests.filter((request) => request.url.endsWith(".ttl")).map((r) => r.url);
+    expect(read).toHaveLength(500);
+    expect(read).toContain(name(509));
+    expect(read).toContain(name(10));
+    expect(read).not.toContain(name(9));
+    // The seed reports no time: it sorts after every dated member and is left out.
+    expect(read).not.toContain(first.url);
+  });
+  it("reports, once and with a Retry, comments a task delete could not remove (sst-fz69)", async () => {
+    const { cache, failures, inbox, store, pod } = await setup();
+    const created = await cache.createTask(inbox, { title: "Commented" });
+    if (!created) throw new Error("missing");
+    const root = await store.comments(inbox, created).create("Gone");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    pod.intercept = (request) =>
+      request.method === "DELETE" && request.url === root.url
+        ? new Response(null, { status: 503 })
+        : undefined;
+    expect(await cache.deleteTask(created)).toBe(true);
+    expect(failures).toHaveBeenCalledExactlyOnceWith(
+      new Error("Couldn't remove the comments of a deleted task"),
+      expect.any(Function),
+    );
+    const other = await cache.createTask(inbox, { title: "Second" });
+    if (!other) throw new Error("missing");
+    await cache.deleteTask(other);
+    expect(failures).toHaveBeenCalledOnce();
+    const retry = failures.mock.calls[0]?.[1] as () => void;
+    // Still failing: reported again after the Retry.
+    retry();
+    await vi.waitFor(() => expect(failures).toHaveBeenCalledTimes(2));
+    pod.intercept = undefined;
+    const again = failures.mock.calls[1]?.[1] as () => void;
+    again();
+    await vi.waitFor(() => expect(pod.files.has(root.url)).toBe(false));
+    expect(store.commentCleanupPending).toEqual([]);
+    expect(failures).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+  it("keeps a committed move when only its comments are still moving (int10 590-F9)", async () => {
+    const { cache, failures, inbox, store, pod } = await setup();
+    const target = await cache.createProject("Target");
+    if (!target) throw new Error("missing");
+    await cache.loadTasks(target);
+    const created = await cache.createTask(inbox, { title: "Moving" });
+    if (!created) throw new Error("missing");
+    const root = await store.comments(inbox, created).create("Comes along");
+    pod.intercept = (request) =>
+      request.method === "DELETE" && request.url === root.url
+        ? new Response(null, { status: 503 })
+        : undefined;
+    const moved = await cache.moveTaskToProject(created, target);
+    expect(moved?.url.startsWith(target.tracker.stateStore as string)).toBe(true);
+    expect(cache.getSnapshot().tasks[target.url]?.items.map((item) => item.url)).toEqual([
+      moved?.url,
+    ]);
+    expect(cache.getSnapshot().tasks[inbox.url]?.items).toEqual([]);
+    expect(failures).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "Some comments are still moving. Retry" }),
+      expect.any(Function),
+    );
+    const retry = failures.mock.calls[0]?.[1] as () => void;
+    // A Retry that fails again is quiet; the next one finishes the comments.
+    retry();
+    await vi.waitFor(() =>
+      expect(pod.requests.filter((r) => r.method === "DELETE" && r.url === root.url).length).toBe(
+        2,
+      ),
+    );
+    pod.intercept = undefined;
+    retry();
+    await vi.waitFor(() => expect(pod.files.has(root.url)).toBe(false));
   });
   it("deletes a deleted task's comments and replies but not other tasks'", async () => {
     const { store, inbox, comments, task, pod } = await setup();

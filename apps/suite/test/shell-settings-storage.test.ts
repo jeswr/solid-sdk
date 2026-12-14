@@ -32,6 +32,8 @@ describe("clearing saved copies", () => {
         return entries.size;
       },
       key: (index: number) => [...entries.keys()][index] ?? null,
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => void entries.set(key, value),
       removeItem: (key: string) => entries.delete(key),
     };
     await clearSavedCopies({ storage });
@@ -68,6 +70,7 @@ describe("clearing saved copies", () => {
       },
       key: (index: number) => [...entries.keys()][index] ?? null,
       getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => void entries.set(key, value),
       removeItem: (key: string) => entries.delete(key),
     };
     expect(countKeptChanges([alice, alice, bob], storage)).toEqual({

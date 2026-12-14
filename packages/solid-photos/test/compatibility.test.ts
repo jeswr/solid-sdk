@@ -21,6 +21,7 @@ import {
   serializePhotos,
   TrashDoc,
 } from "../src/index.js";
+import { orderedQuads } from "../src/order.js";
 
 const url = "https://pod.example/photos/items/a.ttl";
 const albumUrl = "https://pod.example/photos/albums/a.ttl";
@@ -277,4 +278,45 @@ it("retains RDF term kinds for malformed album references", async () => {
   expect(literal.termType).toBe("Literal");
   expect(literal.item).toBeUndefined();
   expect(() => parseAlbum(url, dataset)).toThrow("Invalid album ListItem");
+});
+
+it("reads a named ListItem's whole decimal position as a blank one does, and still rejects fractions", async () => {
+  const member = "https://pod.example/photos/items/a.ttl#it";
+  const album = (subject: string, position: string) =>
+    parseRdf(
+      `@prefix s: <https://schema.org/>. <#it> a s:ImageGallery; s:itemListElement ${subject}.
+       ${subject} s:item <${member}>; s:position ${position}.`,
+      "text/turtle",
+      { baseIRI: albumUrl },
+    );
+  for (const subject of ["<#m1>", "_:m1"]) {
+    expect(parseAlbum(albumUrl, await album(subject, "1.0"))?.members).toEqual([member]);
+    const fraction = await album(subject, "1.5");
+    expect(() => parseAlbum(albumUrl, fraction)).toThrow("Invalid album ListItem");
+  }
+  // The direct generated accessor stays strict; only the album read is tolerant.
+  const named = await album("<#m1>", "1.0");
+  expect(new ListItemDoc(`${albumUrl}#m1`, named, DataFactory).position).toBeUndefined();
+});
+
+it("orders each subject's quads without relying on the dataset grouping subjects together", () => {
+  const { namedNode, literal, quad } = DataFactory;
+  const [a, b] = [namedNode(`${albumUrl}#a`), namedNode(`${albumUrl}#b`)];
+  const name = namedNode("https://schema.org/name");
+  const type = namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
+  const gallery = namedNode("https://schema.org/ImageGallery");
+  // An iteration order an n3 Store never produces: subjects interleaved.
+  const interleaved = [
+    quad(a, name, literal("A")),
+    quad(b, name, literal("B")),
+    quad(a, type, gallery),
+    quad(b, type, gallery),
+  ];
+  const sorted = orderedQuads(interleaved, [type.value, name.value]);
+  expect(sorted.map((value) => [value.subject.value, value.predicate.value])).toEqual([
+    [a.value, type.value],
+    [a.value, name.value],
+    [b.value, type.value],
+    [b.value, name.value],
+  ]);
 });

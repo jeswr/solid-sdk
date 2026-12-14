@@ -14,6 +14,19 @@ export const invitationDismissalKey = (webId: string) =>
 export const MAX_DISMISSALS = 2 * INBOX_SCAN_LIMIT;
 export const invitationDismissals = (webId: string) =>
   createAccountIdSet(invitationDismissalKey(webId), webId, MAX_DISMISSALS);
+/**
+ * Hide the invitations to a room the user has just left (sst-ndcw F18): inbox Offers are never
+ * deleted, so they would otherwise come back once the room is no longer joined. The room URL is
+ * the legacy dismissal key; the next scan replaces it with the room's inbox items, so an Offer
+ * that arrives after that shows again.
+ */
+export function dismissRoomInvitations(webId: string, room: string): void {
+  const store = invitationDismissals(webId);
+  store.save(new Set([room]));
+  // Also when storage is denied: open panels hide the room for this page's lifetime.
+  const rooms = [...new Set([...store.load(), room])];
+  window.dispatchEvent(new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms } }));
+}
 type Kind = "outbox" | "draft" | "access";
 const keyFor = (kind: Kind, webId: string, room: string) =>
   `${PREFIX}${kind}:${JSON.stringify([webId, room])}`;
