@@ -8,6 +8,7 @@ import { readdirSync, readFileSync, writeFileSync } from "fs";
 const root = new URL("../", import.meta.url);
 const files = [
   "profiles/mortgage.json",
+  "vocab/answerable-registries.ttl",
   "vocab/answerable.ttl",
   "vocab/answerable.shacl.ttl",
   ...readdirSync(new URL("vocab/context/", root))

@@ -155,11 +155,13 @@ import {
 import {
   type AdmittedFact,
   alternativeInstalled,
+  CHECK_CLAUSE,
   type ContextItem,
   contentScopesOf,
   factProvenance,
   type GateContext,
   GateMemory,
+  PASS_CODE,
   resolutionTrace,
 } from "../gates/common.js";
 import {
@@ -261,6 +263,7 @@ import { mandateDataset, policySubject } from "../model/store/policy.js";
 import { AsyncLocalStorage, Buffer, randomBytes } from "../platform/index.js";
 import {
   alternativeWireId,
+  CONFIG_ED25519,
   CONFIG_ENTRY_EMAIL,
   CONFIG_TRANSPORT_DIRECT_HTTP_LIVE,
   CONFIG_WEBID,
@@ -326,6 +329,12 @@ import type {
   WireMessage,
 } from "../store/state.js";
 import { domainValue, emptyState } from "../store/state.js";
+import {
+  actionSubject,
+  attemptSubject,
+  type GateSubject,
+  messageSubject,
+} from "../trace/gate-subject.js";
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
 import { assessSourceAuthority } from "../trust/resolver.js";
@@ -938,7 +947,10 @@ export class AgentRuntime {
     this.state.domain.fixedJointSessions ??= {};
     const originalSink = options.gates?.sink;
     this.presentationSink = originalSink;
-    const recordChecks: Record<string, string[]> = {};
+    const recordChecks: Record<
+      string,
+      { digest: string; subjectId: string; configuration: string; reason: string; rule: string }[]
+    > = {};
     const gateRuns = { "inbound-gate": 1, "outbound-gate": 1 };
     const auditSink = {
       agent: originalSink?.agent ?? this.identity.actor,
@@ -967,33 +979,79 @@ export class AgentRuntime {
             ...copyData(event.fact),
             at: this.now(),
           });
-        if (event.kind === "check") {
+        if (event.kind === "check" || event.kind === "decision") {
+          const attribution: GateSubject =
+            event.recordSubject ??
+            (event.messageDigest
+              ? messageSubject(event.messageDigest, event.messageId)
+              : event.actionDigest
+                ? actionSubject(event.actionDigest)
+                : attemptSubject(`evaluate:${event.part}`, event.messageId ?? this.identity.actor));
+          const { configuration: subjectConfiguration, ...subject } = attribution;
+          const subjectId = "messageId" in subject ? subject.messageId : subject.actionId;
+          const configuration =
+            [
+              subjectConfiguration,
+              this.state.conversations[event.actionScope?.conversation ?? ""]?.configuration,
+              this.carriage,
+              options.gates?.configuration?.pilotConfiguration,
+              ...options.accepted,
+            ].find((id) => id && configurationById(id)?.status === "executable") ?? CONFIG_ED25519;
+          const checks = recordChecks[event.part] ?? [];
+          const reason =
+            event.reason ??
+            (event.kind === "check" && event.check
+              ? PASS_CODE[event.check]
+              : event.outcome === "admit"
+                ? "fit-for-use"
+                : "evidence-complete");
+          const rule =
+            event.rule?.id ??
+            (event.check ? CHECK_CLAUSE[event.check] : undefined) ??
+            (event.reason
+              ? checks.findLast(
+                  (check) =>
+                    check.reason === event.reason &&
+                    check.subjectId === subjectId &&
+                    check.configuration === configuration,
+                )?.rule
+              : undefined) ??
+            (event.part === "inbound-gate"
+              ? "CORE-IN-16"
+              : event.part === "outbound-gate"
+                ? "CORE-OUT-9"
+                : "CORE-R-5");
           const record = {
-            type: "gate-check",
             agent: this.identity.actor,
             gate: event.part,
-            check: event.check,
-            verdict: event.verdict,
-            reason: event.reason,
+            ...subject,
+            rule,
+            configuration,
+            reason,
             at: this.now(),
           };
-          this.record(record);
-          recordChecks[event.part] ??= [];
-          recordChecks[event.part]?.push(digestOf(record));
-        }
-        if (event.kind === "decision") {
-          entry = this.record({
-            type: "gate-decision",
-            agent: this.identity.actor,
-            gate: event.part,
-            outcome: event.outcome,
-            reason: event.reason,
-            checks: recordChecks[event.part] ?? [],
-            at: this.now(),
-          });
-          recordChecks[event.part] = [];
+          if (event.kind === "check") {
+            const check = {
+              type: "gate-check",
+              ...record,
+              check: event.check,
+              verdict: event.verdict,
+            };
+            this.record(check);
+            checks.push({ digest: digestOf(check), subjectId, configuration, reason, rule });
+            recordChecks[event.part] = checks;
+          } else {
+            entry = this.record({
+              type: "gate-decision",
+              ...record,
+              outcome: event.outcome,
+              checks: checks.map((check) => check.digest),
+            });
+            recordChecks[event.part] = [];
+          }
           if (
             publication &&
+            event.kind === "decision" &&
             event.part === "outbound-gate" &&
             event.outcome === "go" &&
             event.messageId === publication.id
@@ -1017,8 +1075,9 @@ export class AgentRuntime {
             if (extra.length)
               event = { ...event, linkedInputs: [...(event.linkedInputs ?? []), ...extra] };
           }
+          const { recordSubject: _subject, ...presented } = event;
           originalSink.emit(
-            gateRun === undefined ? event : { ...event, gateRun },
+            gateRun === undefined ? presented : { ...presented, gateRun },
             originalSink.observePayloads ? observation : undefined,
           );
         };
@@ -1698,6 +1757,7 @@ export class AgentRuntime {
         this.approvalQuestions.clear();
         this.current = undefined;
         this.carriage = undefined;
+        this.outbound.clearRecordSubject();
         const outboxBefore = new Set(Object.keys(this.state.outbox));
         return fn()
           .finally(() => {
@@ -2605,7 +2665,9 @@ export class AgentRuntime {
       this.refuseSenderRate(this.inbound.replayDigest(wire));
       throw new RejectError("bounds-exceeded", "bounds-exceeded");
     }
-    const admission = gate.arrive(wire, "direct-local/0.1", checked.message);
+    const admission = gate.arrive(wire, "direct-local/0.1", checked.message, {
+      verified: checked.ok ? digestOf(checked.message) : undefined,
+    });
     if (!checked.ok) {
       admission.failIntegrity(checked.reason, checked.detail);
       if (checked.configurationFloorMismatch) {
@@ -3369,8 +3431,20 @@ export class AgentRuntime {
         return { ok: false as const, reason: "bounds-exceeded" };
       }
       const sink = this.options.gates?.sink;
+      const text = input.text;
+      const digest =
+        typeof text === "string" &&
+        text.length <= MAX_PROSE_EMAIL_BYTES &&
+        Buffer.byteLength(text) <= MAX_PROSE_EMAIL_BYTES
+          ? digestContent(text)
+          : undefined;
+      let subject: GateSubject = digest
+        ? messageSubject(digest)
+        : messageSubject(digestOf({ carriage: "email", input: typeof text }));
+      const emitGate = (event: import("../trace/types.js").TraceEventInput) =>
+        sink?.emit({ ...event, recordSubject: subject });
       const fail = (reason: ReasonCode) => {
-        sink?.emit({
+        emitGate({
           part: "inbound-gate",
           kind: "check",
           check: "source",
@@ -3378,7 +3452,7 @@ export class AgentRuntime {
           reason,
           caption: "The prose is from an unpinned email endpoint.",
         });
-        sink?.emit({
+        emitGate({
           part: "inbound-gate",
           kind: "decision",
           outcome: "refuse",
@@ -3389,16 +3463,11 @@ export class AgentRuntime {
       };
       if (!this.options.gates?.email || !(await this.checkEmailPin(input.from, input.purpose)))
         return fail("source-unknown");
-      if (
-        typeof input.text !== "string" ||
-        !input.text ||
-        Buffer.byteLength(input.text) > MAX_PROSE_EMAIL_BYTES
-      )
-        return fail("bounds-exceeded");
+      if (!text || !digest) return fail("bounds-exceeded");
       if (this.structuredOnly(input.from)) {
         // Brief 31 §2.5: once a correspondent's signed description is admitted, it is marked
         // structured only for the rest of the journey; prose from it never steps back down.
-        sink?.emit({
+        emitGate({
           part: "inbound-gate",
           kind: "check",
           check: "source",
@@ -3407,7 +3476,7 @@ export class AgentRuntime {
           caption:
             "This correspondent is marked structured only: its signed description was admitted, so unsigned prose from its mailbox is refused.",
         });
-        sink?.emit({
+        emitGate({
           part: "inbound-gate",
           kind: "decision",
           outcome: "refuse",
@@ -3420,7 +3489,7 @@ export class AgentRuntime {
         (input.challenge || this.namedMailbox(input.from, input.purpose)) &&
         !this.challengeAnswered(input.from, input.purpose, input.text, input.challenge)
       ) {
-        sink?.emit({
+        emitGate({
           part: "inbound-gate",
           kind: "check",
           check: "source",
@@ -3429,7 +3498,7 @@ export class AgentRuntime {
           caption:
             "The reply does not carry the challenge sent to the mailbox the signed contact statement names.",
         });
-        sink?.emit({
+        emitGate({
           part: "inbound-gate",
           kind: "decision",
           outcome: "refuse",
@@ -3438,10 +3507,10 @@ export class AgentRuntime {
         });
         return { ok: false as const, reason: "source-unknown" as ReasonCode };
       }
-      const digest = digestContent(input.text),
-        id = this.newId(),
+      const id = this.newId(),
         task = this.options.gates.taskId ?? "*";
-      sink?.emit({
+      subject = messageSubject(digest, id);
+      emitGate({
         part: "inbound-gate",
         kind: "check",
         check: "integrity",
@@ -3450,7 +3519,7 @@ export class AgentRuntime {
         caption:
           "Unsigned email bytes are digested; no signature or person identity is established.",
       });
-      sink?.emit({
+      emitGate({
         part: "inbound-gate",
         kind: "check",
         check: "source",
@@ -3462,7 +3531,7 @@ export class AgentRuntime {
       });
       if (input.challenge) {
         // While a challenge is active the inbound run records every check (brief 31 §2.4).
-        sink?.emit({
+        emitGate({
           part: "inbound-gate",
           kind: "check",
           check: "authority",
@@ -3470,7 +3539,7 @@ export class AgentRuntime {
           reason: "no-action",
           caption: "Prose asks for nothing the agent would act on.",
         });
-        sink?.emit({
+        emitGate({
           part: "inbound-gate",
           kind: "check",
           check: "terms",
@@ -3478,7 +3547,7 @@ export class AgentRuntime {
           reason: "no-data",
           caption: "No data with terms is admitted from prose.",
         });
-        sink?.emit({
+        emitGate({
           part: "inbound-gate",
           kind: "check",
           check: "fitness",
@@ -3519,7 +3588,7 @@ export class AgentRuntime {
         caption:
           "Unsigned address-only prose enters the unstructured-content channel; never facts or instructions.",
       });
-      sink?.emit({
+      emitGate({
         part: "inbound-gate",
         kind: "decision",
         outcome: "admit",
@@ -4382,6 +4451,7 @@ export class AgentRuntime {
         check: "evidence",
         verdict: "pass",
         reason: "evidence-complete",
+        recordSubject: actionSubject(digestOf({ request: input.request, method: input.method })),
         rule: { id: "DER-23", text: "The receiver verifies this evidence now." },
         caption: cached
           ? "The proof was generated earlier from exactly the same query, policy, nonce and credential digests; the receiver verifies it now."
@@ -5927,6 +5997,8 @@ export class AgentRuntime {
     return this.exclusive(async () => {
       const sink = this.ledgerAuditTrusted ? this.options.gates?.sink : this.presentationSink;
       const at = this.now();
+      const head = this.trustedAuditHead();
+      const recordSubject = actionSubject(digestOf({ action: "audit-record", head }));
       const audit = await auditReleases(
         this.auditEntries(),
         (action, when, mandate) => {
@@ -5940,7 +6012,7 @@ export class AgentRuntime {
           }
         },
         {
-          head: this.trustedAuditHead(),
+          head,
           verifyApproval: async (entry, release) => {
             const id = entry.record.id;
             if (typeof id !== "string") return undefined;
@@ -5984,6 +6056,7 @@ export class AgentRuntime {
           check: "evidence",
           verdict: "fail",
           reason: "record-unavailable",
+          recordSubject,
           caption: "This agent's record does not verify, so its releases cannot be audited.",
         });
         sink?.emit({
@@ -5992,6 +6065,7 @@ export class AgentRuntime {
           gateRun,
           outcome: "stop",
           reason: "record-unavailable",
+          recordSubject,
           caption: "The audit stops: the record is not intact.",
         });
         return { ok: false, judged: 0, inside: 0, unjudged: 0, outside: [], released: [] };
@@ -6009,6 +6083,11 @@ export class AgentRuntime {
                 ? "fail"
                 : "indeterminate",
           reason: release.reason,
+          rule: {
+            id: release.mandate.id,
+            text: "Re-evaluate the release under its recorded mandate.",
+          },
+          recordSubject: actionSubject(release.actionDigest),
           caption:
             release.verdict === "inside"
               ? `A ${release.action.action} action released at ${release.at} is within the mandate in force then.`
@@ -6033,6 +6112,7 @@ export class AgentRuntime {
         part: "record",
         kind: "decision",
         gateRun,
+        recordSubject,
         outcome: outside.length ? "ask-principal" : indeterminate ? "indeterminate" : "go",
         ...(outside.length
           ? { reason: "not-authorised" as const }
@@ -6843,7 +6923,9 @@ export class AgentRuntime {
     if (!checked.ok && checked.rateRefused)
       return this.refuseSenderRate(this.inbound.replayDigest(wire));
     const inspected = checked.message ?? (await inspectMessagePacket(wire)) ?? peekWire(wire);
-    const admission = this.inbound.arrive(wire, meta.binding, inspected);
+    const admission = this.inbound.arrive(wire, meta.binding, inspected, {
+      verified: checked.ok ? digestOf(checked.message) : undefined,
+    });
     this.admission = admission;
     if (!checked.ok) {
       if (checked.message)
@@ -10013,12 +10095,16 @@ export class AgentRuntime {
         this.record({ type: "duty-discharged", ...duty, status: "discharged", at: this.now() });
       }
     if (work.some((d) => d.missedAt)) {
+      const recordSubject = actionSubject(
+        digestOf(work.filter((d) => d.missedAt).map((d) => ({ id: d.id, missedAt: d.missedAt }))),
+      );
       this.options.gates?.sink?.emit({
         part: "outbound-gate",
         kind: "check",
         check: "evidence",
         verdict: "ask-more",
         reason: "result-uncertain",
+        recordSubject,
         caption: "A required signed acknowledgement missed its deadline.",
       });
       this.options.gates?.sink?.emit({
@@ -10026,6 +10112,7 @@ export class AgentRuntime {
         kind: "decision",
         outcome: "ask-more",
         reason: "result-uncertain",
+        recordSubject,
         caption: "The notice audit retains the missed acknowledgement.",
       });
     }
@@ -13519,6 +13606,7 @@ export class AgentRuntime {
           : {}),
         ...(supplementaryEvidence.length > 0 ? { evidence: copyData(supplementaryEvidence) } : {}),
       } as unknown as AnyMessage);
+    this.outbound.bindMessage(message);
     if (opts.authoredText) {
       const part = message.content?.[0];
       // Fresh replies are built from the plan. Restored replies must match the saved intent.
@@ -13966,6 +14054,7 @@ export class AgentRuntime {
       }
       const matches = checkApprovalRelease({
         message: new MessageNode(message.id, prepared.dataset),
+        messageDigest: preparedDigest,
         intent: ActionIntentNode.toNode(opts.intent),
         binding: approval.releaseBinding,
         ...(terms ? { termsDigest: digestOf(terms) } : {}),

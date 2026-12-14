@@ -179,6 +179,8 @@ export interface TraceEvent {
 
 /** What a gate or runtime hands to its trace sink; the recorder adds seq, step and agent. */
 export type TraceEventInput = Omit<TraceEvent, "seq" | "step" | "agent" | "linked"> & {
+  /** The subject and configuration used by the audit sink before presentation. */
+  readonly recordSubject?: import("./gate-subject.js").GateSubject;
   /** Recorder-only inputs; resolved through the wire writer before publishing a trace. */
   readonly settlementFacts?: import("../model/payment.js").PaymentFacts;
   readonly settlementDocument?: unknown;

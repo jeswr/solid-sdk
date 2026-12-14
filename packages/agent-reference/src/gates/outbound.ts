@@ -55,6 +55,12 @@ import type {
 } from "../settlement/types.js";
 import type { PodGrant } from "../standins/pod-access.js";
 import { negotiatedRequestMatches } from "../suites/meaning-negotiated.js";
+import {
+  actionSubject,
+  attemptSubject,
+  type GateSubject,
+  messageSubject,
+} from "../trace/gate-subject.js";
 import { termsLinks } from "../trace/linked.js";
 import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
@@ -328,6 +334,18 @@ function mandateReason(decision: AuthorisationDecision): string {
 export class OutboundGate {
   /** Releases that ended in go, waiting for the message or effect that carries them out. */
   private activeAction: Pick<TraceEventInput, "actionDigest" | "actionScope"> = {};
+  private recordSubject?: GateSubject;
+
+  bindMessage(message: AnyMessage, digest: string = digestOf(message)): void {
+    this.recordSubject = {
+      ...messageSubject(digest, message.id),
+      configuration: message.configuration,
+    };
+  }
+
+  clearRecordSubject(): void {
+    this.recordSubject = undefined;
+  }
 
   private releaseObservation(intent: ActionIntent, value: unknown): TraceObservation {
     const support = intent.parameters.support;
@@ -343,8 +361,9 @@ export class OutboundGate {
   private setAction(intent: ActionIntent): void {
     const { action, target, operation, conversation, recipient, purpose, parameters } = intent;
     const { evidence, ...otherParameters } = parameters;
+    const digest = actionDigest(intent);
     this.activeAction = {
-      actionDigest: actionDigest(intent),
+      actionDigest: digest,
       actionScope: {
         action,
         target,
@@ -358,6 +377,7 @@ export class OutboundGate {
           : {}),
       },
     };
+    this.recordSubject = actionSubject(digest);
   }
 
   private readonly pendingGo = new Map<string, readonly Iri[]>();
@@ -446,12 +466,14 @@ export class OutboundGate {
   ): void {
     const gate = this.deps.gate;
     const check = refusal.recipient ? "recipient" : "evidence";
+    this.bindMessage(message);
     gate.sink?.emit({
       part: "outbound-gate",
       kind: "check",
       check,
       verdict: "fail",
       messageId: message.id,
+      recordSubject: this.recordSubject,
       caption: refusal.detail,
       ...checkRefs(gate, check),
       reason: "not-authorised",
@@ -463,6 +485,7 @@ export class OutboundGate {
       verdict: OUTCOME_VERDICT.stop,
       outcome: "stop",
       messageId: message.id,
+      recordSubject: this.recordSubject,
       caption: refusal.detail,
       reason: "not-authorised",
     });
@@ -489,6 +512,7 @@ export class OutboundGate {
       );
     } catch (error) {
       if (error instanceof SettlementError) {
+        this.recordSubject = actionSubject(key);
         this.emit({
           part: "outbound-gate",
           kind: "check",
@@ -539,6 +563,9 @@ export class OutboundGate {
         ...(event.part === "outbound-gate" || event.kind === "message-out"
           ? this.activeAction
           : {}),
+        ...(event.kind === "check" || event.kind === "decision"
+          ? { recordSubject: this.recordSubject }
+          : {}),
         ...event,
         ...(this.activePayment
           ? { settlementFacts: this.activePayment }
@@ -558,6 +585,7 @@ export class OutboundGate {
     caption: string,
     extra: Partial<TraceEventInput> = {},
   ): void {
+    this.recordSubject ??= attemptSubject("evaluate-release", subject);
     // Every verdict carries a code; a pass without one of its own takes the check's pass code.
     if (verdict === "pass" && !extra.reason) extra = { ...extra, reason: PASS_CODE[check] };
     out.push({
@@ -605,7 +633,10 @@ export class OutboundGate {
   checkTool(kind: ToolKind, tool: string, subject: string, intent?: ActionIntent): boolean {
     if (this.deps.listedTool?.(kind, tool) !== false) return true;
     if (intent) this.setAction(intent);
-    else this.activeAction = {};
+    else {
+      this.activeAction = {};
+      this.recordSubject = attemptSubject(`use-tool:${tool}`, subject);
+    }
     const reason = "unsupported-operation";
     this.verdict(
       [],
@@ -822,6 +853,7 @@ export class OutboundGate {
     },
     contributionSession?: FixedJointSession,
   ): boolean {
+    this.recordSubject = actionSubject(digestOf(input));
     const verdicts: CheckVerdict[] = [];
     this.verdict(
       verdicts,
@@ -1458,6 +1490,7 @@ export class OutboundGate {
     this.activeAction = {};
     this.activePayment = undefined;
     this.activePaymentDocument = undefined;
+    this.recordSubject = attemptSubject("release", subject, conversation);
     this.stopForPrincipal(subject, conversation);
     return true;
   }
@@ -1571,6 +1604,7 @@ export class OutboundGate {
       matched,
     );
     this.activeAction = check.activeAction;
+    this.recordSubject = check.recordSubject;
     this.activePayment = check.activePayment;
     this.activePaymentDocument = check.activePaymentDocument;
     this.emailContext = check.emailContext;
@@ -3469,6 +3503,7 @@ export class OutboundGate {
   ): Promise<boolean> {
     const protocol = this.deps.gate.agreementCredential;
     if (!protocol) return true;
+    this.bindMessage(message.live);
     const checked = await protocol.check(message, offer, trust, this.deps.now());
     if (checked.state === "not-applicable") return true;
     if (checked.state === "invalid") {
@@ -3619,6 +3654,7 @@ export class OutboundGate {
     };
     const verdicts: CheckVerdict[] = [];
     this.setAction(opts.approved ? intent : (opts.intent ?? intent));
+    this.bindMessage(message, digest);
     const finish = (outcome: OutboundOutcome, reason?: string) => ({
       outcome,
       reason,
@@ -3632,6 +3668,7 @@ export class OutboundGate {
     // Brief 31 §2.1: an undecided use of the principal's own statement is held for them.
     const holdForPrincipal = (what: string) => {
       this.setAction(intent);
+      this.bindMessage(message, digest);
       this.decide(
         "ask-principal",
         `No rule decides this use, so the reply is held for ${this.owner}.`,
@@ -4465,6 +4502,7 @@ export class OutboundGate {
     const verdicts: CheckVerdict[] = [],
       subject = actionDigest(intent),
       needed = scope.purpose ? this.deps.gate.purposes?.[scope.purpose] : undefined;
+    this.recordSubject = actionSubject(subject);
     for (const item of this.deps.memory.context(this.deps.gate.taskId ?? scope.conversation)) {
       const minimal = item.accepted === true && !!needed?.includes(item.claimType);
       this.verdict(
@@ -4602,6 +4640,7 @@ export class OutboundGate {
     return verdicts;
   }
   checkEffect(intent: ActionIntent, parameters: JsonObject): boolean {
+    this.recordSubject = actionSubject(actionDigest(intent));
     const scope = IntentScopeNode.fromIntent(intent);
     if (!this.commitmentShape(intent)) return false;
     const bounded = !!this.deps.gate.principalLimits?.commitments?.[scope.operation];
@@ -4662,6 +4701,12 @@ export class OutboundGate {
   ) {
     const envelope =
       message instanceof MessageNode ? message : MessageEnvelopeNode.fromMessage(message);
+    if (
+      this.recordSubject?.configuration !== message.configuration ||
+      !("messageId" in this.recordSubject) ||
+      this.recordSubject.messageId !== message.id
+    )
+      this.bindMessage(message);
     const verdicts: CheckVerdict[] = [];
     const abortPayment = opts.intent
       ? this.deps.reservePayment?.(opts.intent, envelope.id, opts.stagePayment)

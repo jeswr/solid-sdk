@@ -176,7 +176,13 @@ export class TraceRecorder {
       emit: (event, observation) => {
         if (observation) this.observe?.(this.list.length + 1, observation);
         if (this.rule) this.current = this.rule(agent, event, this.current);
-        const { settlementFacts, settlementDocument, linkedInputs, ...plain } = event;
+        const {
+          recordSubject: _subject,
+          settlementFacts,
+          settlementDocument,
+          linkedInputs,
+          ...plain
+        } = event;
         const view = jointLogView(plain);
         const displayed = this.presentation
           ? this.presentation.labels.annotations(view, this.presentation.meaningSuite)

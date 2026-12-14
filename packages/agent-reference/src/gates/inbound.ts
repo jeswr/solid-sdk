@@ -70,6 +70,7 @@ import { certifiedQuality } from "../suites/reliance-certificate.js";
 import { confidenceFitness } from "../suites/reliance-confidence.js";
 import { corroborateIncome } from "../suites/reliance-corroboration.js";
 import { checkIndexReceipt } from "../suites/trust-index.js";
+import { type GateSubject, messageSubject } from "../trace/gate-subject.js";
 import { memoryLink, termsLinks } from "../trace/linked.js";
 import { checkCarriageSize } from "../wire/attachments.js";
 import {
@@ -100,7 +101,7 @@ import { checkReceipt } from "./payment.js";
 
 import { decodeJwt } from "jose";
 import { z } from "zod";
-import { digestBytes, digestContent, digestOf } from "../core/canonical.js";
+import { digestBytes, digestContent, digestOf, isIri } from "../core/canonical.js";
 import type { ConversationState } from "../core/conversation.js";
 import {
   BoundsError,
@@ -326,6 +327,7 @@ const OUTCOME_VERDICT: Record<InboundOutcome, Verdict> = {
 
 export class InboundGate {
   private activePaymentDocument: unknown;
+  private recordSubject?: GateSubject;
   private deferredTrace?: (() => void)[];
   private readonly verifiedStatements = new WeakMap<Claim, VerifiedStatement>();
   private readonly credentialBytes = new Map<string, string>();
@@ -459,6 +461,9 @@ export class InboundGate {
     const sink = this.deps.gate.sink;
     if (!sink) return;
     const input = {
+      ...(this.recordSubject && (event.kind === "check" || event.kind === "decision")
+        ? { recordSubject: this.recordSubject }
+        : {}),
       ...event,
       ...(this.activePaymentDocument ? { settlementDocument: this.activePaymentDocument } : {}),
     };
@@ -467,7 +472,27 @@ export class InboundGate {
   }
 
   /** A wire unit arrived over the carriage. Opens its admission. */
-  arrive(wire: unknown, binding: string | undefined, peek: AnyMessage | undefined): Admission {
+  arrive(
+    wire: unknown,
+    binding: string | undefined,
+    peek: AnyMessage | undefined,
+    digests: { verified?: string; frame?: string } = {},
+  ): Admission {
+    const digest = digests.verified ?? this.replayDigest(wire) ?? digests.frame;
+    const observed = digest ?? digestOf({ binding, input: wire === null ? "null" : typeof wire });
+    const id = peek?.id;
+    const message = {
+      ...messageSubject(
+        observed,
+        typeof id === "string" && id.length <= this.deps.limits.maxStringLength && isIri(id)
+          ? id
+          : digest
+            ? undefined
+            : `urn:awp:message-observation:${observed}`,
+      ),
+      configuration: peek?.configuration,
+    };
+    this.recordSubject = message;
     this.activePaymentDocument = peek ? paymentDocumentIn(peek) : undefined;
     if (this.deps.gate.sink && peek && typeof peek === "object" && peek.kind) {
       const transport = this.deps.gate.configuration?.layers.transport ?? "unknown";
@@ -487,12 +512,7 @@ export class InboundGate {
         caption: `${/^[aeiou]/.test(peek.kind) ? "An" : "A"} ${peek.kind} message from ${this.name(peek.from?.actor)} reaches the inbound gate.`,
       });
     }
-    return new Admission(
-      this,
-      this.deps,
-      peek?.id ?? digestBytes(JSON.stringify(wire ?? null)),
-      this.authorityByConversation,
-    );
+    return new Admission(this, this.deps, message.messageId, this.authorityByConversation);
   }
 
   /** Select a bucket without proof verification, identity discovery or payload admission. */
@@ -3172,6 +3192,10 @@ export class InboundGate {
     let admitted = 0;
     let refused = 0;
     const reference = opts.reference;
+    const batchSubject = reference
+      ? messageSubject(digestOf(reference.pointer), reference.pointer.id)
+      : messageSubject(digestOf(items.map(({ jws }) => digestBytes(jws))));
+    this.recordSubject = batchSubject;
     const refuseReference = (check: InboundCheck, reason: ReasonCode, detail: string) => {
       this.verdictEvent(check, "fail", detail, { reason });
       this.decisionEvent("refuse", "The reference read is refused.", reason);
@@ -3258,6 +3282,8 @@ export class InboundGate {
       const checked = new Map<string, ClaimAssessment>();
       const termsOk = new Map<string, boolean>();
       const r = await assess(ev);
+      const statement = messageSubject(digestBytes(ev.value), r.claim?.id);
+      this.recordSubject = statement;
       const refusedStatement = { kind: "refused-statement" as const, evidence: ev, claim: r.claim };
       checked.set(ev.value, r);
       const label = r.claim ? this.labelOf(r.claim) : "A statement";
@@ -3400,6 +3426,7 @@ export class InboundGate {
         };
       const sourceFailure = this.claimFailure;
       const finish = async () => {
+        this.recordSubject = statement;
         this.claimFailure = sourceFailure;
         const ok =
           termsPassed &&
@@ -3495,6 +3522,7 @@ export class InboundGate {
       this.deps.gate.taskId ?? opts.taskId ?? "*",
       fresh,
     );
+    this.recordSubject = batchSubject;
     if (conflict) this.decisionEvent("ask-more", conflict, "completeness-not-established");
     return { admitted, refused };
   }
@@ -4422,7 +4450,7 @@ export class Admission {
           ? checkReceipt(receipt, sent.order, sent.provider)
           : undefined;
       const ok = result?.ok === true;
-      this.deps.gate.sink?.emit({
+      this.gate.emit({
         part: "inbound-gate",
         kind: "check",
         check: "receipt",
