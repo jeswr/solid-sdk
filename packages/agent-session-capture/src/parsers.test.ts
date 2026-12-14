@@ -272,6 +272,22 @@ describe("real-shaped redacted JSONL", () => {
     expect(shell.conversation.messages[0]?.text).toBe("shell");
   });
 
+  it("keeps ID-less Claude occurrences stable across unrelated row removal", () => {
+    const earlier = claudeRow({ role: "assistant", content: "Earlier" });
+    const repeated = claudeRow({ role: "assistant", content: "Repeated" });
+    const later = claudeRow(repeated.message, { timestamp: "2026-10-25T12:00:01Z" });
+    const user = { ...repeated, type: "user", message: { role: "user", content: "Repeated" } };
+    const entries = [earlier, repeated, repeated, later, user];
+    const parsed = parseClaudeTranscript(jsonl(entries)).conversation.messages;
+    expect(new Set(parsed.map(({ id }) => id)).size).toBe(5);
+    expect(parseClaudeTranscript(jsonl(entries.slice(1))).conversation.messages).toEqual(
+      parsed.slice(1),
+    );
+    expect(
+      parseClaudeTranscript(jsonl([...entries, repeated])).conversation.messages.slice(0, 5),
+    ).toEqual(parsed);
+  });
+
   it.each([
     ["web_search_call", "web_search"],
     ["image_generation_call", "image_generation"],

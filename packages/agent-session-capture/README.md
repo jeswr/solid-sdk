@@ -234,6 +234,9 @@ its checkpoint is recorded may be retried with the same create-only ID.
 Private `.sequence-*` files retain opaque source hashes and their assigned sequence
 positions before snapshots are queued. Transcript trimming preserves existing uploaded
 IDs and checkpoint matches; sequence prefixes retain source order on timestamp ties.
+Claude messages without a native ID use their timestamp, role, retained content and
+occurrence among identical rows. Previously uploaded ID-less messages can be captured
+once more when a transcript still contains them after upgrading from line-based IDs.
 Successful snapshots are removed; checkpoints and sequence assignments remain. Failed
 or partial uploads, corrupt entries and unsafe files remain local. Delete unwanted
 snapshots manually, or remove the queue to clear all pending captures, completion
