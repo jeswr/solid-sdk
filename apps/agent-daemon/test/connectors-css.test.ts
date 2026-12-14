@@ -10,7 +10,7 @@ it("recovers the live connector job only after the owner rechecks a repaired WAC
   try {
     const owner = "https://owner.example/profile#me";
     const reader = "https://reader.example/profile#me";
-    const io: typeof fetch = (input, init) => {
+    const io: typeof anonymous = (input, init) => {
       const headers = new Headers(init?.headers);
       headers.set("authorization", `WebID ${owner}`);
       return anonymous(input, { ...init, headers });

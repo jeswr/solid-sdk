@@ -326,16 +326,7 @@ rejects with the store's error and keeps pointer, record and token, so a refused
 unreadable grant without revoking it. Every credential deletion also deletes its token. Without the
 option, records must stay byte-identical to the web format.
 
-Native `reauthorize: true` uses a spare grant key. Keep the old credential live until a new refresh
-token, record, owner, catalog mapping and pointer are accepted. Reject access-only replacements of
-stored grants. After success, revoke and delete only the displaced, unshared grant for that context.
-Use an isolated engine fence for revocation. Treat only HTTP 400 or 401 with a complete OAuth JSON
-error of `invalid_client`, `invalid_grant` or `unauthorized_client` as terminal during replacement.
-Report any unconfirmed local retirement through `PodAuthOptions.onError` without response or token
-details. Keep ordinary logout error reporting. A refused unlock, transport failure, rate limit,
-other inconclusive response or failed deletion leaves the new login usable and the old alias available
-for logout. Persist partial cleanup and retry deferred retirement before another authorization
-in that context. See `src/refresh-tokens.test.ts`.
+Native `reauthorize: true` grant replacement and retirement: read [session store details](references/session-stores.md). See `src/refresh-tokens.test.ts`.
 
 `remembered()` reads only public last-active metadata and currently returns zero or one records. It
 does not load credentials or contact the network. `logout()` revokes when advertised, purges stored
@@ -418,11 +409,7 @@ client-credentials session across processes"). Keep these invariants:
   and process start ticks. Require stable host identity across boots. Use atomic directory rename
   and non-recursive removal, retry busy releases and wait 3 seconds for unverifiable owners.
   Windows rename may report EPERM or EACCES on contention. Readers take no lock.
-- A container restart can leave a foreign lock on a persistent volume, even on the same boot.
-  Stop every writer before removing the lock named in the error or using
-  `fileSessionStore(path, { breakForeignLock: true })`. This one-use override applies only to the
-  first acquisition and a well-formed foreign marker unchanged through the wait. Keep it off
-  in normal operation.
+- Foreign locks after container restarts and `breakForeignLock`: see [session store details](references/session-stores.md).
 - `forCid` opts into a 24-hour signed login with `sessionStore`. Bind document URL, key ID and
   expiry, and persist no private key or Bearer token. `restoreCid` verifies the live method,
   possession and signature, returns `null` for unusable records and never renews the marker.

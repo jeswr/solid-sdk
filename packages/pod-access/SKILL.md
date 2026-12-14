@@ -112,18 +112,7 @@ LWS access grants and requests (`createAccessClient`) and the LWS role layer (`.
 discovery, envelope encoding, revocation, role projection, reserved or non-canonical targets,
 agent classes, request listing caps or approval binding.
 
-Share notifications run after all writes, for applied URLs and changed WebID roles only.
-`notify: true` requires an explicit `notifier` before I/O. Never build one from the session
-fetch (foreign origins). `setGrants` and `addGrant` report new or changed roles. For
-`removeGrant` and `setScopedGrants`, also check `ShareDelivery.scope` and `outcome`.
-`role` names the new direct grant for `granted` or the former direct role for `removed`
-and `inherited`. Use `changed` with `previousRole` and the replacement `role` for direct
-role changes, including downgrades. Copy options, expected versions and recipients
-before the first read. If a removal commits before the comments write fails, neither
-the failed URL nor a comments-only retry announces a resource role. Never infer one
-from comments access alone. Report any remaining inherited access from ancestor modes, including
-partial modes without a role. Keep folder and contents notices separate, and unchanged
-or inherited-only rows silent. Delivery failures are values in `notification.deliveries`.
+Share notifications (`notify`, `notifier`, `ShareDelivery` outcomes): read [request and notification details](references/requests-and-notifications.md) first.
 `./requests-solid` `request()` is the only request sender: session `fetch` only inside the targets'
 described pim:Storage root (a discovered inbox only for its `solid:owner`), else `publicFetch` or `no-inbox`; Location only inside the inbox; `readGrantsWithReceipts` annotates only rows whose current role matches a live receipt.
 
@@ -306,14 +295,7 @@ later one. A finish racing a revoke can still re-apply one target: revoke again 
 
 `request()` (typed `AccessRequestError` codes) and `denyUnreadable` are detailed in README; `decide()` cannot yet approve single-resource requests.
 
-Readable `listRequests` entries carry `declaredDataTypes` for explicit classes, `targets`
-for the other original ODRL targets, and `modesByTarget` for each original IRI, including
-classes. Use them for display. Without declarations, `dataTypes` falls back to the original
-targets and each target contributes only its own modes to approval and the decision key.
-For approval and record matching, `modesByType` includes only rules targeting that class
-or a known alias. Never spread explicit resource permissions onto declared classes or add
-mixed-offer resource URLs to the approvable classes. Reject ambiguous policies and ambiguous target or
-action values on one permission. Deduplicate repeated rules for display.
+`listRequests` display fields and class approval rules are in [request and notification details](references/requests-and-notifications.md).
 
 Public profile UIs reuse exported `publicHttpsUrl(url)` and `publicTransport(publicFetch, signal?)`.
 The former validates public HTTPS URLs (URL classification only; DNS-checking fetch is required in
