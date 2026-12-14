@@ -1974,6 +1974,35 @@ it("keeps a single pass single even with a live cancellation signal", async () =
   expect(h.executor.runOutboxOnce).toHaveBeenCalledOnce();
   expect(h.state.held()).toBe(false);
 });
+
+it.each([
+  false,
+  true,
+])("reports a late heartbeat failure after draining (outbox fails: %s)", async (outboxFails) => {
+  vi.useFakeTimers({ now: AT });
+  const h = harness();
+  const heartbeatError = new Error("Periodic heartbeat failed");
+  const outboxError = new Error("Outbox pass failed");
+  const heartbeat = vi
+    .spyOn(h.workspace, "heartbeat")
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(heartbeatError);
+  h.executor.runOutboxOnce.mockImplementationOnce(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(heartbeat).toHaveBeenCalledTimes(2);
+    expect(h.state.held()).toBe(true);
+    if (outboxFails) throw outboxError;
+    return {};
+  });
+  const failure = await createDaemon({ ...h.options, now: Date.now })
+    .once()
+    .catch((error) => error);
+  expect(failure).toBe(outboxFails ? outboxError : heartbeatError);
+  expect(h.executor.drain).toHaveBeenCalledOnce();
+  expect(h.state.held()).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it.each([
   { stage: "ingest", fails: false },
   { stage: "ingest", fails: true },

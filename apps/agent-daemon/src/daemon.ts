@@ -660,6 +660,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
     let fault = false;
     let authority: Promise<void> = Promise.resolve();
     let maintenance: Promise<void> = Promise.resolve();
+    let maintenanceFailure: { error: unknown } | undefined;
     let maintenanceTimer: unknown;
     let stopped = false;
     let heartbeat = -Infinity;
@@ -702,11 +703,15 @@ export function createDaemon(o: DaemonOptions): Daemon {
         fault = true;
       }
     };
+    const requireHealthyMaintenance = () => {
+      if (maintenanceFailure) throw maintenanceFailure.error;
+      if (fault) throw sealFailure ?? new Error("Authority reconciliation failed");
+    };
     const maintain = async () => {
       invalidate("control");
       invalidate("approval");
       await authority;
-      if (fault) throw sealFailure ?? new Error("Authority reconciliation failed");
+      requireHealthyMaintenance();
       // Owner-approved memory writes run under the lease, never while the agent is stopped.
       // The fence is checked again for each record right before its write. Memory faults are
       // isolated per record and never fence outbound effects; counts only, no record content.
@@ -739,7 +744,8 @@ export function createDaemon(o: DaemonOptions): Daemon {
       if (stopped || signal?.aborted) return;
       maintenanceTimer = timers.setTimeout(() => {
         maintenance = maintain()
-          .catch(() => {
+          .catch((error) => {
+            maintenanceFailure ??= { error };
             fault = true;
           })
           .finally(armMaintenance);
@@ -803,7 +809,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
       do {
         if (signal?.aborted) break;
         const at = now();
-        if (fault) throw sealFailure ?? new Error("Authority reconciliation failed");
+        requireHealthyMaintenance();
         for (const account of accounts) {
           if (signal?.aborted || fault) break;
           if (!account.enabled || at < (due.get(account.id) ?? -Infinity)) continue;
@@ -812,7 +818,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
         }
         await authority;
         await sealing;
-        if (fault) throw sealFailure ?? new Error("Authority reconciliation failed");
+        requireHealthyMaintenance();
         if (signal?.aborted) break;
         await o.executor.runOutboxOnce();
         if (!repeat || !signal) {
@@ -859,7 +865,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
         }
       }
     }
-    if (sealFailure) throw sealFailure;
+    requireHealthyMaintenance();
   }
   return { once: (signal) => session(false, signal), run: (signal) => session(true, signal) };
 }
