@@ -60,6 +60,15 @@
       "note": "The profile defines entry access, retention and what survives deletion of underlying data."
     },
     {
+      "id": "AC-4a",
+      "status": "not-met",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "Added 15 December 2026. The ledger rotates by segment (src/store/ledger.ts) and src/runtime/retention.ts bounds runtime state, but an agent's description states no record policy: no readers, no period and no rule for what remains after deletion."
+    },
+    {
       "id": "AC-5",
       "status": "document-only",
       "code": ["src/mechanisms/record-audit.ts", "src/mechanisms/forum.ts"],

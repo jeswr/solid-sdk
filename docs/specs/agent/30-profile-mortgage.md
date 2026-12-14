@@ -322,3 +322,5 @@ are at level 0 (specified), and seven of the nine have traces.
   passed").
 - Joint applicants, where two principals each have an agent and a mandate.
 - A lender's duty to explain a refusal, and what the decision must then carry.
+- The time this domain profile allows for bringing a claim about an exchange, which sets
+  how long each side keeps its record (AC-4a).

@@ -80,6 +80,15 @@ accountability layer's question.
   place the data is stored, or both.
 - **UC-7. Duties.** How obligations are expressed and discharged, such as "delete after 90
   days" or "tell me if you pass this on", and how discharge is evidenced.
+- **UC-7a. Evidence of discharge.** A duty is discharged when the holder has done what it
+  says, and two things show it. The holder's record gains an entry that names the duty,
+  each item by digest, the time, and what was done. And the holder sends the assigner a
+  signed `receipt` that names the same duty and items, when the terms carry a duty to
+  inform or the assigner asks. A duty not discharged by its time is recorded as missed,
+  and one the holder cannot discharge is recorded as that. A receipt for deletion states
+  that the holder deleted its copies and recorded doing so. It is the holder's signed
+  word, for which the holder answers (AC-6). It is not proof that no copy exists, and no
+  profile in this layer claims to give one.
 - **UC-8. Default terms.** The terms a receiver applies when data that needs terms arrives
   with none (CORE-IN-11). The default MUST be at least as strict as "use for the purpose of
   this exchange only, do not pass on". The same floor binds the default a domain profile
@@ -198,6 +207,35 @@ The scheme `https://answerableagents.org/ns/uses` holds the mapping (UC-10):
 
 ODRL is reused as it is. No action or constraint is minted here beside an ODRL one (MW-2).
 
+How each element is written is fixed, so that two implementations read the same policy the
+same way.
+
+- A time limit on a permission to `store`, and the time of a duty to delete, is one
+  constraint in one of two forms: `odrl:dateTime` with `odrl:lteq` and an
+  `xsd:dateTime`, or `odrl:elapsedTime` with `odrl:lteq` and an `xsd:duration` in whole
+  days, counted from the time the receiver admitted the item. "Delete within 90 days" is
+  the second form with `P90D`. A receiver MUST evaluate both forms.
+- A count is `odrl:count` with `odrl:lteq` or `odrl:gteq` and a whole number.
+- A purpose or a recipient is `odrl:purpose` or `odrl:recipient` with `odrl:eq`,
+  `odrl:neq`, `odrl:isAnyOf` or `odrl:isNoneOf` and one or more IRIs.
+- The operators are those eight: `odrl:eq`, `odrl:neq`, `odrl:isAnyOf`, `odrl:isNoneOf`,
+  `odrl:lt`, `odrl:lteq`, `odrl:gt` and `odrl:gteq`. Any other operator, any other left
+  operand, and any datatype not named here is outside the subset (`unsupported-term`).
+
+An agent that implements `odrl-rules` evaluates every element in the first table, in
+permissions, prohibitions and duties alike. An agent that evaluates fewer does not
+implement this profile in full. It MUST list what it lacks in its description (SM-2), and
+it gives `unsupported-term` for the rest, which the sender can cure by writing the terms
+again within what the description lists (UC-4b). It MUST NOT ignore such a term or read it
+as a narrower one.
+
+What a conformance test asserts: one fixture for each action, each constraint and each
+duty in the first table, in each form listed here, is evaluated to permitted or
+prohibited, never to not decided. The reference implementation does not pass this test
+on 15 December 2026: its evaluator for terms on an item reads `use`, `read` and `share`,
+the purpose, recipient and date-and-time constraints, and the duty to delete in the
+elapsed-time form only.
+
 `derive` and `aggregate` are how a source lets less-restricted answers be made from its
 data (DER-22). A permission to `derive` names a rule or a class of rule, and MAY state the
 terms the output carries. A permission to `aggregate` MAY carry a count constraint: the
@@ -273,7 +311,8 @@ what the reader may do next. The remainder still travels as terms. Sketch only.
 
 ## Open questions
 
-- A standard way to evidence that a duty was discharged, such as proof of deletion.
+- Proof of deletion that does not rest on the holder's word. UC-7a says what a receipt
+  shows and what it does not.
 - Whether the common purposes above are the right set. They are a small start, mapped to
   the Data Privacy Vocabulary; each domain profile still defines its own beneath them.
 - Enforcement inside the receiver, for instance by confidential computing. Out of scope

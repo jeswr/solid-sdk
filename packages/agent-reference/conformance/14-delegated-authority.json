@@ -67,6 +67,15 @@
       "note": "The profile documents signed status, freshness and the meaning of suspension and revocation."
     },
     {
+      "id": "AU-7a",
+      "status": "not-met",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "Added 15 December 2026. The engine reads mandate status when it decides, but no code, test or trace compares the time a status answer was made with the time the action was proposed or received."
+    },
+    {
       "id": "AU-8",
       "status": "document-only",
       "code": [],
