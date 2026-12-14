@@ -13912,7 +13912,10 @@ export class AgentRuntime {
           ...(this.state.organisationApprovals[actionDigest(opts.intent)] ?? []),
         ]
       : [];
-    const approval = approvals.find((a) => a.releaseBinding);
+    const boundApprovals = approvals.flatMap(({ id, releaseBinding }) =>
+      releaseBinding ? [{ id, releaseBinding }] : [],
+    );
+    const [approval] = boundApprovals;
     let approvalBindingRecord: object | undefined;
     if (opts.authoredText && opts.approved) {
       const held = this.resumingDigest && this.state.approvals[this.resumingDigest];
@@ -13929,11 +13932,13 @@ export class AgentRuntime {
         at: this.now(),
       };
     }
-    if (opts.intent && approvals.length && !approval)
+    // Every approval for this action must carry a release binding, and every binding must
+    // match below: an approval whose binding cannot be checked is never silently skipped.
+    if (opts.intent && boundApprovals.length !== approvals.length)
       throw new MessageReleaseError(
         this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
       );
-    if (opts.intent && approval?.releaseBinding) {
+    if (opts.intent && approval) {
       const offerId = message.kind === "accept" ? message.body.proposal : undefined;
       const basis = (message.body as { basis?: { agreement?: string } }).basis;
       const terms = offerId
@@ -13964,14 +13969,16 @@ export class AgentRuntime {
           paymentMatches = false;
         }
       }
-      const matches = checkApprovalRelease({
+      const release = {
         message: new MessageNode(message.id, prepared.dataset),
         intent: ActionIntentNode.toNode(opts.intent),
-        binding: approval.releaseBinding,
         ...(terms ? { termsDigest: digestOf(terms) } : {}),
         ...(paymentMatches === undefined ? {} : { paymentMatches }),
         sink: this.options.gates?.sink,
-      });
+      };
+      const matches = boundApprovals.every(({ releaseBinding }) =>
+        checkApprovalRelease({ ...release, binding: releaseBinding }),
+      );
       if (!matches)
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
