@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
   "schema": "agent-conformance/0.1",
   "document": "20-baseline.md",
   "requirements": [
@@ -202,6 +202,19 @@
       "traces": ["mortgage-main--transport-email.json"],
       "reasons": [],
       "note": "Every footer uses the same fixed HTTPS anchor and its HTML contains no remote-fetch elements."
+    },
+    {
+      "id": "BL-14",
+      "status": "partly",
+      "code": [
+        "src/profile/configurations.ts",
+        "src/suites/public-read.ts",
+        "src/gates/inbound.ts"
+      ],
+      "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
+      "reasons": [],
+      "note": "The public read configuration lists describe and invoke as the kinds that may arrive without a proof and the baseline lists none, but the published configuration description does not state the list and the integrity result is recorded as intact."
     }
   ]
 }

@@ -85,6 +85,7 @@ obligation in section 5 of Answerable Core.
 | Obligation in Answerable Core | Carried here by |
 |---|---|
 | CORE-E-1. What is established before content is admitted | The five inbound checks: CORE-IN-1 to CORE-IN-15 |
+| CORE-E-1a. Public requests | CORE-IN-1, CORE-IN-9 |
 | CORE-E-2. Content that is not admitted has no effect, and the one exception | CORE-IN-3, CORE-IN-16, CORE-IN-17, CORE-IN-20, and RL-8 in the reliance document |
 | CORE-E-3. Data that arrives without terms | CORE-IN-11 |
 | CORE-E-10. Every kind of claim an operation needs is covered | CORE-IN-21 |
@@ -250,7 +251,11 @@ rules. Deciding to accept an issuer is validation, not verification.
 
 - **CORE-IN-1.** The receiver MUST verify the proof with key material obtained through the
   identity profile in force, and MUST NOT accept key material supplied only by the message
-  itself.
+  itself. A public request has no proof (CORE-M-13). Its integrity check establishes what
+  CORE-E-1a lists and nothing else. It gives `pass` with `unsigned-public-request` when
+  all of that holds and `fail` with `unsigned-not-allowed` otherwise. It never gives
+  `intact`. The rule the verdict cites is the configuration's rule for public requests,
+  not its rule for signed messages.
 - **CORE-IN-2.** The receiver MUST refuse a message outside its time window, a message whose
   identifier it has already seen with different content, and a message addressed to someone
   else.
@@ -278,7 +283,9 @@ rules. Deciding to accept an issuer is validation, not verification.
   than for others. When the approval presented is weaker than the receiver requires, the
   verdict is `ask-more`, and the receiver sends a `challenge` that states the level it needs.
 - **CORE-IN-9.** A request made on no one's behalf, such as a public read, has a mandate
-  verdict of `not-applicable`, with that reason.
+  verdict of `not-applicable`, with that reason. A public request (CORE-E-1a) always has
+  this verdict with `no-principal`, and its trust framework, conditions of use and
+  reliance verdicts are `not-applicable` with `no-claims`, `no-data` and `no-claims`.
 
 **Conditions of use.**
 
@@ -590,6 +597,8 @@ The draft number stays at 0.1 until the configurations that name this document
   is allowed in the other direction in the cases those clauses name, and nowhere else.
   The SKOS definitions of the two verdicts and of the gate outcomes in the registry still
   say "inbound only" and "outbound only" and have to follow.
+- CORE-IN-1 and CORE-IN-9 say what the checks give for a public request (CORE-E-1a): a
+  pass with `unsigned-public-request`, never `intact`.
 - Section 6 defines conformance to this document as conformance to Answerable Core plus the
   engine part (CF-7, CORE-C-1c and the outcome table). The text said that a match with the
   outlines included Core conformance. It does not.

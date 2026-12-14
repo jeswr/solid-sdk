@@ -4,7 +4,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Authenticity
 
-Draft 0.5, 13 November 2026. Layer 3 of the paper's seven gaps.
+Draft 0.6, 14 December 2026. Layer 3 of the paper's seven gaps.
 
 **Question: is this statement really from its source?**
 
@@ -39,6 +39,15 @@ framework's question. How much weight the statement gets is the reliance layer's
   proved. Such a proof is the `proved` assurance of a derivation and MUST meet DER-13.
 - **AY-7. Failure.** The verdict and reason code for each way verification can fail. A profile
   that cannot verify MUST fail; it MUST NOT pass a statement through unverified.
+- **AY-8. Messages without a proof.** A profile applies to every message that carries a
+  proof. A configuration MAY list kinds of request that may travel without one, as public
+  requests (CORE-M-13). The list is part of the configuration, not of the profile. Under
+  such a configuration a message of a listed kind with no proof is checked under
+  CORE-E-1a, and the verifier reports `unsigned-public-request`: no object was verified
+  and no key was used. A message with no proof that is of any other kind, or that fails
+  CORE-E-1a, is refused with `unsigned-not-allowed`. A message of a listed kind that
+  carries a proof is verified in full under the profile. The answer to a public request
+  always carries a proof.
 
 ## Which checks draw on it
 

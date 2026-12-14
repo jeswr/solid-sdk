@@ -109,7 +109,7 @@
     },
     {
       "id": "CORE-IN-1",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/gates/inbound.ts",
         "src/gates/common.ts",
@@ -139,7 +139,7 @@
         "bad-signature",
         "sender-key-mismatch"
       ],
-      "note": "Integrity verifies proofs against independently sourced keys and publishes failures for an unpinned signer, malformed or unsigned input, invalid signatures and a sender key mismatch."
+      "note": "Integrity verifies proofs against independently sourced keys and publishes failures for an unpinned signer, malformed or unsigned input, invalid signatures and a sender key mismatch. A public request passes integrity with intact and the rule text for signed messages, where CORE-IN-1 now requires unsigned-public-request and the public-request rule."
     },
     {
       "id": "CORE-IN-2",

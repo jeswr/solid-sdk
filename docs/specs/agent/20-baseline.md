@@ -6,7 +6,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b) -->
 # Baseline configuration
 
-Draft 0.5, 13 November 2026.
+Draft 0.6, 14 December 2026.
 
 ## Why there is a baseline
 
@@ -56,6 +56,16 @@ signed statements.
 Lookups against public services use the public read configuration, `public-read/0.1`: the
 same profiles, with identity `anonymous` for the asker, data access `by-query`, and no
 mandate, because the request is made on no one's behalf (CORE-IN-9).
+
+- **BL-14. Public requests under `public-read/0.1`.** The public read configuration lists
+  two kinds of request that may travel without a proof: `describe` and `invoke`. A request
+  of either kind with no proof is a public request (CORE-M-13) and is checked under
+  CORE-E-1a. Its integrity result is `unsigned-public-request`. The `jws` profile that the
+  configuration selects applies to every message that carries a proof, which includes
+  every answer the service gives. The asker verifies an answer with a key for the service
+  that it has pinned or found through the register chain, as under the baseline. The
+  baseline configuration lists no
+  kind: under `baseline/0.1` every message carries a proof.
 
 - **BL-1.** An implementation that claims to support the baseline MUST implement every profile
   in the table and the public read configuration, and MUST pass the conformance scenarios

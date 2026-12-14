@@ -222,6 +222,13 @@ treats them.
   matching terms digest may instead name its own offer as permitted by CM-7. If the
   reference fails this check, the recipient MUST reject the notice as `protocol-violation`
   and leave the conversation unchanged.
+- **CORE-M-13. A public request.** A configuration MAY name kinds of request that may be
+  sent without a proof. A message of such a kind, sent without a proof under such a
+  configuration, is a **public request**. It MUST carry the header fields of CORE-M-2 and
+  CORE-M-3. It MUST NOT name a sender, a principal or an operator. It MUST NOT carry an
+  authority part or evidence, or anything of a principal's. It asks only for what the
+  receiver offers to everyone. No other message travels without a proof. A message of a
+  listed kind that does carry a proof is an ordinary message, and CORE-M-1 applies to it.
 
 ## 5. What an agent must establish
 
@@ -252,6 +259,20 @@ on.
   duty in the terms attached to the content, and those terms allow the use it intends.
   *Fitness:* each item is good enough for the task, which means fresh enough, produced in an
   acceptable way, sure enough and complete enough.
+- **CORE-E-1a. Public requests.** A public request (CORE-M-13) is the one case in which an
+  agent admits content from a message that has no proof. Before it does, it MUST establish
+  that the configuration the header names allows a request of this kind without a proof,
+  that the message meets CORE-M-13, that it is inside its time window, that it is meant for
+  this agent or for anyone, and that it is not a changed copy of a message already seen.
+  That is all the integrity of a public request means. Nothing is established about who
+  sent it or whether it was altered on the way, and no key is involved. The result is
+  recorded with the code `unsigned-public-request` and never with `intact`. What is
+  admitted is a question and nothing else. The agent MUST NOT keep any of it as a fact,
+  rely on it as a claim, or treat it as made on anyone's behalf, and MUST NOT give in
+  answer anything it does not offer to everyone. The questions of source, terms and
+  fitness do not arise, and neither does representation (CORE-E-8). The answer is a
+  verifiable message with a proof, meant for anyone. A message without a proof that does
+  not meet this clause is refused with `unsigned-not-allowed`.
 - **CORE-E-2.** Content that is not admitted has no effect. An agent MUST NOT keep it as a
   fact, rely on it, pass it on, or act on it as a request. An action that depends on a claim
   that was not admitted MUST NOT be taken. One statement in a message can fail while others
@@ -332,7 +353,9 @@ tool, changing who can read something, making a payment, accepting an offer.
   the decision to make it is written to the record before it goes, and the result after. A
   request that has any other effect, or that carries anything of the principal's, is not a
   public read. A lookup against a public service under the public read configuration is
-  the usual case.
+  the usual case. Under a configuration that allows it, a public read MAY be sent as a
+  public request, without a proof (CORE-M-13). The agent that receives one applies
+  CORE-E-1a.
 - **CORE-E-6.** A message that leaves MUST carry, for each item of data in it, terms at
   least as strict as those the sender is itself bound by, and the quality information of
   each claim. A claim that was derived, estimated or reported by the principal MUST NOT be
@@ -667,6 +690,15 @@ renamed. A code listed in two groups is one concept with two broader groups.
 | Pass | `intact`, `source-accepted`, `authority-valid`, `terms-acceptable`, `fit-for-use`, `within-mandate`, `recipient-established`, `minimal-disclosure`, `terms-allow`, `within-limits`, `approval-given`, `evidence-complete`, `established-earlier` |
 | Not applicable | `no-action`, `no-claims`, `no-principal`, `no-data`, `no-personal-data` |
 
+One code is defined by this revision and is not yet in the table or in the published
+registry: `unsigned-public-request`, in the Pass group, with the IRI
+`https://w3id.org/jeswr/awp#result/unsigned-public-request`. It means that a message with
+no proof was accepted as a public request under CORE-E-1a: its form, time window, audience
+and identifier were checked, and nothing was established about its sender or about
+alteration on the way. It joins the table when the registry file and the message context
+publish it. Until then an implementation that records `intact` for a public request does
+not meet CORE-E-1a.
+
 A question that is established carries a code from the Pass group, so that every entry in
 the record has a reason code (CORE-R-2). The codes in the last group are the only ones a
 question that does not arise can carry (CORE-E-8): the message proposes no action; it
@@ -769,5 +801,8 @@ The draft number stays at 0.7 until the configurations that name this document
 
 - CORE-E-14 is new. It says when a message or an action may be held for the agent's own
   principal or an approver, and that a hold is not an outcome.
+- CORE-M-13 and CORE-E-1a are new. They state the contract for a public request, the one
+  message that travels without a proof, and give its result the code
+  `unsigned-public-request`. CORE-E-5 points to them.
 - Section 11 no longer says that a match with an expected outline shows conformance to this
   document.

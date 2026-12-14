@@ -9,7 +9,7 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Identity
 
-Draft 0.5, 13 November 2026. Layer: plumbing.
+Draft 0.6, 14 December 2026. Layer: plumbing.
 
 **Question: what names a party, and how is its key found?**
 
@@ -38,6 +38,11 @@ acts for, and the operator that runs it. A profile says how each is named.
 - **ID-6. Linkability.** Whether the same name is seen by every party the holder deals with,
   and whether per-relationship names are possible.
 - **ID-7. Who must be named.** Whether a requester must be named at all.
+- **ID-8. A requester with no name.** A profile under which a requester is not named MUST
+  say what such a request may carry and what the receiver may conclude from it. A request
+  with no name has no key. The receiver MUST NOT take a name for the requester from the
+  carriage, such as a network address, for any decision except the rate limit of
+  CORE-E-12.
 
 ## Which checks draw on it
 
@@ -123,6 +128,16 @@ The requester gives no name. This is the normal case for a public read: asking a
 product records, or a register whether a lender is authorized. Answers are still signed by
 the service. A service MUST NOT treat the absence of a name as a grant of anything beyond
 what it offers to everyone.
+
+A request under this profile is a public request (CORE-M-13). It names no sender, principal
+or operator and carries no proof, because there is no name for a key to belong to. The
+service checks it as CORE-E-1a says and records `unsigned-public-request`. A request that
+names anyone, or carries a proof, is not made under this profile: it is an ordinary message
+and is checked as one under the identity profile the service uses for named parties. The
+profile's answers to ID-1 to ID-7 for the requester are therefore: no name, no key, no
+control shown, nothing to rotate, no past signatures, nothing to link beyond what the
+carriage shows, and no requirement to be named. The service itself is named, and its
+answers are signed, under the identity profile it uses for named parties.
 
 ## Two identities people confuse
 

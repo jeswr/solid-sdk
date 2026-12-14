@@ -254,6 +254,19 @@
       "note": "A refuse, unsupported or indeterminate notice must reference a message the recipient sent in that conversation. CM-7 also allows the offeror to name its own offer with a signed refuse carrying the matching terms digest. The stranger and wrong-message branches, and the published refusal of a closing notice for an unsent message, trace the protocol-violation refusal, which leaves the conversation unchanged."
     },
     {
+      "id": "CORE-M-13",
+      "status": "partly",
+      "code": [
+        "src/gates/inbound.ts",
+        "src/profile/configurations.ts",
+        "src/suites/public-read.ts"
+      ],
+      "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
+      "reasons": ["unsigned-not-allowed"],
+      "note": "The public read configuration lists describe and invoke as kinds that may arrive without a proof, and the inbound gate refuses an unsigned message that names a sender, a principal or an operator or carries evidence, but no test shows an unsigned request that carries an authority part or data of a principal being refused."
+    },
+    {
       "id": "CORE-E-1",
       "status": "partly",
       "code": [
@@ -296,6 +309,19 @@
       ],
       "reasons": [],
       "note": "The engine meets this outcome obligation on what is established before content is admitted through CORE-IN-1, CORE-IN-2, CORE-IN-4, CORE-IN-7, CORE-IN-10 and CORE-IN-13, whose rows carry the detailed evidence, and the gaps noted for CORE-IN-4, CORE-IN-7 and CORE-IN-13 remain."
+    },
+    {
+      "id": "CORE-E-1a",
+      "status": "not-met",
+      "code": [
+        "src/gates/inbound.ts",
+        "src/profile/configurations.ts",
+        "src/suites/public-read.ts"
+      ],
+      "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
+      "reasons": [],
+      "note": "The inbound gate admits a public request after the form, window, audience and replay checks, but it records the result as intact and cites the rule for signed messages; the code unsigned-public-request is not yet in the registry, the message context or the engine."
     },
     {
       "id": "CORE-E-2",
