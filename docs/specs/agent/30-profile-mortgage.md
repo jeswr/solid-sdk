@@ -111,6 +111,47 @@ narrower than `service-provision`, and `credit-assessment` is also narrower than
 Data Privacy Vocabulary (`https://w3id.org/dpv/sector/finance#CreditChecking`). A
 prohibition of either broader purpose prohibits `credit-assessment` (UC-11).
 
+### Configurations
+
+The scheme above has versions of its own. Version 0.1 is
+`https://answerableagents.org/ns/vocab/purposes/mortgage/0.1`. The baseline and the public
+read configurations fix the common purposes and no domain's, so the mortgage purposes are
+outside them (SM-8, CORE-L-16).
+
+- **MG-4. The mortgage configurations.** This domain profile is used under two
+  configurations.
+
+  | Configuration | IRI | Made from | Adds |
+  |---|---|---|---|
+  | `baseline-mortgage/0.1` | `https://answerableagents.org/ns/config/baseline-mortgage/0.1` | `baseline/0.1` | `https://answerableagents.org/ns/vocab/purposes/mortgage/0.1` |
+  | `public-read-mortgage/0.1` | `https://answerableagents.org/ns/config/public-read-mortgage/0.1` | `public-read/0.1` | `https://answerableagents.org/ns/vocab/purposes/mortgage/0.1` |
+
+  Each selects the same profile versions, fixes the same vocabulary versions and the same
+  parameter values as the configuration it is made from, and adds the one vocabulary
+  version shown. Nothing else differs. Each is a configuration in its own right, with its
+  own description in RDF and its own identifier in the message header (CORE-L-7,
+  CORE-L-16, CORE-L-17).
+- **MG-5. Which exchanges use them.** A message that carries a mortgage purpose, in a
+  mandate, in terms or in a request, MUST name a configuration that lists a version of
+  the mortgage scheme. The exchanges with the lender, the banks and the payroll provider
+  name `baseline-mortgage/0.1`. The query to the product index, which carries
+  `product-search`, names `public-read-mortgage/0.1`. Lookups in a register carry no
+  mortgage purpose and stay on `public-read/0.1`. A receiver under `baseline/0.1` that
+  meets a mortgage purpose gives `indeterminate` (`unsupported-term`) at the check that
+  meets it.
+- **MG-6. The test.** For each required scenario (MG-7), every purpose that appears in a
+  mandate, in terms, in a request or in a policy of that scenario is a concept of a scheme
+  one of whose versions the scenario's configuration lists under `ans:vocabulary`, and
+  every broader purpose reached from it is too. The test is named
+  `every purpose of a required scenario resolves through the versions its configuration fixes`.
+  It reads the scenario definitions and the configuration descriptions. It fails when a
+  required scenario names `baseline/0.1` or `public-read/0.1` for an exchange that carries
+  a mortgage purpose.
+
+A trace under `baseline-mortgage/0.1` is evidence about the profile versions `baseline/0.1`
+selects, because the two select the same versions. Whether such a trace supports a claim
+that names `baseline/0.1` is for the conformance document to say.
+
 ## Sam's mandate
 
 Under `mandate-signed`. In words:
@@ -180,7 +221,7 @@ Two things are agreed in the story, and they are kept apart.
 | 1 | Sam signs the mandate | |
 | 2 | Sam asks for a mortgage in principle | |
 | 3 | The agent queries the index with no personal data, verifies each product record against its lender, and looks North Bank up: direct trust, trust root, sector register | Inbound trust framework on each record; outbound recipient, with the lookup path |
-| 4 | The agents exchange descriptions and settle on the baseline | Inbound integrity and trust framework on the description |
+| 4 | The agents exchange descriptions and settle on `baseline-mortgage/0.1` (MG-4) | Inbound integrity and trust framework on the description |
 | 5 | North Bank states the evidence it needs and its terms | Inbound mandate and conditions of use |
 | 6 | The agent asks Harbour Bank for a balance | Outbound mandate, recipient, disclosure |
 | 7 | Harbour Bank admits the request but needs a stronger approval: `ask-more`, `assurance-insufficient`, and a challenge | Harbour Bank's inbound mandate |

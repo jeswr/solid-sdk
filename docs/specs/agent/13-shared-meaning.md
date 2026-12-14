@@ -6,6 +6,10 @@
 
 Draft 0.5, 13 November 2026. Layer 1 of the paper's seven gaps (semantic interoperability).
 
+Revised 15 December 2026 after the review of 12 December 2026: SM-8 is new and says how a
+domain profile's vocabulary is selected. The draft number is unchanged because the
+published profile versions are pinned to it.
+
 **Question: do both sides read the terms the same way?**
 
 ## What this layer decides
@@ -53,6 +57,17 @@ add terms there by the route they use for content. There is no second mechanism.
   establish anything. A term with several broader concepts is read through all of them,
   and when the receiver cannot establish them all the result is not decided. Otherwise
   SM-3 applies.
+- **SM-8. Domain vocabularies.** A scheme that a domain profile adds, such as its purposes
+  (UC-11), is a vocabulary with versions of its own. It is fixed the way every vocabulary
+  is fixed: by the configuration (CORE-L-16). A configuration under which a domain
+  profile's terms are used MUST list one version of each scheme that domain profile adds,
+  beside the version of the common scheme those terms are narrower than. Naming a domain
+  profile, or holding the file that defines its scheme, selects nothing. A term from a
+  scheme version the configuration does not list is outside the configuration, and the
+  check that meets it gives `indeterminate` (`unsupported-term`, SM-3). A domain profile
+  MUST name the configurations that fix its schemes, or state how one is made from a
+  published configuration. A configuration that differs from another only in the
+  vocabulary versions it adds is still a different configuration (CORE-L-17).
 
 ## Which checks draw on it
 
@@ -73,7 +88,10 @@ Outbound disclosure (am I sending what was asked for, in the form asked for).
 Both sides use vocabularies published by one body, each at a named version, and listed in
 the configuration (`ans:vocabulary`, CORE-L-16), so that two agents that name the same
 configuration read the same versions. A domain profile names the vocabulary for its claims; the mortgage domain profile
-does this for income, balances and offers. Terms of use are written in ODRL with a stated
+does this for income, balances and offers. A scheme a domain profile adds is read only
+when the configuration lists a version of it (SM-8): the baseline configuration lists the
+common purposes and no domain's, so the mortgage purposes are read under the mortgage
+configurations that the mortgage domain profile names (MG-4, MG-5). Terms of use are written in ODRL with a stated
 set of actions and constraints. An agent's description lists the exact versions it
 implements. A message that uses a term outside those versions is `indeterminate` at the
 check that meets it.

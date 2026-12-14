@@ -92,7 +92,10 @@ accountability layer's question.
 - **UC-11. Purposes are a taxonomy.** Purposes form a SKOS concept scheme. A domain profile
   adds its purposes in a scheme of its own, each `skos:broader` a purpose in the common
   scheme or another of its own, and maps each to the Data Privacy Vocabulary where a term
-  there fits. The schemes have versions, and the configuration fixes them.
+  there fits. The schemes have versions, and the configuration fixes them: one version of
+  the common scheme, and one version of each domain scheme whose purposes are used under
+  it (SM-8). A purpose from a scheme version the configuration does not list is a purpose
+  the receiver does not know, whatever files it holds.
   - A prohibition of a purpose covers that purpose and every purpose narrower than it. A
     purpose with several broader purposes is prohibited when any one of them is, at any
     distance. A receiver MUST check every broader purpose, not one branch.
