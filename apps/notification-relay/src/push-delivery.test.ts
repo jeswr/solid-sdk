@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { afterEach, expect, test, vi } from "vitest";
 import { activity, challenge, decrypt, installation } from "../test/delivery-fixtures.js";
+import { createHostDelivery } from "../test/e2e/harness.js";
 import { createFakeSinks } from "../test/fake-sinks.js";
 import type { FcmMessage } from "./fcm.js";
 import {
@@ -42,6 +44,16 @@ function setup(options: DeliveryOptions = {}) {
   return { sink, fake, onInvalid, onAlert, onOutcome, schedule };
 }
 const flush = () => vi.advanceTimersByTimeAsync(0);
+
+test("the host fixture dispatches immediately even when encryption crosses a millisecond", async () => {
+  let tick = activity.sentAt;
+  vi.spyOn(Date, "now").mockImplementation(() => tick++);
+  const { delivery, sinks, outcomes } = createHostDelivery();
+  active.push(delivery);
+  await delivery.send(installation, activity);
+  expect(sinks.android.map(({ message }) => message.android.ttl)).toEqual(["86400s"]);
+  expect(outcomes).toEqual([{ id: activity.id, kind: activity.kind, outcome: "delivered" }]);
+});
 
 test("delivers encrypted wire messages to each fake provider and keeps distinct topics", async () => {
   const { sink, fake, onOutcome } = setup();

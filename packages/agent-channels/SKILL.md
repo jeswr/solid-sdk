@@ -5,13 +5,19 @@ description: Use when working on the channel bindings and carriage profiles surf
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # @jeswr/agent-channels
 
 Read agent DESIGN §2–3 and the package README before changing behavior. A-005
 implements the contracts, shared legacy message/adapter shapes, frozen carriage
 profiles, capability RDF, guarded origins and the in-memory direct test binding.
-Provider modules remain reserved for their individual tasks.
+Slack, Bluesky, Telegram and iMessage/SMS use injected, fixture-tested adapters.
+Keep network transport and DNS explicit. Keep all socket, SQLite and local dispatch
+implementations outside this package. Preserve Slack's separate app grant, history
+checkpoints and positive-evidence lookup, Bluesky's PDS pin and UTF-8 facet offsets,
+Telegram's private owner turn sink and UTF-16 link offsets, and the Mac-only gate and
+keyed handle hashes. See the README for the supported row and dispatch contracts.
 
 A-025 implements `./graph-teams` (`createGraphTeamsReader`, `ORIGINS`) and the
 executor-only `./graph-teams/send` (`createGraphTeamsSend`). Ingest uses Graph-only
@@ -64,9 +70,9 @@ delivers the signed envelope (email, Teams, native Matrix), append it with
 `withSignedMessage`, which puts the one-line signed JSON first, refuses human text that
 contains a preview heading, and refuses previews over the 16384-character record limit.
 Footer-only text is heading-checked with `assertNoHeading`. Direct carries only a native signed envelope and previews as the
-signed message's canonical JSON. Slack and
-other reserved send scaffolds must put the destination in the wire and implement
-wire-derived visible previews (destination first) when they acquire send capability. Executor refusal is preview-mismatch (including parse
+signed message's canonical JSON. Slack previews show the signed copy and human text
+after the destination. Bluesky, Telegram and Messages keep signed evidence local.
+Executor refusal is preview-mismatch (including parse
 failures), audited like wire-mismatch before authority or credential work.
 
 Never use live providers or credentials in tests. Fakes belong in `./testing`;

@@ -2,6 +2,7 @@
 name: model-runtime
 description: Use when loading a generated domain model (model.js from @jeswr/federation-codegen), calling defineModel on a shape-manifest, reading or writing pod RDF through generated entities, or changing the audited guard set in @jeswr/model-runtime.
 ---
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
@@ -211,15 +212,18 @@ does not constrain a linked item. See federation-codegen's ordered admission tab
   on any change, including an invalid-record repair or a newly exposed default. Bound all
   candidate scans, class walks and re-parse reads/visits with a shared 10,000 budget; exhaustion
   throws the same typed error.
-- Every write that can migrate aliases (build, singleton setters, live-set add/delete/clear,
-  `mark()`, `storeToTurtle`, `serialize`) runs the SAME checked migration on a copy BEFORE the explicit
-  change; on `MigrationError` the live dataset is unchanged. Setters/build/mark may skip
-  the migration copy and audit only when the written field has no predicate aliases (or
-  mark has no type aliases) AND no other owner in any migration-context manifest has aliases.
-  This makes alias-free writes independent of unrelated dataset size without bypassing
-  field guards or sanitization. Treat other owners conservatively: data-graph subclasses
-  and co-typing prevent assuming disjoint focus nodes. Alias-bearing writes keep the
-  existing audit, preservation checks and shared 10,000-read budget.
+- Every actual alias migration runs on a private store before the explicit write. On
+  `MigrationError` the live dataset is unchanged. The alias-free shortcut applies when
+  the field has no predicate aliases (or mark has no type aliases) and no other owner
+  in any migration-context manifest has aliases. Fresh builds may also skip redundant
+  migration for an isolated, bounded scalar entity that can only have canonical data.
+  Keep the field guards, alias collision checks and final validation.
+- On live edits, check the current data on every call. A scalar field audit may use
+  a subject copy only after ruling out other focuses, data-graph subclass edges and
+  possible budget exhaustion. With no matching alias the native store can be audited
+  read-only under the same conditions. Keep the full snapshots and iteration order
+  for general audits, including the 10,000-read limit even on no-op migrations.
+  See `bench/README.md` for measurement and regression checks.
   Generated per-node views pass the owning manifest as `defineModel(views, { migrationManifest })`
   so their checks see the full model. The primary manifest's own preservation checks always
   still run alongside, so the option can only add context, never drop a check.

@@ -31,13 +31,15 @@ if (etag === null) throw new Error('Read a validator before editing this resourc
 await storage.write(url, 'second draft', { contentType: 'text/plain', ifMatch: etag });
 ```
 
-Memory `writeRdf` defaults to Turtle and also supports `contentType: 'application/ld+json'`
-through `@jeswr/rdf-serialize`, in both Solid and LWS protocol modes. JSON-LD output is an
+On memory and both HTTP backends, `writeRdf` defaults to Turtle and also supports `contentType: 'application/ld+json'`
+through `@jeswr/rdf-serialize`, independently of server content negotiation. JSON-LD output is an
 expanded, context-free array, with named graphs, stable document-local blank-node labels and
 literal lexical values preserved. Empty datasets produce `[]`. Prefixes are ignored, contexts
 are never accepted or fetched, and malformed or directional literals reject with `TypeError`.
-Turtle and N-Triples output behavior is unchanged. JSON-LD RDF patches still return 415.
-The Solid and LWS HTTP backends support mutations; their JSON-LD writes remain unsupported.
+Turtle and N-Triples output behavior is unchanged. Patch format support is unchanged.
+Both HTTP backends PUT the requested media type with the supplied validator.
+For `ifMatch: "*"`, Solid omits the precondition and LWS sends `If-Match: *`. Server rejection
+with HTTP 415 surfaces as `unsupported-media-type` without a Turtle retry.
 
 `readRdf` reports `StorageError('not-rdf')` for non-RDF or unparsable bodies and for HTTP
 406 or 501 responses to its GET on both backends, preserving the status, URL, method and

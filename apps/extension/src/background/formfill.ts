@@ -8,6 +8,7 @@ import {
   formFillValues,
 } from '../shared/formfill';
 import type {
+  FormFillCheck,
   FormFillPreview,
   FormFillPreviewRequest,
   FormFillRequest,
@@ -69,10 +70,17 @@ export class FormFillWorker {
     await this.tail;
     return sanitiseFormFillGrants((await chrome.storage.local.get(KEY))[KEY]);
   }
-  private update(change: (grants: FormFillGrant[]) => readonly FormFillGrant[]): Promise<void> {
+  private update(
+    change: (grants: FormFillGrant[]) => readonly FormFillGrant[] | null,
+    beforeWrite?: () => Promise<void>,
+  ): Promise<void> {
     const run = this.tail.then(async () => {
       const grants = sanitiseFormFillGrants((await chrome.storage.local.get(KEY))[KEY]);
-      await chrome.storage.local.set({ [KEY]: sanitiseFormFillGrants(change(grants)) });
+      const next = change(grants);
+      if (next === null) return;
+      // Check after waiting for earlier writes and reading the latest preferences.
+      if (beforeWrite) await beforeWrite();
+      await chrome.storage.local.set({ [KEY]: sanitiseFormFillGrants(next) });
     });
     this.tail = run.catch(() => {});
     return run;
@@ -169,12 +177,17 @@ export class FormFillWorker {
     const empty: FormFillResponse = { values: [] };
     const origin = resolveRequestingOrigin(sender, sender.url);
     const fields = formFillFields(message.fields);
+    const { nonce } = message;
     const tabId = sender.tab?.id;
+    const documentId = sender.documentId;
     if (
       !origin ||
       !isValidClientIdUrl(origin) ||
       tabId === undefined ||
       sender.frameId === undefined ||
+      !documentId ||
+      typeof nonce !== 'string' ||
+      !nonce.trim() ||
       !fields.length
     )
       return empty;
@@ -275,24 +288,35 @@ export class FormFillWorker {
         await chosen.current();
         const tab = await chrome.tabs.get(tabId);
         if (new URL(tab.url!).origin !== origin) return empty;
-        // Detect a concurrent remembered binding change rather than silently rebinding it.
-        const current = liveFormFillGrant(await this.grants(), origin, Date.now());
-        if (JSON.stringify(current) !== JSON.stringify(p.grant)) return empty;
-        if (decision.remember)
-          await this.update((grants) => [
-            ...grants.filter((g) => g.origin !== origin),
+        // A restored document can have the same ID but a different review pending.
+        const checkReview = async () => {
+          const echo = await chrome.tabs.sendMessage(
+            tabId,
+            { type: 'SOLID_FORMFILL_CHECK', nonce } satisfies FormFillCheck,
+            { documentId },
+          );
+          if (echo !== nonce) throw new Error('The form-fill review has ended.');
+        };
+        await checkReview();
+        await this.update((grants) => {
+          const current = liveFormFillGrant(grants, origin, Date.now());
+          if (JSON.stringify(current) !== JSON.stringify(p.grant))
+            throw new Error('The remembered form-fill choice changed during review.');
+          if (!decision.remember && current?.profileId !== decision.profileId) return null;
+          const others = grants.filter((g) => g.origin !== origin);
+          if (!decision.remember) return others;
+          return [
+            ...others,
             {
               origin,
               profileId: decision.profileId!,
               categories: [...new Set(values.map((v) => v.category))],
               createdAt: Date.now(),
             },
-          ]);
-        else if (current?.profileId === decision.profileId)
-          await this.update((grants) =>
-            grants.filter((g) => g.origin !== origin || g.profileId !== decision.profileId),
-          );
+          ];
+        }, checkReview);
         await chosen.current();
+        await checkReview();
         return { origin, values };
       });
     } catch {

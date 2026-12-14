@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFileSync } from "node:fs";
 import {
   type AccessClient,
@@ -9,7 +10,7 @@ import {
   type EffectivePolicy,
   readWac,
 } from "@jeswr/pod-access";
-import { ensurePrivateContainerAccess, setGrants } from "@jeswr/pod-access/roles";
+import { setGrants } from "@jeswr/pod-access/roles";
 import type { StorageClient } from "@jeswr/storage-client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -31,7 +32,6 @@ vi.mock("@jeswr/pod-access/roles", async (original) => {
   return {
     ...module,
     setGrants: vi.fn(module.setGrants),
-    ensurePrivateContainerAccess: vi.fn(module.ensurePrivateContainerAccess),
   };
 });
 const actual = await vi.importActual<typeof import("@jeswr/pod-access")>("@jeswr/pod-access");
@@ -61,7 +61,6 @@ beforeEach(() => {
   vi.mocked(createAccessClient).mockReset();
   vi.mocked(createAccessClient).mockImplementation(actual.createAccessClient);
   vi.mocked(setGrants).mockClear();
-  vi.mocked(ensurePrivateContainerAccess).mockClear();
 });
 
 /** events/e/{,index.ttl,rsvps/}, each sealed through pod-access exactly as the repository does. */
@@ -97,10 +96,16 @@ describe("sealing goes through pod-access", () => {
     const { storage, fetch, writes } = pod();
     const container = (await storage.create(ROOT, null, { kind: "container", name: "events" })).url;
     await sealNewResource(storage, session(fetch), container, { created: true });
-    expect(ensurePrivateContainerAccess).toHaveBeenCalledWith(
-      expect.objectContaining({ webId: OWNER, storageUrl: ROOT }),
-      container,
-      expect.objectContaining({ created: true, storage }),
+    expect(setGrants).toHaveBeenCalledWith(
+      [container],
+      [expect.objectContaining({ agent: { type: "webid", id: OWNER }, role: "manager" })],
+      expect.objectContaining({
+        kind: "folder",
+        ownOnly: true,
+        model: "wac",
+        webId: OWNER,
+        root: ROOT,
+      }),
     );
     expect(writes.map((w) => w.url)).toEqual([`${container}.acl`]);
     expect(await checkOwnerOnly({ storage, url: container, ownerWebId: OWNER })).toEqual({
@@ -254,7 +259,7 @@ describe("publishAccess never gives the public Read on RSVPs", () => {
     ]);
     expect((await policyOf(storage, eventUrl)).grants).toHaveLength(1);
   });
-  it("requires WAC", async () => {
+  it("requires WAC without a trusted ACP dialect", async () => {
     const { storage } = await layout();
     vi.mocked(createAccessClient).mockReturnValue({ model: () => "acp" } as AccessClient);
     await expect(publishAccess(storage, eventUrl, baseEvent(), [])).rejects.toThrow("WAC");
@@ -314,6 +319,31 @@ describe("publishAccess never gives the public Read on RSVPs", () => {
 });
 
 describe("revokeAccess", () => {
+  it("skips ambiguous ACP selectors and attempts each identifiable policy on both targets", async () => {
+    const { storage } = pod();
+    const access = accessFixture();
+    access.model.mockReturnValue("acp");
+    access.grants.mockResolvedValue([
+      { agent: OWNER, modes: ["read", "write", "control"] },
+      { agent: CLEO, id: OWNER, modes: ["read"] },
+      { agent: CLEO, modes: ["read"] },
+      { agent: CLEO, id: "#safe", modes: ["read"] },
+      { agent: CLEO, id: "#safe", modes: ["read"] },
+    ]);
+    await expect(
+      revokeAccess(
+        storage,
+        eventUrl,
+        baseEvent({ visibility: "invitees" }),
+        [invitee(CLEO)],
+        "css",
+      ),
+    ).rejects.toThrow("confirm");
+    expect(access.revoke.mock.calls).toEqual([
+      [eventUrl, "#safe"],
+      [replies, "#safe"],
+    ]);
+  });
   it("withdraws every grant for the audience and confirms by re-reading", async () => {
     const { storage } = await layout();
     for (const [visibility, who] of [

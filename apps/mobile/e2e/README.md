@@ -380,8 +380,12 @@ Scenarios 8 to 14 cover bundled mode, hostile local files and PDF handoff (P3 E4
     grant and one page through Android's `PdfRenderer`. The host compares the byte count and
     SHA-256 from the viewer's private receipt with this run's seed. The WebView must stay in
     the same document, keep `frame-src 'none'`, have no frames and record no CSP violation.
-    Use an English emulator without an existing default PDF handler. If the Android resolver
-    appears, the driver picks the test viewer for this invocation only.
+    On the disposable emulator (user 0), the driver queries PDF handlers with a dummy
+    content URI and temporarily disables competing viewer activities. It requires the test
+    viewer to be the sole match before clicking. Drive sends the implicit intent and the
+    grant. The driver restores the previous component settings in `finally` and verifies
+    the handler list, even on a receipt timeout. A failed restore fails the run. If the
+    driver is killed during this step, discard the AVD.
 
 Each run creates a two-day localhost certificate and private key outside the repository. Node
 trusts that certificate through `NODE_EXTRA_CA_CERTS`. The debug APK temporarily includes that
@@ -398,7 +402,11 @@ It leaves the chosen browser and cleared app data on the disposable emulator.
 
 Reports contain public evidence and fixed failure labels only. CSS/subprocess output and CDP
 console/network events are never printed. Credentials enter only CSS's actual system-browser
-form; protocol values are never returned by CDP or written to the report. Failure logcat is
+form. CDP never returns protocol values and the report omits them.
+Android's `serverEvidence` is a login snapshot. The `pdfViewer` diagnostics record
+whether the viewer was found, how many other handlers matched, whether isolation succeeded,
+whether a receipt arrived and whether the handlers were restored. The receipt must still
+pass the separate PDF checks. Failure logcat is
 redacted before writing `artifacts/logcat-real-suite.txt`: URLs keep scheme, host and path but
 lose userinfo, query and fragment, UUIDs are masked, and lines naming tokens or credentials or
 holding the run's disposable secrets are removed. CSP violation sources are origins or browser

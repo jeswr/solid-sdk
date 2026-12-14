@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (workspace import edits) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Suite Calendar model, sst-q6hu) -->
 
@@ -218,6 +219,13 @@ w3id `sched:timeZone`, and the classes `schema:Event` (the Pod Manager form),
 `http://schema.org/Event` and the w3id `sched:CalendarEvent`. Writes use only the
 canonical IRIs. `buildCalendarEventFields` adds `schema:Event` beside the generated
 `jsched:CalendarEvent` (facade policy: a generated entity stamps one class).
+
+Editing a field through `CalendarEventView` preserves both types and leaves other
+fields' aliases alone. On a single event with only its recognised types and no
+subclass edges, the runtime can check the field without copying unrelated untyped
+subjects. It checks again on every edit, including after the caller adds data. Other
+typed subjects and subclass edges require the general migration audit, which can
+still throw `MigrationError` before mutation at the shared 10,000-read limit.
 
 The generator cannot express the rest of an event, so the app keeps it:
 

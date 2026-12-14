@@ -57,6 +57,7 @@ it('stamps origin and activation in ISOLATED, ignoring page-supplied authority a
   post('SOLID_FORMFILL_PREVIEW');
   post('SOLID_FORMFILL_DECISION');
   post('SOLID_FORMFILL_TRIGGER');
+  post('SOLID_FORMFILL_CHECK');
   post('SOLID_ORIGIN_GRANT_PROFILE');
   post('SOLID_ORIGIN_GRANT_REVOKE');
   expect(sendMessage).not.toHaveBeenCalled();

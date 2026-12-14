@@ -1,9 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-// Opt-in local CSS harness. Loopback HTTP auth requires a development build:
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// Live CSS harness. Loopback HTTP auth requires a development build:
 //   SUITE_TEST_CAPS='{}' pnpm test:e2e:css
 //   MATRIX=1 SUITE_TEST_CAPS='{}' pnpm test:e2e:css  # all six scenario 13 projects
-// This suite is not wired into CI.
 import { createServer } from "node:net";
 import { defineConfig } from "@playwright/test";
 import base from "./playwright.config";
@@ -60,8 +60,12 @@ export default defineConfig({
       command: `next dev --webpack --hostname 127.0.0.1 -p ${port}`,
       env: {
         NEXT_PUBLIC_DEV_FIXTURES: "",
-        // Leave room for CSS and Chromium on shared 16 GB lane hosts.
-        NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--max-old-space-size=3072",
+        // Next dev restarts at 80% heap usage. The local cap trips during CI
+        // route warming, so let Next size its heap for the dedicated runner.
+        // Playwright already passes through the caller's NODE_OPTIONS.
+        ...(!process.env.CI && process.env.NODE_OPTIONS === undefined
+          ? { NODE_OPTIONS: "--max-old-space-size=3072" }
+          : {}),
         SUITE_E2E: "1",
         SUITE_TEST_CAPS: process.env.SUITE_TEST_CAPS ?? "{}",
       },

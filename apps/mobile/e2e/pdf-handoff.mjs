@@ -2,32 +2,100 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { SHARE_SENDER } from "./real-suite-checks.ts";
-import { uiTarget } from "./secure-store-probes.ts";
 
 export const PDF_NAME = "mob07-preview.pdf";
 
-/** One bounded poll attempt. Some API 35 images have a second viewer and show a chooser.
- * Select the test APK only in Android's resolver, without setting a persistent default.
+const ANDROID_VIEWER = `${SHARE_SENDER}/.PdfViewerActivity`;
+const RECEIPT_PATH = "files/pdf-receipt.json";
+
+// Match the app's implicit intent (MATCH_DEFAULT_ONLY) against a nonexistent path. This
+// only queries PackageManager. Drive supplies the actual URI and grant to the viewer.
+async function pdfHandlers(shell) {
+  const output = await shell(
+    "pm",
+    "query-activities",
+    "--components",
+    "--user",
+    "0",
+    "--query-flags",
+    "0x10000",
+    "-a",
+    "android.intent.action.VIEW",
+    "-t",
+    "application/pdf",
+    "-d",
+    "content://org.jeswr.suite.fileprovider/pdf_preview/probe.pdf",
+  );
+  return output.trim().split(/\r?\n/);
+}
+
+// An enabled handler may have been explicitly enabled, overriding its manifest default.
+// The disposable AVD and run-as use user 0. Ignore other profiles' overrides.
+async function restoreCommand(shell, component) {
+  const [pkg, name] = component.split("/");
+  const activity = name.startsWith(".") ? pkg + name : name;
+  const dump = await shell("dumpsys", "package", pkg);
+  const user = dump
+    .split(/^[ \t]*User 0: [^\n]*\binstalled=true\b/m)[1]
+    ?.split(/^[ \t]*User \d+: /m)[0];
+  assert(user, "Missing emulator component state");
+  const enabled = /^[ \t]*enabledComponents:\r?\n((?:[ \t]+[\w.$]+(?:\r?\n|$))+)/m.exec(user);
+  return enabled?.[1].split(/\s+/).includes(activity) ? "enable" : "default-state";
+}
+
+/** A second PDF handler on API 35 leaves the app waiting in ResolverActivity. Isolate
+ * just the matching activities for the actual Open PDF click on the rooted test AVD.
+ * Never start the viewer from adb, change the app's intent or install a default.
  */
-export async function viewerReceipt(shell, selection) {
+export async function androidViewerReceipt(shell, click, poll, diagnostics = {}) {
+  const handlers = await pdfHandlers(shell);
+  diagnostics.viewerFound = handlers.includes(ANDROID_VIEWER);
+  assert(diagnostics.viewerFound, "Missing test PDF viewer");
+  const others = handlers.filter((component) => component !== ANDROID_VIEWER);
+  diagnostics.competitors = others.length;
+  for (const component of others) {
+    assert(/^[\w.]+\/[\w.$]+$/.test(component), "Expected a PDF activity component");
+    assert(
+      !["android", "org.jeswr.suite", SHARE_SENDER].includes(component.split("/")[0]),
+      "Unexpected system or suite PDF handler",
+    );
+  }
+
+  const restore = [];
   try {
-    return JSON.parse(await shell("run-as", SHARE_SENDER, "cat", "files/pdf-receipt.json"));
-  } catch {
-    const activities = await shell("dumpsys", "activity", "activities");
-    if (!/ResumedActivity[^\n]*ResolverActivity/.test(activities)) return;
-    const path = "/data/local/tmp/suite-pdf-resolver.xml";
-    let xml;
-    try {
-      await shell("uiautomator", "dump", path);
-      xml = await shell("cat", path);
-    } finally {
-      await shell("rm", "-f", path);
+    for (const component of others) {
+      const command = await restoreCommand(shell, component);
+      // Arm cleanup even if adb loses the reply after the change.
+      restore.push({ component, command });
+      await shell("pm", "disable", "--user", "0", component);
     }
-    const viewer = uiTarget(xml, /^(?:Suite PDF test viewer|Suite share sender \(test\))\|/);
-    if (!viewer) return;
-    const once = uiTarget(xml, /^(?:Just once\||[^|]*\|android:id\/button_once\|)/i);
-    await shell("input", "tap", ...(selection.tapped && once ? once : viewer));
-    selection.tapped = true;
+    assert.deepEqual(await pdfHandlers(shell), [ANDROID_VIEWER], "Ambiguous PDF handler");
+    diagnostics.isolated = true;
+    await shell("run-as", SHARE_SENDER, "rm", "-f", RECEIPT_PATH);
+    await click();
+    const result = await poll("external PDF viewer receipt", async () =>
+      JSON.parse(await shell("run-as", SHARE_SENDER, "cat", RECEIPT_PATH)),
+    );
+    diagnostics.receiptRead = true;
+    return result;
+  } finally {
+    // Attempt every restore even if one fails. Never put raw adb output in diagnostics.
+    diagnostics.restored = true;
+    for (const { component, command } of restore) {
+      try {
+        await shell("pm", command, "--user", "0", component);
+      } catch {
+        diagnostics.restored = false;
+      }
+    }
+    if (restore.length) {
+      try {
+        assert.deepEqual((await pdfHandlers(shell)).sort(), handlers.sort());
+      } catch {
+        diagnostics.restored = false;
+      }
+    }
+    assert(diagnostics.restored, "Could not restore emulator PDF handlers");
   }
 }
 

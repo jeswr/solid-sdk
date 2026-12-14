@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 /**
  * The Suite Music library model: a thin facade over the generated flat entities
@@ -101,7 +102,11 @@ export function libraryFieldQuads<V extends LibraryView, F extends LibraryField<
   const { store, wrapper } = scratch(view, subject);
   if (value === undefined) return [];
   // A set field's getter is a live guarded set (not a `Set` instance): add one member.
-  const current: unknown = wrapper[field];
+  // Generated singletons have a setter. Avoid invoking their guarded
+  // read path on the empty scratch store just to distinguish them from sets.
+  const current: unknown = Object.getOwnPropertyDescriptor(wrappers[view].prototype, field)?.set
+    ? undefined
+    : wrapper[field];
   if (typeof current === "object" && current !== null && "add" in current)
     (current as { add(member: unknown): void }).add(value);
   else (wrapper as Record<F, unknown>)[field] = value;

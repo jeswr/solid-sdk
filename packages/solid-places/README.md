@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 # @jeswr/solid-places
 
 Private places history for Solid Suite. All RDF accessors, shapes and runtime manifests are generated from `codegen/places.ontology.ttl`, `codegen/places.shapes.ttl` and `codegen.config.json`. `src/model.ts` is a thin facade that validates a generated build before serialising and checks end time follows start time. There are no hand-written RDF model classes.
@@ -36,9 +37,13 @@ Hard budgets: 32 MiB UTF-8 input, 50,000 top-level records and 200,000 processed
 
 ## Private repository
 
-`openPlacesRepository({ fetch, storageUrl, owner, storage? })` creates one account-scoped repository. Inject an account’s existing StorageClient, or omit it to use the public storage-client factory. The package never selects a backend. The suite app injects its client in every session mode; its explicit demo transport completes the older fixture’s missing discovery headers before going through the same public factory. `createPlacesRepository(storage, fetch, owner)` accepts an injected StorageClient for tests.
+Use `openPlacesRepository({ fetch, storageUrl, owner, storage, acpDialect })` with the account's authenticated fetch. Both `storage` and `acpDialect` are optional. Supply an existing StorageClient or let the public storage-client factory choose the backend. The suite app injects its client in every session mode. Its demo transport supplies missing discovery headers for the fixture. Tests can also call `createPlacesRepository(storage, fetch, owner)` with an optional fourth argument `{ acpDialect }`.
 
-Call `initialize()` before `load()`, `savePlace(record, patch)` or `importTimeline(preview, onProgress, signal)`. Inject the account's authenticated fetch. Supported real storage is Solid with verified WAC. ACP, LWS, unknown/unreadable ACLs and non-owner grants fail closed through the shared `checkOwnerOnly`. It proves privacy, not the caller’s ability to write; the server enforces write/control permission. The demo pod does not enforce permissions; its fictional fixture still exercises the ACL verification path.
+Call `initialize()` before `load()`, `savePlace(record, patch)` or `importTimeline(preview, onProgress, signal)`. Solid WAC works without configuration. For Solid ACP, pass `acpDialect: "css"` or `acpDialect: "ess"` from trusted deployment settings. Never select a dialect from editable pod data. The storage client must also identify ACP. Unknown models, mixed policies, LWS and ACP without a supported dialect are refused. The role writer needs a path-addressed access document to provision a missing policy. The privacy helper can also inspect query-addressed ESS policies.
+
+On CSS 7.2 with ACP, a bare OPTIONS probe returns no access-control Link. Discovery reports an `unknown` access-control state and model `none`. The `rel="acl"` link on HEAD does not distinguish WAC from ACP. A host with trusted knowledge of this deployment can pass its account client to `openPlacesRepository({ fetch, storageUrl, owner, storage, acpDialect: "css" })`. For ACP, the client's `features.accessControl` must have state `available` and `detail.model` set to `acp`. The dialect alone cannot override discovery.
+
+The shared `checkOwnerOnly` rejects unreadable policies and non-owner grants. The server enforces the caller’s write and control permissions. The demo pod exercises the policy checks without enforcing permissions.
 
 Data layout:
 
@@ -48,7 +53,19 @@ Data layout:
 
 Monthly shards are required by the Places app contract, bounding historical listings per month. Loading discovers shards through bounded listings; the first cut loads the entire collection (100,000 resource limit), so very large histories need later lazy loading. RDF documents are capped at 128 KiB/2,000 quads and listings at 4 MiB. `load().skipped` counts malformed, oversized, unreadable and non-private files, plus listed visit/journey shards that cannot be confirmed owner-only (nothing in such a shard is read); valid records still load and the app shows a notice. Container/listing failures and the total resource cap still fail the view closed.
 
-Every folder is sealed while empty through `@jeswr/pod-access` (`setGrants`, which owns the access-control dialect; this package never writes an `.acl`/`.acr` document itself), then verified with `checkOwnerOnly` before sensitive data is written. Existing shared folders are refused. Container proofs and their ACL observations are cached for one operation only, and sealed month folders are reused within an import. `initialize()`, every `load()` and every `importTimeline()` start without cached observations and revalidate them; a check that was in flight across such a reset never records its observations into the new operation. The shared helper checks file ACL overrides on every read. `savePlace()` also reads inherited ACLs directly from storage, and throws `PlacesPrivacyError` if the helper cannot confirm owner-only access. ACL checks observe permissions at the time of the check. No ACL suffix is guessed. An empty folder may be left behind after a failed setup, but no history is saved there. A private Type Index registration for Place uses `@jeswr/pod-type-index`; its writes are guarded too. Registration is best-effort discovery metadata: `initialize()` resolves to `{ registrationWarning?: string }`, and a WebID outside the storage (which makes `createTypeIndex` throw a scope error), a missing or shared private index, or a failed write leaves Places open and readable/writable with that warning for the caller to show. Each imported record is serialised against the URL the server assigned: if the server chose a name other than the requested one, the record is rewritten against the assigned URL (so deterministic-name de-duplication relies on a server that honours the requested name, as Solid pods do: `storage-client` creates a named Solid child with `PUT` and `If-None-Match: *`, and Places refuses non-Solid storage). If that rewrite fails, the server-named document is deleted again (conditionally on its version), so no record whose subject names another location is left behind. A publicly readable profile that needs a new private-index pointer must be provisioned through the account settings first; this first cut refuses to write through public profile access rather than weakening the privacy check. Existing private index pointers work normally.
+### Privacy checks
+
+Places uses `@jeswr/pod-access` to provision missing policies on empty folders with `setGrants`. It verifies the result with `checkOwnerOnly` before writing history. It never guesses an access document URL or replaces an existing policy, including one created concurrently. A failed setup can leave an empty folder. Existing shared folders are refused.
+
+Container observations are cached for one operation. Each initialization, load or import starts afresh, and a check in flight across a reset cannot populate the new cache. An import can reuse a sealed month folder. Every file read checks for overrides. A save reads inherited policies directly from storage and throws `PlacesPrivacyError` if privacy cannot be confirmed.
+
+ACP checks include the file’s own ACR and all ancestor member policies through an advertised storage root. Public Read of the root itself can coexist with private members. For each new ACP record, Places reserves an empty file and provisions a missing owner policy. It verifies the assigned destination afresh before a conditional content write. If the create response lacks a validator, Places reads the empty body and its validator together. Failed writes trigger conditional cleanup. A missing usable validator or a failed cleanup can leave an empty reservation that needs inspection before retry. A later import never takes over an existing empty or unrecognised document. Policy checks and data writes are separate requests, so another writer can still change access between them.
+
+Private Type Index registration through `@jeswr/pod-type-index` is best effort. Places rechecks privacy before index writes. A WebID outside this storage, a missing or shared index, or a failed registration leaves the repository usable. `initialize()` returns `{ registrationWarning?: string }` for the caller to display. Use account settings to add a private-index pointer to a publicly readable profile. Existing private index pointers work normally.
+
+### Import and editing
+
+Places serialises records against server-assigned URLs. On WAC a renamed file needs a conditional rewrite, with conditional cleanup on failure. On ACP the empty reservation already has its assigned name before the content write. De-duplication by name requires a server that honours requested names. The storage client creates named Solid children with `PUT` and `If-None-Match: *`.
 
 Import keys are hashed with Web Crypto SHA-256 before becoming file names. Writes use create-only exact names; existing typed records are kept, preserving manual names, notes, saved status and categories across re-imports. Imports are serial, yield every twenty records, report progress and accept cancellation. A cancelled/failed import can leave a partial batch; retrying the same input skips committed records. Place edits apply a generated field delta to the existing dataset, preserving unmodelled triples and unedited RDF terms. They require one observed strong or weak ETag (kept verbatim in If-Match), reject concurrent edits and reconcile follow-up validators against their matching body.
 
@@ -68,5 +85,5 @@ Generator gap encountered: `sh:maxLength` is rejected by closed admission. The p
 - Reverse geocoding, city and country totals.
 - Live location recording.
 - Track maps and multi-place maps.
-- ACP/LWS private-storage verification and private-index bootstrap through public profiles.
+- LWS private-storage verification and private-index bootstrap through public profiles.
 - Lazy history loading and a durable, account-scoped offline write queue.

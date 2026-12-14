@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+// AUTHORED-BY Claude Opus 5.5
+import { afterEach, expect, it } from "vitest";
+import { setDocumentTitle } from "../src/shell/lib/document-title";
+
+// MutationObserver callbacks run as microtasks.
+const observed = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** What Next does on a client navigation: commit the route's metadata title as a new element. */
+function commitMetadataTitle(text: string) {
+  for (const old of document.head.querySelectorAll("title")) old.remove();
+  const title = document.createElement("title");
+  title.textContent = text;
+  document.head.append(title);
+}
+
+afterEach(() => window.history.replaceState(null, "", "/"));
+
+it("keeps a client title when Next commits the route's static title after it", async () => {
+  window.history.replaceState(null, "", "/tasks/p/home");
+  setDocumentTitle("Home · Tasks · Solid Suite");
+  expect(document.title).toBe("Home · Tasks · Solid Suite");
+  commitMetadataTitle("Project · Tasks · Solid Suite");
+  await observed();
+  expect(document.title).toBe("Home · Tasks · Solid Suite");
+});
+
+it("reapplies the latest client title, and leaves title text changes alone", async () => {
+  window.history.replaceState(null, "", "/docs/d/1");
+  setDocumentTitle("Draft · Docs · Solid Suite");
+  setDocumentTitle("Plan · Docs · Solid Suite");
+  // A write that bypasses the helper changes text, not elements: nothing is reapplied.
+  document.title = "Elsewhere";
+  await observed();
+  expect(document.title).toBe("Elsewhere");
+  commitMetadataTitle("Document · Docs · Solid Suite");
+  await observed();
+  expect(document.title).toBe("Plan · Docs · Solid Suite");
+});
+
+it("leaves Next's title on a path where no client title was set", async () => {
+  window.history.replaceState(null, "", "/tasks/p/home");
+  setDocumentTitle("Home · Tasks · Solid Suite");
+  window.history.pushState(null, "", "/tasks/today");
+  commitMetadataTitle("Today · Tasks · Solid Suite");
+  await observed();
+  expect(document.title).toBe("Today · Tasks · Solid Suite");
+});
+
+it("does not rewrite a committed title that already matches", async () => {
+  window.history.replaceState(null, "", "/tasks/inbox");
+  setDocumentTitle("Inbox · Tasks · Solid Suite");
+  let writes = 0;
+  const watcher = new MutationObserver((records) => {
+    writes += records.length;
+  });
+  watcher.observe(document.head, { childList: true, subtree: true, characterData: true });
+  commitMetadataTitle("Inbox · Tasks · Solid Suite");
+  await observed();
+  watcher.disconnect();
+  expect(document.title).toBe("Inbox · Tasks · Solid Suite");
+  // Only the removal and the insertion: no reapplied text.
+  expect(writes).toBe(2);
+});

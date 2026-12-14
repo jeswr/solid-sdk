@@ -26,7 +26,7 @@ import {
   probeExpression,
 } from "./bundled-checks.ts";
 import { parseDevtoolsSockets, quoteAndroidShell } from "./checks.ts";
-import { checkPdfHandoff, PDF_NAME, viewerReceipt } from "./pdf-handoff.mjs";
+import { androidViewerReceipt, checkPdfHandoff, PDF_NAME } from "./pdf-handoff.mjs";
 import {
   CLIENT_ID,
   checkPrivateRead,
@@ -378,7 +378,7 @@ async function trustedRun(tlsDir) {
       // Verdict failures are fixed labels plus CSP directive/origin pairs: safe to print.
       const verdicts = checkFailures(report);
       console.log(
-        `MOB-07 diagnostics: ${JSON.stringify({ lastWait, verdicts, login, share, serverEvidence, pages: entry.pages })}`,
+        `MOB-07 diagnostics: ${JSON.stringify({ lastWait, verdicts, login, share, serverEvidence, pdfViewer: report.pdfViewer, pages: entry.pages })}`,
       );
       throw new Error(entry.error);
     }
@@ -498,7 +498,12 @@ async function trustedRun(tlsDir) {
           clearTimeout(timer);
           resolve(message.seed);
         }
-        if (message.kind === "evidence") serverEvidence = message.evidence;
+        if (message.kind === "evidence") {
+          // Android samples the server at login. The later capacitor:// read counters
+          // belong to the iOS run and would misleadingly report false here.
+          const { clientDocumentReads, schemeCallback } = message.evidence;
+          serverEvidence = { clientDocumentReads, schemeCallback };
+        }
         if (message.kind === "failed") {
           clearTimeout(timer);
           reject(new Error("CSS seed failed"));
@@ -1193,7 +1198,6 @@ async function trustedRun(tlsDir) {
   async function pdfScenario() {
     // A new document with the CSP recorder installed before the first script. The viewer
     // is a different UID and receives no URI or bytes from adb.
-    await shell("run-as", SHARE_SENDER, "rm", "-f", "files/pdf-receipt.json");
     const path = `/drive/p/${Buffer.from(seed.pdf.resource).toString("base64url")}`;
     await navigate(path);
     const preview = `(() => {
@@ -1204,10 +1208,13 @@ async function trustedRun(tlsDir) {
     })()`;
     await poll("Drive PDF preview", () => app.evaluate(preview), 60000);
     const before = await markDocument();
-    await clickText(app, "Open PDF");
-    const selection = { tapped: false };
-    const receipt = await poll("external PDF viewer receipt", () =>
-      viewerReceipt(shell, selection),
+    lastWait = "isolate external PDF viewer";
+    report.pdfViewer = {};
+    const receipt = await androidViewerReceipt(
+      shell,
+      () => clickText(app, "Open PDF"),
+      poll,
+      report.pdfViewer,
     );
     await poll("Drive after external PDF viewer", () => app.evaluate(preview));
     const observed = await app.evaluate(`({
@@ -1307,7 +1314,7 @@ async function trustedRun(tlsDir) {
     report.status = "failed";
     process.exitCode = 1;
   } finally {
-    report.cleanup = { status: "passed" };
+    report.cleanup = { status: report.pdfViewer?.restored === false ? "failed" : "passed" };
     if (emulatorVerified) {
       if (report.status === "failed")
         await collectLogcat(serial, [seed?.account.email ?? "", seed?.account.password ?? ""]);

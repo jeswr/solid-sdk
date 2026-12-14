@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   Badge,
@@ -28,6 +29,7 @@ import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { TemplateLauncher } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { copyDocument } from "../editor/copy";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
 import { downloadDocument, rowExportJson } from "../editor/export-document";
@@ -58,7 +60,7 @@ export function DocumentList({ session }: { session: PodSession }) {
   const renameFocus = useDialogFocus(focusFallback);
   const store = useDocsStore(session);
   useEffect(() => {
-    document.title = "Documents · Docs · Solid Suite";
+    setDocumentTitle("Documents · Docs · Solid Suite");
   }, []);
   const router = useRouter();
   const params = useSearchParams();
