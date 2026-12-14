@@ -238,7 +238,8 @@ The aggregation rules are:
   runtime. `tokens` sums legacy scalar totals or `inputTokens + outputTokens`.
   The split counters sum only measured breakdowns; `tokenBreakdownCalls` reports
   how many calls supplied both. Missing counters contribute zero; inconsistent
-  or partial breakdowns, duplicate call IDs and unsafe integer sums reject.
+  or partial breakdowns and unsafe integer sums reject. Call IDs must be unique across
+  all retained records, including across task groups and when filtering to one task.
 - `toolCalls` takes the larger of each model's summary and its linked tool-call
   count, then adds standalone tool-call records. Link details with `modelCall`
   to avoid counting the same tools twice. A detail without a retained model call
