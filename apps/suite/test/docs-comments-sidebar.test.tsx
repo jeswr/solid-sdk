@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { Editor, EditorContent, getSchema } from "@tiptap/react";
-import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
+import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { DataFactory, Store } from "n3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -13,26 +14,32 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import userEvent from "../../../packages/suite-ui/node_modules/@testing-library/user-event";
 import { saveChat } from "../src/apps/chat/lib/model/io";
 import { ChatNode, NS } from "../src/apps/chat/lib/model/rdf";
 import {
   type CommentActions,
   CommentComposer,
   CommentsSidebar,
+  type MentionSearch,
 } from "../src/apps/docs/components/comments-sidebar";
 import { EditorMenubar } from "../src/apps/docs/components/editor-menubar";
 import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extensions";
 import type { DocumentPersistence } from "../src/apps/docs/editor/persistence";
 import { useDocumentComments } from "../src/apps/docs/hooks/use-document-comments";
-import { captureCommentAnchor } from "../src/apps/docs/lib/editor/comment-anchors";
-import { commentKey } from "../src/apps/docs/lib/editor/comment-decorations";
+import * as anchors from "../src/apps/docs/lib/editor/comment-anchors";
+import { commentKey, restoreCommentMarks } from "../src/apps/docs/lib/editor/comment-decorations";
 import {
   type CommentAnchor,
   type CommentThread,
   DocumentCommentStore,
 } from "../src/apps/docs/lib/model/comments";
 import { ResourceWriteError } from "../src/apps/docs/lib/model/errors";
+import { DocsStore } from "../src/apps/docs/lib/model/store";
+import * as commentAccess from "../src/apps/docs/lib/sharing/comment-access";
+import * as chips from "../src/components/chips";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const resource = "https://pod.example/docs/plan.ttl";
@@ -73,10 +80,11 @@ beforeEach(() => {
   });
   editor = new Editor({ extensions: editorExtensions(doc, fetch) });
   editor.commands.setTextSelection({ from: 8, to: 12 });
-  anchor = captureCommentAnchor(editor.state);
+  anchor = anchors.captureCommentAnchor(editor.state);
   const pod = createDemoPod({ root: "https://pod.example/", seed: [] });
   runtime = {
     doc,
+    store: new DocsStore("https://pod.example/", webId, pod.fetch),
     stored: { url: resource },
     online: true,
     readOnly: true,
@@ -128,8 +136,17 @@ it("shows profile names for comment authors and replies, retaining the WebID as 
   await saveChat(runtime.session.fetch, runtime.session.storageUrl, webId, profile, {
     ifNoneMatch: "*",
   });
+  const mentioned = "https://pod.example/bob#me";
+  const bob = new Store();
+  new ChatNode(mentioned, bob, DataFactory).setText(`${NS.FOAF}name`, "Bob Profile");
+  await saveChat(runtime.session.fetch, runtime.session.storageUrl, mentioned, bob, {
+    ifNoneMatch: "*",
+  });
   vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([
-    { ...thread, replies: [{ ...root, url: "reply", kind: "reply" }] },
+    {
+      root: { ...root, mentions: [mentioned] },
+      replies: [{ ...root, url: "reply", kind: "reply", mentions: [mentioned] }],
+    },
   ]);
   render(<Harness />);
   fireEvent.click(button("Comments, 0 open"));
@@ -140,6 +157,8 @@ it("shows profile names for comment authors and replies, retaining the WebID as 
   }
   expect(screen.getByRole("article").getAttribute("aria-label")).toBe("Alice Profile: word");
   expect(screen.queryByText(webId, { exact: true })).toBeNull();
+  const chips = await screen.findAllByText("@Bob Profile");
+  expect(chips.map((chip) => chip.title)).toEqual([mentioned, mentioned]);
 });
 it("creates, highlights and persists a comment on a read-only document; replies, edits, resolves and reopens", async () => {
   const view = render(<Harness />);
@@ -257,7 +276,8 @@ it("explains unsaved, offline and empty selection actions; reports permission an
   create.mockRestore();
   fireEvent.click(button("Comment"));
   await screen.findByText("Discuss");
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Comment saved");
+  expect(screen.queryByLabelText("Add comment")).toBeNull();
   fireEvent.click(button("Add comment"));
   fireEvent.click(button("Cancel"));
   const binding = vi.spyOn(editor.state.doc, "textBetween").mockImplementationOnce(() => {
@@ -268,6 +288,54 @@ it("explains unsaved, offline and empty selection actions; reports permission an
   binding.mockRestore();
   expect(screen.getByRole("alert").textContent).toBe("anchor failed");
 });
+it("checks a posted reply against the document and ignores warnings after sign-out", async () => {
+  let active = true;
+  runtime.session.active = () => active;
+  const pending = Promise.withResolvers<string>();
+  const posted = vi.spyOn(commentAccess, "afterCommentPosted").mockReturnValue(pending.promise);
+  const store = new DocumentCommentStore(
+    "https://pod.example/docs/plan/comments/",
+    resource,
+    runtime.session.fetch,
+  );
+  const parent = await store.create("Discuss", webId, anchor);
+  render(<Harness />);
+  fireEvent.click(button("Comments, 0 open"));
+  fireEvent.click(await screen.findByRole("button", { name: "Reply to thread" }));
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "Agreed" } });
+  fireEvent.click(button("Reply"));
+  await waitFor(() => expect(posted).toHaveBeenCalledOnce());
+  expect(posted.mock.calls[0]?.[1]).toBe(resource);
+  expect(posted.mock.calls[0]?.[2]).toMatchObject({ kind: "reply", target: parent.url });
+  active = false;
+  await act(async () => pending.resolve("Delivery failed"));
+  await screen.findByText("Agreed");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("prevents new comments and quote updates on a legacy read-only document", async () => {
+  runtime.stored = {
+    url: `${runtime.store.legacyContainer}plan.ttl`,
+  } as DocumentPersistence["stored"];
+  runtime.state = "saved";
+  runtime.lastSaved = 1;
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
+  const refresh = vi.spyOn(DocumentCommentStore.prototype, "refreshAnchor");
+  const view = render(<Harness />);
+  await screen.findByRole("button", { name: "Comments, 1 open" });
+  const add = button("Add comment");
+  expect(add.getAttribute("aria-disabled")).toBe("true");
+  expect(
+    document.getElementById(add.getAttribute("aria-describedby") as string)?.textContent,
+  ).toContain("This document is read-only.");
+  act(() => {
+    editor.commands.insertContentAt(10, "r");
+  });
+  runtime.lastSaved = 2;
+  view.rerender(<Harness />);
+  expect(refresh).not.toHaveBeenCalled();
+});
+
 it("refreshes on open, focus and visible polling, retains rows on failures, and ignores late results", async () => {
   const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
   const interval = vi.spyOn(window, "setInterval");
@@ -505,4 +573,293 @@ it("guards stale controller callbacks, overlapping actions and teardown, and ord
   hook.rerender({ target: editor });
   hook.unmount();
   expect(list).toHaveBeenCalled();
+});
+
+it("merges people with thread authors, excluding self and retaining authors when search fails", async () => {
+  const bob = "https://bob.example/#me";
+  const searchPeople = vi
+    .fn<ReturnType<typeof chips.useChipSearch>>()
+    .mockResolvedValueOnce([
+      { kind: "person", iri: bob, label: "Bob" },
+      { kind: "person", iri: webId, label: "Alice" },
+      { kind: "doc", iri: resource, label: "Plan" },
+      { kind: "person", iri: "https://carol.example/#me", label: "Carol" },
+    ])
+    .mockRejectedValueOnce(new Error("Contacts unavailable"));
+  vi.spyOn(chips, "useChipSearch").mockReturnValue(searchPeople);
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
+  const hook = renderHook(() => useDocumentComments(runtime, editor));
+  await act(async () => hook.result.current.toggle());
+  const search: MentionSearch = hook.result.current.sidebar?.props.search;
+  const { signal } = new AbortController();
+  expect(await search("", signal)).toEqual([
+    { webId: bob, displayName: "Bob" },
+    { webId: "https://carol.example/#me", displayName: "Carol" },
+  ]);
+  expect(await search("bob", signal)).toEqual([{ webId: bob, displayName: "bob.example" }]);
+  expect(searchPeople).toHaveBeenLastCalledWith("bob", signal);
+});
+
+it("ignores stale mention searches and clears suggestions only for a current failure", async () => {
+  const bob = { webId: "https://bob.example/#me", displayName: "Bob" };
+  const first = Promise.withResolvers<(typeof bob)[]>();
+  const second = Promise.withResolvers<(typeof bob)[]>();
+  const search = vi
+    .fn<MentionSearch>()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValueOnce([bob])
+    .mockRejectedValueOnce(new Error("Unavailable"))
+    .mockResolvedValue([bob]);
+  const submit = vi.fn().mockResolvedValue(true);
+  render(
+    <CommentComposer
+      label="Reply"
+      reason={undefined}
+      submit={submit}
+      cancel={vi.fn()}
+      search={search}
+    />,
+  );
+  const reply = screen.getByLabelText("Reply");
+  fireEvent.change(reply, { target: { value: "Review" } });
+  fireEvent.click(button("@ Mention"));
+  const picker = screen.getByRole("combobox", { name: "Mention people" });
+  const query = (value: string) => fireEvent.change(picker, { target: { value } });
+  query("b");
+  query("bo");
+  await screen.findByRole("option", { name: /Bob/ });
+  await act(async () => first.resolve([]));
+  expect(screen.getByRole("option", { name: /Bob/ })).toBeTruthy();
+  await act(async () => second.reject(new Error("Late failure")));
+  expect(screen.getByRole("option", { name: /Bob/ })).toBeTruthy();
+  query("bob");
+  await waitFor(() => expect(screen.queryByRole("option")).toBeNull());
+  query("b");
+  fireEvent.click(await screen.findByRole("option", { name: /Bob/ }));
+  fireEvent.click(button("Reply"));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith("Review", [bob.webId]));
+});
+
+it("opens PeoplePicker on @ and submits the selected WebID exactly once", async () => {
+  const submit = vi.fn().mockResolvedValue(true);
+  const bob = "https://bob.example/#me";
+  render(
+    <CommentComposer
+      label="Add comment"
+      reason={undefined}
+      submit={submit}
+      cancel={() => {}}
+      search={async () => [{ webId: bob, displayName: "Bob" }]}
+    />,
+  );
+  const composer = screen.getByLabelText("Add comment") as HTMLTextAreaElement;
+  fireEvent.change(composer, { target: { value: "Please review @" } });
+  expect(document.activeElement).toBe(composer);
+  expect(composer.value).toBe("Please review @");
+  expect(screen.getByText(/Mention picker opened/).getAttribute("aria-live")).toBe("polite");
+  expect(screen.getByText(/sends the document address/).textContent).toContain("do not grant");
+  const picker = screen.getByRole("combobox", { name: "Mention people" });
+  await userEvent.setup().tab();
+  expect(document.activeElement).toBe(picker);
+  fireEvent.change(picker, { target: { value: "Bob" } });
+  fireEvent.click(await screen.findByRole("option"));
+  expect(document.activeElement).toBe(composer);
+  expect(screen.queryByText(/Mention picker opened/)).toBeNull();
+  fireEvent.click(button("Comment"));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith("Please review", [bob]));
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it("leaves a literal @ in the comment if no person is selected", async () => {
+  const submit = vi.fn().mockResolvedValue(true);
+  render(
+    <CommentComposer
+      label="Reply"
+      reason={undefined}
+      submit={submit}
+      cancel={() => {}}
+      search={async () => []}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "Meet @" } });
+  fireEvent.click(button("Reply"));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith("Meet @"));
+});
+
+it("moves focus into the picker when opened with the mention button", async () => {
+  render(
+    <CommentComposer
+      label="Reply"
+      reason={undefined}
+      submit={vi.fn()}
+      cancel={() => {}}
+      search={async () => []}
+    />,
+  );
+  await userEvent.setup().click(button("@ Mention"));
+  expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Mention people" }));
+});
+
+it("decorates existing exact and fuzzy quotes without writing marks or refreshing a guessed selector", async () => {
+  runtime.readOnly = false;
+  runtime.state = "saved";
+  runtime.lastSaved = 1;
+  const fuzzy = { ...anchor, start: "!", end: "!", exact: "word aftex", suffix: "" };
+  const guessed = { ...root, url: "guessed", anchor: fuzzy };
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([
+    thread,
+    { root: guessed, replies: [] },
+  ]);
+  const refresh = vi.spyOn(DocumentCommentStore.prototype, "refreshAnchor");
+  const update = vi.fn();
+  runtime.doc.on("update", update);
+  const view = render(<Harness />);
+  await waitFor(() => expect(commentKey.getState(editor.state)?.comments).toHaveLength(2));
+  expect(editor.view.dom.querySelector('[data-comment-id="guessed"]')).toBeTruthy();
+  runtime.lastSaved = 2;
+  view.rerender(<Harness />);
+  expect(refresh).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+});
+
+async function editQuotedText() {
+  runtime.readOnly = false;
+  runtime.state = "saved";
+  runtime.lastSaved = 1;
+  const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
+  const view = render(<Harness />);
+  await act(async () => fireEvent.click(button("Comments, 0 open")));
+  await screen.findByText("Discuss");
+  act(() => {
+    editor.commands.insertContentAt(10, "r");
+  });
+  expect(editor.getText()).toBe("Before worrd after");
+  list.mockClear();
+  return {
+    list,
+    save() {
+      runtime.lastSaved++;
+      view.rerender(<Harness />);
+    },
+  };
+}
+
+it("skips unmappable quotes and stops writing if the session ends before the next save", async () => {
+  const { save } = await editQuotedText();
+  const update = vi.spyOn(DocumentCommentStore.prototype, "refreshAnchor");
+  const capture = vi.spyOn(anchors, "captureCommentAnchor").mockImplementationOnce(() => {
+    throw new Error("Binding replaced");
+  });
+  save();
+  expect(capture).toHaveBeenCalledOnce();
+  expect(update).not.toHaveBeenCalled();
+  runtime.session.active = () => false;
+  save();
+  expect(capture).toHaveBeenCalledTimes(2);
+  expect(update).not.toHaveBeenCalled();
+  expect(screen.getByText("Discuss")).toBeTruthy();
+});
+
+it.each([
+  "current",
+  "superseded",
+])("handles a failed quote update for a %s comment list", async (state) => {
+  const { list, save } = await editQuotedText();
+  const pending = Promise.withResolvers<void>();
+  const update = vi
+    .spyOn(DocumentCommentStore.prototype, "refreshAnchor")
+    .mockReturnValue(pending.promise);
+  save();
+  expect(update).toHaveBeenCalledWith(root, expect.objectContaining({ exact: "worrd" }), webId);
+  list.mockResolvedValue([{ root: { ...root, text: "New version" }, replies: [] }]);
+  if (state === "superseded") {
+    fireEvent.focus(window);
+    await screen.findByText("New version");
+  }
+  await act(async () => pending.reject(new Error("Comment changed")));
+  expect(list).toHaveBeenCalledOnce();
+  expect(screen.getByText("New version")).toBeTruthy();
+  if (state === "current")
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Document saved. A comment quote could not be updated.",
+    );
+  else expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("marks new overlapping annotations in Yjs and conditionally refreshes edited quotes after a snapshot", async () => {
+  runtime.readOnly = false;
+  runtime.state = "saved";
+  runtime.lastSaved = 1;
+  const store = new DocumentCommentStore(
+    "https://pod.example/docs/plan/comments/",
+    resource,
+    runtime.session.fetch,
+  );
+  const other = await store.create("Second", "https://bob.example/#me", anchor);
+  restoreCommentMarks(editor, [other]);
+  const view = render(<Harness />);
+  fireEvent.click(button("Add comment"));
+  fireEvent.change(screen.getByLabelText("Add comment"), { target: { value: "First" } });
+  fireEvent.click(button("Comment"));
+  await screen.findByText("First");
+  const own = (await store.list()).find(({ root }) => root.creator === webId)?.root;
+  if (!own) throw new Error("Expected the new comment to be stored");
+  const mark = (id: string) => ({ type: "comment", attrs: { id } });
+  await waitFor(() =>
+    expect(yDocToProsemirrorJSON(runtime.doc)).toMatchObject({
+      content: [
+        {
+          content: expect.arrayContaining([
+            expect.objectContaining({
+              text: "word",
+              marks: expect.arrayContaining([mark(own.url), mark(other.url)]),
+            }),
+          ]),
+        },
+      ],
+    }),
+  );
+  act(() => {
+    editor.commands.insertContentAt(10, "r");
+  });
+  expect(editor.getText()).toBe("Before worrd after");
+  expect((await store.list()).map(({ root }) => root.anchor?.exact)).toEqual(["word", "word"]);
+  runtime.lastSaved = 2;
+  view.rerender(<Harness />);
+  await waitFor(async () => {
+    const threads = await store.list();
+    expect(threads.find(({ root }) => root.url === own.url)?.root.anchor?.exact).toBe("worrd");
+    expect(threads.find(({ root }) => root.url === other.url)?.root.anchor?.exact).toBe("word");
+  });
+  await expect(store.refreshAnchor(own, anchor, webId)).rejects.toThrow(/changed/);
+  await expect(store.refreshAnchor(other, anchor, webId)).rejects.toThrow(/your own/);
+  view.unmount();
+  render(<Harness />);
+  await waitFor(() =>
+    expect(editor.view.dom.querySelector(".docs-comment-anchor")?.textContent).toBe("worrd"),
+  );
+  fireEvent.click(button("Comments, 2 open"));
+  const article = screen.getByText("First").closest("article") as HTMLElement;
+  fireEvent.click(within(article).getByRole("button", { name: "Comment options" }));
+  fireEvent.click(button("Delete"));
+  await screen.findByRole("button", { name: "Comments, 1 open" });
+  expect(anchors.markedRange(editor.state.doc, own.url)).toBeUndefined();
+  expect(anchors.markedRange(editor.state.doc, other.url)).toEqual({ from: 8, to: 13 });
+});
+
+it("does not truncate an annotation across a block that disallows comment marks", () => {
+  editor.commands.setContent({
+    type: "doc",
+    content: [
+      { type: "paragraph", content: [{ type: "text", text: "First" }] },
+      { type: "codeBlock", content: [{ type: "text", text: "Second" }] },
+    ],
+  });
+  editor.commands.setTextSelection({ from: 1, to: 14 });
+  const spanning = anchors.captureCommentAnchor(editor.state);
+  expect(spanning.exact).toBe("First\nSecond");
+  const previous = editor.getJSON();
+  restoreCommentMarks(editor, [{ ...root, anchor: spanning }]);
+  expect(editor.getJSON()).toEqual(previous);
 });

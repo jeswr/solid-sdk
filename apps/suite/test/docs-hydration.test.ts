@@ -251,6 +251,46 @@ it.each([
     mocks.runtime = null;
   }
 });
+it("offers copy recovery and keeps a retry available if saving fails", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  window.matchMedia = globalThis.matchMedia;
+  const doc = new Doc();
+  const session = { displayName: "Alice" } as PodSession;
+  const resolveAccessConflict = vi.fn().mockRejectedValueOnce(new Error("offline"));
+  mocks.runtime = {
+    doc,
+    session,
+    title: "Private draft",
+    readOnly: true,
+    online: true,
+    accessConflict: { url: "https://pod.test/docs/plan.ttl" },
+    resolveAccessConflict,
+  } as unknown as DocumentPersistence;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(createElement(DocumentEditor, { session, resource: undefined })),
+    );
+    const copy = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Save your changes as a copy",
+    );
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Private draft");
+    await act(async () => copy?.click());
+    expect(resolveAccessConflict).toHaveBeenCalledWith(true);
+    expect(host.textContent).toContain("still on this device");
+    expect(copy?.disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    doc.destroy();
+    mocks.runtime = null;
+  }
+});
 it("links the separate copy containing edits from a retired log", () => {
   const doc = new Doc();
   const session = {

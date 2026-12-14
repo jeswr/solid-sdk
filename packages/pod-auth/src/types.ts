@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { ResourceGrant } from "./grants.js";
 
 /** Structural key-value seam; values must support structured cloning, including CryptoKeys. */
@@ -29,9 +30,9 @@ export interface RefreshTokenGrant {
 /**
  * Where refresh tokens live instead of beside their DPoP key (MOB-P4 S12: a native app's platform
  * secure store). pod-auth then persists every session record without its refresh token, reads the
- * token only when a refresh needs it, and moves a token it finds in `storage.sessions` here before
- * deleting it there. Errors are never treated as a missing session: they propagate, and pod-auth
- * keeps the stored grant (a cancelled unlock leaves the user signed out but restorable). `get`
+ * token for refresh or revocation, and moves a token it finds in `storage.sessions` here before
+ * deleting it there. A read error during restore propagates and keeps the stored grant. A refused
+ * unlock during replacement defers retirement of the displaced grant until retry or logout. `get`
  * resolving `null` means the token is gone, so pod-auth discards that grant.
  */
 export interface RefreshTokenStore {
@@ -73,6 +74,12 @@ export interface PodAuthOptions {
    * IndexedDB). Omit it on the web: session records are then stored exactly as before.
    */
   refreshTokens?: RefreshTokenStore;
+  /**
+   * Reports local retirement of a displaced native grant without confirmed issuer
+   * revocation. Receives a fixed error without credential or response details.
+   * Observer failures do not affect the new login.
+   */
+  onError?: (error: Error) => void;
   /** Independent session/key/fence namespace. Keep this public identifier stable across restores. */
   sessionScope?: string;
   ui: {
@@ -246,7 +253,9 @@ export interface LoginOptions {
   /**
    * Requires a WebID hint. Authorizes interactively without redeeming any stored refresh credential,
    * for a grant of that account that persistently fails refresh (for example `invalid_client`). The
-   * new grant replaces it for that context; the old one stays catalogued for logout. Rejects with
+   * new grant replaces it for that context. With `refreshTokens`, replacing a stored grant requires
+   * a refresh token and retires the previous grant after publication. Other superseded grants
+   * stay catalogued for logout. Rejects with
    * `OwnershipChangedError` if the pointer or stored owner names another account, and guards
    * publication like `expectRemembered`.
    */

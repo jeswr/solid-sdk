@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
+import { useFormatters } from "@jeswr/suite-i18n/react";
 import type { CSSProperties } from "react";
 import { cn } from "../../lib/utils.js";
 import { Avatar, AvatarFallback, AvatarImage } from "../ui/avatar.js";
@@ -55,12 +57,6 @@ export type PresenceAvatarsProps = {
   className?: string;
 };
 
-const defaultLabels: Required<PresenceAvatarsLabels> = {
-  group: (count) => (count === 1 ? "1 person here" : `${count} people here`),
-  activity: (activity) => (activity === "editing" ? "editing" : "viewing"),
-  overflow: (count, names) => `and ${count} more: ${names.join(", ")}`,
-};
-
 /** FNV-1a over UTF-16 code units: stable across sessions and runtimes. */
 export function presenceHue(webId: string): PresenceHue {
   let hash = 0x811c9dc5;
@@ -110,23 +106,27 @@ export function PresenceAvatars({
   labels,
   className,
 }: PresenceAvatarsProps) {
+  const { t, list, number } = useFormatters();
   if (!Number.isSafeInteger(max) || max < 1)
     throw new RangeError("PresenceAvatars requires max to be a positive integer");
-  const copy = { ...defaultLabels, ...labels };
   const unique = uniquePeople(people);
   if (unique.length === 0) return null;
   const shown = unique.length > max ? unique.slice(0, max - 1) : unique;
   const hidden = unique.slice(shown.length);
   const hiddenNames = hidden.map((person) => person.name);
+  const names = list(hiddenNames);
   return (
     <ul
       className={cn("suite-presence", className)}
       data-size={size}
-      aria-label={copy.group(unique.length)}
+      aria-label={labels?.group?.(unique.length) ?? t("presence.group", { count: unique.length })}
     >
       {shown.map((person) => {
         const description = person.activity
-          ? `${person.name}, ${copy.activity(person.activity)}`
+          ? t("presence.person", {
+              name: person.name,
+              activity: labels?.activity?.(person.activity) ?? t(`presence.${person.activity}`),
+            })
           : person.name;
         return (
           <li
@@ -147,11 +147,14 @@ export function PresenceAvatars({
         );
       })}
       {hidden.length > 0 ? (
-        <li className="suite-presence-item suite-presence-overflow" title={hiddenNames.join(", ")}>
+        <li className="suite-presence-item suite-presence-overflow" title={names}>
           <span className="suite-presence-avatar" aria-hidden="true">
-            +{hidden.length}
+            +{number(hidden.length)}
           </span>
-          <span className="suite-sr-only">{copy.overflow(hidden.length, hiddenNames)}</span>
+          <span className="suite-sr-only">
+            {labels?.overflow?.(hidden.length, hiddenNames) ??
+              t("presence.overflow", { count: hidden.length, names })}
+          </span>
         </li>
       ) : null}
     </ul>

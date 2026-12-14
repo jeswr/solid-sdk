@@ -52,6 +52,7 @@ export function PersonChip({
     <span className={`inline-flex min-w-0 items-center gap-1.5 ${className}`} title={webId}>
       <PersonAvatar webId={webId} />
       <span className="truncate">{person?.name ?? webId}</span>
+      {person?.organization && <span className="truncate text-muted-foreground">{person.organization}</span>}
     </span>
   );
 }

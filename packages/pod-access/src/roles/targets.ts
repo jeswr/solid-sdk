@@ -1,4 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.3-Astra
+import type { StorageClient } from "@jeswr/storage-client";
+
 // Extracted from requests-solid approval.ts (Codex GPT-6) so every grant path shares one check.
 
 /**
@@ -108,23 +111,45 @@ function canonicalPath(target: string, pathname: string): string | undefined {
 /**
  * An advertised service endpoint in the form canonical targets are compared in: serialised, with
  * no query, fragment, path parameters or trailing slash, percent-encoded unreserved characters
- * decoded, and case folded. Compare with `foldTarget`.
+ * decoded, and case folded. Only for service comparisons, normalize separators and treat a
+ * whole ~ segment as an alias on either side. Leave actual resource identifiers intact.
  */
-export function endpointPrefix(endpoint: string): string {
+function endpointPrefix(endpoint: string): string {
   const url = new URL(endpoint);
   const path = url.pathname
-    .split("/")
-    .map((segment) => segment.replace(/;.*$/, ""))
-    .join("/")
+    .replace(/%(?:2f|5c)/gi, "/")
     .replace(/%([0-9a-f]{2})/gi, (encoded, hex: string) => {
       const char = String.fromCharCode(Number.parseInt(hex, 16));
       return /[A-Za-z0-9\-._~]/.test(char) ? char : encoded;
     })
-    .replace(/\/+$/, "");
-  return foldTarget(`${url.origin}${path}`);
+    .split("/")
+    .map((segment) => segment.replace(/;.*$/, ""))
+    .filter((segment) => segment && segment !== "~")
+    .map((segment) => `/${segment}`)
+    .join("");
+  return `${url.origin}${path}`.toUpperCase().toLowerCase();
 }
 
-/** Unicode case folding for comparing canonical targets with `endpointPrefix` results. */
-export function foldTarget(target: string): string {
-  return target.toUpperCase().toLowerCase();
+/**
+ * The storage's own access grant and request service endpoints, when advertised, as
+ * `endpointPrefix` forms (no query, fragment, path parameters or trailing slash; unreserved
+ * escapes decoded; case folded).
+ */
+export function reservedTargets(storage: StorageClient): string[] {
+  const out: string[] = [];
+  for (const kind of ["accessGrants", "accessRequests"] as const) {
+    const feature = storage.features[kind];
+    if (feature.state === "available" && feature.detail.endpoint !== undefined)
+      out.push(endpointPrefix(feature.detail.endpoint));
+  }
+  return out;
+}
+/**
+ * A service endpoint (with or without its trailing slash) or anything under it: a grant there
+ * could create or alter grants. Both sides use the same service spelling. Comparison is
+ * case-insensitive, as on case-insensitive backends.
+ */
+export function isReservedTarget(target: string, reserved: readonly string[]): boolean {
+  const lower = endpointPrefix(target);
+  return reserved.some((endpoint) => lower === endpoint || lower.startsWith(`${endpoint}/`));
 }

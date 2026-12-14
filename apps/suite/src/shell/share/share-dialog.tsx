@@ -224,7 +224,7 @@ function SharingContent({
 }: ShareDialogProps & { mobile: boolean; guard: SaveGuard; blocked: boolean }) {
   const id = useId();
   const { accountIds } = useDisplayPreferences();
-  const header = useRef<HTMLElement>(null);
+  const header = useRef<HTMLDivElement>(null);
   const saved = useRef(onSaved);
   saved.current = onSaved;
   const [announcement, setAnnouncement] = useState("");
@@ -484,7 +484,10 @@ function SharingContent({
   }
   return (
     <>
-      <header className={styles.header} ref={header}>
+      {/* Plain containers: a <header>/<footer> here is a second banner/contentinfo landmark,
+          and the page's own stays exposed while the modal is open (aria-hidden keeps any
+          ancestor of an aria-live region, such as the topbar's save status). */}
+      <div className={styles.header} ref={header}>
         <FileTypeIcon
           name={name}
           contentType={kind === "folder" ? "folder" : kind === "document" ? "pd:document" : ""}
@@ -495,7 +498,7 @@ function SharingContent({
             {state ? shareSubtitle(state) : error ? "Sharing unavailable" : "Loading sharing…"}
           </Description>
         </div>
-      </header>
+      </div>
       {(error || warning) && <p role="alert">{error || warning}</p>}
       {state?.pendingAccess && (
         <p className="text-sm text-muted-foreground" role="status">
@@ -870,7 +873,7 @@ function SharingContent({
           {additionalAction.label}
         </Button>
       )}
-      <footer className={styles.footer}>
+      <div className={styles.footer}>
         <Button
           variant="outline"
           onClick={async () => {
@@ -892,10 +895,11 @@ function SharingContent({
         <Button disabled={!!saving || blocked} onClick={() => onOpenChange(false)}>
           Done
         </Button>
-      </footer>
+      </div>
       {/* The dialog's own region, inside the modal: the page's region is inert while it is
-          open, so an Undo there could not be reached. */}
-      <Toaster id={SHARE_TOASTER} />
+          open, so an Undo there could not be reached. Its own label keeps the two
+          regions distinguishable. */}
+      <Toaster id={SHARE_TOASTER} containerAriaLabel="Sharing notifications" />
     </>
   );
 }

@@ -62,7 +62,7 @@ export function filterPeople(options: PersonOption[], query: string): PersonOpti
  * carries the richer label). Pure.
  */
 export function buildPeopleOptions(opts: {
-  contacts: { webId: string; name?: string; email?: string }[];
+  contacts: { webId: string; name?: string; email?: string; organization?: string }[];
   friends: string[];
 }): PersonOption[] {
   const byWebId = new Map<string, PersonOption>();
@@ -73,7 +73,7 @@ export function buildPeopleOptions(opts: {
       webId: c.webId,
       label: c.name?.trim() || c.webId,
       source: "contact",
-      detail: c.email,
+      detail: [c.organization, c.email].filter(Boolean).join(" · ") || undefined,
     });
   }
   for (const f of opts.friends) {

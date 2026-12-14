@@ -98,6 +98,26 @@ describe("listContainer", () => {
     expect(file?.modified).toBe("2026-01-02T03:04:05.000Z");
   });
 
+  it("reads CSS 7 plain-literal sizes and ignores non-numeric ones", async () => {
+    // CSS 7.2 serialises `posix:size "22"` without a numeric datatype.
+    const base = "https://a.example/issues/";
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        `@prefix ldp: <http://www.w3.org/ns/ldp#>.
+@prefix posix: <http://www.w3.org/ns/posix/stat#>.
+<${base}> a ldp:Container ; ldp:contains <${base}a.ttl>, <${base}b.ttl> .
+<${base}a.ttl> a ldp:Resource ; posix:size "22" .
+<${base}b.ttl> a ldp:Resource ; posix:size "large" .
+`,
+        { status: 200, headers: { "content-type": "text/turtle" } },
+      );
+    const items = await listContainer(base, fetchImpl);
+    expect(items.map((i) => [i.name, i.size])).toEqual([
+      ["a.ttl", 22],
+      ["b.ttl", undefined],
+    ]);
+  });
+
   it("appends a trailing slash to a container url that lacks one", async () => {
     let requested = "";
     const fetchImpl: typeof fetch = async (input) => {

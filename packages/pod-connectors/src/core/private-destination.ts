@@ -35,6 +35,7 @@ export function createSessionPrivateDestinationChecks(
     const scopedFetch = createPodScopedFetch(root, {
       fetch: signal ? abortableFetch(options.fetch, signal, true) : options.fetch,
     });
+    let discovered: StorageClient;
     try {
       const { storage } = await createPodClient({
         storage: root,
@@ -42,7 +43,7 @@ export function createSessionPrivateDestinationChecks(
         signal,
         capabilities: createMemoryCache(),
       });
-      return storage;
+      discovered = storage;
     } catch (error) {
       // Legacy Solid roots may expose WAC without a storage-description or Updates-Via link.
       if (!(error instanceof CapabilitiesError && error.code === "no-storage-link")) throw error;
@@ -57,6 +58,22 @@ export function createSessionPrivateDestinationChecks(
         throw error;
       return storage;
     }
+    // CSS can advertise storage discovery but return only CORS headers on OPTIONS.
+    // Fill in an unknown model only after examining the advertised access document.
+    // Preserve protocol and root so pod-access still checks both, plus the target policy.
+    if (
+      discovered.features.accessControl.state === "unknown" &&
+      (await accessModel({ fetch: scopedFetch, storage: root, signal })) === "wac"
+    ) {
+      return {
+        ...discovered,
+        features: {
+          ...discovered.features,
+          accessControl: { state: "available", evidence: "verified-wac", detail: { model: "wac" } },
+        },
+      };
+    }
+    return discovered;
   }
   return createOwnerOnlyDestinationChecks({
     podRoot: root,

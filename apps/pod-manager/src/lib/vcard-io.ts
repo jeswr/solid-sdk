@@ -3,7 +3,7 @@
  * vCard (RFC 6350) import/export for the Contacts app.
  *
  * **Why a focused in-repo (de)serialiser, not a dependency.** The fields the
- * Contacts app stores (`FN` / `EMAIL` / `TEL` / `NOTE`) are a small,
+ * Contacts app stores (`FN` / `ORG` / `EMAIL` / `TEL` / `NOTE`) are a small,
  * well-specified slice of RFC 6350. A hand-written parser/serialiser for *this
  * slice* — with correct line-unfolding and value-escaping — is smaller and
  * safer to review than pulling a general vCard library (and its transitive
@@ -161,6 +161,7 @@ function vcardBlock(contact: Contact): string[] {
   const family = parts.length > 1 ? parts[parts.length - 1] : "";
   const given = parts.length > 1 ? parts.slice(0, -1).join(" ") : parts[0] ?? "";
   lines.push(foldContentLine(`N:${escapeText(family)};${escapeText(given)};;;`));
+  if (contact.organization?.trim()) lines.push(foldContentLine(`ORG:${escapeText(contact.organization)}`));
   if (contact.email) lines.push(foldContentLine(`EMAIL:${escapeText(contact.email)}`));
   // vCard 4.0 TEL defaults to a URI value type; free-form numbers (with spaces)
   // are not valid URIs, so declare VALUE=text to keep them verbatim.
@@ -203,6 +204,9 @@ export function importVCard(text: string): Contact[] {
   let fn: string | undefined;
   let nFamily: string | undefined;
   let nGiven: string | undefined;
+  let seenOrg = false;
+  let organization: string | undefined;
+  let units: string | undefined;
   let email: string | undefined;
   let phone: string | undefined;
   let note: string | undefined;
@@ -217,7 +221,8 @@ export function importVCard(text: string): Contact[] {
       fn: (name ?? "").trim(),
       email,
       phone,
-      note,
+      organization,
+      note: [note, units].filter(Boolean).join("\n") || undefined,
     });
   };
 
@@ -232,7 +237,8 @@ export function importVCard(text: string): Contact[] {
 
     if (name === "BEGIN" && value.trim().toUpperCase() === "VCARD") {
       inCard = true;
-      fn = nFamily = nGiven = email = phone = note = undefined;
+      seenOrg = false;
+      fn = nFamily = nGiven = organization = units = email = phone = note = undefined;
       continue;
     }
     if (name === "END" && value.trim().toUpperCase() === "VCARD") {
@@ -251,6 +257,16 @@ export function importVCard(text: string): Contact[] {
         const segs = splitStructured(value);
         nFamily = unescapeText(segs[0] ?? "").trim() || undefined;
         nGiven = unescapeText(segs[1] ?? "").trim() || undefined;
+        break;
+      }
+      case "ORG": {
+        if (seenOrg) break;
+        seenOrg = true;
+        // Match the DAV bridge. Split before unescaping literal semicolons.
+        const [org, ...parts] = splitStructured(value).map((part) => unescapeText(part).trim());
+        organization = org || undefined;
+        const departments = parts.filter(Boolean).join(" — ");
+        if (departments) units = `Organization: ${departments}`;
         break;
       }
       case "EMAIL":

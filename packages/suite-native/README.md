@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # @jeswr/suite-native
 
@@ -164,12 +165,16 @@ because pod-auth wraps storage errors.
 
 Known limits (tracked for follow-up):
 
-- **The 32-key cap counts grants (review N1, sst-06gd).** Each grant has its own key, and
-  pod-auth keeps a superseded grant (and so its key) until logout. After about 30
-  reauthorizations without signing out (fewer with several accounts), a new grant's `set` fails
-  with `full` after its code was redeemed, so that login fails until the user signs out of the
-  account. Rotations of existing keys still succeed at the cap. The fix belongs in pod-auth:
-  revoke and delete a superseded grant once its replacement is committed.
+- **The 32-key cap counts grants (sst-06gd).** Each in-flight replacement needs a free key.
+  With `refreshTokens`, pod-auth saves the replacement before retiring the old grant for that
+  login context. A full store rejects a new grant but keeps the old one usable. Rotation can
+  update an existing key at the cap. Revoking the old grant can prompt for unlock. Only a 400 or
+  401 with OAuth JSON `invalid_client`, `invalid_grant` or `unauthorized_client` permits deletion
+  after an issuer refusal. pod-auth reports unconfirmed local retirement through `onError`.
+  Rate limits, empty error responses and timeouts remain retryable.
+  If cleanup fails or unlock is refused, the new login remains usable. The next reauthorization retries
+  deferred cleanup before requesting another code. Logout still sees outstanding grants,
+  including legacy grants and other login contexts. No bridge methods or key formats change.
 - **Signing out may prompt for an unlock (review L6).** To revoke a grant at the issuer, logout
   must read its token. On a cold, locked app, "Sign out" therefore shows Face ID or the
   fingerprint prompt. pod-auth purges a grant whose read is refused without revoking it, so the

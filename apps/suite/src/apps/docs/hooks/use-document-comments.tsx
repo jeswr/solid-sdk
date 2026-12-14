@@ -1,16 +1,27 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { docContainerUrls } from "@jeswr/solid-docs/layout";
 import { toast } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CommentsControls, CommentsSidebar } from "../components/comments-sidebar";
+import { useChipSearch } from "@/components/chips";
+import { useSuiteEnvironment } from "@/shell/environment";
+import {
+  CommentsControls,
+  CommentsSidebar,
+  type MentionSearch,
+} from "../components/comments-sidebar";
 import { documentScopedFetch } from "../editor/document-fetch";
 import type { DocumentPersistence } from "../editor/persistence";
 import { captureCommentAnchor, resolveCommentAnchor } from "../lib/editor/comment-anchors";
-import { commentKey } from "../lib/editor/comment-decorations";
+import {
+  commentKey,
+  removeCommentMark,
+  restoreCommentMarks,
+} from "../lib/editor/comment-decorations";
 import {
   adjacentComment,
   type CommentFilter,
@@ -27,10 +38,23 @@ import {
   type DocumentComment,
   DocumentCommentStore,
 } from "../lib/model/comments";
+import { afterCommentPosted, controlsDocument } from "../lib/sharing/comment-access";
 import { useCommentAuthors } from "./use-comment-authors";
 
 export function useDocumentComments(runtime: DocumentPersistence, editor: Editor | null) {
   const resource = runtime.stored?.url;
+  const { SUITE_TEST_CAPS } = useSuiteEnvironment();
+  const searchPeople = useChipSearch(runtime.session, true);
+  const canManage = useCallback(
+    async (actor: string) =>
+      !!resource &&
+      actor === runtime.session.webId &&
+      controlsDocument(resource, {
+        ...runtime.session,
+        fetch: documentScopedFetch(runtime.session, () => resource),
+      }).catch(() => false),
+    [resource, runtime.session],
+  );
   const store = useMemo(
     () =>
       resource
@@ -38,11 +62,24 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
             docContainerUrls(resource).comments,
             resource,
             documentScopedFetch(runtime.session, () => resource),
+            canManage,
           )
         : undefined,
-    [resource, runtime.session],
+    [resource, runtime.session, canManage],
   );
   const [open, setOpen] = useState(false);
+  const [owner, setOwner] = useState(false);
+  useEffect(() => {
+    let current = true;
+    setOwner(false);
+    if (open && runtime.online && runtime.session.mode !== "demo")
+      void canManage(runtime.session.webId).then((result) => {
+        if (current) setOwner(result);
+      });
+    return () => {
+      current = false;
+    };
+  }, [canManage, open, runtime.session, runtime.online]);
   const [threads, setThreads] = useState<CommentThread[]>([]);
   const authorName = useCommentAuthors(runtime.session, threads);
   const [active, setActive] = useState<string>();
@@ -58,7 +95,34 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   const origin = useRef<HTMLElement | null>(null);
   const pending = useRef(false);
   const request = useRef(0);
-  const reason = commentDisabledReason(!!resource, runtime.online);
+  const reason =
+    runtime.trashed ||
+    (runtime.readOnly && runtime.store && resource?.startsWith(runtime.store.legacyContainer))
+      ? "This document is read-only."
+      : commentDisabledReason(!!resource, runtime.online);
+  const search = useCallback<MentionSearch>(
+    async (query, signal) => {
+      const matches = await searchPeople(query, signal).catch(() => []);
+      const people = new Map(
+        threads
+          .flatMap(({ root, replies }) => [root, ...replies])
+          .map(({ creator }) => [creator, authorName(creator)]),
+      );
+      for (const ref of matches) if (ref.kind === "person") people.set(ref.iri, ref.label);
+      people.delete(runtime.session.webId);
+      return Array.from(people, ([webId, displayName]) => ({ webId, displayName }));
+    },
+    [threads, searchPeople, authorName, runtime.session],
+  );
+  const posted = async (documentUrl: string, comment: DocumentComment) => {
+    const warning = await afterCommentPosted(
+      { ...runtime.session, fetch: documentScopedFetch(runtime.session, () => documentUrl) },
+      documentUrl,
+      comment,
+      SUITE_TEST_CAPS.notifyAgents !== false && runtime.notifyAgents,
+    );
+    if (warning && runtime.session.active?.() !== false) setError(warning);
+  };
   const selectionReason =
     reason ??
     (!editor ||
@@ -71,7 +135,9 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     if (!store || !editor) return;
     try {
       const rows = await store.list((comment) =>
-        comment.anchor ? resolveCommentAnchor(editor.state, comment.anchor)?.from : undefined,
+        comment.anchor
+          ? resolveCommentAnchor(editor.state, comment.anchor, comment.url)?.from
+          : undefined,
       );
       if (sequence === request.current) {
         setThreads(rows);
@@ -104,6 +170,49 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
       request.current++;
     };
   }, [open, refresh]);
+  const writable =
+    !!editor && !editor.isDestroyed && editor.isEditable && !runtime.readOnly && !reason;
+
+  // Refresh only the author's changed selectors, against the ETags that
+  // produced the current highlights. A concurrent annotation edit wins.
+  const saved = useRef(runtime.lastSaved);
+  useEffect(() => {
+    if (runtime.state !== "saved" || saved.current === runtime.lastSaved || pending.current) return;
+    saved.current = runtime.lastSaved;
+    if (!writable || !store || !editor || editor.isDestroyed) return;
+    const actor = runtime.session.webId;
+    const state = editor.state;
+    const changes = threads.flatMap(({ root }) => {
+      if (!root.anchor || root.creator !== actor || root.resolved) return [];
+      const range = resolveCommentAnchor(state, root.anchor, root.url, false);
+      if (
+        !range ||
+        state.doc.textBetween(range.from, range.to, "\n", "\ufffc") === root.anchor.exact
+      )
+        return [];
+      try {
+        return [{ root, anchor: captureCommentAnchor(state, range) }];
+      } catch {
+        // A binding being replaced on navigation can no longer map this selection.
+        return [];
+      }
+    });
+    if (!changes.length) return;
+    const current = request.current;
+    void (async () => {
+      for (const { root, anchor } of changes) {
+        if (editor.isDestroyed || runtime.session.active?.() === false) return;
+        try {
+          await store.refreshAnchor(root, anchor, actor);
+        } catch {
+          if (current === request.current)
+            setError("Document saved. A comment quote could not be updated.");
+        }
+      }
+      if (current === request.current) await refresh();
+    })();
+  }, [runtime, runtime.lastSaved, runtime.state, writable, store, threads, editor, refresh]);
+
   const activate = useCallback((url: string) => {
     setActive(url);
     setFocusRequest({ url });
@@ -111,7 +220,8 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   }, []);
   const reveal = useCallback(
     (comment: DocumentComment) => {
-      const range = editor && comment.anchor && resolveCommentAnchor(editor.state, comment.anchor);
+      const range =
+        editor && comment.anchor && resolveCommentAnchor(editor.state, comment.anchor, comment.url);
       if (!range) return false;
       editor.commands.setTextSelection(range);
       editor.commands.scrollIntoView();
@@ -143,7 +253,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   const anchors = new Map<DocumentComment, number>();
   if (editor)
     for (const { root } of threads) {
-      const range = root.anchor && resolveCommentAnchor(editor.state, root.anchor);
+      const range = root.anchor && resolveCommentAnchor(editor.state, root.anchor, root.url);
       if (range) anchors.set(root, range.from);
     }
   const position = (comment: DocumentComment) => anchors.get(comment) ?? Number.MAX_SAFE_INTEGER;
@@ -280,19 +390,49 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
         select={select}
         close={close}
         cancel={cancel}
-        create={(text) =>
+        search={search}
+        create={(text, mentions) =>
           act(async (current) => {
             if (!composer || !editor) return;
             // Retain the captured Yjs positions while typing in the sidebar.
-            const root = await current.create(text, runtime.session.webId, composer);
+            const root = await current.create(
+              text,
+              runtime.session.webId,
+              composer,
+              undefined,
+              mentions,
+            );
+            // Only this client's successful selection-based post may add a
+            // shared mark. Opening the sidebar must never edit the document.
+            if (writable && !runtime.readOnly && !editor.isDestroyed && editor.isEditable)
+              restoreCommentMarks(editor, [root]);
+            await posted(current.document, root);
             setActive(root.url);
           })
         }
         actions={{
-          reply: (root, text) => act((current) => current.reply(root, text, runtime.session.webId)),
+          owner,
+          reply: (root, text, mentions) =>
+            act(async (current) =>
+              posted(
+                current.document,
+                await current.reply(root, text, runtime.session.webId, undefined, mentions),
+              ),
+            ),
           edit: (comment, text) =>
             act((current) => current.edit(comment, text, runtime.session.webId)),
-          delete: (comment) => act((current) => current.delete(comment, runtime.session.webId)),
+          delete: (comment) =>
+            act(async (current) => {
+              const result = await current.delete(comment, runtime.session.webId);
+              if (
+                result === "removed" &&
+                comment.kind === "root" &&
+                writable &&
+                editor &&
+                !editor.isDestroyed
+              )
+                removeCommentMark(editor, comment.url);
+            }),
           resolve: (root, resolved) =>
             act((current) => current.setResolved(root, resolved, runtime.session.webId)),
           copyLink: (root) => void copyLink(root),

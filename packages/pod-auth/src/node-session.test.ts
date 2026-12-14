@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { createHash } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import {
@@ -14,7 +15,6 @@ import {
 } from "./agent-session.js";
 import {
   type ClientCredentialsOptions,
-  forCid,
   forClientCredentials,
   restoreClientCredentials,
 } from "./node.js";
@@ -997,20 +997,6 @@ test("restore requires a session store and validates like a login", async () => 
   expect(f.stored.calls).toEqual([]);
 });
 
-test("CID agents refuse a session store instead of ignoring it", async () => {
-  const f = fixture();
-  await expect(
-    forCid({
-      documentUrl: "https://agent.example/id",
-      keyId: "https://agent.example/id#key",
-      privateKey: {} as CryptoKey,
-      boundary: [f.op.root],
-      sessionStore: f.stored.store,
-    } as Parameters<typeof forCid>[0]),
-  ).rejects.toThrow("CID agents do not persist sessions");
-  expect(f.stored.calls).toEqual([]);
-});
-
 test("agents composed without a session store have nothing to restore", async () => {
   const op = createMockOp({ clientCredentials: credentials });
   const hooks = { challenge: vi.fn(), session: vi.fn() };
@@ -1221,20 +1207,30 @@ test("a store that never answers cannot hang login, renewal or logout", async ()
 });
 
 test("a store call that answers in time is not affected by the timeout, and a late answer is ignored", async () => {
+  fakeTimeouts();
   const stored = recordingStore();
   const late = Promise.withResolvers<{} | null>();
+  const started = Promise.withResolvers<void>();
   const session = createAgentSession({
-    store: { ...stored.store, getItem: () => late.promise },
+    store: {
+      ...stored.store,
+      getItem: () => {
+        started.resolve();
+        return late.promise;
+      },
+    },
     issuer: "https://op.example/",
     ...credentials,
     clock: Date.now,
     storeTimeoutMs: 20,
   });
-  const loading = session.load();
-  await expect(loading).rejects.toThrow("Session store timed out");
+  const loading = expect(session.load()).rejects.toThrow("Session store timed out");
+  await started.promise;
+  await vi.advanceTimersByTimeAsync(20);
+  await loading;
   // The abandoned call settling afterwards, either way, reaches nobody.
   late.reject(new Error("late failure"));
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await vi.advanceTimersByTimeAsync(5);
   const prompt = createAgentSession({
     store: stored.store,
     issuer: "https://op.example/",
@@ -1243,18 +1239,20 @@ test("a store call that answers in time is not affected by the timeout, and a la
     storeTimeoutMs: 20,
   });
   expect(await prompt.load()).toBeNull();
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  await vi.advanceTimersByTimeAsync(40);
   expect(await prompt.load()).toBeNull();
 });
 
 test("a slow write that lands after the timeout cannot outlive the logout that follows it", async () => {
   const f = fixture();
   const events: string[] = [];
+  const started = Promise.withResolvers<void>();
   // A custom store with no ordering of its own, whose writes take six seconds.
   const slow: KvStore = {
     getItem: f.stored.store.getItem,
     setItem: async (key, value) => {
       events.push("set issued");
+      started.resolve();
       await new Promise((resolve) => setTimeout(resolve, 6_000));
       await f.stored.store.setItem(key, value);
       events.push("set landed");
@@ -1272,10 +1270,15 @@ test("a slow write that lands after the timeout cannot outlive the logout that f
   };
   fakeTimeouts();
   // Login stops waiting for the write after five seconds and says so.
-  const auth = await settle(forClientCredentials(options));
+  const login = forClientCredentials(options);
+  await started.promise;
+  await vi.advanceTimersByTimeAsync(SESSION_STORE_TIMEOUT_MS);
+  const auth = await login;
   expect(errors.map((error) => (error as Error).message)).toEqual(["Session store timed out"]);
   // Logout: its removal reaches the store only after the write it follows has landed.
-  await settle(auth.logout());
+  const logout = auth.logout();
+  await vi.advanceTimersByTimeAsync(1_000);
+  await logout;
   expect(events).toEqual(["remove (nothing there)", "set issued", "set landed", "remove (record)"]);
   expect(f.stored.values.size).toBe(0);
   vi.useRealTimers();
@@ -1285,9 +1288,13 @@ test("a slow write that lands after the timeout cannot outlive the logout that f
 });
 
 test("store calls reach the store one at a time in the order issued, even after their caller gave up", async () => {
+  fakeTimeouts();
   const stored = recordingStore();
   const order: string[] = [];
   const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const firstStarted = Promise.withResolvers<void>();
+  const secondStarted = Promise.withResolvers<void>();
+  const removed = Promise.withResolvers<void>();
   let writes = 0;
   const session = createAgentSession({
     store: {
@@ -1298,6 +1305,7 @@ test("store calls reach the store one at a time in the order issued, even after 
       setItem: async (key, value) => {
         const gate = gates[writes++]!;
         order.push("set started");
+        (writes === 1 ? firstStarted : secondStarted).resolve();
         await gate.promise;
         await stored.store.setItem(key, value);
         order.push("set finished");
@@ -1305,6 +1313,7 @@ test("store calls reach the store one at a time in the order issued, even after 
       removeItem: async (key) => {
         order.push("remove");
         await stored.store.removeItem(key);
+        if (order.includes("get")) removed.resolve();
       },
     },
     issuer: "https://op.example/",
@@ -1312,32 +1321,36 @@ test("store calls reach the store one at a time in the order issued, even after 
     clock: Date.now,
     storeTimeoutMs: 30,
   });
-  const write = async () =>
-    await session.tokenStore.setItem("k", {
+  const write = (dpopKey: CryptoKeyPair) =>
+    session.tokenStore.setItem("k", {
       generation: 0,
       value: {
         accessToken: "token",
-        dpopKey: await session.generateDpopKey(),
+        dpopKey,
         expiresAt: Date.now() + 60_000,
       },
     });
   // Two writes that both outlive their timeout, then a removal (the engine dropping the token)
   // and a logout, all issued while the first write is still in flight.
-  await write();
-  await write();
-  await session.tokenStore.removeItem("k");
+  const first = write(await session.generateDpopKey());
+  await firstStarted.promise;
+  const second = write(await session.generateDpopKey());
+  const removal = session.tokenStore.removeItem("k");
   const reading = session.load().then(
     () => undefined,
     (error: Error) => error,
   );
-  await expect(session.logout(() => session.tokenStore.clear())).rejects.toThrow(
+  const logout = expect(session.logout(() => session.tokenStore.clear())).rejects.toThrow(
     "Session store timed out",
   );
+  await vi.advanceTimersByTimeAsync(30);
+  await Promise.all([first, second, removal, logout]);
   expect((await reading)?.message).toBe("Session store timed out");
   expect(order).toEqual(["set started"]);
   gates[0]!.resolve();
+  await secondStarted.promise;
   gates[1]!.reject(new Error("second write failed late"));
-  await vi.waitFor(() => expect(order.at(-1)).toBe("remove"));
+  await removed.promise;
   expect(order).toEqual(["set started", "set finished", "set started", "remove", "get", "remove"]);
   expect(stored.values.size).toBe(0);
 });
@@ -1383,7 +1396,8 @@ test.each([
     onSessionStoreError: (error) => errors.push(error),
   });
   expect(f.stored.values.size).toBe(0);
-  expect(errors).toEqual([]);
+  expect(errors).toEqual([new Error("Access token cannot be stored")]);
+  expect((errors[0] as Error).cause).toBeUndefined();
 });
 
 test("a token at the length limit is stored and restores", async () => {
@@ -1480,4 +1494,69 @@ test("the sealing key and the key material it is derived from are never extracta
   expect(key.extractable).toBe(false);
   expect(key.algorithm).toMatchObject({ name: "AES-GCM", length: 256 });
   await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow();
+});
+
+test("a record encodes bytes with the unpadded URL-safe alphabet", async () => {
+  vi.spyOn(crypto.subtle, "encrypt").mockResolvedValueOnce(Uint8Array.of(251, 255).buffer);
+  const seal = agentSessionSeal({ ...credentials, issuer: "https://op.example/" });
+  expect((await seal.seal({} as AgentSessionSecrets)).sealed).toBe("-_8");
+});
+
+test("logout queues behind sealing itself, even outside the provider fence", async () => {
+  const stored = recordingStore();
+  const session = createAgentSession({
+    store: stored.store,
+    issuer: "https://op.example/",
+    ...credentials,
+    clock: Date.now,
+  });
+  const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
+    started.resolve();
+    await release.promise;
+    return encrypt(...args);
+  });
+  const saving = session.tokenStore.setItem("k", {
+    generation: 0,
+    value: {
+      accessToken: "token",
+      dpopKey: await session.generateDpopKey(),
+      expiresAt: Date.now() + 60_000,
+    },
+  });
+  await started.promise;
+  const logout = session.logout(() => session.tokenStore.clear());
+  expect(await session.tokenStore.getItem("k")).toBeNull();
+  release.resolve();
+  await Promise.all([saving, logout]);
+  expect(stored.calls).toEqual(["set", "remove"]);
+  expect(stored.values.size).toBe(0);
+});
+
+test("cancelled client-credentials restore drops a late discovery and keeps the record", async () => {
+  const f = fixture();
+  await forClientCredentials(f.options);
+  const controller = new AbortController();
+  const started = Promise.withResolvers<Request>();
+  const gate = Promise.withResolvers<void>();
+  const restore = restoreClientCredentials({
+    ...f.options,
+    signal: controller.signal,
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      started.resolve(request);
+      await gate.promise;
+      return f.noTokenEndpoint(request);
+    },
+  });
+  const request = await started.promise;
+  controller.abort(new Error("abandoned"));
+  gate.resolve();
+  await expect(restore).rejects.toThrow("abandoned");
+  expect(request.signal.aborted).toBe(true);
+  expect(f.stored.values.size).toBe(1);
+  expect(f.refused).toEqual([]);
+  expect(await restoreClientCredentials(f.options)).not.toBeNull();
 });

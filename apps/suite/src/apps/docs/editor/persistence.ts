@@ -43,6 +43,7 @@ import {
   sameIncarnation,
 } from "../lib/model/incarnation";
 import { DocumentVersionStore } from "../lib/model/versions";
+import { CollaborativeProvider, documentServices, type Services } from "./collaboration";
 import { copyDocument } from "./copy";
 import { documentScopedFetch } from "./document-fetch";
 import { draftMirrorName, withDraftLock } from "./drafts";
@@ -82,7 +83,14 @@ export class DocumentPersistence {
   private mirrorGeneration = 0;
   readonly store: DocsStore;
   local: IndexeddbPersistence | undefined;
-  provider: SolidPersistence | undefined;
+  provider: SolidPersistence | CollaborativeProvider | undefined;
+  private services?: Services;
+  get notifyAgents() {
+    return this.services?.notifyAgents ?? false;
+  }
+  get collaboration() {
+    return this.provider instanceof CollaborativeProvider ? this.provider : undefined;
+  }
   stored: StoredDocument | undefined;
   private readonly addedMentions = new Map<string, ChipRef>();
   private titleState: TitleState | undefined;
@@ -92,6 +100,8 @@ export class DocumentPersistence {
   state: SaveState = "saving";
   lastSaved = Date.now();
   conflict: TitleConflictError | undefined;
+  /** Keep the server snapshot separate until the user handles the local draft. */
+  accessConflict: StoredDocument | undefined;
   readOnly = false;
   online = true;
   trashed = false;
@@ -143,6 +153,7 @@ export class DocumentPersistence {
   constructor(
     readonly session: PodSession,
     readonly draftId: string = crypto.randomUUID(),
+    private readonly capabilities?: Parameters<typeof documentServices>[1],
   ) {
     const keepaliveFetch: typeof fetch = (input, init) => {
       const body = init?.body;
@@ -178,6 +189,7 @@ export class DocumentPersistence {
       channel.onmessage = () => {
         if (
           !this.opened ||
+          this.readOnly ||
           this.stopped ||
           (mirror !== this.local && !this.previousMirrors.has(mirror))
         )
@@ -279,7 +291,7 @@ export class DocumentPersistence {
           },
           () => generation === this.mirrorGeneration,
           undefined,
-          encodeStateAsUpdate(this.doc),
+          { localUpdate: encodeStateAsUpdate(this.doc) },
         ),
       );
     } catch (error) {
@@ -306,7 +318,7 @@ export class DocumentPersistence {
     if (edit && !this.stopped && generation === this.mirrorGeneration && this.local)
       this.mirrorChannels.get(this.local)?.postMessage(null);
   }
-  private async clearPending(title: string, confirmed: Uint8Array) {
+  private async clearPending(title: string, confirmed: Uint8Array, copiedInstead = false) {
     const generation = this.mirrorGeneration;
     let cleared = await this.withMirror((mirror) =>
       updateMirrorMetadata(
@@ -319,6 +331,7 @@ export class DocumentPersistence {
         },
         () => generation === this.mirrorGeneration,
         confirmed,
+        { copiedInstead },
       ),
     );
     for (const mirror of this.previousMirrors) {
@@ -337,6 +350,7 @@ export class DocumentPersistence {
         },
         () => generation === this.mirrorGeneration,
         confirmed,
+        { copiedInstead },
       );
       if (acknowledged) {
         if (mirror === this.draftMirror) this.draftMirror = undefined;
@@ -403,13 +417,44 @@ export class DocumentPersistence {
     return incarnationMirror(
       { url, data: { instanceId: this.stored?.data.instanceId } },
       container,
+      this.session.webId,
     );
+  }
+  private accountMirror(url: string) {
+    return `suite.docs.root:${JSON.stringify([this.session.webId, url])}`;
+  }
+  /** Old chains were keyed only by URL. Inspect them on a detached Doc and
+   * adopt only generations whose cached metadata names this WebID and URL. */
+  private async legacyMirror(url: string) {
+    const seen = new Set<string>();
+    let name = url;
+    while (!seen.has(name)) {
+      seen.add(name);
+      const probe = new Doc();
+      const legacy = new IndexeddbPersistence(name, probe);
+      try {
+        await legacy.whenSynced;
+        const cached = this.parseMetadata<{ webId: string; document: StoredDocument }>(
+          await legacy.get("stored"),
+        );
+        if (cached) {
+          if (cached.webId !== this.session.webId || cached.document?.url !== url) return;
+          if (await legacy.get("pending")) return name;
+        }
+        const next: unknown = await legacy.get("nextMirror");
+        if (typeof next !== "string") return cached ? name : undefined;
+        name = next;
+      } finally {
+        await legacy.destroy();
+        probe.destroy();
+      }
+    }
   }
   private async linkMirror(url: string, target: string) {
     // Keep a forward chain so offline reopens can find each generation. Stop
     // at pending edits when opening, before following a retired mirror's link.
     const seen = new Set<string>();
-    let name = url;
+    let name = this.accountMirror(url);
     while (name !== target && !seen.has(name)) {
       seen.add(name);
       const doc = new Doc();
@@ -435,7 +480,7 @@ export class DocumentPersistence {
     if (!(await this.metadata("stored"))) return;
     const url = this.stored.url;
     const seen = new Set<string>();
-    const names = [url];
+    const names = [this.accountMirror(url)];
     // A retired tab can write after recovery has finished. Walk the durable
     // forward chain on every publisher, even when no broadcast reached us.
     for (const name of names) {
@@ -461,6 +506,7 @@ export class DocumentPersistence {
         const recovery = new DocumentPersistence(this.session);
         try {
           await recovery.open(url);
+          if (recovery.accessConflict) throw new Error("This document is read-only");
           if (recovery.conflict) throw recovery.conflict;
           if (recovery.recoveredCopy) {
             this.recoveredCopy = recovery.recoveredCopy;
@@ -559,7 +605,9 @@ export class DocumentPersistence {
               : title === this.pendingEdit?.baseTitle
                 ? null
                 : title,
-          remote: this.stored?.data.title ?? title,
+          // A separate recovery copy follows the durable draft title even
+          // if the original was renamed after the edit.
+          remote: this.accessConflict ? title : (this.stored?.data.title ?? title),
           sequence: (this.titleState?.sequence ?? 0) + 1,
         };
         this.title = mergeTitle(this.titleState).title;
@@ -582,7 +630,12 @@ export class DocumentPersistence {
       const source = this.stored ?? remote;
       const json = yDocToProsemirrorJSON(this.doc) as JSONContent;
       const confirmed = encodeStateAsUpdate(this.doc);
-      const prior = this.pendingRecovery;
+      // A reservation carries its title. A late rename needs a new copy or
+      // we would acknowledge an intent that the first copy never included.
+      const prior =
+        this.accessConflict && this.pendingRecovery?.title !== this.title
+          ? undefined
+          : this.pendingRecovery;
       this.pendingRecovery = {
         key: prior?.key ?? `recovery:${this.pendingEdit?.owner ?? this.editOwner}`,
         title: this.title,
@@ -626,7 +679,7 @@ export class DocumentPersistence {
         continue;
       // Compare the persisted updates and clear the marker in one transaction;
       // a closed tab's late write must stay pending until it too is recovered.
-      if (!(await this.clearPending(this.title, confirmed))) {
+      if (!(await this.clearPending(this.title, confirmed, !!this.accessConflict))) {
         await this.readPending();
         continue;
       }
@@ -645,6 +698,7 @@ export class DocumentPersistence {
     const targetMirror = incarnationMirror(
       remote,
       remote.data.updateLog ?? docContainerUrls(remote.url).updateLog,
+      this.session.webId,
     );
     this.switchingLog = true;
     this.notify();
@@ -676,7 +730,7 @@ export class DocumentPersistence {
       await this.local.whenSynced;
       await this.readPending();
       this.checkTitleConflict();
-      this.attachProvider(this.updateContainer(), false);
+      await this.attachProvider(this.updateContainer(), false);
       await this.provider?.whenSynced;
       if (this.providerError) throw this.providerError;
       this.recordIdentity();
@@ -700,14 +754,27 @@ export class DocumentPersistence {
     if (stored.data.instanceId || stored.url.startsWith(this.store.legacyContainer)) return stored;
     return this.store.claimIdentity(stored, undefined, { requireHistory: true, recover });
   }
-  async open(url?: string, recover = false) {
+  async open(url?: string, recover = false): Promise<void> {
     this.assertActive();
+    // Snapshot repair would write to the original. If access has dropped,
+    // inspect the account's mirror and offer recovery to a separate document.
+    const repairTarget = recover && url ? await this.store.read(url) : undefined;
+    this.assertActive();
+    if (recover && url && !repairTarget) throw new Error("not-found");
+    if (repairTarget?.readOnly) recover = false;
     let pending: unknown;
     let cached: { webId: string; document: StoredDocument } | undefined;
     if (!recover || !url) {
-      this.local = this.createMirror(url ?? draftMirrorName(this.session.webId, this.draftId));
+      this.local = this.createMirror(
+        url ? this.accountMirror(url) : draftMirrorName(this.session.webId, this.draftId),
+      );
       await this.local.whenSynced;
       this.assertActive();
+      if (url && !(await this.local.get("nextMirror"))) {
+        const legacy = await this.legacyMirror(url);
+        this.assertActive();
+        if (legacy) await this.local.set("nextMirror", legacy);
+      }
       await this.loadPreviousMirrors();
       this.assertActive();
       if (!url) {
@@ -760,7 +827,7 @@ export class DocumentPersistence {
       this.assertActive();
     }
     try {
-      this.stored = await this.store.read(url);
+      this.stored = repairTarget ?? (await this.store.read(url));
     } catch (error) {
       this.assertActive();
       // Authorization and missing resources must still surface, even with a cache.
@@ -778,14 +845,15 @@ export class DocumentPersistence {
     }
     // Only a failed remote read can use an offline snapshot. An identity or
     // history validation failure must never turn a stale cache authoritative.
-    if (this.stored && !this.offlineCopy) this.stored = await this.identify(this.stored, recover);
+    if (this.stored && !this.offlineCopy && !this.stored.readOnly)
+      this.stored = await this.identify(this.stored, recover);
     this.assertActive();
     if (!this.stored) throw new Error("not-found");
     this.creation = "created";
     if (!pending) this.title = this.stored.data.title;
     this.body = this.stored.data.body;
     this.lastSaved = Date.parse(this.stored.data.modified ?? new Date().toISOString());
-    this.readOnly = url.startsWith(this.store.legacyContainer);
+    this.readOnly = !!this.stored.readOnly || url.startsWith(this.store.legacyContainer);
     const layout = docContainerUrls(url);
     let container = this.updateContainer();
     if (recover) {
@@ -852,9 +920,9 @@ export class DocumentPersistence {
       }
       await this.linkMirror(url, name);
     }
-    this.checkTitleConflict();
+    if (!this.readOnly) this.checkTitleConflict();
     if (!this.readOnly && !this.offlineCopy && !this.provider) {
-      const provider = this.attachProvider(container, false);
+      const provider = await this.attachProvider(container, false);
       // Keep the editor unmounted until the initial CRDT merge finishes. Replaying
       // the log must not race the first keyboard selection or a pending local edit.
       await provider.whenSynced;
@@ -865,11 +933,31 @@ export class DocumentPersistence {
     // Legacy snapshots are view-only. Existing writable documents must hydrate
     // from their CRDT log, including when its visible content is empty.
     if (this.readOnly) {
-      await this.local?.destroy();
-      this.local = undefined;
-      this.doc.destroy();
-      this.doc = new Doc();
-      this.seedSnapshot();
+      // A commenter can have Append on annotations but only Read on the
+      // document. Discover mention support without connecting a Yjs writer.
+      if (
+        this.capabilities &&
+        this.capabilities.notifyAgents !== false &&
+        !this.offlineCopy &&
+        !url.startsWith(this.store.legacyContainer)
+      ) {
+        try {
+          this.services = await documentServices(this.session, this.capabilities);
+        } catch {
+          // Capability discovery is optional for a read-only snapshot.
+        }
+        this.assertActive();
+      }
+      if (pending && this.stored.readOnly) {
+        this.accessConflict = this.stored;
+        if (cached?.webId === this.session.webId && cached.document.url === url)
+          this.stored = cached.document;
+        this.captureDoc();
+        this.state = "failed";
+        this.opened = true;
+        return;
+      }
+      await this.showReadOnlySnapshot(this.stored);
     }
     if (recover) {
       this.local = this.createMirror(this.mirrorName(url, container));
@@ -892,6 +980,31 @@ export class DocumentPersistence {
         ? "saving"
         : "saved";
     this.opened = true;
+  }
+  private async showReadOnlySnapshot(remote: StoredDocument) {
+    await this.local?.destroy();
+    for (const mirror of this.previousMirrors) await mirror.destroy();
+    this.previousMirrors.clear();
+    this.local = undefined;
+    this.mirrorGeneration++;
+    this.stored = remote;
+    this.title = remote.data.title;
+    this.body = remote.data.body;
+    this.doc.destroy();
+    this.doc = new Doc();
+    this.seedSnapshot();
+    this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
+    this.accessConflict = undefined;
+    this.state = "saved";
+  }
+  async resolveAccessConflict(saveCopy: boolean) {
+    const remote = this.accessConflict;
+    if (!remote) return;
+    this.assertActive();
+    if (saveCopy) await this.preserveRetiredEdits(remote);
+    // Viewing without copying leaves the pending marker intact for next time.
+    await this.showReadOnlySnapshot(remote);
+    this.notify();
   }
   private seedSnapshot() {
     const extensions = baseExtensions(this.session.fetch);
@@ -980,12 +1093,14 @@ export class DocumentPersistence {
     this.notify();
   }
   private async activeDocument() {
+    const owner = this.providerGeneration;
     let remote: StoredDocument | undefined;
     try {
       remote = await this.store.read((this.stored as StoredDocument).url);
     } catch (error) {
       if (!(error instanceof RdfFetchError && [404, 410].includes(error.status ?? 0))) throw error;
     }
+    if (owner !== this.providerGeneration) throw new InactiveLogError("Provider replaced");
     if (!remote) {
       this.trashed = true;
       const error = new InactiveLogError("This document was moved to trash");
@@ -996,6 +1111,7 @@ export class DocumentPersistence {
   }
   private async checkLog(container: string, expected = this.stored as StoredDocument) {
     const remote = await this.activeDocument();
+    if (remote.readOnly) throw new Error("This document is read-only");
     const active = remote.data.updateLog ?? docContainerUrls(remote.url).updateLog;
     if (active !== container || !sameIncarnation(expected, remote)) {
       const error = new InactiveLogError("The document has a new update log");
@@ -1003,8 +1119,23 @@ export class DocumentPersistence {
       throw error;
     }
   }
+  private async lostWriteAccess(remote: StoredDocument) {
+    this.providerGeneration++;
+    this.provider?.destroy();
+    this.provider = undefined;
+    this.readOnly = true;
+    this.conflict = undefined;
+    // A title conflict can remain after the body was acknowledged.
+    if (this.pendingEdit && this.version === this.savedVersion) this.version++;
+    if (this.version !== this.savedVersion) {
+      this.accessConflict = remote;
+      this.state = "failed";
+    } else await this.showReadOnlySnapshot(remote);
+    this.notify();
+  }
   private async reconcileProvider(allowStopped = false) {
     const remote = await this.activeDocument();
+    if (remote.readOnly) return this.lostWriteAccess(remote);
     const previous = this.provider?.store.container ?? this.updateContainer();
     const active = remote.data.updateLog ?? docContainerUrls(remote.url).updateLog;
     if (previous !== active || !sameIncarnation(this.stored as StoredDocument, remote)) {
@@ -1027,28 +1158,60 @@ export class DocumentPersistence {
       this.provider?.destroy();
       await this.provider?.flush();
       this.needsFullState = true;
-      const provider = this.attachProvider(container, false, allowStopped);
+      const provider = await this.attachProvider(container, false, allowStopped);
       await this.syncContent(provider, () => provider.whenSynced, allowStopped);
       if (this.providerError) throw this.providerError;
     }
     this.trashed = false;
   }
-  private attachProvider(container: string, allowEmpty = true, allowStopped = false) {
+  private providerGeneration = 0;
+  private async attachProvider(container: string, allowEmpty = true, allowStopped = false) {
+    const generation = ++this.providerGeneration;
     if (!allowStopped) this.assertActive();
     this.provider?.destroy();
     this.providerError = undefined;
     const expected = this.stored as StoredDocument;
-    this.provider = new DocumentProvider({
-      doc: this.doc,
-      store: new DocumentUpdateStore(
-        container,
-        this.session.fetch,
-        () => this.checkLog(container, expected),
-        allowEmpty,
-        this.stored?.data.instanceId,
-      ),
-    });
+    if (this.capabilities && !this.services) {
+      // Legacy Solid pods without discovery still support the validated fetch log.
+      try {
+        const services = await documentServices(this.session, this.capabilities);
+        if (generation === this.providerGeneration) this.services = services;
+      } catch {
+        /* poll */
+      }
+      if (!allowStopped) this.assertActive();
+    }
+    const current = () => {
+      if (generation !== this.providerGeneration) throw new InactiveLogError("Provider replaced");
+    };
+    current();
+    const check = async () => {
+      current();
+      await this.checkLog(container, expected);
+      current();
+    };
+    const store = new DocumentUpdateStore(
+      container,
+      this.session.fetch,
+      check,
+      allowEmpty,
+      expected.data.instanceId,
+    );
+    this.provider = this.services
+      ? new CollaborativeProvider(
+          this.doc,
+          store,
+          this.services,
+          check,
+          allowEmpty,
+          expected.data.instanceId,
+          () => {
+            if (generation === this.providerGeneration) this.notify();
+          },
+        )
+      : new DocumentProvider({ doc: this.doc, store });
     this.provider.on("error", (error) => {
+      if (generation !== this.providerGeneration) return;
       this.providerError = error;
       this.needsFullState = true;
       this.state = "retrying";
@@ -1183,6 +1346,7 @@ export class DocumentPersistence {
       await this.refreshLocalState();
       if (this.creation === "draft" && this.version === this.savedVersion) return;
       if (this.creation === "created") await this.reconcileProvider(this.stopped);
+      if (this.readOnly) return;
       await this.recoverRetiredMirrors();
       if (this.savedVersion === this.version) {
         await this.persistUpdates();
@@ -1234,7 +1398,7 @@ export class DocumentPersistence {
           const stored = this.stored as StoredDocument;
           if (stored.data.instanceId)
             this.doc.getMap("document").set("instanceId", stored.data.instanceId);
-          const mirrorName = incarnationMirror(stored, this.updateContainer());
+          const mirrorName = incarnationMirror(stored, this.updateContainer(), this.session.webId);
           if (this.local?.name !== mirrorName) {
             this.draftMirror = this.local;
             if (this.draftMirror) this.previousMirrors.add(this.draftMirror);
@@ -1248,7 +1412,7 @@ export class DocumentPersistence {
           // mirror without treating the local title as a new pod observation.
           await this.writePending(true);
           if (!this.provider?.synced) {
-            const provider = this.attachProvider(this.updateContainer(), true, this.stopped);
+            const provider = await this.attachProvider(this.updateContainer(), true, this.stopped);
             await this.syncContent(provider, () => provider.whenSynced, this.stopped);
           }
           await this.refreshLocalState();
@@ -1283,6 +1447,7 @@ export class DocumentPersistence {
         if (this.title === title) this.title = (this.stored as StoredDocument).data.title;
         // A concurrent snapshot/recovery may have changed the pointer during save.
         await this.reconcileProvider(this.stopped);
+        if (this.readOnly) return;
         const confirmed = await this.persistUpdates();
         await this.withMirror((mirror) => storeState(mirror, true));
         await this.cacheStored();
@@ -1346,6 +1511,7 @@ export class DocumentPersistence {
       if (error instanceof DocumentReplacedError && replacements < 3) {
         try {
           await this.reconcileProvider();
+          if (this.readOnly) return;
           return await this.write(replacements + 1);
         } catch (cause) {
           error = cause;
@@ -1404,6 +1570,7 @@ export class DocumentPersistence {
     await this.refreshLocalState();
     const remote = await this.store.read(this.stored.url);
     if (!remote) return;
+    if (remote.readOnly) return this.lostWriteAccess(remote);
     if (
       !sameIncarnation(this.stored, remote) ||
       (remote.data.updateLog ?? docContainerUrls(remote.url).updateLog) !== this.updateContainer()
@@ -1457,7 +1624,7 @@ export class DocumentPersistence {
     this.timer = setTimeout(() => void this.reconnect(), 4000);
   }
   private async syncContent(
-    provider: SolidPersistence | undefined,
+    provider: SolidPersistence | CollaborativeProvider | undefined,
     sync: () => Promise<unknown>,
     allowStopped = false,
   ) {
@@ -1496,9 +1663,14 @@ export class DocumentPersistence {
       return;
     }
     this.online = true;
+    if (this.readOnly) {
+      this.notify();
+      return;
+    }
     try {
       await this.refreshLocalState();
-      if (this.creation === "created" && !this.readOnly) await this.reconcileProvider();
+      if (this.creation === "created") await this.reconcileProvider();
+      if (this.readOnly) return;
       const provider = this.provider;
       try {
         await this.syncContent(provider, async () => provider?.sync());
@@ -1520,6 +1692,7 @@ export class DocumentPersistence {
   }
   /** Release the editor while pending writes retain their reconnect/retry owner. */
   release() {
+    this.collaboration?.leave();
     this.onCreated = () => {};
     this.notify = () => {
       if (
@@ -1550,6 +1723,8 @@ export class DocumentPersistence {
   destroy(): Promise<void> {
     if (this.destroyed) return this.destroyed;
     this.stopped = true;
+    if (this.session.active?.() === false) this.collaboration?.destroy();
+    else this.collaboration?.leave();
     this.backgroundCleanup?.();
     this.backgroundCleanup = undefined;
     this.notify = () => {};
@@ -1561,7 +1736,7 @@ export class DocumentPersistence {
         await this.mirrorRestart;
         await this.tail;
         if (this.opened) await this.flush();
-        await this.provider?.flush();
+        await this.provider?.flush().catch(() => {});
       } finally {
         this.provider?.destroy();
         await this.local?.destroy();
@@ -1583,6 +1758,9 @@ export async function loadDocumentContent(
   const runtime = new DocumentPersistence(session);
   try {
     await runtime.open(resource);
+    // List exports and ordinary copies represent the original document.
+    // Only the conflict action may copy an unshared local draft.
+    if (runtime.accessConflict) await runtime.resolveAccessConflict(false);
     if (expected && !sameIncarnation(expected, runtime.stored as StoredDocument))
       throw new DocumentReplacedError();
     return yDocToProsemirrorJSON(runtime.doc) as JSONContent;

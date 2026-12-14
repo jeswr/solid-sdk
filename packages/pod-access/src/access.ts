@@ -21,13 +21,19 @@ import {
 import type {
   AccessClient,
   AccessClientOptions,
+  AccessClientWithListings,
   AccessGrant,
   AccessMode,
   RevocationKey,
 } from "./types.js";
 
+/** LWS service reads require the canonical storage id, including opt-in partial listings. */
+export function createAccessClient(
+  options: AccessClientOptions & { storageId: string },
+): AccessClientWithListings;
 /** Sharing over advertised Solid access documents or LWS access services. */
-export function createAccessClient(options: AccessClientOptions): AccessClient {
+export function createAccessClient(options: AccessClientOptions): AccessClient;
+export function createAccessClient(options: AccessClientOptions): AccessClientWithListings {
   const { storage } = options;
   const acpDialect = options.acpDialect;
   const lws = createLwsAccess(options);

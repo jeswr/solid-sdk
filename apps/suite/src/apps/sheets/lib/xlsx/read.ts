@@ -422,10 +422,10 @@ const CHUNK = 16 * 1024;
  * inflated bytes are counted as they arrive and extraction stops at the first entry that
  * exceeds the limits. Entries that aren't wanted are skipped without inflating them.
  */
-function extract(
+export function extractOfficeParts(
   data: Uint8Array,
   wanted: (name: string) => boolean,
-  budget: { total: number },
+  budget: { total: number; limit?: number },
 ): { files: Map<string, Uint8Array>; names: Set<string> } {
   const files = new Map<string, Uint8Array>();
   const names = new Set<string>();
@@ -449,7 +449,7 @@ function extract(
           size += chunk.length;
           budget.total += chunk.length;
           requireXlsx(
-            size <= LIMITS.entryBytes && budget.total <= LIMITS.totalBytes,
+            size <= LIMITS.entryBytes && budget.total <= (budget.limit ?? LIMITS.totalBytes),
             "Excel file exceeds the uncompressed size limit",
           );
           chunks.push(chunk);
@@ -483,14 +483,14 @@ export function readXlsx(data: Uint8Array, options: { title: string }): Snapshot
   try {
     requireXlsx(data.byteLength <= LIMITS.compressedBytes, "Excel files must be 50 MiB or smaller");
     const budget = { total: 0 };
-    const { files: parts, names: entryNames } = extract(
+    const { files: parts, names: entryNames } = extractOfficeParts(
       data,
       (name) => name === "[Content_Types].xml" || name === "_rels/.rels",
       budget,
     );
     // Resolve each stage before inflating its parts. A part shared by stages is counted once.
     const loadParts = (wanted: Set<string>) => {
-      const next = extract(data, (name) => wanted.has(name) && !parts.has(name), budget);
+      const next = extractOfficeParts(data, (name) => wanted.has(name) && !parts.has(name), budget);
       for (const [name, bytes] of next.files) parts.set(name, bytes);
     };
     const content = parseXml(parts.get("[Content_Types].xml"), "content types");

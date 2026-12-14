@@ -39,6 +39,7 @@ export function useDocumentSharing(
   title: string,
   online: boolean,
   readOnly: boolean,
+  live = false,
 ) {
   const [access, setAccess] = useState<{
     session: SharingSession;
@@ -117,6 +118,11 @@ export function useDocumentSharing(
         <DriveShareDialog
           item={{ url: resource, name: title || "Untitled document" }}
           kind="document"
+          collabNote={
+            live
+              ? "People you share with can edit at the same time."
+              : "Co-editing isn't available on this storage. Changes merge when you reconnect."
+          }
           session={session}
           link={`/docs/d/${encodeRef(resource)}`}
           load={loadDocumentSharing}

@@ -65,6 +65,9 @@ function ContactRow({ contact }: { contact: ContactCard }) {
 
         <div className="flex min-w-0 flex-col gap-1">
           <span className="font-medium leading-tight">{contact.name}</span>
+          {contact.organization && (
+            <span className="text-sm text-muted-foreground">{contact.organization}</span>
+          )}
           {contact.email && (
             <span className="text-sm text-muted-foreground">{contact.email}</span>
           )}

@@ -1,5 +1,5 @@
 # AUTHORED-BY Codex (GPT-6.1 Sol)
-# Local declarations describe existing app terms; no new instance-data IRIs.
+# Local declarations include the optional annotation mentions and resolution provenance.
 @prefix pd: <https://jeswr.org/ns/pod-docs#> .
 @prefix legacy: <https://w3id.org/jeswr/pod-docs#> .
 @prefix dct: <http://purl.org/dc/terms/> .
@@ -48,3 +48,7 @@ pd:resolvedAt a owl:DatatypeProperty ; rdfs:label "resolvedAt" ; rdfs:comment "E
 oa:exact a owl:DatatypeProperty ; rdfs:label "exact" ; rdfs:comment "Existing Docs exact field." ; rdfs:domain rdfs:Resource ; rdfs:range xsd:string .
 oa:prefix a owl:DatatypeProperty ; rdfs:label "prefix" ; rdfs:comment "Existing Docs prefix field." ; rdfs:domain rdfs:Resource ; rdfs:range xsd:string .
 oa:suffix a owl:DatatypeProperty ; rdfs:label "suffix" ; rdfs:comment "Existing Docs suffix field." ; rdfs:domain rdfs:Resource ; rdfs:range xsd:string .
+
+schema:mentions a owl:ObjectProperty ; rdfs:label "mentions" ; rdfs:comment "WebIDs explicitly mentioned in a comment." ; rdfs:domain oa:Annotation ; rdfs:range rdfs:Resource .
+prov:invalidatedAtTime a owl:DatatypeProperty ; rdfs:label "invalidatedAt" ; rdfs:comment "When this thread was resolved." ; rdfs:domain oa:Annotation ; rdfs:range xsd:dateTime .
+prov:wasInvalidatedBy a owl:ObjectProperty ; rdfs:label "invalidatedBy" ; rdfs:comment "Who resolved this thread." ; rdfs:domain oa:Annotation ; rdfs:range rdfs:Resource .

@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
+import { Container, Resource } from "@solid/object";
 import { strToU8, Zip, ZipPassThrough, zipSync } from "fflate";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
@@ -48,7 +50,7 @@ import {
   MAX_JSON_DEPTH,
   RecordsJsonError,
 } from "./records-scanner.js";
-import { ZIP_PIECE_BYTES } from "./zip-reader.js";
+import { InflationBudget, ZIP_PIECE_BYTES } from "./zip-reader.js";
 
 const RECORDS = "Takeout/Location History/Records.json";
 const SEMANTIC = "Takeout/Semantic Location History/2026/2026_JUNE.json";
@@ -434,13 +436,46 @@ describe("Records.json sink", () => {
       expect(result).toEqual({
         skipped: 0,
         stays,
-        // Points are five minutes apart; the window runs from the second to the second-to-last
-        // (09:05–11:25), so neither the first nor the last record alone sets a bound.
-        window: [(stays[0]?.start as number) + 5 * MINUTE, (stays[1]?.end as number) - 5 * MINUTE],
+        window: [
+          (stays[0]?.start as number) + 10 * MINUTE,
+          (stays[1]?.end as number) - 10 * MINUTE,
+        ],
+        coveredUntil: new Map([
+          ["location/takeout/Records/2026-06.ttl", Date.parse("2026-06-12T11:20:00Z")],
+        ]),
         heads: [stays[0]],
         tails: [stays[1]],
       });
     }
+  });
+
+  it("uses no coverage for empty or entirely low-accuracy tracks", async () => {
+    for (const points of [
+      [],
+      dwell(place(1), "2026-02-10T08:00:00Z", 30).map((p) => record({ ...p, accuracy: 101 })),
+    ]) {
+      expect(await sink(recordsJson(points))).toMatchObject({
+        skipped: 0,
+        stays: [],
+        coveredUntil: new Map(),
+        window: [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY],
+      });
+    }
+  });
+
+  it("retains the two leading fixes when the third jumps into the past", async () => {
+    const points = dwell(place(1), "2026-02-10T08:00:00Z", 15).map(record);
+    const low = record({ ...place(7), at: "2001-01-01T00:00:05Z" });
+    for (const offset of [2, 4]) {
+      expect(
+        await sink(recordsJson([...points.slice(0, offset), low, ...points.slice(offset)])),
+      ).toEqual({ ...(await sink(recordsJson(points))), skipped: 1 });
+    }
+    expect(
+      await sink(
+        recordsJson([...points, ...dwell(place(7), "2026-02-10T08:06:00Z", 0).map(record)]),
+      ),
+    ).toEqual({ ...(await sink(recordsJson(points))), skipped: 1 });
   });
 
   it("drops very poor fixes without counting them, and counts unusable and out-of-order records", async () => {
@@ -472,7 +507,7 @@ describe("Records.json sink", () => {
     const points = dwell(place(0), "2026-06-12T09:00:00Z", 30).map(record);
     const clean = await sink(recordsJson(points));
     const nine = Date.parse("2026-06-12T09:00:00Z");
-    expect(clean?.window).toEqual([nine + 5 * MINUTE, nine + 25 * MINUTE]);
+    expect(clean?.window).toEqual([nine + 10 * MINUTE, nine + 20 * MINUTE]);
     const stay = { start: nine, end: nine + 30 * MINUTE, latitude: 1, longitude: 2 };
     expect(clean).toMatchObject({ stays: [stay], heads: [stay], tails: [stay], skipped: 0 });
     // One wrong clock reading at either end of a time-ordered file: nothing is counted (an
@@ -481,17 +516,18 @@ describe("Records.json sink", () => {
     const wrong = (at: string) => record({ ...place(7), at });
     const early = await sink(recordsJson([wrong("2000-01-01T00:00:05Z"), ...points]));
     expect(early).toMatchObject({ stays: [stay], heads: [stay], tails: [stay], skipped: 0 });
-    expect(early?.window).toEqual([nine, nine + 25 * MINUTE]);
+    expect(early?.window).toEqual([nine + 5 * MINUTE, nine + 20 * MINUTE]);
     const late = await sink(recordsJson([...points, wrong("2098-01-01T00:00:00Z")]));
     expect(late).toMatchObject({ stays: [stay], heads: [stay], tails: [stay], skipped: 0 });
-    expect(late?.window).toEqual([nine + 5 * MINUTE, nine + 30 * MINUTE]);
+    expect(late?.window).toEqual([nine + 10 * MINUTE, nine + 25 * MINUTE]);
     const both = await sink(
       recordsJson([wrong("2000-01-01T00:00:05Z"), ...points, wrong("2098-01-01T00:00:00Z")]),
     );
-    expect(both?.window).toEqual([nine, nine + 30 * MINUTE]);
-    // A stay that starts at a later point than the second is not a head.
+    expect(both?.window).toEqual([nine + 5 * MINUTE, nine + 25 * MINUTE]);
+    // A stay that starts at a later point than the third is not a head.
     const moved = await sink(
       recordsJson([
+        record({ ...place(8), at: "2026-06-12T07:30:00Z" }),
         record({ ...place(7), at: "2026-06-12T08:00:00Z" }),
         record({ ...place(6), at: "2026-06-12T08:30:00Z" }),
         ...points,
@@ -500,17 +536,17 @@ describe("Records.json sink", () => {
     expect(moved).toMatchObject({ stays: [stay], heads: [], tails: [stay] });
     // Two records, or a device with one record, give no usable window: nothing can be pruned.
     const two = await sink(recordsJson(points.slice(0, 2)));
-    expect(two?.window).toEqual([nine + 5 * MINUTE, nine]);
+    expect(two?.window).toEqual([Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]);
     const lone = await sink(recordsJson(points.slice(0, 1)));
     expect(lone?.window).toEqual([Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]);
     const other = await sink(
       recordsJson([...points, { ...wrong("2098-01-01T00:00:00Z"), deviceTag: 9 }]),
     );
     expect(other).toMatchObject({ stays: [stay], heads: [stay], tails: [stay], skipped: 0 });
-    expect(other?.window).toEqual(clean?.window);
+    expect(other?.window).toEqual(lone?.window);
   });
 
-  it("gives a head only to the device whose points open the window", async () => {
+  it("tracks each device’s edges and intersects coverage in every device order", async () => {
     const tagged = (tag: number, index: number, from: string, minutes: number) =>
       dwell(place(index), from, minutes).map((point) => ({ ...record(point), deviceTag: tag }));
     const first = tagged(1, 0, "2026-06-12T08:00:00Z", 240);
@@ -522,16 +558,20 @@ describe("Records.json sink", () => {
       (a.timestamp as string).localeCompare(b.timestamp as string),
     );
     for (const records of [ordered, [...first, ...second], [...second, ...first]]) {
-      // Whatever the order of the devices in the file, the one that starts mid-file has no head.
       const result = await sink(recordsJson(records));
-      expect(result).toMatchObject({ stays: [whole, inner], heads: [whole], skipped: 0 });
+      expect(result).toMatchObject({ stays: [whole, inner], heads: [whole, inner], skipped: 0 });
       expect(result?.tails).toHaveLength(2);
-      expect(result?.window).toEqual([eight + 5 * MINUTE, eight + 235 * MINUTE]);
+      expect(result?.window).toEqual([eight + 72 * MINUTE, eight + 172 * MINUTE]);
     }
-    // Two devices whose second points coincide: the one seen first in the file leads.
+    // Ties have a single, deterministic winner even with the device blocks reversed.
     const twin = tagged(3, 4, "2026-06-12T08:00:00Z", 240);
-    const tie = await sink(recordsJson([...twin, ...first]));
-    expect(tie?.heads).toEqual([{ ...whole, latitude: place(4).lat }]);
+    for (const records of [
+      [...twin, ...first],
+      [...first, ...twin],
+    ]) {
+      const tie = await sink(recordsJson(records));
+      expect(tie).toMatchObject({ stays: [whole], heads: [whole], tails: [whole], skipped: 1 });
+    }
   });
 
   it("counts records and stays beyond their caps", async () => {
@@ -547,7 +587,10 @@ describe("Records.json sink", () => {
     expect(none).toEqual({
       stays: [],
       skipped: 2,
-      window: [Date.parse("2026-06-12T09:05:00Z"), Date.parse("2026-06-12T11:25:00Z")],
+      window: [Date.parse("2026-06-12T09:10:00Z"), Date.parse("2026-06-12T11:20:00Z")],
+      coveredUntil: new Map([
+        ["location/takeout/Records/2026-06.ttl", Date.parse("2026-06-12T11:20:00Z")],
+      ]),
       heads: [],
       tails: [],
     });
@@ -586,11 +629,9 @@ describe("Records.json sink", () => {
         expected[0],
         { ...expected[1], start: nine + 60_000, end: nine + 121 * 60_000 },
       ]);
-      // Only the device whose points open the window has a head; each device has a tail.
-      expect(result?.heads).toEqual([expected[0]]);
+      expect(result?.heads).toEqual(result?.stays);
       expect(result?.tails).toHaveLength(2);
-      // From the second point of the first device to the second-to-last of the second.
-      expect(result?.window).toEqual([nine + 5 * MINUTE, nine + 116 * MINUTE]);
+      expect(result?.window).toEqual([nine + 11 * MINUTE, nine + 110 * MINUTE]);
     }
     // One track (the same tag throughout) still alternates between the places: no stay.
     const one = await sink(recordsJson(interleave(tagged(0, 5), shifted(tagged(4, 5)))));
@@ -638,6 +679,15 @@ describe("Records.json sink", () => {
       expect(result?.skipped).toBe(last ? 0 : 1);
       expect(result?.stays).toEqual(clean?.stays);
     }
+    const doubled = await sink(
+      recordsJson([
+        ...day.slice(0, 6),
+        wrong("2098-01-01T00:00:00Z"),
+        wrong("2098-01-01T00:00:05Z"),
+        ...day.slice(6),
+      ]),
+    );
+    expect(doubled).toEqual({ ...clean, skipped: 2 });
     // Any piece size gives the same result.
     const text = recordsJson([...day.slice(0, 6), wrong("2098-01-01T00:00:00Z"), ...day.slice(6)]);
     for (const step of [1, 7, 4096])
@@ -710,6 +760,57 @@ describe("stored stays", () => {
     expect(derived("10:30", "11:30", "09:01")).toEqual(["a", "b"]);
   });
 
+  it("reads only direct canonical month children and releases unused reads", async () => {
+    const root = "location/takeout/Records/";
+    const base = resolve(root);
+    const listing = new Store();
+    const container = new Container(base, listing, DataFactory);
+    for (const child of [
+      "2025-09.ttl",
+      "2026-07.ttl",
+      "2026-13.ttl",
+      "2026-01.ttl#x",
+      "other/2026-02.ttl",
+      "https://other.test/2026-04.ttl",
+    ]) {
+      container.contains.add(new Resource(new URL(child, base).href, listing, DataFactory));
+    }
+    const head = { start: at("09:00"), end: at("09:50"), latitude: 1, longitude: 2 };
+    const reads: string[] = [];
+    const released: string[] = [];
+    await adoptStoredEdges(
+      { stays: [head], heads: [head], tails: [head], window: [head.start, head.end] },
+      {
+        resolve,
+        releaseRead: (slug) => {
+          released.push(slug);
+        },
+      },
+      async (slug) => {
+        reads.push(slug);
+        return slug === root ? listing : undefined;
+      },
+    );
+    expect(reads).toEqual([
+      root,
+      ...["2026-06", "2026-05", "2025-09"].map((month) => `${root + month}.ttl`),
+    ]);
+    expect(released).toEqual(reads);
+  });
+
+  it("keeps a concurrently changed suffix when retiring the old cut", () => {
+    const previous = { start: at("09:00"), end: at("09:45"), latitude: 1, longitude: 2 };
+    const keep = staysToKeep(
+      stored,
+      document,
+      [at("08:00"), at("14:00")],
+      new Set(),
+      new Map([[previous.start, previous]]),
+    );
+    expect(keep).toContain(`${document}#stay-a`);
+    expect(keep).not.toContain(`${document}#stay-b`);
+  });
+
   it("continues a stored stay at either edge of the file, and only there", async () => {
     const reads: string[] = [];
     const read = async (slug: string) => {
@@ -735,6 +836,7 @@ describe("stored stays", () => {
     // Each document is read once per file, and the previous month is consulted.
     expect(reads).toEqual(
       [1, 2, 3].flatMap(() => [
+        "location/takeout/Records/",
         "location/takeout/Records/2026-06.ttl",
         "location/takeout/Records/2026-05.ttl",
       ]),
@@ -757,7 +859,7 @@ describe("stored stays", () => {
     expect(await adopt([longer], [], [longer])).toEqual([longer]);
     const fresh = stay("15:00", "16:00");
     expect(await adopt([fresh], [], [fresh])).toEqual([fresh]);
-    // Of two stored stays covering the start, the one that starts later is continued.
+    // Two covers or two possible continuations are ambiguous. Keep their separate ids.
     const two = parseTurtle(
       `${turtleStay("a", "2026-06-12T09:00:00Z", "2026-06-12T10:00:00Z")}
        ${turtleStay("c", "2026-06-12T09:20:00Z", "2026-06-12T09:40:00Z")}`,
@@ -769,7 +871,9 @@ describe("stored stays", () => {
         { resolve },
         async (slug) => (slug.endsWith("2026-06.ttl") ? two : undefined),
       ),
-    ).toEqual([stay("09:20", "10:30")]);
+    ).toEqual([head]);
+    const rival = stay("09:35", "10:40");
+    expect(await adopt([head, rival], [head, rival], [])).toEqual([head, rival]);
     // The result is in start order even when an adopted start moves a stay.
     const early = stay("09:10", "09:40");
     const late = stay("09:45", "10:20");
@@ -1161,6 +1265,163 @@ describe("Takeout Records.json import", () => {
         .sort(),
     );
 
+  it.each([
+    false,
+    true,
+  ])("continues both cut device stays in either order (later first %s)", async (laterFirst) => {
+    const early = zipFile({
+      [RECORDS]: recordsJson([
+        ...deviceRecords(187654321, [1, "2026-02-10T08:00:00Z", 120]),
+        ...deviceRecords(287654321, [3, "2026-02-10T08:15:00Z", 120]),
+      ]),
+    });
+    const late = zipFile({
+      [RECORDS]: recordsJson([
+        ...deviceRecords(287654321, [3, "2026-02-10T09:25:00Z", 120]),
+        ...deviceRecords(187654321, [1, "2026-02-10T09:00:00Z", 120]),
+      ]),
+    });
+    const { pod } = await fileImport(googleTakeoutFileAdapter, laterFirst ? late : early);
+    for (const file of [laterFirst ? early : late, late, early]) {
+      await fileImport(googleTakeoutFileAdapter, file, { pod });
+      expect(stayIds(pod).sort()).toEqual([
+        "2026-02.ttl#stay-20260210T080000000Z",
+        "2026-02.ttl#stay-20260210T081500000Z",
+      ]);
+      const [url] = stayUrls(pod) as [string];
+      for (const [start, end] of [
+        ["0800", "11:00"],
+        ["0815", "11:25"],
+      ])
+        expect(
+          objects(pod, url, `${url}#stay-20260210T${start}00000Z`, `${SCHEMA}endTime`).map(
+            Date.parse,
+          ),
+        ).toEqual([Date.parse(`2026-02-10T${end}:00Z`)]);
+      expect(
+        pod
+          .urls()
+          .map((u) => pod.get(u))
+          .join(" "),
+      ).not.toMatch(/deviceTag|deviceId|187654321|287654321|latitudeE7|longitudeE7|WIFI/);
+    }
+  });
+
+  it("prefers exact starts when only one overlapping device replays", async () => {
+    const first = deviceRecords(1, [0, "2026-02-10T08:00:00Z", 120]);
+    const second = deviceRecords(2, [0, "2026-02-10T09:00:00Z", 120]);
+    const { pod } = await fileImport(googleTakeoutFileAdapter, inTimeOrder([...first, ...second]));
+    const before = stored(pod);
+    expect(stayIds(pod)).toHaveLength(2);
+    for (const track of [first, second]) {
+      await fileImport(googleTakeoutFileAdapter, inTimeOrder(track), { pod });
+      expect(stored(pod)).toEqual(before);
+    }
+    const { report } = await fileImport(
+      googleTakeoutFileAdapter,
+      zipFile({ [RECORDS]: recordsJson([...first].reverse()) }),
+      { pod },
+    );
+    expect(report.skipped).toBe(first.length - 1);
+    expect(stored(pod)).toEqual(before);
+  });
+
+  it("preserves unrelated document and subject data in a movement-only month", async () => {
+    const { pod } = await fileImport(
+      googleTakeoutFileAdapter,
+      exportOf([1, "2026-02-12T09:00:00Z"]),
+    );
+    const [url] = stayUrls(pod) as [string];
+    const body =
+      pod.get(url) +
+      `
+<> <${SCHEMA}name> "Owner note" . <#other> <${SCHEMA}name> "Manual record" .`;
+    expect(
+      (await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body }))
+        .ok,
+    ).toBe(true);
+    const left = deviceRecords(1, [2, "2026-01-10T09:00:00Z", 30]);
+    const right = deviceRecords(1, [3, "2026-03-10T09:00:00Z", 30]);
+    const file = inTimeOrder([
+      ...left,
+      ...deviceRecords(1, [4, "2026-02-09T09:00:00Z", 0], [5, "2026-02-21T09:00:00Z", 0]),
+      ...right,
+    ]);
+    await fileImport(googleTakeoutFileAdapter, file, { pod });
+    expect(objects(pod, url, url, `${SCHEMA}name`)).toEqual(["Owner note"]);
+    expect(objects(pod, url, `${url}#other`, `${SCHEMA}name`)).toEqual(["Manual record"]);
+    expect(stayIds(pod)).not.toContain("2026-02.ttl#stay-20260212T090000000Z");
+    const after = pod.get(url);
+    await fileImport(googleTakeoutFileAdapter, file, { pod });
+    expect(pod.get(url)).toBe(after);
+  });
+
+  it("keeps earlier stays between disjoint device windows", async () => {
+    const { pod } = await fileImport(
+      googleTakeoutFileAdapter,
+      exportOf([1, "2026-02-12T09:00:00Z"]),
+    );
+    await fileImport(
+      googleTakeoutFileAdapter,
+      inTimeOrder([
+        ...deviceRecords(1, [2, "2026-02-01T09:00:00Z", 30]),
+        ...deviceRecords(2, [3, "2026-02-24T09:00:00Z", 30]),
+      ]),
+      { pod },
+    );
+    expect(stayIds(pod).sort()).toEqual([
+      "2026-02.ttl#stay-20260201T090000000Z",
+      "2026-02.ttl#stay-20260212T090000000Z",
+      "2026-02.ttl#stay-20260224T090000000Z",
+    ]);
+  });
+
+  it("reconciles a movement-only month and leaves a month without fixes alone", async () => {
+    const { pod } = await fileImport(
+      googleTakeoutFileAdapter,
+      exportOf([1, "2026-02-12T09:00:00Z"]),
+    );
+    const left = deviceRecords(1, [2, "2026-01-10T09:00:00Z", 30]);
+    const right = deviceRecords(1, [3, "2026-03-10T09:00:00Z", 30]);
+    await fileImport(googleTakeoutFileAdapter, inTimeOrder([...left, ...right]), { pod });
+    expect(stayIds(pod)).toContain("2026-02.ttl#stay-20260212T090000000Z");
+    const moving = [1, 2, 3, 4, 5, 6, 7].map((spot) => ({
+      ...record({ ...place(spot), at: `2026-02-${10 + spot}T08:00:00Z` }),
+      deviceTag: 1,
+    }));
+    await fileImport(googleTakeoutFileAdapter, inTimeOrder([...left, ...moving, ...right]), {
+      pod,
+    });
+    expect(stayIds(pod)).toEqual([
+      "2026-01.ttl#stay-20260110T090000000Z",
+      "2026-03.ttl#stay-20260310T090000000Z",
+    ]);
+  });
+
+  it.each([
+    false,
+    true,
+  ])("joins a January stay still open in March, including replays (later first %s)", async (laterFirst) => {
+    const early = zipFile({
+      [RECORDS]: recordsJson(
+        dwell(place(1), "2026-01-31T22:00:00Z", (28 * 24 + 3) * 60, 60).map(record),
+      ),
+    });
+    const late = exportOf([1, "2026-03-01T00:30:00Z", 150], [2, "2026-03-10T09:00:00Z"]);
+    const { pod } = await fileImport(googleTakeoutFileAdapter, laterFirst ? late : early);
+    for (const file of [laterFirst ? early : late, early, late]) {
+      await fileImport(googleTakeoutFileAdapter, file, { pod });
+      expect(stayIds(pod)).toEqual([
+        "2026-01.ttl#stay-20260131T220000000Z",
+        "2026-03.ttl#stay-20260310T090000000Z",
+      ]);
+      const [jan] = stayUrls(pod) as [string];
+      expect(
+        objects(pod, jan, `${jan}#stay-20260131T220000000Z`, `${SCHEMA}endTime`).map(Date.parse),
+      ).toEqual([Date.parse("2026-03-01T03:00:00Z")]);
+    }
+  });
+
   it("re-imports an identical two-device file without removing or changing a stay", async () => {
     // Two devices at one place: the second first reports at 09:02, inside the first's stay.
     const file = () =>
@@ -1245,7 +1506,7 @@ describe("Takeout Records.json import", () => {
     expect(stored(pod).filter((line) => line.includes("T080000000Z"))).toEqual(before);
   });
 
-  it("keeps stored stays when a later export's first record has a wrong early time", async () => {
+  it.each([1, 2])("keeps stored stays across %i wrong early timestamps", async (count) => {
     const { pod } = await fileImport(
       googleTakeoutFileAdapter,
       exportOf(
@@ -1262,7 +1523,7 @@ describe("Takeout Records.json import", () => {
       zipFile({
         [RECORDS]: recordsJson(
           [
-            { ...place(7), at: "2000-01-01T00:00:05Z" },
+            ...[5, 6].slice(0, count).map((i) => ({ ...place(7), at: `2000-01-01T00:00:0${i}Z` })),
             ...dwell(place(1), "2026-01-25T10:00:00Z", 120),
             ...dwell(place(2), "2026-02-10T09:00:00Z", 30),
             ...dwell(place(3), "2026-03-10T09:00:00Z", 30),
@@ -1279,7 +1540,7 @@ describe("Takeout Records.json import", () => {
     }
   });
 
-  it("keeps stored stays when an older export's last record has a wrong late time", async () => {
+  it.each([1, 2])("keeps stored stays across %i wrong late timestamps", async (count) => {
     const { pod } = await fileImport(
       googleTakeoutFileAdapter,
       exportOf(
@@ -1299,7 +1560,7 @@ describe("Takeout Records.json import", () => {
           [
             ...dwell(place(0), "2026-03-05T09:00:00Z", 30),
             ...dwell(place(1), "2026-03-10T09:00:00Z", 20),
-            { ...place(7), at: "2098-01-01T00:00:00Z" },
+            ...[0, 1].slice(0, count).map((i) => ({ ...place(7), at: `2098-01-01T00:00:0${i}Z` })),
           ].map(record),
         ),
       }),
@@ -1432,6 +1693,36 @@ describe("Takeout Records.json import", () => {
     const exact = await fileImport(limited({ maxSemanticVisits: 6 }), zipFile(entries));
     expect(exact.report.unsupported).toBeUndefined();
     expect(stayIds(exact.pod)).toHaveLength(2);
+  });
+
+  it.each([
+    "extra file",
+    "inflation limit",
+  ])("retains covered history on an incomplete archive (%s)", async (reason) => {
+    const { pod } = await fileImport(
+      googleTakeoutFileAdapter,
+      exportOf([3, "2026-06-12T10:10:00Z", 20]),
+    );
+    const extra = reason === "extra file";
+    const limit = new TextEncoder().encode(SYNTHETIC_RECORDS).length;
+    const { report } = await fileImport(
+      extra ? googleTakeoutFileAdapter : limited({ inflationBudget: new InflationBudget(limit) }),
+      zipFile({
+        [RECORDS]: SYNTHETIC_RECORDS,
+        [extra ? "Takeout/Timeline/Records.json" : "Takeout/Unknown/oversized"]: extra
+          ? SYNTHETIC_RECORDS
+          : "x".repeat(limit + 1),
+      }),
+      { pod },
+    );
+    expect(report.unsupported?.join()).toContain(
+      extra ? "additional raw location file ignored" : "total-inflated-cap-exceeded",
+    );
+    expect(stayIds(pod).sort()).toEqual([
+      "2026-06.ttl#stay-20260612T090000000Z",
+      "2026-06.ttl#stay-20260612T101000000Z",
+      "2026-06.ttl#stay-20260612T104000000Z",
+    ]);
   });
 
   it("reads one Records.json and reports any other", async () => {

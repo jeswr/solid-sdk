@@ -5,6 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PodAuth } from "@jeswr/pod-auth";
 import { resolveLoginTarget } from "@jeswr/pod-auth/directory";
+import { toast } from "sonner";
+import { issuesStore } from "@/lib/issues";
 import { publicFetch } from "@/lib/source-fetch";
 import { IssuerChoiceRequiredError } from "@/lib/sign-in";
 import {
@@ -19,6 +21,7 @@ import { SessionProvider, useSession, type Session } from "./session-provider";
 
 const runtime = vi.hoisted(() => ({ getPodAuth: vi.fn(), popupHolder: { current: null } }));
 vi.mock("@/lib/pod-auth", () => runtime);
+vi.mock("sonner", () => ({ toast: { warning: vi.fn() } }));
 vi.mock("@/lib/source-fetch", () => ({ publicFetch: vi.fn(), sourceFetch: vi.fn() }));
 vi.mock("@jeswr/pod-auth/directory", async (original) => ({
   ...(await original<typeof import("@jeswr/pod-auth/directory")>()),
@@ -99,6 +102,43 @@ describe("shared Pod auth session", () => {
     expect(session.issueAssignments).toBeDefined();
     expect(window.open).not.toHaveBeenCalled();
   });
+  it("warns about delivery separately and drops late notifications on logout", async () => {
+    auth.restore.mockResolvedValue(identity);
+    await mount();
+    const notifier = session.issueAssignments!;
+    const store = issuesStore({ podRoot: POD_ROOT, webId: WEB_ID, fetchImpl: auth.fetch });
+    const saved = { url: POD_ROOT + "issues/one.ttl", etag: '"v1"' };
+    const issue = { title: "A task", state: "open" as const };
+    const mentions = ["https://8.8.4.4/profile#me"];
+    vi.spyOn(store, "create").mockResolvedValue(saved);
+    auth.fetch.mockResolvedValue(new Response(null, { status: 404 }));
+    await expect(notifier.createFromUser(store, issue, mentions)).resolves.toEqual(saved);
+    await vi.waitFor(() => expect(toast.warning).toHaveBeenCalledWith(
+      "Issue saved. Couldn't notify a mentioned collaborator.",
+    ));
+    // Also fence a real in-flight profile lookup, after the save succeeded.
+    const discovery = deferred<Response>();
+    auth.fetch.mockReturnValueOnce(discovery.promise);
+    await notifier.createFromUser(store, issue, ["https://1.0.0.1/profile#me"]);
+    await vi.waitFor(() => expect(auth.fetch).toHaveBeenCalledTimes(2));
+    const pending = deferred<typeof saved>();
+    vi.mocked(store.create).mockReturnValueOnce(pending.promise);
+    const save = notifier.createFromUser(store, issue, ["https://1.1.1.1/profile#me"]);
+    await act(() => session.logout());
+    expect(session.issueAssignments).toBeUndefined();
+    pending.resolve(saved);
+    await expect(save).resolves.toEqual(saved);
+    const profile = new Response(
+      "<https://1.0.0.1/profile#me> <http://www.w3.org/ns/ldp#inbox> <https://1.0.0.1/inbox/>.",
+      { headers: { "content-type": "text/turtle" } },
+    );
+    discovery.resolve(profile);
+    await vi.waitFor(() => expect(profile.bodyUsed).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(auth.fetch).toHaveBeenCalledTimes(2);
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["WebID", () => session.loginWithAddress(WEB_ID), { webId: WEB_ID }],
     ["pasted provider", () => session.loginWithAddress(ISSUER), { issuer: ISSUER }],

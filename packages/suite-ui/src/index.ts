@@ -21,7 +21,7 @@ export type { SelectionModel, SelectionOptions } from "./collections/use-selecti
 export { useSelection } from "./collections/use-selection.js";
 export * from "./components/async-copy.js";
 export * from "./components/atoms/app-icon.js";
-export * from "./components/atoms/count-badge.js";
+export { CountBadge, type CountBadgeProps } from "./components/atoms/count-badge.js";
 export * from "./components/atoms/file-type-icon.js";
 export * from "./components/atoms/kbd.js";
 export * from "./components/atoms/presence-avatars.js";
@@ -129,6 +129,12 @@ export {
   RailPreferencesProvider,
   usePreferences,
 } from "./navigation/preferences.js";
+export * from "./panels/account-switcher.js";
+export * from "./panels/command-palette.js";
+export * from "./panels/document.js";
+export * from "./panels/notifications-tray.js";
+export * from "./panels/search.js";
+export type { PanelOverlayProps, PanelProps } from "./panels/shared.js";
 export {
   type ConsentAccount,
   type ConsentDataType,
@@ -165,6 +171,7 @@ export {
   type RoleSelectProps,
   type SharingRole,
 } from "./sharing/role-select.js";
+export * from "./sharing/share-dialog.js";
 export type { SharingError, SharingState } from "./sharing/state.js";
 export * from "./sync/index.js";
 export {

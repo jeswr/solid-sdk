@@ -13,6 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   Clock,
@@ -32,8 +33,11 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { ExtensionSessionError } from "../../../lib/session/extension-pod-session";
 import { usePodSessionState } from "../../../lib/session/pod-session";
+import { nameOf } from "../lib/client/client";
 import { formatFileSize } from "../lib/files";
+import { hrefFor } from "../lib/files/urls";
 import { useDrive } from "../state/drive-context";
+import { changeSaved, resolveShortcut, useSavedItems } from "../state/saved-items";
 import { useDriveUi } from "../state/ui";
 
 const NAV = [
@@ -112,6 +116,7 @@ export function DriveSidebar({
 }) {
   const pathname = usePathname();
   const { session } = useDrive();
+  const saved = useSavedItems(session);
   const { extension, connectExtension, extensionError } = usePodSessionState();
   const [connecting, setConnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState(false);
@@ -159,6 +164,52 @@ export function DriveSidebar({
           ))}
         </ul>
       </nav>
+      {saved.pins.length > 0 && (
+        <Link className="drv-nav-item" href="/settings/offline">
+          Available offline
+        </Link>
+      )}
+      {saved.shortcuts.length > 0 && (
+        <nav aria-label="Shortcuts">
+          <h2>Shortcuts</h2>
+          <ul>
+            {saved.shortcuts.map((row) => {
+              const url = resolveShortcut(row.id, saved.shortcuts, session.storageUrl);
+              const label = url ? nameOf(url) : "Unavailable shortcut";
+              return (
+                <li key={row.id} className="flex items-center justify-between">
+                  {url ? (
+                    <Link
+                      className="drv-nav-item min-w-0"
+                      href={hrefFor({ url, kind: url.endsWith("/") ? "folder" : "file" })}
+                    >
+                      <span className="truncate">{label}</span>
+                    </Link>
+                  ) : (
+                    <span>{label}</span>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Remove shortcut to ${label}`}
+                    onClick={() => {
+                      try {
+                        changeSaved(session, (prefs) => {
+                          prefs.shortcuts = prefs.shortcuts.filter((item) => item.id !== row.id);
+                        });
+                      } catch {
+                        toast.error("Couldn't remove this shortcut.");
+                      }
+                    }}
+                  >
+                    ×
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+      )}
       <div className="drv-sidebar-foot">
         <div className="drv-usage" role={usageFailed ? "alert" : undefined}>
           {usageFailed ? (

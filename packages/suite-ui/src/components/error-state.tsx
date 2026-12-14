@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
+import { useT } from "@jeswr/suite-i18n/react";
 import { AlertCircle } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { type ErrorAction, type ErrorCategory, errorStateCopy } from "./async-copy.js";
 import type { AsyncHeadingLevel } from "./empty-state.js";
 import { type LoadingPreset, LoadingSkeleton } from "./loading-skeleton.js";
@@ -20,6 +22,8 @@ export interface ErrorStateProps {
   actions?: ErrorRecovery | undefined;
   accessRequests?: boolean | undefined;
   loadingPreset?: LoadingPreset | undefined;
+  /** Safe, user-facing guidance before recovery actions. Never pass raw error details. */
+  body?: ReactNode;
   /** Session/conflict dialog supplied by the application; raw error details never render. */
   children?: ReactNode;
   /**
@@ -61,21 +65,37 @@ export function ErrorState({
   actions = {},
   accessRequests = false,
   loadingPreset = "list",
+  body,
   children,
   headingLevel = 3,
 }: ErrorStateProps) {
+  const t = useT();
+  const bodyId = useId();
+  const hasBody = body != null && typeof body !== "boolean" && body !== "";
   const Heading = `h${headingLevel}` as const;
   const category = typeof error === "string" ? error : error.category;
   const delay = typeof error === "string" ? 0 : (error.retryAfterMs ?? 0);
   const copy = errorStateCopy[category];
   return (
     <div className="suite-error-state">
-      {category === "reauth" && <LoadingSkeleton preset={loadingPreset} />}
-      <div className="suite-async-state suite-async-error" role="alert" data-category={category}>
+      {category === "reauth" && (
+        <LoadingSkeleton preset={loadingPreset} label={t("common.loading")} />
+      )}
+      <div
+        className="suite-async-state suite-async-error"
+        role="alert"
+        data-category={category}
+        aria-describedby={hasBody ? bodyId : undefined}
+      >
         <span className="suite-async-tile" aria-hidden="true">
           <AlertCircle size={24} strokeWidth={1.5} aria-hidden="true" />
         </span>
-        <Heading>{copy.title}</Heading>
+        <Heading>{t(`errors.${category}`)}</Heading>
+        {hasBody && (
+          <div className="suite-error-body" id={bodyId}>
+            {body}
+          </div>
+        )}
         <div className="suite-async-actions">
           {copy.actions.map((name) => {
             const action = actions[name];

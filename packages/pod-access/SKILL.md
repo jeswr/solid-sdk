@@ -2,6 +2,7 @@
 name: pod-access
 description: Use when maintaining @jeswr/pod-access Solid WAC/ACP or LWS ODRL sharing, access grants and requests, offline policy translation, bounded access proofs or notification delivery and inbox reading.
 ---
+<!-- AUTHORED-BY Codex GPT-6.3-Astra -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 
@@ -111,9 +112,7 @@ LWS access grants and requests (`createAccessClient`) and the LWS role layer (`.
 discovery, envelope encoding, revocation, role projection, reserved or non-canonical targets,
 agent classes, request listing caps or approval binding.
 
-Share notifications: `setGrants`/`addGrant` `notify` delivers after all writes, for applied URLs
-and changed WebID roles only, never throwing (`notification.deliveries`). `notify: true` requires
-an explicit `notifier`; never build one from the session fetch (foreign origins).
+Share notifications (`notify`, `notifier`, `ShareDelivery` outcomes): read [request and notification details](references/requests-and-notifications.md) first.
 `./requests-solid` `request()` is the only request sender: session `fetch` only inside the targets'
 described pim:Storage root (a discovered inbox only for its `solid:owner`), else `publicFetch` or `no-inbox`; Location only inside the inbox; `readGrantsWithReceipts` annotates only rows whose current role matches a live receipt.
 
@@ -296,6 +295,8 @@ later one. A finish racing a revoke can still re-apply one target: revoke again 
 
 `request()` (typed `AccessRequestError` codes) and `denyUnreadable` are detailed in README; `decide()` cannot yet approve single-resource requests.
 
+`listRequests` display fields and class approval rules are in [request and notification details](references/requests-and-notifications.md).
+
 Public profile UIs reuse exported `publicHttpsUrl(url)` and `publicTransport(publicFetch, signal?)`.
 The former validates public HTTPS URLs (URL classification only; DNS-checking fetch is required in
 Node). The latter forces `credentials: "omit"` and `redirect: "error"`, refuses 3xx and bounds
@@ -380,7 +381,7 @@ preflight/results and conditional conflict contract, with no automatic 412 retry
 expiry/purpose before any I/O. Test snapshots after JSON round trips, stale own/source validators,
 absence races, preservation of unrelated RDF, creation/replacement preconditions and replay no-ops.
 
-`notify`/`message` only record a no-op delivery hook (SDK-APP-07). `decide()` lives in `./requests-solid`.
+`message` supplies optional notification content (SDK-APP-07). `decide()` lives in `./requests-solid`.
 `movePreservingAccess` is exported from `./roles` (see README.md). The root remains the migrator's offline API;
 its security and proof semantics must remain unchanged. `@jeswr/fetch-rdf` is an existing
 workspace runtime dependency for role HTTP parsing. Keep exactOptionalPropertyTypes enabled.

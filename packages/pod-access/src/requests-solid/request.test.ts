@@ -92,6 +92,9 @@ describe("request()", () => {
       requester: REQUESTER,
       requesterName: "Reader",
       dataTypes: [CONTACTS_CLASS],
+      declaredDataTypes: [CONTACTS_CLASS],
+      targets: [],
+      modesByTarget: { [CONTACTS_CLASS]: ["read"] },
       modes: ["read"],
       purpose: SERVICE,
       expiresAt: "2027-01-01T00:00:00.000Z",
@@ -164,7 +167,13 @@ describe("request()", () => {
       p.options,
     );
     const [listed] = await listRequests(listOptions(p.pod));
-    expect(listed).toMatchObject({ dataTypes: [target], modes: ["read", "write"] });
+    expect(listed).toMatchObject({
+      dataTypes: [target],
+      declaredDataTypes: [],
+      targets: [target],
+      modes: ["read", "write"],
+      modesByTarget: { [target]: ["read", "write"] },
+    });
   });
 
   it("validates the request before any I/O", async () => {
