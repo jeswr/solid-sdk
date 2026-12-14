@@ -42,7 +42,7 @@
     },
     {
       "id": "CF-4",
-      "status": "met",
+      "status": "partly",
       "code": ["src/engine/run.ts", "src/reference/keys.ts", "src/trace/recorder.ts"],
       "tests": [
         "test/engine.test.ts",
@@ -59,7 +59,8 @@
         "mortgage-claim--baseline.json"
       ],
       "reasons": [],
-      "note": "The income and claim paths are repeatable. The randomized joint paths replay SHA-256-verified recordings. Warm conversion caches can still change RDF quad order elsewhere (sst-ans.74)."
+      "note": "Cold-cache runs of the income, claim and new mortgage paths are byte-identical and the randomized joint paths replay SHA-256-verified recordings, but the cited suite declares the warm-cache run of mortgage-core an expected failure (it.fails), so two runs in one process can differ.",
+      "bead": "sst-ans.74"
     },
     {
       "id": "CF-5",
@@ -245,8 +246,17 @@
         "mortgage-replay--baseline.json"
       ],
       "reasons": [],
-      "note": "Startup refuses a claim whose required scenarios lack passing runs in the host manifest and the committed manifest supports the baseline claim, but whether a claim for a non-baseline configuration must also cover the baseline scenarios is undecided (sst-ans.96), so that behaviour stays as it is.",
+      "note": "Startup refuses a claim whose required scenarios lack passing runs in the host manifest and the committed manifest supports the baseline claim, but whether a claim for a non-baseline configuration must also cover the baseline scenarios is undecided (sst-ans.96), so that behaviour stays as it is. The nine required baseline traces record two different commits, so the committed manifest does not show one build passing all of them.",
       "bead": "sst-ans.96"
+    },
+    {
+      "id": "CF-12a",
+      "status": "not-met",
+      "code": ["src/profile/description.ts"],
+      "tests": ["test/conformance-claim.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The claim validator accepts scenario status labels only; it checks no trace digest, expectation digest or commit, a test signs a claim that names a made-up commit, and the nine required baseline traces come from two commits."
     },
     {
       "id": "CF-18",

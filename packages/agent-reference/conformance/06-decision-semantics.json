@@ -236,15 +236,19 @@
     },
     {
       "id": "CORE-IN-6",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/common.ts", "src/suites/trust-federation.ts", "src/trust/resolver.ts"],
-      "tests": ["test/traces.test.ts", "test/trust-federation-mortgage.test.ts"],
+      "tests": [
+        "test/traces.test.ts",
+        "test/trust-federation-mortgage.test.ts",
+        "test/register-freshness.test.ts"
+      ],
       "traces": [
         "mortgage-main--trust-federation.json",
         "mortgage-main--chain-with-a-gap--trust-federation.json"
       ],
       "reasons": ["lookup-failed"],
-      "note": "The lookup records who was asked, their signed answer or failure and the applicable freshness."
+      "note": "The lookup records who was asked and their signed answer or failure, but the trace keeps only the question, path and answer, and no cited assertion checks how fresh each answer was at the decision or covers an expired answer on a non-empty path."
     },
     {
       "id": "CORE-IN-7",
@@ -644,12 +648,16 @@
     },
     {
       "id": "CORE-OUT-8",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/outbound.ts", "src/runtime/agent.ts", "src/gates/approvals.ts"],
-      "tests": ["test/traces.test.ts", "test/challenge-record-key.test.ts"],
+      "tests": [
+        "test/challenge-approval.test.ts",
+        "test/traces.test.ts",
+        "test/challenge-record-key.test.ts"
+      ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": ["assurance-insufficient"],
-      "note": "A peer's stronger-assurance challenge leads to a fresh approval request in the requested form."
+      "note": "A peer's stronger-assurance challenge leads to a fresh approval request and a retry, and test/challenge-approval.test.ts asserts the challenge and the approval that answers it, but no cited assertion shows that the approver asked is the one the mandate authorizes for the action or that the request states the form the peer asked for."
     },
     {
       "id": "CORE-OUT-9",

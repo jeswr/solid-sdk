@@ -99,9 +99,11 @@ optionally the `raw` value and its `digest`.
 - **CF-3.** `rule.text`, `chat.text` shown to a principal, and `caption` MUST be generated
   from the rule and the facts. They are not written by the core.
 - **CF-4.** A trace MUST be reproducible: fixed test keys, a logical clock, and a core that
-  is scripted or replayed from a recording. Two runs of the same commit give the same trace.
-  Independent cold-cache runs reproduce the checked traces byte for byte. Warm conversion
-  caches can still change RDF quad order within a process (sst-ans.74).
+  is scripted or replayed from a recording. Two runs of the same commit give the same
+  trace, byte for byte, whether they run in separate processes or one after the other in
+  the same process. The reference implementation partly meets CF-4: independent
+  cold-cache runs reproduce the checked traces byte for byte, but warm conversion caches
+  can still change RDF quad order within a process (sst-ans.74).
 - **CF-5.** A trace whose `generated.core` is `fixture` was written by hand or by a
   generator for development. It is not evidence, and anything that displays it MUST say so.
 - **CF-6.** A trace MUST NOT contain a private key, or personal data about a real person.
@@ -430,6 +432,13 @@ interoperate, and nothing here should be read as claiming that.
   verifies and may decline to rely on.
 - **CF-12.** An implementation that fails a required scenario MUST NOT claim the
   configuration. There is no partial conformance.
+- **CF-12a. A claim is bound to its evidence.** For each scenario it lists, a claim at
+  level 1 or above names the trace that is its evidence by digest, the digest of the
+  reviewed expectation the trace matched (CF-9), and the version of the configuration. The
+  commit recorded in every such trace (`generated.commit`) MUST be the commit the claim
+  names. A validator MUST reject a claim where one of these is missing, where a digest does
+  not match the trace or the expectation it is given, or where a trace comes from another
+  commit. A status label without these is not evidence for a claim.
 
 ## 5. What conformance does not cover
 
@@ -465,6 +474,10 @@ recommendations (CORE-C-6, CORE-K-5).
   events. It compares shared evaluations through a common projection and gives the added
   exchanges of a profile their own required outline. The trace fields `addedBy`, `segment`
   and `segmentEnd` are defined.
+- CF-12a is new. It binds each scenario of a claim to a trace digest, an expectation digest,
+  a configuration version and the claimed commit.
+- CF-4 separates the requirement from the state of the reference implementation, which
+  does not yet reproduce traces with warm caches.
 - CF-9 says in full what "does not write its own" means: expectations are kept apart from
   results, every configuration fails on drift, and expectations change only through an
   explicit, reviewed recording step.
