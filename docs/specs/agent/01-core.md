@@ -756,11 +756,15 @@ Answerable Core always names a configuration. The conformance document defines t
 projection. It also says what is still missing before this claim can be tested on its own.
 
 The order in which an implementation settled its questions, and the names it gives its
-checks, are not part of this claim. An implementation whose trace also matches the outline
-check by check conforms to [Answerable Decision Semantics](06-decision-semantics.md) as
-well. That is a separate and stronger claim, and it is one way to show this one.
+checks, are not part of this claim. Conformance to
+[Answerable Decision Semantics](06-decision-semantics.md) is this claim plus a match of the
+trace with the expected outline, check by check (its section 6). A match with the outline
+is not by itself evidence for this claim: an outline leaves out the outcomes, what the
+messages carried, the approval requests and the record.
 
 ## Changes since draft 0.7
 
 - CORE-E-14 is new. It says when a message or an action may be held for the agent's own
   principal or an approver, and that a hold is not an outcome.
+- Section 11 no longer says that a match with an expected outline shows conformance to this
+  document.

@@ -15,25 +15,31 @@ Draft 0.6, 14 December 2026. The changes since draft 0.5 are listed at the end.
 ## What a claim of conformance means
 
 An implementation conforms **under a named configuration**. It shows this by running named
-scenarios and producing traces that match their expected outlines.
+scenarios and comparing each run with what the specification publishes for that scenario.
 
 There are two claims, and a configuration claim says which it makes.
 
 | Claim | What it covers | What a run is compared with |
 |---|---|---|
 | Answerable Core | What other parties can observe or rely on: the messages sent, the outcomes, the approval requests, the reason codes, and the record ([Answerable Core](01-core.md), section 11) | The scenario's Core projection (section 2.1) |
-| Answerable Decision Semantics | The engine: the same checks, in the same order, with the same verdicts and reason codes ([Answerable Decision Semantics](06-decision-semantics.md), section 6) | The expected outline (CF-7) |
+| Answerable Decision Semantics | Everything the first claim covers, and the engine: the same checks, in the same order, with the same verdicts and reason codes ([Answerable Decision Semantics](06-decision-semantics.md), section 6) | The scenario's Core projection (section 2.1), and the expected outline (CF-7) |
 
-The second claim is meant to include the first. An agent can make the first claim with any
-engine. The reference implementation makes the second, and every published trace and
-outline is evidence for it.
+The second claim is the first claim plus the **engine part**: CF-7, the ordering assertion
+of CORE-C-1c, and the outcome table of Answerable Decision Semantics. An agent can make the
+first claim with any engine.
 
 The first claim cannot be tested today. The expected outline does not carry what it needs:
 it has no message kind, no outcome, no key that ties an entry to its message or action, and
 nothing about the record. Section 2.1 defines the projection that does. No projection has
-been published and no checker for one exists. Until both do, a claim to Answerable Core
-alone is at level 0, and the only tested route to Answerable Core is a claim to Answerable
-Decision Semantics.
+been published and no checker for one exists. Until both do, a claim to Answerable Core is
+at level 0, whether it is made alone or as part of the second claim.
+
+So the only part of either claim that is tested today is the engine part. A match with the
+expected outlines is partial evidence for a claim to Answerable Decision Semantics: it
+shows the engine part and nothing about the rest. Two runs that showed an approver
+different things, or sent different data, can have the same outline. The reference
+implementation's published traces and outlines are evidence for the engine part at level 1.
+A claim that rests on them says so (CF-10).
 
 A trace is a step-by-step account, written by the gates themselves, of every message, check,
 verdict and decision in a run. It is the unit of evidence in this family. A profile with no
@@ -155,10 +161,14 @@ An **expected outline** is what a correct run must show. For one scenario under 
 configuration, it is the ordered list of `{ agent, part, kind, check, verdict, reason }` for
 every `message-in`, `message-out`, `check`, `decision` and `ask-principal` event.
 
-- **CF-7.** A trace conforms when its events of those kinds match the outline in order and
-  in every listed field. This is the test for a claim to Answerable Decision Semantics.
+- **CF-7.** A trace matches its outline when its events of those kinds match the outline in
+  order and in every listed field. Matching the outline of every required scenario is the
+  test for the engine part of a claim to Answerable Decision Semantics. It is not a test
+  for Answerable Core, and so it is not the whole test for that claim.
 
-CF-8 applies to both claims.
+CF-8 applies to both claims. It is a necessary condition. Meeting CF-7 and CF-8 together
+does not show the parts of Answerable Core that an outline leaves out: what each message
+carried, what an approver was shown, the outcome of each decision and the record.
 - **CF-8.** For a scenario that ends in a refusal or a stop, the trace MUST also show that
   nothing the refusal was meant to prevent happened afterwards: no later `message-out`
   carrying the refused action, and no `store` of the refused content.
@@ -364,10 +374,13 @@ interoperate, and nothing here should be read as claiming that.
 ## 4. Making a claim
 
 - **CF-10.** A claim of conformance names the configuration and its version, the scenarios
-  run, the level of evidence, and the commit of the implementation. It also says whether it
-  is a claim to Answerable Core alone or to Answerable Decision Semantics as well. A claim
-  that does not say is read as a claim to both, which is what every claim made before this
-  distinction was drawn meant.
+  run, the level of evidence, and the commit of the implementation. It also says which of
+  three things it claims: Answerable Core alone, Answerable Decision Semantics in full, or
+  the engine part of Answerable Decision Semantics only. A claim whose evidence is a match
+  with expected outlines is a claim to the engine part only, and MUST NOT be worded as
+  conformance to Answerable Core. A claim that does not say is read as a claim to the
+  engine part only. Every claim made before this distinction was drawn rested on outlines,
+  so that is all such a claim showed.
 - **CF-11.** The claim is part of the agent's signed statement of what it runs (CORE-L-13)
   and of its description (CORE-L-9). Like any description, it is a claim that a receiver
   verifies and may decline to rely on.
@@ -376,8 +389,8 @@ interoperate, and nothing here should be read as claiming that.
 
 ## 5. What conformance does not cover
 
-Not normative. Conformance to Answerable Decision Semantics shows that the checks run in
-order and give the stated verdicts on stated inputs. Conformance to Answerable Core shows
+Not normative. The engine part of conformance to Answerable Decision Semantics shows that
+the checks run in order and give the stated verdicts on stated inputs. Conformance to Answerable Core shows
 that the stated messages, outcomes and reason codes follow from stated inputs. Neither
 shows that an implementation's keys are well kept, that its core cannot reach the network
 by some other path, or that its rules are wise. Those need review of the implementation.
@@ -400,3 +413,7 @@ recommendations (CORE-C-6, CORE-K-5).
 - The trace `outcome` field and the Core projection follow version 0.2 of the outcome table
   in Answerable Decision Semantics: a held message is an approval request, and an outbound
   `ask-more` is compared as `stop`.
+- A claim to Answerable Decision Semantics is a claim to Answerable Core plus the engine
+  part. A match with expected outlines is evidence for the engine part only (CF-7, CF-8,
+  CF-10). Draft 0.5 read an unqualified claim as a claim to both specifications. It is now
+  read as a claim to the engine part.

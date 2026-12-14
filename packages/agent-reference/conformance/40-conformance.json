@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)\nAUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
   "schema": "agent-conformance/0.1",
   "document": "40-conformance.md",
   "requirements": [
@@ -81,7 +81,7 @@
     },
     {
       "id": "CF-7",
-      "status": "met",
+      "status": "partly",
       "code": ["src/engine/compare.ts", "src/engine/run.ts"],
       "tests": [
         "test/engine.test.ts",
@@ -104,7 +104,7 @@
         "mortgage-claim--baseline.json"
       ],
       "reasons": [],
-      "note": "The runner compares the ordered projected events against the expected outline and fails on drift."
+      "note": "The runner compares the ordered projected events of a baseline run against the expected outline and fails on drift, but a run under an alternative configuration does not fail on drift (src/engine/run.ts), and the comparison covers the engine part only."
     },
     {
       "id": "CF-8",
@@ -146,7 +146,7 @@
       "tests": ["test/conformance-claim.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The claim schema requires a versioned configuration, unique scenarios, a level from zero to three and a commit, and tests pin each field, but no committed trace carries a claim because every published description lists none."
+      "note": "The claim schema requires a versioned configuration, unique scenarios, a level from zero to three and a commit, and tests pin each field, but it cannot say which of the three claims is made, the commit is not checked against the traces it names, and no committed trace carries a claim because every published description lists none."
     },
     {
       "id": "CF-11",

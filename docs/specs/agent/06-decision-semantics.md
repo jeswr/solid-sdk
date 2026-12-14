@@ -31,8 +31,9 @@ It does not look inside.
 
 Conforming to this document is one way to meet the obligations in section 5 of Answerable
 Core. It is the way the reference implementation takes, and the only way that is tested
-today. An implementation that claims this document also meets those obligations, because
-each of them is carried by one or more checks (section 4).
+today. Each of those obligations is carried by one or more checks (section 4). Running the
+checks is not by itself evidence that the obligations are met: section 6 says what a claim
+to this document needs.
 
 An implementation that does not claim this document owes nothing here. The requirement
 identifiers below keep the `CORE-` prefix they had when this text was part of Answerable
@@ -524,13 +525,23 @@ CORE-OUT-7. A prohibition still stops the action.
 
 ## 6. Engine conformance
 
-An implementation conforms to this document under a named configuration when, for each
-scenario the [conformance document](40-conformance.md) requires for that configuration, its
-trace matches the expected outline: the same checks, in the same order, with the same
-verdicts and reason codes (CF-7).
+An implementation conforms to this document under a named configuration when both of the
+following hold.
 
-This is a stronger claim than conformance to Answerable Core. It includes it. An
-implementation that makes it says so in its claim (CF-10).
+1. It conforms to Answerable Core under that configuration (section 11 of Answerable Core).
+2. For each scenario the [conformance document](40-conformance.md) requires for that
+   configuration, its trace matches the expected outline: the same checks, in the same
+   order, with the same verdicts and reason codes (CF-7). Every gate run in the trace
+   keeps the order of CORE-C-1c, and every `decision` has an outcome the table in section
+   5.1 allows for its gate.
+
+Conformance to this document is conformance to Answerable Core plus the second condition.
+The second condition is the **engine part** of the claim. It does not show the first. An
+outline holds six fields of each event. It leaves out the outcome of each decision, what
+each message carried, what an approver was shown and the record, so two runs that differ in
+any of these have the same outline. Until the Core projections exist (section 2.1 of the
+conformance document), a match with the outlines is evidence for the engine part only, and
+a claim that rests on it says so (CF-10).
 
 A trace names each check by a protocol identifier. The
 [reference architecture](02-reference-architecture.md#trace-check-ids) lists them.
@@ -576,3 +587,6 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
   is allowed in the other direction in the cases those clauses name, and nowhere else.
   The SKOS definitions of the two verdicts and of the gate outcomes in the registry still
   say "inbound only" and "outbound only" and have to follow.
+- Section 6 defines conformance to this document as conformance to Answerable Core plus the
+  engine part (CF-7, CORE-C-1c and the outcome table). Draft 0.1 said that a match with the
+  outlines included Core conformance. It does not.
