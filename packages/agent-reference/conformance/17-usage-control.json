@@ -40,6 +40,24 @@
       "note": "The policy decision has separate permit, prohibit and indeterminate outcomes."
     },
     {
+      "id": "UC-4a",
+      "status": "partly",
+      "code": ["src/gates/quality.ts", "src/gates/inbound.ts"],
+      "tests": ["test/terms-rulings.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Added 15 December 2026. evaluateItemTerms returns a verdict with missing-context or unsupported-term and chooses no outcome, and the inbound gate records that reason against the claim; no test asserts that the specific reason is never replaced by terms-not-acceptable."
+    },
+    {
+      "id": "UC-4b",
+      "status": "partly",
+      "code": ["src/gates/inbound.ts"],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "Added 15 December 2026. The inbound gate asks for more when a failed claim is curable (CORE-IN-20), but no test or trace shows a delivery with an unstated purpose answered by a challenge carrying missing-context, and unsupported terms on a message are refused in src/gates/inbound.ts."
+    },
+    {
       "id": "UC-5",
       "status": "document-only",
       "code": ["src/mechanisms/usage-model.ts", "src/gates/outbound.ts"],

@@ -45,6 +45,34 @@ accountability layer's question.
   of them, unless every input's terms grant the derivation lighter terms (DER-22).
 - **UC-4. Decision.** How a decision is reached, with at least three outcomes: permitted,
   prohibited, and not decided. Not decided is never treated as permitted (CORE-E-8, CORE-C-3).
+- **UC-4a. Evaluation gives a result and a reason, not an outcome.** Evaluating terms is a
+  function of the terms, the action, the purpose, the recipient and the time. It returns
+  permitted, prohibited or not decided, and with not decided the specific reason:
+  `missing-context` when a fact the evaluation needs was not stated, such as the purpose;
+  `unsupported-term` when the terms use an action, a constraint, a duty or a purpose the
+  receiver does not implement or the configuration does not list (UC-1, SM-3, SM-8);
+  `indeterminate-policy` when the terms can be read and still give no answer. The
+  evaluation never chooses what the gate does next, and a profile MUST NOT attach a fixed
+  outcome to a result of evaluation. The specific reason MUST be kept in the verdict and
+  in the record. It MUST NOT be replaced by a more general one.
+- **UC-4b. The gate chooses the outcome.** The gate reads the result under the rules of
+  Answerable Core and, where claimed, Answerable Decision Semantics. Inbound, for a
+  message that is intact:
+  - Prohibited, or a prohibition or duty the receiver has established it cannot keep,
+    gives the verdict `fail` with `terms-not-acceptable` (CORE-IN-10). The receiver MAY
+    ask for different terms where the commitments profile lets terms be proposed again.
+    Otherwise it refuses.
+  - Not decided gives the verdict `indeterminate` with the reason UC-4a kept. The outcome
+    is ask for more when the sender could cure it with something more: a stated purpose,
+    the terms written again in supported terms, or terms under a vocabulary version the
+    configuration lists. The receiver names what it would accept (CORE-E-9, CORE-C-3).
+    The outcome is refuse when nothing the sender could supply would cure it, or when the
+    limit on rounds is reached. The reason sent is the one kept, not
+    `terms-not-acceptable`.
+
+  Outbound, not decided gives `ask-principal` when the mandate lets the principal or a
+  designated approver decide such cases, and stop otherwise (CORE-C-3). Prohibited gives
+  stop.
 - **UC-5. Who decides.** Which parts of the decision are made by rules in code, which may
   involve a model, and which need a person. Nothing a model says may make the decision more
   permissive than the rules alone.
@@ -140,8 +168,16 @@ Evaluation is in code and gives one of three answers.
 - Otherwise the answer is not decided. A constraint whose value is not known, such as a
   purpose that was not stated, gives not decided with `missing-context`.
 
-Not decided leads to `ask-principal` at the outbound gate when the mandate allows asking, and
-otherwise to stop. At the inbound gate it leads to refusal with `terms-not-acceptable`.
+That is the whole of evaluation (UC-4a). The outcome is the gate's choice under UC-4b, and
+this profile adds nothing to it. In particular an inbound result of not decided is not a
+refusal with `terms-not-acceptable`: where the sender can supply what is missing, the
+receiver asks for more with the reason the evaluation gave.
+
+What a conformance test asserts: a `deliver` whose terms constrain the purpose, received
+for a request that stated none, is answered with a `challenge` that carries
+`missing-context` and names the purpose as what is needed. The same delivery with a duty
+the receiver has established it cannot keep is answered with a `refuse` that carries
+`terms-not-acceptable`.
 
 The names in the table are this profile's. On the wire a policy carries the ODRL action.
 The scheme `https://answerableagents.org/ns/uses` holds the mapping (UC-10):
