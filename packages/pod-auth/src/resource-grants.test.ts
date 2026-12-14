@@ -366,6 +366,24 @@ test("an issuer with a path refuses any grant containing it or its endpoints", a
   expect(grant.origin).toBe("https://idp.example");
 });
 
+// Review r3 a4: RFC 8705 mTLS endpoint aliases stay outside every grant too.
+test("a grant cannot contain an advertised mTLS endpoint alias", async () => {
+  const f = fixture({}, {}, (request) => {
+    if (!request.url.endsWith("/.well-known/openid-configuration")) return undefined;
+    return f.op.fetch(request).then(async (response) =>
+      Response.json({
+        ...(await response.json()),
+        mtls_endpoint_aliases: { token_endpoint: "https://mtls.example/oauth/token" },
+      }),
+    );
+  });
+  await f.auth.login();
+  for (const url of ["https://mtls.example/oauth/", "https://mtls.example/oauth/token"])
+    expect(await refusal(f.auth.grantResource!(url))).toBe("protocol-endpoint");
+  const grant = await f.auth.grantResource!("https://mtls.example/pods/bob/");
+  expect(grant.root).toBe("https://mtls.example/pods/bob/");
+});
+
 test("a path-based server's other pods can be granted on the issuer's origin", async () => {
   const f = fixture();
   await f.auth.login();

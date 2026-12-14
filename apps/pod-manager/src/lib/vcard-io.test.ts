@@ -5,6 +5,27 @@ import { contactsStore, type Contact } from "./contacts.js";
 import { createMemoryPod, TEST_POD_ROOT, TEST_WEBID } from "./integrations/core/testing.js";
 
 describe("vCard round-trip", () => {
+  it("ignores colons in quoted parameters and preserves them in values", () => {
+    const card = [
+      "BEGIN:VCARD", "VERSION:4.0", "FN:Sam",
+      'NOTE;ALTID="a:b":Details: agenda', "END:VCARD",
+    ].join("\r\n");
+    expect(importVCard(card)[0]?.note).toBe("Details: agenda");
+  });
+
+  it("preserves a literal quoted-printable marker at the end of a note", () => {
+    const note = "quoted-printable=";
+    expect(importVCard(exportVCard([{ fn: "Sam", note }]))[0]?.note).toBe(note);
+  });
+
+  it("only decodes the encoding parameter", () => {
+    const card = [
+      "BEGIN:VCARD", "VERSION:4.0", "FN:Sam",
+      'NOTE;ALTID="quoted-printable":A=20B', "END:VCARD",
+    ].join("\r\n");
+    expect(importVCard(card)[0]?.note).toBe("A=20B");
+  });
+
   it("exports and re-imports a full contact", () => {
     const contact: Contact = {
       fn: "Ada Lovelace",
@@ -65,6 +86,21 @@ describe("vCard round-trip", () => {
   it("normalises bare CR / CRLF in text values", () => {
     const [c] = importVCard(exportVCard([{ fn: "X", note: "a\r\nb\rc" }]));
     expect(c.note).toBe("a\nb\nc");
+  });
+
+  it("decodes bare QUOTED-PRINTABLE and its soft breaks in vCard 2.1", () => {
+    const vcf = [
+      "BEGIN:VCARD",
+      "VERSION:2.1",
+      "FN;CHARSET=UTF-8;QUOTED-PRINTABLE:Caf=C3=A9",
+      "NOTE;quoted-printable;CHARSET=UTF-8:Cr=C3=",
+      "=A8me=20br=C3=BBl=C3=A9e",
+      "EMAIL;HOME;INTERNET:sam@example.org",
+      "END:VCARD",
+    ].join("\r\n");
+    expect(importVCard(vcf)).toMatchObject([
+      { fn: "Café", note: "Crème brûlée", email: "sam@example.org" },
+    ]);
   });
 
   it("decodes ENCODING=QUOTED-PRINTABLE values (vCard 3.0)", () => {

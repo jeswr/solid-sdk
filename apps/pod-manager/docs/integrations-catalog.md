@@ -1,19 +1,21 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 # Integrations catalog — connect your accounts to your pod
 
-> Status: SPEC. Drives `src/lib/integrations/` and the `/connect` surface.
+> Status: SPEC. The `/connect` catalog comes from `packages/pod-connectors/src/registry.ts`.
 > The catalog is **tier-honest**: every app below is visible in the UI, labelled with
 > exactly what works today. We never fake a live connection.
 
 ## The common adapter shape
 
-Every integration implements `IntegrationAdapter` (`src/lib/integrations/core/types.ts`):
+API adapters implement `IntegrationAdapter` in `packages/pod-connectors/src/core/types.ts`.
+Export-file parsers implement `FileImportAdapter` in `packages/pod-connectors/src/core/file-import.ts`.
 
 | Member | Contract |
 |---|---|
 | `metadata` | id, name, tier, `authKind`, OAuth scopes, pod categories it writes, plain-language "what you get" copy, and an honest `requirements` list (what the maintainer must register for live mode). |
-| `authorize()` | End-user **OAuth2 authorization-code + PKCE** in a popup, via the shared engine (`core/oauth.ts`). Access tokens live **in memory only**; hosts may opt into `@jeswr/pod-connectors/vault` for encrypted refresh credentials (CON-A1). Tokens never enter the pod or `localStorage` and are sent only to the app's own platform token endpoint (or the adapter's declared token-exchange proxy, when the platform refuses secretless PKCE). |
-| `import(ctx)` | Pull from the source API (`ctx.api` — token-backed when live, fixture-backed in demo), normalise to RDF with **standard vocabularies** (schema.org / FOAF via typed `@rdfjs/wrapper` classes — never hand-built triples), and write into the pod through `ctx.write(...)` → `src/lib/pod-data.writeResource` + Type-Index registration. Returns an incremental `cursor` where the API supports one. |
+| `oauth` | For OAuth adapters, the shared `authorize()` engine in `packages/pod-connectors/src/core/oauth.ts` uses this configuration for **OAuth2 authorization-code + PKCE** in a popup. Access tokens live **in memory only**. Hosts may opt into `@jeswr/pod-connectors/vault` for encrypted refresh credentials (CON-A1). Tokens never enter the pod or `localStorage`. |
+| `import(ctx)` | Pull from the source API (`ctx.api` — token-backed when live, fixture-backed in demo), normalise to RDF with **standard vocabularies** (schema.org / FOAF via typed `@rdfjs/wrapper` classes), and write into the pod through `ctx.write(...)` and the host's `PodWriter`. Returns an incremental `cursor` where the API supports one. |
 
 **Idempotency**: imports write whole collection documents at deterministic URLs
 (`<podRoot>integrations/<app>/<collection>.ttl`) with deterministic fragment IRIs —
@@ -21,18 +23,19 @@ re-import overwrites in place, never duplicates.
 
 ## Live-readiness policy (demo vs live)
 
-- An adapter is **enabled-live** iff its `NEXT_PUBLIC_<APP>_CLIENT_ID` env var is present
-  at build time. Nothing else flips it.
+- A Tier A adapter is **enabled-live** when the host supplies its client id and, where
+  required, a token proxy. Pod Manager passes its configured `NEXT_PUBLIC_<APP>_CLIENT_ID`
+  values to `createRegistry()` at build time.
 - Without a client id the adapter renders in **demo mode**: the full UX runs against the
   adapter's recorded fixtures and writes that demo data into the pod, labelled with a
   visible **"Demo data"** badge. Demo is honest staging, never fake-live.
 - Platforms whose token endpoint requires a client secret (no public-client PKCE) also
   need `NEXT_PUBLIC_<APP>_TOKEN_PROXY` — a tiny serverless code-for-token exchanger the
   maintainer deploys. Until both are set, those adapters stay demo.
-- **Tier B** apps require platform partnership/app-review before any user can connect →
-  shown as "Coming soon — needs platform approval".
+- **Tier B** OAuth apps require platform partnership/app-review for live connections →
+  shown as "Coming soon — needs platform approval". VeSync uses a CLI account login.
 - **Tier C** apps have no user-grade API → shown as "Import from export file"; each has
-  a shipped parser for its official data export (`src/lib/integrations/file-adapters.ts`).
+  a shipped parser in `packages/pod-connectors/src/file-adapters.ts`.
 
 Token-proxy env values require HTTPS, with HTTP allowed only on `localhost`, `127.0.0.1`
 or `[::1]` for development. Responses must be JSON (GitHub is requested with JSON Accept);
@@ -83,7 +86,7 @@ gives):
   with no title "Untitled database". Pages with no `properties` object at all are
   handled, not crashed.
 
-## Tier A — end-user OAuth, adapters shipped (this increment)
+## Tier A — end-user OAuth (9 adapters)
 
 | App | id | Categories | What you get | PKCE without secret? |
 |---|---|---|---|---|
@@ -95,19 +98,23 @@ gives):
 | Twitch | `twitch` | Media | Channels you follow | No — token proxy required |
 | Notion | `notion` | Documents | Pages and databases | No — token proxy required |
 | Dropbox | `dropbox` | Documents | File and folder metadata | Yes |
+| WHOOP | `whoop` | Health | Recovery vitals, sleep, daily energy and workouts | No — token proxy required in the browser |
 
 Go-live checklist per app (the honest list) lives in each adapter's
 `metadata.requirements` and is rendered on the app's connect page.
 
-## Tier B — needs platform approval (visible, "Coming soon")
+## Tier B — 15 need platform approval, 1 is CLI only
 
 | App | id | Categories | Blocker |
 |---|---|---|---|
-| Google Calendar | `google-calendar` | Calendar | OAuth verification + restricted-scope review |
+| Google Calendar | `google-calendar` | Calendar | Google OAuth verification for the sensitive `calendar.readonly` scope |
+| Google Contacts | `google-contacts` | Contacts | Google OAuth verification for the sensitive `contacts.readonly` scope |
+| Google Drive | `google-drive` | Documents | Google verification and security assessment for the restricted `drive.readonly` scope |
 | Google Photos | `google-photos` | Media | Photos Library API approval |
+| Gmail | `gmail` | Mail | Google verification and security assessment for the restricted `gmail.readonly` scope |
 | YouTube | `youtube` | Media | API audit for watch/like history scopes |
 | Google Health | `google-health` | Health | Enable Google Health API in a Google OAuth project; Restricted readonly scopes require Google verification/security review for public use |
-| Garmin | `garmin` | Health, Mobility | Partner-program (Health/Connect API) approval. **Hybrid**: a file import of the user's own Garmin Connect export ships today (see Tier C); the partner application draft is `docs/garmin-partner-application.md` |
+| Garmin | `garmin` | Health, Mobility | Partner-program (Health/Connect API) approval. The user's own Garmin Connect export can already be imported (see Tier C). [Partner application draft](./garmin-partner-application.md) |
 | Instagram | `instagram` | Media, Social & interests | Meta app review |
 | Facebook | `facebook` | Social & interests | Meta app review |
 | TikTok | `tiktok` | Media, Social & interests | TikTok developer audit |
@@ -115,6 +122,7 @@ Go-live checklist per app (the honest list) lives in each adapter's
 | X (Twitter) | `x-twitter` | Social & interests | Paid API tier + elevated access |
 | Slack | `slack` | Work & education | Workspace-admin install approval model |
 | Pinterest | `pinterest` | Media, Social & interests | Trial-access review |
+| Levoit (VeSync) | `vesync` | Environment | CLI only. Run `pod-connectors import vesync` to import air quality and purifier readings. |
 
 Google Health replaces Fitbit's live API and OAuth, retired on 2 November 2026.
 Users must authorize with Google; Fitbit tokens cannot migrate. The deprecated `fitbit`
@@ -124,24 +132,32 @@ and is excluded from the new-connection catalog. The Google Health writer retain
 in this package. See the [connector README](../../../packages/pod-connectors/README.md#google-health-con-a4)
 for imported types, bounded incremental sync and the isolated provider assumptions.
 
-## Tier C — no user-grade API: import from export file (file imports shipped)
+## Tier C — import from export file (15 Tier C apps and 3 hybrids)
 
 | App | id | Categories | Export format |
 |---|---|---|---|
+| Activity files | `activity-files` | Health, Mobility | GPX, FIT or TCX files, individually or in a ZIP |
 | Netflix | `netflix` | Media | Viewing-activity CSV |
-| Amazon orders | `amazon-orders` | Finance | Order-history export |
-| Uber | `uber` | Mobility, Finance | Data download (ZIP/CSV) |
-| Apple Health | `apple-health` | Health | `export.zip` (XML) |
+| Amazon orders | `amazon-orders` | Finance | Order-history CSV from the export |
+| Uber | `uber` | Mobility, Finance | `trips_data.csv` from the export ZIP |
+| Apple Health | `apple-health` | Health | `export.xml` from the export ZIP |
 | WhatsApp | `whatsapp` | Social & interests | Chat export (TXT) |
 | Goodreads | `goodreads` | Documents | Library export CSV |
 | Steam | `steam` | Media, Social & interests | Account-data export |
 | ChatGPT | `chatgpt` | Documents | Conversations export (JSON) |
 | Bank statements | `bank-statements` | Finance | CSV / OFX statements |
-| Google Takeout | `google-takeout` | Documents, Media, Calendar | Takeout archive |
-| Garmin *(Tier-B hybrid)* | `garmin` | Health, Mobility | `Activities.csv` ("Export CSV" on the activities list — Garmin only exports the rows loaded, so scroll first) or a single per-activity GPX/TCX file. The full archive ("Export Your Data", `DI_CONNECT/…/summarizedActivities.json`) is a large ZIP we deliberately don't parse — the CSV carries the same summaries without a ZIP reader. |
+| Google Takeout | `google-takeout` | Documents, Media, Calendar, Contacts, Mail, Mobility, Health | Takeout ZIP or legacy `MyActivity.json` |
+| Letterboxd | `letterboxd` | Media | Data export ZIP or individual CSV |
+| Pocket | `pocket` | Documents | Saved-links CSV from the export ZIP or legacy HTML export |
+| The StoryGraph | `storygraph` | Documents | StoryGraph library or Open Library reading-log CSV |
+| Telegram | `telegram` | Social & interests | Telegram Desktop chat export (`result.json`) |
+| Spotify *(Tier-A hybrid)* | `spotify` | Media | Streaming history ZIP or JSON |
+| WHOOP *(Tier-A hybrid)* | `whoop` | Health | Data export ZIP or individual cycles, sleeps or workouts CSV |
+| Garmin *(Tier-B hybrid)* | `garmin` | Health, Mobility | Full "Export Your Data" ZIP, `Activities.csv` (load all rows before choosing "Export CSV"), or a single activity GPX/TCX file |
 
-A Tier-B app may also appear here when its self-serve export already works (Garmin):
-the connect page then shows the approval-gated OAuth path **and** the file import.
+The 18 file importers include three that share an id with an OAuth adapter. Spotify
+and WHOOP also appear in Tier A. For Garmin, the connect page offers the file import
+alongside the approval-gated Tier B path.
 
 ## Vocabulary map (normalisation targets)
 

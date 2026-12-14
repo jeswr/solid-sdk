@@ -332,7 +332,9 @@ describe("private Health diary on the demo pod", () => {
       headers: { "content-type": "text/turtle", "if-match": etag as string },
       body: await toTurtle(document),
     });
-    await expect(diary.save(meal, "private")).rejects.toThrow("owner-private");
+    await expect(diary.save(meal, "private")).rejects.toThrow(
+      "couldn't confirm your Health folder is private",
+    );
     expect(pod.has(`${diary.base}2026-11/private.ttl`)).toBe(false);
   });
   /** Another client of the pod grants the public read access to one resource, after our write. */
@@ -370,7 +372,7 @@ describe("private Health diary on the demo pod", () => {
       const pod = createDemoPod({ root: ROOT });
       const { diary } = fixtureOn(pod, loosenAfterPut(pod, "exposed.ttl"));
       await expect(diary.save(meal, "exposed")).rejects.toMatchObject({
-        name: "DiaryPrivacyError",
+        name: "HealthPrivacyError",
         removed: true,
       });
       expect(pod.has(`${diary.base}2026-11/exposed.ttl`)).toBe(false);
@@ -382,7 +384,7 @@ describe("private Health diary on the demo pod", () => {
       const { diary } = fixtureOn(pod, loosenAfterPut(pod, "replaced.ttl"));
       await expect(
         diary.save({ ...meal, note: "Edited" }, "replaced", first),
-      ).rejects.toMatchObject({ name: "DiaryPrivacyError", removed: false });
+      ).rejects.toMatchObject({ name: "HealthPrivacyError", removed: false });
       expect(pod.has(first.url)).toBe(true);
     });
     it("leaves another writer's replacement alone when the ETag no longer matches", async () => {
@@ -402,7 +404,7 @@ describe("private Health diary on the demo pod", () => {
         return response;
       });
       await expect(diary.save(meal, "raced")).rejects.toMatchObject({
-        name: "DiaryPrivacyError",
+        name: "HealthPrivacyError",
         removed: false,
       });
       expect(pod.has(`${diary.base}2026-11/raced.ttl`)).toBe(true);
@@ -450,7 +452,7 @@ describe("private Health diary on the demo pod", () => {
         return init?.method === "PUT" ? withoutEtag(response) : response;
       });
       await expect(exposed.diary.save(meal, "noetag-exposed")).rejects.toMatchObject({
-        name: "DiaryPrivacyError",
+        name: "HealthPrivacyError",
         removed: false,
       });
       expect(pod.has(`${exposed.diary.base}2026-11/noetag-exposed.ttl`)).toBe(true);
@@ -478,7 +480,7 @@ describe("private Health diary on the demo pod", () => {
       const { diary } = fixtureOn(pod, loosenAfterPut(pod, "mover.ttl"));
       await expect(
         diary.save({ ...meal, at: new Date("2026-12-05T12:00:00Z") }, "mover", first),
-      ).rejects.toMatchObject({ name: "DiaryPrivacyError", removed: true });
+      ).rejects.toMatchObject({ name: "HealthPrivacyError", removed: true });
       expect(pod.has(first.url)).toBe(true);
       expect(pod.has(`${diary.base}2026-12/mover.ttl`)).toBe(false);
     });
@@ -572,7 +574,7 @@ describe("private Health diary on the demo pod", () => {
       );
       await expect(
         diary.save({ ...meal, at: new Date("2026-12-05T12:00:00Z") }, "stays", first),
-      ).rejects.toMatchObject({ name: "DiaryPrivacyError", removed: false });
+      ).rejects.toMatchObject({ name: "HealthPrivacyError", removed: false });
       expect(pod.has(`${diary.base}2026-12/stays.ttl`)).toBe(true);
       expect(pod.has(first.url)).toBe(false);
     });
@@ -586,7 +588,7 @@ describe("private Health diary on the demo pod", () => {
       );
       await expect(
         diary.save({ ...meal, at: new Date("2026-12-05T12:00:00Z") }, "kept", first),
-      ).rejects.toMatchObject({ name: "DiaryPrivacyError", removed: false });
+      ).rejects.toMatchObject({ name: "HealthPrivacyError", removed: false });
       expect(pod.has(first.url)).toBe(true);
       expect(pod.has(`${diary.base}2026-12/kept.ttl`)).toBe(true);
     });
@@ -600,7 +602,7 @@ describe("private Health diary on the demo pod", () => {
         if (init?.method === "PUT" && String(input).endsWith("/blip.ttl")) down = true;
         return response;
       });
-      await expect(diary.save(meal, "blip")).rejects.toMatchObject({ name: "DiaryPrivacyError" });
+      await expect(diary.save(meal, "blip")).rejects.toMatchObject({ name: "HealthPrivacyError" });
       down = false;
       await expect(diary.save(meal, "blip-again")).resolves.toMatchObject({ kind: "meal" });
     });
@@ -613,7 +615,7 @@ describe("private Health diary on the demo pod", () => {
         OWNER,
       );
       await expect(preferences.save({ enabled: true, trigger: "lactose" })).rejects.toMatchObject({
-        name: "DiaryPrivacyError",
+        name: "HealthPrivacyError",
         removed: true,
       });
       expect(pod.has(preferences.url)).toBe(false);

@@ -64,8 +64,8 @@ export function NotesSelectionToolbar({
       <Toolbar label="Selected notes" actions={actions} />
       {!online && (
         <p role="status">
-          You're offline. Archive, trash, labels, restore and permanent deletion need a connection
-          and cannot be queued.
+          You're offline. Changes are saved on this device and made in your notes when you're back
+          online. Deleting forever needs a connection.
         </p>
       )}
       {!notesBulkActions(selected).length && (
@@ -96,7 +96,7 @@ export function NotesSelectionToolbar({
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (label.trim() && online) {
+                  if (label.trim()) {
                     setPicker(undefined);
                     void run({ type: "addLabel", label: label.trim() });
                   }
@@ -113,12 +113,12 @@ export function NotesSelectionToolbar({
                     <option key={name} value={name} />
                   ))}
                 </datalist>
-                <Button type="submit" disabled={busy || !online || !label.trim()}>
+                <Button type="submit" disabled={busy || !label.trim()}>
                   Add label
                 </Button>
                 <Button
                   type="button"
-                  disabled={busy || !online || !label.trim()}
+                  disabled={busy || !label.trim()}
                   onClick={() => {
                     setPicker(undefined);
                     void run({ type: "removeLabel", label: label.trim() });

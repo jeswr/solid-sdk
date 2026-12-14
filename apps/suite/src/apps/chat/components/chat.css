@@ -545,6 +545,10 @@
   display: inline;
   font-size: var(--text-xs);
 }
+.chat-member-host {
+  font-size: var(--text-xs);
+  color: var(--foreground-muted);
+}
 .chat-dialog {
   max-height: calc(100dvh - var(--space-8));
   overflow-y: auto;

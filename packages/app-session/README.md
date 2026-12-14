@@ -9,7 +9,7 @@ credential cleanup. No mirror repository is configured.
 | --- | --- |
 | `@jeswr/app-session` | `createAppPodAuth`, `publicFetch`, `isLoopbackHost`, `allowInsecureLoopback`, `appUrl`, `authFlowHolder`, `lazyElementGetCode`, `getCodeThroughHolder`, `AUTH_FLOW_ELEMENT`, `IssuerChoiceRequiredError`, `readProfile`, `deriveSession`, `signInError`, `consumeAutologinAccount`, `clearLegacyCredentials`; associated option, profile, session and legacy-key types |
 | `@jeswr/app-session/react` | `SessionProvider`, `useSession`, `SessionGate`, `LoginScreen`, `signInProviders`, `issuerChoiceProviders`, `LOOKUP_TIMEOUT_MS`, `PROFILE_TIMEOUT_MS`, `IDENTITY_RECHECK_MS`, `LINK_SUGGESTED_ACCOUNT_NAME`; associated props (including `SessionGateProps`) and `SessionContextValue` |
-| `@jeswr/app-session/testing` | Vitest-only `fakePodAuth`, `deferred` and public identity fixtures (`identity`, `WEB_ID`, `ISSUER`, `POD_ROOT`) |
+| `@jeswr/app-session/testing` | Vitest-only `describeSessionHeader`, `fakePodAuth`, `deferred` and public identity fixtures (`identity`, `WEB_ID`, `ISSUER`, `POD_ROOT`) |
 
 Create the getter once at the application boundary. The package reads no bundler environment
 variables; pass the app's base URL, client ID, development flag and provider settings explicitly.
@@ -69,13 +69,19 @@ An `expired` event sets the error “Your session ended. Sign in again.”. A fa
 once; if it fails again the error says the device may still hold the session. Login attempts receive abort signals;
 unmount and logout abort pending work. Cancellation does not call logout.
 
+`useSession().cancelLogin()` abandons the sign-in in flight, if any (for example when the user
+closes a sign-in dialog during an address lookup): it aborts the lookup or login, ignores its
+result, clears `pending`, the error and any issuer choice, and never calls logout. With nothing
+in flight it does nothing.
+
 Behaviour change against the Docs/Drive copies this package replaced: a login still in flight
 when the provider unmounts or the user signs out is now aborted through `login(hint, { signal })`,
 so pod-auth discards any grant it obtained; before, such a late login could still persist a
 session. Both cases are pinned in tests.
 
 `LoginScreen` accepts `appName`, `knownProviders` (comma-separated addresses), `homeIdp`,
-`homeIdpName` and `dev`. Its default home is `https://solidcommunity.net/`; remaining providers
+`homeIdpName`, `dev` and `as` (`"main"` by default; pass `"div"` inside a dialog or a page
+that already has a `main` landmark). Its default home is `https://solidcommunity.net/`; remaining providers
 come from pod-auth's directory. The sign-in card stylesheet is imported by the React entry.
 The fieldset reset is inline, so hosts need no `.login-sign-in` rule. Host applications retain
 their layout CSS and signed-in views and load suite-ui's tokens, theme, density and components
@@ -107,3 +113,11 @@ one store or key is unavailable.
 
 Build dependencies first, then run `pnpm --filter @jeswr/app-session build`, `typecheck`, `lint`
 and `test`. Tests run in jsdom with per-file 100% lines, branches, functions and statements for `src/`.
+
+`describeSessionHeader({ appName, loginName, act, renderApp })` registers four Vitest
+checks for a standalone host. Pass the header title and sign-in name separately,
+Testing Library's `act`, and a renderer that spreads its argument onto `SessionProvider`
+around the themed app. Mock the private view with `data-testid="browser"` and the
+host's loading element with `role="status" data-testid="loading"` and its supplied
+label. See the Docs and Drive `App.header.test.tsx` files for examples. The suite
+uses jsdom, jest-dom matchers and Testing Library cleanup.

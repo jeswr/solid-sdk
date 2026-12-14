@@ -45,6 +45,7 @@ import {
   resolveGateDecisionMismatch,
 } from "../src/gate.js";
 import * as daemon from "../src/index.js";
+import { acquireLocalLease } from "../src/local.js";
 import { createTestGate } from "../src/testing.js";
 
 vi.mock("fs/promises", async (original) => {
@@ -175,6 +176,21 @@ it.each(["legacy", "both"])("persists confirmed pins with %s trust files", async
   expect(reopened.trust.keys.map(({ kid }) => kid)).toContain(peer.actorKey.kid);
   if (format === "both") expect(await readFile(json, "utf8")).toBe(oldJson);
   else expect((await stat(json)).mode & 0o777).toBe(0o600);
+});
+
+it("closes the lease handle if the lock disappeared before release", async () => {
+  const lock = join(root, "pin.lock");
+  const fs = await vi.importActual<typeof import("fs/promises")>("fs/promises");
+  const handle = await fs.open(lock, "wx", 0o600);
+  vi.mocked(open).mockResolvedValueOnce(handle);
+  try {
+    const release = await acquireLocalLease(root, "pin.lock");
+    await unlink(lock);
+    await expect(release()).rejects.toMatchObject({ code: "ENOENT" });
+    expect(handle.fd).toBe(-1);
+  } finally {
+    await handle.close();
+  }
 });
 
 it("allows another pin after the new lease fails to sync", async () => {

@@ -149,6 +149,7 @@ export function required<T>(value: T | undefined): T {
 export function witnessFixture(
   { agent, owner }: { agent: string; owner: string },
   { seq, hash }: { seq: number; hash: string },
+  at = AT,
 ): string {
   const header = { alg: "EdDSA", kid: "a".repeat(43), typ: "awp-record-anchor+jws" };
   const payload = {
@@ -159,7 +160,7 @@ export function witnessFixture(
     subjectParty: owner,
     seq,
     hash,
-    at: AT,
+    at,
   };
   return [header, payload]
     .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))

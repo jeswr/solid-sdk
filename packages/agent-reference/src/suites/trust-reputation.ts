@@ -5,6 +5,7 @@
 /** Reputation tightens ordinary register/own-list acceptance. It can never create it. */
 import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import type { EvidenceItem } from "../core/types.js";
 import { verifyStatement } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
@@ -19,8 +20,8 @@ export const ratingSchema = z.strictObject({
   score: z.number().min(0).max(1),
   method: z.string(),
   evidence: z.array(z.string()).min(1).max(64),
-  issuedAt: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  issuedAt: isoDateTime(),
+  validUntil: isoDateTime(),
 });
 export interface ReputationPolicy {
   readonly service: string;

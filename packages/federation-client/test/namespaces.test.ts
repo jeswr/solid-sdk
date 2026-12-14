@@ -39,6 +39,28 @@ function fetchBody(body: string): typeof globalThis.fetch {
 }
 
 describe.each([CANONICAL, LEGACY])("federation app readers: %s", (namespace) => {
+  it("allows multiple flat sectors but requires one sector per usage block", async () => {
+    const id = `${APP}#use`;
+    const sectors = [SECTOR, "https://example.org/second"];
+    const usage = {
+      "@id": id,
+      [`${namespace}sector`]: sectors.map((value) => ({ "@id": value })),
+      [`${namespace}access`]: { "@id": "http://www.w3.org/ns/auth/acl#Read" },
+    };
+    const body = JSON.stringify({
+      "@id": APP,
+      "@type": `${namespace}App`,
+      [`${namespace}sector`]: sectors.map((value) => ({ "@id": value })),
+      [`${namespace}sectorUse`]: usage,
+    });
+    const result = await verify(APP, { body, bodyContentType: "application/ld+json" });
+    expect(result.registration?.sectors).toEqual(sectors);
+    expect(result.issues).toEqual([
+      expect.objectContaining({ code: "sector-use-multiple-sectors", subject: id }),
+    ]);
+    expect(result.valid).toBe(false);
+  });
+
   it("reads every flat and nested property through typed wrappers and validators", async () => {
     const body = fixture(namespace);
     const store = dataset(body);

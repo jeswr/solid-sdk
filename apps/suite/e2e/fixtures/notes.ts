@@ -30,8 +30,10 @@ export async function audit(page: Page, state: string) {
 
 export async function folders(page: Page) {
   const navigation = page.getByRole("navigation", { name: "Notes folders", exact: true });
-  if (!(await navigation.filter({ visible: true }).count()))
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  const opener = page.getByRole("button", { name: "Open navigation", exact: true });
+  // Wait for the Notes chrome: right after a navigation neither may be rendered yet.
+  await expect(navigation.or(opener).filter({ visible: true }).first()).toBeVisible();
+  if (!(await navigation.filter({ visible: true }).count())) await opener.click();
   return navigation.filter({ visible: true });
 }
 

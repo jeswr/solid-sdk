@@ -12,7 +12,10 @@ export default defineConfig({
   testIgnore: [],
   outputDir: "../../artifacts/playwright/DS-13",
   snapshotPathTemplate: "{testDir}/__screenshots__/{projectName}/{arg}{ext}",
-  use: { ...base.use, locale: "en-GB", timezoneId: "UTC" },
+  // The baselines were rendered by chrome-headless-shell, and no visual route mounts the Tasks
+  // composer whose dictation probe crashes the shell, so keep the shell here rather than
+  // inherit playwright.config.ts's full-Chromium channel.
+  use: { ...base.use, channel: undefined, locale: "en-GB", timezoneId: "UTC" },
   expect: {
     toHaveScreenshot: { maxDiffPixelRatio: 0.001, animations: "disabled", caret: "hide" },
   },

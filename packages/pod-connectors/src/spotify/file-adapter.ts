@@ -241,6 +241,7 @@ export const spotifyFileAdapter: FileImportAdapter = {
           file,
           entry,
           cappedSink(MAX_FILE_BYTES, async (bytes) => {
+            /* v8 ignore next -- @preserve: entry.size is at most this cap and readZipEntry refuses output beyond entry.size */
             if (!bytes) throw new Error("Spotify history entry exceeds 64 MiB.");
             await parse({
               name: entry.name,

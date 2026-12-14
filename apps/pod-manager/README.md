@@ -28,6 +28,13 @@ safe Solid channel ids and LWS subscriptions. Foreign gateways and missing brows
 switch to polling without repeated discovery. If storage metadata cannot be discovered,
 periodic full-refresh hints retain 30-second refreshes of the already-readable view.
 
+## Category listings
+
+`ProductivityStore.list()` now rejects with HTTP 403 when the pod denies access to a
+category container. The view shows an error so users can tell when they lack permission.
+A missing container (HTTP 404) still returns an empty list. If an individual item cannot
+be read, the store skips it and returns the other items.
+
 ## Integrations (Connect sources)
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->

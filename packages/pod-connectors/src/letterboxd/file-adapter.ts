@@ -196,6 +196,7 @@ async function importArchive(
       skip: () => ctx.skip(),
       entry: (name) =>
         cappedSink(MAX_FILE_BYTES, async (bytes) => {
+          /* v8 ignore next -- @preserve: readZip skips entries above this cap and readZipEntry refuses output beyond entry.size */
           if (!bytes) {
             ctx.skip();
             return;
@@ -416,6 +417,7 @@ class LetterboxdLibrary {
   ): void {
     event.mark();
     const name = cappedText(row.Name, MAX_TITLE_CHARS);
+    /* v8 ignore else -- @preserve: row() returns before calling watch() when this same name is empty */
     if (name) event.name = name;
     event.watchedWork = film;
     const watched = parseDateOnly(row["Watched Date"]);

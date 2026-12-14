@@ -567,3 +567,42 @@ describe("Spotify history export", () => {
     expect(pod.get(DOC)).toBeUndefined();
   });
 });
+
+// AUTHORED-BY Claude Fable 5.2
+describe("Spotify stored history parts", () => {
+  it("refuses a month that already has more stored parts than the limit, writing nothing", async () => {
+    const pod = createMemoryPod();
+    await withLimits({ documentPlays: 1 }, async () => {
+      await fileImport(spotifyFileAdapter, json(extendedRows(3)), { pod });
+    });
+    const before = [1, 2, 3].map((part) => pod.get(partUrl(part)));
+    expect(before.every((body) => body !== undefined)).toBe(true);
+    await withLimits({ documentPlays: 1, monthParts: 2 }, async () => {
+      await expect(
+        fileImport(spotifyFileAdapter, json(extendedRows(1, 1, 10)), { pod }),
+      ).rejects.toThrow("Spotify history for 2026-10 has too many documents.");
+    });
+    expect([1, 2, 3].map((part) => pod.get(partUrl(part)))).toEqual(before);
+  });
+
+  it("does not mistake foreign or malformed stored play subjects for imported plays", async () => {
+    const pod = createMemoryPod();
+    const first = await fileImport(spotifyFileAdapter, json(extendedRows(1)), { pod });
+    expect(first.report.written.map((doc) => doc.url)).toContain(DOC);
+    const [existing] = plays(pod);
+    const stored = pod.get(DOC) ?? "";
+    const foreign = "https://other.example/play";
+    const malformed = `${DOC}#scrobble-not-a-hash`;
+    const put = await pod.fetch(DOC, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: `${stored}\n<${foreign}> a <${MEDIA}PlaybackEvent> .\n<${malformed}> a <${MEDIA}PlaybackEvent> .\n`,
+    });
+    expect(put.ok).toBe(true);
+    await fileImport(spotifyFileAdapter, json(extendedRows(2)), { pod });
+    const subjects = plays(pod).map((subject) => subject.value);
+    expect(subjects).toHaveLength(4);
+    expect(subjects).toEqual(expect.arrayContaining([existing?.value, foreign, malformed]));
+    expect(pod.urls()).not.toContain(partUrl(2));
+  });
+});

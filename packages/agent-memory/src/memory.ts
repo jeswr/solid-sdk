@@ -190,23 +190,28 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
       ownedEngine?.dispose();
     }
   }
-  async function existing(filename: string): Promise<RememberProposal | undefined> {
-    for (const parent of [container, pending]) {
-      const url = new URL(filename, parent).href;
-      try {
-        const { trig } = await read(url);
-        const item = proposal(
-          new URL(filename, pending).href,
-          trig,
-          await parseNanopublications(trig),
-        );
-        if (parent === pending) await options.queueApproval(item);
-        return item;
-      } catch (error) {
-        if (!missing(error)) throw error;
-      }
+  async function readExisting(url: string) {
+    try {
+      return await read(url);
+    } catch (error) {
+      if (!missing(error)) throw error;
+      return undefined;
     }
-    return undefined;
+  }
+  async function existing(filename: string): Promise<RememberProposal | undefined> {
+    const target = new URL(filename, container).href;
+    const url = new URL(filename, pending).href;
+    const copied = await readExisting(target);
+    // Copy precedes evidence publication. An interruption between the two leaves
+    // the original approval request pending even though its target exists.
+    const staged = copied && (await readEvidence(target)) ? undefined : await readExisting(url);
+    if (staged && copied && staged.trig !== copied.trig)
+      throw new Error("Conflicting approved memory");
+    const snapshot = copied ?? staged;
+    if (!snapshot) return undefined;
+    const item = proposal(url, snapshot.trig, await parseNanopublications(snapshot.trig));
+    if (staged) await options.queueApproval(item);
+    return item;
   }
   async function stage(batch: Batch, filename: string, once = false): Promise<RememberProposal> {
     const built = await buildNanopublications(batch, {
@@ -227,12 +232,7 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
     if (once) {
       // A previous approval can finish between the existence reads and conditional create.
       // The approved resource wins; remove only the pending snapshot we just created.
-      let approved: Awaited<ReturnType<typeof read>> | undefined;
-      try {
-        approved = await read(new URL(filename, container).href);
-      } catch (error) {
-        if (!missing(error)) throw error;
-      }
+      const approved = await readExisting(new URL(filename, container).href);
       if (approved) {
         const staged = await read(new URL(filename, pending).href);
         if (staged.trig !== trig) throw new Error("Concurrent communication rules edit");

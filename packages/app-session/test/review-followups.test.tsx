@@ -445,23 +445,32 @@ describe("timed cross-tab re-check", () => {
 
   it("re-asks the core on a timer while visible, with no focus or storage event", async () => {
     expect(IDENTITY_RECHECK_MS).toBe(30_000);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    visible("visible");
     const fake = mount(fakePodAuth(), { recheck: 20 });
     await signedIn();
-    visible("visible");
     fake.auth.identity.mockResolvedValue(null);
-    await waitFor(() => expect(value.webId).toBeNull());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(value.webId).toBeNull();
     expect(value.session).toBeNull();
     // Signed out: the timer is gone.
     const calls = fake.auth.identity.mock.calls.length;
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(80);
+    });
     expect(fake.auth.identity).toHaveBeenCalledTimes(calls);
   });
 
   it("does not poll while the tab is hidden", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const fake = mount(fakePodAuth(), { recheck: 10 });
     await signedIn();
     visible("hidden");
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
     expect(fake.auth.identity).not.toHaveBeenCalled();
     expect(value.webId).toBe(WEB_ID);
   });

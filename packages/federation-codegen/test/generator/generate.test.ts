@@ -37,6 +37,14 @@ function permute(ttl: string): string {
 }
 
 describe("generateModel — pilot generation", () => {
+  it("rejects an entity whose wrapper would shadow the runtime interface", () => {
+    const pilot = input();
+    const entity = pilot.config.entities[0];
+    if (!entity) throw new Error("missing pilot entity");
+    entity.name = "Entity";
+    expect(() => generateModel(pilot)).toThrow(/collision.*EntityWrapper/);
+  });
+
   it("admits the package (the clean pilot) with no errors", () => {
     const result = generateModel(input());
     expect(result.admission.ok).toBe(true);

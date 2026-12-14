@@ -11,6 +11,7 @@ import {
   type WorkbookService,
 } from "../src/apps/sheets/lib/contract";
 import { pendingSaves } from "../src/apps/sheets/lib/pending-saves";
+import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { act, click, h, mount } from "./drive-ui-dom";
 import { harness } from "./sheets-workbook-helpers";
 
@@ -423,4 +424,234 @@ it("does not report a published restore as failed when the queue goes offline ri
   expect((await pod.service.open(book.container)).snapshot.id).toBe(restored.id);
   expect(entry.workbook.snapshot.id).toBe(restored.id);
   pendingSaves.drop(book.container);
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("cleans up a second tab's append that raced a deletion and recreated the workbook (sst-47g8)", async () => {
+  const pod = await setup();
+  const { book } = pod;
+  // Another device: its local mirror is not the one this device's delete clears.
+  const other = createWorkbookService({ ...pod.options, webId: `${pod.options.webId}-device` });
+  const tab = (await other.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  const retired = vi.fn();
+  tab.onRetired(retired);
+  // A fresh positive currency check: the next appends ride its cached answer.
+  await tab.sync();
+  await pod.service.remove(book.container);
+  edit(tab, "Typed after the delete");
+  await tab.flush();
+  // The server recreated the deleted workbook's containers around the update.
+  expect((await pod.pod.fetch(book.container, {})).status).toBe(200);
+  // The cached answer expires and the re-check finds the workbook gone.
+  await vi.waitFor(() => expect(retired).toHaveBeenCalledTimes(1), { timeout: 5000 });
+  expect(tab.isRetired).toBe(true);
+  for (const url of [book.container, new URL("collab/", book.container).href])
+    expect((await pod.pod.fetch(url, {})).status).toBe(404);
+  await expect(tab.flush()).rejects.toThrow("deleted or replaced");
+});
+
+it("deletes workbook.json first, so other tabs retire from the deletion's first request", async () => {
+  const pod = await setup();
+  const { book } = pod;
+  pod.calls.length = 0;
+  await pod.service.remove(book.container);
+  const deletes = pod.calls.filter((call) => call.method === "DELETE").map((call) => call.url);
+  expect(deletes[0]).toBe(new URL("workbook.json", book.container).href);
+  expect(deletes.at(-1)).toBe(book.container);
+  expect(deletes.filter((url) => url.endsWith("workbook.json"))).toHaveLength(1);
+});
+
+it("never removes a replaced workbook's log, even after a raced append", async () => {
+  const pod = await setup();
+  const { book } = pod;
+  const other = createWorkbookService(pod.options);
+  const tab = (await other.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  await tab.sync();
+  await pod.service.save(
+    book.container,
+    { ...book.snapshot, id: crypto.randomUUID() },
+    book.version,
+    { force: true },
+  );
+  edit(tab, "Typed after the restore");
+  await tab.flush();
+  await vi.waitFor(() => expect(tab.isRetired).toBe(true), { timeout: 5000 });
+  const log = new URL(`collab/${book.snapshot.id}/`, book.container).href;
+  expect(pod.calls.filter((call) => call.method === "DELETE")).toEqual([]);
+  expect((await pod.pod.fetch(log, {})).status).toBe(200);
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("re-checks currency with a HEAD while the snapshot ETag is unchanged (sst-yb8x D3)", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const pod = await setup();
+  const { book } = pod;
+  const client = (await pod.service.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  const snapshotCalls = () =>
+    pod.calls.filter((call) => call.url === `${book.container}workbook.json`);
+  await client.sync();
+  vi.setSystemTime(Date.now() + 10_000);
+  pod.calls.length = 0;
+  await client.sync();
+  expect(snapshotCalls().map((call) => call.method)).toEqual(["HEAD"]);
+  expect(client.isRetired).toBe(false);
+  // A restore elsewhere changes the ETag: the body is read again and the log retires.
+  await pod.service.save(
+    book.container,
+    { ...book.snapshot, id: crypto.randomUUID() },
+    book.version,
+    { force: true },
+  );
+  vi.setSystemTime(Date.now() + 10_000);
+  pod.calls.length = 0;
+  await client.sync();
+  expect(snapshotCalls().map((call) => call.method)).toEqual(["HEAD", "GET"]);
+  expect(client.isRetired).toBe(true);
+});
+
+it("never caches a weak snapshot ETag for the currency check (sst-yb8x D3)", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const pod = await setup();
+  const { book } = pod;
+  pod.setHook(async (call) => {
+    if (call.method !== "GET" || call.url !== `${book.container}workbook.json`) return undefined;
+    const response = await pod.pod.fetch(call.url, call.init);
+    const headers = new Headers(response.headers);
+    headers.set("etag", 'W/"weak"');
+    return new Response(await response.text(), { status: response.status, headers });
+  });
+  const client = (await pod.service.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  await client.sync();
+  vi.setSystemTime(Date.now() + 10_000);
+  pod.calls.length = 0;
+  await client.sync();
+  expect(
+    pod.calls
+      .filter((call) => call.url === `${book.container}workbook.json`)
+      .map((call) => call.method),
+  ).toEqual(["GET"]);
+  await client.destroy();
+});
+
+it("tells a viewer of a workbook in another pod about a restore (sst-yb8x D4)", async () => {
+  const pod = await setup();
+  const { book } = pod;
+  const publicFetch = vi.fn<typeof fetch>(pod.fetch);
+  const service = createWorkbookService({
+    ...pod.options,
+    podRoot: "https://pod.example/bob/",
+    publicFetch,
+  });
+  const viewer = (await service.collaborate?.(
+    book.container,
+    book.snapshot,
+    true,
+  )) as WorkbookCollaboration;
+  const retired = vi.fn();
+  viewer.onRetired(retired);
+  await viewer.sync();
+  expect(retired).not.toHaveBeenCalled();
+  await pod.service.save(
+    book.container,
+    { ...book.snapshot, id: crypto.randomUUID() },
+    book.version,
+    { force: true },
+  );
+  await viewer.sync();
+  expect(retired).toHaveBeenCalledTimes(1);
+  expect(publicFetch.mock.calls.every(([, init]) => init?.credentials === "omit")).toBe(true);
+});
+
+it("retires once when two currency checks are in flight together (sst-yb8x D5)", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const pod = await setup();
+  const { book } = pod;
+  const client = (await pod.service.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  const retired = vi.fn();
+  client.onRetired(retired);
+  await pod.service.save(
+    book.container,
+    { ...book.snapshot, id: crypto.randomUUID() },
+    book.version,
+    { force: true },
+  );
+  vi.setSystemTime(Date.now() + 10_000);
+  // Hold both snapshot reads until both checks have sent theirs.
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  pod.setHook(async (call) => {
+    if (call.method !== "GET" || call.url !== `${book.container}workbook.json`) return undefined;
+    if (++reads === 2) release();
+    await gate;
+    return undefined;
+  });
+  edit(client, "Racing edit");
+  await Promise.allSettled([client.flush(), client.sync()]);
+  expect(reads).toBe(2);
+  expect(retired).toHaveBeenCalledTimes(1);
+  expect(client.isRetired).toBe(true);
+});
+
+it("locks a clean editor's grid while it reloads after a restore elsewhere (sst-yb8x D2)", async () => {
+  const pod = await setup();
+  const { book } = pod;
+  const engines: SheetEngine[] = [];
+  mocks.mount.mockImplementation(async (_host, options) => {
+    const engine = fakeEngine(options.snapshot);
+    engines.push(engine);
+    return engine;
+  });
+  const editor = await mount(h(SheetEditor, { container: book.container }));
+  await act(async () => {
+    await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(1));
+  });
+  const first = mocks.mount.mock.calls[0]?.[1];
+  const restored = { ...book.snapshot, id: crypto.randomUUID() };
+  await pod.service.save(book.container, restored, book.version, { force: true });
+  // Hold the reload's index read so the grid can be observed mid-reload.
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  pod.setHook(async (call) => {
+    if (call.method !== "GET" || !call.url.endsWith("index.ttl") || held) return undefined;
+    held = true;
+    await gate;
+    return undefined;
+  });
+  await act(async () => {
+    await first?.collaboration?.sync();
+  });
+  await act(async () => {
+    await vi.waitFor(() => expect(held).toBe(true));
+  });
+  expect(engines[0]?.setReadOnly).toHaveBeenLastCalledWith(true, false);
+  release();
+  await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(2));
+  expect(mocks.mount.mock.calls[1]?.[1].readOnly).toBe(false);
+  await editor.unmount();
 });

@@ -178,6 +178,10 @@ export const VCARD_NOTE = vcard("note");
  * losslessly rather than folding it into the free-text note.
  */
 export const VCARD_ORGANIZATION_NAME = vcard("organization-name");
+/** `vcard:bday` — the contact's birthday; the model writes an `xsd:date` literal (standard W3C vCard). */
+export const VCARD_BDAY = vcard("bday");
+/** `vcard:hasPhoto` — an image of the contact, as an http(s) IRI (standard W3C vCard). */
+export const VCARD_HAS_PHOTO = vcard("hasPhoto");
 /** `vcard:value` — the value carried by a structured email/phone/url node (standard W3C vCard). */
 export const VCARD_VALUE = vcard("value");
 /** `vcard:hasMember` — a member of a `vcard:Group` (standard W3C vCard; also used by the tracker). */

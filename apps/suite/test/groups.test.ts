@@ -201,3 +201,98 @@ it("refuses a Family Tasks space when the Tasks folder lets others append (raw A
   ).rejects.toMatchObject({ status: 403 });
   expect(pod.has(`${DEMO_ROOT}tasks/projects/family.ttl`)).toBe(false);
 });
+
+// AUTHORED-BY Claude Opus 5.5
+// Re-review r2 finding 5: a Photos folder the Family space creates is set up owner-only, as
+// Photos' own writes do, before the album is written; an existing shared one is still refused.
+it("seals the Photos folders a Family photos space creates under a root others can read", async () => {
+  const { pod, session, directory } = await familyFixture();
+  for (const path of ["photos/albums/", "photos/"]) {
+    const url = `${DEMO_ROOT}${path}`;
+    if (pod.has(url)) await pod.fetch(url, { method: "DELETE" });
+  }
+  expect(pod.has(`${DEMO_ROOT}photos/`)).toBe(false);
+  // The root (and so anything created below it) is readable by every signed-in agent.
+  const rootAcl = await writeWac(
+    {
+      denials: [],
+      grants: [
+        {
+          who: [[{ kind: "agent", webId: DEMO_WEBID }]],
+          modes: new Set(["read", "write", "control"]),
+          except: [],
+          appliesTo: "both",
+          source: { url: `${DEMO_ROOT}.acl`, node: `${DEMO_ROOT}.acl#owner` },
+        },
+        {
+          who: [[{ kind: "authenticated" }]],
+          modes: new Set(["read"]),
+          except: [],
+          appliesTo: "both",
+          source: { url: `${DEMO_ROOT}.acl`, node: `${DEMO_ROOT}.acl#read` },
+        },
+      ],
+    },
+    DEMO_ROOT,
+    `${DEMO_ROOT}.acl`,
+  );
+  const put = await pod.fetch(`${DEMO_ROOT}.acl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: rootAcl,
+  });
+  expect(put.ok).toBe(true);
+  const group = await directory.create("Family Five", []);
+  await directory.setupFamily(group.id, familySpaces(session, ["photos"], "viewer"));
+  const albums = await readGrants(`${DEMO_ROOT}photos/albums/`, {
+    fetch: pod.fetch,
+    root: DEMO_ROOT,
+    model: "wac",
+    kind: "folder",
+  });
+  expect(albums.grants.length).toBeGreaterThan(0);
+  expect(albums.grants.every((grant) => grant.agent.type === "webid")).toBe(true);
+  expect(pod.has(`${DEMO_ROOT}photos/albums/family.ttl`)).toBe(true);
+});
+
+/** Strips the demo pod's no-enforcement marker, as a real pod would never send it. */
+function withoutDemoMarker(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  return async (input, init) => {
+    const response = await fetch(input, init);
+    const headers = new Headers(response.headers);
+    headers.delete("X-Solid-Demo-Access-Control");
+    return new Response(response.body, { status: response.status, headers });
+  };
+}
+
+it("a demo session's Family spaces take the demo pod's owner-only check (sst-74s0)", async () => {
+  const { pod, directory } = await familyFixture();
+  const group = await directory.create("Family Five", []);
+  // The demo check proves only the demo pod's marker: without it, nothing is created.
+  const unmarked = {
+    storageUrl: DEMO_ROOT,
+    fetch: withoutDemoMarker(pod.fetch),
+    webId: DEMO_WEBID,
+    mode: "demo" as const,
+  };
+  await expect(
+    directory.setupFamily(group.id, familySpaces(unmarked, ["tasks"], "editor")),
+  ).rejects.toThrow();
+  expect(pod.has(`${DEMO_ROOT}tasks/projects/family.ttl`)).toBe(false);
+  const demo = { ...unmarked, fetch: pod.fetch };
+  await directory.setupFamily(group.id, familySpaces(demo, ["tasks"], "editor"));
+  expect(pod.has(`${DEMO_ROOT}tasks/projects/family.ttl`)).toBe(true);
+});
+
+it("a signed-in session's Family spaces read the effective policy, never the demo marker", async () => {
+  const { pod, directory } = await familyFixture();
+  const group = await directory.create("Family Six", []);
+  const solid = {
+    storageUrl: DEMO_ROOT,
+    fetch: withoutDemoMarker(pod.fetch),
+    webId: DEMO_WEBID,
+    mode: "solid" as const,
+  };
+  await directory.setupFamily(group.id, familySpaces(solid, ["tasks", "calendar"], "editor"));
+  expect(pod.has(`${DEMO_ROOT}tasks/projects/family.ttl`)).toBe(true);
+});

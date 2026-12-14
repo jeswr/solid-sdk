@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Opus 5.5
 //
 // Minimal, self-contained shadcn-COMPATIBLE primitives the shell components are
 // built from: a ghost <Button>, a Radix <Avatar>, and a Radix <DropdownMenu>.
@@ -97,6 +98,8 @@ export function AvatarImage({
   return (
     <AvatarPrimitive.Image
       className={cn("aspect-square size-full object-cover", className)}
+      // An avatar is usually hosted by a third party: never tell it which page shows it.
+      referrerPolicy="no-referrer"
       {...props}
     />
   );

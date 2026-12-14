@@ -59,3 +59,34 @@ test("normal runs count storage calls without creating fixture files", async () 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("live credentials in bodies are never recorded, and normal capture resumes", async () => {
+  vi.stubEnv("RECORD", "1");
+  const directory = await mkdtemp(join(tmpdir(), "conformance-live-"));
+  try {
+    const session = recordingSession(
+      "sparq-lws",
+      async () => Response.json({ ticket: "sensitive" }),
+      directory,
+    );
+    for (const scenario of [
+      "SC-NOTIFY-reconnect",
+      "SC-SYNC-live",
+      "SQ-3-advertisement",
+      "SQ-4a-sse-revoke",
+      "SQ-5-yjs-live",
+      "SQ-5-read-only",
+    ]) {
+      session.recordScenario(scenario);
+      expect(await (await session.fetch("https://pod.example/")).json()).toEqual({
+        ticket: "sensitive",
+      });
+    }
+    expect(await readdir(directory)).toEqual([]);
+    session.recordScenario("SC-LIST-0");
+    await session.fetch("https://pod.example/");
+    expect(await readdir(directory)).toHaveLength(1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

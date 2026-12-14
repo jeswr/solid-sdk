@@ -108,6 +108,20 @@ public class SecureStoreOperationsTest {
         assertTrue(prompts.isEmpty()); assertEquals(0, crypto.prepares); assertEquals(1, crypto.opens);
     }
 
+    /**
+     * Per-grant keys rely on this (sst-zwes): a new grant's first write reads its own, still empty,
+     * key while other grants' keys are gated. Neither an absent nor a removed key may prompt.
+     */
+    @Test public void emptyKeysBesideGatedRecordsResolveWithoutPrompts() throws Exception {
+        operations.foreground(true);
+        store.set("grant-old", "superseded", true, 0); store.remove("grant-old");
+        Result absent = admitRead("absent", "grant-2");
+        Result removed = admitRead("removed", "grant-old");
+        dispatch.run(); serial.run(); main.run();
+        assertEquals(List.of("null:0"), absent.events); assertEquals(List.of("null:2"), removed.events);
+        assertTrue(prompts.isEmpty()); assertEquals(0, crypto.prepares); assertEquals(0, crypto.opens);
+    }
+
     @Test public void readAdmittedInTheBackgroundCannotPromptAfterResume() {
         Result result = admitRead("read", "a"); operations.foreground(true);
         dispatch.run(); serial.run(); main.run();

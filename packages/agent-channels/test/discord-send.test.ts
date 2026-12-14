@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { digestBytes } from "@jeswr/agent-model";
+// AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
+import { canonicalJson, digestBytes } from "@jeswr/agent-model";
 import type { guardedFetch } from "@jeswr/guarded-fetch";
 import { expect, it, vi } from "vitest";
 import { createDiscordSend, type DiscordSendOptions } from "../src/discord/send.js";
@@ -60,8 +61,12 @@ function sender(replies: unknown[] = [ack], extra: Partial<DiscordSendOptions> =
     send: createDiscordSend(config),
   };
 }
-const edited = (wire: Wire, change: object): Wire => {
-  const bytes = JSON.stringify({ ...JSON.parse(wire.bytes), ...change });
+/** Change the posted request (or, with `outer`, the wire around it) and recompute the digest. */
+const edited = (wire: Wire, change: object, outer = false): Wire => {
+  const value = JSON.parse(wire.bytes);
+  const bytes = JSON.stringify(
+    outer ? { ...value, ...change } : { ...value, request: { ...value.request, ...change } },
+  );
   return { ...wire, bytes, digest: digestBytes(bytes) };
 };
 
@@ -82,7 +87,11 @@ it("renders deterministic footer-only JSON with no envelope or allowed mentions,
   expect(wire).toEqual(await s.send.render(s.proposal, DISCORD_FOOTER));
   expect(wire.digest).toBe(digestBytes(wire.bytes));
   expect(wire.mediaType).toBe("application/json");
-  const body = JSON.parse(wire.bytes);
+  const outer = JSON.parse(wire.bytes);
+  // The wire names the pinned channel (shown in the approval preview) beside the request.
+  expect(Object.keys(outer).sort()).toEqual(["channel", "request"]);
+  expect(outer.channel).toBe(channel);
+  const body = outer.request;
   expect(Object.keys(body).sort()).toEqual([
     "allowed_mentions",
     "content",
@@ -111,7 +120,9 @@ it("renders deterministic footer-only JSON with no envelope or allowed mentions,
     providerRef: ack.id,
   });
   expect(s.requests).toHaveLength(1);
-  expect(s.requests[0]).toMatchObject({ body: wire.bytes, method: "POST" });
+  // Only the request is posted, byte for byte as approved; the channel is the URL path.
+  expect(s.requests[0]).toMatchObject({ body: canonicalJson(body), method: "POST" });
+  expect(wire.bytes).toBe(canonicalJson({ channel, request: body }));
   expect(s.requests[0]?.url.href).toBe(`https://discord.com/api/v10/channels/${channel}/messages`);
   expect(s.requests[0]?.headers.get("authorization")).toMatch(/^Bot /);
   expect(s.requests[0]?.headers.get("content-type")).toBe("application/json");
@@ -129,7 +140,7 @@ it("round-trips outbound footer discovery through a bot DM event without upgradi
     op: 0,
     t: "MESSAGE_CREATE",
     d: {
-      ...JSON.parse(wire.bytes),
+      ...JSON.parse(wire.bytes).request,
       ...ack,
       author: { id: "100000000000000030", username: "fixture-bot" },
       timestamp: message.createdAt,
@@ -175,11 +186,13 @@ it("pins recipients and configuration, and binds channel changes into the approv
   };
   expect(await s.send.render(s.proposal, DISCORD_FOOTER)).toEqual(wire);
   const other = sender([], { recipients });
-  expect(await other.send.render(s.proposal, DISCORD_FOOTER)).not.toEqual(wire);
+  const moved = JSON.parse((await other.send.render(s.proposal, DISCORD_FOOTER)).bytes);
+  expect(moved.channel).toBe("100000000000000099");
+  expect(moved.request.nonce).not.toBe(JSON.parse(wire.bytes).request.nonce);
   const custom = sender([], { footer: "Agent: https://configured.example/card" });
-  expect(JSON.parse((await custom.send.render(s.proposal, DISCORD_FOOTER)).bytes).nonce).not.toBe(
-    JSON.parse(wire.bytes).nonce,
-  );
+  expect(
+    JSON.parse((await custom.send.render(s.proposal, DISCORD_FOOTER)).bytes).request.nonce,
+  ).not.toBe(JSON.parse(wire.bytes).request.nonce);
   await s.send.transmit(wire, {
     assertAuthority: vi.fn(),
     account,
@@ -211,7 +224,7 @@ it("snapshots wire bytes before awaited outbox lookup and does not allow approva
     tokens: s.tokens,
     dryRun: false,
   });
-  expect(s.requests[0]?.body).toBe(exact);
+  expect(s.requests[0]?.body).toBe(canonicalJson(JSON.parse(exact).request));
 });
 
 it("refuses account mismatch, missing approval and wrong-scope send grants", async () => {
@@ -268,14 +281,19 @@ it.each([
 });
 
 it.each([
-  { content: "tampered" },
-  { embeds: [] },
-  { nonce: "other-channel" },
-  { allowed_mentions: { parse: ["everyone"] } },
-  { extra: { "@context": "https://attacker.example" } },
-])("refuses changed body even with its digest recomputed", async (change) => {
+  [{ content: "tampered" }],
+  [{ embeds: [] }],
+  [{ nonce: "other-channel" }],
+  [{ allowed_mentions: { parse: ["everyone"] } }],
+  [{ extra: { "@context": "https://attacker.example" } }],
+  [{ channel: "100000000000000099" }, true],
+  [{ extra: 1 }, true],
+] as [
+  object,
+  boolean?,
+][])("refuses changed body even with its digest recomputed", async (change, outer) => {
   const s = sender();
-  const wire = edited(await s.send.render(s.proposal, DISCORD_FOOTER), change);
+  const wire = edited(await s.send.render(s.proposal, DISCORD_FOOTER), change, outer);
   expect(await s.send.validate(wire, s.proposal)).toEqual({
     ok: false,
     reason: "terms-digest-mismatch",
@@ -393,8 +411,8 @@ it("enforces content, footer and local byte bounds", async () => {
   ).toThrow("snowflake");
   const custom = sender([], { footer: "Agent: https://configured.example/card" });
   expect(
-    JSON.parse((await custom.send.render(custom.proposal, DISCORD_FOOTER)).bytes).embeds[0].footer
-      .text,
+    JSON.parse((await custom.send.render(custom.proposal, DISCORD_FOOTER)).bytes).request.embeds[0]
+      .footer.text,
   ).toBe("Agent: https://configured.example/card");
 });
 

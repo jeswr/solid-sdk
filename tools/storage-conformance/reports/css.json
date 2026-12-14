@@ -102,6 +102,12 @@
     "reason": null
   },
   {
+    "test": "SC-RDF-jsonld-dataset",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
     "test": "SC-RDF-not-rdf",
     "status": "pass",
     "feature": null,
@@ -213,7 +219,10 @@
     "test": "SC-TRASH-roundtrip:absence:trash",
     "status": "pass",
     "feature": "trash",
-    "reason": null
+    "reason": null,
+    "evidence": {
+      "state": "unknown"
+    }
   },
   {
     "test": "SC-TRASH-roundtrip",
@@ -225,7 +234,10 @@
     "test": "SC-VERSIONS-roundtrip:absence:versioning",
     "status": "pass",
     "feature": "versioning",
-    "reason": null
+    "reason": null,
+    "evidence": {
+      "state": "unknown"
+    }
   },
   {
     "test": "SC-VERSIONS-roundtrip",
@@ -270,6 +282,24 @@
     "reason": null
   },
   {
+    "test": "SC-NOTIFY-members-depth",
+    "status": "pass",
+    "feature": "liveUpdates",
+    "reason": null
+  },
+  {
+    "test": "SC-NOTIFY-reconnect",
+    "status": "pass",
+    "feature": "liveUpdates",
+    "reason": null
+  },
+  {
+    "test": "SC-NOTIFY-webhook-relay",
+    "status": "skip",
+    "feature": "liveUpdates",
+    "reason": "not-applicable:solid"
+  },
+  {
     "test": "SC-ACCESS-share-revoke",
     "status": "pass",
     "feature": null,
@@ -291,7 +321,11 @@
     "test": "SC-SYNC-live:absence:realtimeCollab",
     "status": "pass",
     "feature": "realtimeCollab",
-    "reason": null
+    "reason": null,
+    "evidence": {
+      "state": "unknown",
+      "httpStatus": 404
+    }
   },
   {
     "test": "SC-SYNC-live",

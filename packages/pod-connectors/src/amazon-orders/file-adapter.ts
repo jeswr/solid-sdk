@@ -76,6 +76,7 @@ export const amazonOrdersFileAdapter: FileImportAdapter = {
       const orderId = pick(row, FIELD.orderId);
       if (!product && !orderId) continue;
       const key = `${orderId ?? ""}|${product ?? ""}|${pick(row, FIELD.date) ?? ""}`;
+      /* v8 ignore next -- @preserve: a row with neither product nor order id was skipped above */
       const frag = recordFragment(product ?? orderId ?? "order", key);
       const inv = new Invoice(`${doc}#order-${frag}`, store, DataFactory).mark();
       inv.name = product ?? `Order ${orderId}`;

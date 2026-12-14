@@ -161,6 +161,21 @@ it("writes only canonical HTTPS schema.org terms", async () => {
   expect(body).toContain("https://schema.org/");
   expect(body).not.toContain("http://schema.org/");
 });
+it.each([
+  ["America/Sao_Paulo", "2018-11-04", "2018-11-05"],
+  ["America/Asuncion", "2023-10", "2023-11"],
+] as const)("ends at the next local midnight after a skipped midnight in %s", (zone, current, next) => {
+  const previous = process.env.TZ;
+  process.env.TZ = zone;
+  try {
+    const bounds = current.length === 10 ? dayBounds : periodBounds;
+    expect(bounds(current).start.getHours()).toBe(1);
+    expect(bounds(current).end).toEqual(bounds(next).start);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
 it("groups browser-local days and periods across UTC boundaries and DST", () => {
   const previous = process.env.TZ;
   process.env.TZ = "America/Los_Angeles";

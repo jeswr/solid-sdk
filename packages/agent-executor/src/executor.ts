@@ -2,7 +2,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
+// AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
 import {
+  DESTINATION_HEADING,
   HUMAN_TEXT_HEADING,
   MAX_PREVIEW_LENGTH,
   type ProposalContext,
@@ -68,11 +70,24 @@ export function assertPreviewableText(text: string): void {
     throw new Error("preview-mismatch");
   }
   if (
-    [SIGNED_MESSAGE_HEADING, HUMAN_TEXT_HEADING, GATE_DECISION_HEADING].some((heading) =>
-      text.includes(heading),
+    [DESTINATION_HEADING, SIGNED_MESSAGE_HEADING, HUMAN_TEXT_HEADING, GATE_DECISION_HEADING].some(
+      (heading) => text.includes(heading),
     )
   )
     throw new Error("preview-mismatch");
+}
+
+/**
+ * The channel preview after its leading destination section (`Where it is sent:`, one or
+ * more non-empty lines, then a blank line), or the whole preview when it has none.
+ */
+function afterDestination(wirePreview: string): string {
+  const start = `${DESTINATION_HEADING}\n`;
+  if (!wirePreview.startsWith(start)) return wirePreview;
+  const end = wirePreview.indexOf("\n\n", start.length);
+  if (end <= start.length || wirePreview[start.length] === "\n")
+    throw new Error("preview-mismatch");
+  return wirePreview.slice(end + 2);
 }
 
 /** Shared by projection and every transmission preflight. */
@@ -86,9 +101,10 @@ export async function approvalPreview(
   const { structured, maxBytes } = binding.carriage;
   if (structured !== "footer-url-only") {
     const payload = signedPayloadJson(renderable.compactJws, maxBytes);
+    const shown = afterDestination(wirePreview);
     if (
-      wirePreview !== payload &&
-      !wirePreview.startsWith(`${SIGNED_MESSAGE_HEADING}\n${payload}\n\n${HUMAN_TEXT_HEADING}\n`)
+      shown !== payload &&
+      !shown.startsWith(`${SIGNED_MESSAGE_HEADING}\n${payload}\n\n${HUMAN_TEXT_HEADING}\n`)
     )
       throw new Error("preview-mismatch");
   }

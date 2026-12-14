@@ -312,8 +312,11 @@ before(async () => {
   directory = await mkdtemp(join(tmpdir(), "ra-lws-adapter-"));
 });
 after(async () => {
-  await fixture.close();
-  await rm(directory, { recursive: true, force: true });
+  try {
+    await fixture?.close();
+  } finally {
+    if (directory) await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("LWS adapter mechanics against the repository's mock LWS fixture (self-test, not interoperability)", async () => {

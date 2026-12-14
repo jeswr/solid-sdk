@@ -92,7 +92,7 @@ export function unavailableThread(error: unknown): boolean {
   return error instanceof MailError && [401, 403, 404, 410].includes(error.status);
 }
 /** Loads documents with bounded concurrency, skipping absent documents. */
-async function snapshotPresent(
+export async function snapshotPresent(
   store: MailStore,
   urls: string[],
   threadMetadata = false,
@@ -143,14 +143,24 @@ export async function setRead(
     message.setRead(read, at);
   });
 }
-/** Labels and stars share the collection membership model. Every changed document uses its own ETag. */
+/**
+ * Labels and stars share the collection membership model. Every changed document uses its own ETag.
+ * An unsent draft is left alone, as in {@link archive}: it stays only under Drafts, and a write to
+ * it would make the open compose tab's next save a conflict. Taking it out of Drafts still works.
+ */
 export async function setLabel(
   store: MailStore,
+  root: string,
   messageIri: string,
   folderIri: string,
   present: boolean,
 ): Promise<void> {
   const docs = await loadDistinct(store, [documentOf(messageIri), documentOf(folderIri)]);
+  if (
+    folderIri !== `${systemFolderDocument(root, "drafts")}#it` &&
+    isUnsentDraft(docs[0] as LoadedMail, root, messageIri)
+  )
+    return;
   const combined = combine(docs.map((d) => d.mailbox));
   setMembership(combined, messageIri, folderIri, present);
   await saveSubjects(store, docs, combined);
@@ -167,7 +177,7 @@ export async function setStarred(
     folder.mailbox.createFolder(`${url}#it`).title = "Starred";
     await store.save(folder);
   }
-  await setLabel(store, messageIri, `${url}#it`, starred);
+  await setLabel(store, root, messageIri, `${url}#it`, starred);
 }
 /** Filed under the account's Drafts: written, not sent. */
 function isUnsentDraft(loaded: LoadedMail, root: string, messageIri: string): boolean {

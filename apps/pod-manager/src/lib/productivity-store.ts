@@ -171,7 +171,7 @@ export class ProductivityStore<T> {
       entries = await listContainer(this.containerUrl, this.fetchImpl);
     } catch (e) {
       // A missing container just means "nothing created yet".
-      if (e instanceof RdfFetchError && (e.status === 404 || e.status === 403)) {
+      if (e instanceof RdfFetchError && e.status === 404) {
         return [];
       }
       throw e;

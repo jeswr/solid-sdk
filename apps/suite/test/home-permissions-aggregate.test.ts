@@ -125,7 +125,8 @@ describe("Home permission holdings", () => {
       { webId: owner, classify },
     );
     expect(result.rows.map((row) => row.key)).toEqual(["public", "authenticated", bob]);
-    expect(result.summary).toEqual({ apps: 0, people: 1, publicItems: 2 });
+    // The public folder and the item public through it are one place (sst-5zxj).
+    expect(result.summary).toEqual({ apps: 0, people: 1, publicItems: 1 });
     const lines = result.rows[2]!.lines;
     expect(lines).toHaveLength(1);
     expect(lines[0]!.inherited).toBe(false);
@@ -415,6 +416,20 @@ describe("Home permission holdings", () => {
     );
     expect(alternate.summary.publicItems).toBe(1);
     expect(alternate.rows[0]!.lines).toHaveLength(2);
+  });
+  it("counts public places: separate items each count, a folder's contents do not (sst-5zxj)", () => {
+    const pub = grant({ kind: "public" }, { appliesTo: "both" });
+    const result = aggregateHoldings(
+      [
+        node([pub], { url: "https://pod.test/groups/" }),
+        node([pub], { url: "https://pod.test/groups/a", isContainer: false }),
+        node([pub], { url: "https://pod.test/groups/sub/" }),
+        node([pub], { url: "https://pod.test/groups-other/b", isContainer: false }),
+        node([pub], { url: "https://pod.test/photos/c", isContainer: false }),
+      ],
+      { webId: owner, classify },
+    );
+    expect(result.summary.publicItems).toBe(3);
   });
   it("sorts recent grants before unknown dates, breaking ties by id; keeps Other data honest", () => {
     const nodes = [

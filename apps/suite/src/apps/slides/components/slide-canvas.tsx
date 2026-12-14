@@ -2,7 +2,9 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 "use client";
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { type Deck, readSlideImage, renderSlideMarkdown, type Slide } from "@jeswr/solid-slides";
+import { Button } from "@jeswr/suite-ui";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { loadSlideDrawing, type SlideDrawing } from "../lib/data/drawing";
@@ -47,6 +49,9 @@ function useVisible(element: Element | null, wait: boolean): boolean {
  * neither run scripts nor load anything else. A `quiet` picture (a thumbnail) is decorative:
  * it loads only once it scrolls into view, has empty alt text, and shows nothing while it
  * loads or when it fails. Drawings come from the session's shared cache (`loadSlideDrawing`).
+ * A slide image outside the signed-in pod (for example from an imported deck) waits for a
+ * click before anything is requested, so opening a deck can't reveal the viewer's address to
+ * a third-party host (sst-lxmv).
  */
 function SlidePicture({
   url,
@@ -65,13 +70,16 @@ function SlidePicture({
   const [source, setSource] = useState<string>();
   const [title, setTitle] = useState<string>();
   const [failed, setFailed] = useState(false);
+  const external = !drawing && !!session && !isWithinPodScope(session.storageUrl, url);
+  const [allowed, setAllowed] = useState<string>();
+  const waiting = external && allowed !== url;
   useEffect(() => {
     let objectUrl: string | undefined;
     let active = true;
     setFailed(false);
     setSource(undefined);
     setTitle(undefined);
-    if (!session || !visible) return;
+    if (!session || !visible || waiting) return;
     const controller = new AbortController();
     void (
       drawing
@@ -94,7 +102,7 @@ function SlidePicture({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [session, url, drawing, visible]);
+  }, [session, url, drawing, visible, waiting]);
   if (source && !failed)
     return (
       // biome-ignore lint/performance/noImgElement: authenticated pod images use temporary blob URLs.
@@ -106,6 +114,15 @@ function SlidePicture({
       />
     );
   if (quiet) return <span ref={setSlot} className="sld-picture-slot" />;
+  if (waiting)
+    return (
+      <p className="sld-external-image">
+        <span>This image is stored outside your pod.</span>{" "}
+        <Button variant="outline" size="sm" onClick={() => setAllowed(url)}>
+          Load external image
+        </Button>
+      </p>
+    );
   const what = drawing ? "Drawing" : "Image";
   return (
     <p role="status">

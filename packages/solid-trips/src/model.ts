@@ -23,6 +23,10 @@ export function parseTrip(id: string, dataset: DatasetCore): Trip | undefined {
     : undefined;
 }
 export function serializeTrip(trip: Trip): Promise<string> {
+  return entities.Trip.storeToTurtle(prepareTrip(trip).graph);
+}
+/** The exact projection checked before the graph can be persisted. */
+export function prepareTrip(trip: Trip) {
   if (
     !trip.name.trim() ||
     !/^\d{4}-\d{2}-\d{2}$/.test(trip.startDate) ||
@@ -41,7 +45,7 @@ export function serializeTrip(trip: Trip): Promise<string> {
   const parsed = parseTrip(trip.id, graph);
   if (!parsed || parsed.startDate !== trip.startDate || parsed.endDate !== trip.endDate)
     throw new TypeError("Invalid trip dates");
-  return entities.Trip.storeToTurtle(graph);
+  return { graph, trip: parsed };
 }
 const target = {
   FlightReservation: "Flight",
@@ -240,6 +244,9 @@ export function parseReservations(
   return result;
 }
 export function buildReservation(url: string, input: ReservationInput) {
+  return prepareReservation(url, input).graph;
+}
+export function prepareReservation(url: string, input: ReservationInput) {
   if (!reservationKinds.includes(input.kind)) throw new TypeError("Unknown reservation type");
   const id = `${url}#it`,
     booking = `${url}#booking`,
@@ -256,8 +263,8 @@ export function buildReservation(url: string, input: ReservationInput) {
     booking,
     provider: input.provider ? provider : undefined,
     underName: input.underName ? underName : undefined,
-    from: input.from || input.fromCode ? from : undefined,
-    to: input.to || input.toCode ? to : undefined,
+    from: input.from || input.fromCode || input.fromAddress ? from : undefined,
+    to: input.to || input.toCode || input.toAddress ? to : undefined,
     location: input.location || input.address ? location : undefined,
   };
   const graph = new Store(entities[input.kind].build(id, data));
@@ -297,14 +304,14 @@ export function buildReservation(url: string, input: ReservationInput) {
         factory.literal(text, factory.namedNode(`${XSD}${allDay ? "date" : "dateTime"}`)),
     );
   }
-  const parsed = parseReservations(graph)[0];
+  const parsed = parseReservations(graph, url, { manual: true })[0];
   if (
     !parsed ||
     (input.start && parsed.start !== input.start) ||
     (input.end && parsed.end !== input.end)
   )
     throw new TypeError("Use a valid ISO date and time, with an offset when known");
-  return graph;
+  return { graph, reservation: parsed };
 }
 export function serializeReservation(url: string, input: ReservationInput): Promise<string> {
   return entities[input.kind].storeToTurtle(buildReservation(url, input));

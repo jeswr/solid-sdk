@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import type { DatasetCore } from "@jeswr/fetch-rdf";
+import { tryRead } from "@jeswr/model-runtime";
 import { Provenance } from "@jeswr/pod-connectors/core/provenance";
 import { Book, CLASSES, VideoGame, WatchAction } from "@jeswr/pod-connectors/core/vocab";
 import { DataFactory } from "n3";
+import { goodreadsStatus } from "./goodreads.js";
 import { type MediaEntry, mediaUrl } from "./model.js";
 
 export const CONNECTOR_CLASSES = [CLASSES.WatchAction, CLASSES.Book, CLASSES.VideoGame];
@@ -36,31 +38,24 @@ export function connectorEntries(dataset: DatasetCore): ConnectorEntry[] {
     const book = new Book(id, dataset, DataFactory);
     const title = book.name?.trim();
     if (!title || title.length > 500) continue;
-    const origin = mediaUrl(book.sourceUrl ?? id);
+    const sourceUrl = tryRead(() => book.sourceUrl);
+    const origin = mediaUrl(sourceUrl ?? id);
     const derived = new Provenance(id, dataset, DataFactory).derivedFrom;
     const provider = (name: string, host: string) =>
       derived.has(`urn:solid:connector:${name}:export`) ||
-      [...derived, book.sourceUrl ?? ""].some((value) => {
+      [...derived, sourceUrl ?? ""].some((value) => {
         const safe = mediaUrl(value);
         return safe !== undefined && new URL(safe).hostname === host;
       });
     if (book.types.has(CLASSES.Book)) {
-      const shelf = book.readingStatus;
-      const rating = book.ratingValue;
+      const rating = tryRead(() => book.ratingValue);
       entries.push({
         id,
         data: {
           title,
           kind: "book",
           creator: book.author,
-          status:
-            shelf === "read"
-              ? "finished"
-              : shelf === "currently-reading"
-                ? "in-progress"
-                : shelf === "did-not-finish"
-                  ? "abandoned"
-                  : "want",
+          status: goodreadsStatus(book.readingStatus),
           rating:
             rating !== undefined && rating >= 0.5 && rating <= 5 && Number.isInteger(rating * 2)
               ? rating
@@ -89,7 +84,7 @@ export function connectorEntries(dataset: DatasetCore): ConnectorEntry[] {
       // Only the known Netflix history adapter guarantees a watched item here.
       if (!provider("netflix", "www.netflix.com")) continue;
       const watch = new WatchAction(id, dataset, DataFactory);
-      const at = watch.startTime;
+      const at = tryRead(() => watch.startTime);
       entries.push({
         id,
         data: {

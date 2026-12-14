@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Codex GPT-6
 import { describe, expect, it } from 'vitest';
 import {
   computeAllowedOrigins,
@@ -132,4 +133,17 @@ describe('isValidClientIdUrl — page-declared client-id transport guard', () =>
     expect(isValidClientIdUrl('javascript:alert(1)')).toBe(false);
     expect(isValidClientIdUrl('not a url')).toBe(false);
   });
+});
+
+it('drops opaque and non-HTTP transport origins even in loopback development mode', () => {
+  expect(
+    computeAllowedOrigins({
+      podOrigins: ['data:text/plain,test', 'ws://localhost'],
+      allowInsecureLoopback: true,
+    }).size,
+  ).toBe(0);
+});
+
+it('returns false for a malformed token endpoint', () => {
+  expect(isTokenEndpoint('https://issuer.example/token', 'invalid')).toBe(false);
 });

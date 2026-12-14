@@ -269,6 +269,21 @@ it("honours an encoded message reference by paging backwards and focusing the ro
   expect(document.activeElement).toBe(article);
   expect(article?.hasAttribute("data-highlighted")).toBe(true);
 });
+it("never offers a composer for a room in another pod, so no send can target it (PR 601 F15)", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const send = vi.spyOn(ChatClient.prototype, "send");
+  const view = await mount(
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomRoute, { reference: encodeRef("https://bob.example/chat/rooms/elsewhere/") }),
+    }),
+  );
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+    "This conversation is in another pod",
+  );
+  expect(view.host.querySelector("textarea")).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+});
 it("focuses a linked message whose identifier is not in normalized URL form", async () => {
   const pod = createDemoPod({ root: ROOT });
   const client = new ChatClient(pod.fetch, ROOT, ME);
@@ -637,6 +652,46 @@ it("says a failed message held only in memory was not saved for offline sending"
   expect(failure()).toBe("Couldn't send message. It wasn't saved for offline sending.");
   expect(view.host.querySelectorAll(".chat-send-failure button")).toHaveLength(2);
 });
+it("says an old queued message waits for Retry, and that a discarded queued one may still arrive (PR 601 F7, F11)", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const pod = createDemoPod({ root: ROOT });
+  const discard = vi.fn();
+  const failed = {
+    ...message("old"),
+    localId: "old",
+    at: new Date(),
+    room: ROOM,
+    draft: "old",
+    status: "failed" as const,
+  };
+  const render = (row: typeof failed & { stale?: true; queueId?: string }) =>
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(Timeline, { ...timelineProps, discard, messages: [], outgoing: [row] }),
+    });
+  const view = await mount(render({ ...failed, stale: true, queueId: "q1" }));
+  expect(view.host.querySelector(".chat-send-failure span")?.textContent).toBe(
+    "Not sent: this message was written over a day ago, and the room may have changed since. Retry sends it to the room as it is now.",
+  );
+  const discardButton = () =>
+    Array.from(view.host.querySelectorAll(".chat-send-failure button")).find(
+      (button) => button.textContent === "Discard",
+    ) as Element;
+  await click(discardButton());
+  expect(discard).toHaveBeenCalledWith(failed.id);
+  const notice = toast.getHistory().at(-1);
+  if (!notice || !("title" in notice)) throw new Error("Missing discard notice");
+  const title = typeof notice.title === "function" ? notice.title() : notice.title;
+  expect(renderToStaticMarkup(h("div", null, title))).toContain(
+    "Message discarded. If another open tab was already sending it, it may still arrive.",
+  );
+  // A row held only in this tab has no other sender: no such notice.
+  const before = toast.getHistory().length;
+  await view.render(render(failed));
+  await click(discardButton());
+  expect(discard).toHaveBeenCalledTimes(2);
+  expect(toast.getHistory()).toHaveLength(before);
+});
 it("composer sends on Enter, preserves Shift+Enter, cancels edits and exposes the last-message shortcut", async () => {
   const pod = createDemoPod({ root: ROOT });
   const edit = vi.fn();
@@ -957,7 +1012,16 @@ it.each([
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   vi.stubGlobal("location", new URL("https://suite.example/"));
   try {
-    await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
+    // A signed-in session can notify people (notifyAgents); demo pods cannot (below).
+    const solid: ChatSession = {
+      mode: "solid",
+      webId: ME,
+      storageUrl: ROOT,
+      displayName: "Alice",
+      fetch: pod.fetch,
+      publicFetch: pod.fetch,
+    };
+    await mount(h(ChatProvider, { session: solid, children: h(NewRoomPage) }));
     await fill(
       document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,
       "Invited room",
@@ -1010,10 +1074,9 @@ it("lets room creation and failure notices finish after unmount, and fences late
     "Late room",
   );
   await click(document.querySelector('button[type="submit"]') as HTMLElement);
-  const signal = create.mock.calls[0]?.[0].signal;
-  expect(signal?.aborted).toBe(false);
+  // Creation is never cancelled (sst-ndcw F17): unmounting leaves it running to completion.
+  expect(create.mock.calls[0]?.[0]).not.toHaveProperty("signal");
   await view.unmount();
-  expect(signal?.aborted).toBe(false);
   await act(() =>
     pending.resolve({
       url: ROOM,
@@ -1122,4 +1185,33 @@ it.each([
   );
   expect(toast.getHistory().length - before).toBe(notices);
   expect(isActiveAccount).toHaveBeenCalledWith("alice", 7);
+});
+
+it("offers Undo after Leave room, which joins the room again", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Leaving", members: [] });
+  const view = await mount(
+    h(ChatProvider, { session: session(pod), children: h(RoomView, { url: room.url }) }),
+  );
+  const named = (text: string) =>
+    [...view.host.querySelectorAll("button")].find((node) => node.textContent === text);
+  await vi.waitFor(() => expect(named("Leave room")).toBeDefined());
+  await click(named("Leave room") as HTMLElement);
+  await vi.waitFor(() => expect(named("Join room")).toBeDefined());
+  expect((await client.joinedRooms()).map((joined) => joined.url)).not.toContain(room.url);
+  const notice = toast.getHistory().at(-1);
+  if (!notice || !("title" in notice)) throw new Error("Missing leave notice");
+  const title = typeof notice.title === "function" ? notice.title() : notice.title;
+  expect(renderToStaticMarkup(h("div", null, title))).toContain("You left this room");
+  const action = notice.action;
+  if (!action || typeof action !== "object" || !("onClick" in action))
+    throw new Error("Missing toast action");
+  expect(action.label).toBe("Undo");
+  await act(() =>
+    action.onClick({ defaultPrevented: false } as Parameters<typeof action.onClick>[0]),
+  );
+  await vi.waitFor(() => expect(named("Leave room")).toBeDefined());
+  expect((await client.joinedRooms()).map((joined) => joined.url)).toContain(room.url);
 });

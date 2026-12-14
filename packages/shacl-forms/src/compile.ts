@@ -448,6 +448,7 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
           field.maxInclusive !== undefined
         )
           reject(`${SH}node`, prop.value, "nested links cannot carry scalar guards");
+        if (nodeKind === `${SH}IRI`) field.iriOnly = true;
         field.form = readNode(node, next);
       }
       if (field.group && !groups.has(field.group)) {
@@ -493,7 +494,8 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
       const shapes = written.get(type) ?? new Set<string>();
       written.set(type, shapes.add(model.shape));
     }
-    for (const field of model.fields) if (field.form) claim(field.form, field.hasClass);
+    for (const field of model.fields)
+      if (field.form && field.maxCount !== 0) claim(field.form, field.hasClass);
   };
   claim(form);
   for (const q of store.match(null, DataFactory.namedNode(`${SH}targetClass`))) {

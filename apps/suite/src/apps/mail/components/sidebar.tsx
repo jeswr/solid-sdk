@@ -24,6 +24,7 @@ import {
   Pencil,
   Plus,
   Send,
+  Settings,
   ShieldAlert,
   Star,
   Tag,
@@ -169,6 +170,14 @@ export function MailSidebar() {
       >
         <Upload size={18} aria-hidden="true" />
         Import mail
+      </Link>
+      <Link
+        className="mail-nav-item"
+        href="/mail/settings"
+        aria-current={pathname === "/mail/settings" ? "page" : undefined}
+      >
+        <Settings size={18} aria-hidden="true" />
+        Your addresses
       </Link>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>

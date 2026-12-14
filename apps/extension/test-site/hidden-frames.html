@@ -1,0 +1,14 @@
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Frames</title></head>
+<body>
+  <h1>Frames</h1>
+  <!-- Each frame holds the same one-field form. Only the first can be seen. -->
+  <iframe name="shown" src="frame-form.html" title="Shown" width="320" height="80"></iframe>
+  <iframe name="transparent" src="frame-form.html" title="Transparent" width="320" height="80" style="opacity:0"></iframe>
+  <div style="width:0;height:0;overflow:hidden"><iframe name="boxed" src="frame-form.html" title="Boxed" width="320" height="80"></iframe></div>
+  <iframe name="offscreen" src="frame-form.html" title="Off-screen" width="320" height="80" style="position:absolute;left:-9999px"></iframe>
+  <div style="opacity:0"><iframe name="outer" src="frame-nested.html" title="Nested" width="340" height="100"></iframe></div>
+</body>
+</html>

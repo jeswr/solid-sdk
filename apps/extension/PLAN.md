@@ -1,14 +1,14 @@
-# Solid Browser Extension — Implementation Plan
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+# Solid Browser Extension: what is built, and what is left
 
-## Current baseline
+This document describes the extension as it stands in `apps/extension` of the `solid-sdk`
+workspace. The [README](README.md) is the reference for the public API and for behaviour in
+detail; [manifest permissions](docs/manifest-permissions.md) gives the reason for each
+permission and trusted message; the
+[shared-replica architecture](docs/design/shared-replica-architecture.md) is a design record
+whose unbuilt parts are listed under [Follow-ups](#follow-ups).
 
-The `feat/phase-2-class-grants` implementation provides browser-level Solid sign-in,
-`window.solid`, popup and side-panel account surfaces, a gated shared replica, and
-per-data-class consent. This document records the implemented baseline; the broader
-[shared-replica architecture](docs/design/shared-replica-architecture.md) remains a design
-record with follow-up work. The [README](README.md#windowsolid) gives the public API types.
-
-## Architecture and project structure
+## Architecture
 
 ```text
 Page (MAIN world) <-> Content script (ISOLATED) <-> Service worker
@@ -16,139 +16,218 @@ Page (MAIN world) <-> Content script (ISOLATED) <-> Service worker
                  postMessage                 chrome.runtime
 ```
 
-The worker owns authentication, credentials, grants, and replica access. Page code receives
-only token-free responses. The ISOLATED bridge stamps the real page origin; the worker
-cross-checks it against Chrome's sender before authorizing a request.
+The worker owns sign-in, credentials, grants and replica access. Page code receives only
+token-free responses. The ISOLATED bridge stamps the real page origin, and the worker
+checks that stamp against Chrome's attested sender before it authorises anything.
+Extension pages (popup, side panel, consent window, form-fill preview, settings page) talk
+to the worker over `chrome.runtime`, and each trusted message checks which page sent it.
 
-| Path | Implemented responsibility |
-|------|----------------------------|
-| `src/background/auth-flow.ts` | Solid-OIDC authorization code + PKCE + DPoP through `chrome.identity.launchWebAuthFlow` |
-| `src/background/session-store.ts` | Session tokens, profile, recent accounts, client IDs, and grants in `chrome.storage.local` |
-| `src/background/core/dpop-key-db.ts` / `dpop-key-store.ts` | Non-extractable private `CryptoKey` persistence in worker-owned IndexedDB |
-| `src/background/core/authenticated-fetch.ts` / `origin-policy.ts` | Target-origin credential boundary, header stripping, and DPoP nonce retry |
-| `src/background/core/requesting-origin.ts` | Default-deny app-origin verification and same-origin-only foreign fetch policy |
-| `src/background/core/class-request.ts` / `request-access-throttle.ts` | Request validation, bounded expiry, user-gesture requirement, and prompt rate limit |
-| `src/background/core/class-resolve.ts` | Solid Type Index class-to-target resolution confined to pod origins |
-| `src/background/core/class-grant.ts` / `consent.ts` | Pinned-target grant model, mode/expiry checks, and per-class consent decisions |
-| `src/background/core/replica*.ts` | Gated CacheStorage bytes, IndexedDB metadata/nonces, conditional revalidation, and write-through |
-| `src/background/global-fetch-register.ts` / `src/inject/inject.ts` | Best-effort MAIN-world injection and global fetch routing |
-| `src/shared/messages.ts` | Token-free page/bridge/worker message protocol and grant summaries |
-| `src/consent/` | Extension-chrome consent window |
-| `src/popup/` / `src/sidepanel/` | Shared account surface built with `@jeswr/solid-elements` |
-| `e2e/` / `test-site/` | Headed Chromium tests against local Community Solid Server and app sites |
+| Path | Responsibility |
+|------|----------------|
+| `src/background/auth-flow.ts`, `client-id.ts`, `client-id-template.ts` | Solid-OIDC authorization code + PKCE + DPoP through `chrome.identity.launchWebAuthFlow`; the choice of client identity |
+| `src/background/core/profile-store.ts`, `src/background/profile-db.ts` | Up to eight profiles; each profile's tokens and non-extractable DPoP key committed together in worker-owned IndexedDB |
+| `src/background/session-store.ts` | Settings (`clientIdMode`), recent-account display data, page-declared client IDs and the grant tables in `chrome.storage.local` |
+| `src/background/core/authenticated-fetch.ts`, `origin-policy.ts`, `dpop.ts`, `www-authenticate.ts` | The credential boundary: target-origin allow-list, header stripping, cleartext guard, DPoP proofs and the nonce retry |
+| `src/background/core/requesting-origin.ts`, `origin-grant.ts` | Default-deny verification of the requesting origin; the per-origin grant bound to one profile |
+| `src/background/core/class-request.ts`, `request-access-throttle.ts`, `consent.ts`, `class-grant.ts` | Request validation, the gesture requirement and rate limit, consent decisions, and pinned-target grants with mode and expiry checks |
+| `src/background/core/class-resolve.ts`, `class-resolve-sai.ts`, `class-shape-trees.ts`, `class-resolve-read.ts`, `class-resolution-budget.ts`, `rdf-limits.ts` | Class resolution: the SAI rung, the Type Index rung, the confined internal reader and the request-wide budget |
+| `src/background/core/class-resolve-check.ts`, `shacl-lite.ts`, `class-shapes.ts`, `class-shapes.generated.json` | Member sampling and the bounded SHACL check, with the shapes shipped in the extension |
+| `src/background/core/replica*.ts` | Gated CacheStorage bytes, IndexedDB metadata and nonces, revalidation and write-through |
+| `src/background/formfill*.ts`, `core/formfill-*.ts` | Form-fill data from the profile, address book and personal knowledge graph; its separate grant table |
+| `src/background/global-fetch-register.ts`, `src/inject/` | The `window.solid` stub on every page; the fetch patch registered only for granted origins |
+| `src/content/content-script.ts`, `src/content/formfill*` | The bridge; form-field detection, refusal rules and writing |
+| `src/shared/messages.ts`, `body-codec.ts` | The token-free message protocol; binary body encoding with its size limit |
+| `src/popup/`, `src/sidepanel/` | The shared account surface and profile switcher; the side panel adds the "Sites with access" manager |
+| `src/consent/`, `src/formfill/`, `src/options/` | The consent window, the form-fill preview and the settings page |
+| `scripts/` | `render-client-id.ts` (Client ID Document), `generate-class-shapes.ts` (shipped shapes), `dev.ts` |
+| `e2e/`, `test-site/` | Playwright in headless Chromium against a local Community Solid Server and two local sites |
 
-The MV3 manifest declares `storage`, `identity`, `sidePanel`, `contextMenus`, and `scripting`
-permissions and `<all_urls>` host access. Both content worlds are declared in the manifest;
-the worker also attempts programmatic MAIN-world registration. Injection has an idempotency
-guard. The broad matches enable discovery, while the worker's access checks enforce the
-boundary. See [permission rationale](docs/manifest-permissions.md).
+## Permissions
 
-## Implemented `window.solid` API
+The MV3 manifest declares `storage`, `identity`, `sidePanel`, `contextMenus`, `scripting`
+and `alarms`, with `<all_urls>` host access, and an `options_ui` page that adds no
+permission. `alarms` wakes the worker at the earliest origin-grant expiry to unregister the
+fetch patch; every request still checks expiry itself. Both content scripts match
+`<all_urls>` so any page can discover the stub; the fetch patch is registered through
+`scripting` per granted origin with an exact scheme, host and port. The broad matches give
+discovery only. The worker's checks are the boundary.
 
-The installed object is frozen and its window property is non-configurable. It exposes:
+## Sign-in, profiles and client identity
 
-| Member | Behavior |
-|--------|----------|
-| `webId` | Current WebID or `null`; the worker withholds identity from ungranted origins |
+Sign-in uses Web Crypto and `jose`, with issuer and profile discovery by RDF parsing. The
+manifest carries a public key, so the extension ID and its `chromiumapp.org` redirect are
+fixed. `ProfileStore` holds up to eight WebIDs, each with its own token set, DPoP key and
+pod settings. One profile is the default and supplies the account surface; each origin
+grant binds one profile independently of the default, and a request captures its profile
+id so a default switch cannot swap credentials mid-request. Refresh is single-flight per
+profile and commits rotated tokens before use. Removing a profile revokes its grants and
+purges its replica slices; an interrupted removal resumes on worker wake.
+
+A page that declares its own Client ID Document with `setClientId` keeps it. Otherwise the
+trusted `clientIdMode` setting decides: `dcr` (the default) registers dynamically with the
+issuer, and `document` uses the published URL in `client-id-template.ts`. `document` mode
+fails sign-in when that document cannot be fetched or does not name itself; it never falls
+back to registration. The setting is changed on the settings page (`src/options/`), which
+the popup and side panel open from their **Settings** button. The worker accepts the
+settings messages only from that page, and a change applies to the next sign-in.
+
+## `window.solid`
+
+Every page gets a stub with `login`, `requestAccess` and `disconnect`. The stub is a plain
+object, not frozen; only the `window.solid` binding is non-configurable, so a page cannot
+replace it. An origin
+with a live grant also gets `webId`, `fetch`, `setClientId`, `logout`, `listGrants`,
+`revokeGrant` and `resolveClass`. The README gives the types.
+
+| Member | Behaviour |
+|--------|-----------|
+| `webId` | The WebID of the profile bound to this origin, or `null` |
 | `fetch(input, init?)` | Proxied request, gated before replica access or pod egress |
-| `setClientId(clientId)` | Store a valid Client Identifier Document URL for the verified origin and grant it legacy whole-pod access |
-| `login(webId)` | Start interactive Solid-OIDC login; successful verified page login grants its origin |
-| `logout()` | Clear the local session and class grants, and purge replica data |
-| `requestAccess({ classes, modes, purpose?, duration? })` | Open per-class consent and return `{ ok, grants }` |
-| `listGrants()` | List this origin's live class-grant summaries for the active WebID |
-| `revokeGrant(grantId)` | Remove this origin's class grant, purge its replica slice, and return whether removed |
-| `resolveClass(classIRI)` | Return `{ shape, targets }` for an allowed class; currently `shape: null` |
+| `setClientId(clientId)` | Record this origin's Client ID Document; grants nothing |
+| `login(webId)` | Start interactive sign-in; grants nothing by itself |
+| `logout()` | Sign out the profile bound to this origin |
+| `requestAccess({ classes, modes, purpose?, duration })` | Open consent; returns `{ ok, grants }` |
+| `listGrants()` | This origin's live class grants for its bound profile |
+| `revokeGrant(grantId)` | Remove one class grant and purge its replica slice |
+| `disconnect()` | Remove this origin's binding and every class grant under it; needs no grant or gesture |
+| `resolveClass(classIRI)` | `{ shape, targets }` for a class the origin may inspect |
 
-Presence is announced through `solid-extension:ready` and the sticky
-`data-solid-extension="1"` marker on `<html>`. Neither carries identity. The global fetch
-patch is best-effort transparency: same-origin requests stay native, and cross-origin
-HTTP(S) requests consult the worker. If it declines, a passthrough sentinel makes the page
-use its captured native fetch with the original arguments. Explicit `solid.fetch` keeps
-the worker's denial response.
+Request and response bodies cross the bridge as bytes: text, `ArrayBuffer`, typed arrays,
+`Blob`/`File` and `URLSearchParams` are accepted, up to 25 MiB each. `FormData` and stream
+bodies are rejected by `solid.fetch` and left on native fetch by the patch.
 
-### Class-grant flow and enforcement
+## Grants
 
-1. Sign in through the extension. A click/keypress in an app calls `requestAccess` with
-   class IRIs, modes, an optional purpose, and a positive ISO-8601 duration. Although the
-   TypeScript argument permits omitting `duration`, runtime validation requires it and
-   caps the lifetime at 365 days (year/month components approximate 365/30 days).
-2. Before discovery or consent, the worker verifies the origin and requires transient
-   activation stamped by the ISOLATED bridge. It admits at most three requests per origin
-   per minute with a best-effort in-memory throttle that resets on worker restart.
-3. Resolve the WebID's public/private Type Index registrations (`solid:forClass` with
-   `solid:instance` / `solid:instanceContainer`) to concrete pod targets. The consent window
-   shows the origin, classes, modes, purpose, expiry, and targets. Only the extension's own
-   context may approve; each approved class mints one immutable grant. Deny-all returns
-   `{ ok: false, grants: [] }`; validation/session/throttle failures reject the promise.
-4. Pin the resolved targets in each grant. Class-only origins must satisfy URL membership,
-   mode, active WebID, and expiry on every request, including a cache hit. Unknown classes
-   with no targets authorize nothing. Later resolution does not widen an existing grant.
-5. `listGrants` filters by verified origin, active WebID, and expiry. `resolveClass` requires
-   an active session and granted origin; a class-only origin can inspect only a class it
-   currently holds. Full-grant origins can inspect any class. These APIs expose no tokens.
-6. `revokeGrant` removes the grant before best-effort replica-slice purging, so purge failure
-   cannot preserve authorization. Bytes still covered by another live read grant for the
-   same origin are retained. Expired grants are pruned and their slices purged on access.
+An origin grant is `{origin, profileId, scope: {pods, classes}, createdAt, expiresAt}` in
+worker-owned storage, with class grants nested beneath it. Signing in, `setClientId` and
+being a credential origin confer no access; legacy implicit grants require fresh consent.
+`requestAccess` needs a user gesture, is limited to three admitted requests per origin per
+minute, and requires a positive ISO-8601 `duration`. A duration longer than 365 days is
+clamped to 365 days, not rejected. The consent
+window shows the verified origin, a profile picker, each class with its modes, purpose and
+expiry, and the resolved targets grouped by source. Each approved class becomes one grant
+with its targets pinned.
 
-Implemented modes are `read`, `append`, and `write` (case-insensitive). GET/HEAD require
-read, POST requires append, and PUT/PATCH/DELETE require write. Write also covers append,
-but does not imply read. Instances match exact resource paths; containers include
-descendants. Purpose is an audit/display anchor, not an enforced restriction.
+A class-only origin must satisfy target membership, mode and expiry on every request,
+including a cache hit. GET and HEAD need `read`, POST needs `append`, and PUT, PATCH and
+DELETE need `write`; `write` covers `append` but not `read`. Instances match an exact
+path; containers include descendants. Re-resolution never widens a grant. Revocation and
+expiry remove the grant before purging, unregister the origin's fetch patch and make
+captured functions fail on their next call. The side panel's **Sites with access** view
+lists each origin with its bound account, and can show details, shorten expiry, change
+the account (which clears the old scope) or revoke.
 
-Legacy whole-pod origin grants retain their broader access and take precedence over class
-grants. Revoking a class grant does not remove that separate legacy origin authorization.
-This is the existing compatibility behavior, not a migration to the later origin-grant model.
+## Class resolution: the ladder
 
-## Authentication, storage, and replica
+`resolveClass` and consent resolve a class to pod targets in two rungs, then check them.
 
-Authentication uses Web Crypto + `jose`, with RDF issuer/profile discovery through N3.js.
-The redirect is `chrome.identity.getRedirectURL('callback')`; no extension redirect page is
-used. A page-declared Client ID Document is carried into login; otherwise the extension
-tries its configured document and falls back to dynamic registration. The shipped hosted
-URL and extension ID remain placeholders pending a separate hosting/pinning task.
+1. **SAI.** Walk the WebID's registry set, data registries and data registrations. A
+   registration counts when its shape tree matches the class, either through the reviewed
+   table in `class-shape-trees.ts` (one entry: `vcard:Individual`) or through a SHACL
+   `sh:NodeShape` with `sh:targetClass`. ShEx-only trees do not match.
+2. **Type Index.** Read the public and private indexes for `solid:forClass`, following a
+   preferences file only when the profile lacks a usable private index link.
+3. **Check.** Sample up to eight RDF members of each container, newest first, and read
+   instances directly. A member must carry the class as `rdf:type` and validate against a
+   shape: the one the SAI rung found, else the shape shipped for the class, else the type
+   evidence alone. Targets come back `conforms`, `mixed`, dropped or `unchecked`.
 
-Access/refresh tokens stay in `chrome.storage.local`. The private DPoP key is non-extractable
-and persists as a structured-cloned `CryptoKey` in IndexedDB across worker suspension.
-Refresh reuses that key and persists rotated tokens before use. The audited
-`@jeswr/solid-session-restore` decision supports silent restore.
+The shipped shapes are a projection of the federation sector SHACL in
+`packages/solid-federation-vocab/sectors`, currently for `media:PlaybackEvent` only.
+`health:Observation` is refused: Home's "Add manually" form and `@jeswr/solid-health-diary`
+write that class without the sector MUSTs, so the shape would drop real data.
+`scripts/generate-class-shapes.ts` writes
+`class-shapes.generated.json`; it keeps only the MUST constraints one sampled document can
+decide, so a projected shape never rejects data the sector shape accepts.
+`test/class-shapes.test.ts` compares the file byte-for-byte with a fresh render and pins
+that each shape compiles in `shacl-lite` with no unsupported constraint.
+`test/class-shapes-writers.test.ts` runs the suite's real writers of each shipped class
+through the check, and pins the writers that keep `health:Observation` out.
 
-Replica bytes live in CacheStorage; metadata and DPoP nonces live in IndexedDB. Cache keys
-include the active WebID and grant scope. Reads revalidate and never treat cached bytes as
-authoritative. Writes are synchronous write-through with conditional headers. Logout
-purges before further serving. Page-provided Authorization/DPoP headers are stripped;
-credentials attach only to allowed target origins, never the token endpoint or remote
-cleartext targets. A foreign target must be the requesting app's own origin to be proxied
-without a Solid token.
+`http://www.w3.org/ns/pim/space#Storage` is a built-in class. It skips both rungs and the
+check, and resolves to the profile's `pim:storage` roots as containers. Consent labels it
+"Full access to your pod" and never preselects it.
+
+One budget spans all classes and rungs of a request: 128 document reads, 10 seconds, three
+redirects per document, 1 MiB per body and 50,000 quads per document, with tighter SAI
+caps. Exhaustion keeps what was found, as unchecked. Internal reads are confined to
+allowed documents, omit credentials off the pod origins, and never enter the replica or a
+page response.
+
+## Shared replica
+
+Granted reads go through an extension-owned replica: bytes in CacheStorage, metadata and
+DPoP nonces in IndexedDB, keyed by WebID and grant scope. Cached reads revalidate, and
+every hit passes the access gate again. Writes go straight to the pod. Sign-out and
+profile removal purge before anything else is served.
+
+## Form-fill
+
+On a recognised contact or address form the person asks for a fill from a field button or
+the context menu, reviews the exact values in an extension-owned preview, chooses the
+categories and confirms. Nothing is filled on page load and nothing is submitted.
+Form-fill consent is separate from API consent, in its own `solid:formfill-grants` table.
+
+Detection reads `autocomplete` tokens first and English label and name heuristics second.
+It walks open shadow roots up to eight levels deep and never enters a closed root.
+Passwords, payment fields, one-time codes, `autocomplete=off`, hidden and uneditable
+controls, non-HTTPS pages (loopback excepted) and cross-origin frames are refused, and
+every refusal rule is checked again when the values are written. A text input marked
+`autocomplete="country"` receives the ISO 3166-1 alpha-2 code. `address-line3`,
+`tel-national` and `tel-country-code` are filled when the stored data states them.
+
+The address comes from the profile and linked address book, or only from a personal
+knowledge graph at `private/pkg/` when a declared storage holds one. The reader in
+`core/formfill-pkg.ts` is a vendored copy of the `@jeswr/pkg-memory` belief rules, pinned
+to the package by a drift test.
 
 ## Build and verification
 
-Use npm with the committed lockfile and Node.js 24:
+The app is a member of the pnpm workspace, on Node.js 24. From the repository root:
 
 ```bash
-npm ci --ignore-scripts
-npm run gate           # Biome + tsc + Vitest + webpack
-npm run test:e2e       # build + headed Chromium against local CSS only
+pnpm install --frozen-lockfile
+pnpm turbo run build --filter=@jeswr/app-extension   # workspace dependencies, then webpack
+pnpm --filter @jeswr/app-extension run gate          # Biome, tsc, Vitest, webpack
+pnpm --filter @jeswr/app-extension run test:e2e      # build, then Playwright on a local server
 ```
 
-Webpack compiles six entries: service worker, popup, side panel, content bridge, inject,
-and consent. CopyWebpackPlugin ships the manifest, HTML/CSS, icons, and Client ID Document.
-TypeScript is strict. Runtime dependencies remain those declared in `package.json`;
-this documentation/CI refresh adds none.
+Webpack compiles nine entries: service worker, popup, side panel, content bridge, inject,
+fetch patch, consent, form-fill preview and settings. The build first renders the Client
+ID Document from its template and the manifest key.
 
-The unit suite uses fixtures and mocked fetch/browser/storage ports. Adversarial coverage
-includes forged/opaque origins, ungranted cache hits, cross-WebID isolation, class scope and
-expiry, consent sender checks, revocation/purge failures, resolver SSRF, and prompt throttling.
-E2E uses local CSS on port 3000 and app sites on ports 8080/8081, never production services.
+The unit suite stubs `fetch`, `chrome.*` and storage. Coverage is gated per file: every
+module under `src/background/core`, `src/shared/body-codec.ts`, `src/content/formfill` and
+`src/shared/formfill-values.ts` must reach 100%, except seven files whose named
+unreachable branch is recorded beside its measured threshold in `vitest.config.ts`. A new
+core module joins the gate without a config change.
 
-CI uses `actions/checkout@v5`, `actions/setup-node@v5`, and `node-version: '24'`, runs the full
-`npm run gate`, then installs Chromium and runs `xvfb-run npm run test:e2e`.
+Playwright runs headless Chromium with the unpacked extension against an in-memory
+Community Solid Server on port 3000 and test sites on ports 8080 and 8081, never a live
+service. `surfaces-a11y.spec.ts` and `permission-surfaces.spec.ts` run axe with contrast
+and reflow checks at three widths in both themes over the popup, profile switcher,
+consent window, grant rows and form-fill preview. `screenshots.spec.ts` writes the five
+store-listing captures when `CAPTURE_STORE_SCREENSHOTS=1` is set, and is skipped otherwise.
 
-## Remaining design work
+In CI, `.github/workflows/gate.yml` runs lint, typecheck, unit tests and build with the
+rest of the workspace. `.github/workflows/extension.yml` builds the extension's
+dependencies and the suite's production build, installs Chromium and runs the e2e suite,
+including the proof that the suite's Drive app works on the extension session.
 
-The existing resolver implements only the Type Index rung. SAI DataRegistration discovery
-and SHACL validation remain unimplemented; `shape` is always `null`. Central WebSocket
-invalidation and offline write queues also remain follow-ups in the shared-replica design.
+## Follow-ups
 
-The separate extension roadmap covers a stable extension ID and hosted Client ID Document,
-multiple profiles, a new per-origin grant model with scoped injection, grant-management UI,
-and form-fill. These are outside this Node 24 / documentation landing task.
+These are the gaps that remain. Work is tracked in the suite tracker, not here.
+
+| Item | State | Needs a maintainer decision |
+|------|-------|-----------------------------|
+| Hosting the Client ID Document | No workflow in this repository publishes it, and the URL still names the old standalone repository's Pages site. `document` mode fails sign-in until it is published. | Yes: where it is hosted. The URL is the OAuth client identity. |
+| More shape-tree mappings | The reviewed table has one entry. | Yes: which shape-tree IRIs are canonical for the suite's classes. |
+| More shipped shapes | One class has one. A class joins the table only if its projected shape compiles with no unsupported constraint and every suite writer of the class satisfies it. `health:Observation` waits on Home's manual form and the health diary's symptoms. | No |
+| ShEx-only shape trees | Not parsed; such registrations do not match. | No, but a ShEx parser in the worker is a large dependency. |
+| WebSocket invalidation and an offline write queue | Not built. Writes are synchronous write-through. | No for invalidation; the queue is deferred by the design. |
+| Retiring the vendored PKG reader | Needs a browser-safe read-only entry point in `@jeswr/pkg-memory`. | No |
+| Form-fill languages | Label heuristics are English only. | Yes: which languages. |
+| Form-fill tokens outside the two categories | `bday` and `url` would need a new consent category; name parts and `tel-*` parts the stored data cannot supply exactly stay refused. | Yes for a new category. |
+| Wider e2e | Only Drive is proven on the extension session; change-account and expiry controls in the grants manager are unit-tested only. | No |
+| Other browsers | Chromium only. | Yes |
+| Chrome Web Store submission | Listing text and captures are drafted in `docs/store-listing/`. | Yes |

@@ -13,7 +13,8 @@
  * offer): append-only or other partial mode sets (never shown, never rounded
  * up — an edit that would drop one is refused), `acl:origin` restrictions or
  * other conditional rules (the read is refused), folders whose own access
- * differs between the folder and its contents (`partial-scope`), and removing
+ * differs between the folder and its contents (`partial-scope`: shown read-only
+ * as raw modes, never edited), and removing
  * inherited access from a single item (`inherited-grant`: change it on the
  * folder). Refusals are fail-closed and reach the UI as {@link SharingError}.
  */
@@ -90,6 +91,14 @@ export interface ResourceAccess {
    * (ACP member policies). Such inherited access cannot be lowered here (int10 630 P-4).
    */
   additiveInheritance?: boolean;
+  /**
+   * `partial-scope`: a folder whose own access differs between the folder and its contents
+   * (the stock CSS pod root, say). Its raw access is shown read-only, with what its contents
+   * get in {@link contents}; every edit is refused (int10 630 P-7).
+   */
+  readOnly?: "partial-scope";
+  /** For a read-only folder: what its contents inherit, as raw modes. */
+  contents?: CustomAccessEntry[];
   /**
    * The pod-access read token. Edits pass it as `expected`, so a change made
    * elsewhere since this read is refused as a `conflict`, never overwritten.
@@ -208,8 +217,17 @@ function customEntries(
   if (!raw) return [];
   const shown = new Set(snapshot.grants.map((g) => subjectKey(subjectOf(g.agent))));
   const source: AccessSource = raw.governedBy === resourceUrl ? "direct" : "inherited";
+  return rawEntries(raw.resource, source, shown);
+}
+
+/** One entry per principal with any modes, merging repeated principals' modes. */
+function rawEntries(
+  principals: AccessModesSnapshot["resource"],
+  source: AccessSource,
+  shown: ReadonlySet<string> = new Set(),
+): CustomAccessEntry[] {
   const out = new Map<string, CustomAccessEntry>();
-  for (const principal of raw.resource) {
+  for (const principal of principals) {
     const subject = subjectOf(principal.agent);
     const key = subjectKey(subject);
     if (shown.has(key) || principal.modes.length === 0) continue;
@@ -288,6 +306,11 @@ export function toSharingError(error: unknown): SharingError {
   return new SharingError(code, MESSAGES[code], { cause: error });
 }
 
+/** A read-only access view (see {@link ResourceAccess.readOnly}) is never edited. */
+function refuseReadOnly(access: ResourceAccess): void {
+  if (access.readOnly) throw new SharingError(access.readOnly, MESSAGES[access.readOnly]);
+}
+
 /** A single-URL batch either applied or carries its refusal; surface the latter. */
 function settle(result: SetGrantsResult): void {
   const failure = result.failed[0];
@@ -336,6 +359,27 @@ export class RoleResourceSharingBackend implements ResourceSharingBackend {
       }
       throw new SharingError("conflict", MESSAGES.conflict);
     } catch (error) {
+      if (isRoleError(error) && error.code === "partial-scope")
+        return this.readPartialScope(resourceUrl);
+      throw toSharingError(error);
+    }
+  }
+
+  /**
+   * A folder whose own access differs between the folder and its contents can't be shown as
+   * levels, but its raw access can still be shown, read-only, so it is never hidden (P-7).
+   */
+  private async readPartialScope(resourceUrl: string): Promise<ResourceAccess> {
+    try {
+      const raw = await readAccessModes(resourceUrl, this.options(resourceUrl));
+      const snapshot: GrantSnapshot = { url: resourceUrl, grants: [], version: raw.version };
+      const source: AccessSource = raw.governedBy === resourceUrl ? "direct" : "inherited";
+      return {
+        ...toResourceAccess(resourceUrl, snapshot, raw),
+        readOnly: "partial-scope",
+        contents: rawEntries(raw.members, source),
+      };
+    } catch (error) {
       throw toSharingError(error);
     }
   }
@@ -345,6 +389,7 @@ export class RoleResourceSharingBackend implements ResourceSharingBackend {
     subject: AccessSubject,
     level: AccessLevel,
   ): Promise<void> {
+    refuseReadOnly(access);
     if (wouldLockOutOwner(access, this.ownerWebId, { subject, level })) {
       throw new SharingError("owner-lockout", MESSAGES["owner-lockout"]);
     }
@@ -403,6 +448,7 @@ export class RoleResourceSharingBackend implements ResourceSharingBackend {
   }
 
   async removeAccess(access: ResourceAccess, subject: AccessSubject): Promise<void> {
+    refuseReadOnly(access);
     if (wouldLockOutOwner(access, this.ownerWebId, { subject, remove: true })) {
       throw new SharingError("owner-lockout", MESSAGES["owner-lockout"]);
     }

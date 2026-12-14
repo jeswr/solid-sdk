@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import {
   classifyLoginInput,
   KNOWN_PROVIDERS,
@@ -54,9 +55,14 @@ export function issuerChoiceProviders(
 
 export interface LoginScreenProps extends SignInProviderOptions {
   appName: string;
+  /**
+   * The element that wraps the card. Defaults to `main`, for a full sign-in page. Pass `div`
+   * when the card sits inside a dialog or another page that already has its own `main` landmark.
+   */
+  as?: "main" | "div";
 }
 
-export function LoginScreen({ appName, ...options }: LoginScreenProps) {
+export function LoginScreen({ appName, as: Wrapper = "main", ...options }: LoginScreenProps) {
   const {
     loginWithAddress,
     loginWithIssuer,
@@ -71,7 +77,7 @@ export function LoginScreen({ appName, ...options }: LoginScreenProps) {
     issuerChoice: choice,
   } = useSession();
   return (
-    <main className="login-screen">
+    <Wrapper className="login-screen">
       <fieldset
         className="login-sign-in"
         disabled={!ready}
@@ -114,6 +120,6 @@ export function LoginScreen({ appName, ...options }: LoginScreenProps) {
           Try again
         </button>
       ) : null}
-    </main>
+    </Wrapper>
   );
 }

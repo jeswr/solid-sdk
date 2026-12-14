@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { isomorphic } from "rdf-isomorphic";
 import { ModelError } from "./errors";
 import type { RdfIO, Resource } from "./io";
@@ -51,6 +52,11 @@ export class TaskMove {
    */
   get canReplan(): boolean {
     return this.replan;
+  }
+
+  /** The moved task once its source DELETE committed; only comment cleanup may remain. */
+  get moved(): StoredTask | undefined {
+    return this.result;
   }
 
   /** Read before retrying; a lost response is success only when the intended data is present. */

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
 import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
+import { CorruptUpdateError } from "./errors.js";
 import { SolidPersistence } from "./provider.js";
 import { SolidUpdateStore } from "./store.js";
 import { makePod } from "./testPod.js";
@@ -330,6 +331,8 @@ describe("SolidPersistence — corrupt-update resilience (untrusted pod bytes)",
     expect(onError.mock.calls[0]?.[0]).toMatchObject({
       message: expect.stringMatching(/corrupt update/),
     });
+    // Typed, so callers need not match the message (sst-jkhh).
+    expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(CorruptUpdateError);
     provider.destroy();
   });
 

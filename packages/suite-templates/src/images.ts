@@ -17,6 +17,20 @@ export function relocateAttributes<T>(value: T, relocate: (iri: string) => strin
   return value;
 }
 
+/**
+ * Raster image types a template may copy. SVG (`image/svg+xml`) is a document that can carry
+ * script and external references, so it is never copied; its reference is kept as it is.
+ */
+export const TEMPLATE_IMAGE_TYPES: readonly string[] = Object.freeze([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+]);
+/** The most bytes read from one image while copying it into a template (10 MiB). */
+export const MAX_TEMPLATE_IMAGE_BYTES = 10 * 1024 * 1024;
+
 /** A template image is stored outside the place it may be copied from; nothing was copied. */
 export class TemplateImageError extends Error {
   constructor() {
@@ -32,7 +46,8 @@ export class TemplateImageError extends Error {
  * Only `copyable` images are fetched: a collaborator's reference to another private resource
  * is never read with the owner's credentials. Other in-pod images are kept as references
  * (`outside: "keep"`) or refused before anything is copied (`outside: "refuse"`). Missing
- * images (`read` returns undefined) and non-image media are skipped and keep their reference.
+ * images and images that are too large (`read` returns undefined), and media outside the raster
+ * allow-list (`TEMPLATE_IMAGE_TYPES`, so never SVG), are skipped and keep their reference.
  */
 export async function copyTemplateImages<T>(
   value: T,
@@ -70,7 +85,8 @@ export async function copyTemplateImages<T>(
   for (const source of permitted) {
     const image = await options.read(source);
     const type = image?.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!image || !/^image\/[a-z0-9.+-]+$/.test(type)) continue;
+    if (!image || !TEMPLATE_IMAGE_TYPES.includes(type)) continue;
+    if (image.data.byteLength > MAX_TEMPLATE_IMAGE_BYTES) continue;
     mapping.set(source, await options.upload(image.data, type));
   }
   // Match references by their normalized form too, so an equivalent spelling is not left behind.

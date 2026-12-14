@@ -46,11 +46,12 @@ import { M, MO, S } from "../src/apps/music/lib/model/vocab";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const root = "https://music.test/alice/";
+const owner = { webId: `${root}profile#me`, mode: "demo" as const };
 const base = musicRoot(root);
 const now = new Date("2026-11-01T12:00:00Z");
 async function fixture() {
   const pod = createDemoPod({ root });
-  await provision(pod.fetch, root);
+  await provision(pod.fetch, root, owner);
   const dataset = new Store();
   const artist = new Artist(`${base}artists/a.ttl#it`, dataset).stampType();
   artist.title = "The Junipers";
@@ -96,7 +97,7 @@ describe("Music library on the demo pod", () => {
   it("provisions idempotently, reads all three types, joins, orders, searches and sorts", async () => {
     const { pod, tracks } = await fixture();
     const before = pod.snapshot();
-    await provision(pod.fetch, root);
+    await provision(pod.fetch, root, owner);
     expect(pod.snapshot()).toEqual(before);
     const library = await loadLibrary(pod.fetch, root);
     expect(library.tracks).toHaveLength(3);
@@ -141,7 +142,7 @@ describe("Music library on the demo pod", () => {
   it("keeps unknown and literal metadata, reads nested documents and ignores non RDF", async () => {
     const pod = createDemoPod({ root });
     expect((await loadLibrary(pod.fetch, root)).tracks).toEqual([]);
-    await provision(pod.fetch, root);
+    await provision(pod.fetch, root, owner);
     const dataset = new Store();
     const one = new Track(`${base}tracks/nested/a.ttl#one`, dataset).stampType();
     one.title = "Unknown";
@@ -255,6 +256,7 @@ describe("Music library on the demo pod", () => {
       provision(
         failure(pod.fetch, () => true),
         root,
+        owner,
       ),
     ).rejects.toMatchObject({ status: 500 });
     await expect(
@@ -278,7 +280,7 @@ describe("Music library on the demo pod", () => {
   });
   it("does not follow poisoned listing members", async () => {
     const pod = createDemoPod({ root });
-    await provision(pod.fetch, root);
+    await provision(pod.fetch, root, owner);
     const dataset = (await loadMusic(pod.fetch, base)).dataset;
     const node = new MusicNode(base, dataset);
     const members = SetFrom.subjectPredicate(

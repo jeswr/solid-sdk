@@ -173,6 +173,37 @@ test("uploads two files with live rows, completion dock and Keep both conflict r
   ).toBeVisible();
 });
 
+test("replacing a file keeps a version that Version history restores (DRV-13)", async ({
+  page,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 1280) < 1024, "Details is a side pane on desktop");
+  await root(page);
+  await page.getByTestId("drive-upload-input").setInputFiles({
+    name: "notes.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Replaced notes"),
+  });
+  const conflict = page.getByRole("dialog", { name: "Upload options", exact: true });
+  await conflict.getByRole("button", { name: "Replace", exact: true }).click();
+  await expect(conflict).toBeHidden();
+  const dock = page.getByRole("region", { name: "Uploads", exact: true });
+  await expect(dock.locator('li[data-status="done"]')).toHaveCount(1);
+  await row(page, "notes.md").click();
+  await page.getByRole("button", { name: "Show details", exact: true }).click();
+  const details = page.locator(".drv-details");
+  await details.getByRole("button", { name: "Version history", exact: true }).click();
+  const versions = details.getByRole("list", { name: "Versions of notes.md", exact: true });
+  // "Current version" plus the content the upload replaced.
+  await expect(versions.getByRole("button")).toHaveCount(2);
+  await versions.getByRole("button").nth(1).click();
+  await details.getByRole("button", { name: "Restore this version", exact: true }).click();
+  await expect(
+    page.locator("[data-sonner-toast]").filter({ hasText: "Version restored" }),
+  ).toBeVisible();
+  // Restoring kept the replaced content as a new version.
+  await expect(versions.getByRole("button")).toHaveCount(3);
+});
+
 test("creates Reports 2026 and F2 rename confirms a changed extension", async ({ page }) => {
   await root(page);
   if ((page.viewportSize()?.width ?? 1280) < 768) {

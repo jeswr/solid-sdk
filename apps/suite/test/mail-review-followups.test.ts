@@ -139,3 +139,26 @@ it("leaves an unsent draft out of archive, whatever the caller passes (M4)", asy
     client.saveDraft(account, { to: [], cc: [], subject: "x", text: "y" }, draft),
   ).resolves.toBeDefined();
 });
+
+it("leaves an unsent draft out of labels and stars, whatever the caller passes", async () => {
+  const { pod, client, root } = setup();
+  const draft = await client.saveDraft(account, {
+    to: ["bob@example.org"],
+    cc: [],
+    subject: "Plans",
+    text: "Soon.",
+  });
+  const label = await client.createLabel(account, "Garden");
+  const etag = async () => (await pod.fetch(documentOf(draft.iri))).headers.get("etag");
+  const before = await etag();
+  await client.label(draft.iri, label, true);
+  await client.star(draft.iri, true);
+  expect(await etag()).toBe(before);
+  expect((await client.threads(account, label)).total).toBe(0);
+  const view = await client.thread((await client.draft(draft.iri)).thread);
+  expect(view.messages[0]?.labels).toEqual([folderIriFromKey(root, "drafts")]);
+  // Once sent, the same message takes labels again.
+  const sent = await client.sendDemo(draft.iri, before);
+  await client.label(sent.iri, label, true);
+  expect((await client.threads(account, label)).total).toBe(1);
+});

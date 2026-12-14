@@ -240,6 +240,20 @@ export interface ReadSharedInboxOptions extends InboxTransportOptions {
   maxItems?: number;
 }
 
+const RDF_CONTENT_TYPES = new Set([
+  "text/turtle",
+  "application/ld+json",
+  "application/n-triples",
+  "application/n-quads",
+  "application/trig",
+  "text/n3",
+  "application/rdf+xml",
+]);
+
+function isRdfContentType(value: string | null): boolean {
+  return RDF_CONTENT_TYPES.has((value ?? "").replace(/;.*$/s, "").trim().toLowerCase());
+}
+
 /**
  * Read the inbox Shared with me lists. Credentials only reach `storageUrl`: the profile is read
  * credential-free when the WebID lives elsewhere, and an inbox outside the storage is refused.
@@ -260,6 +274,7 @@ export async function readSharedInbox(options: ReadSharedInboxOptions): Promise<
   })();
   let profile: SharedInboxFailure | "ok" | undefined;
   let container: number | undefined;
+  let containerRdf = true;
   let inbox: string | undefined;
   const members = new Set<string>();
   const observe =
@@ -280,7 +295,10 @@ export async function readSharedInbox(options: ReadSharedInboxOptions): Promise<
                 : response.ok
                   ? "ok"
                   : "network";
-        else if (url === inbox) container = response.status;
+        else if (url === inbox) {
+          container = response.status;
+          containerRdf = !response.ok || isRdfContentType(response.headers.get("content-type"));
+        }
         return response;
       } catch (error) {
         if (url === profileUrl) profile = "network";
@@ -309,6 +327,9 @@ export async function readSharedInbox(options: ReadSharedInboxOptions): Promise<
       options.signal ? { signal: options.signal } : {},
     );
     if (container === 404) return { status: "none" };
+    // An inbox that answers with HTML (or anything else not RDF) was not read, so it is not shown
+    // as empty (int8 delta D8).
+    if (!containerRdf) return { status: "failed", reason: "network" };
     return {
       status: "ok",
       notifications: notifications.slice(0, limit),
@@ -321,6 +342,41 @@ export async function readSharedInbox(options: ReadSharedInboxOptions): Promise<
     if (container === 401 || container === 403) return { status: "failed", reason: "forbidden" };
     return { status: "failed", reason: "network" };
   }
+}
+
+/** Longest sender-supplied share title kept; longer titles are cut and end in an ellipsis. */
+export const SHARED_NAME_MAX_LENGTH = 120;
+/** Longest sender-supplied role kept; longer roles are cut and end in an ellipsis. */
+export const SHARED_ROLE_MAX_LENGTH = 40;
+
+// C0/C1 controls; every format character (\p{Cf}: bidi marks, embeddings, overrides and
+// isolates, zero-width characters, the soft hyphen, U+180E, the BOM, interlinear annotation
+// marks and the tag characters that can smuggle invisible text); the combining grapheme joiner;
+// variation selectors; Hangul fillers; line/paragraph separators; and the unassigned code points
+// in the U+2060 and tag blocks.
+const UNSAFE_SENDER_CHARACTERS =
+  /[\p{Cc}\p{Cf}\u00AD\u115F\u1160\u180E\u2028\u2029\u2060-\u206F\u3164\uFFA0\u{E0000}-\u{E007F}]|\u034F|[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}]/gu;
+
+/**
+ * Sender-controlled notification text made safe to show: invisible, control and bidi characters
+ * removed, whitespace collapsed, and the result capped at `max` code points. Returns `undefined`
+ * when nothing printable remains, so the caller falls back to a URL-derived name.
+ */
+function senderText(value: string | undefined, max: number): string | undefined {
+  // Stripping can leave two spaces side by side ("a \u200B b"), so spaces collapse again after it.
+  const text = value
+    ?.replace(/\s+/gu, " ")
+    .replace(UNSAFE_SENDER_CHARACTERS, "")
+    .replace(/ {2,}/g, " ")
+    .trim();
+  if (!text) return undefined;
+  const points = Array.from(text);
+  return points.length <= max
+    ? text
+    : `${points
+        .slice(0, max - 1)
+        .join("")
+        .trimEnd()}\u2026`;
 }
 
 /**
@@ -345,12 +401,17 @@ export function sharedItemsFromInbox(
         !isPublicHttpsUrl(notification.object)
       )
         return [];
-      const role = notification.summary?.slice("Shared with you as ".length).trim();
+      const role = senderText(
+        notification.summary?.slice("Shared with you as ".length),
+        SHARED_ROLE_MAX_LENGTH,
+      );
       const published = Date.parse(notification.published ?? "");
       return [
         {
           url: notification.object,
-          name: notification.content?.trim() || sharedItemName(notification.object),
+          name:
+            senderText(notification.content, SHARED_NAME_MAX_LENGTH) ||
+            sharedItemName(notification.object),
           ...classifySharedItem({ url: notification.object }),
           ...(notification.actor
             ? {

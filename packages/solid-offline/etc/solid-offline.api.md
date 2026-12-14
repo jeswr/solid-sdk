@@ -528,8 +528,8 @@ type OfflineEvent = UpdatedEvent | RevalidationEvent;
  * The Solid Notifications Protocol change types we react to. They mirror the
  * server's ActivityStreams activity types (prod-solid-server
  * `src/notifications/events.ts`):
- *   - `Create`/`Update`/`Delete` — the `object` resource changed; `state` carries
- *     its new ETag.
+ *   - `Create`/`Update` carry the new ETag in `state` when available.
+ *   - `Delete` invalidates the resource even if `state` repeats its last ETag.
  *   - `Add`/`Remove` — a member (`object`) was added to / removed from a container
  *     (`target`); the *container listing* is what must be re-fetched.
  */
@@ -547,7 +547,7 @@ interface NotificationFrame {
     target?: string;
     /** Previous container for Move/Delete changes. */
     origin?: string;
-    /** The changed resource's ETag (Create/Update/Delete). The short-circuit key. */
+    /** The resource ETag. Only Create and Update can skip work on a match. */
     state?: string;
 }
 /** Page→SW control messages (extended in later phases). */
@@ -918,7 +918,7 @@ declare class MetadataStore {
  * StorageClient-driven invalidation in the credential-free worker. The page
  * forwards normalized pod-notifications changes; this pipeline revalidates or
  * purges cached data and broadcasts correlated, metadata-free lifecycle events.
- * Matching notification state/ETag is a no-op, with no network or broadcast.
+ * Matching state on Create or Update is a no-op. Delete always invalidates.
  */
 
 /** Dependencies for the invalidation pipeline (all mockable). */
@@ -956,7 +956,8 @@ type InvalidateOutcome = {
  * Handle one change notification frame. The single entry point the SW message
  * handler calls; tests call it directly with mocked deps.
  *
- *  - `Create`/`Update`/`Delete` → look up the `object`; ETag short-circuit, else
+ *  - `Delete` → invalidate the object even if its last ETag matches.
+ *  - `Create`/`Update` → look up the `object`, skip matching ETags, otherwise
  *    revalidate (`If-None-Match`) and update Cache+metadata, then broadcast.
  *  - `Add`/`Remove` → re-fetch the `target` *container listing* (membership
  *    changed; a bare ETag can't tell us the new member set), then broadcast.
@@ -970,7 +971,7 @@ interface SweepResult {
     confirmed: number;
     /** Entries whose bytes were replaced (200). */
     replaced: number;
-    /** Entries purged (403/404). */
+    /** Entries purged (403/404/410). */
     purged: number;
     /** Entries that could not be reconciled (scope, transport or server failure). */
     skipped: number;

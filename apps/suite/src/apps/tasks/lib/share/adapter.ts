@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 
 import { refuseRedirects } from "@jeswr/guarded-fetch";
+import { createNotify, type Notify, shareNotification } from "@jeswr/pod-access/notify";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { peopleWac, preserveGroupWac, wacGroupIds } from "@jeswr/suite-groups";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
@@ -59,12 +61,24 @@ interface Options {
   projectsContainer?: string | undefined;
   ensurePrivate: (url: string, owner: string) => Promise<boolean>;
   syncMembers: (webId: string, granted: boolean) => Promise<void>;
+  /**
+   * Share dialog "Notify people" (06-tasks §5.7): present only on sessions that can reach
+   * other people's inboxes. `publicFetch` must carry no session credentials, because inbox
+   * discovery and delivery go to the recipients' sites.
+   */
+  announce?: {
+    publicFetch: typeof fetch;
+    senderName: string;
+    notifier?: (options: { webId: string; fetch: typeof fetch }) => Notify;
+  };
 }
+/** The longest personal message a share notice carries. */
+export const SHARE_MESSAGE_LIMIT = 500;
 type Reconcile = "none" | "narrow" | "all" | "recover" | "settle";
 type People = SharingState["people"];
 /** Named grants only: narrow folder → tracker → folder; re-read to recover partial writes. */
 export class TasksSharingAdapter implements SharingAdapter {
-  readonly caps = tasksShareCapabilities;
+  readonly caps: typeof tasksShareCapabilities;
   readonly supportsCommenter = false;
   readonly supportsGeneralCommenter = false;
   private readonly fetch: typeof fetch;
@@ -78,6 +92,7 @@ export class TasksSharingAdapter implements SharingAdapter {
   // Status of the tracker's last PUT response, to tell a definite rejection from a lost one.
   private lastPutStatus: number | undefined;
   constructor(private readonly options: Options) {
+    this.caps = { ...tasksShareCapabilities, notifyAgents: options.announce !== undefined };
     this.fetch = refuseRedirects(options.fetch);
     this.io = new RdfIO(this.fetch);
     this.tracker = new WacSharingAdapter({
@@ -443,6 +458,57 @@ export class TasksSharingAdapter implements SharingAdapter {
         throw error;
       }
     });
+  }
+  /**
+   * Announce a share to the people just given access. Only people the project's own access
+   * rules grant right now are told, so a caller cannot use this to message arbitrary people
+   * or announce a grant that did not land; nobody else is contacted and access never
+   * changes. Throws when any notice could not be delivered (the access stays saved).
+   */
+  async notify(url: string, webIds: string[], message?: string): Promise<void> {
+    const announce = this.options.announce;
+    if (!announce) throw new ShareError("unsupported");
+    const wanted = new Set(webIds.filter((webId) => webId !== this.options.webId));
+    if (!wanted.size) return;
+    const { people, title } = await this.enqueue(() =>
+      this.readGrantees(url, new AbortController().signal),
+    );
+    const granted = people.filter((person) => wanted.has(person.webId));
+    const content = message?.trim().slice(0, SHARE_MESSAGE_LIMIT);
+    const notify = (announce.notifier ?? createNotify)({
+      webId: this.options.webId,
+      fetch: announce.publicFetch,
+    });
+    let failed = granted.length < wanted.size;
+    for (const person of granted) {
+      const role = person.role;
+      const result = await notify(person.webId, {
+        ...shareNotification(this.options.trackerUrl, role),
+        summary: `${announce.senderName || "Someone"} shared '${title}' with you as ${role}`,
+        ...(content ? { content } : {}),
+        actor: this.options.webId,
+      }).catch(() => ({ delivered: false }));
+      if (!result.delivered) failed = true;
+    }
+    if (failed) throw new ShareError("network");
+  }
+  /**
+   * Who the project is shared with, for `notify`: a strictly read-only path. Unlike
+   * `readState` it never creates an access document or tightens the folder, so a
+   * notice can never change access, even on a project whose access was never set.
+   */
+  private async readGrantees(url: string, signal: AbortSignal) {
+    this.validate(url);
+    const document = await this.io.read(url);
+    const tracker = new TaskTracker(`${url}#this`, document.dataset, DataFactory);
+    if (!tracker.isTracker || tracker.stateStore !== this.options.folderUrl)
+      throw new ShareError("unsupported");
+    const title = tracker.title?.trim() || "a project";
+    const acl = await this.acl(url, signal);
+    // No access document: the project is shared with nobody, so there is nobody to tell.
+    if (!acl) return { people: [] as People, title };
+    this.state(url, acl);
+    return { people: (await this.tracker.load(url, signal)).people, title };
   }
   async setGeneral(): Promise<void> {
     throw new ShareError("unsupported");

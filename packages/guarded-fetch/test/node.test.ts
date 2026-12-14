@@ -20,6 +20,7 @@
  * PURE-rejection tests run WITHOUT allowLoopback (the production posture).
  */
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { type AddressInfo, createServer, Agent as HttpAgent, type Server } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
@@ -72,27 +73,27 @@ let otherPort: number;
 const goodBody = "@prefix ex: <http://example.org/> . ex:s ex:p ex:o .";
 const otherBody = "@prefix ex: <http://example.org/> . ex:OTHER ex:p ex:o .";
 
-beforeEach(async () => {
-  good = createServer((_req, res) => {
-    res.writeHead(200, { "content-type": "text/turtle" });
-    res.end(goodBody);
-  });
-  other = createServer((_req, res) => {
-    res.writeHead(200, { "content-type": "text/turtle" });
-    res.end(otherBody);
-  });
-  await new Promise<void>((r) => good.listen(0, "127.0.0.1", r));
-  await new Promise<void>((r) => other.listen(0, "127.0.0.1", r));
-  goodPort = (good.address() as AddressInfo).port;
-  otherPort = (other.address() as AddressInfo).port;
-});
-
-afterEach(async () => {
-  await new Promise<void>((r) => good.close(() => r()));
-  await new Promise<void>((r) => other.close(() => r()));
-});
-
 describe("createNodeGuardedFetch — connect-time pin (end-to-end)", () => {
+  beforeEach(async () => {
+    good = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/turtle" });
+      res.end(goodBody);
+    });
+    other = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/turtle" });
+      res.end(otherBody);
+    });
+    await once(good.listen(0, "127.0.0.1"), "listening");
+    await once(other.listen(0, "127.0.0.1"), "listening");
+    goodPort = (good.address() as AddressInfo).port;
+    otherPort = (other.address() as AddressInfo).port;
+  });
+
+  afterEach(async () => {
+    await new Promise<void>((r) => good.close(() => r()));
+    await new Promise<void>((r) => other.close(() => r()));
+  });
+
   it("the root default pins the validated answer through the real undici socket connector", async () => {
     let lookups = 0;
     const fetch = createGuardedFetch({
@@ -187,7 +188,7 @@ describe("createNodeGuardedFetch — connect-time pin (end-to-end)", () => {
       res.writeHead(302, { location: "http://10.0.0.9/internal" });
       res.end();
     });
-    await new Promise<void>((r) => redirector.listen(0, "127.0.0.1", r));
+    await once(redirector.listen(0, "127.0.0.1"), "listening");
     const rport = (redirector.address() as AddressInfo).port;
     try {
       const resolveAll: ResolveAll = async () => [{ address: "127.0.0.1", family: 4 }];
@@ -203,7 +204,7 @@ describe("createNodeGuardedFetch — connect-time pin (end-to-end)", () => {
       res.writeHead(302, { location: "https://victim.test/internal" });
       res.end();
     });
-    await new Promise<void>((r) => redirector.listen(0, "127.0.0.1", r));
+    await once(redirector.listen(0, "127.0.0.1"), "listening");
     const rport = (redirector.address() as AddressInfo).port;
     try {
       let victimCalls = 0;
@@ -234,7 +235,7 @@ describe("createNodeGuardedFetch — connect-time pin (end-to-end)", () => {
       res.writeHead(302, { location: `http://localhost:${otherPort}/dest` });
       res.end();
     });
-    await new Promise<void>((r) => redirector.listen(0, "127.0.0.1", r));
+    await once(redirector.listen(0, "127.0.0.1"), "listening");
     const rport = (redirector.address() as AddressInfo).port;
     try {
       const resolveAll: ResolveAll = async () => [{ address: "127.0.0.1", family: 4 }];
@@ -388,7 +389,7 @@ describe("createPinningDispatcher — protocol-aware connect (bare dispatcher)",
       res.writeHead(200, { "content-type": "text/plain" });
       res.end("REACHED");
     });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    await once(server.listen(0, "127.0.0.1"), "listening");
     port = (server.address() as AddressInfo).port;
   });
   afterEach(async () => {
@@ -435,7 +436,7 @@ describe("createPinningDispatcher — http: refused unless allowLoopback (bare d
       res.writeHead(200, { "content-type": "text/plain" });
       res.end("REACHED-LOOPBACK");
     });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    await once(server.listen(0, "127.0.0.1"), "listening");
     port = (server.address() as AddressInfo).port;
   });
   afterEach(async () => {
@@ -586,60 +587,33 @@ describe("createPinningDispatcher — IP-literal targets validated directly (loo
     expect(causeChainText(err)).not.toContain("IP-literal target");
   });
 
-  it("a gate-ALLOWED https: IP literal reaches the connector (network-free, via loopback under allowLoopback)", async () => {
-    // Prove a literal the gate ACCEPTS is NOT short-circuited and actually reaches the connector.
-    // Under allowLoopback, isPublicAddress("127.0.0.1", true) is true, so the loopback literal
-    // passes the literal gate — and a local https loopback server then answers, end-to-end. This
-    // is fully network-free (loopback only) and deterministic.
+  it("connects to an allowed loopback IP literal over HTTPS", async ({ skip }) => {
     const dir = mkdtempSync(join(tmpdir(), "gf-lit-"));
-    let creds: { key: Buffer; cert: Buffer } | null = null;
     try {
-      execFileSync(
-        "openssl",
-        [
-          "req",
-          "-x509",
-          "-newkey",
-          "rsa:2048",
-          "-nodes",
-          "-keyout",
-          join(dir, "k.pem"),
-          "-out",
-          join(dir, "c.pem"),
-          "-days",
-          "2",
-          "-subj",
-          "/CN=127.0.0.1",
-          "-addext",
-          "subjectAltName=IP:127.0.0.1",
-        ],
-        { stdio: ["ignore", "ignore", "ignore"] },
-      );
-      creds = { key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) };
-    } catch {
-      creds = null;
-    }
-    if (!creds) {
-      rmSync(dir, { recursive: true, force: true });
-      return; // openssl unavailable — skip (the refusal tests already prove the gate fires)
-    }
-    const tlsServer = createHttpsServer({ key: creds.key, cert: creds.cert }, (_req, res) => {
-      res.writeHead(200, { "content-type": "text/plain" });
-      res.end("LITERAL-ALLOWED");
-    });
-    await new Promise<void>((r) => tlsServer.listen(0, "127.0.0.1", r));
-    const tlsPort = (tlsServer.address() as AddressInfo).port;
-    try {
-      const dispatcher = createPinningDispatcher({ allowLoopback: true, ca: creds.cert });
-      const res = await undiciFetch(`https://127.0.0.1:${tlsPort}/x`, {
-        dispatcher: dispatcher as unknown as UndiciAgent,
-        redirect: "manual",
+      const creds = makeCert(dir, "IP:127.0.0.1");
+      if (!creds) {
+        skip("OpenSSL is unavailable");
+        return;
+      }
+      const tlsServer = createHttpsServer({ key: creds.key, cert: creds.cert }, (_req, res) => {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("LITERAL-ALLOWED");
       });
-      expect(res.status).toBe(200);
-      expect(await res.text()).toBe("LITERAL-ALLOWED");
-      await dispatcher.close().catch(() => {});
+      await once(tlsServer.listen(0, "127.0.0.1"), "listening");
+      const tlsPort = (tlsServer.address() as AddressInfo).port;
+      const dispatcher = createPinningDispatcher({ allowLoopback: true, ca: creds.cert });
+      try {
+        const res = await undiciFetch(`https://127.0.0.1:${tlsPort}/x`, {
+          dispatcher: dispatcher as unknown as UndiciAgent,
+          redirect: "manual",
+        });
+        expect(res.status).toBe(200);
+        expect(await res.text()).toBe("LITERAL-ALLOWED");
+      } finally {
+        await dispatcher.close().catch(() => {});
+        await new Promise<void>((r) => tlsServer.close(() => r()));
+      }
     } finally {
-      await new Promise<void>((r) => tlsServer.close(() => r()));
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -649,7 +623,10 @@ describe("createPinningDispatcher — IP-literal targets validated directly (loo
 // TLS: pinning the IP must NOT weaken certificate validation. The cert is verified against
 // the ORIGINAL hostname (the connector's servername), never the pinned IP.
 // ---------------------------------------------------------------------------
-function makeCert(dir: string): { key: Buffer; cert: Buffer } | null {
+function makeCert(
+  dir: string,
+  altName = "DNS:registry.test",
+): { key: Buffer; cert: Buffer } | null {
   try {
     execFileSync(
       "openssl",
@@ -666,16 +643,17 @@ function makeCert(dir: string): { key: Buffer; cert: Buffer } | null {
         "-days",
         "2",
         "-subj",
-        "/CN=registry.test",
+        `/CN=${altName.slice(altName.indexOf(":") + 1)}`,
         "-addext",
-        "subjectAltName=DNS:registry.test",
+        `subjectAltName=${altName}`,
       ],
       { stdio: ["ignore", "ignore", "ignore"] },
     );
-    return { key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) };
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
+  return { key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) };
 }
 
 describe("createNodeGuardedFetch — TLS servername preserved under IP pin", () => {
@@ -694,7 +672,7 @@ describe("createNodeGuardedFetch — TLS servername preserved under IP pin", () 
       res.writeHead(200, { "content-type": "text/turtle" });
       res.end(goodBody);
     });
-    await new Promise<void>((r) => (server as HttpsServer).listen(0, "127.0.0.1", r));
+    await once((server as HttpsServer).listen(0, "127.0.0.1"), "listening");
     port = ((server as HttpsServer).address() as AddressInfo).port;
   });
 
@@ -771,7 +749,7 @@ describe("replace-vs-harden evidence — undici Dispatcher vs http.Agent (README
     // the contract failure — hence a real, then-closed, ephemeral port.) We assert the failure
     // is the dispatcher-contract one so the test stays a precise contract proof.
     const probe = createServer();
-    await new Promise<void>((r) => probe.listen(0, "127.0.0.1", () => r()));
+    await once(probe.listen(0, "127.0.0.1"), "listening");
     const closedPort = (probe.address() as AddressInfo).port;
     await new Promise<void>((r) => probe.close(() => r()));
 

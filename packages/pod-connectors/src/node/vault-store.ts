@@ -51,6 +51,13 @@ function safeFile(stat: import("node:fs").Stats, links = 1): boolean {
 function restoring(stat: import("node:fs").Stats): boolean {
   return safeFile(stat, 2);
 }
+/**
+ * A lock with no links left: its owner unlinked it while `lstat()` was inspecting it (Linux can
+ * report the inode after the name is gone). It is being released, not unsafe; retry shortly.
+ */
+function releasing(stat: import("node:fs").Stats): boolean {
+  return safeFile(stat, 0);
+}
 const STALE_LOCK_MS = 60000;
 function staleLock(stat: import("node:fs").Stats): boolean {
   return Date.now() - stat.mtimeMs > STALE_LOCK_MS;
@@ -233,7 +240,7 @@ export class FileVaultStore implements VaultStore {
       if (missing(error)) return true;
       throw error;
     }
-    if (restoring(stat)) return false;
+    if (restoring(stat) || releasing(stat)) return false;
     if (stat.isSymbolicLink() || !safeFile(stat)) throw new ConnectorVaultError();
     if (!staleLock(stat)) return false;
     const claimed = `${path}.${globalThis.crypto.randomUUID()}.stale`;

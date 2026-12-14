@@ -8,6 +8,10 @@ import { z } from "zod";
 import { validateCommentSnapshot } from "../comments/anchors";
 import { WorkbookConflictError } from "../contract";
 import { deserializeSnapshot, type Snapshot, serializeSnapshot } from "../model/snapshot";
+import { assertVersionsNotWider } from "./access";
+import { readCappedText } from "./capped";
+
+export { VersionAccessError } from "./access";
 
 const metadataSchema = z.object({
   created: z.iso.datetime(),
@@ -24,6 +28,8 @@ export interface VersionHistory {
   load(url: string): Promise<Snapshot>;
   name(version: SheetVersion, name: string): Promise<void>;
   capture(name: string): Promise<void>;
+  /** Delete a version (named ones are never pruned). Absent on histories that cannot. */
+  remove?(version: SheetVersion): Promise<void>;
 }
 
 /** Sidecars are tiny; snapshots are whole workbooks. Foreign pods control both on the shared path. */
@@ -40,50 +46,12 @@ const SNAPSHOT_NAME = /^(\d{1,16})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.
 const ORPHAN_AGE = 7 * 24 * 60 * 60 * 1000;
 /** Orphans examined per prune, so one save never starts an unbounded run of requests. */
 const MAX_ORPHANS = 20;
-
-class BodyTooLargeError extends Error {
-  constructor(max: number) {
-    super(`Version body exceeds ${max} bytes`);
-  }
-}
-
-async function discard(stream: { cancel(): Promise<void> } | null) {
-  try {
-    await stream?.cancel();
-  } catch {
-    // Releasing an already-failed stream is best effort.
-  }
-}
-
-/** Read a body under a byte cap: Content-Length first, then while streaming, never after. */
-async function readCappedText(response: Response, max: number): Promise<string> {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > max) {
-    await discard(response.body);
-    throw new BodyTooLargeError(max);
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await discard(reader);
-      throw new BodyTooLargeError(max);
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
-}
+/**
+ * How long an access refusal stands for automatic captures (r4 L6). On a pod where the check
+ * cannot be established (an ACP pod with an empty ACR on `workbook.json`), every save would
+ * otherwise repeat its 3-5 requests; an explicit capture always checks again.
+ */
+const ACCESS_REFUSAL_TTL = 2 * 60 * 1000;
 
 /** Workbook-specific JSON history; transport and LDP parsing come from the SDK. */
 export function createVersionHistory(options: {
@@ -92,6 +60,11 @@ export function createVersionHistory(options: {
   author?: string;
   now?: () => Date;
   readOnly?: boolean;
+  /**
+   * Before each capture, prove that `versions/` is no more widely shared than `workbook.json`
+   * (pr564 F4) and refuse with `VersionAccessError` otherwise.
+   */
+  verifyAccess?: boolean;
 }) {
   const container = new URL(options.container).href;
   if (!container.endsWith("/")) throw new TypeError("Expected a workbook container");
@@ -107,6 +80,8 @@ export function createVersionHistory(options: {
   let lastCaptured: string | undefined;
   /** One set per running prune: the versions captured since that prune began. */
   const running = new Set<Set<string>>();
+  /** Until when automatic captures skip, after the access check refused (fail closed). */
+  let refusedUntil: number | undefined;
 
   const isMetadataUrl = (url: string) =>
     url.startsWith(root) && /^[\w-]+\.meta\.json$/.test(url.slice(root.length));
@@ -176,6 +151,17 @@ export function createVersionHistory(options: {
     if (expected !== undefined && etag !== expected) throw new WorkbookConflictError(container);
     const body = await readCappedText(response, MAX_SNAPSHOT_BYTES);
     await decode(body);
+    // A copy of the workbook must never reach anyone the workbook itself does not (pr564 F4).
+    if (options.verifyAccess) {
+      try {
+        await assertVersionsNotWider(http, container, options.author);
+        refusedUntil = undefined;
+      } catch (error) {
+        // Every failure of the check is a VersionAccessError ("wider" or "unverified").
+        refusedUntil = now().getTime() + ACCESS_REFUSAL_TTL;
+        throw error;
+      }
+    }
     const time = now().getTime();
     const stem = `${time}-${crypto.randomUUID()}`;
     const url = `${root}${stem}.meta.json`;
@@ -288,10 +274,37 @@ export function createVersionHistory(options: {
     async capture(name: string) {
       await capture(name);
     },
+    /**
+     * Delete a version the way prune does (pr564 F7): its sidecar first, conditional on the
+     * ETag the list showed, so a concurrent rename refuses the delete, then its snapshot,
+     * conditional on a fresh strong ETag. A snapshot left behind by a failed second delete is
+     * unlisted and the orphan sweep removes it later. A sidecar whose snapshot is already
+     * gone (404 or 410) is deleted on its own, so such a version can still be removed.
+     */
+    async remove(version: SheetVersion) {
+      writable();
+      const url = metadataUrl(version.url);
+      const etag = validator(version.etag);
+      const snapshotUrl = url.replace(".meta.json", ".json");
+      let snapshotEtag: string | undefined;
+      try {
+        const snapshot = await request(snapshotUrl, { method: "HEAD" });
+        snapshotEtag = validator(snapshot.headers.get("etag"));
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        if (status !== 404 && status !== 410) throw error;
+      }
+      await request(url, { method: "DELETE", headers: { "If-Match": etag } });
+      if (snapshotEtag === undefined) return;
+      await request(snapshotUrl, { method: "DELETE", headers: { "If-Match": snapshotEtag } });
+    },
     /** Capture the stored baseline before overwriting it, and acknowledge only accepted saves. */
     async beforeSave(etag: string, always = false) {
       const time = now().getTime();
-      if (always || lastSaved === undefined || time - lastSaved >= 30 * 60 * 1000) {
+      // A recent access refusal stands for automatic captures: no version, no re-check.
+      const refused = !always && refusedUntil !== undefined && time < refusedUntil;
+      if (refused) pending = undefined;
+      else if (always || lastSaved === undefined || time - lastSaved >= 30 * 60 * 1000) {
         try {
           if (always || pending?.etag !== etag) pending = await capture(undefined, etag);
         } catch (error) {

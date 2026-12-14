@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { checkOwnerOnly } from "@jeswr/pod-access";
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
+import { serialize } from "@jeswr/rdf-serialize";
 import {
   isAuxiliaryResource,
   type StorageClient,
@@ -13,8 +14,9 @@ import {
   Bookmark,
   type BookmarkData,
   bookmarkSubject,
+  buildBookmark,
   parseBookmark,
-  serializeBookmark,
+  storeToTurtle,
 } from "./bookmark.js";
 import { httpIriOrUndefined } from "./iri.js";
 import { BOOKMARK_CLASS } from "./vocab.js";
@@ -52,6 +54,10 @@ function canonicalUrl(value: string | undefined): string {
 }
 
 const BOOKMARK_MAX_BYTES = 1_048_576;
+function checkSize(body: string): void {
+  if (new TextEncoder().encode(body).byteLength > BOOKMARK_MAX_BYTES)
+    throw new RangeError("Bookmark exceeds the 1 MiB limit");
+}
 const READ_TIMEOUT_MS = 10_000;
 const readOptions = () => ({
   maxBytes: BOOKMARK_MAX_BYTES,
@@ -241,7 +247,11 @@ export function createBookmarkRepository(options: {
         const fresh = await storage.read(created.url, readOptions());
         if ((await fresh.bytes()).length) throw new Error("The new resource is no longer empty");
         const normalized = { ...data, created: data.created ?? new Date() };
-        const body = await serializeBookmark(created.url, normalized);
+        const graph = buildBookmark(created.url, normalized);
+        const projected = parseBookmark(created.url, graph);
+        if (!projected) throw new TypeError("Invalid bookmark");
+        const body = await storeToTurtle(graph);
+        checkSize(body);
         const result = await storage.write(created.url, body, {
           contentType: "text/turtle",
           ifMatch: version(fresh),
@@ -249,7 +259,7 @@ export function createBookmarkRepository(options: {
         return {
           url: result.url,
           etag: result.etagSource === "response" ? result.etag : null,
-          data: normalized,
+          data: projected,
         };
       } catch (error) {
         // A lost response can mean the PUT committed. Delete only a freshly observed empty
@@ -266,7 +276,7 @@ export function createBookmarkRepository(options: {
       }
     },
     async update(record, patch) {
-      if (patch.url !== undefined) patch = { ...patch, url: canonicalUrl(patch.url) };
+      if (Object.hasOwn(patch, "url")) patch = { ...patch, url: canonicalUrl(patch.url) };
       version(record);
       await initialize();
       await verify(container);
@@ -289,11 +299,15 @@ export function createBookmarkRepository(options: {
         for (const tag of patch.tags) node.tags.add(tag);
       }
       node.modified = new Date();
+      const projected = parseBookmark(record.url, fresh.dataset);
+      if (!projected) throw new TypeError("Invalid bookmark");
+      // Match the unprefixed Turtle representation used by writeRdf.
+      checkSize(await serialize([...fresh.dataset], { format: "text/turtle" }));
       const result = await storage.writeRdf(record.url, fresh.dataset, { ifMatch: version(fresh) });
       return {
         url: result.url,
         etag: result.etagSource === "response" ? result.etag : null,
-        data: { ...data, ...patch, modified: node.modified },
+        data: projected,
       };
     },
     async remove(record) {

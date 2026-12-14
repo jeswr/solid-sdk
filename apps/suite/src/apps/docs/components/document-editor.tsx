@@ -28,6 +28,7 @@ import { SaveTemplateDialog } from "@/components/templates/save-template-dialog"
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { editorActions } from "../editor/actions";
 import { copyDocument } from "../editor/copy";
 import { documentScopedFetch } from "../editor/document-fetch";
@@ -90,9 +91,12 @@ export function behindOverlay(event: KeyboardEvent): boolean {
 export function DocumentEditor({
   session,
   resource,
+  historyRoute = false,
 }: {
   session: PodSession;
   resource: string | undefined;
+  /** True on `/docs/d/[ref]/history`: version history fills the page instead of a panel. */
+  historyRoute?: boolean;
 }) {
   const { runtime, error, recover } = useDocument(session, resource);
   if (error) {
@@ -125,9 +129,15 @@ export function DocumentEditor({
         <DocumentSkeleton message="Syncing…" />
       </SuiteFrame>
     );
-  return <HydratedEditor key={runtime.doc.guid} runtime={runtime} />;
+  return <HydratedEditor key={runtime.doc.guid} runtime={runtime} historyRoute={historyRoute} />;
 }
-function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
+function HydratedEditor({
+  runtime,
+  historyRoute,
+}: {
+  runtime: DocumentPersistence;
+  historyRoute: boolean;
+}) {
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [fromTemplate, setFromTemplate] = useState(false);
   const conflictFocus = useDialogFocus();
@@ -137,12 +147,27 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
   const printed = useRef(false);
   const printAbort = useRef<AbortController | null>(null);
   const [importing, setImporting] = useState(false);
-  const [history, setHistory] = useState(false);
+  const [historyPanel, setHistory] = useState(false);
+  // The history route always shows history; the panel is local state over the editor.
+  const history = historyPanel || historyRoute;
+  const documentPath = runtime.stored ? `/docs/d/${encodeRef(runtime.stored.url)}` : "/docs";
   // Local to this mounted document; never written to Yjs or shared preferences.
   const [suggesting, setSuggesting] = useState(false);
   const [resolveAll, setResolveAll] = useState<boolean | null>(null);
   const [namingVersion, setNamingVersion] = useState(false);
-  const closeHistory = useCallback(() => setHistory(false), []);
+  const closeHistory = useCallback(() => {
+    setHistory(false);
+    if (historyRoute) router.push(documentPath);
+  }, [historyRoute, router, documentPath]);
+  const selectVersion = useCallback(
+    (url: string | undefined) => {
+      if (historyRoute)
+        router.replace(
+          `${documentPath}/history${url ? `?version=${encodeURIComponent(url)}` : ""}`,
+        );
+    },
+    [historyRoute, router, documentPath],
+  );
   const closeNamingVersion = useCallback(() => setNamingVersion(false), []);
   const titleRef = useRef<HTMLInputElement>(null);
   const topRef = useRef<HTMLAnchorElement>(null);
@@ -294,7 +319,7 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
     setTitle(runtime.title);
   }, [runtime.title]);
   useEffect(() => {
-    document.title = `${title || "Untitled document"} · Docs · Solid Suite`;
+    setDocumentTitle(`${title || "Untitled document"} · Docs · Solid Suite`);
   }, [title]);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -483,7 +508,7 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
   const actions = editor ? editorActions(editor, opens) : [];
   if (editor?.isActive("image"))
     actions.push({
-      label: "Alt text",
+      label: "Alt text and caption",
       icon: ImagePlus,
       keys: "",
       opensControl: true,
@@ -754,6 +779,11 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
               naming={namingVersion}
               closeNaming={closeNamingVersion}
               openCopy={(copy) => router.push(`/docs/d/${encodeRef(copy)}`)}
+              routed={historyRoute}
+              pageHref={runtime.stored ? `${documentPath}/history` : undefined}
+              initialVersion={historyRoute ? (params.get("version") ?? undefined) : undefined}
+              onSelect={selectVersion}
+              nameVersion={() => setNamingVersion(true)}
             />
           ) : (
             <DocumentSkeleton message="Syncing…" />
@@ -819,6 +849,7 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
             editor={editor}
             runtime={runtime}
             file={image.file}
+            figure
             {...(image.transfer ? { transfer: image.transfer } : {})}
             close={() => setImage(null)}
           />

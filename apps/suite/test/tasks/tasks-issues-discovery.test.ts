@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import { allowsWrite, discoverIssues, inside } from "../../src/apps/tasks/lib/issues/discovery";
 import { isIssuesProject } from "../../src/apps/tasks/lib/issues/model";
@@ -57,6 +58,35 @@ describe("Issues discovery", () => {
     expect(pod.requests.some((request) => request.url.startsWith("https://attacker.example"))).toBe(
       false,
     );
+  });
+  it("lists a tracker registered in the profile's second storage (int10 581-F13)", async () => {
+    const { store, pod } = await issuesFixture();
+    await store.bootstrapInbox();
+    const second = "https://pod.test/second/";
+    const elsewhere = `${second}work/tracker.ttl`;
+    pod.seed(elsewhere, (pod.files.get(trackerUrl)?.body ?? "").replaceAll(trackerUrl, elsewhere));
+    const index = new TypeIndex(store.issuesIO, storage, webId, pod.ensurePrivateIndexAccess);
+    await index.register([
+      { forClass: `${NS.WF}Tracker`, location: elsewhere, kind: "instance" },
+      { forClass: `${NS.WF}Tracker`, location: "https://attacker.example/t.ttl", kind: "instance" },
+    ]);
+    const profile = await store.issuesIO.read(`${storage}profile/card`);
+    node(webId, profile.dataset).iris(`${NS.PIM}storage`).add(second);
+    pod.seed(profile.url, await serialize(profile.dataset));
+    const urls = (await store.listProjects()).map((project) => project.url);
+    expect(urls).toContain(elsewhere);
+    expect(urls).not.toContain("https://attacker.example/t.ttl");
+  });
+  it("recognises the conventional Issues folder only as the tracker's own folder (int10 581-F11)", async () => {
+    const { store } = await issuesFixture();
+    const inbox = await store.bootstrapInbox();
+    expect(isIssuesProject(inbox)).toBe(false);
+    const nested = {
+      ...inbox,
+      url: `${storage}issue-tracker/archive/tasks/projects/inbox.ttl`,
+    };
+    expect(isIssuesProject(nested)).toBe(false);
+    expect(isIssuesProject({ ...inbox, url: `${storage}issue-tracker/other.ttl` })).toBe(true);
   });
   it("uses the fallback when the profile or public index cannot be read", async () => {
     const { store, pod } = await issuesFixture();

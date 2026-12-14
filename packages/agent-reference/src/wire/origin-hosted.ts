@@ -2,6 +2,7 @@
 /** Foreign unsigned source bytes and locator parsing end at this RDF ingress boundary. */
 import { z } from "zod";
 import { parseBoundedJson } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
 import { assertUniqueKeys } from "./document.js";
 
@@ -23,7 +24,7 @@ export function unsignedOriginRecord(value: string): SuiteValuesNode {
       issuer: z.string().url(),
       claimType: z.literal("mortgage.product"),
       method: z.literal("published-by-lender"),
-      issuedAt: z.iso.datetime(),
+      issuedAt: isoDateTime(),
     })
     .passthrough()
     .parse(parseBoundedJson(value));

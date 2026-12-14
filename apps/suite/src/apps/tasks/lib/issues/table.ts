@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import type { StoredProject, StoredTask } from "../model/store";
+import { matchesText } from "../views/search";
 import { type TaskView, toTaskView } from "../views/types";
 
 export interface IssueRow {
@@ -48,7 +50,6 @@ export function issueTable(
   sort: IssueColumn,
   descending = false,
 ): IssueRow[] {
-  const text = filters.text.trim().toLocaleLowerCase("en-GB");
   const value = (row: IssueRow) =>
     sort === "updated"
       ? (row.updated?.getTime() ?? 0)
@@ -64,9 +65,11 @@ export function issueTable(
         (filters.assignee === "anyone" ||
           (filters.assignee === "me" ? view.assignee === webId : !view.assignee)) &&
         (!filters.label || view.labelIds.includes(filters.label)) &&
-        `${view.title} ${view.description ?? ""} ${labels}`
-          .toLocaleLowerCase("en-GB")
-          .includes(text),
+        // The in-view filter's terms (06-tasks §1 "Search tasks"), also matched on label names.
+        matchesText(
+          { title: view.title, description: `${view.description ?? ""}\n${labels}` },
+          filters.text,
+        ),
     )
     .sort((a, b) => {
       const left = value(a),

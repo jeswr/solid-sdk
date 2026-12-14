@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AddTaskRow } from "../../src/apps/tasks/components/add-task-row";
 import { Composer, TASK_PLACEHOLDER } from "../../src/apps/tasks/components/composer/composer";
+import { type LocalRecognizer, localDictation } from "../../src/apps/tasks/lib/compose/dictation";
 import { type StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { now, Pod, storage, webId } from "./pod";
@@ -542,5 +544,148 @@ describe("composer component with the real cache and model", () => {
     await key("Escape");
     expect(document.querySelector("input[placeholder]")).toBeNull();
     expect(query(".tsk-ghost").textContent).toContain("Add task");
+  });
+});
+
+class LocalRecognition implements LocalRecognizer {
+  static available = vi.fn(async () => "available");
+  lang = "";
+  private local = false;
+  get processLocally() {
+    return this.local;
+  }
+  set processLocally(value: boolean) {
+    this.local = value;
+  }
+  onresult: LocalRecognizer["onresult"] = null;
+  onerror: LocalRecognizer["onerror"] = null;
+  onend: (() => void) | null = null;
+  start = vi.fn();
+  stop = vi.fn();
+  abort = vi.fn();
+}
+
+describe("on-device quick add", () => {
+  async function openVoice(prepare?: (recognition: LocalRecognition) => void) {
+    let current!: LocalRecognition;
+    class BrowserRecognition extends LocalRecognition {
+      constructor() {
+        super();
+        current = this;
+        prepare?.(this);
+      }
+    }
+    vi.stubGlobal("SpeechRecognition", BrowserRecognition);
+    await act(async () =>
+      root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })),
+    );
+    await clickText("Dictate task");
+    return () => current;
+  }
+  const spoken = (transcript: string, isFinal = true) => ({
+    results: [{ isFinal, 0: { transcript } }],
+  });
+
+  it("appends one final utterance to the current draft and persists its parsed fields on Add", async () => {
+    const current = await openVoice();
+    const speech = current();
+    expect(speech.start).toHaveBeenCalledOnce();
+    await type("Call");
+    await act(async () => speech.onresult?.(spoken("wrong", false)));
+    expect(input().value).toBe("Call");
+    await clickText("Finish dictation");
+    expect(speech.stop).toHaveBeenCalledOnce();
+    await act(async () => speech.onresult?.(spoken(" Mia tomorrow p2 ")));
+    await act(async () => speech.onresult?.(spoken("duplicate")));
+    await act(async () => {
+      speech.onerror?.({ error: "aborted" });
+      speech.onend?.();
+    });
+    expect(input().value).toBe("Call Mia tomorrow p2");
+    expect(host.textContent).not.toContain("No speech captured");
+    expect(query(".tsk-composer-chips").textContent).toContain("Due Tomorrow");
+    expect(cache.getSnapshot().tasks[inbox.url]?.items).toHaveLength(0);
+    await submit();
+    const item = cache.getSnapshot().tasks[inbox.url]?.items[0];
+    if (!item) throw new Error("Missing dictated task");
+    const saved = await cache.store.readTask(item.url);
+    expect(saved.task.title).toBe("Call Mia");
+    expect(saved.task.priority).toBe("medium");
+    expect(saved.task.allDay).toBe("2026-11-02");
+    expect(input().value).toBe("");
+  });
+
+  it("recovers from a microphone startup failure and drops late speech after saving", async () => {
+    let fail = true;
+    const current = await openVoice((recognition) => {
+      if (fail) {
+        fail = false;
+        recognition.start.mockImplementationOnce(() => {
+          throw new Error("Microphone is busy");
+        });
+      }
+    });
+    expect(host.textContent).toContain("Dictation is unavailable");
+    const failed = current();
+    await type("Keep this title");
+    await clickText("Dictate task");
+    const retry = current();
+    await submit();
+    expect(retry.abort).toHaveBeenCalledOnce();
+    await act(async () => {
+      retry.onresult?.(spoken("too late"));
+      failed.onerror?.({ error: "audio-capture" });
+    });
+    expect(input().value).toBe("");
+    expect(cache.getSnapshot().tasks[inbox.url]?.items[0]?.task.title).toBe("Keep this title");
+    await clickText("Dictate task");
+    const active = current();
+    await act(async () => root.render(null));
+    expect(active.abort).toHaveBeenCalledOnce();
+  });
+
+  it("preserves typed text on permission failure, empty speech, and dismissal", async () => {
+    const current = await openVoice();
+    const speech = current();
+    await type("Typed task");
+    await act(async () => speech.onerror?.({ error: "not-allowed" }));
+    expect(host.textContent).toContain("Microphone access was denied");
+    expect(input().value).toBe("Typed task");
+    await clickText("Dictate task");
+    const empty = current();
+    await act(async () => empty.onend?.());
+    expect(host.textContent).toContain("No speech captured");
+    await clickText("Dictate task");
+    const discarded = current();
+    await key("Escape");
+    expect(discarded.abort).toHaveBeenCalledOnce();
+    expect(query('[role="alertdialog"]').textContent).toContain("Discard task?");
+    await act(async () => discarded.onresult?.(spoken("late words")));
+    expect(input().value).toBe("Typed task");
+  });
+
+  it("checks the installed language before starting either browser API", async () => {
+    for (const api of ["SpeechRecognition", "webkitSpeechRecognition"]) {
+      const create = await localDictation({ [api]: LocalRecognition }, "en-AU");
+      expect(LocalRecognition.available).toHaveBeenCalledWith({
+        langs: ["en-AU"],
+        processLocally: true,
+      });
+      const recognition = create?.();
+      expect(recognition).toMatchObject({ lang: "en-AU", processLocally: true });
+      expect(recognition?.start).not.toHaveBeenCalled();
+    }
+  });
+  it("does not offer remote recognition or install a missing language pack", async () => {
+    class RemoteOnly extends LocalRecognition {}
+    Object.setPrototypeOf(RemoteOnly.prototype, {});
+    expect(await localDictation({}, "en")).toBeUndefined();
+    expect(await localDictation({ SpeechRecognition: RemoteOnly }, "en")).toBeUndefined();
+    for (const state of ["downloadable", "downloading", "unavailable"]) {
+      LocalRecognition.available.mockResolvedValueOnce(state);
+      expect(await localDictation({ SpeechRecognition: LocalRecognition }, "en")).toBeUndefined();
+    }
+    LocalRecognition.available.mockRejectedValueOnce(new Error("Blocked by browser policy"));
+    expect(await localDictation({ SpeechRecognition: LocalRecognition }, "en")).toBeUndefined();
   });
 });

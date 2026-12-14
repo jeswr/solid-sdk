@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.5
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { checkOwnerOnly } from "@jeswr/pod-access";
@@ -22,6 +23,7 @@ export function tripsTypeIndex(
   fetch: typeof globalThis.fetch,
   owner: string,
   demo: boolean,
+  acpDialect?: "css" | "ess",
 ) {
   const profile = new URL(owner);
   if (!/^https?:$/.test(profile.protocol) || profile.username || profile.password)
@@ -39,7 +41,17 @@ export function tripsTypeIndex(
   };
   const verify = async (url: string) => {
     const scoped = assertWithinPodScope(storage.root, url);
-    if (!demo && !(await checkOwnerOnly({ storage, url: scoped, ownerWebId: owner })).private)
+    if (
+      !demo &&
+      !(
+        await checkOwnerOnly({
+          storage,
+          url: scoped,
+          ownerWebId: owner,
+          ...(acpDialect && { acpDialect }),
+        })
+      ).private
+    )
       throw new TypeIndexSetupError(
         "Your private Type Index must already be owner-only. Trips has not changed its access.",
       );

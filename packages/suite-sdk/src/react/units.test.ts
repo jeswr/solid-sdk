@@ -501,6 +501,38 @@ describe("ExpiryTracker and the observed manager", () => {
     expect(tracker.snapshot()).toEqual({ expired: [ALICE], activeExpired: ALICE });
   });
 
+  it("sst-tgzs: a last active account that came back without expiring blocks another one", () => {
+    const manager = (accounts: Identity[], active: string | null, remembered: string | null) =>
+      ({
+        ...stubManager(accounts, active),
+        rememberedActive: () => remembered,
+      }) as unknown as AccountManager;
+    // Bob was active last time; his restore was refused (no expiry), Alice expired, Carol restored.
+    const refused = new ExpiryTracker(manager([identity(CAROL)], CAROL, BOB));
+    refused.expired(ALICE);
+    refused.restored();
+    expect(refused.snapshot()).toEqual({ expired: [ALICE, BOB], activeExpired: BOB });
+    // Without any expiry it blocks too.
+    const silent = new ExpiryTracker(manager([identity(CAROL)], CAROL, BOB));
+    silent.restored();
+    expect(silent.snapshot()).toEqual({ expired: [BOB], activeExpired: BOB });
+    // Signing Bob in again (or restoring him) clears it.
+    const accounts = [identity(CAROL)];
+    const back = new ExpiryTracker(manager(accounts, CAROL, BOB));
+    back.restored();
+    accounts.push(identity(BOB, "g1"));
+    back.changed();
+    expect(back.snapshot()).toEqual({ expired: [], activeExpired: null });
+    // Nothing restored: the app is signed out, not expired.
+    const none = new ExpiryTracker(manager([], null, BOB));
+    none.restored();
+    expect(none.snapshot()).toEqual({ expired: [], activeExpired: null });
+    // Bob restored: nothing to block.
+    const restored = new ExpiryTracker(manager([identity(BOB)], BOB, BOB));
+    restored.restored();
+    expect(restored.snapshot()).toEqual({ expired: [], activeExpired: null });
+  });
+
   it("passes rememberedActive through only when the manager has it", () => {
     const base = stubManager([], null);
     expect("rememberedActive" in observedManager(base, () => {})).toBe(false);
@@ -511,6 +543,40 @@ describe("ExpiryTracker and the observed manager", () => {
       },
     } as unknown as AccountManager;
     expect(observedManager(manager, () => {}).rememberedActive?.()).toBe(BOB);
+  });
+
+  it("passes remembered, restore and forget through only when the manager has them", async () => {
+    const base = stubManager([], null);
+    const bare = observedManager(base, () => {});
+    expect(["remembered", "restore", "forget"].filter((name) => name in bare)).toEqual([]);
+    const calls: unknown[][] = [];
+    const manager = {
+      ...base,
+      async remembered(this: unknown) {
+        calls.push(["remembered", this === manager]);
+        return [{ webId: BOB, live: false, active: true }];
+      },
+      async restore(this: unknown, webId: string) {
+        calls.push(["restore", this === manager, webId]);
+        return null;
+      },
+      async forget(this: unknown, webId: string) {
+        calls.push(["forget", this === manager, webId]);
+      },
+    } as unknown as AccountManager;
+    const acknowledged = vi.fn();
+    const observed = observedManager(manager, acknowledged);
+    expect(await observed.remembered?.()).toEqual([{ webId: BOB, live: false, active: true }]);
+    expect(await observed.restore?.(BOB)).toBeNull();
+    expect(acknowledged).not.toHaveBeenCalled();
+    await observed.forget?.(BOB);
+    // Forgetting is an explicit sign-out: it acknowledges an active expiry, as remove does.
+    expect(acknowledged).toHaveBeenCalledOnce();
+    expect(calls).toEqual([
+      ["remembered", true],
+      ["restore", true, BOB],
+      ["forget", true, BOB],
+    ]);
   });
 
   it("delegates every manager method", async () => {

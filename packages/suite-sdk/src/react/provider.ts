@@ -103,10 +103,27 @@ export class ExpiryTracker {
    * then. An inactive account expiring during restore is only listed (review N2). When the
    * manager cannot say which account was active last time, any restore-time expiry is treated as
    * the active one.
+   *
+   * The same holds when the last active account did not come back without expiring (sst-tgzs):
+   * its restore was refused by fetch policy (`refused`) or failed transiently. If another account
+   * restored, the app would otherwise start as that account in silence, so the last active one is
+   * recorded as the active expiry until the user signs in again, switches, dismisses or signs out.
+   * With no account restored the app is simply signed out, as before, and an active account that
+   * itself expired while restoring stays the active expiry.
    */
   restored(): void {
+    const remembered = this.manager.rememberedActive?.() ?? null;
+    const selected = this.manager.active()?.webId;
+    if (
+      remembered !== null &&
+      !this.#records.has(remembered) &&
+      // Another account was selected, and is not already blocked by its own expiry.
+      selected != null &&
+      !this.#records.has(selected) &&
+      !this.manager.accounts().some((identity) => identity.webId === remembered)
+    )
+      this.#records.set(remembered, { grantId: undefined, absent: true });
     if (this.#records.size > 0) {
-      const remembered = this.manager.rememberedActive?.() ?? null;
       if (remembered === null) this.#active = this.#records.keys().next().value as string;
       else if (this.#records.has(remembered)) this.#active = remembered;
     }
@@ -130,6 +147,7 @@ export class ExpiryTracker {
 /** The manager the accounts boundary sees: explicit actions acknowledge an active expiry. */
 export function observedManager(manager: AccountManager, acknowledge: () => void): AccountManager {
   const remembered = manager.rememberedActive;
+  const { remembered: list, restore, forget } = manager;
   return {
     accounts: () => manager.accounts(),
     active: () => manager.active(),
@@ -148,6 +166,17 @@ export function observedManager(manager: AccountManager, acknowledge: () => void
     },
     restoreAll: () => manager.restoreAll(),
     ...(remembered === undefined ? {} : { rememberedActive: () => remembered.call(manager) }),
+    // Optional manager members pass through only when the manager has them.
+    ...(list === undefined ? {} : { remembered: () => list.call(manager) }),
+    ...(restore === undefined ? {} : { restore: (webId) => restore.call(manager, webId) }),
+    ...(forget === undefined
+      ? {}
+      : {
+          forget: async (webId) => {
+            await forget.call(manager, webId);
+            acknowledge();
+          },
+        }),
     fetchFor: (webId, options) => manager.fetchFor(webId, options),
     fetch: (input, init) => manager.fetch(input, init),
     nonInteractiveFetch: (input, init) => manager.nonInteractiveFetch(input, init),

@@ -105,9 +105,11 @@ test("rejects unsigned/tampered/foreign-storage notifications and suppresses sig
   expect(decode((await reader.read()).value)).toContain("id: 1\n");
   await reader.cancel();
   // No second replay entry.
-  const resumed = (await f.stream("1")).body!.getReader();
+  const abort = new AbortController();
+  const resumed = (await f.stream("1", undefined, abort.signal)).body!.getReader();
   expect(decode((await resumed.read()).value)).toBe(": connected\n\n");
-  await resumed.cancel();
+  abort.abort();
+  expect((await resumed.read()).done).toBe(true);
   f.time(epoch + 300_001);
   expect((await f.deliver()).status).toBe(401);
 });
@@ -136,9 +138,11 @@ test("replays Last-Event-ID exclusively and expires events at exactly fifteen mi
   expect(decode((await replay.read()).value)).toContain("id: 2\n");
   await replay.cancel();
   f.time(epoch + 900_001);
-  const empty = (await f.stream()).body!.getReader();
+  const abort = new AbortController();
+  const empty = (await f.stream(undefined, undefined, abort.signal)).body!.getReader();
   expect(decode((await empty.read()).value)).toBe(": connected\n\n");
-  await empty.cancel();
+  abort.abort();
+  expect((await empty.read()).done).toBe(true);
   for (const last of ["bad", "3", "-1"]) expect((await f.stream(last)).status).toBe(400);
 });
 
@@ -289,4 +293,30 @@ test("rejects registration without any authorization header", async () => {
     (await f.relay.handle(new Request("https://relay.example/register", { method: "POST" })))
       .status,
   ).toBe(401);
+});
+
+test("shutdown during registration cannot leave a new expiration timer", async () => {
+  vi.useFakeTimers();
+  const f = await setup();
+  const pending = f.register();
+  f.relay.close();
+  expect((await pending).status).toBe(503);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("registration that expires during body read is refused", async () => {
+  const f = await setup();
+  const request = new Request("https://relay.example/register", {
+    method: "POST",
+    headers: { authorization: "Bearer token", "content-type": "application/json" },
+    body: JSON.stringify({ storage }),
+  });
+  const body = request.body;
+  if (!body) throw new Error("missing fixture body");
+  const reader = body.getReader.bind(body);
+  vi.spyOn(body, "getReader").mockImplementation(() => {
+    f.time(epoch + 86_400_000);
+    return reader();
+  });
+  expect((await f.relay.handle(request)).status).toBe(401);
 });

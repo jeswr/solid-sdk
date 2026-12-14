@@ -98,8 +98,11 @@ absolute `http(s)` IRI without credentials; any other value stops startup of thi
 keep working). It is not a credential and is never derived from the secret `clientId`.
 Without it, recall and the profile, address and health tools refuse with a fixed message
 that names the setting; on a read-only server `memory_remember` and `memory_forget` refuse
-with `write disabled: server is read-only` first. The Claude Desktop bundle does not
-expose this setting yet, so personal tools stay unavailable there.
+with `write disabled: server is read-only` first. The Claude Desktop bundle asks for it as
+"Client IRI", prefilled with `https://github.com/jeswr/solid-mcp` (the bundle's own IRI); change
+it to tell installations apart in the owner policy. The packaging validator checks the default
+with `cliClientIri`. The bundle does not collect `SOLID_MCP_WEBID` yet, and the chat and
+personal tools also need the owner WebID.
 
 ### Claude Desktop
 
@@ -648,6 +651,11 @@ replay; legacy metadata may omit those fields. The account list filter matches
 the normalized, redacted label before pagination. Config `account` is consumed by
 capture/import commands; `chat_save` uses only its explicit tool input.
 
+Chat archives are not purpose-limited personal data, and this is deliberate (sst-7s10): the
+chat tools take no purpose, and `private/chats/` stays readable by `pod_read`, `fetch`,
+`pod_list` and `search`, which advertises chat titles. Generic writes still cannot provision
+or replace chat ACLs. Keep conversations that need a purpose policy out of the chat archive.
+
 Storage is `<podRoot>private/chats/<provider>/<conversationId>/`. First title and
 message contents win; retrying an existing ID skips it. IDs use 1–200 letters, digits,
 underscores or hyphens. Omitted message IDs are deterministic hashes; capture callers
@@ -746,7 +754,10 @@ and `createChatPodPort(config)` let `@jeswr/agent-session-capture` reuse the std
 configuration, DPoP login, pod scope and WAC discovery behavior. The chat adapter
 keeps write permission checks; callers must supply `readOnly: false` explicitly. Its
 `delete` (used only by the owner-run chat redaction repair) requires a non-empty `If-Match`
-and the same write permission and pod scope.
+and the same write permission and pod scope. Its read-only `verifyOwnerOnly(url)` lets the
+repair audit access: it walks the effective WAC ACL (the resource's own, else the nearest
+ancestor's) and is true only when every rule names the owner alone and `WAC-Allow` grants
+the public nothing; ACP, a missing ACL or any other agent, group, class or origin is false.
 Capture uses the same narrow, owner-only chat ACL path as `chat_save`; generic
 mutation tools continue to refuse ACL provisioning.
 
@@ -758,6 +769,34 @@ refuse every pointer read so far, the in-pod profile and the conventional contex
 their advertised auxiliaries, and let unrelated targets proceed; `context_read` already
 refuses on failed discovery, so such writes cannot steer the context. Setup uses its separate
 owner-facing capability; it is never registered as an MCP tool.
+
+Generic reads withhold a registered context wherever it lives. `pod_read`, `solid_read`,
+`fetch`, resource reads, `readResource`, `readRdf` and `fetchDocument` refuse the document the
+private Type Index registers as the shared context (request or final URL) with
+`Personal data requires a purpose-limited tool`, and `search` drops it from its hits, so its
+text reaches the model only through `context_read`'s ACL checks and redaction. Withholding
+fails closed and does not rely on `context_read`'s strict discovery: it reads the profile, its
+preferences files and every private Type Index they name (following the pod-scoped redirects
+search seeding follows) and withholds every `solid:instance` and `solid:instanceContainer` of
+any registration for `agent:SharedContext` or a legacy alias. So a registration that
+`context_read` refuses (ambiguous, duplicate, container, malformed or outside-pod, behind an
+untrusted pointer ACL, or in an index lacking `solid:TypeIndex`) is still withheld, and a
+registered container withholds everything inside it. Preferences and private-index pointers
+outside the configured pod (normal for an off-pod WebID whose settings live on the WebID host)
+are skipped, as search seeding skips them: this server cannot read them, and neither
+`context_read` nor search can reach what they register. When an in-pod preferences file or
+private index the profile names cannot be read or parsed (other than 404/410), the registered
+context cannot be identified, so every generic read and `search` refuse with the same diagnostic
+until it can.
+When the owner's profile itself cannot be read, there is no private Type Index to consult
+(`context_read` and search seeding cannot reach one either) and nothing is withheld beyond the
+reserved `agent/context/` path. `search` runs this first, on its own resource budget and
+deadline; when the budget runs out first, the search returns no hits. A completed discovery is
+reused by the same pod source (one server session) for `CONTEXT_DISCOVERY_TTL_MS` (10 s); any
+write or delete through this server, or a context registration, discards it at once, and a
+registration another client makes is honoured at the latest when the window ends. A refusal and
+an unreadable profile are never cached, so those calls read again every time and still fail
+closed. Listings still name the document; they never return its text.
 
 The fetch port's HEAD throws on malformed, ambiguous or unsupported access-control links;
 a port that returns instead sets `PodHeadResult.aclError`. Shared-context trust checks

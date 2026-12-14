@@ -26,7 +26,14 @@ import {
   requireName,
   validateContact,
 } from "./data";
-import { type Change, ContactsTransport, replacement, type Snapshot } from "./transport";
+import {
+  type Change,
+  ContactsTransport,
+  ContactsWriteError,
+  PartialWriteError,
+  replacement,
+  type Snapshot,
+} from "./transport";
 
 function requireData<T>(value: T | undefined): T {
   if (value === undefined) throw new TypeError("The document is not the expected contacts type.");
@@ -146,7 +153,43 @@ export class ContactsModel {
     const entry = new Contact(`${person.url}#this`, index, DataFactory);
     entry.name = data.name;
     entry.inAddressBook = `${book.url}#this`;
-    await this.transport.commit([replacement(person, dataset), replacement(people, index)]);
+    try {
+      await this.transport.commit([replacement(person, dataset), replacement(people, index)]);
+    } catch (error) {
+      if (!(await this.indexAlreadyNames(book, error, entry.id, data.name))) throw error;
+    }
+  }
+
+  /**
+   * Whether an edit whose contact document was saved, but whose index write met a newer index
+   * (412: an index name repair, or another tab, wrote it in between), fully landed anyway: the
+   * index as it is now already lists the contact under the new name.
+   */
+  private async indexAlreadyNames(
+    book: Snapshot<AddressBookData>,
+    error: unknown,
+    id: string,
+    name: string,
+  ): Promise<boolean> {
+    // Partial: the contact document (written first) was saved, the index was not.
+    const cause = error instanceof PartialWriteError ? error.cause : undefined;
+    if (!(cause instanceof ContactsWriteError && cause.status === 412)) return false;
+    const people = await this.loadPeople(book).catch(() => null);
+    return people?.data.some((entry) => entry.id === id && entry.name === name) ?? false;
+  }
+
+  /**
+   * Set the people index's names of these contacts (`id` → name), conditionally on the index as
+   * read. It repairs names an edit left stale when its contact document was saved but the index
+   * write was not (the edit's two writes are not atomic).
+   */
+  async renameIndexEntries(
+    people: Snapshot<readonly { id: string }[]>,
+    names: ReadonlyMap<string, string>,
+  ): Promise<void> {
+    const index = new Store([...people.dataset]);
+    for (const [id, name] of names) new Contact(id, index, DataFactory).name = name;
+    await this.transport.commit([replacement(people, index)]);
   }
 
   async createGroup(

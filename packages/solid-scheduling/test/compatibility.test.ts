@@ -6,16 +6,34 @@
 // optional values drop, sh:class needs the linked node's rdf:type (rdfs:subClassOf in
 // the data graph counts), and a root typed by a data-graph subclass of sched:Task is
 // recognised. README "Exact divergences" lists them.
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { Parser, Store } from "n3";
 import { expect, it } from "vitest";
 import {
   buildCalendar,
+  buildSchedulingTask,
   parseCalendar,
   parseSchedulingTask,
   serializeSchedulingTask,
 } from "../src/index.js";
 
 const RES = "https://alice.pod.example/tasks/x";
+
+it("keeps valid labels and alarms beside objects of the wrong kind", async () => {
+  const data = { summary: "Call", labels: ["work"], reminders: [{ triggerOffset: "-PT5M" }] };
+  const dataset = buildSchedulingTask(RES, data);
+  const extra = await parseRdf(
+    JSON.stringify({
+      "@id": `${RES}#it`,
+      "http://purl.org/dc/terms/subject": { "@id": "https://example.org/subject" },
+      "https://w3id.org/jeswr/sectors/scheduling#hasReminder": "other",
+    }),
+    "application/ld+json",
+  );
+  expect(extra.size).toBe(2);
+  for (const quad of extra) dataset.add(quad);
+  expect(parseSchedulingTask(RES, dataset)).toMatchObject(data);
+});
 
 function store(body: string): Store {
   const ttl = `

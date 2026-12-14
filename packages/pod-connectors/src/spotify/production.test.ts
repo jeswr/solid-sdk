@@ -691,6 +691,33 @@ describe("Spotify playlist permissions", () => {
     );
     expect(report.skipped).toBeUndefined();
   });
+
+  // AUTHORED-BY Claude Fable 5.2
+  it("carries forward only stored playlist roots, not other nodes typed as playlists", async () => {
+    const pod = createMemoryPod();
+    await run(playlists(["mine", "shared"], [track("s", "S")]), pod);
+    const elsewhere = `${Playlists}#elsewhere`;
+    const foreign = "https://other.example/list";
+    const stored = pod.get(Playlists) ?? "";
+    const put = await pod.fetch(Playlists, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: `${stored}\n<${elsewhere}> a <${SCHEMA}MusicPlaylist> ; <${SCHEMA}name> "Elsewhere" .\n<${foreign}> a <${SCHEMA}MusicPlaylist> .\n_:anonymous a <${SCHEMA}MusicPlaylist> .\n`,
+    });
+    expect(put.ok).toBe(true);
+    expect(pod.dataset(Playlists).match(nn(elsewhere)).size).toBe(2);
+    await run(playlists(["shared"], [track("s", "S")]), pod, withoutPrivate);
+    const ds = pod.dataset(Playlists);
+    expect(new MusicPlaylist(`${Playlists}#playlist-mine`, ds, DataFactory).name).toBe("Mine");
+    expect(ds.match(nn(elsewhere)).size).toBe(0);
+    expect(ds.match(nn(foreign)).size).toBe(0);
+    expect(
+      [...ds.match(null, TYPE, nn(`${SCHEMA}MusicPlaylist`))].map((quad) => quad.subject.value),
+    ).toEqual(
+      expect.arrayContaining([`${Playlists}#playlist-mine`, `${Playlists}#playlist-shared`]),
+    );
+    expect(ds.match(null, TYPE, nn(`${SCHEMA}MusicPlaylist`)).size).toBe(2);
+  });
 });
 
 describe("Spotify API failures", () => {
@@ -834,4 +861,53 @@ it("caps a hostile Retry-After at the remaining wall-clock budget", async () => 
   await vi.advanceTimersByTimeAsync(10);
   await failure;
   expect(api).toHaveBeenCalledOnce();
+});
+
+// AUTHORED-BY Claude Fable 5.2
+describe("Spotify sparse artists and incremental plays", () => {
+  it("counts artist rows that are null or have no id as skipped, keeping the rest", async () => {
+    const api = source((url) =>
+      url.pathname === "/v1/me/top/artists"
+        ? json({ items: [null, { name: "No Id" }, { id: "kept", name: "Kept Artist" }] })
+        : undefined,
+    );
+    const baseline = await imported();
+    const { pod, report } = await imported(api);
+    expect((report.skipped ?? 0) - (baseline.report.skipped ?? 0)).toBe(6);
+    const written = pod
+      .urls()
+      .filter((url) => url.includes("top-artists"))
+      .map((url) => pod.get(url))
+      .join("\n");
+    expect(written).toContain("Kept Artist");
+    expect(written).not.toContain("No Id");
+  });
+
+  it("drops plays at or before an after-cursor and links an episode play to its episode page", async () => {
+    const checkpoint = Date.parse("2026-10-25T12:00:00Z");
+    const played = (offset: number, track: unknown) => ({
+      track,
+      played_at: new Date(checkpoint + offset).toISOString(),
+    });
+    const episode = { id: "ep1", name: "Synthetic Episode", type: "episode" };
+    const api = source((url) => {
+      if (!url.pathname.endsWith("recently-played")) return undefined;
+      expect(url.searchParams.get("after")).toBe(String(checkpoint));
+      return json({
+        items: [
+          played(-1000, TOP_TRACKS.items?.[0]),
+          played(0, TOP_TRACKS.items?.[0]),
+          played(1000, episode),
+        ],
+      });
+    });
+    const { pod, report } = await imported(api, `after:${checkpoint}`);
+    expect(report.cursor).toBe(`after:${checkpoint + 1000}`);
+    const doc = `${ROOT}music/recently-played.ttl`;
+    const ds = pod.dataset(doc);
+    const events = ds.getSubjects(TYPE, nn(`${MEDIA}PlaybackEvent`), null);
+    expect(events.map((event) => event.value)).toEqual([`${doc}#play-ep1-${checkpoint + 1000}`]);
+    expect(pod.get(doc)).toContain("https://open.spotify.com/episode/ep1");
+    expect(ds.match(nn(`${doc}#episode-ep1`), TYPE, nn(`${SCHEMA}PodcastEpisode`)).size).toBe(1);
+  });
 });

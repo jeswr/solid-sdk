@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80d, review round 1)
+// AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
 // End-to-end A2A and MCP send carriage over loopback: the gate releases one message, the real
 // executor projector and executor send it through the channels send half to a peer running the
 // reference runtime, and the signed reply comes back through createCarriageReplies to the gate.
@@ -440,11 +441,10 @@ describe.each([
     const c = await composed(kind);
     const entry = await c.project();
     const label = kind === "a2a" ? "A2A" : "MCP";
-    expect(
-      entry.proposal.renderedPreview.endsWith(
-        `over ${label} to the endpoint the operator pinned:\n${c.endpoint}`,
-      ),
-    ).toBe(true);
+    // The owner reads the pinned endpoint (where it goes) before the signed message.
+    expect(entry.proposal.renderedPreview).toContain(
+      `\n\nWhere it is sent:\n${label} endpoint the operator pinned: ${c.endpoint}\n\n`,
+    );
     expect(await c.executor.transmit(c.proposal.id)).toMatchObject({
       status: "awaiting-approval",
     });

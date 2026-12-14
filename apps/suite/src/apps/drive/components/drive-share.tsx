@@ -23,16 +23,6 @@ export const SCOPES_DIFFER =
   "This folder's own access differs from the access of the items inside it. Change each below.";
 const OUTCOMES = { saved: "Sharing saved", incomplete: "Sharing not saved as chosen" } as const;
 
-/** A snapshot's group grants, to notice a group change on reload. */
-function groupKey(snapshot: SharingSnapshot): string {
-  return JSON.stringify([
-    snapshot.state.groups ?? [],
-    snapshot.grants.grants.flatMap(({ agent, role, source }) =>
-      agent.type === "group" ? [[agent.id, role, source]] : [],
-    ),
-  ]);
-}
-
 export interface DriveShareDialogProps {
   item: Pick<DriveItem, "name" | "url">;
   session: SharingSession;
@@ -89,8 +79,6 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       onSnapshot: (_url, next, message) => {
         if (active.current !== created) return;
         if (next) {
-          // A group grant reloads the dialog; Drive's cached access must follow it.
-          if (last && groupKey(last) !== groupKey(next)) latest.current.onSaved();
           last = next;
           setView({ adapter: created, snapshot: next });
           setScoped(false);
@@ -151,6 +139,12 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       // Group grants cover every target of the loaded snapshot, so they wait for one.
       groupSession={snapshot ? session : undefined}
       groupTargets={snapshot && props.groupTargets ? props.groupTargets(snapshot) : undefined}
+      // People, general access and repairs refresh through the adapter's `onChanged`; a group
+      // grant is written by the shell's GroupSharing, which reports it here (sst-c92e).
+      onSaved={({ change }) => {
+        if (change === "group") latest.current.onSaved();
+      }}
+      selfWebId={session.webId}
       {...(snapshot?.needsSave && snapshot.canManage
         ? { additionalAction: { label: "Save", run: () => adapter.repair(item.url) } }
         : {})}

@@ -81,6 +81,15 @@ export class TaskItem extends Task {
     // Clients that read the older `dc:title` must not keep showing the previous title.
     if (this.extra.nodes(DC11_TITLE).size) this.extra.setText(DC11_TITLE, value);
   }
+  override get assignee(): string | undefined {
+    return super.assignee;
+  }
+  override set assignee(value: string | undefined) {
+    // The generated setter clears the current value before dropping a non-http(s) IRI, which
+    // would turn an unsafe input into an unassignment. Reject it instead (sst-drnj).
+    if (value !== undefined) requireHttp(value);
+    super.assignee = value;
+  }
   get calendarUid(): string | undefined {
     return this.extra.text(`${NS.DCT}identifier`);
   }

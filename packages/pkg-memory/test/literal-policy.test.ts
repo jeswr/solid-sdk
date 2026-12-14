@@ -107,8 +107,16 @@ it.each([
   `${NS.xsd}integer-extra`,
 ])("rejects unsupported datatype %s with a typed error at every RDF boundary", async (datatype) => {
   const raw = assertion(df.literal("12:00:00.1Z", df.namedNode(datatype)));
-  const error = expect.objectContaining({ name: "UnsupportedLiteralDatatypeError", datatype });
+  const error = expect.objectContaining({ name: "UnsupportedLiteralDatatypeError" });
   expect(() => canonicalizeAssertion(raw)).toThrow(UnsupportedLiteralDatatypeError);
+  // The input-controlled datatype IRI never travels on the error.
+  try {
+    canonicalizeAssertion(raw);
+  } catch (thrown) {
+    expect(Object.values(thrown as object)).not.toContain(datatype);
+    expect(thrown).not.toHaveProperty("datatype");
+    expect(JSON.stringify(thrown)).not.toContain(datatype);
+  }
   expect(() => canonicalizeAssertion(raw)).toThrow(error);
   const turtle = await serialize([...raw]);
   await expect(parseAssertion(turtle, options.owner)).rejects.toThrow(error);

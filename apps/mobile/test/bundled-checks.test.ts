@@ -12,6 +12,7 @@ import {
   checkPlatformFeatures,
   checkRefusedShares,
   checkStagedShare,
+  cspViolationSource,
   HOSTILE_FILE_NAMES,
   hostileFiles,
   NOT_FOUND_PATHS,
@@ -356,8 +357,73 @@ describe("bundled origin and CSP (E5, E6)", () => {
       "default-src 'none'; script-src x 'unsafe-inline'; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
       /eval or inline/,
     ],
+    [
+      "upper-case eval keyword",
+      "default-src 'none'; script-src x 'UNSAFE-EVAL'; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
+      /script-src allows eval or inline/,
+    ],
+    [
+      "upper-case bare self",
+      "default-src 'none'; script-src 'SELF'; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
+      /'self'/,
+    ],
+    [
+      "inline script through script-src-elem",
+      "default-src 'none'; script-src x; script-src-elem x 'unsafe-inline'; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
+      /script-src-elem allows eval or inline/,
+    ],
+    [
+      "inline handlers through script-src-attr",
+      "default-src 'none'; script-src x; script-src-attr 'unsafe-hashes' 'sha256-x'; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
+      /script-src-attr allows eval or inline/,
+    ],
+    [
+      "'unsafe-hashes' in script-src",
+      "default-src 'none'; script-src x 'unsafe-hashes'; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
+      /script-src allows eval or inline/,
+    ],
+    [
+      "device files through script-src-elem",
+      "default-src 'none'; script-src x; script-src-elem https://localhost/_capacitor_file_/; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
+      /script-src-elem admits/,
+    ],
+    [
+      "upper-case directive name",
+      "default-src 'none'; SCRIPT-SRC x 'Unsafe-Inline'; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
+      /script-src allows eval or inline/,
+    ],
   ])("rejects a policy with %s", (_label, policy, message) => {
     expect(checkBundledCsp(policy).join("\n")).toMatch(message);
+  });
+  test("wasm-unsafe-eval stays allowed in any case", () => {
+    expect(
+      checkBundledCsp(
+        "default-src 'none'; script-src x 'WASM-UNSAFE-EVAL'; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
+      ),
+    ).toEqual([]);
+  });
+  test.each([
+    ["inline", "inline"],
+    ["eval", "eval"],
+    ["wasm-eval", "wasm-eval"],
+    ["trusted-types-policy", "trusted-types-policy"],
+    ["trusted-types-sink", "trusted-types-sink"],
+    ["", "inline"],
+    [null, "inline"],
+    ["https://127.0.0.1:8443/pod/private.txt?code=secret", "https://127.0.0.1:8443"],
+    ["data:text/html,secret", "data:"],
+    ["self", "other"],
+    ["password=hunter2", "other"],
+    ["inline secret", "other"],
+    ["trusted-types-SECRET value", "other"],
+  ])("records the CSP violation source %j as %j", (blocked, expected) => {
+    expect(cspViolationSource(blocked)).toBe(expected);
+  });
+  test("the violation source function runs standalone, as the Android recorder injects it", () => {
+    const injected = runInContext(`(${cspViolationSource.toString()})`, createContext({ URL }));
+    expect(injected("wasm-eval")).toBe("wasm-eval");
+    expect(injected("token=x")).toBe("other");
+    expect(injected("https://a.example/x?y")).toBe("https://a.example");
   });
   test("violations and missing evidence fail", () => {
     expect(checkNoViolations([], "startup")).toEqual([]);

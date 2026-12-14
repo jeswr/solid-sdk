@@ -183,11 +183,19 @@ including unrecognised facts, has `affectedBySkipped: true`. A UI can display â€
 Keep `affected` with the imported value when filtering or projecting. It is derived
 import context, not persisted RDF; serializing only the retained graphs loses it.
 
-The owner must be an explicit safe HTTP(S) IRI. Import retains all valid nanopubs,
+The owner must be an explicit safe HTTP(S) IRI. It is validated but does not filter
+the import: the returned `value` is not owner-scoped. Import retains all valid nanopubs,
 including non-health and foreign claims; apply purpose policy and owner-scoped
 projection before display. Imported attribution, epistemic status and batch are
 self-asserted and unsigned: nothing verifies them, so an imported nanopub can claim any
-agent (including the owner) and project as `definitely`. pkg-memory's existing RDFlib parity policy still excludes
+agent (including the owner) and project as `definitely`. A `SelfReportedExplicit`
+nanopub attributed to any agent other than the owner (for example an assistant export
+labelling its own facts) is that agent's claim, not a self-report, so it projects as
+at most `might` until the owner confirms it with a correction. This cap is not a trust
+boundary: a `SelfReportedExplicit` nanopub with no `prov:wasAttributedTo` (as the bundled
+sample data has), and any agent's claim labelled `Documented`, still project as
+`definitely`. Whether to cap those too is open (sst-v7ga.3). Only `definitely`
+facts get the timeline tone `active`; `might` and `mentioned` stay `neutral`. pkg-memory's existing RDFlib parity policy still excludes
 `xsd:double` and `xsd:dateTimeStamp`: tolerant import counts/skips these as unsupported
 datatypes, while the projector can read them in an existing `Nanopublications` value.
 
@@ -325,10 +333,13 @@ it uses the current time. Failures print one fixed message with no paths or diag
 Fictional demo
 
 ```ts
-import { exampleHealthKnowledge } from "@jeswr/pkg-health/testing";
+import { exampleHealthKnowledge } from "@jeswr/pkg-health/demo";
 const demo = await exampleHealthKnowledge({ now: "2026-11-01T12:00:00Z" });
 const view = projectHealthFacts(demo, { owner: "https://example.org/people/avery#me" });
 ```
+
+Shipped demo code imports it from `@jeswr/pkg-health/demo`; `@jeswr/pkg-health/testing`
+re-exports the same function for consumer tests.
 
 Returns `Promise<Nanopublications>` built exclusively through the public batch/fact
 builders and generated build APIs. The default now is the fixed timestamp above.

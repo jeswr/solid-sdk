@@ -19,6 +19,7 @@ module.exports = {
     'inject/inject': './src/inject/inject.ts',
     'consent/consent': './src/consent/consent.ts',
     'formfill/preview': './src/formfill/preview.ts',
+    'options/options': './src/options/options.ts',
   },
   output: {
     path: path.resolve(__dirname, 'dist'),
@@ -58,6 +59,8 @@ module.exports = {
         { from: 'src/consent/consent.css', to: 'consent/consent.css' },
         { from: 'src/formfill/preview.html', to: 'formfill/preview.html' },
         { from: 'src/formfill/preview.css', to: 'formfill/preview.css' },
+        { from: 'src/options/options.html', to: 'options/options.html' },
+        { from: 'src/options/options.css', to: 'options/options.css' },
         { from: 'src/icons', to: 'icons' },
         // Generated from client-id-template.ts and the manifest's pinned public key.
         { from: 'public/clientid.jsonld', to: 'clientid.jsonld' },

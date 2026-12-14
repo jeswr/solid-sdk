@@ -89,3 +89,18 @@ export function mockFetch(script: Record<string, MockResponse>): {
   }) as typeof fetch;
   return { fetch: impl, calls };
 }
+
+/**
+ * A stand-in for `@jeswr/pod-access/roles` in which every container is already
+ * the owner's alone, for suites that exercise writes rather than access checks:
+ * `vi.mock("@jeswr/pod-access/roles", async () => (await import("../test-helpers.js")).ownerOnlyRoles())`,
+ * together with {@link stubStorageClient} for `@jeswr/storage-client`.
+ */
+export function ownerOnlyRoles() {
+  return { ensurePrivateContainerAccess: async () => ({ private: true as const }) };
+}
+
+/** A stand-in for `@jeswr/storage-client` whose discovery opens an inert client. */
+export function stubStorageClient() {
+  return { createPodClient: async () => ({ storage: {} }) };
+}

@@ -40,6 +40,7 @@ const FITBIT_EXERCISE_TYPES: Readonly<Record<string, readonly string[]>> = {
 const MAX_WALL_ROWS = 16;
 /** Whether a stored Fitbit activity name names the same kind of session as a v4 point. */
 function sameKind(name: string | undefined, p: HealthPoint): boolean {
+  /* v8 ignore next -- @preserve: both callers pass rows indexed with a start, which is only set together with exerciseType */
   if (name === undefined) return false;
   if (name === p.activity) return true;
   const types = Object.hasOwn(FITBIT_EXERCISE_TYPES, name)

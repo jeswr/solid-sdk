@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { click, h, mount } from "./drive-ui-dom";
 
@@ -107,6 +108,12 @@ describe("Contacts empty and error states", () => {
     expect(host.textContent).not.toContain("No contacts yet");
     const retry = alert?.querySelector("button");
     expect(retry?.textContent).toBe("Retry");
+    // The explanation is read before the button it explains (PR 562 F6).
+    const explanation = alert?.querySelector("p") as Element;
+    expect(
+      explanation.compareDocumentPosition(retry as Element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(alert?.querySelectorAll("button")).toHaveLength(1);
     await click(retry as HTMLButtonElement);
     expect(env.retry).toHaveBeenCalledOnce();
   });

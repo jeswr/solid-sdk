@@ -21,6 +21,16 @@ export interface MemberContainer {
 export interface ChatRoom {
   /** Undefined is v1; even an empty validated list denotes v2 (fail closed). */
   memberContainers?: MemberContainer[];
+  /**
+   * v2 only: containers of people taken off the member list. Their past messages stay readable;
+   * nobody is given Write on them, and they never count as a member's own container.
+   */
+  formerContainers?: MemberContainer[];
+  /**
+   * A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in `yyyy/mm/dd/chat.ttl`): read
+   * only. Its access lives in its ACL, so the only member it names is its author.
+   */
+  solidOs?: true;
   id: string;
   name: string;
   creator: string | undefined;
@@ -51,7 +61,7 @@ export function readRoom(room: string, dataset: DatasetCore): ChatRoom | undefin
   const id = `${roomIndex(room)}#it`;
   const types = readRefs(dataset, id, RDF_TYPE);
   if (!types.includes(`${NS.POD_CHAT}ChatRoom`) && !types.includes(`${NS.MEETING}LongChat`))
-    return undefined;
+    return readSolidOsChat(room, dataset);
   return {
     id,
     name: readText(dataset, id, `${NS.AS}name`) ?? "",
@@ -64,6 +74,21 @@ export function readRoom(room: string, dataset: DatasetCore): ChatRoom | undefin
         ),
       ),
     ].sort(),
+  };
+}
+/** A chat SolidOS made: `#this`, Dublin Core title and author (07 §Chat, LongChat interop). */
+function readSolidOsChat(room: string, dataset: DatasetCore): ChatRoom | undefined {
+  const id = `${roomIndex(room)}#this`;
+  if (!readRefs(dataset, id, RDF_TYPE).includes(`${NS.MEETING}LongChat`)) return undefined;
+  const creator =
+    readRefs(dataset, id, `${NS.DC}author`)[0] ?? readRefs(dataset, id, `${NS.DCT}creator`)[0];
+  return {
+    id,
+    name: readText(dataset, id, `${NS.DC}title`) ?? readText(dataset, id, `${NS.DCT}title`) ?? "",
+    creator,
+    created: readDate(dataset, id, `${NS.DCT}created`) ?? readDate(dataset, id, `${NS.DC}created`),
+    members: creator ? [creator] : [],
+    solidOs: true,
   };
 }
 export function readJoinedRooms(url: string, dataset: DatasetCore): string[] {

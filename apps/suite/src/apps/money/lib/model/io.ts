@@ -51,8 +51,16 @@ function isMonetaryQuad(quad: Quad): boolean {
     (quad.predicate.value === V.type && quad.object.value === V.amountClass)
   );
 }
+export interface MoneyStoreOptions {
+  /** Runs before every write with the target URL; a rejection stops the write. */
+  readonly beforeWrite?: (url: string) => Promise<void>;
+}
 /** Caller supplies an authenticated transport and an already provisioned money container. */
-export function createMoneyStore(fetch: typeof globalThis.fetch, moneyContainer: string) {
+export function createMoneyStore(
+  fetch: typeof globalThis.fetch,
+  moneyContainer: string,
+  options: MoneyStoreOptions = {},
+) {
   const base = normalizePodBase(moneyContainer);
   const transport = createPodScopedFetch(base, { fetch: refuseRedirects(fetch) });
   function resolve(path: string): string {
@@ -86,8 +94,10 @@ export function createMoneyStore(fetch: typeof globalThis.fetch, moneyContainer:
   }
   async function put(path: string, body: BodyInit, contentType: string, condition: Precondition) {
     const headers = conditionalHeaders(condition);
+    const url = resolve(path);
+    await options.beforeWrite?.(url);
     return checked(
-      await transport(resolve(path), {
+      await transport(url, {
         method: "PUT",
         headers: { "content-type": contentType, ...headers },
         body,

@@ -56,7 +56,10 @@ describe("workbook container sharing", () => {
           headers.set("wac-allow", 'user="read",public=""');
           return new Response(response.body, { status: response.status, headers });
         }
-        resource = new URL(resource.endsWith("/") ? "../" : "./", resource).href;
+        const parent = new URL(resource.endsWith("/") ? "../" : "./", resource).href;
+        // No policy up to the origin root: deny (the owner pod's discovery HEAD lands here).
+        if (parent === resource) return new Response(null, { status: 403 });
+        resource = parent;
         inherited = true;
       }
     };

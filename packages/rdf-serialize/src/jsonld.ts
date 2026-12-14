@@ -48,15 +48,23 @@ export function serializeJsonLd(quads: readonly Quad[]): string {
     if (term.termType !== "Literal") return { "@id": identifier(term) };
     const value = stringField(term.value);
     const language = stringField(term.language);
-    const direction = (term as { direction?: unknown }).direction;
-    if (direction !== undefined && direction !== null && direction !== "") {
-      throw new TypeError("Directional literals cannot be serialised as JSON-LD");
-    }
     if (term.datatype?.termType !== "NamedNode") {
       throw new TypeError("Literal datatypes must be named nodes");
     }
     const datatype = iri(term.datatype.value);
-    if (datatype === `${RDF}dirLangString`) {
+    const direction = (term as { direction?: unknown }).direction;
+    // N3's inherited direction getter also reads "--" in datatype IRIs. Match
+    // its derived value across N3 copies, never an explicit direction field.
+    const separator = datatype.lastIndexOf("--");
+    const derived =
+      language === "" &&
+      separator >= 0 &&
+      !Object.hasOwn(term, "direction") &&
+      direction === datatype.slice(separator + 2).toLowerCase();
+    if (
+      datatype === `${RDF}dirLangString` ||
+      (direction !== undefined && direction !== null && direction !== "" && !derived)
+    ) {
       throw new TypeError("Directional literals cannot be serialised as JSON-LD");
     }
     if (language !== "") {

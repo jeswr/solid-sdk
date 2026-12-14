@@ -4,6 +4,7 @@
 import {
   Avatar,
   AvatarFallback,
+  AvatarImage,
   Badge,
   Button,
   type DataColumn,
@@ -33,9 +34,12 @@ import { ContactLoadError } from "./contact-load-error";
 export function ContactAvatar({
   contact,
   large = false,
+  photo,
 }: {
   contact: ListContact;
   large?: boolean;
+  /** An http(s) image of the contact; the initials show until it loads, or if it fails. */
+  photo?: string | undefined;
 }) {
   const avatar = contactAvatar(contact);
   const hue = CONTACT_HUES[avatar.colourIndex];
@@ -59,6 +63,7 @@ export function ContactAvatar({
   const app = hueApps[hue as number];
   return (
     <Avatar className={large ? "con-avatar con-avatar-large" : "con-avatar"} aria-hidden="true">
+      {photo && <AvatarImage src={photo} alt="" referrerPolicy="no-referrer" />}
       <AvatarFallback
         style={{
           background: `var(--app-${app}-soft)`,

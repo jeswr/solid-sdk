@@ -271,7 +271,13 @@ class Sync {
       if (Number.isInteger(attempts) && attempts >= 1 && attempts < MAX_RETRY_ATTEMPTS)
         entries.push([id, attempts]);
     }
-    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    entries.sort(([a], [b]) =>
+      a < b
+        ? -1
+        : a > b
+          ? 1
+          : /* v8 ignore next -- @preserve: each id comes from a distinct IRI of the list's set */ 0,
+    );
     for (const [id, attempts] of entries.slice(0, MAX_RETRY_FILES)) ids.set(id, attempts);
     return { ids, stored: true, clean: ids.size === listed };
   }
@@ -326,6 +332,7 @@ class Sync {
     )
       return;
     if (next.size === 0) {
+      /* v8 ignore else -- @preserve: an unstored list is clean and empty, so the early return above took it */
       if (previous.stored) await this.ctx.remove(RETRY);
       return;
     }
@@ -333,7 +340,9 @@ class Sync {
     const list = new DriveContentRetry(`${this.ctx.resolve(RETRY)}#it`, dataset, DataFactory);
     list.types.add(CLASSES.Dataset);
     for (const [id, attempts] of [...next]
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .sort(([a], [b]) =>
+        a < b ? -1 : a > b ? 1 : /* v8 ignore next -- @preserve: the ids are keys of one Map */ 0,
+      )
       .slice(0, MAX_RETRY_FILES)) {
       const iri = `${this.ctx.resolve(`${root(id)}meta.ttl`)}#it`;
       list.files.add(iri);

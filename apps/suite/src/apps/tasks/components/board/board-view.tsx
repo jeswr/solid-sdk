@@ -48,6 +48,7 @@ import { TaskProgress } from "../tree-controls";
 import { NoTaskMatches } from "../view-search";
 import { ProjectError } from "../views/project-error";
 import "./board.css";
+import { setDocumentTitle } from "../../../../shell/lib/document-title";
 
 function BoardCard({
   task,
@@ -307,7 +308,7 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
     if (project) void tasks.cache.loadTasks(project);
   }, [project, tasks.cache]);
   useEffect(() => {
-    document.title = `${title} board · Tasks · Solid Suite`;
+    setDocumentTitle(`${title} board · Tasks · Solid Suite`);
   }, [title]);
   const searched = useSearchedViews();
   const { query } = useViewSearch();

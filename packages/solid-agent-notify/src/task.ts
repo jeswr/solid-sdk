@@ -169,7 +169,7 @@ export function writeTask(store: Store, task: TaskNotification): Store {
  *
  * @param task     the federation task to embed.
  * @param activity optional AS2.0 activity overrides (`actor`, `type`, `summary`,
- *                 `content`, `published`); `actor` is the SENDER WebID. `object`
+ *                 `content`, `published`, `provenance`); `actor` is the SENDER WebID. `object`
  *                 is forced to the task IRI.
  */
 export function buildTaskNotification(
@@ -177,13 +177,9 @@ export function buildTaskNotification(
   activity: Partial<Omit<ActivityNotification, "object">> & { actor: string },
 ): Store {
   const store = buildActivity({
+    ...activity,
     type: activity.type ?? "Announce",
-    actor: activity.actor,
     object: task.task,
-    ...(activity.target !== undefined ? { target: activity.target } : {}),
-    ...(activity.summary !== undefined ? { summary: activity.summary } : {}),
-    ...(activity.content !== undefined ? { content: activity.content } : {}),
-    ...(activity.published !== undefined ? { published: activity.published } : {}),
   });
   return writeTask(store, task);
 }

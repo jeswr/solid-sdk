@@ -11,7 +11,7 @@ description: Use when adapting a Solid app to LWS through the suite SDK, especia
 
 Use `createPodAuth` for bounded `auth.fetch`, `createPodClient` for storage operations, and
 `createNotifications` for invalidation. Discover the protocol and branch on structured feature
-states. These skills describe the public APIs in this checkout, including incomplete surfaces:
+states. The links below use checkout paths. In a synced installation, open each skill by name.
 
 - [storage-capabilities](../../packages/storage-capabilities/SKILL.md): discovery, feature evidence and caches.
 - [storage-client](../../packages/storage-client/SKILL.md): reads, listings and conditional mutations.
@@ -84,7 +84,8 @@ the write already committed, so obtain a new validator before another edit.
 LWS RDF patches may use read-modify-write with one re-read/reapply on conflict. Use an explicit
 conditional `writeRdf` when every intervening edit must be rejected. RDF content is opaque on
 LWS unless content negotiation is advertised; `readRdf` parses an RDF representation, it does
-not convert arbitrary JSON into RDF. Both current backends leave JSON-LD writing unsupported.
+not convert arbitrary JSON into RDF. `writeRdf` can PUT `application/ld+json` on both backends (expanded, no remote `@context`); PATCH
+stays on the n3 formats, so a resource written as JSON-LD on LWS is replaced, not patched.
 
 ## Grants, authentication and missing features
 
@@ -92,7 +93,9 @@ Enable optional controls only for `state === 'available'`. Missing service entri
 `unknown`, including in a fetched description. Inspect `detail.model`, profiles and endpoints;
 do not branch on the diagnostic `evidence` string or assume every LWS server supports grants.
 
-Access requests/grants require an advertised supported access profile. A grant is an
+On LWS, `features.accessRequests` and `features.accessGrants` are independent. Check each
+required service for an in-scope endpoint and `lws:AccessProfile`. Grants also require
+`features.accessControl` with model `odrl-grants`. A grant is an
 authorization record managed by the server, not an OAuth token to put in an Authorization
 header. `pod-auth` owns protocol discovery and credential exchange. Agent identities can have
 `webId: null`; use identity presence to recognize authentication and keep keys/tokens out of UI
@@ -100,7 +103,8 @@ state. Use `createAccessClient({ storage, storageId: description.id, identity })
 and requests; the identity callback returns the current caller identifier or null. These grant
 records remain separate from the offline translation core's neutral policy rules.
 
-Use `createNotifications` with the same fetch and storage client. Re-fetch on changes and
+For background subscriptions, use `auth.nonInteractiveFetch` for both `createPodClient` and
+`createNotifications`. Re-fetch on changes and
 reconcile on `resync`; events are hints, not a resource snapshot or guaranteed replay log.
 For webhook-only LWS storage, configure the relay origin and supply `relay.getIdToken`.
 Implement `getSessionIdToken(signal)` in the application session adapter to obtain a current
@@ -139,6 +143,20 @@ of `hot`, depth and disabled polling.
 `features.recursiveDelete` describes a separate POST service, not permission to add Depth to
 DELETE. Current `storage.delete(..., { recursive: true, ifMatch })` performs client traversal;
 it can fail after deleting some descendants. Do not automatically repeat destructive work.
+
+## Test the differences
+
+Run the [reading-list tests](../../tools/guide-examples/test/adoption.test.ts) on both
+`createMemoryStorage` protocols. Reopen using the saved container URL and the same memory
+storage. Enable `versioning: true` and `trash: true` separately as needed. With both off,
+`createVersionsClient` and `createTrashClient` operations reject with `unsupported`.
+With trash enabled, restore returns the original URL on Solid and a new URL on LWS.
+Read [guide chapter 4](../../docs/guide/04-reading-and-writing.md#versions-and-trash)
+for the public subpaths and conditional restore.
+
+Memory exercises the `YSolidProvider` update log on both protocols. A live Yjs connection
+requires a separate compatible sync service. The LWS notification relay above delivers
+change hints only. See [guide chapter 6](../../docs/guide/06-live-updates-and-offline.md#edit-together).
 
 ## Verify examples
 

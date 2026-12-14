@@ -57,7 +57,7 @@ export const sparqSolidTarget: ConformanceTarget = {
         body: "",
       });
       if (seeded.status !== 201) throw new Error("Root provisioning failed");
-      const { storage } = await createPodClient({
+      const { storage, description } = await createPodClient({
         fetch: transport,
         storage: root,
         capabilities: createMemoryCache(),
@@ -69,7 +69,11 @@ export const sparqSolidTarget: ConformanceTarget = {
         // oidc:false has no credentials to omit; every request is the owner's.
         anonymousFetch: transport,
         storage,
+        description,
         serviceEndpoints: {
+          notifications: `${root}.notifications/WebSocketChannel2023/`,
+          realtimeCollab: `${root}.sync/tickets`,
+          sparql: `${root}sparql`,
           trash: `${root}.trash/`,
           versioning: `${root}.versions/?resource={resource}`,
         },

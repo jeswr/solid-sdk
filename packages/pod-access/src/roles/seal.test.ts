@@ -121,6 +121,8 @@ describe("access seals", () => {
   it.each([
     ["no", null],
     ["a malformed", "unquoted"],
+    // Review int3 A-11: a weak validator never matches under strong comparison.
+    ["a weak", 'W/"weak"'],
   ])("refuses to change a seal on a document with %s ETag", async (_label, etag) => {
     const mem = memoryAccess();
     mem.attach(folder);

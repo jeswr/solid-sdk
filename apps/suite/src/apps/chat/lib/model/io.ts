@@ -20,7 +20,9 @@ import {
   memberContainer,
   memberDocument,
   ownContainer,
+  readableContainers,
   readRoomLayout,
+  unlistMembers,
 } from "./layout";
 import { aclLink } from "./links";
 import {
@@ -32,7 +34,7 @@ import {
   tombstoneMessage,
   turnIntoTask,
 } from "./messages";
-import { dayPage, dayUrl, joinedRoomsUrl, roomContainer, roomIndex } from "./paths";
+import { dayPage, dayUrl, joinedRoomsUrl, roomContainer, roomIndex, solidOsDay } from "./paths";
 import { ChatNode, NS, serializeChat } from "./rdf";
 import {
   appendReaction,
@@ -276,6 +278,52 @@ export async function uploadAttachment(
   );
   return url;
 }
+/**
+ * Delete a file the actor attached in a member-container (v2) room: only a file directly in their
+ * own member container, never chat data, an ACL or a folder. Messages that link to it keep the
+ * link. A file that is already gone counts as deleted.
+ *
+ * With `moderate`, the room's creator deletes a file a former member attached (review L2): only
+ * a file directly in the folder of someone no longer listed, under the same name rules. Files of
+ * current members stay theirs to delete.
+ */
+export async function deleteAttachment(
+  fetch: typeof globalThis.fetch,
+  room: string,
+  actor: string,
+  url: string,
+  { moderate = false }: { moderate?: boolean } = {},
+): Promise<void> {
+  const base = roomContainer(room);
+  const layout = await roomLayout(fetch, room);
+  // A v1 room's files share one container, with no record of who attached which.
+  if (layout?.memberContainers === undefined) throw new ChatModelError("invalid-input");
+  const container = moderate
+    ? formerContainer(layout, actor, url)
+    : ownContainer(room, layout, actor);
+  const target = new URL(url);
+  const name = url.slice(container.length);
+  if (
+    target.href !== url ||
+    target.search ||
+    target.hash ||
+    !url.startsWith(container) ||
+    // Names Chat gives uploads only: one segment, no escapes, never chat data or an ACL.
+    attachmentName(name) !== name
+  )
+    throw new ChatModelError("invalid-input");
+  const response = await scoped(fetch, base)(assertWithinPodScope(container, url), {
+    method: "DELETE",
+  });
+  if (response.status !== 404) checked(response);
+}
+/** The former member's folder a moderated file deletion may act in (see `deleteAttachment`). */
+function formerContainer(layout: ChatRoom, actor: string, url: string): string {
+  if (layout.creator !== actor) throw new ChatModelError("not-author");
+  const former = layout.formerContainers?.find((folder) => url.startsWith(folder.url));
+  if (!former) throw new ChatModelError("invalid-input");
+  return former.url;
+}
 async function ensureDayParents(fetch: typeof globalThis.fetch, base: string, url: string) {
   const month = new URL("./", url).href;
   await ensureContainer(fetch, base, new URL("../", month).href);
@@ -387,10 +435,12 @@ export async function loadMessages(
 ) {
   const page = dayPage(room, before, since, days);
   const [layout] = await map([room], (url) => roomLayout(fetch, url));
-  const containers = layout?.memberContainers;
+  const containers = layout && readableContainers(layout);
   const urls: (string | { url: string; owner: string })[] =
     containers === undefined
-      ? page.urls
+      ? layout?.solidOs
+        ? page.urls.map(solidOsDay)
+        : page.urls
       : page.urls.flatMap((url) =>
           containers.map((member) => ({
             url: `${member.url}${url.slice(roomContainer(room).length)}`,
@@ -415,7 +465,8 @@ export async function loadMessages(
     }
     return document;
   });
-  const messages = documents.flatMap((doc) => readMessages(doc.dataset));
+  const solidOs = layout?.solidOs === true;
+  const messages = documents.flatMap((doc) => readMessages(doc.dataset, { solidOs }));
   messages.sort(
     (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
   );
@@ -472,7 +523,7 @@ export async function reactionDocument(
 ): Promise<ReactionRead> {
   const targetUrl = messageResource(room, subject);
   const layout = await roomLayout(fetch, room);
-  const containers = layout?.memberContainers;
+  const containers = layout && readableContainers(layout);
   const member = containers?.find((member) => targetUrl.startsWith(member.url));
   if (containers !== undefined && !member) throw new ChatModelError("missing-message");
   const targetState = await optionalCondition(fetch, room, targetUrl);
@@ -538,19 +589,18 @@ async function mutate(
 ): Promise<ChatDocument> {
   const url = messageResource(room, subject);
   const layout = await roomLayout(fetch, room);
-  if (layout?.memberContainers !== undefined) {
+  // The creator moderates any message of the room's history, a former member's included.
+  const containers = layout && readableContainers(layout);
+  if (layout && containers !== undefined) {
     if (moderate) {
-      if (
-        layout.creator !== actor ||
-        !layout.memberContainers.some((member) => url.startsWith(member.url))
-      )
+      if (layout.creator !== actor || !containers.some((member) => url.startsWith(member.url)))
         throw new ChatModelError("not-author");
     } else if (!url.startsWith(ownContainer(room, layout, actor)))
       throw new ChatModelError("not-author");
   } else if (moderate) throw new ChatModelError("not-author");
   const document = await loadChat(fetch, roomContainer(room), url);
   const condition = { ifMatch: strongEtag(document.etag) };
-  const member = layout?.memberContainers?.find((member) => url.startsWith(member.url));
+  const member = containers?.find((member) => url.startsWith(member.url));
   const dataset = change(
     member ? memberDocument(document.dataset, url, member.owner).dataset : document.dataset,
   );
@@ -859,6 +909,64 @@ export async function repairRoomAccess(
   if (!(await reconcile(fetch, base, container, actor, new Map()))) throw unverified();
   return loadChat(fetch, base, roomIndex(container));
 }
+/**
+ * Take people off a member-container (v2) room the actor created. The member list changes first,
+ * conditional on the version read (a concurrent change reruns it, three attempts), so no add or
+ * recheck that starts afterwards can grant them anything again. Then access is brought to the
+ * list as in `addRoomMembers`: the people removed lose Read on the room and on every member
+ * folder, and Write on their own folder. That folder stays described, so what they posted while
+ * members remains readable history. Only the rules Chat owns change; other rules stay.
+ *
+ * When the member-list write fails with an unknown outcome, access is rechecked and the list read
+ * again: if it no longer names them, the write landed and the call succeeds.
+ * When access cannot be confirmed afterwards (or the member-list write failed in a way that
+ * leaves its outcome unknown and the recheck fails too), the call rejects with
+ * `access-unverified`: they may still read the room until `repairRoomAccess` confirms.
+ */
+export async function removeRoomMembers(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  room: string,
+  actor: string,
+  people: readonly string[],
+): Promise<{ document: ChatDocument; removed: string[] }> {
+  if (people.length > MAX_PEOPLE_PER_ADD) throw new ChatModelError("too-many");
+  const unwanted = [...new Set(people.map(httpIri))];
+  // The creator holds Control through the owner rule; Chat never takes it off the list.
+  if (unwanted.includes(actor)) throw new ChatModelError("invalid-input");
+  const base = roomContainer(storage);
+  const container = assertWithinPodScope(base, roomContainer(room));
+  for (let attempt = 1; ; attempt++) {
+    const index = await loadChat(fetch, base, roomIndex(container));
+    const layout = await readRoomLayout(container, index.dataset);
+    if (!layout || layout.memberContainers === undefined || layout.name === "")
+      throw new ChatModelError("invalid-input");
+    if (layout.creator !== actor) throw new ChatModelError("not-author");
+    const removed = unwanted.filter((person) => layout.members.includes(person));
+    if (!removed.length) return { document: index, removed };
+    const ifMatch = strongEtag(index.etag);
+    const granted: Granted = new Map();
+    for (const person of removed) granted.set(await memberContainer(container, person), person);
+    const dataset = new Store([...index.dataset]);
+    unlistMembers(dataset, container, removed);
+    let etag: string | null;
+    try {
+      etag = await saveChat(fetch, base, index.url, dataset, { ifMatch });
+    } catch (error) {
+      if (error instanceof ChatIoError && error.status === 412 && attempt < ADD_ATTEMPTS) continue;
+      // The write may have landed: access follows whatever the list is now.
+      if (!(await reconcile(fetch, base, container, actor, granted))) throw unverified(error);
+      // Access is confirmed for the list as it is now. If that list no longer names them, the
+      // write landed and the removal is done; otherwise it did not, and the failure stands.
+      const now = await loadChat(fetch, base, index.url).catch(() => undefined);
+      const listed = now && (await readRoomLayout(container, now.dataset))?.members;
+      if (!now || !listed || removed.some((person) => listed.includes(person))) throw error;
+      return { document: now, removed };
+    }
+    if (!(await reconcile(fetch, base, container, actor, granted))) throw unverified();
+    return { document: { url: index.url, dataset, etag }, removed };
+  }
+}
 async function addOnce(
   fetch: typeof globalThis.fetch,
   base: string,
@@ -879,16 +987,29 @@ async function addOnce(
   // The descriptor is written last and conditionally: refuse before any grant if it cannot be.
   const ifMatch = strongEtag(index.etag);
   const members = [...listed, ...added].filter((member) => member !== actor);
+  // Security L3: every grant below comes from the list read above. If the list changed since
+  // (another tab removed someone), writing it could give a removed person access again after
+  // their removal's recheck. So each ACL sync is preceded by a fresh read of the descriptor, and
+  // a different version aborts the attempt as a conflict: the add reruns from the new list. Only
+  // a write already in flight when the list changes can still carry the old list; the rerun (or
+  // the recheck after a failed add) takes that grant away again.
+  const current = async () => {
+    const now = await loadChat(fetch, base, index.url);
+    if (now.etag !== index.etag) throw new ChatIoError(412, now.etag);
+  };
   for (const member of added) {
     const own = await memberContainer(container, member);
     await ensureContainer(fetch, base, own);
     granted.set(own, member);
+    await current();
     await syncAcl(fetch, base, own, (acl) => buildRoomAcl(own, acl, actor, members, "v2", member));
   }
   for (const { url, owner } of layout.memberContainers) {
+    await current();
     granted.set(url, owner);
     await syncAcl(fetch, base, url, (acl) => buildRoomAcl(url, acl, actor, members, "v2", owner));
   }
+  await current();
   granted.set(container, undefined);
   await syncAcl(fetch, base, container, (acl) =>
     buildRoomAcl(container, acl, actor, members, "v2"),

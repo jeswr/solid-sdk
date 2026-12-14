@@ -3,7 +3,7 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
-import { DOC, fullImage, graphOf, mesh } from "../test/fixtures.js";
+import { DOC, fullImage, mesh } from "../test/fixtures.js";
 import {
   type AssetDescription,
   buildAssetDocument,
@@ -17,8 +17,6 @@ import {
   buildProjectDocument,
   documentToTurtle,
   parseAssetDocumentTtl,
-  parseProjectDocument,
-  serializeAssetDocument,
 } from "./documents.js";
 import { CLASSES, RDF_TYPE } from "./vocab.js";
 
@@ -307,6 +305,11 @@ describe("settings", () => {
     const generation = parseAssetDocument(DOC, data)?.generation;
     expect(generation?.settings).toEqual([{ propertyID: "ok", value: "v" }]);
     expect(generation?.usedAssets?.sort()).toEqual(odd.map((f) => `${DOC}#${f}`).sort());
+    if (!generation) throw new Error("Missing generation");
+    const rebuilt = buildAssetDocument(DOC, { ...mesh, generation });
+    const roundTrip = parseAssetDocument(DOC, rebuilt)?.generation;
+    expect(roundTrip?.settings).toEqual(generation.settings);
+    expect(roundTrip?.usedAssets?.sort()).toEqual(generation.usedAssets);
   });
 
   it("returns settings in numeric order whatever the store order", () => {
@@ -414,9 +417,13 @@ describe("legacy predicates", () => {
   });
 
   it("still writes a legacy-typed document with canonical predicates", async () => {
-    const text = await serializeAssetDocument(DOC, mesh);
-    expect(graphOf(await parseRdf(text, "text/turtle", { baseIRI: DOC })).length).toBeGreaterThan(
-      0,
+    const data = await ttl(
+      `<#it> a <http://schema.org/ImageObject> ; schema:contentUrl <https://pod.example/f.png> .`,
     );
+    const text = await documentToTurtle(new Store([...data]));
+    const parsed = await parseRdf(text, "text/turtle", { baseIRI: DOC });
+    const types = parsed.match(namedNode(it0), namedNode(RDF_TYPE));
+    expect([...types].map((q) => q.object.value)).toEqual([CLASSES.image]);
+    expect(parseAssetDocument(DOC, parsed)).toEqual(image());
   });
 });

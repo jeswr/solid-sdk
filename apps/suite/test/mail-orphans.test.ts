@@ -10,7 +10,7 @@ import {
   pageThreads,
 } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
-import { emptyMailbox } from "./mail/helpers";
+import { accessorOwner, countFolderAccess, emptyMailbox } from "./mail/helpers";
 
 const root = "https://mail.example/mail/personal/";
 const folder = `${root}folders/system:inbox.ttl#it`;
@@ -160,11 +160,7 @@ it("indexes 1,000 threads across eight folders within a linear access budget", a
   const store = new MailStore(vi.fn(), "https://mail.example/");
   vi.spyOn(store, "list").mockResolvedValue([url]);
   vi.spyOn(store, "load").mockResolvedValue({ mailbox, url, exists: true, etag: '"1"' });
-  // The accessor lives on a generated base class, so walk the prototype chain to find it.
-  let owner: object | null = Message.prototype;
-  while (owner && !Object.getOwnPropertyDescriptor(owner, "partOfThread")) {
-    owner = Object.getPrototypeOf(owner);
-  }
+  const owner = accessorOwner(Message.prototype, "partOfThread");
   const getter = Object.getOwnPropertyDescriptor(owner, "partOfThread")!.get!;
   let reads = 0;
   const spy = vi.spyOn(owner as Message, "partOfThread", "get").mockImplementation(function (
@@ -173,15 +169,19 @@ it("indexes 1,000 threads across eight folders within a linear access budget", a
     if (++reads > 20_000) throw new Error("Repeated whole-mailbox thread scans");
     return getter.call(this);
   });
+  // Live-set probes are counted, not timed: a quadratic `has` fails on any machine.
+  const folderAccess = countFolderAccess();
   try {
-    const start = performance.now();
     expect((await loadFolders(store, root)).map((f) => f.unreadThreads)).toEqual(
       Array(8).fill(1000),
     );
     reads = 0;
     expect(pageThreads(mailbox, folders[0]!.value).total).toBe(1000);
-    expect(performance.now() - start).toBeLessThan(15_000);
+    // A snapshot or two per folder, not one per message, and no live `has` probes.
+    expect(folderAccess.reads).toBeLessThanOrEqual(folders.length * 2 + 2);
+    expect(folderAccess.liveHas).toBe(0);
   } finally {
+    folderAccess.restore();
     spy.mockRestore();
   }
 });

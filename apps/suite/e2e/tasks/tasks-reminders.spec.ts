@@ -91,49 +91,57 @@ test("a due reminder shows one toast whose Open action opens the task", async ({
   await expect(reminderToast(page)).toHaveCount(0);
 });
 
-test("a permitted Web Notification opens the task when clicked", async ({ page }) => {
-  await page.addInitScript(() => {
-    const recorded: RecordedNotification[] = [];
-    class RecordingNotification extends EventTarget {
-      static permission = "granted";
-      static requestPermission = async () => "granted";
-      onclick: (() => void) | null = null;
-      constructor(title: string, options: NotificationOptions = {}) {
-        super();
-        recorded.push({
-          title,
-          ...(options.body ? { body: options.body } : {}),
-          ...(options.tag ? { tag: options.tag } : {}),
-          click: () => this.onclick?.(),
-        });
+test.describe("without a controlling service worker", () => {
+  // With a controlling worker the app shows notifications through it (Android Chrome forbids
+  // the constructor), which this page-level stub cannot record; the worker path has unit tests.
+  test.use({ serviceWorkers: "block" });
+  test("a permitted Web Notification opens the task when clicked", async ({ page }) => {
+    await page.addInitScript(() => {
+      const recorded: RecordedNotification[] = [];
+      class RecordingNotification extends EventTarget {
+        static permission = "granted";
+        static requestPermission = async () => "granted";
+        onclick: (() => void) | null = null;
+        constructor(title: string, options: NotificationOptions = {}) {
+          super();
+          recorded.push({
+            title,
+            ...(options.body ? { body: options.body } : {}),
+            ...(options.tag ? { tag: options.tag } : {}),
+            click: () => this.onclick?.(),
+          });
+        }
+        close() {}
       }
-      close() {}
-    }
-    Object.assign(window, { Notification: RecordingNotification, recordedNotifications: recorded });
-  });
-  const url = await addReminderTask(page);
-  // Permission is already granted, so saving a reminder does not offer notifications.
-  await expect(page.getByText("Get a notification when reminders are due?")).toHaveCount(0);
-  expect(await fireTomorrowAtFive(page)).toBe(1);
-  const notifications = () =>
-    page.evaluate(() =>
+      Object.assign(window, {
+        Notification: RecordingNotification,
+        recordedNotifications: recorded,
+      });
+    });
+    const url = await addReminderTask(page);
+    // Permission is already granted, so saving a reminder does not offer notifications.
+    await expect(page.getByText("Get a notification when reminders are due?")).toHaveCount(0);
+    expect(await fireTomorrowAtFive(page)).toBe(1);
+    const notifications = () =>
+      page.evaluate(() =>
+        (
+          window as unknown as { recordedNotifications: RecordedNotification[] }
+        ).recordedNotifications.map(({ title, body, tag }) => ({ title, body, tag })),
+      );
+    expect(await notifications()).toEqual([
+      { title: "Call mum", body: "Due today 17:00", tag: expect.stringContaining(url) },
+    ]);
+    await expect(reminderToast(page)).toBeVisible();
+    await page.evaluate(() =>
       (
         window as unknown as { recordedNotifications: RecordedNotification[] }
-      ).recordedNotifications.map(({ title, body, tag }) => ({ title, body, tag })),
+      ).recordedNotifications[0]?.click(),
     );
-  expect(await notifications()).toEqual([
-    { title: "Call mum", body: "Due today 17:00", tag: expect.stringContaining(url) },
-  ]);
-  await expect(reminderToast(page)).toBeVisible();
-  await page.evaluate(() =>
-    (
-      window as unknown as { recordedNotifications: RecordedNotification[] }
-    ).recordedNotifications[0]?.click(),
-  );
-  await expect(
-    page.getByRole("region", { name: "Task details: Call mum", exact: true }),
-  ).toBeVisible();
-  expect(new URL(page.url()).searchParams.get("task")).toBe(encodeRef(url));
+    await expect(
+      page.getByRole("region", { name: "Task details: Call mum", exact: true }),
+    ).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("task")).toBe(encodeRef(url));
+  });
 });
 
 test("saving a reminder offers notifications once, without prompting on load", async ({ page }) => {

@@ -6,7 +6,13 @@
     // CI splits the tests across runners with SUITE_TEST_SHARD=<index>/<count>; it is part
     // of the hash, and each shard's blob report is an output so a cache hit restores it
     // for the merged coverage check.
+    //
+    // The tests import the Suite's sources and its dependencies' dist, never its own Next
+    // build, so they wait only for the dependencies' builds (`^build`). The gate then runs
+    // the Suite's build and typecheck once, in parallel with the test shards, instead of
+    // before each of them; `pnpm run gate` still runs all three tasks.
     "test": {
+      "dependsOn": ["^build"],
       "env": ["SUITE_TEST_SHARD"],
       "outputs": [".vitest-reports/**"]
     }

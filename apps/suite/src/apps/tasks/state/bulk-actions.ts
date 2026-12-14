@@ -222,6 +222,7 @@ export function deleteTasks(
   const deletes = pendingDeletes(tasks.cache);
   const toastId = crypto.randomUUID();
   const committing: { view: TaskView; item: StoredTask }[] = [];
+  let batch: Promise<void> | undefined;
   const commit = async (entries: typeof committing) => {
     const refreshed = options.completedOnly ? await tasks.cache.refreshCompletedDeletion() : [];
     const fresh = new Map(refreshed?.map((view) => [view.url, view]));
@@ -284,11 +285,15 @@ export function deleteTasks(
         () => tasks.cache.hideTask(view.url, true),
         () => {
           committing.push({ view, item });
-          if (committing.length === 1)
+          // One batch for every row finished together; each row's commit returns its promise.
+          batch ??= new Promise<void>((resolve) =>
             queueMicrotask(() => {
+              batch = undefined;
               toast.dismiss(toastId);
-              void commit(committing.splice(0));
-            });
+              resolve(commit(committing.splice(0)));
+            }),
+          );
+          return batch;
         },
         () => tasks.cache.hideTask(view.url, false),
       )

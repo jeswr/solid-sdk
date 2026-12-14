@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { CodeProvider } from "./CodeProvider.js";
 import { CodeRequestCancelledError } from "./CodeRequestCancelledError.js";
+import { ensureDisposeSymbols } from "./disposeSymbols.js";
 
 const authorizationWindowName = "oidcAuthentication";
 const onlyOnce = { once: true };
@@ -8,8 +9,8 @@ const html = `
 <style>
 </style>
 <form>
-    <dialog part="new dialog" closedby="none">
-        <p part="new text">
+    <dialog part="new dialog" closedby="none" aria-labelledby="new-text">
+        <p id="new-text" part="new text">
             <slot name="new-text">User interaction needed to launch authorization code flow in new window.</slot>
         </p>
         <button part="new open button" value="open">
@@ -19,8 +20,8 @@ const html = `
             <slot name="new-cancel">Cancel</slot>
         </button>
     </dialog>
-    <dialog part="switch dialog" closedby="none">
-        <p part="switch text"> 
+    <dialog part="switch dialog" closedby="none" aria-labelledby="switch-text">
+        <p id="switch-text" part="switch text">
             <slot name="switch-text">There is an ongoing authorization code flow in another window.</slot>
         </p>
         <button part="switch open button" value="focus">
@@ -132,6 +133,7 @@ export class AuthorizationCodeFlow extends HTMLElement implements CodeProvider {
 
   /** @ignore */
   connectedCallback() {
+    if (this.#newModal) return;
     const template = this.ownerDocument.createElement("template");
     template.innerHTML = html;
 
@@ -179,6 +181,7 @@ export class AuthorizationCodeFlow extends HTMLElement implements CodeProvider {
 
     return await navigator.locks.request("AuthorizationCodeFlow.getCode", { signal }, async () => {
       signal.throwIfAborted();
+      if (!this.#newModal) throw new Error("AuthorizationCodeFlow has not connected");
       this.#authorizationUri = authorizationUri;
       const { promise, reject, resolve } = Promise.withResolvers<string>();
       const view = this.ownerDocument.defaultView;
@@ -214,12 +217,10 @@ export class AuthorizationCodeFlow extends HTMLElement implements CodeProvider {
       view?.addEventListener("message", onMessage);
 
       this.#openAuthorizationWindow();
-      if (this.#authorizationWindow === null) {
-        this.#interactionNeeded();
-      }
 
       const value = await promise;
       // Cleanup is complete under the lock; later disposal must not affect another flow.
+      ensureDisposeSymbols();
       return { value, [Symbol.dispose]() {} };
     });
   }
@@ -248,16 +249,19 @@ export class AuthorizationCodeFlow extends HTMLElement implements CodeProvider {
     }
   }
 
-  #interactionNeeded() {
-    this.#switchModal.close();
-    this.#newModal.showModal();
-  }
-
   #openAuthorizationWindow() {
-    this.#authorizationWindow = open(this.#authorizationUri, authorizationWindowName);
-    if (this.#authorizationWindow === null) return;
-    this.#newModal.close();
-    this.#switchModal.showModal();
+    try {
+      this.#authorizationWindow = open(this.#authorizationUri, authorizationWindowName);
+      if (this.#authorizationWindow === null) {
+        this.#switchModal.close();
+        this.#newModal.showModal();
+      } else {
+        this.#newModal.close();
+        this.#switchModal.showModal();
+      }
+    } catch (error) {
+      this.#cancelCodeRequest?.(error);
+    }
   }
 }
 

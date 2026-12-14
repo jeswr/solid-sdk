@@ -353,9 +353,12 @@ it.each([
         reject = no;
       }),
   );
+  const old = document.querySelector('.class-head input') as HTMLInputElement;
   picker.value = '2';
   picker.dispatchEvent(new dom.window.Event('change'));
-  (document.querySelector('.class-head input') as HTMLInputElement).click();
+  old.click();
+  expect(document.querySelector('#classes')?.childElementCount).toBe(0);
+  expect(document.querySelector('#webid')?.textContent).not.toContain('Personal');
   expect(approve.disabled).toBe(true);
   picker.value = '1';
   picker.dispatchEvent(new dom.window.Event('change'));
@@ -371,12 +374,15 @@ it.each([
 it('keeps sharing disabled after a failed account load, including changes to old controls', async () => {
   const { document, picker, approve, all } = await mount();
   send.mockRejectedValueOnce(new Error('Load failed'));
+  const old = document.querySelector('.class-head input') as HTMLInputElement;
   picker.value = '2';
   picker.dispatchEvent(new dom.window.Event('change'));
   await vi.waitFor(() =>
     expect(document.querySelector('#error')?.textContent).toContain('Could not load'),
   );
-  (document.querySelector('.class-head input') as HTMLInputElement).click();
+  old.click();
+  expect(document.querySelector('#classes')?.childElementCount).toBe(0);
+  expect(document.querySelector('#webid')?.textContent).not.toContain('Personal');
   expect(approve.disabled).toBe(true);
   expect(all.disabled).toBe(true);
   picker.value = '1';

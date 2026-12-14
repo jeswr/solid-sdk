@@ -8,6 +8,7 @@ import {
   podScopedUrl,
 } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
+import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
 import { createNameComparator, type LibraryAlbum, type LibraryTrack } from "../library";
 import {
   DataFactory,
@@ -58,8 +59,20 @@ export type ReportMusicFailure = (failure: MusicReadFailure) => void;
 export const musicRoot = (storage: string): string =>
   new URL("music/", normalizePodBase(storage)).href;
 
-export async function provision(fetch: typeof globalThis.fetch, storage: string): Promise<void> {
+/** The trusted session's owner and mode, for the owner-only check on provisioned containers. */
+export type MusicOwner = Pick<ContainerOwner, "webId" | "mode">;
+/**
+ * Create absent containers. Each container this call creates is sealed owner-only and each
+ * existing one is verified, so library and listening history are never written into a
+ * container that is not the owner's alone.
+ */
+export async function provision(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  owner: MusicOwner,
+): Promise<void> {
   const root = normalizePodBase(storage);
+  const requirePrivate = privateContainerCheck({ ...owner, fetch, storageUrl: root }, "Music");
   const scoped = createPodScopedFetch(root, { fetch, maxRedirects: 0 });
   for (const path of [
     "music/",
@@ -81,6 +94,7 @@ export async function provision(fetch: typeof globalThis.fetch, storage: string)
     });
     if (!response.ok && response.status !== 412)
       throw new MusicWriteError(response.status, response.headers.get("etag"));
+    await requirePrivate(new URL(path, root).href, response.ok);
   }
 }
 

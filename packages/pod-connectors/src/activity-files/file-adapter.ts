@@ -244,6 +244,7 @@ export function createActivityFilesAdapter(
           budget.warn("no-activities-in-file");
           return;
         }
+        /* v8 ignore next -- @preserve: both parsers set format on every activity they create */
         const format = activities[0]?.format ?? (fit ? "fit" : "xml");
         const origin = await originIri(name, hash);
         // Stored at most once per file, and only when an activity links it.
@@ -301,6 +302,7 @@ export function createActivityFilesAdapter(
                     budget.warn("unsafe-archive-path");
                     return;
                   }
+                  /* v8 ignore next -- @preserve: readZip enforces the same per-file cap before the sink sees the bytes */
                   if (!bytes) {
                     skipped++;
                     budget.warn("file-byte-cap-exceeded");

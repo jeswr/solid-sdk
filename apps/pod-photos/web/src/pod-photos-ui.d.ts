@@ -6,7 +6,7 @@
 // its own package, against its own node_modules). So we declare ONLY the public
 // surface the host imports — kept in lock-step with the real signatures in
 // ../src/ui/PhotoGallery.tsx and ../src/pod/type-index.ts + ../src/photos/vocab.ts (and
-// guarded-fetch's `podScopedUrl`, which the library re-exports).
+// the guarded-fetch URL helpers re-exported by the library).
 // If any of those signatures change, update this declaration in the SAME change
 // (the skill/maintenance rule).
 
@@ -60,6 +60,9 @@ declare module "@jeswr/pod-photos" {
     locate(classIri: string): RegisteredLocation[];
   }
 
+  /** Canonical slash-terminated container URL without a query or fragment. */
+  export function normalizePodBase(base: string): string;
+
   /**
    * guarded-fetch's pod-scope filter: the canonical URL when `url` is `base` or below it (same
    * HTTP(S) origin, segment-boundary path prefix after dot segments are resolved, no userinfo,
@@ -78,5 +81,6 @@ declare module "@jeswr/pod-photos" {
   export function freshRdf(
     url: string,
     fetchImpl?: typeof fetch,
+    signal?: AbortSignal,
   ): Promise<{ dataset: DatasetCore; etag: string | null }>;
 }

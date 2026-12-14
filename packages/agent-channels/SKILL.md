@@ -5,13 +5,19 @@ description: Use when working on the channel bindings and carriage profiles surf
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # @jeswr/agent-channels
 
 Read agent DESIGN §2–3 and the package README before changing behavior. A-005
 implements the contracts, shared legacy message/adapter shapes, frozen carriage
 profiles, capability RDF, guarded origins and the in-memory direct test binding.
-Provider modules remain reserved for their individual tasks.
+Slack, Bluesky, Telegram and iMessage/SMS use injected, fixture-tested adapters.
+Keep network transport and DNS explicit. Keep all socket, SQLite and local dispatch
+implementations outside this package. Preserve Slack's separate app grant, history
+checkpoints and positive-evidence lookup, Bluesky's PDS pin and UTF-8 facet offsets,
+Telegram's private owner turn sink and UTF-16 link offsets, and the Mac-only gate and
+keyed handle hashes. See the README for the supported row and dispatch contracts.
 
 A-025 implements `./graph-teams` (`createGraphTeamsReader`, `ORIGINS`) and the
 executor-only `./graph-teams/send` (`createGraphTeamsSend`). Ingest uses Graph-only
@@ -39,8 +45,8 @@ structurally valid A2A message/task acknowledgement or completed MCP tool result
 delivery; `{}`, partial or malformed results stay uncertain. Snapshot the send grant once
 per attempt and present only the snapshot. MCP checks discovery and the tool list before the call, requires the grant's
 `resource` to equal the pinned endpoint before any request (TR-7), and fences every
-request; only `tools/call` is dispatch. Previews use `withSignedMessage` (the executor's
-layout) with the endpoint as the human text. The response bound is the transport's. Keep
+request; only `tools/call` is dispatch. Previews put the endpoint first with `withDestination`, then the signed message
+(`signedMessage`), the executor's layout. The response bound is the transport's. Keep
 `lookup`/`idempotentResend` absent unless the reference gains an idempotency
 guarantee.
 
@@ -54,15 +60,19 @@ Preserve visible text and whitespace; refuse invisible characters via `previewTe
 Parsers are closed-world (`exactKeys`): any field the renderer doesn't write refuses.
 MIME previews are `To: <header>\nSubject: <header>\n\n<decoded text/plain including
 footer>`; normalize only the decoded body's CRLF to LF, require the HTML alternative to
-equal `renderHtml(plain, carrier)` and refuse extra headers. Matrix uses content.body;
+equal `renderHtml(plain, carrier)` and refuse extra headers. Every preview whose wire names a destination (Matrix roomId and txnId, Teams account and
+chat, Discord channel, Mastodon instance and account, A2A/MCP endpoint) starts with
+`withDestination`: `Where it is sent:`, one `<label>: <identifier>` line each, a blank line.
+Matrix uses content.body;
 Teams uses its single card TextBlock and requires the matching HTML body; Mastodon uses
 request.status; Discord joins content and its embed footer with LF. Whenever the wire
 delivers the signed envelope (email, Teams, native Matrix), append it with
 `withSignedMessage`, which puts the one-line signed JSON first, refuses human text that
-contains a preview heading, and refuses previews over the 16384-character record limit. Direct carries only a native signed envelope and previews as the
-signed message's canonical JSON. Slack and
-other reserved send scaffolds must implement wire-derived visible previews when
-they acquire send capability. Executor refusal is preview-mismatch (including parse
+contains a preview heading, and refuses previews over the 16384-character record limit.
+Footer-only text is heading-checked with `assertNoHeading`. Direct carries only a native signed envelope and previews as the
+signed message's canonical JSON. Slack previews show the signed copy and human text
+after the destination. Bluesky, Telegram and Messages keep signed evidence local.
+Executor refusal is preview-mismatch (including parse
 failures), audited like wire-mismatch before authority or credential work.
 
 Never use live providers or credentials in tests. Fakes belong in `./testing`;

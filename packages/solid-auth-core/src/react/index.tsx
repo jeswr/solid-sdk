@@ -100,29 +100,16 @@ export function SessionProvider(props: SessionProviderProps): ReactNode {
   useEffect(() => {
     let disposed = false;
     // Mirror EVERY core session change (incl. ones initiated outside React).
-    const unsubscribe = auth.onSessionChange(({ webId: current }) => {
+    const update = (current: string | null) => {
       if (disposed) return;
       setWebId(current);
       setStatus(current !== null ? "authenticated" : "unauthenticated");
-    });
-    // SILENT RESTORE ON LOAD. The core single-flights concurrent restores, so a
-    // StrictMode double-mount shares one attempt. restore() is fail-closed
-    // (never throws; any failure = { outcome: "login" }), but guard anyway so a
-    // fake-auth test double that throws still lands on the login prompt.
-    void auth
-      .restore()
-      .catch((): { outcome: "login" } => ({ outcome: "login" }))
-      .then((outcome) => {
-        if (disposed) return;
-        if (outcome.outcome === "restored") {
-          setWebId(outcome.webId);
-          setStatus("authenticated");
-        } else {
-          // Don't clobber a session a concurrent login already established.
-          setWebId((prev) => prev ?? auth.webId);
-          setStatus(auth.webId !== null ? "authenticated" : "unauthenticated");
-        }
-      });
+    };
+    const unsubscribe = auth.onSessionChange(({ webId }) => update(webId));
+    // A login or logout can run between restore settling and this continuation.
+    // Read both fields from the same live snapshot, even after a restore failure.
+    const sync = () => update(auth.webId);
+    void auth.restore().then(sync, sync);
     return () => {
       disposed = true;
       unsubscribe();

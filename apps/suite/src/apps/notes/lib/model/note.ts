@@ -37,7 +37,10 @@ export interface NoteRevision extends Revision {
   title?: string | undefined;
 }
 export interface Note
-  extends Pick<PodDocument, "title" | "body" | "format" | "created" | "modified" | "creator"> {
+  extends Pick<
+    PodDocument,
+    "title" | "body" | "format" | "created" | "modified" | "creator" | "instanceId"
+  > {
   revisions: NoteRevision[];
   url: string;
   labels: string[];

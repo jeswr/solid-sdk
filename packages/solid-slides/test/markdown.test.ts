@@ -10,6 +10,16 @@ import {
 } from "../src/markdown.js";
 
 describe("Markdown interchange", () => {
+  it("keeps headings after the notes marker in speaker notes", () => {
+    expect(deckFromMarkdown("Text\n???\n# Notes").slides[0]).toMatchObject({
+      title: "",
+      body: "Text",
+      notes: "# Notes",
+    });
+  });
+  it("infers a title after an invalid metadata comment", () => {
+    expect(deckFromMarkdown("<!-- solid-slides % -->\n# Demo").name).toBe("Demo");
+  });
   it("supports a front-matter-free title and both notes conventions", () => {
     const result = deckFromMarkdown(
       "# Hello\r\nSubtitle\r\n???\r\nWelcome\r\n---\r\n# Next\r\nBody\r\nNote: Remember\r\nMore",

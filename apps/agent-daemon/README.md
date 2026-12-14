@@ -458,7 +458,10 @@ The projector can use the daemon's `sign` callback or be configured with
 decision before returning the release for rendering. Persist and return the exact
 entry the executor reads. `createDaemonOutboxProjector` uses the executor's projector
 with `summarizeGateDecision`. The approval text starts with the gate's one-line
-summary under `What the gate decided:`, followed by the channel's exact wire preview.
+summary under `What the gate decided:`, followed by the channel's exact wire preview,
+which starts with the provider-side destination the wire names (Matrix room, Teams chat,
+Discord channel, Mastodon instance, A2A/MCP endpoint) under `Where it is sent:`. The gate
+summary names the recipient agent; this section names where the provider delivers it.
 The summary shows the message kind and available operation, recipient actor, purpose,
 and content digests from the signed payload. A different claimed party appears as
 `onBehalfOf`. Every summary field comes from the compact JWS payload, never from the
@@ -485,8 +488,9 @@ requires a new proposal. The gate checkpoints the release attempt before signing
 so a crash between signing and the authorized receipt leaves an `indeterminate` stop
 in the gate ledger and a `checking` receipt on disk.
 
-Older entries with a wire-only preview or an outdated gate summary are refused with
-`preview-mismatch` before provider lookup. Any `attempting` or `uncertain` transmission
+Older entries with a wire-only preview, an outdated gate summary or a channel preview
+from before the destination section are refused with `preview-mismatch` (Discord:
+`wire-mismatch`) before provider lookup, and are never sent under the old digest. Any `attempting` or `uncertain` transmission
 record remains unresolved. Establish whether the old attempt delivered before
 re-proposing the same action. Use a new proposal ID and ask the owner to approve its
 new digest. Existing transmission records retain the terms digest for their original
@@ -540,8 +544,8 @@ const mcp = createMcpSend({
 
 The peer is chosen by the signed `to.actor`; content, agent cards and responses never
 supply an endpoint. The transport cancels a response past its byte bound (64 KiB by
-default). The approval preview is the signed message followed by the pinned endpoint in
-the executor's human-text section, so projection accepts it.
+default). The approval preview shows the pinned endpoint first (`Where it is sent:`),
+then the signed message, so the owner approves where it goes and exactly what is sent.
 HTTP status, A2A task state and MCP `isError` carry no verdict (TR-8).
 `createCarriageReplies` passes a response that declares a signed copy to
 `gate.receiveCarriage` as `a2a-result` or `mcp-result` carriage, with

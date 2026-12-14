@@ -19,6 +19,12 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
+// Dismissal offers Undo through a toast: capture it to press its action.
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast: vi.fn(),
+}));
+const { toast } = await import("@jeswr/suite-ui");
 const { Invitations } = await import("../src/apps/chat/components/invitations");
 
 const ROOT = "https://alice.example/";
@@ -63,6 +69,7 @@ function Controls() {
     null,
     h("button", { onClick: invalidate }, "Revision"),
     h("button", { onClick: () => actions.join(ROOM) }, "Join test room"),
+    h("button", { onClick: () => actions.leave(ROOM) }, "Leave test room"),
   );
 }
 const requireUi = createRequire(
@@ -553,4 +560,139 @@ it("places Dismiss all after the revealed rows it covers", async () => {
   const all = button(view.host, "Dismiss all 25 invitations");
   const last = Array.from(view.host.querySelectorAll("li")).at(-1) as HTMLElement;
   expect(last.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("keys a dismissal by the room's inbox items, so a later Offer shows the row again", async () => {
+  let now = 100_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const first = `${ROOT}inbox/1.ttl`;
+  const read = vi.mocked(ChatClient.prototype.invitations).mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [first] },
+  });
+  const view = await mount(content());
+  await click(button(view.host, "Dismiss"));
+  expect(view.host.querySelector("li")).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([first]);
+  // The same Offer stays dismissed on the next scan.
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(view.host.querySelector("li")).toBeNull();
+  // A new Offer for the room (sst-ndcw F8) brings the row back.
+  read.mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [`${ROOT}inbox/2.ttl`, first] },
+  });
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(view.host.querySelector("a")?.textContent).toBe("Book club");
+});
+
+it("offers Undo after a dismissal, which restores the row and forgets the stored key", async () => {
+  vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(
+    scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+  );
+  const view = await mount(content());
+  vi.mocked(toast).mockClear();
+  await click(button(view.host, "Dismiss"));
+  expect(view.host.querySelector("li")).toBeNull();
+  const [message, options] = vi.mocked(toast).mock.calls[0] ?? [];
+  expect(message).toBe("Invitation dismissed");
+  const action = (options as { action: { label: string; onClick(): void } }).action;
+  expect(action.label).toBe("Undo");
+  await act(() => action.onClick());
+  expect(view.host.querySelector("a")?.textContent).toBe("Book club");
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([]);
+});
+
+it("migrates a legacy room-URL dismissal to the room's current inbox items", async () => {
+  let now = 100_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  // Stored before dismissals were keyed by inbox items: the room URL itself.
+  localStorage.setItem(key(ME), JSON.stringify({ version: 1, accountId: ME, ids: [ROOM] }));
+  const first = `${ROOT}inbox/1.ttl`;
+  const read = vi.mocked(ChatClient.prototype.invitations).mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [first] },
+  });
+  const view = await mount(content());
+  // The row stays dismissed and the stored URL becomes the item key it stood for.
+  expect(view.host.querySelector("li")).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([first]);
+  // An Offer that arrives after the migration shows the row again.
+  read.mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [`${ROOT}inbox/2.ttl`, first] },
+  });
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(view.host.querySelector("a")?.textContent).toBe("Book club");
+});
+
+it("says when the inbox refused the read, instead of an empty panel (sst-8z7s)", async () => {
+  const { RdfFetchError } = await import("@jeswr/fetch-rdf");
+  const read = vi
+    .mocked(ChatClient.prototype.invitations)
+    .mockRejectedValueOnce(new RdfFetchError("Unauthorized", { status: 401 }));
+  const view = await mount(content());
+  expect(view.host.textContent).toContain(
+    "Couldn't load invitations: sign in again to read your inbox.",
+  );
+  await view.unmount();
+  read.mockRejectedValueOnce(new RdfFetchError("Forbidden", { status: 403 }));
+  const forbidden = await mount(content());
+  expect(forbidden.host.textContent).toContain(
+    "Couldn't load invitations: this account isn't allowed to read its inbox.",
+  );
+  // Retry reads again; an inbox that is readable now shows its rows.
+  read.mockResolvedValue(scan([{ room: ROOM, actor: SENDER, name: "Book club" }]));
+  await click(button(forbidden.host, "Retry invitations"));
+  expect(forbidden.host.querySelector("a")?.textContent).toBe("Book club");
+});
+
+it("dismisses the old invitations to a room the user leaves, and a later Offer shows again (F18)", async () => {
+  let now = 100_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  vi.spyOn(ChatClient.prototype, "leave").mockResolvedValue();
+  const first = `${ROOT}inbox/1.ttl`;
+  // Joined: the scan lists nothing for the room.
+  const read = vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(scan([]));
+  const view = await mount(content());
+  await click(button(view.host, "Leave test room"));
+  expect(ChatClient.prototype.leave).toHaveBeenCalledWith(ROOM);
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([ROOM]);
+  // Left: the scan lists the earlier Offer again, which stays hidden and is keyed by its item.
+  read.mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [first] },
+  });
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(view.host.querySelector("li")).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([first]);
+  // A new Offer after leaving shows the room again.
+  read.mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [`${ROOT}inbox/2.ttl`, first] },
+  });
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(view.host.querySelector("a")?.textContent).toBe("Book club");
+});
+
+it("hides a left room's invitations in open panels even when storage writes are blocked", async () => {
+  vi.spyOn(ChatClient.prototype, "leave").mockResolvedValue();
+  vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(
+    scan([{ room: ROOM, actor: SENDER }]),
+  );
+  vi.spyOn(Object.getPrototypeOf(localStorage), "setItem").mockImplementation(() => {
+    throw new Error("Denied");
+  });
+  const view = await mount(content());
+  expect(view.host.querySelector("li")).not.toBeNull();
+  await click(button(view.host, "Leave test room"));
+  expect(view.host.querySelector("li")).toBeNull();
 });

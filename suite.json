@@ -61,7 +61,7 @@
     "@jeswr/solid-memory",
     "@jeswr/solid-money",
     "@jeswr/solid-odrl",
-    "solid-offline",
+    "@jeswr/solid-offline",
     "@jeswr/solid-openid-client",
     "@jeswr/solid-pod-guard",
     "@jeswr/solid-publish",
@@ -89,6 +89,7 @@
     "@jeswr/pkg-health",
     "@jeswr/mcp-oauth",
     "@jeswr/agent-session-capture",
+    "@jeswr/suite-ui",
     "@jeswr/suite-vocab",
     "@jeswr/pod-connectors",
     "@jeswr/pod-media-loader",
@@ -253,6 +254,11 @@
     {
       "slug": "errand-model-proxy",
       "name": "@jeswr/app-errand-model-proxy",
+      "kind": "application"
+    },
+    {
+      "slug": "suite",
+      "name": "@jeswr/app-suite",
       "kind": "application"
     }
   ],

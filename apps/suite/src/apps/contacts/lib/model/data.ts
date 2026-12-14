@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { isHttpIri, safeHttpIri } from "@jeswr/rdf-serialize";
 import {
+  birthdayOrUndefined,
   Contact,
   type ContactAddress,
   ContactBook,
@@ -88,6 +89,8 @@ export function contactData(contact: Contact): ContactData {
   if (addresses.length) data.addresses = addresses;
   if (contact.note !== undefined) data.note = contact.note;
   if (contact.organization !== undefined) data.organization = contact.organization;
+  if (contact.birthday !== undefined) data.birthday = contact.birthday;
+  if (contact.photo !== undefined) data.photo = contact.photo;
   const webId = readWebId(contact);
   if (webId !== undefined) data.webId = webId;
   if (contact.created !== undefined) data.created = contact.created;
@@ -143,6 +146,9 @@ export function validateContact(data: ContactData): void {
     if (!/^(?:tel:)?\+?\d[\d(). -]*$/.test(phone)) throw new TypeError("Invalid phone.");
   }
   if (data.webId !== undefined) contactIdentifier(data.webId);
+  if (data.birthday !== undefined && birthdayOrUndefined(data.birthday) !== data.birthday)
+    throw new TypeError("Invalid birthday.");
+  if (data.photo !== undefined && !isHttpIri(data.photo)) throw new TypeError("Invalid photo.");
   if (data.created !== undefined && !Number.isFinite(data.created.getTime())) {
     throw new TypeError("Invalid creation date.");
   }
@@ -326,6 +332,11 @@ export function applyContact(contact: Contact, data: ContactData): void {
   contact.name = data.name;
   contact.note = data.note;
   contact.organization = data.organization;
+  // Write a birthday or photo only when it changed from the value the model can read: an
+  // unchanged save then leaves values the reader cannot show (a partial or zoned date, a
+  // literal or data: photo, extra values) and never narrows a date-time to a date (review M1).
+  if (contact.birthday !== data.birthday) contact.birthday = data.birthday;
+  if (contact.photo !== data.photo) contact.photo = data.photo;
 }
 
 /** Refuse deletion of source RDF outside the flat fields that the migration can reproduce. */

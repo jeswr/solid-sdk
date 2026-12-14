@@ -5,6 +5,7 @@ import { Store } from "n3";
 import { z } from "zod";
 import { canonicalJson, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import { EmbeddedCredentialNode } from "../model/evidence-item.js";
 import { NamedValuesNode } from "../model/named-values.js";
 import { type SigningKey, verifyCompact } from "./jws.js";
@@ -31,8 +32,8 @@ export const authorizationGrantSchema = z.strictObject({
   authorization_details: z.array(detail).length(2),
   mandate_id: z.string(),
   mandate_version: z.number().int().positive(),
-  validFrom: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  validFrom: isoDateTime(),
+  validUntil: isoDateTime(),
 });
 export type AuthorizationGrant = z.infer<typeof authorizationGrantSchema>;
 const actions = (policy: OwnerMandate["autonomous"]) =>
@@ -82,8 +83,8 @@ export class FictionalAuthorizationServer {
             .strictObject({
               issuer: z.string(),
               active: z.boolean(),
-              at: z.iso.datetime(),
-              validUntil: z.iso.datetime(),
+              at: isoDateTime(),
+              validUntil: isoDateTime(),
             })
             .safeParse(result.payload)
         : undefined;
@@ -123,7 +124,7 @@ export class FictionalAuthorizationServer {
         actor: z.string(),
         kid: z.string(),
         mandateDigest: z.string(),
-        validUntil: z.iso.datetime(),
+        validUntil: isoDateTime(),
       }),
       limits: DEFAULT_LIMITS,
       verifier: this.identity,

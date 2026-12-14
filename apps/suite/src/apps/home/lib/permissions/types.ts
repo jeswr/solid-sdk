@@ -65,6 +65,8 @@ export interface PermissionsSnapshot {
   failures: { url: string; reason: "forbidden" | "not-found" | "unreadable" | "unsupported" }[];
   warnings?: { url: string; reason: "condition-enforcement-unknown"; conditions: Subject[] }[];
   truncated: boolean;
+  /** The access records folder isn't proven owner-only, so its records were not used. */
+  recordsUntrusted?: boolean;
   summary: { apps: number; people: number; publicItems: number };
 }
 export interface GrantRecord {

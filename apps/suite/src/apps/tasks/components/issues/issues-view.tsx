@@ -30,9 +30,11 @@ import {
 } from "../../lib/issues/table";
 import { documentUrl } from "../../lib/model/rdf";
 import { useTasks } from "../../state/tasks-context";
+import { useViewSearch } from "../../state/view-search";
+import { NoTaskMatches } from "../view-search";
 import "./issues.css";
 
-const defaults: IssueFilters = { state: "open", assignee: "anyone", label: "", text: "" };
+const defaults: Omit<IssueFilters, "text"> = { state: "open", assignee: "anyone", label: "" };
 export function IssuesView({ trackerUrl }: { trackerUrl?: string }) {
   const tasks = useTasks(),
     params = useSearchParams(),
@@ -40,6 +42,8 @@ export function IssuesView({ trackerUrl }: { trackerUrl?: string }) {
   const pathname = useRoutePathname();
   const issuesStore = tasks.cache.store as IssuesTaskStore;
   const [filters, setFilters] = useState(defaults);
+  // The table's text filter is the view's in-view filter, so `f` focuses it (06-tasks §8).
+  const search = useViewSearch();
   const [sort, setSort] = useState<IssueColumn>("created");
   const [descending, setDescending] = useState(true);
   const [board, setBoard] = useState(false);
@@ -111,7 +115,7 @@ export function IssuesView({ trackerUrl }: { trackerUrl?: string }) {
     shown.flatMap((project) =>
       (tasks.tasks[project.url]?.items ?? []).map((item) => issueRow(item, project)),
     ),
-    filters,
+    { ...filters, text: search.query },
     tasks.webId,
     sort,
     descending,
@@ -314,10 +318,18 @@ export function IssuesView({ trackerUrl }: { trackerUrl?: string }) {
           </select>
         </label>
         <Input
+          ref={search.input}
+          type="search"
           aria-label="Filter issues"
-          placeholder="Search issues"
-          value={filters.text}
-          onChange={(event) => setFilters({ ...filters, text: event.target.value })}
+          placeholder="Filter issues (f)"
+          value={search.draft}
+          onChange={(event) => search.setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            search.clear();
+          }}
         />
         <Button variant="outline" aria-pressed={board} onClick={() => setBoard(!board)}>
           {board ? "Table" : "Board"}
@@ -326,6 +338,8 @@ export function IssuesView({ trackerUrl }: { trackerUrl?: string }) {
       <p role="status">{rows.length} issues</p>
       {loading ? (
         <LoadingSkeleton preset="list" />
+      ) : !rows.length && search.query ? (
+        <NoTaskMatches noun="issues" />
       ) : !rows.length ? (
         <p>{filters.state === "open" ? "No open issues" : "No issues match these filters"}</p>
       ) : board ? (

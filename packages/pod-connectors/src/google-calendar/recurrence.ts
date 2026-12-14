@@ -58,6 +58,7 @@ function localDateTime(value: string, timeZone: string): string {
       const parts = Object.fromEntries(
         formatter.formatToParts(instant).map(({ type, value }) => [type, value]),
       );
+      /* v8 ignore next -- @preserve: a formatter with year "numeric" always yields a year part */
       if (!parts.year) throw new RangeError("Missing calendar year");
       return `${parts.year.padStart(4, "0")}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
     };

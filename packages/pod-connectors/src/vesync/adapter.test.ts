@@ -12,6 +12,7 @@ import {
 import { LiteralFrom, OptionalAs } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { afterEach, expect, it, vi } from "vitest";
+import { RunBudget } from "../core/budget.js";
 import { runImport } from "../core/import-runner.js";
 import { createFetchPodWriter } from "../core/pod-writer.js";
 import {
@@ -21,7 +22,7 @@ import {
   TEST_PROFILE_DOC,
   TEST_WEBID,
 } from "../core/testing.js";
-import type { PodWriter } from "../core/types.js";
+import type { ImportContext, PodWriter } from "../core/types.js";
 import { PodThing } from "../core/vocab.js";
 import {
   createVeSyncAdapter,
@@ -459,4 +460,65 @@ it("keys sensor slugs by pod so one device is unlinkable across pods but stable 
   );
   const { createHash } = await import("node:crypto");
   expect(here).not.toBe(`vesync-${createHash("sha256").update(id).digest("hex")}`);
+});
+
+// AUTHORED-BY Claude Fable 5.2
+it("reads a numeric LV-PUR131S filter life as well as the object form", () => {
+  expect(measurements({ filterLife: 40, level: 2 }, "legacy")).toEqual([
+    { key: "fan", property: PROPERTY.FanSpeedLevel, value: 2 },
+    { key: "filter", property: PROPERTY.FilterLifeRemaining, value: 40 },
+  ]);
+  expect(measurements({ filterLife: "40" }, "legacy")).toEqual([]);
+});
+
+it("reports a fixed source error for a non-2xx VeSync answer and writes nothing", async () => {
+  const s = setup([devices[0]]);
+  s.api.mockImplementationOnce(
+    async () => new Response("provider detail: account@example.test", { status: 500 }),
+  );
+  const error = await s.run().catch((caught: unknown) => caught);
+  expect(error).toMatchObject({ name: "VeSyncSourceError", message: "VeSync reading failed." });
+  expect(s.pod.urls().some((url) => url.includes("environment/"))).toBe(false);
+});
+
+it("addresses a Core purifier by cid alone, defaulting its region and module", async () => {
+  const s = setup([{ cid: "synthetic-cid-only", deviceName: "Hall", deviceType: "Core300S" }]);
+  const report = await s.run();
+  expect(report.skipped ?? 0).toBe(0);
+  const status = s.api.mock.calls.find(([url]) => String(url) === VESYNC_API + BYPASS);
+  expect(JSON.parse(String(status?.[1]?.body))).toEqual({
+    cid: "synthetic-cid-only",
+    configModule: "WiFi",
+    deviceRegion: "US",
+    payload: { method: "getPurifierStatus", source: "APP", data: {} },
+  });
+  const slug = await sensorSlug("synthetic-cid-only", SCOPE);
+  const url = new URL(`integrations/vesync/${observationDocPath(slug, time)}`, TEST_POD_ROOT).href;
+  expect(parseObservations(url, s.pod.dataset(url))).toHaveLength(4);
+});
+
+it("refuses an empty per-sensor room label before writing the sensor", async () => {
+  const s = setup([devices[0]]);
+  const slug = await sensorSlug(devices[0]?.cid ?? "", SCOPE);
+  await expect(s.run(time, { room: { [slug]: "" } })).rejects.toThrow("Invalid room label.");
+  await expect(s.run(time, { room: " " })).rejects.toThrow("Invalid room label.");
+  expect(s.pod.urls().some((url) => url.includes("environment/"))).toBe(false);
+});
+
+it("runs without a caller signal and honours one that is already aborted", async () => {
+  const s = setup([]);
+  const context = (signal?: AbortSignal) =>
+    ({
+      api: s.api,
+      budget: new RunBudget("vesync"),
+      resolve: s.writer.resolve,
+      progress: () => {},
+      signal,
+    }) as unknown as ImportContext;
+  const adapter = createVeSyncAdapter({ now: () => new Date(time) });
+  await expect(adapter.import(context())).resolves.toEqual({ skipped: 0 });
+  expect(s.api).toHaveBeenCalledTimes(1);
+  const reason = new Error("stopped by the caller");
+  await expect(adapter.import(context(AbortSignal.abort(reason)))).rejects.toBe(reason);
+  expect(s.api).toHaveBeenCalledTimes(1);
 });

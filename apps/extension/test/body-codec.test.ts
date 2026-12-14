@@ -191,3 +191,16 @@ it.each([
     new Uint8Array(await new Response('body' in encoded ? encoded.body : null).arrayBuffer()),
   ).toEqual(bytes);
 });
+
+it('preserves the size-limit error and releases the reader when upstream cancellation rejects', async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2]));
+    },
+    cancel() {
+      return Promise.reject(new Error('source closed'));
+    },
+  });
+  await expect(readBodyBounded(body, 1, 'body too large')).rejects.toThrow('body too large');
+  expect(body.locked).toBe(false);
+});

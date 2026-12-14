@@ -12,7 +12,7 @@ import {
 import { type Category, categoryTree, MoneyIoError, monthKeys, type Transaction } from "../model";
 import { putBudget, readBudget, validateBudget } from "../model/budget";
 import { loadCategories } from "./categories";
-import { type MoneyClient, moneyRoot, storeOf } from "./container";
+import { ensureContainer, type MoneyClient, moneyRoot, storeOf } from "./container";
 import { allTransactions } from "./ledger";
 import { reconcileMutation } from "./mutations";
 import { storedMoney } from "./reports";
@@ -90,17 +90,7 @@ export async function saveBudgetAssignments(
         (emptyOnly && nonzero(current).length > 0)
       )
         throw new MoneyIoError(412);
-      const response = await client.fetch(new URL("budgets/", moneyRoot(client)), {
-        method: "PUT",
-        redirect: "error",
-        body: "",
-        headers: {
-          "if-none-match": "*",
-          "content-type": "text/turtle",
-          link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
-        },
-      });
-      if (!response.ok && response.status !== 412) throw new MoneyIoError(response.status);
+      await ensureContainer(client, "budgets/");
       putBudget(loaded.document, loaded.url, month, [
         ...current.filter((row) => !keys.has(keyOf(row))),
         ...changes,

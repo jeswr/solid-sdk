@@ -187,3 +187,16 @@ it("checks privacy for new trip and booking documents, failing before their cont
   ).rejects.toThrow("verify owner-only");
   expect(write).not.toHaveBeenCalled();
 });
+// sst-tyyj: an ACP pod works when the deployment supplies a trusted dialect.
+it("forwards a trusted ACP dialect to every seal and owner-only verification", async () => {
+  const { register } = await fixture();
+  const store = await openTripsStore(fetch, root, owner, false, { acpDialect: "ess" });
+  await store.initialise();
+  expect(vi.mocked(setGrants).mock.calls.length).toBeGreaterThan(0);
+  for (const [, , options] of vi.mocked(setGrants).mock.calls)
+    expect(options).toMatchObject({ implementation: "ess" });
+  expect(vi.mocked(checkOwnerOnly).mock.calls.length).toBeGreaterThan(0);
+  for (const [options] of vi.mocked(checkOwnerOnly).mock.calls)
+    expect(options).toMatchObject({ acpDialect: "ess" });
+  expect(register).toHaveBeenCalledOnce();
+});

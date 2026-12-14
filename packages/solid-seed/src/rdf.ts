@@ -28,7 +28,13 @@ function quadKey(value: Quad): string {
 }
 
 export function serializeRdf(quads: readonly Quad[], baseIri: string): Promise<string> {
-  const sorted = [...quads].sort((left, right) => quadKey(left).localeCompare(quadKey(right)));
+  if (quads.some((q) => q.graph.termType !== "DefaultGraph"))
+    throw new TypeError("Turtle cannot represent named graphs");
+  const sorted = [...quads].sort((left, right) => {
+    const a = quadKey(left);
+    const b = quadKey(right);
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
   return new Promise((resolve, reject) => {
     const writer = new Writer({ format: "text/turtle", baseIRI: baseIri });
     writer.addQuads(sorted);

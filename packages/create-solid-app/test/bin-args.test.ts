@@ -4,9 +4,25 @@
  * or a SECOND positional (extra app name) is rejected with a usage error rather than silently
  * ignored, and that `--help` wins even alongside an error.
  */
+import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseArgs } from "../bin.ts";
+import { isCli, parseArgs } from "../bin.ts";
 
+it("recognises the CLI through a linked executable", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "csa linked "));
+  try {
+    const link = join(dir, "create-solid-app");
+    await symlink(new URL("../bin.ts", import.meta.url), link);
+    expect(isCli(link)).toBe(true);
+    expect(isCli()).toBe(false);
+    expect(isCli(dir)).toBe(false);
+    expect(isCli(join(dir, "missing"))).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 describe("parseArgs", () => {
   it("parses an app name with default flags", () => {
     const a = parseArgs(["my-app"]);

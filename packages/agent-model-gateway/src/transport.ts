@@ -108,12 +108,13 @@ export function transport(options: GatewayOptions, config: Configuration) {
             signal: AbortSignal.timeout(config.timeoutMs),
           },
         );
-        if ((response.status === 429 || response.status >= 500) && retries < config.maxRetries) {
-          retries++;
+        if (!response.ok) {
           await response.body?.cancel();
+          if (retries >= config.maxRetries || (response.status !== 429 && response.status < 500))
+            throw new GatewayError();
+          retries++;
           continue;
         }
-        if (!response.ok) throw new GatewayError();
         const value = z
           .object({ usage: usageSchema })
           .passthrough()

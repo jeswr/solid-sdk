@@ -129,6 +129,7 @@ function pod() {
   });
   return {
     docs,
+    links,
     fetch,
     put,
     resource,
@@ -401,6 +402,8 @@ describe("revoking from the history", () => {
         alreadyGone: [FILE],
         copiesRemoved: [],
         stillHeld: [],
+        keptForOther: [],
+        endedForOther: [],
       });
       expect(await agentsOn(memory, FOLDER)).toEqual([OWNER]);
       expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
@@ -410,6 +413,232 @@ describe("revoking from the history", () => {
         "https://w3id.org/dpv#ConsentWithdrawn",
       ]);
     }
+  });
+
+  it("leaves a place another active approval gives the same recipient (sst-1ugk)", async () => {
+    const memory = pod();
+    const Grant2 = `${RECORDS}grant-2.ttl`;
+    const Receipt2 = `${RECORDS}receipt-3.ttl`;
+    memory.put(
+      RECORDS,
+      `${PREFIXES} <> a ldp:Container; ldp:contains <grant-1.ttl>, <receipt-1.ttl>, <receipt-2.ttl>, <grant-2.ttl>, <receipt-3.ttl>.`,
+    );
+    memory.put(
+      Grant2,
+      `${PREFIXES} <${Grant2}> a odrl:Agreement; odrl:assigner <${OWNER}>; odrl:assignee <${BOB}>;
+        odrl:permission [ a odrl:Permission; odrl:action odrl:write; odrl:target <${FILE}>; odrl:assignee <${BOB}> ];
+        accm:grantId "2"; dct:created "2026-11-02T09:00:00Z"^^xsd:dateTime.`,
+    );
+    memory.put(
+      Receipt2,
+      `${PREFIXES} <${Receipt2}> a dpv:ConsentRecord; dpv:hasDataSubject <${OWNER}>;
+        dpv:hasRecipient <${BOB}>; dpv:hasConsentStatus dpv:ConsentGiven; dpv:hasPurpose dpv:ServiceProvision;
+        accm:grantRef <${Grant2}>; dct:created "2026-11-02T09:00:00Z"^^xsd:dateTime.`,
+    );
+    const entries = (await readAccessHistory(memory.fetch, ROOT)).filter(isActiveGrant);
+    const first = entries.find((entry) => entry.grant.url === GRANT);
+    const second = entries.find((entry) => entry.grant.url === Grant2);
+    if (!first || !second) throw new Error("Expected both approvals");
+    const outcome = await revokeHistoryGrant(first, options(memory));
+    expect(outcome).toEqual({
+      removed: [FOLDER],
+      alreadyGone: [],
+      copiesRemoved: [],
+      stillHeld: [],
+      keptForOther: [FILE],
+      endedForOther: [],
+    });
+    expect(await agentsOn(memory, FILE)).toContain(BOB);
+    expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
+      NOW.toISOString(),
+    ]);
+    // Once the other approval is revoked as well, nothing relies on it and the access goes.
+    const last = await revokeHistoryGrant(second, options(memory));
+    expect(last.removed).toEqual([FILE]);
+    expect(last.keptForOther).toEqual([]);
+    expect(await agentsOn(memory, FILE)).not.toContain(BOB);
+  });
+
+  // PR 865 review: approvals only raise a role, so the place holds the strongest role any of
+  // them gave. Revoking keeps it only for another approval at least as strong; otherwise the
+  // role is removed in full, and revoking the other approval afterwards still succeeds.
+  describe.each([
+    ["editor", "viewer"],
+    ["viewer", "editor"],
+    ["viewer", "viewer"],
+    ["editor", "editor"],
+  ] as const)("first approval %s, second %s on the same place", (firstRole, secondRole) => {
+    const Grant2 = `${RECORDS}grant-2.ttl`;
+    const Receipt2 = `${RECORDS}receipt-3.ttl`;
+    const action = (role: string) => (role === "editor" ? "odrl:write" : "odrl:read");
+    function twoApprovals() {
+      const memory = pod();
+      memory.put(
+        RECORDS,
+        `${PREFIXES} <> a ldp:Container; ldp:contains <grant-1.ttl>, <receipt-1.ttl>, <grant-2.ttl>, <receipt-3.ttl>.`,
+      );
+      for (const [grant, receipt, id, role] of [
+        [GRANT, RECEIPT, "1", firstRole],
+        [Grant2, Receipt2, "2", secondRole],
+      ] as const) {
+        memory.put(
+          grant,
+          `${PREFIXES} <${grant}> a odrl:Agreement; odrl:assigner <${OWNER}>; odrl:assignee <${BOB}>;
+            odrl:permission [ a odrl:Permission; odrl:action ${action(role)}; odrl:target <${FILE}>; odrl:assignee <${BOB}> ];
+            accm:grantId "${id}"; dct:created "2026-11-0${id}T09:00:00Z"^^xsd:dateTime.`,
+        );
+        memory.put(
+          receipt,
+          `${PREFIXES} <${receipt}> a dpv:ConsentRecord; dpv:hasDataSubject <${OWNER}>;
+            dpv:hasRecipient <${BOB}>; dpv:hasConsentStatus dpv:ConsentGiven; dpv:hasPurpose dpv:ServiceProvision;
+            accm:grantRef <${grant}>; dct:created "2026-11-0${id}T09:00:00Z"^^xsd:dateTime.`,
+        );
+      }
+      const strongest = firstRole === "editor" || secondRole === "editor";
+      memory.put(
+        `${FILE}.acl`,
+        `${PREFIXES} ${ownerRule(FILE, false)} ${bobRule(FILE, false, strongest)}`,
+      );
+      return memory;
+    }
+    async function bobWrites(memory: ReturnType<typeof pod>) {
+      const body = memory.docs.get(`${FILE}.acl`)?.body ?? "";
+      const dataset = new Store([
+        ...(await parseRdf(body, "text/turtle", { baseIRI: `${FILE}.acl` })),
+      ]);
+      const acl = (name: string) => DataFactory.namedNode(`http://www.w3.org/ns/auth/acl#${name}`);
+      const bobRules = [...dataset.match(null, acl("agent"), DataFactory.namedNode(BOB))].map(
+        (quad) => quad.subject,
+      );
+      return bobRules.some((rule) => dataset.countQuads(rule, acl("mode"), acl("Write"), null) > 0);
+    }
+    const rank = { viewer: 0, editor: 1 } as const;
+
+    for (const order of ["first", "second"] as const) {
+      it(`revoking the ${order} approval, then the other`, async () => {
+        const memory = twoApprovals();
+        const entries = (await readAccessHistory(memory.fetch, ROOT)).filter(isActiveGrant);
+        const first = entries.find((entry) => entry.grant.url === GRANT);
+        const second = entries.find((entry) => entry.grant.url === Grant2);
+        if (!first || !second) throw new Error("Expected both approvals");
+        const [revoked, other] = order === "first" ? [first, second] : [second, first];
+        const [revokedRole, otherRole] =
+          order === "first" ? [firstRole, secondRole] : [secondRole, firstRole];
+        const writesBefore = await bobWrites(memory);
+        const outcome = await revokeHistoryGrant(revoked, options(memory));
+        if (rank[otherRole] >= rank[revokedRole]) {
+          // The other approval is at least as strong: Bob keeps exactly the role he had.
+          expect(outcome).toMatchObject({ removed: [], keptForOther: [FILE], endedForOther: [] });
+          expect(await agentsOn(memory, FILE)).toContain(BOB);
+          expect(await bobWrites(memory)).toBe(writesBefore);
+        } else {
+          // The other approval is weaker: never leave the stronger role behind.
+          expect(outcome).toMatchObject({
+            removed: [FILE],
+            keptForOther: [],
+            endedForOther: [FILE],
+          });
+          expect(await agentsOn(memory, FILE)).not.toContain(BOB);
+        }
+        expect(
+          await terms(memory, revoked.grant.url, "https://jeswr.org/ns/accm#revokedAt"),
+        ).toEqual([NOW.toISOString()]);
+        // Revoking the remaining approval always succeeds and leaves Bob nothing.
+        const last = await revokeHistoryGrant(other, options(memory));
+        expect(last.keptForOther).toEqual([]);
+        expect(last.endedForOther).toEqual([]);
+        expect(await agentsOn(memory, FILE)).not.toContain(BOB);
+        expect(await terms(memory, other.grant.url, "https://jeswr.org/ns/accm#revokedAt")).toEqual(
+          [NOW.toISOString()],
+        );
+      });
+    }
+  });
+
+  it("counts a 404 as gone only when the access document and folder listing agree (sst-67pi)", async () => {
+    const Notes = `${ROOT}notes/`;
+    // The file is deleted, so it answers 404 but still advertises its access document.
+    const deleted = (memory: ReturnType<typeof pod>) => {
+      memory.docs.delete(FILE);
+      const inner = memory.fetch.getMockImplementation() as typeof globalThis.fetch;
+      memory.fetch.mockImplementation(async (input, init = {}) =>
+        String(input) === FILE && init.method === "HEAD"
+          ? new Response(null, { status: 404, headers: { link: `<${FILE}.acl>; rel="acl"` } })
+          : inner(input, init),
+      );
+    };
+    const refused = async (memory: ReturnType<typeof pod>, entry: ActiveHistoryEntry) => {
+      const error = await revokeHistoryGrant(entry, options(memory)).catch((caught) => caught);
+      expect(error).toBeInstanceOf(HistoryRevokeError);
+      expect((error as HistoryRevokeError).gone).toEqual([]);
+      expect((error as HistoryRevokeError).failed.map((failure) => failure.url)).toEqual([FILE]);
+      expect(memory.writes()).not.toContain(GRANT);
+      expect(memory.writes()).not.toContain(RECEIPT);
+    };
+
+    // An orphan access document still answers, so the rule naming Bob may apply again.
+    let memory = pod();
+    let entry = await active(memory);
+    deleted(memory);
+    await refused(memory, entry);
+
+    // The folder above still lists it: a concealing 404, not a deletion.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    memory.put(Notes, `${PREFIXES} <> a ldp:Container; ldp:contains <plan.ttl>.`);
+    await refused(memory, entry);
+
+    // The folder above can't be read, so nothing corroborates the 404.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    memory.fail("GET", Notes, 403);
+    await refused(memory, entry);
+
+    // The folder above answers 404 to a read but its HEAD says it is there.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    memory.fail("GET", Notes, 404);
+    await refused(memory, entry);
+
+    // The access document can't be checked (500): not corroborated either.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.fail("HEAD", `${FILE}.acl`, 500);
+    await refused(memory, entry);
+
+    // Everything up to the storage root is gone: the root itself never counts as gone.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    memory.docs.delete(Notes);
+    memory.links.delete(Notes);
+    memory.fail("GET", ROOT, 404);
+    memory.fail("HEAD", ROOT, 404);
+    await refused(memory, entry);
+
+    // Access document gone and the folder no longer lists it: already revoked.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    expect((await revokeHistoryGrant(entry, options(memory))).alreadyGone).toEqual([FILE]);
+
+    // The whole folder was deleted too: corroborated by the storage root's listing.
+    memory = pod();
+    entry = await active(memory);
+    deleted(memory);
+    memory.docs.delete(`${FILE}.acl`);
+    memory.docs.delete(Notes);
+    memory.links.delete(Notes);
+    expect((await revokeHistoryGrant(entry, options(memory))).alreadyGone).toEqual([FILE]);
   });
 
   it("reports an unreadable place as not removed, removes the rest, and can be retried", async () => {
@@ -658,6 +887,8 @@ describe("revoking a folder approval whose rules were copied into items inside i
       alreadyGone: [],
       copiesRemoved: [Run],
       stillHeld: [],
+      keptForOther: [],
+      endedForOther: [],
     });
     expect((await agentsOn(memory, Run)).sort()).toEqual([CAROL, OWNER].sort());
     expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([

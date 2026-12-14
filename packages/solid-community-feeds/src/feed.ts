@@ -88,14 +88,27 @@ export class CommunityFeed {
     if (!matrix || !subscriptions.matrixRooms?.length) {
       return;
     }
-    for (const room of subscriptions.matrixRooms) {
+    const rooms = new Map<string, number | undefined>();
+    for (const room of new Set(subscriptions.matrixRooms)) {
       try {
         // Resolve the alias FIRST so the read marker can be looked up under the
         // resolved room id (which is also `thread.id`, what a caller persists),
         // falling back to the subscription string. This keeps unread counts
         // working whether the caller keyed by alias or room id.
         const roomId = await matrix.resolveAlias(room);
-        const seen = numericMarker(marker[roomId]) ?? numericMarker(marker[room]);
+        const previous = rooms.get(roomId);
+        const alias = numericMarker(marker[room]);
+        const latest =
+          previous !== undefined && alias !== undefined
+            ? Math.max(previous, alias)
+            : (previous ?? alias);
+        rooms.set(roomId, numericMarker(marker[roomId]) ?? latest);
+      } catch (err) {
+        errors.push(asFeedError("matrix", err));
+      }
+    }
+    for (const [roomId, seen] of rooms) {
+      try {
         const thread = await matrix.getRoomThread(roomId, {
           ...(subscriptions.matrixLimit !== undefined ? { limit: subscriptions.matrixLimit } : {}),
           ...(seen !== undefined ? { lastSeenTs: seen } : {}),
@@ -118,7 +131,7 @@ export class CommunityFeed {
     if (!discourse || !subscriptions.discourseTopicIds?.length) {
       return;
     }
-    for (const topicId of subscriptions.discourseTopicIds) {
+    for (const topicId of new Set(subscriptions.discourseTopicIds)) {
       try {
         const seenNum = numericMarker(marker[`discourse:t:${topicId}`]);
         threads.push(await discourse.getThread(topicId, seenNum));
@@ -146,6 +159,7 @@ export class CommunityFeed {
       const have = new Set(threads.map((t) => t.id));
       for (const t of latest) {
         if (!have.has(t.id)) {
+          have.add(t.id);
           threads.push(t);
         }
       }
@@ -162,11 +176,11 @@ export class CommunityFeed {
  * comparison false and report zero unread).
  */
 function numericMarker(value: string | undefined): number | undefined {
-  if (value === undefined) {
+  if (value === undefined || !/^\d+$/.test(value)) {
     return undefined;
   }
   const n = Number(value);
-  return Number.isFinite(n) && n >= 0 ? n : undefined;
+  return Number.isSafeInteger(n) ? n : undefined;
 }
 
 function asFeedError(source: "matrix" | "discourse", err: unknown): CommunityFeedError {

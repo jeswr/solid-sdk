@@ -556,6 +556,34 @@ describe("ScatterChart", () => {
   });
 });
 describe("TimelineChart", () => {
+  it("distinguishes colon-delimited lane and item IDs during keyboard navigation", () => {
+    const { container } = render(
+      <TimelineChart
+        title="Events"
+        now="2026-01-10"
+        lanes={[
+          {
+            id: "a:b",
+            label: "First",
+            items: [{ id: "c", start: "2026-01-01", label: "Morning" }],
+          },
+          {
+            id: "a",
+            label: "Second",
+            items: [{ id: "b:c", start: "2026-01-02", label: "Evening" }],
+          },
+        ]}
+      />,
+    );
+    const points = chartPoints(container);
+    const [first, second] = points;
+    if (!first || !second) throw new Error("Missing timeline points");
+    expect(points.filter((p) => p.tabIndex === 0)).toEqual([first]);
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(second);
+    expect(screen.getByRole("tooltip").textContent).toContain("Evening");
+  });
   it("applies an optional UTC formatter to axes, tooltip labels and all table bounds", () => {
     const formatX = (time: number) =>
       new Date(time).toLocaleDateString("en-GB", {
@@ -809,5 +837,33 @@ describe("Sparkline and StatTile", () => {
     expect(container.querySelector(".sc-delta-icon path")?.getAttribute("d")).toBeTruthy();
     expect(screen.getByText("Past week")).toBeTruthy();
     expect(screen.getByRole("img")).toBeTruthy();
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+// sst-hlka: overlap pruning applies to every x-axis; typical axes keep their middle labels.
+describe("x-axis labels at the default width", () => {
+  const axisLabels = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll(".sc-axis")).at(-1)?.querySelectorAll(":scope > text") ??
+    [];
+  it("keeps first, middle and last labels of a line chart", () => {
+    const points = Array.from({ length: 30 }, (_, i) => ({ x: i + 1, y: i % 7 }));
+    const { container } = render(
+      <LineChart title="Month" series={[{ id: "m", label: "Month", points }]} unit="" />,
+    );
+    expect(Array.from(axisLabels(container), (t) => t.textContent)).toEqual(["1", "15", "30"]);
+  });
+  it("keeps every nice tick of a scatter chart", () => {
+    const points = Array.from({ length: 11 }, (_, i) => ({ id: `${i}`, x: i * 10, y: i }));
+    const { container } = render(
+      <ScatterChart title="Spread" points={points} xLabel="X" yLabel="Y" />,
+    );
+    // Every nice tick (0, 50, 100 for this domain) plus the axis title; none is pruned.
+    expect(Array.from(axisLabels(container), (t) => t.textContent)).toEqual([
+      "0",
+      "50",
+      "100",
+      "X",
+    ]);
   });
 });

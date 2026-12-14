@@ -17,29 +17,51 @@ import {
 } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteFailures } from "../components/note-failures";
 import { ShareNote } from "../components/share-note";
-import { NoteMoveBlockedError } from "../lib/model/errors";
-import { type NoteColour, rekeyPreferences, togglePinned } from "../lib/model/prefs";
+import {
+  NoteMoveBlockedError,
+  NoteMoveCleanupError,
+  NoteMoveUncertainError,
+} from "../lib/model/errors";
+import {
+  forgetPreferences,
+  lendPreferences,
+  type NoteColour,
+  settlePreferences,
+  togglePinned,
+} from "../lib/model/prefs";
 import {
   createNotesStore,
   type NoteChanges,
   type NoteFailure,
   type StoredNote,
 } from "../lib/model/store";
+import {
+  type NoteChange,
+  projectNoteChanges,
+  TooManyQueuedChangesError,
+} from "../lib/offline/change-queue";
+import { notesSnapshotKey } from "../lib/offline/snapshot";
 import { discoverNoteShares } from "../lib/sharing";
 import { getPendingDrafts } from "./draft-registry";
 import { useNotesMutations } from "./mutations";
+import { useNotesOffline } from "./offline";
+import { useNotesOfflineChanges } from "./offline-changes";
 import { useNotesPreferences } from "./prefs";
 import { useNotes } from "./use-notes";
 
 function useNotesValue(session: PodSession) {
+  // Changes made offline follow this device's own saves of a note (see change-queue.ts).
+  const rebaseRef = useRef<(url: string, from: string, to: string | null) => void>(() => {});
   const store = useMemo(
     () =>
       createNotesStore({
         fetch: session.fetch,
         podRoot: session.storageUrl,
         webId: session.webId,
+        saved: (url, from, to) => rebaseRef.current(url, from, to),
       }),
     [session],
   );
@@ -51,15 +73,61 @@ function useNotesValue(session: PodSession) {
   const [shareRevision, setShareRevision] = useState(0);
   const [sharing, setSharing] = useState<StoredNote>();
   const [batchFailures, setBatchFailures] = useState<NoteFailure[]>([]);
-  const active = useNotes(store, { location: "active" });
-  const archived = useNotes(store, { location: "archived" });
-  const trashed = useNotes(store, { location: "trashed" });
+  const loadedActive = useNotes(store, { location: "active" });
+  const loadedArchived = useNotes(store, { location: "archived" });
+  const loadedTrashed = useNotes(store, { location: "trashed" });
   const refresh = useCallback(async () => {
-    await Promise.all([active.refresh(), archived.refresh(), trashed.refresh()]);
-  }, [active.refresh, archived.refresh, trashed.refresh]);
+    await Promise.all([loadedActive.refresh(), loadedArchived.refresh(), loadedTrashed.refresh()]);
+  }, [loadedActive.refresh, loadedArchived.refresh, loadedTrashed.refresh]);
   const mutations = useNotesMutations(store, refresh);
+  const createNow = async (
+    input: NoteChanges,
+    pinned: boolean,
+    value: NoteColour,
+    key?: string,
+  ): Promise<StoredNote> => {
+    const note = await mutations.create(input, key);
+    updatePrefs((prefs) => ({
+      ...prefs,
+      // Two tabs may adopt the same capture; pin it once.
+      pinned:
+        pinned && !prefs.pinned.includes(note.url) ? [...prefs.pinned, note.url] : prefs.pinned,
+      colours: { ...prefs.colours, [note.url]: value },
+    }));
+    return note;
+  };
+  const offline = useNotesOffline({
+    session,
+    store,
+    lists: { active: loadedActive, archived: loadedArchived, trashed: loadedTrashed },
+    create: createNow,
+    refresh,
+  });
+  const { active, archived, trashed } = offline.lists;
+  const connection = useConnectionState();
+  const changes = useNotesOfflineChanges({
+    webId: session.webId,
+    ready:
+      connection === "online" &&
+      loadedActive.data !== undefined &&
+      loadedActive.error === undefined &&
+      loadedArchived.error === undefined &&
+      loadedTrashed.error === undefined,
+    read: async (url) => {
+      // Save this device's own unsaved edit of the note first, so the change follows it.
+      const draft = pending.get(url);
+      if (draft) await pending.flush(draft.note, (...args) => store.save(...args)).catch(() => {});
+      return store.read(url);
+    },
+    apply: (note, change) => applyChange(note, change),
+    makeRoom: () => {
+      // The device copy can be read again from the pod; a change can't.
+      localStorage.removeItem(notesSnapshotKey(session.webId, session.storageUrl));
+    },
+  });
   const pending = getPendingDrafts(session.webId);
   const [, redrawDrafts] = useState(0);
+  rebaseRef.current = changes.rebase;
   useEffect(() => {
     const unsubscribe = pending.subscribe((_url, saved) => {
       redrawDrafts((value) => value + 1);
@@ -76,7 +144,10 @@ function useNotesValue(session: PodSession) {
     void pending.retry();
     return unsubscribe;
   }, [pending, store, refresh]);
+  // A capture already in the pod shows once, even before its queue entry is gone.
+  const sent = new Set(active.data?.map((note) => note.instanceId));
   const projected = mutations.project([
+    ...offline.queuedNotes.filter((_note, index) => !sent.has(offline.queued[index]?.id)),
     ...(active.data ?? []),
     ...(archived.data ?? []),
     ...(trashed.data ?? []),
@@ -86,17 +157,21 @@ function useNotesValue(session: PodSession) {
     .filter((entry) =>
       Object.values(store.containers).some((container) => isDirectChild(entry.note.url, container)),
     );
-  const notes = [
-    ...projected.filter((note) => !recovered.some((entry) => entry.note.url === note.url)),
-    ...recovered.map(({ note, draft }) => {
-      const current = projected.find((item) => item.url === note.url);
-      const freshPermission =
-        current?.readOnly !== undefined &&
-        current.localGeneration !== undefined &&
-        current.localGeneration > (note.localGeneration ?? -1);
-      return { ...note, ...draft, ...(freshPermission ? { readOnly: current.readOnly } : {}) };
-    }),
-  ];
+  // Changes made offline show on recovered drafts too (an editor's move made offline).
+  const notes = projectNoteChanges(
+    [
+      ...projected.filter((note) => !recovered.some((entry) => entry.note.url === note.url)),
+      ...recovered.map(({ note, draft }) => {
+        const current = projected.find((item) => item.url === note.url);
+        const freshPermission =
+          current?.readOnly !== undefined &&
+          current.localGeneration !== undefined &&
+          current.localGeneration > (note.localGeneration ?? -1);
+        return { ...note, ...draft, ...(freshPermission ? { readOnly: current.readOnly } : {}) };
+      }),
+    ],
+    changes.changes,
+  );
   const shareUrls = JSON.stringify(
     notes.filter((note) => note.etag !== null).map((note) => note.url),
   );
@@ -180,9 +255,55 @@ function useNotesValue(session: PodSession) {
     // Cards can act on a draft whose dialog has already unmounted. Finish that
     // writer before moving its URL, so it cannot recreate the old source later.
     const saved = await pending.flush(note, (...args) => store.save(...args));
-    const moved = await mutations[action](saved);
-    updatePrefs((value) => rekeyPreferences(value, note.url, moved.url));
+    // The pin and colour wait where the move puts the note before it starts, so a page that
+    // goes away before the move finishes keeps them. They are lent only to a name no note has:
+    // every list is loaded and none has a note there (a taken name gets a suffixed one). What
+    // such a name has is left over from a move that never finished, and is replaced.
+    const target = store.destinationOf(saved, action);
+    const lists = [active.data, archived.data, trashed.data];
+    const lent =
+      target !== undefined &&
+      lists.every((list) => list !== undefined && !list.some((item) => item.url === target))
+        ? target
+        : undefined;
+    if (lent) updatePrefs((value) => lendPreferences(value, note.url, lent));
+    let moved: StoredNote;
+    try {
+      moved = await mutations[action](saved);
+    } catch (error) {
+      // Nothing moved, unless the move can't be confirmed or its new copy couldn't be removed:
+      // that copy remains, wherever the move put it, and keeps what was lent.
+      const copy =
+        error instanceof NoteMoveUncertainError
+          ? error.destination
+          : error instanceof NoteMoveCleanupError
+            ? error.copy
+            : undefined;
+      if (lent)
+        updatePrefs((value) =>
+          copy === undefined
+            ? forgetPreferences(value, lent)
+            : settlePreferences(value, lent, copy),
+        );
+      throw error;
+    }
+    // What was lent is rebuilt from the source's current pin and colour, so a change made during
+    // the move (an unpin, a cleared colour) is kept; a name taken meanwhile sent the note
+    // elsewhere, and the name gets back what it had (nothing).
+    updatePrefs((value) =>
+      settlePreferences(lent ? forgetPreferences(value, lent) : value, note.url, moved.url),
+    );
     return moved;
+  };
+  /** Make one change kept on this device; label changes merge with the labels in the pod. */
+  const applyChange = (note: StoredNote, change: NoteChange): Promise<StoredNote> => {
+    if (change.type === "addLabel")
+      return mutations.save(note, { labels: [...new Set([...note.labels, change.label])] });
+    if (change.type === "removeLabel")
+      return mutations.save(note, {
+        labels: note.labels.filter((label) => label !== change.label),
+      });
+    return move(note, change.type);
   };
   const openShare = (url: string) => {
     void store.read(url).then(
@@ -201,6 +322,8 @@ function useNotesValue(session: PodSession) {
   const attempt = (work: () => Promise<unknown>, message = "Couldn't update this note") => {
     void work().catch((error) => {
       if (error instanceof NoteMoveBlockedError) reportError(error);
+      // Trying again can't help until the waiting changes are saved.
+      else if (error instanceof TooManyQueuedChangesError) toast.error(error.message);
       else
         toast.error(message, { action: { label: "Retry", onClick: () => attempt(work, message) } });
     });
@@ -217,15 +340,6 @@ function useNotesValue(session: PodSession) {
     }
     setBatchFailures(failed);
     return { moved, failed };
-  };
-  const create = async (input: NoteChanges, pinned: boolean, value: NoteColour) => {
-    const note = await mutations.create(input);
-    updatePrefs((prefs) => ({
-      ...prefs,
-      pinned: pinned ? [...prefs.pinned, note.url] : prefs.pinned,
-      colours: { ...prefs.colours, [note.url]: value },
-    }));
-    return note;
   };
   return {
     session,
@@ -257,7 +371,17 @@ function useNotesValue(session: PodSession) {
       setSharing(undefined);
       setShareRevision((value) => value + 1);
     },
-    create,
+    /** Creates the note, or keeps it on this device when the pod can't be reached. */
+    create: offline.capture,
+    offline: {
+      fromDevice: offline.fromDevice,
+      queued: offline.queued,
+      sending: offline.sending,
+      retry: offline.retryQueued,
+      discard: offline.discardQueued,
+    },
+    /** Moves and label changes made offline, waiting on this device. */
+    offlineChanges: changes,
     sharedNotes,
     collaborators,
     sharingPending,

@@ -72,6 +72,8 @@ ontology (OWL/RDFS) + SHACL profile + codegen config
   safe integer (integer bounds compile to guards the runtime compares by exact value);
   fidelity requires its config provenance. Unconfigured
   fields keep the number mapping and byte-identical output.
+- Each flat entity must refer to a canonical NodeShape target. The name `Entity` is
+  reserved because the generated wrapper would shadow the runtime's `EntityWrapper`.
 - **Closed config keys:** `codegen.config.json` is a closed vocabulary. An unknown key at the
   top level (other than `$comment`), on an entity, subject, composite node or field config
   throws before generation, so a misspelt `"decimals": "exact"` cannot silently fall back to
@@ -456,7 +458,10 @@ qualified maxima/disjointness, complex/alternative expression paths and unknown
 predicates remain rejected. Every merged source shape contributes its own invariant,
 source IRI, severity (default Violation) and message, in deterministic shape order.
 Fidelity independently re-reads the graph and checks those trees and fixed values
-exactly. The diet fixture pins model JSON bytes and compares its
+exactly. A property-level `sh:hasValue` that is not admissible (no `maxCount 1`, an
+ordered or `sh:node` field) is an `invalid-invariant` admission error reported next to
+every other admission diagnostic; a structural rejection of a logical graph still ends
+admission with that one error, since the nodes it would have owned are unknown. The diet fixture pins model JSON bytes and compares its
 safety cases with emitted SHACL validation.
 
 The runtime evaluates atoms with SHACL semantics over the raw data graph (not parsed

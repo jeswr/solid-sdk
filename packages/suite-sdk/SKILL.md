@@ -43,7 +43,9 @@ search); `./react` keeps re-exporting the same bindings.
   a segment boundary (`/alice-evil/` and `/alice` both fail for `/alice/`; a root without a
   trailing slash gets one), userinfo, or a segment holding `%2F`/`%5C` or an encoded dot segment.
   Dot segments are already resolved by the canonical-URL check, so `/alice/../bob` is `/bob`. An
-  invalid root (not http(s), or with userinfo, query or fragment) throws `TypeError`. Prefer
+  invalid root (not http(s), not already in normal form such as `/alice/../`, or with userinfo,
+  query, fragment or a `%2F`/`%5C` segment) throws `TypeError`. The check assumes the server
+  decodes a path once and strictly (`..;`, `%c0%ae`, `%252e` stay ordinary names). Prefer
   `within` whenever the route knows the storage root; `DecodeRefOptions` is exported.
 - `classifyError(error, online = navigator.onLine)` maps errors to the 01-§9 UI categories that
   suite-ui's `errorStateCopy` renders (A-7). The mapping table:
@@ -99,8 +101,8 @@ Routing-critical rules:
 - **Never act as another account.** `useStorage()` is one stable façade per account session.
   After a switch or sign-out its calls reject `SessionEndedError` (`unknown`); while signed out,
   expired or after restore ends without a session, a plain `unauthenticated` (`reauth`). Both
-  carry `code: "unauthenticated"`. Active expiry (and any expiry during start-up restore) is
-  `status: "expired"`: nothing connects until `signIn({ webId })`, an explicit switch/add/remove,
+  carry `code: "unauthenticated"`. Active expiry (and any expiry during start-up restore, or a
+  last-used account that did not restore while another did) is `status: "expired"`: nothing connects until `signIn({ webId })`, an explicit switch/add/remove,
   `dismissExpired` or `signOut()`.
 - **Interactive only on user actions.** Only imperative `useStorage()` calls use pod-auth's
   interactive `fetch`. Discovery (once), `useResource`/`useContainer`, `useSearch`, outbox replay,

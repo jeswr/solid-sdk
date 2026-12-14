@@ -13,6 +13,7 @@ import {
 import { DecorationSet } from "@tiptap/pm/view";
 import { type Editor, EditorContent, type JSONContent, useEditor } from "@tiptap/react";
 import { ySyncPluginKey, yUndoPluginKey, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
+import Link from "next/link";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { copyDocument } from "../editor/copy";
@@ -138,6 +139,11 @@ export function VersionHistory({
   naming,
   closeNaming,
   openCopy,
+  pageHref,
+  routed = false,
+  initialVersion,
+  onSelect,
+  nameVersion,
 }: {
   runtime: DocumentPersistence;
   editor: Editor;
@@ -149,6 +155,16 @@ export function VersionHistory({
   closeNaming: () => void;
   /** Called with the new document's URL after "Make a copy" from a version. */
   openCopy?: ((url: string) => void) | undefined;
+  /** The history page's address; the panel links to it when given. */
+  pageHref?: string | undefined;
+  /** Rendered as the `/docs/d/[ref]/history` page rather than a panel over the editor. */
+  routed?: boolean | undefined;
+  /** A version URL to select once the list loads (the page's `?version=` parameter). */
+  initialVersion?: string | undefined;
+  /** Called when the selection changes, with the version URL or undefined for the current one. */
+  onSelect?: ((url: string | undefined) => void) | undefined;
+  /** Opens the "Name current version" dialog from the history pane. */
+  nameVersion?: (() => void) | undefined;
 }) {
   const namingFocus = useDialogFocus();
   const restoreFocus = useDialogFocus();
@@ -185,6 +201,8 @@ export function VersionHistory({
   const heading = useRef<HTMLHeadingElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const request = useRef(0);
+  // Selected once, when the list first contains it; later list changes never reselect.
+  const pending = useRef(initialVersion);
   const reason = versionDisabledReason(!!resource, runtime.readOnly, runtime.online);
   const headingId = useId();
   const nameId = useId();
@@ -245,6 +263,8 @@ export function VersionHistory({
   }, [editor, open, runtime.readOnly]);
   const choose = async (version: DocumentVersion) => {
     const sequence = ++request.current;
+    pending.current = undefined;
+    onSelect?.(version.url);
     setSelected(version);
     setPreview(undefined);
     setError(undefined);
@@ -270,6 +290,11 @@ export function VersionHistory({
       if (sequence === request.current) setLoading(false);
     }
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: choose is recreated each render; the selection request is driven by the loaded list.
+  useEffect(() => {
+    const match = versions.find((version) => version.url === pending.current);
+    if (open && match) void choose(match);
+  }, [versions, open]);
   const nameCurrent = async () => {
     if (reason || busy || !store || !name.trim()) return;
     setBusy(true);
@@ -351,13 +376,23 @@ export function VersionHistory({
           ))}
       </PageCanvas>
       {open && (
-        <aside className="docs-version-history" aria-labelledby={headingId}>
+        <aside
+          className="docs-version-history"
+          data-routed={routed || undefined}
+          aria-labelledby={headingId}
+        >
           <h2 id={headingId} ref={heading} tabIndex={-1}>
             Version history
           </h2>
           <Button variant="ghost" onClick={close}>
-            Back to editing
+            {routed ? "Back to document" : "Back to editing"}
           </Button>
+          {!routed && pageHref && <Link href={pageHref}>Open version history as a page</Link>}
+          {nameVersion && (
+            <VersionAction reason={reason} run={nameVersion}>
+              Name current version
+            </VersionAction>
+          )}
           {error && <p role="alert">{error}</p>}
           {loading && <p role="status">Loading versions…</p>}
           <ul aria-label="Document versions">
@@ -367,6 +402,8 @@ export function VersionHistory({
                 aria-current={!selected ? "true" : undefined}
                 onClick={() => {
                   request.current++;
+                  pending.current = undefined;
+                  onSelect?.(undefined);
                   setSelected(undefined);
                   setPreview(undefined);
                   setLoading(false);

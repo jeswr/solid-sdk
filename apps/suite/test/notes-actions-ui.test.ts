@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   toast: { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
   owner: {
     destination: true as boolean,
+    confirmed: true as boolean,
     note: { private: true } as {
       private: boolean;
       reasons?: { reason: string; subject?: string; modes?: string[] }[];
@@ -65,6 +66,9 @@ vi.mock("@jeswr/pod-access", async (original) => ({
     mocks.owner.destinations.push(url);
     return mocks.owner.destination;
   },
+  createOwnerOnlyDestinationChecks: () => ({
+    confirmPrivateWrite: async () => mocks.owner.confirmed,
+  }),
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
@@ -132,6 +136,7 @@ afterEach(() => vi.useRealTimers());
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.owner.destination = true;
+  mocks.owner.confirmed = true;
   mocks.owner.note = { private: true };
   mocks.owner.destinations = [];
   mocks.owner.openFailures = 0;
@@ -888,6 +893,27 @@ it("refuses a note shared with specific people when Docs is not owner-only (N2)"
   );
 });
 
+it("refuses Move to Docs when the written copy cannot be confirmed private, keeping the note (sst-yavk)", async () => {
+  mocks.createDoc.mockResolvedValue(createdDocument());
+  mocks.context.attempt = (work: () => Promise<unknown>) => {
+    void work();
+  };
+  mocks.owner.confirmed = false;
+  await mount(h(NoteDialog, { note: note() }));
+  await openDocs("Move to Docs");
+  await click(button("Move to Docs?"));
+  await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledOnce());
+  expect(mocks.createDoc).toHaveBeenCalledOnce();
+  expect(mocks.context.move).not.toHaveBeenCalled();
+  expect(mocks.push).not.toHaveBeenCalled();
+  // The session's fetch could not remove the copy: the message links to it.
+  const [message, options] = mocks.toast.error.mock.calls.at(-1) ?? [];
+  expect(message).toContain("couldn't be removed");
+  expect(options?.action?.props.href).toBe(
+    `/docs/d/${encodeRef("https://pod.example/docs/converted.ttl")}`,
+  );
+});
+
 it("shows one More note actions menu in the editor, holding history and the Docs actions (M1)", async () => {
   await mount(h(NoteDialog, { note: note() }));
   const menus = [...document.querySelectorAll("button")].filter(
@@ -896,4 +922,55 @@ it("shows one More note actions menu in the editor, holding history and the Docs
   expect(menus).toHaveLength(1);
   await click(menus[0] as HTMLButtonElement);
   for (const label of ["Version history", "Copy to Docs", "Move to Docs"]) button(label);
+});
+
+it("keeps the editor's archive, trash and restore made offline on the device and closes", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const queue = vi.fn();
+  Object.assign(mocks.context, { offlineChanges: { queue } });
+  const store = mocks.context.store as { save: ReturnType<typeof vi.fn> };
+  const first = note();
+  await mount(h(NoteDialog, { note: first }));
+  await fill("Note title", "Edited offline");
+  await click(button("Archive note"));
+  // The draft stays on the device; the move is made on the version it was written over.
+  expect(queue).toHaveBeenCalledWith([expect.objectContaining({ url: first.url, etag: '"v1"' })], {
+    type: "archive",
+  });
+  expect(store.save).not.toHaveBeenCalled();
+  expect(mocks.context.move).not.toHaveBeenCalled();
+  expect(mocks.context.closeNote).toHaveBeenCalledOnce();
+  expect(mocks.toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Saved on this device/));
+});
+
+it("keeps the note open when this device can't keep an offline move", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const queue = vi.fn(() => {
+    throw new Error("full");
+  });
+  Object.assign(mocks.context, { offlineChanges: { queue } });
+  const trashed = { ...note(), location: "trashed" as const };
+  await mount(h(NoteDialog, { note: trashed }));
+  await click(button("Restore note"));
+  expect(queue).toHaveBeenCalledWith([trashed], { type: "restore" });
+  expect(mocks.context.closeNote).not.toHaveBeenCalled();
+  expect(mocks.toast.error).toHaveBeenCalledWith(
+    "Couldn't keep this change on this device. Your note is still here.",
+  );
+  expect(button("Restore note").disabled).toBe(false);
+});
+
+it("moves an archived note back from the editor offline, and trashes one", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const queue = vi.fn();
+  Object.assign(mocks.context, { offlineChanges: { queue } });
+  const archived = { ...note(), location: "archived" as const };
+  const ui = await mount(h(NoteDialog, { note: archived }));
+  await click(button("Unarchive note"));
+  expect(queue).toHaveBeenLastCalledWith([archived], { type: "unarchive" });
+  await ui.unmount();
+  const active = note();
+  await mount(h(NoteDialog, { note: active }));
+  await click(button("Move to trash"));
+  expect(queue).toHaveBeenLastCalledWith([active], { type: "trash" });
 });

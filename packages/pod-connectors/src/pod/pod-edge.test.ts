@@ -5,7 +5,13 @@ import { RdfFetchError } from "@jeswr/fetch-rdf";
 import type { StorageClient } from "@jeswr/storage-client";
 import { DataFactory, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMemoryPod, TEST_POD_ROOT, TEST_PROFILE_DOC, TEST_WEBID } from "../core/testing.js";
+import {
+  createMemoryPod,
+  parseTurtle,
+  TEST_POD_ROOT,
+  TEST_PROFILE_DOC,
+  TEST_WEBID,
+} from "../core/testing.js";
 import { CLASSES } from "../core/vocab.js";
 import { ResourceWriteError, writeResource } from "./resource.js";
 import { writeStorageRdf } from "./storage-resource.js";
@@ -183,5 +189,37 @@ describe("Type Index documents", () => {
       .map((location) => location.container)
       .sort();
     expect(containers).toEqual([`${TEST_POD_ROOT}health/`, `${TEST_POD_ROOT}kept/`]);
+  });
+  it("refuses a storage-backed index update when the read carried no ETag", async () => {
+    const calls: string[] = [];
+    const profile = parseTurtle(
+      `<${TEST_WEBID}> <http://www.w3.org/ns/pim/space#storage> <${TEST_POD_ROOT}> ;
+        <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${Index}> .`,
+      TEST_PROFILE_DOC,
+    );
+    const storage = {
+      async readRdf(url: string) {
+        calls.push(`read ${url}`);
+        return { url, dataset: url === Index ? new Store() : profile, etag: null };
+      },
+      async write(url: string) {
+        calls.push(`write ${url}`);
+        return { url, etag: '"v2"' };
+      },
+      async writeRdf(url: string) {
+        calls.push(`write ${url}`);
+        return { url, etag: '"v2"' };
+      },
+    } as unknown as StorageClient;
+    await expect(
+      ensureTypeRegistrations({
+        webId: TEST_WEBID,
+        profileDocumentUrl: TEST_PROFILE_DOC,
+        podRoot: TEST_POD_ROOT,
+        registrations: [{ forClass: CLASSES.ExerciseAction, container: `${TEST_POD_ROOT}health/` }],
+        storageFor: () => storage,
+      }),
+    ).rejects.toThrow("A conditional RDF write is required.");
+    expect(calls).toEqual([`read ${TEST_PROFILE_DOC}`, `read ${Index}`]);
   });
 });

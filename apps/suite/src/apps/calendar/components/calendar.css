@@ -66,7 +66,6 @@
 .cal-view-switch {
   margin-left: auto;
 }
-.cal-view-switch select,
 .cal-week-preference select {
   color: var(--foreground);
   background: var(--surface);
@@ -292,8 +291,8 @@
   left: 0;
   z-index: 7;
   background: var(--background);
-  flex: 0 0 48px;
-  width: 48px;
+  flex: 0 0 var(--cal-gutter, 48px);
+  width: var(--cal-gutter, 48px);
   font-size: 10px;
   padding: 6px 2px;
 }
@@ -311,7 +310,7 @@
   position: relative;
 }
 .cal-hour-gutter {
-  width: 48px;
+  width: var(--cal-gutter, 48px);
   height: 100%;
   position: sticky;
   left: 0;
@@ -319,15 +318,34 @@
   background: var(--background);
   border-right: 1px solid var(--border);
 }
-.cal-hour-gutter span {
+.cal-hour-gutter > span {
   position: absolute;
   width: 100%;
+  display: flex;
+  justify-content: space-around;
+  font-size: 10px;
+  text-align: center;
+}
+/* The second time zone's clock, to the left of the viewer's own. */
+.cal-second-hour,
+.cal-second-name,
+.cal-zone-note {
+  color: var(--muted-foreground);
+}
+.cal-two-zones {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-around;
+}
+/* A clock change on a visible day: the gap between the zones is not the same all week. */
+.cal-zone-note {
+  flex-basis: 100%;
   font-size: 10px;
   text-align: center;
 }
 .cal-slots {
   position: absolute;
-  left: 48px;
+  left: var(--cal-gutter, 48px);
   right: 0;
   top: 0;
   display: grid;
@@ -346,7 +364,7 @@
 }
 .cal-event-layer {
   position: absolute;
-  left: 48px;
+  left: var(--cal-gutter, 48px);
   right: 0;
   top: 0;
   height: 1152px;
@@ -574,8 +592,20 @@
     min-height: 44px;
     min-width: 44px;
   }
+  /* The segmented view control takes its own row on a phone. */
+  .cal-toolbar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .cal-view-switch {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  .cal-view-switch button {
+    flex: 1;
+  }
   .cal-time-scroll {
-    height: calc(100dvh - 165px);
+    height: calc(100dvh - 209px);
   }
 }
 .cal-month,
@@ -711,7 +741,8 @@
   min-width: 140px;
   flex: 1;
 }
-.cal-sync-status {
+.cal-sync-status,
+.cal-offline-notice {
   padding: 4px 16px;
   font-size: 0.875rem;
 }
@@ -899,4 +930,29 @@
 .cal-settings legend {
   font-size: 13px;
   margin-bottom: 6px;
+}
+/* Print week/month (07-parity-backlog): the visible range, without controls or scrolling. */
+.cal-print-title {
+  display: none;
+}
+@media print {
+  @page {
+    size: landscape;
+    margin: 12mm;
+  }
+  .cal-toolbar,
+  .cal-sync-status,
+  .cal-offline-notice {
+    display: none;
+  }
+  .cal-print-title {
+    display: block;
+    font-size: 1.25rem;
+    font-weight: 600;
+    margin-bottom: 8px;
+  }
+  .cal-time-scroll {
+    height: auto;
+    overflow: visible;
+  }
 }

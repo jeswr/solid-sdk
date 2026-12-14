@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { type BrowserContext, expect, type Locator, type Page } from '@playwright/test';
 
@@ -45,6 +46,13 @@ export async function completeOidcLogin(
   await loginPage.click('#authorize');
 }
 
+/** The profile editor can show its own Account ID textbox alongside the sign-in panel. */
+export function signInAccountId(surface: Page): Locator {
+  return surface
+    .locator('jeswr-login-panel')
+    .getByRole('textbox', { name: 'Account ID', exact: true });
+}
+
 /**
  * Drive a full login through the extension popup. Opens the popup, enters the WebID,
  * completes the CSS OIDC flow in the launched window, then reopens the popup and waits
@@ -58,9 +66,7 @@ export async function performLogin(
 ): Promise<void> {
   const popupPage = await context.newPage();
   await popupPage.goto(`chrome-extension://${extensionId}/popup/popup.html`);
-  // The signed-out surface is now <jeswr-login-panel>; drive its shadow parts.
-  // Playwright's CSS engine pierces the (open) shadow root, so `part=` selectors work.
-  await popupPage.getByLabel('Your WebID').fill(webId);
+  await signInAccountId(popupPage).fill(webId);
 
   const loginPagePromise = context.waitForEvent('page');
   await popupPage.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -83,7 +89,9 @@ export async function addProfile(
   // Extension credentials and grants remain intact in this test's fresh context.
   await context.clearCookies();
   await surface.getByRole('button', { name: 'Add account', exact: true }).click();
-  const input = surface.getByRole('textbox', { name: 'Account ID', exact: true });
+  const input = surface
+    .getByRole('form', { name: 'Add account' })
+    .getByRole('textbox', { name: 'Account ID', exact: true });
   await input.fill(webId);
   const loginWindow = context.waitForEvent('page');
   await input.press('Enter');
@@ -92,23 +100,31 @@ export async function addProfile(
   await expect(surface.locator('#profile-status')).toHaveText('Account added.');
 }
 
+/** Sign in both seeded accounts, leaving the personal account as the default. */
+export async function addDemoProfiles(context: BrowserContext, popup: Page): Promise<void> {
+  await addProfile(context, popup, TEST_WEBID, 'test@example.com');
+  await addProfile(context, popup, WORK_WEBID, 'work@example.com');
+}
+
 interface ConsentProfile {
   label: string;
   webId: string;
   targetUrl: string;
 }
 
-/** Drive the actual gesture-gated origin/class consent against the local CSS fixture. */
-export async function grantOrigin(
+const documentAccess = {
+  classIRI: 'https://schema.org/TextDigitalDocument',
+  modes: ['read'],
+  targetUrl: '/private/notes',
+};
+
+/** Open the actual gesture-gated consent window and wait for its resolved targets. */
+export async function openOriginConsent(
   context: BrowserContext,
   page: Page,
   profile?: ConsentProfile,
-  access = {
-    classIRI: 'https://schema.org/TextDigitalDocument',
-    modes: ['read'],
-    targetUrl: '/private/notes',
-  },
-): Promise<void> {
+  access = documentAccess,
+): Promise<Page> {
   await page.waitForFunction(
     () =>
       typeof (window as unknown as { solid?: { requestAccess?: unknown } }).solid?.requestAccess ===
@@ -150,6 +166,16 @@ export async function grantOrigin(
   } else {
     await expect(consent.locator('.targets')).toContainText(access.targetUrl);
   }
+  return consent;
+}
+
+export async function grantOrigin(
+  context: BrowserContext,
+  page: Page,
+  profile?: ConsentProfile,
+  access = documentAccess,
+): Promise<void> {
+  const consent = await openOriginConsent(context, page, profile, access);
   await clickClosingControl(consent, consent.getByRole('button', { name: 'Share', exact: true }));
   await expect(page.locator('#grant-origin-fixture')).toHaveAttribute('data-approved', 'true');
 }

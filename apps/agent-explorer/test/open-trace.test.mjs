@@ -61,7 +61,11 @@ async function browser(hash = "#/explore", { stored, indexed } = {}) {
         querySelector: (key) => (/^(?:\.(?:tick|scrub)|#ax-)/.test(key) ? null : node(key)),
         querySelectorAll: () => [],
         addEventListener(type, listener) {
-          this[type] = listener;
+          const previous = this[type];
+          this[type] = (event) => {
+            previous?.(event);
+            return listener(event);
+          };
         },
         closest: node,
       });
@@ -203,6 +207,30 @@ test("opens the committed engine trace locally with its own configuration and pr
   assert.match(AX.hash.cur, /^#\/explore\?local=1&step=/);
   AX.explore.end();
   assert.match(AX.hash.cur, new RegExp(`step=${trace.events.at(-1).step}&`));
+});
+
+test("a step summary opens the selected check before the final event", async () => {
+  const setup = await browser();
+  const { AX, node } = setup;
+  const { linkedTable, ...local } = JSON.parse(engine);
+  local.linked = JSON.parse(read(`../../../packages/agent-reference/traces/${linkedTable}`));
+  await openText(setup, JSON.stringify(local));
+  const { events } = AX.explore.state.trace;
+  const i = events.findIndex((e, idx) => e.kind === "check" && events[idx + 1]?.step === e.step);
+  assert.ok(i >= 0);
+  await AX.explore.apply({ local: "1", level: "steps", seq: String(events[i].seq) });
+  assert.ok(AX.explore.state.idx > i);
+  const inspector = node("#inspector");
+  assert.ok(inspector.innerHTML.includes(`data-jump="${i}"`));
+  inspector.click({
+    target: {
+      closest: (selector) => (selector === "[data-jump]" ? { dataset: { jump: String(i) } } : null),
+    },
+  });
+  assert.equal(AX.explore.state.idx, i);
+  assert.equal(AX.parseHash().params.level, "checks");
+  assert.equal(AX.parseHash().params.seq, String(events[i].seq));
+  assert.match(inspector.innerHTML, /data-anchor="inspector.check"/);
 });
 
 test("opens an Errand fixture, showing recorded chat and plain unknown suite IDs", async () => {

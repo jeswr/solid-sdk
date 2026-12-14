@@ -191,6 +191,23 @@ describe("whiteboard pod orchestration", () => {
     });
     expect(clean.register).toHaveBeenCalledOnce();
   });
+  // AUTHORED-BY Claude Opus 5.5 (test below)
+  it("uses the privately registered folder when only another index is unreadable (sst-6n0m)", async () => {
+    const storage = createMemoryStorage({ protocol: "solid", root });
+    const registered = (await storage.create(root, null, { kind: "container", name: "boards" }))
+      .url;
+    const partial = index();
+    vi.mocked(partial.find).mockImplementation((async (
+      _iri: string,
+      options?: { sources?: string[] },
+    ) => {
+      if (!options?.sources) throw new StorageError("forbidden", { method: "GET", url: root });
+      return [registered];
+    }) as never);
+    const repo = await prepareWhiteboards(storage, partial);
+    expect(repo.container).toBe(registered);
+    expect(repo.registration).toEqual({ state: "registered" });
+  });
   it.each([
     "not-found",
     "scope",

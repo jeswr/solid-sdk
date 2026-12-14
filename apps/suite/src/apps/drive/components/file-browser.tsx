@@ -67,6 +67,7 @@ import {
   TYPE_FILTERS,
   type TypeFilter,
 } from "../lib/list";
+import { type InboxShareFields, sharedRowTime } from "../lib/sharing/inbox-rows";
 import { gridRowStep } from "../lib/view/grid-nav";
 import {
   formatModified,
@@ -98,13 +99,25 @@ import { ContextEntries, DropdownEntries, type MenuItemEntry, useItemMenu } from
 import { ProtectionBanner } from "./protection-banner";
 import { isTyping } from "./shortcut-targets";
 
-export type BrowserItem = DriveItem & { readonly folder?: string; readonly openedAt?: Date };
+/** DRV-12: a share notification the user has not opened since it arrived. */
+function UnreadMark({ item }: { item: BrowserItem }) {
+  return item.unread ? (
+    <span className="drv-unread" title="Shared with you since you last opened it">
+      New
+    </span>
+  ) : null;
+}
+
+export type BrowserItem = DriveItem &
+  InboxShareFields & { readonly folder?: string; readonly openedAt?: Date };
 export type BrowserColumn =
   | "owner"
   | "modified"
   | "size"
   | "location"
   | "shared-by"
+  | "shared-on"
+  | "role"
   | "opened"
   | "host"
   | "shared";
@@ -266,9 +279,7 @@ export function FileBrowser(props: FileBrowserProps) {
           modifiedRange: filters.range,
           sort: fixedOrder ? { key: "modified", dir: "desc" } : prefs.sort,
           foldersFirst: !fixedOrder,
-        }).sort((a, b) =>
-          shared ? (b.openedAt?.getTime() ?? 0) - (a.openedAt?.getTime() ?? 0) : 0,
-        )
+        }).sort((a, b) => (shared ? sharedRowTime(b) - sharedRowTime(a) : 0))
       : [];
     return groupBy ? groupBy(rows) : [{ label: "", items: rows }];
   }, [
@@ -917,6 +928,7 @@ export function FileBrowser(props: FileBrowserProps) {
               </span>
               <span className="drv-card-name">
                 {item.name}
+                <UnreadMark item={item} />
                 {actions.starred.has(item.url) ? (
                   <Star aria-label="Starred" className="drv-star-mark" size={14} />
                 ) : null}
@@ -981,7 +993,10 @@ export function FileBrowser(props: FileBrowserProps) {
                 <div className="drv-cell-name">
                   <ItemIcon item={item} size={24} colour={actions.colours?.[item.url]} />
                   <span className="drv-name-text">
-                    <span className="drv-name">{item.name}</span>
+                    <span className="drv-name">
+                      {item.name}
+                      <UnreadMark item={item} />
+                    </span>
                     <span className="drv-name-meta">
                       {item.kind === "folder"
                         ? formatModified(item.modified)
@@ -1034,6 +1049,8 @@ export function FileBrowser(props: FileBrowserProps) {
                   <OwnerLabel url={item.url} fallback={new URL(item.url).host} />
                 </td>
               ) : null}
+              {columns.includes("shared-on") ? <td>{formatModified(item.sharedOn)}</td> : null}
+              {columns.includes("role") ? <td>{item.role ?? "—"}</td> : null}
               {columns.includes("opened") ? <td>{formatModified(item.openedAt)}</td> : null}
               {columns.includes("host") ? <td>{new URL(item.url).host}</td> : null}
               {columns.includes("modified") ? (
@@ -1066,6 +1083,8 @@ export function FileBrowser(props: FileBrowserProps) {
               </th>
             ) : null}
             {columns.includes("shared-by") ? <th scope="col">Shared by</th> : null}
+            {columns.includes("shared-on") ? <th scope="col">Shared on</th> : null}
+            {columns.includes("role") ? <th scope="col">Access</th> : null}
             {columns.includes("opened") ? <th scope="col">Opened</th> : null}
             {columns.includes("host") ? <th scope="col">Location</th> : null}
             {columns.includes("modified") ? (

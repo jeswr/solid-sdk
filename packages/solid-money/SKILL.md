@@ -3,6 +3,7 @@ name: solid-money
 description: Use when reading or writing finance RDF through @jeswr/solid-money, maintaining Suite Money model compatibility, or regenerating its finance-sector profile.
 ---
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # Solid money model
 
@@ -18,6 +19,12 @@ write boundary: generated migrations must not scan every record on each shard ap
 No shape aliases/composites are configured; canonicalize vocabulary through `migration.ts`.
 Use `NS`/`canonicalize` from suite-vocab and preserve every resource IRI and unknown triple.
 Never hand-build quads or Turtle. Read the README's generator gaps before extending fields.
+
+`document.transactions()` throws for the whole document when one transaction subject is
+unreadable; the frozen oracle pins that. To show the valid records of a month that holds a
+foreign or incomplete subject, use `document.listTransactions()` (`{ items, skipped }`) and
+surface `skipped` to the person, since sums over `items` omit those records. Pinned in
+`test/listing.test.ts`.
 
 The package is browser-safe and pure. App fetch, storage preconditions, statement import
 orchestration and React stay in the app. Shared arithmetic/date parsers live in `values.ts`;

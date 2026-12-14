@@ -1354,3 +1354,20 @@
   margin-left: auto;
   flex-shrink: 0;
 }
+/* DOC-04 (sst-9qg): image alignment and captions. */
+.docs-image {
+  display: block;
+}
+.docs-image[data-align="center"] {
+  text-align: center;
+}
+.docs-image[data-align="right"] {
+  text-align: right;
+}
+.docs-image-caption,
+.docs-page figure.docs-figure > figcaption {
+  color: var(--foreground-muted);
+  display: block;
+  font-size: 0.875em;
+  margin-top: 0.25rem;
+}

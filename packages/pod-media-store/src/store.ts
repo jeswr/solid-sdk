@@ -1,4 +1,6 @@
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 import { displayNameOf, type Entry } from "@jeswr/storage-client";
 import { isExactChildUrl, retryOnConflict } from "@jeswr/storage-client/helpers";
 import { decodeCursor, encodeCursor, type ListPosition } from "./cursor.js";
@@ -14,6 +16,7 @@ import {
   toError,
 } from "./errors.js";
 import type { ExposureState } from "./exposure.js";
+import { createExposureGate } from "./exposure-gate.js";
 import {
   baseType,
   DESCRIPTION_ACCEPT,
@@ -44,6 +47,7 @@ import type {
   MediaItem,
   MediaStore,
   MediaStoreOptions,
+  MonthShard,
   PendingDelete,
   PutInput,
   PutOutcome,
@@ -56,9 +60,13 @@ import type {
   SweepOptions,
   SweepSummary,
   WithdrawResult,
+  YearShard,
 } from "./types.js";
 
 const MiB = 1024 * 1024;
+// ADR-003 bounds each container listing to this many pages.
+const MAX_LISTING_PAGES = 10_000;
+const MAX_CONTINUATIONS = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAME_TAKEN = ["conflict", "precondition-failed"];
 /** Media names this store creates on Solid: `<hash>.<ext>` and `<hash>-thumb.<ext>`. */
@@ -75,9 +83,13 @@ interface Document {
   modified: Date | null;
 }
 
-type Loaded<T> =
-  | { state: "ok"; item: MediaItem<T> }
-  | { state: "pending" | "unparseable" | "outOfScope"; item?: undefined };
+interface Located<T> {
+  state: "ok";
+  item: MediaItem<T>;
+  attributedToWriter: boolean | undefined;
+}
+
+type Loaded<T> = Located<T> | { state: "pending" | "unparseable" | "outOfScope"; item?: undefined };
 
 /** The caller's body (a Blob stays a Blob), its facts and what the sniffer said. */
 interface Prepared {
@@ -90,9 +102,21 @@ interface Prepared {
 
 interface Written {
   descriptionUrl: string;
+  descriptionStatus: NonNullable<PutOutcome["descriptionStatus"]>;
+  attributedToWriter: boolean | undefined;
   thumbnailUrl: string | undefined;
-  existed: boolean;
   thumbnailMissing: boolean;
+}
+
+function adoptedDescription<T>(loaded: Located<T>, wantsThumbnail: boolean): Written {
+  const { descriptionUrl, thumbnailUrl } = loaded.item;
+  return {
+    descriptionUrl,
+    descriptionStatus: "adopted",
+    attributedToWriter: loaded.attributedToWriter,
+    thumbnailUrl,
+    thumbnailMissing: wantsThumbnail && thumbnailUrl === undefined,
+  };
 }
 
 const present = (value: unknown): boolean => typeof value === "object" && value !== null;
@@ -108,10 +132,10 @@ const usable = (value: Sniffed | undefined): value is Sniffed =>
   /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(value.contentType) &&
   /^\.[a-z0-9]{1,8}$/.test(value.extension);
 
-const sameContainer = (a: string, b: string): boolean => {
+const sameContainer = (page: string, shard: string): boolean => {
   try {
-    const left = new URL(a);
-    const right = new URL(b);
+    const left = new URL(page);
+    const right = new URL(shard);
     return left.origin === right.origin && left.pathname === right.pathname;
   } catch {
     return false;
@@ -180,7 +204,6 @@ export async function openMediaStore<T, I>(
 
   let library: string | null = null;
   const children = new Map<string, string>();
-  const privateUntil = new Map<string, number>();
 
   // ---- containment ---------------------------------------------------------------------
   // On Solid a URL's path says where it lives. On LWS identifiers are opaque and containment is
@@ -326,6 +349,14 @@ export async function openMediaStore<T, I>(
     childName: string,
     signal: AbortSignal | undefined,
   ): Promise<string> {
+    return withLock(parent, signal, () => ensureChildLocked(parent, childName, signal));
+  }
+
+  async function ensureChildLocked(
+    parent: string,
+    childName: string,
+    signal: AbortSignal | undefined,
+  ): Promise<string> {
     const cacheKey = `${parent}\n${childName}`;
     const cached = children.get(cacheKey);
     if (cached !== undefined) return cached;
@@ -345,9 +376,15 @@ export async function openMediaStore<T, I>(
     return url;
   }
 
-  async function findOrCreateLibrary(signal: AbortSignal | undefined): Promise<string> {
+  function findOrCreateLibrary(signal: AbortSignal | undefined) {
+    // A server-named create cannot rely on name conflicts for mutual exclusion.
+    return withLock(storage.root, signal, () => initialiseLibrary(signal));
+  }
+
+  async function initialiseLibrary(signal: AbortSignal | undefined) {
     const known = library ?? (await discover(signal));
-    if (known !== null) return known;
+    if (known !== null) return { url: known, created: false };
+    let created = true;
     let url: string;
     if (storage.protocol === "solid") {
       try {
@@ -357,6 +394,7 @@ export async function openMediaStore<T, I>(
         const adopted = await findChild(storage.root, name, signal);
         if (adopted === undefined) throw fail("failed", "name-unavailable");
         url = adopted;
+        created = false;
       }
       for (const cls of classes) {
         await abortable(signal, typeIndex.register(cls, { container: url }, { index: "private" }));
@@ -376,54 +414,12 @@ export async function openMediaStore<T, I>(
     }
     throwIfAborted(signal);
     library = url;
-    return url;
+    return { url, created };
   }
 
   // ---- exposure --------------------------------------------------------------------------
 
-  /**
-   * Ask the probe about one container. Only a clear answer is reported as one: a missing probe,
-   * a probe that throws and any value but the three states are `failed`, which no override can
-   * lift (the override is for a probe that says `unknown` itself, such as the LWS adapter).
-   */
-  async function exposureOf(
-    target: string,
-    signal: AbortSignal | undefined,
-  ): Promise<ExposureState | "failed"> {
-    const probe = options.exposure;
-    if (probe === undefined) return "failed";
-    let state: ExposureState | "failed";
-    try {
-      const answer = await abortable(signal, probe(target, signal));
-      state =
-        answer === "private" || answer === "exposed" || answer === "unknown" ? answer : "failed";
-    } catch (cause) {
-      if (signal?.aborted) throw cause;
-      state = "failed";
-    }
-    if (state === "private") privateUntil.set(target, now() + exposureTtlMs);
-    return state;
-  }
-
-  /**
-   * The per-container override, asked fresh on every refusal for `target` (never cached, never
-   * shared between containers). A throw, a rejection or any value but `true` is a no.
-   */
-  async function unknownAllowed(target: string, signal: AbortSignal | undefined): Promise<boolean> {
-    const allow = options.allowUnknownExposureFor;
-    if (typeof allow !== "function") return false;
-    return (await safely(signal, () => abortable(signal, Promise.resolve(allow(target))))) === true;
-  }
-
-  /** Refuse a write into `target` unless it is known private (or `unknown` and allowed for it). */
-  async function requireNotExposed(target: string, signal: AbortSignal | undefined): Promise<void> {
-    if ((privateUntil.get(target) ?? 0) > now()) return;
-    const state = await exposureOf(target, signal);
-    if (state === "exposed") throw fail("exposed", "library-exposed");
-    if (state === "failed" || (state === "unknown" && !(await unknownAllowed(target, signal)))) {
-      throw fail("exposed", "exposure-unknown");
-    }
-  }
+  const { exposureOf, requireNotExposed, unknownAllowed } = createExposureGate(options);
 
   /**
    * Locate or create the library without writing media, and report the probe's answer for it.
@@ -438,8 +434,8 @@ export async function openMediaStore<T, I>(
     }
     const blocked = await creationBlock(signal);
     if (blocked === null) {
-      const url = await findOrCreateLibrary(signal);
-      return { url, created: true, exposure: await reported(url, signal), probed: url };
+      const { url, created } = await findOrCreateLibrary(signal);
+      return { url, created, exposure: await reported(url, signal), probed: url };
     }
     return {
       url: null,
@@ -475,7 +471,10 @@ export async function openMediaStore<T, I>(
 
   async function readDocument(url: string, signal: AbortSignal | undefined): Promise<Document> {
     const result = await storage.read(url, { accept: DESCRIPTION_ACCEPT, signal });
-    if (result.kind === "container") throw fail("failed", "not-a-document");
+    if (result.kind === "container") {
+      void Promise.allSettled([result.body?.cancel()]);
+      throw fail("failed", "not-a-document");
+    }
     const bytes = await readBounded(result, maxDescriptionBytes, () =>
       fail("too-large", "description-too-large"),
     );
@@ -493,7 +492,7 @@ export async function openMediaStore<T, I>(
     fn: () => Promise<R> | R,
   ): Promise<R | undefined> {
     try {
-      return await fn();
+      return await abortable(signal, Promise.resolve(fn()));
     } catch (cause) {
       if (signal?.aborted) throw cause;
       return undefined;
@@ -515,13 +514,18 @@ export async function openMediaStore<T, I>(
     if (binaryUrl === undefined || (await shardOfMember(lib, binaryUrl, signal)) === undefined) {
       return { state: "outOfScope" };
     }
+    const { thumbnailUrl: linkedThumbnail, attributedToWriter } = where;
     const thumbnailUrl =
-      where.thumbnailUrl !== undefined &&
-      (await shardOfMember(lib, where.thumbnailUrl, signal)) !== undefined
-        ? where.thumbnailUrl
+      linkedThumbnail !== undefined &&
+      (await shardOfMember(lib, linkedThumbnail, signal)) !== undefined
+        ? linkedThumbnail
         : undefined;
     return {
       state: "ok",
+      attributedToWriter:
+        typeof attributedToWriter === "boolean" && linkedThumbnail === thumbnailUrl
+          ? attributedToWriter
+          : undefined,
       item: {
         descriptionUrl: url,
         value,
@@ -703,9 +707,7 @@ export async function openMediaStore<T, I>(
     url: string,
     binaryUrl: string,
     signal: AbortSignal | undefined,
-  ): Promise<
-    { state: "none" } | { state: "empty"; etag: string } | { state: "adopted"; item: MediaItem<T> }
-  > {
+  ): Promise<{ state: "none" } | { state: "empty"; etag: string } | Located<T>> {
     let doc: Document;
     try {
       doc = await readDocument(url, signal);
@@ -716,7 +718,7 @@ export async function openMediaStore<T, I>(
     const loaded = await interpret(lib, url, doc, signal);
     if (loaded.state === "ok") {
       if (loaded.item.binaryUrl !== binaryUrl) throw fail("conflict", "description-mismatch");
-      return { state: "adopted", item: loaded.item };
+      return loaded;
     }
     if (loaded.state !== "pending") throw fail("conflict", "description-mismatch");
     if (doc.etag === null) throw fail("failed", "no-validator");
@@ -736,6 +738,7 @@ export async function openMediaStore<T, I>(
     prepared: Prepared,
     binaryUrl: string,
     created: string[],
+    journalDown: boolean,
   ): Promise<Written> {
     const { signal } = input;
     const { sha256 } = prepared;
@@ -744,15 +747,11 @@ export async function openMediaStore<T, I>(
     let thumbnailUrl: string | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       const found = await settle(lib, descriptionUrl, binaryUrl, signal);
-      if (found.state === "adopted") {
-        return {
-          descriptionUrl,
-          thumbnailUrl: found.item.thumbnailUrl,
-          existed: true,
-          thumbnailMissing:
-            prepared.thumbnail !== undefined && found.item.thumbnailUrl === undefined,
-        };
+      if (found.state === "ok") {
+        return adoptedDescription(found, prepared.thumbnail !== undefined);
       }
+      // Leave the shell on its current ETag until a put can withdraw its pending delete.
+      if (found.state === "empty" && journalDown) throw fail("failed", "journal");
       if (built === undefined) {
         thumbnailUrl =
           prepared.thumbnail === undefined
@@ -782,7 +781,13 @@ export async function openMediaStore<T, I>(
             signal,
           });
         }
-        return { descriptionUrl, thumbnailUrl, existed: false, thumbnailMissing: false };
+        return {
+          descriptionUrl,
+          descriptionStatus: found.state === "none" ? "created" : "filled-shell",
+          attributedToWriter: undefined,
+          thumbnailUrl,
+          thumbnailMissing: false,
+        };
       } catch (cause) {
         if (!isStorageCode(cause, ...NAME_TAKEN)) throw cause;
       }
@@ -820,22 +825,36 @@ export async function openMediaStore<T, I>(
     const built = await buildChecked(made.url, binaryUrl, thumbnailUrl, input, prepared);
     const etag = made.etag ?? (await storage.head(made.url, { signal })).etag;
     if (etag === null) throw fail("failed", "no-validator");
+    if (made.etag === null || made.etagSource === "follow-up") {
+      // A validator observed after the create may already describe another writer's edit.
+      const observed = await readDocument(made.url, signal);
+      if (observed.byteLength !== 0 || observed.etag !== etag)
+        throw fail("conflict", "description-mismatch");
+    }
     await storage.write(made.url, built.body, {
       contentType: built.contentType,
       ifMatch: etag,
       signal,
     });
-    return { descriptionUrl: made.url, thumbnailUrl, existed: false, thumbnailMissing: false };
+    return {
+      descriptionUrl: made.url,
+      descriptionStatus: "created",
+      attributedToWriter: undefined,
+      thumbnailUrl,
+      thumbnailMissing: false,
+    };
   }
 
   /** Delete an empty document on the validator observed now; true if it is gone. */
-  async function dropEmpty(url: string): Promise<boolean> {
+  async function dropEmpty(url: string, signal?: AbortSignal): Promise<boolean> {
     try {
-      const doc = await readDocument(url, undefined);
+      const doc = await readDocument(url, signal);
+      throwIfAborted(signal);
       if (doc.byteLength !== 0 || doc.etag === null) return false;
-      await storage.delete(url, { ifMatch: doc.etag });
+      await storage.delete(url, { ifMatch: doc.etag, signal });
       return true;
     } catch (cause) {
+      throwIfAborted(signal);
       return isStorageCode(cause, "not-found");
     }
   }
@@ -847,7 +866,7 @@ export async function openMediaStore<T, I>(
     signal: AbortSignal | undefined,
   ): Promise<PutOutcome | undefined> {
     if (options.findByHash === undefined) return undefined;
-    const hit = await options.findByHash(sha256, signal);
+    const hit = await abortable(signal, options.findByHash(sha256, signal));
     throwIfAborted(signal);
     const descriptionUrl = hit?.descriptionUrl;
     if (typeof descriptionUrl !== "string") return undefined;
@@ -856,7 +875,7 @@ export async function openMediaStore<T, I>(
     const placed = found === null ? undefined : await shardOfMember(found, descriptionUrl, signal);
     return placed === undefined
       ? undefined
-      : withCopy(descriptionUrl, signal, () =>
+      : withLock(descriptionUrl, signal, () =>
           adoptHit(found as string, descriptionUrl, sha256, wantsThumbnail, signal),
         );
   }
@@ -883,10 +902,9 @@ export async function openMediaStore<T, I>(
     // The copy is in use again: a pending delete of it must not outlive this adoption.
     await journalled(() => journal.delete(descriptionUrl));
     return {
-      descriptionUrl,
+      ...adoptedDescription(loaded, wantsThumbnail),
       binaryUrl: loaded.item.binaryUrl,
-      thumbnailUrl: loaded.item.thumbnailUrl,
-      thumbnailMissing: wantsThumbnail && loaded.item.thumbnailUrl === undefined,
+      binaryCreated: false,
       sha256,
       existed: true,
     };
@@ -899,7 +917,7 @@ export async function openMediaStore<T, I>(
     const { sha256 } = prepared;
     const known = await lookup(sha256, prepared.thumbnail !== undefined, signal);
     if (known !== undefined) return known;
-    const lib = await findOrCreateLibrary(signal);
+    const { url: lib } = await findOrCreateLibrary(signal);
     await requireNotExposed(lib, signal);
     const [year, month] = prepared.key.split("/") as [string, string];
     const shardUrl = await ensureChild(await ensureChild(lib, year, signal), month, signal);
@@ -932,17 +950,17 @@ export async function openMediaStore<T, I>(
           signal,
           created,
         );
+        const binaryCreated = created.includes(binaryUrl);
         const written = lws
           ? await writeLws(shardUrl, input, prepared, binaryUrl, created, shell)
-          : await writeSolid(lib, shardUrl, input, prepared, binaryUrl, created);
+          : await writeSolid(lib, shardUrl, input, prepared, binaryUrl, created, journalDown);
         remember(shardUrl, written.descriptionUrl, binaryUrl, written.thumbnailUrl);
         outcome = {
-          descriptionUrl: written.descriptionUrl,
+          ...written,
           binaryUrl,
-          thumbnailUrl: written.thumbnailUrl,
-          thumbnailMissing: written.thumbnailMissing,
+          binaryCreated,
           sha256,
-          existed: written.existed && !created.includes(binaryUrl),
+          existed: written.descriptionStatus !== "created",
         };
       } catch (cause) {
         // Nothing is deleted by guesswork: media are named by their content, so a retry adopts
@@ -958,7 +976,7 @@ export async function openMediaStore<T, I>(
       if (journalDown && outcome.existed) throw fail("failed", "journal");
       return outcome;
     };
-    return lws ? attempt() : withCopy(`${shardUrl}${sha256}`, signal, attempt);
+    return lws ? attempt() : withLock(`${shardUrl}${sha256}`, signal, attempt);
   }
 
   // ---- per-copy serialisation ----------------------------------------------------------
@@ -970,7 +988,7 @@ export async function openMediaStore<T, I>(
   // its caller aborts (waiting callers can abort and leave the queue).
   // On LWS the server names a new pair, so a created pair is unlocked by design: it assumes a
   // server never reuses the identifier of a deleted resource for a different one.
-  const copyLocks = new Map<string, Promise<void>>();
+  const locks = new Map<string, Promise<void>>();
   const vetoing = new Set<string>();
   const canonical = (url: string): string => {
     try {
@@ -980,7 +998,7 @@ export async function openMediaStore<T, I>(
     }
   };
 
-  async function withCopy<R>(
+  async function withLock<R>(
     descriptionUrl: string,
     signal: AbortSignal | undefined,
     fn: () => Promise<R>,
@@ -988,16 +1006,16 @@ export async function openMediaStore<T, I>(
     const key = canonical(descriptionUrl);
     // A veto that calls back into the store for its own copy would wait for itself.
     if (vetoing.has(key)) throw fail("conflict", "reentrant");
-    const previous = copyLocks.get(key) ?? Promise.resolve();
+    const previous = locks.get(key) ?? Promise.resolve();
     let release!: () => void;
     const mine = new Promise<void>((resolve) => {
       release = resolve;
     });
     const tail = previous.then(() => mine);
-    copyLocks.set(key, tail);
+    locks.set(key, tail);
     // The entry goes only when the whole chain has drained, never when one waiter gives up.
     void tail.then(() => {
-      if (copyLocks.get(key) === tail) copyLocks.delete(key);
+      if (locks.get(key) === tail) locks.delete(key);
     });
     try {
       await abortable(signal, previous);
@@ -1021,73 +1039,145 @@ export async function openMediaStore<T, I>(
       ? (entry.size ?? 0) <= maxDescriptionBytes
       : DESCRIPTION_TYPES.has(baseType(entry.contentType)));
 
-  interface Shard {
-    key: string;
-    url: string;
-  }
+  type Folder = Pick<YearShard, "key" | "url">;
+  const shardOrder = (a: Folder, b: Folder) =>
+    b.key.localeCompare(a.key) || a.url.localeCompare(b.url);
 
-  /** Shard containers, newest month first (equal labels by URL), from `from` onwards. */
-  async function collectShards(
-    lib: string,
-    from: { shard: string; shardUrl: string } | undefined,
+  async function namedContainers(
+    parent: string,
+    pattern: RegExp,
     signal: AbortSignal | undefined,
     skipped: SkipCounts,
-  ): Promise<Shard[]> {
-    const named = async (parent: string, pattern: RegExp) => {
-      const out: { label: string; url: string }[] = [];
-      for await (const entry of storage.listAll(parent, { signal })) {
-        const label = lws ? displayNameOf(entry) : segmentOf(entry.url);
-        if (entry.kind === "container" && pattern.test(label) && isMember(parent, entry.url)) {
-          out.push({ label, url: entry.url });
-        } else {
-          skipped.foreign++;
+  ): Promise<Folder[]> {
+    // Offset-based LWS pages may overlap. A repeated container is still the same folder.
+    const folders = new Map<string, Folder>();
+    throwIfAborted(signal);
+    for await (const entry of storage.listAll(parent, { signal })) {
+      if (
+        entry.kind === "container" &&
+        entry.url !== parent &&
+        entry.url !== library &&
+        entry.url !== storage.root &&
+        isMember(parent, entry.url) &&
+        (lws || entry.url.endsWith("/"))
+      ) {
+        const key = lws ? displayNameOf(entry) : segmentOf(entry.url);
+        if (pattern.test(key)) {
+          folders.set(entry.url, { key, url: entry.url });
+          continue;
         }
       }
-      return out;
-    };
-    const all: Shard[] = [];
-    for (const year of await named(lib, YEAR)) {
-      if (from !== undefined && year.label > from.shard.slice(0, 4)) continue;
-      for (const month of await named(year.url, MONTH)) {
-        all.push({ key: `${year.label}/${month.label}`, url: month.url });
-      }
+      skipped.foreign++;
     }
-    // Two containers may carry one label on LWS (a POST never conflicts): the URL breaks ties,
-    // so a cursor naming one of them resumes in the right place.
-    all.sort((a, b) => b.key.localeCompare(a.key) || a.url.localeCompare(b.url));
-    const shards = all.filter(
-      (shard) =>
-        from === undefined ||
-        !(shard.key > from.shard || (shard.key === from.shard && shard.url < from.shardUrl)),
-    );
-    for (const shard of shards) verifiedShards.add(shard.url);
-    return shards;
+    throwIfAborted(signal);
+    return [...folders.values()].sort(shardOrder);
+  }
+
+  async function collectShards(
+    lib: string,
+    from: ListPosition | undefined,
+    signal: AbortSignal | undefined,
+    skipped: SkipCounts,
+  ): Promise<YearShard[]> {
+    const years: YearShard[] = [];
+    const newest = new Map<string, MonthShard>();
+    for (const year of await namedContainers(lib, YEAR, signal, skipped)) {
+      // Only LWS can list the same URL under different years. Resolve its newest key before
+      // applying the cursor, even when the canonical month precedes the cursor.
+      if (!lws && from !== undefined && year.key > from.shard.slice(0, 4)) continue;
+      const months: MonthShard[] = [];
+      for (const { key, url } of await namedContainers(year.url, MONTH, signal, skipped)) {
+        const month = { key: `${year.key}/${key}`, url };
+        const previous = newest.get(url);
+        if (previous === undefined || shardOrder(month, previous) < 0) newest.set(url, month);
+        months.push(month);
+        verifiedShards.add(url);
+      }
+      years.push({ ...year, months });
+    }
+    const start = from && { key: from.shard, url: from.shardUrl };
+    return years.map((year) => ({
+      ...year,
+      months: year.months.filter(
+        (month) =>
+          month === newest.get(month.url) && (start === undefined || shardOrder(month, start) >= 0),
+      ),
+    }));
+  }
+
+  // Duplicate year labels on LWS can interleave. Sort globally before paging all months.
+  const monthsOf = (years: readonly YearShard[]) =>
+    years.flatMap((year) => year.months).sort(shardOrder);
+
+  async function listShards(signal: AbortSignal | undefined): Promise<YearShard[]> {
+    const lib = library ?? (await discover(signal));
+    return lib === null ? [] : collectShards(lib, undefined, signal, emptySkips());
+  }
+
+  const continuations = new Map<string, ReadonlySet<string>>();
+  const continuationKey = (shard: string, page: string | null) => JSON.stringify([shard, page]);
+
+  function rememberContinuation(key: string, visited: ReadonlySet<string>) {
+    continuations.delete(key);
+    continuations.set(key, visited);
+    if (continuations.size > MAX_CONTINUATIONS) {
+      continuations.delete(continuations.keys().next().value as string);
+    }
+  }
+
+  async function* monthPages(shard: string, start: string | null, signal: AbortSignal | undefined) {
+    const key = continuationKey(shard, start);
+    const cached = continuations.get(key);
+    if (cached !== undefined) rememberContinuation(key, cached);
+    else if (start !== null && !sameContainer(start, shard)) throw fail("failed", "invalid-cursor");
+    // Each walker owns its history so concurrent replays of a cursor cannot affect one another.
+    const visited = new Set(cached ?? [shard]);
+    let page = start;
+    do {
+      throwIfAborted(signal);
+      visited.add(page ?? shard);
+      const listing = await storage.list(shard, {
+        ...(page === null ? {} : { cursor: { url: page } }),
+        signal,
+      });
+      throwIfAborted(signal);
+      const next: string | null = listing.next?.url ?? null;
+      if (next !== null && (visited.has(next) || visited.size >= MAX_LISTING_PAGES))
+        throw fail("failed", "storage");
+      yield { listing, page, visited };
+      page = next;
+    } while (page !== null);
   }
 
   async function list(opts: ListOptions): Promise<ListPage<T>> {
-    const { signal } = opts;
+    const { signal, shard: selected } = opts;
     const limit = opts.limit ?? 50;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
       throw fail("failed", "invalid-input");
     const position = opts.cursor === undefined ? undefined : decodeCursor(opts.cursor);
+    if (selected !== undefined) {
+      requireUrl(selected);
+      if (position !== undefined && position.shardUrl !== selected)
+        throw fail("failed", "invalid-cursor");
+    }
     const skipped = emptySkips();
     const items: MediaItem<T>[] = [];
     const found = library ?? (await discover(signal));
     const walk = async (lib: string): Promise<ListPage<T>> => {
-      const shards = await collectShards(lib, position, signal, skipped);
+      const all = monthsOf(await collectShards(lib, position, signal, skipped));
+      const shards = selected === undefined ? all : all.filter((month) => month.url === selected);
+      if (selected !== undefined && shards.length === 0) throw fail("not-found", "out-of-scope");
       for (const [at, shard] of shards.entries()) {
         const resume: ListPosition | undefined =
           position?.shard === shard.key && position.shardUrl === shard.url ? position : undefined;
-        let page: string | null = resume?.page ?? null;
-        let offset = resume?.offset ?? 0;
-        if (page !== null && !sameContainer(page, shard.url)) {
+        if (selected !== undefined && position !== undefined && resume === undefined)
           throw fail("failed", "invalid-cursor");
-        }
-        for (;;) {
-          const listing = await storage.list(shard.url, {
-            ...(page === null ? {} : { cursor: { url: page } }),
-            signal,
-          });
+        let offset = resume?.offset ?? 0;
+        for await (const { listing, page, visited } of monthPages(
+          shard.url,
+          resume?.page ?? null,
+          signal,
+        )) {
           const candidates: Entry[] = [];
           for (const entry of listing.items) {
             if (!isMember(shard.url, entry.url)) skipped.outOfScope++;
@@ -1113,10 +1203,14 @@ export async function openMediaStore<T, I>(
           }
           const nextPage = listing.next?.url ?? null;
           if (items.length >= limit) {
-            const resumeAt = (target: Shard, at: string | null, from: number) =>
+            const resumeAt = (target: MonthShard, at: string | null, from: number) =>
               encodeCursor({ shard: target.key, shardUrl: target.url, page: at, offset: from });
-            if (index < candidates.length || nextPage !== null) {
-              return { items, next: resumeAt(shard, page, index), skipped };
+            const withinPage = index < candidates.length;
+            if (withinPage || nextPage !== null) {
+              const resumePage = withinPage ? page : nextPage;
+              if (resumePage !== null)
+                rememberContinuation(continuationKey(shard.url, resumePage), visited);
+              return { items, next: resumeAt(shard, resumePage, withinPage ? index : 0), skipped };
             }
             const following = shards[at + 1];
             return {
@@ -1125,8 +1219,6 @@ export async function openMediaStore<T, I>(
               skipped,
             };
           }
-          if (nextPage === null) break;
-          page = nextPage;
           offset = 0;
         }
       }
@@ -1188,7 +1280,10 @@ export async function openMediaStore<T, I>(
       if (etag === null) throw fail("failed", "no-validator");
       const before = await interpret(lib, url, doc, signal);
       if (before.state !== "ok") throw fail("failed", reasonOf(before.state));
-      const output = await mutate({ url, body: doc.text, contentType: doc.contentType });
+      const output = await abortable(
+        signal,
+        mutate({ url, body: doc.text, contentType: doc.contentType }),
+      );
       if (output === undefined) return before.item;
       const next = normaliseDescription(output, maxDescriptionBytes);
       const after = await interpret(
@@ -1241,7 +1336,7 @@ export async function openMediaStore<T, I>(
   ): Promise<MediaItem<T>> {
     requireUrl(url);
     const key = canonical(url);
-    return withCopy(key, signal, () => updateLocked(key, mutate, signal));
+    return withLock(key, signal, () => updateLocked(key, mutate, signal));
   }
 
   async function updateLocked(
@@ -1267,7 +1362,7 @@ export async function openMediaStore<T, I>(
     if (!present(input)) throw fail("failed", "invalid-input");
     requireUrl(url);
     const key = canonical(url);
-    return withCopy(key, input.signal, () => attachThumbnailLocked(key, input));
+    return withLock(key, input.signal, () => attachThumbnailLocked(key, input));
   }
 
   async function attachThumbnailLocked(
@@ -1434,7 +1529,7 @@ export async function openMediaStore<T, I>(
   async function remove(url: string, signal: AbortSignal | undefined): Promise<void> {
     requireUrl(url);
     const key = canonical(url);
-    await withCopy(key, signal, () => removeLocked(key, signal));
+    await withLock(key, signal, () => removeLocked(key, signal));
   }
 
   async function removeLocked(url: string, signal: AbortSignal | undefined): Promise<void> {
@@ -1496,23 +1591,30 @@ export async function openMediaStore<T, I>(
       sameCopy(one.descriptionUrl, descriptionUrl),
     );
 
-  /**
-   * Run immediately before each destructive request of a resumed delete: the journal entry is
-   * re-read (a withdrawal by anyone sharing the journal ends the entry), then the caller's veto
-   * is asked. A throw or rejection is a `false`, and an abort stays an abort.
-   */
+  async function stillPending(entry: DeleteJournalEntry, signal: AbortSignal | undefined) {
+    const current = await currentEntry(entry.descriptionUrl);
+    throwIfAborted(signal);
+    return (
+      current !== undefined &&
+      current.shardUrl === entry.shardUrl &&
+      current.binaryUrl === entry.binaryUrl &&
+      current.thumbnailUrl === entry.thumbnailUrl &&
+      current.phase === entry.phase
+    );
+  }
+
+  /** A second store can replace or withdraw the entry even during an asynchronous veto. */
   const vetoFor =
     (
-      descriptionUrl: string,
+      entry: DeleteJournalEntry,
       shouldResume: ShouldResume | undefined,
       signal: AbortSignal | undefined,
     ): Veto =>
     async () => {
-      const current = await currentEntry(descriptionUrl);
-      if (current === undefined) throw new Skipped("withdrawn");
+      if (!(await stillPending(entry, signal))) throw new Skipped("withdrawn");
       if (shouldResume === undefined) return;
-      const view = pendingView(current);
-      const key = canonical(descriptionUrl);
+      const view = pendingView(entry);
+      const key = canonical(entry.descriptionUrl);
       let answer: unknown = false;
       let why: "vetoed" | "veto-error" = "vetoed";
       vetoing.add(key);
@@ -1524,6 +1626,7 @@ export async function openMediaStore<T, I>(
         vetoing.delete(key);
       }
       throwIfAborted(signal);
+      if (!(await stillPending(entry, signal))) throw new Skipped("withdrawn");
       if (answer === "withdraw") throw new Skipped("withdrawn", true);
       if (answer !== true) throw new Skipped(why);
     };
@@ -1542,7 +1645,7 @@ export async function openMediaStore<T, I>(
     const lib = library ?? (await discover(signal));
     for (const entry of entries) {
       throwIfAborted(signal);
-      const outcome = await withCopy(entry.descriptionUrl, signal, () =>
+      const outcome = await withLock(entry.descriptionUrl, signal, () =>
         resumeEntry(lib, entry, signal, shouldResume),
       );
       summary[outcome.outcome]++;
@@ -1578,12 +1681,11 @@ export async function openMediaStore<T, I>(
       await journalled(() => journal.delete(entry.descriptionUrl));
       return { outcome: "rejected" };
     }
-    const before = vetoFor(entry.descriptionUrl, shouldResume, signal);
     try {
       let working = entry;
       // The description first; media only after it is confirmed gone.
       if (entry.phase !== "deleted") {
-        if (!(await removeDescription(lib, entry, signal, before))) {
+        if (!(await removeDescription(lib, entry, signal, vetoFor(entry, shouldResume, signal)))) {
           await journalled(() => journal.delete(entry.descriptionUrl));
           return { outcome: "rejected" };
         }
@@ -1591,12 +1693,13 @@ export async function openMediaStore<T, I>(
         // description cannot be placed) still finishes or keeps the media.
         working = { ...entry, phase: "deleted" };
         // Unless somebody withdrew the entry while the description was going.
-        if ((await currentEntry(entry.descriptionUrl)) === undefined) {
+        if (!(await stillPending(entry, undefined))) {
           return { outcome: "skipped", reason: "withdrawn" };
         }
         await journalled(() => journal.put(working));
+        throwIfAborted(signal);
       }
-      await removeMedia(lib, working, signal, before);
+      await removeMedia(lib, working, signal, vetoFor(working, shouldResume, signal));
       return { outcome: "completed" };
     } catch (cause) {
       if (signal?.aborted) throw cause;
@@ -1613,7 +1716,7 @@ export async function openMediaStore<T, I>(
     signal: AbortSignal | undefined,
   ): Promise<WithdrawResult> {
     requireUrl(url);
-    return withCopy(url, signal, async () => {
+    return withLock(url, signal, async () => {
       const entry = await currentEntry(url);
       if (entry === undefined) return "none";
       let gone = entry.phase === "deleted";
@@ -1676,7 +1779,7 @@ export async function openMediaStore<T, I>(
     // On Solid the copy is `<shard>/<hash>`; LWS names are opaque, so the medium is its own key.
     const hash = /^[0-9a-f]{64}/.exec(segmentOf(url))?.[0];
     const copy = !lws && hash !== undefined ? `${shardUrl}${hash}` : url;
-    return withCopy(copy, signal, async () => {
+    return withLock(copy, signal, async () => {
       const pending = await journalled(() => journal.list());
       if (pending.some((one) => one.binaryUrl === url || one.thumbnailUrl === url)) return false;
       if (copy !== url) {
@@ -1702,10 +1805,14 @@ export async function openMediaStore<T, I>(
     const summary: SweepSummary = { deleted: 0, retained: 0, shardsSkipped: 0 };
     const lib = library ?? (await discover(signal));
     if (lib === null) return summary;
+    // A long scan must not age a pending upload into eligibility after its shard was read.
+    const cutoff = now() - minAgeMs;
     const old = (entry: Entry): boolean =>
-      entry.modified !== null && now() - entry.modified.getTime() >= minAgeMs;
-    for (const shard of await collectShards(lib, undefined, signal, emptySkips())) {
-      const referenced = new Set<string>();
+      entry.modified !== null && entry.modified.getTime() <= cutoff;
+    // Descriptions can point into other months. Discover all live links before deleting.
+    const referenced = new Set<string>();
+    const candidates: { shardUrl: string; media: Entry[]; shells: string[] }[] = [];
+    for (const shard of monthsOf(await collectShards(lib, undefined, signal, emptySkips()))) {
       const shells: string[] = [];
       const media: Entry[] = [];
       let understood = true;
@@ -1736,13 +1843,21 @@ export async function openMediaStore<T, I>(
         summary.shardsSkipped++;
         continue;
       }
+      candidates.push({ shardUrl: shard.url, media, shells });
+    }
+    for (const { shardUrl, media, shells } of candidates) {
       for (const entry of media) {
         if (referenced.has(entry.url)) continue;
-        if (!old(entry) || !(await sweepMedia(lib, shard.url, entry.url, signal))) {
+        // An unreadable description in any month can hide a link to this medium.
+        if (
+          summary.shardsSkipped > 0 ||
+          !old(entry) ||
+          !(await sweepMedia(lib, shardUrl, entry.url, signal))
+        ) {
           summary.retained++;
         } else summary.deleted++;
       }
-      for (const url of shells) if (await dropEmpty(url)) summary.deleted++;
+      for (const url of shells) if (await dropEmpty(url, signal)) summary.deleted++;
     }
     return summary;
   }
@@ -1764,6 +1879,7 @@ export async function openMediaStore<T, I>(
       ),
     ensureLibrary: (options) => run(options?.signal, () => ensure(options?.signal)),
     put: (input) => run(input?.signal, () => put(input)),
+    listShards: (opts) => run(opts?.signal, () => listShards(opts?.signal)),
     list: (opts = {}) => run(opts.signal, () => list(opts)),
     get: (url, signal) => run(signal, () => get(url, signal)),
     update: (url, mutate, opts = {}) => run(opts.signal, () => update(url, mutate, opts.signal)),

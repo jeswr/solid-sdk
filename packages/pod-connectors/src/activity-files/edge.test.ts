@@ -76,6 +76,35 @@ describe("activity archives", () => {
     expect(report.skipped ?? 0).toBe(0);
     expect(docs(pod)).toHaveLength(1);
   });
+  it("reads an archive through its ranged port while a cancellation signal is attached", async () => {
+    const pod = createMemoryPod();
+    const zip = zipSync({ "run.gpx": gpx });
+    const file = streamed(zip, "a.zip");
+    const ranges: [number, number][] = [];
+    const report = await runFileImport({
+      adapter: activityFilesAdapter,
+      file: {
+        ...file,
+        slice: (start, end) => {
+          ranges.push([start, end]);
+          return (file.slice as NonNullable<ImportFile["slice"]>)(start, end);
+        },
+      },
+      signal: new AbortController().signal,
+      podWriter: createFetchPodWriter({
+        ...ownerOnlyFixtureChecks,
+        adapterId: "activity-files",
+        webId: TEST_WEBID,
+        profileDocumentUrl: TEST_PROFILE_DOC,
+        podRoot: TEST_POD_ROOT,
+        fetch: pod.fetch,
+      }),
+    });
+    expect(report.warnings).toEqual([]);
+    expect(docs(pod)).toHaveLength(1);
+    expect(ranges.length).toBeGreaterThan(0);
+    expect(ranges.every(([start, end]) => start >= 0 && end <= zip.length)).toBe(true);
+  });
   it("refuses an entry nested 17 levels deep and imports the rest", async () => {
     const zip = zipSync({ [`${"d/".repeat(16)}run.gpx`]: gpx, "ok/run.gpx": shifted(2) });
     const { pod, report } = await fileImport(activityFilesAdapter, streamed(zip, "a.zip"));
@@ -301,6 +330,16 @@ describe("activity XML structure", () => {
     ],
   ])("refuses %s", async (_name, xml, message) => {
     await expect(drain(xml)).rejects.toThrow(message);
+  });
+  it("starts a TCX activity whose trailing Id is unreadable at its earliest trackpoint", async () => {
+    const point = (time: string) => `<Trackpoint><Time>${time}</Time></Trackpoint>`;
+    const [activity] = await drain(
+      tcx(
+        `<Activity Sport="Running"><Lap StartTime="${START}"><Track>${point(END)}${point(START)}</Track></Lap><Id>not a time</Id></Activity>`,
+      ),
+    );
+    expect(activity?.start).toBe(Date.parse(START));
+    expect(activity?.duration).toBe((Date.parse(END) - Date.parse(START)) / 1000);
   });
   it("takes the maximum heart rate from lap summaries when no trackpoint has one", async () => {
     const lap = (max: number) =>

@@ -101,6 +101,20 @@
     ) ;
   ] ;
 
+  # Birthday — the model writes one xsd:date literal. Advisory (Warning): other
+  # producers write an xsd:dateTime or a plain string, which the parser still reads.
+  sh:property [
+    sh:path vcard:bday ; sh:name "birthday" ;
+    sh:datatype xsd:date ; sh:maxCount 1 ;
+    sh:severity sh:Warning ;
+  ] ;
+
+  # Photo — one http(s) IRI. The parser ignores any other value (untrusted data).
+  sh:property [
+    sh:path vcard:hasPhoto ; sh:name "photo" ;
+    sh:nodeKind sh:IRI ; sh:pattern "^https?://" ; sh:maxCount 1 ;
+  ] ;
+
   # Telephone — accept EITHER a direct tel: IRI OR a structured node whose
   # vcard:value is a tel: IRI. The structured branch likewise requires an IRI
   # vcard:value (parsePerson ignores a literal value).

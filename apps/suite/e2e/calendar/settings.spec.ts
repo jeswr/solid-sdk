@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 import { expect, type Page, test } from "@playwright/test";
-import { eventEditor, prepareCalendar } from "./fixtures";
+import { accessible, eventEditor, prepareCalendar } from "./fixtures";
 
 // Calendar settings, the tasks strip and event time zones (sst-aupj).
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -163,4 +163,45 @@ test("an event saved in another time zone shows at the viewer's time with its ow
   ).toBeVisible();
   await page.reload();
   await expect(chip).toBeVisible();
+});
+
+test("a second time zone from settings adds its own column of hours to the week", async ({
+  page,
+}) => {
+  await open(page, "/calendar/week?d=2026-11-03");
+  await expect(page.locator(".cal-two-zones")).toHaveCount(0);
+  const section = await settings(page);
+  await section.getByLabel("Second time zone", { exact: true }).selectOption("America/New_York");
+  await open(page, "/calendar/week?d=2026-11-03");
+  const zones = page.locator(".cal-two-zones");
+  await expect(zones.locator('[aria-hidden="true"]')).toHaveText(["GMT-5", "GMT"]);
+  // Screen readers hear both zones by name (the hour column itself is hidden from them).
+  await expect(zones.locator(".sr-only")).toHaveText("Times in New York (GMT-5) and London (GMT)");
+  await expect(page.locator(".cal-hour-gutter > span").nth(15)).toHaveText("10:0015:00");
+  await page.reload();
+  await expect(page.locator(".cal-hour-gutter > span").nth(15)).toHaveText("10:0015:00");
+  await accessible(page);
+  // In the week New York leaves summer time (Sun 1 Nov), the column follows the selected
+  // day and the header says the gap changes during the week.
+  await open(page, "/calendar/week?d=2026-11-01");
+  await expect(zones.locator(".cal-zone-note")).toHaveText("Clocks change Sun 1 Nov");
+  await expect(zones).toHaveAttribute(
+    "title",
+    "New York changes its clocks on Sun 1 Nov. The New York times beside the grid are for Sun 1 Nov.",
+  );
+  await expect(page.locator(".cal-hour-gutter > span").nth(12)).toHaveText("07:0012:00");
+  await open(page, "/calendar/week?d=2026-10-26");
+  await expect(page.locator(".cal-hour-gutter > span").nth(12)).toHaveText("08:0012:00");
+});
+
+test("the suite Settings sidebar links to Calendar settings", async ({ page }) => {
+  await page.goto("/settings/account");
+  if ((page.viewportSize()?.width ?? 1280) < 1024)
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+  const sidebar = page
+    .getByRole("navigation", { name: "Settings sections", exact: true })
+    .filter({ visible: true });
+  await sidebar.getByRole("link", { name: "Calendar", exact: true }).click();
+  await expect(page).toHaveURL(/\/calendar\/settings$/);
+  await expect(page.getByRole("region", { name: "Calendar settings", exact: true })).toBeVisible();
 });

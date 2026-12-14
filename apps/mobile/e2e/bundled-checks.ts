@@ -388,6 +388,23 @@ export function checkPlatformFeatures(value: unknown): string[] {
     .map((key) => `Bundled origin lacks ${key}`);
 }
 
+/**
+ * The source of a CSP violation, safe for CI logs (sst-8586): a URL's origin, or one of the
+ * keywords browsers report ("inline", "eval", "wasm-eval", "trusted-types-*"); anything else is
+ * "other". Self-contained, so the Android recorder injects its source into every document.
+ */
+export function cspViolationSource(blockedURI: unknown): string {
+  const value = String(blockedURI || "inline");
+  if (/^(?:inline|eval|wasm-eval|trusted-types-[a-z-]{1,40})$/.test(value)) return value;
+  try {
+    const url = new URL(value);
+    // Opaque origins (data:, javascript:) report their scheme only.
+    return url.origin === "null" ? url.protocol : url.origin;
+  } catch {
+    return "other";
+  }
+}
+
 /** The bundled page's build-time CSP (E5): present, frames off, no bare 'self', no device files as code. */
 export function checkBundledCsp(policy: unknown): string[] {
   if (typeof policy !== "string" || policy.length === 0)
@@ -397,20 +414,35 @@ export function checkBundledCsp(policy: unknown): string[] {
       .split(";")
       .map((part) => part.trim().split(/\s+/))
       .filter((parts) => parts[0])
-      .map((parts) => [parts[0]?.toLowerCase() ?? "", parts.slice(1)] as const),
+      // Directive names and keywords are case-insensitive (CSP3 §2.3.1, §2.3.2).
+      .map(
+        (parts) =>
+          [parts[0]?.toLowerCase() ?? "", parts.slice(1).map((p) => p.toLowerCase())] as const,
+      ),
   );
   const failures: string[] = [];
   if (directives.get("frame-src")?.join(" ") !== "'none'")
     failures.push("CSP frame-src is not 'none'");
   if (directives.get("object-src")?.join(" ") !== "'none'")
     failures.push("CSP object-src is not 'none'");
-  if (policy.includes("'self'")) failures.push("CSP allows a bare 'self'");
-  // WebAssembly may compile ('wasm-unsafe-eval'); JavaScript eval and inline code may not run.
-  if (directives.get("script-src")?.some((source) => /^'unsafe-(?:eval|inline)'$/.test(source)))
-    failures.push("CSP script-src allows eval or inline script");
-  for (const name of ["default-src", "script-src", "worker-src", "style-src"]) {
+  if ([...directives.values()].some((sources) => sources.includes("'self'")))
+    failures.push("CSP allows a bare 'self'");
+  // WebAssembly may compile ('wasm-unsafe-eval'); JavaScript eval, inline code and inline event
+  // handlers ('unsafe-hashes') may not run, from script-src or its -elem/-attr refinements.
+  for (const name of ["script-src", "script-src-elem", "script-src-attr"])
+    if (directives.get(name)?.some((source) => /^'unsafe-(?:eval|inline|hashes)'$/.test(source)))
+      failures.push(`CSP ${name} allows eval or inline script`);
+  for (const name of [
+    "default-src",
+    "script-src",
+    "script-src-elem",
+    "script-src-attr",
+    "worker-src",
+    "style-src",
+  ]) {
     const sources = directives.get(name);
-    if (name !== "default-src" && !sources) failures.push(`CSP has no ${name}`);
+    if (["script-src", "worker-src", "style-src"].includes(name) && !sources)
+      failures.push(`CSP has no ${name}`);
     if (
       sources?.some(
         (source) => source.includes("_capacitor_") || /^(?:https?:|capacitor:|\*)$/.test(source),

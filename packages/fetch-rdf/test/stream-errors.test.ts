@@ -7,6 +7,23 @@ const encode = (text: string) => new TextEncoder().encode(text);
 
 describe("stream failure teardown", () => {
   it.each([
+    true,
+    false,
+  ])("cancels unread bodies for malformed headers (aborted: %s)", async (aborted) => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const stream = new ReadableStream<Uint8Array>({ cancel });
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    if (aborted) controller.abort(reason);
+    const baseIRI = "https://pod.example/file";
+    const result = parseRdf(stream, "invalid", { baseIRI, signal: controller.signal });
+    if (aborted) await expect(result).rejects.toBe(reason);
+    else await expect(result).rejects.toMatchObject({ contentType: "invalid", url: baseIRI });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(stream.locked).toBe(false);
+  });
+
+  it.each([
     "text/turtle",
     "application/ld+json",
   ])("observes both promises when a %s source fails", async (mediaType) => {

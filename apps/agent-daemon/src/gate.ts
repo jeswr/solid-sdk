@@ -251,7 +251,8 @@ export function outboundAuditDecision(
 }
 const time = z.iso.datetime();
 const finalFields = { time, transaction: z.uuid().optional() };
-const storedVerdict = z.discriminatedUnion("outcome", [
+/** @internal Exported for tests. Verdict times are always written by `Date#toISOString`. */
+export const storedVerdict = z.discriminatedUnion("outcome", [
   z.strictObject({ outcome: z.literal("checking"), time }),
   z.strictObject({
     outcome: z.literal("admitted"),

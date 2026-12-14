@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GmailChannelAdapter } from "./gmail.js";
 
 function b64url(text: string): string {
@@ -45,6 +45,53 @@ function mockGmail(options: MockOptions = {}) {
 }
 
 describe("GmailChannelAdapter", () => {
+  it.each([
+    "{",
+    "null",
+    "[]",
+    '{"messages":{}}',
+  ])("distinguishes an unreadable list %s from an empty inbox", async (text) => {
+    const adapter = new GmailChannelAdapter({
+      token: () => "t",
+      fetch: async () => new Response(text),
+    });
+    await expect(adapter.pullInbound()).rejects.toThrow("Gmail messages.list failed");
+    const empty = new GmailChannelAdapter({
+      token: () => "t",
+      fetch: async () => Response.json({ resultSizeEstimate: 0 }),
+    });
+    await expect(empty.pullInbound()).resolves.toEqual([]);
+  });
+
+  it("continues after a null GET payload", async () => {
+    const { fetchFn } = mockGmail({
+      getBody: (id) => (id === "m1" ? null : { raw: b64url(RAW_EMAIL) }),
+    });
+    const adapter = new GmailChannelAdapter({ token: () => "t", fetch: fetchFn });
+    expect((await adapter.pullInbound()).map((item) => item.id)).toEqual(["m2"]);
+  });
+
+  it("counts distinct message IDs toward the batch limit", async () => {
+    const { fetchFn, requests } = mockGmail({
+      listBody: { messages: [{ id: "m1" }, { id: "m2" }, { id: "m2" }, { id: "m3" }] },
+    });
+    const adapter = new GmailChannelAdapter({ token: () => "t", fetch: fetchFn, maxMessages: 3 });
+    expect((await adapter.pullInbound()).map((item) => item.id)).toEqual(["m1", "m2", "m3"]);
+    expect(requests).toHaveLength(4);
+  });
+
+  it.each(["list", "get"])("releases an unused %s error response", async (failure) => {
+    const cancel = vi.fn().mockRejectedValue(new Error("closed"));
+    const fetch: typeof globalThis.fetch = async (url) =>
+      failure === "get" && String(url).includes("/messages?")
+        ? Response.json({ messages: [{ id: "m1" }] })
+        : new Response(new ReadableStream({ cancel }), { status: 503 });
+    const adapter = new GmailChannelAdapter({ token: () => "t", fetch });
+    if (failure === "list") await expect(adapter.pullInbound()).rejects.toThrow("HTTP 503");
+    else await expect(adapter.pullInbound()).resolves.toEqual([]);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("pulls raw messages and never leaks the token into a URL", async () => {
     const { fetchFn, requests } = mockGmail();
     const adapter = new GmailChannelAdapter({ token: () => "secret-token", fetch: fetchFn });

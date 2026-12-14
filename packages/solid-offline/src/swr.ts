@@ -296,7 +296,7 @@ async function handleCachePath(
  * network and only serves once the answer is confirmed. If we hold a record with
  * an ETag we send a conditional GET (`If-None-Match`) so a `304` is cheap and the
  * confirmed cached bytes are served; a `200` replaces every variant + broadcasts;
- * a `403`/`404` purges + broadcasts. With no usable record we just fetch and store
+ * a 401, 403, 404 or 410 purges and broadcasts. With no usable record we just fetch and store
  * iff cacheable. The cached entry is kept coherent the same way the background
  * revalidation does, but the caller is guaranteed a server-confirmed response.
  */
@@ -309,12 +309,7 @@ async function forcedRevalidate(
   let previous: { record?: CacheMetadata; cached?: Response } = {};
   async function finish(fresh: Response): Promise<HandleResult> {
     const { result, changed } = await finalizeForced(rl, fresh, deps, previous);
-    if (
-      (fresh.status >= 200 && fresh.status < 300) ||
-      fresh.status === 401 ||
-      fresh.status === 403 ||
-      fresh.status === 404
-    ) {
+    if (authoritative(fresh.status)) {
       terminal = changed ? 'updated' : 'revalidated';
     }
     return result;
@@ -404,6 +399,14 @@ async function forcedRevalidate(
   );
 }
 
+function requiresPurge(status: number): boolean {
+  return status === 401 || status === 403 || status === 404 || status === 410;
+}
+
+function authoritative(status: number): boolean {
+  return (status >= 200 && status < 300) || requiresPurge(status);
+}
+
 /**
  * Make a freshly-fetched authoritative response the cache's new truth for this
  * URL: drop EVERY existing variant, store the new one iff cacheable, broadcast.
@@ -416,14 +419,8 @@ async function finalizeForced(
   deps: SwrDeps,
   previous: { record?: CacheMetadata; cached?: Response },
 ): Promise<{ result: HandleResult; changed: boolean }> {
-  // 1xx/3xx (or any non-authoritative blip): don't touch the cache; hand the
-  // network answer back as-is. Only 2xx/403/404 are authoritative about content.
-  const authoritative =
-    (fresh.status >= 200 && fresh.status < 300) ||
-    fresh.status === 401 ||
-    fresh.status === 403 ||
-    fresh.status === 404;
-  if (!authoritative) {
+  // Preserve cached bytes on transient failures.
+  if (!authoritative(fresh.status)) {
     return {
       result: {
         response: withCacheProvenance(fresh, 'miss'),
@@ -688,12 +685,12 @@ async function revalidate(
           return { kind: '200-replaced', etag: newEtag };
         }
 
-        // 403/404 now? The resource changed visibility — a permission revoke / delete
+        // The resource changed visibility or disappeared. A revoke or deletion
         // affects EVERY variant. Purge ALL variants for this URL first (the re-review
         // corrective), then go through `classifyResponse`: a cacheable 403/404 leaves a
         // single negative entry (offline parity, #8); a no-store/private 403/404 caches
         // nothing. Either way no stale positive variant survives.
-        if (fresh.status === 401 || fresh.status === 403 || fresh.status === 404) {
+        if (requiresPurge(fresh.status)) {
           const decision = classifyResponse(rl, resLike(fresh));
           await purgeAllVariants(rl.url, deps);
           if (decision.cacheable) {

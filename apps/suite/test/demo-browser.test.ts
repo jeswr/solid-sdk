@@ -296,6 +296,27 @@ it("resets persisted files and invalidates the old facade", async () => {
   expect(fresh.has(`${DEMO_ROOT}drive/notes.md`)).toBe(true);
 });
 
+it("discards the demo account's unsent Chat messages, so none replay into the fresh pod (PR 601 F14)", async () => {
+  storage();
+  const { createOutbox } = await import("@jeswr/suite-sdk/offline");
+  const { chatOutboxNamespace } = await import("../src/apps/chat/state/outbox");
+  const namespace = chatOutboxNamespace(DEMO_ROOT);
+  const queue = createOutbox({ webId: DEMO_WEBID, namespace });
+  await queue.ready;
+  await queue.enqueue({
+    op: "write",
+    url: `${DEMO_ROOT}chat/rooms/a/2026/06/01/chat.ttl`,
+    body: "{}",
+    contentType: "application/json",
+  });
+  queue.close();
+  await (await tab()).resetDemoPod();
+  const after = createOutbox({ webId: DEMO_WEBID, namespace });
+  await after.ready;
+  expect(after.pending()).toEqual([]);
+  after.close();
+});
+
 it("migrates a legacy persisted snapshot without losing bytes", async () => {
   storage();
   const pod = createDemoPod({

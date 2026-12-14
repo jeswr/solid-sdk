@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2 (text after the last tag, anchor attribute filter)
 /**
  * A bounded streaming reader for Pocket's legacy `ril_export.html`:
  *
@@ -9,11 +10,12 @@
  *
  * It is not an HTML parser. It tokenises tags and text with the shared byte-bounded
  * units (64 KiB per tag, 1 MiB per text run), skips comments, and yields one item per
- * `<a>` with the section heading that precedes it. No entity beyond the XML five and
+ * `<a>` with the section heading that precedes it. An anchor left open at the end of the
+ * file keeps the text that follows it. No entity beyond the XML five and
  * numeric references is expanded, nothing is fetched, and no script or style runs.
  */
 import { BoundedUnit, MAX_XML_TAG_BYTES, MAX_XML_TEXT_BYTES } from "../core/file-stream.js";
-import { decodeXmlEntities, parseAttrs } from "../core/mini-xml.js";
+import { type AttrFilter, decodeXmlEntities, parseAttrs } from "../core/mini-xml.js";
 
 export interface PocketItem {
   readonly url?: string;
@@ -89,7 +91,9 @@ async function* htmlTokens(
     else if (mode === "text") text.push(chunk, start, chunk.length);
   }
   if (mode === "tag") throw new Error("Unterminated HTML tag in Pocket export.");
-  if (text.oversized) onSkip();
+  // Text after the last tag is a token like any other: it may be an open anchor's title.
+  if (text.chars > 0 || text.oversized)
+    yield { kind: "text", raw: text.oversized ? undefined : text.text() };
 }
 
 function tagName(raw: string): { name: string; closing: boolean; rest: string } | undefined {
@@ -102,10 +106,20 @@ function tagName(raw: string): { name: string; closing: boolean; rest: string } 
   };
 }
 
-/** Own attributes only, with lower-cased names (no prototype lookups). */
+/** The anchor attributes that are read, lower-cased. */
+const ANCHOR_ATTRIBUTES: ReadonlySet<string> = new Set(["href", "time_added", "tags"]);
+/** Those names in any case: a tag's other attributes are never kept. */
+const ANCHOR_ATTRIBUTE_FILTER: AttrFilter = {
+  has: (name) => ANCHOR_ATTRIBUTES.has(name.toLowerCase()),
+};
+
+/** The attributes an anchor is read for, with lower-cased names (no prototype lookups). */
 function attributes(rest: string): Map<string, string> {
   return new Map(
-    Object.entries(parseAttrs(rest)).map(([key, value]) => [key.toLowerCase(), value]),
+    Object.entries(parseAttrs(rest, ANCHOR_ATTRIBUTE_FILTER)).map(([key, value]) => [
+      key.toLowerCase(),
+      value,
+    ]),
   );
 }
 
@@ -135,7 +149,10 @@ export async function* pocketHtmlItems(
       archived,
     };
   };
+  /** The last token was a text run over its bound, outside any anchor. */
+  let overflow = false;
   for await (const token of htmlTokens(chunks, onSkip)) {
+    overflow = token.kind === "text" && token.raw === undefined && !anchor;
     if (token.kind === "text") {
       if (anchor) {
         // Text split by inline markup shares one bound per anchor.
@@ -165,6 +182,9 @@ export async function* pocketHtmlItems(
       }
     }
   }
+  // Overflowing text that ends the file is counted once: here when it is outside any anchor,
+  // by `finish` when it is an open anchor's text (that anchor is skipped, not half-titled).
+  if (overflow) onSkip();
   const last = finish();
   if (last) yield last;
 }

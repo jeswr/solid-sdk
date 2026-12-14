@@ -100,12 +100,16 @@ test("failed refreshes share the rejection, retain the original expiry and throt
   f.outboundFetch.mockImplementation(() => pending.promise);
   const results = Promise.allSettled(Array.from({ length: 20 }, () => f.verify(f.rotated)));
   await vi.waitFor(() => expect(f.outboundFetch).toHaveBeenCalledTimes(1));
-  pending.resolve(new Response(null, { status: 503 }));
+  const cancel = vi.fn(async () => {
+    throw new Error("cleanup failed");
+  });
+  pending.resolve(new Response(new ReadableStream({ cancel }), { status: 503 }));
   for (const result of await results)
     expect(result).toMatchObject({
       status: "rejected",
       reason: { message: "Discovery unavailable" },
     });
+  expect(cancel).toHaveBeenCalledOnce();
   await f.verify();
   await expect(f.verify(f.rotated)).rejects.toMatchObject({ code: "ERR_JWKS_NO_MATCHING_KEY" });
   expect(f.outboundFetch).toHaveBeenCalledTimes(1);

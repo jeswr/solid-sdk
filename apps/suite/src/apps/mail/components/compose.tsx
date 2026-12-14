@@ -238,18 +238,27 @@ function ComposeForm({
         const stored = await client.draft(next.iri).catch(() => undefined);
         if (stored) setFiles(stored.attachments);
         if (stored && conflict) {
-          // The draft changed elsewhere while its files were copied. Later saves start from the
-          // stored version, and its fields count as the saved ones, so the next save or send
-          // writes what this form shows instead of failing on a version that is gone.
+          // The draft changed elsewhere while its files were copied. The form shows the stored
+          // version and later saves start from it, so the next save never overwrites the other
+          // edit unseen.
           current = { iri: stored.iri, etag: stored.etag };
-          setSaved(current);
-          setSavedFields({
+          const shown = {
             to: stored.to.join(", "),
             cc: stored.cc.join(", "),
             subject: stored.subject,
             text: stored.text,
-          });
+          };
+          setSaved(current);
+          setFields(shown);
+          setSavedFields(shown);
         }
+      }
+      if (conflict) {
+        // The draft exists: its own URL means a reload opens it instead of a second forward.
+        router.replace(`/mail/compose?draft=${encodeRef(next.iri)}`);
+        toast(
+          "This draft changed elsewhere while its files were copied. It now shows the stored version.",
+        );
       }
       if (skipped)
         toast(

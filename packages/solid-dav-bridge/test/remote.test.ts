@@ -22,6 +22,52 @@ function requestHeaders(call: { init: RequestInit } | undefined): Headers {
 }
 
 describe("fetchDav", () => {
+  it("reports malformed UTF-8 as an unreadable response", async () => {
+    const fetch = async () => new Response(Uint8Array.of(0xff));
+    await expect(fetchDav("https://example.org/", { fetch })).rejects.toMatchObject({
+      name: "DavFetchError",
+      status: 200,
+      cause: expect.any(TypeError),
+    });
+  });
+  it("wraps interrupted response streams with the response status and cause", async () => {
+    const cause = new Error("interrupted");
+    const fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(cause);
+          },
+        }),
+      );
+    await expect(fetchDav("https://example.org/", { fetch })).rejects.toMatchObject({
+      name: "DavFetchError",
+      status: 200,
+      cause,
+    });
+  });
+
+  it("cancels an oversized stream before collecting the rest", async () => {
+    const cancel = vi.fn();
+    const fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(8));
+            controller.enqueue(new Uint8Array(1));
+          },
+          pull(controller) {
+            controller.close();
+          },
+          cancel,
+        }),
+      );
+    await expect(fetchDav("https://example.org/", { fetch, maxBytes: 4 })).rejects.toThrow(
+      "exceeds",
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("returns the raw DAV body from an endpoint", async () => {
     const { fetchFn } = textFetch(veventWithRrule);
     const text = await fetchDav("https://dav.example.com/cal/", { fetch: fetchFn });

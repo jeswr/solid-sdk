@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 
 import { isomorphic } from "rdf-isomorphic";
 import { missingLabels } from "../lib/compose/planning";
@@ -11,6 +12,7 @@ import type { ProjectCreation, StoredProject, StoredTask, TaskStore } from "../l
 import { createTask, type TaskDetails, TaskItem } from "../lib/model/task";
 import { createTracker, type SavedViewDef, type TaskTracker } from "../lib/model/tracker";
 import { canMoveProject, projectHierarchy, storedProjectDescendants } from "../lib/projects/tree";
+import { archivedFamily, archivedProjects } from "../lib/views/archived";
 import { runBulk } from "../lib/views/bulk";
 import { completedHistoryToKeep, completedParentsToKeep } from "../lib/views/clear-completed";
 import { type CompletionPlan, planComplete, planUndo } from "../lib/views/completion";
@@ -20,6 +22,7 @@ import { projectColour } from "../lib/views/project-colours";
 import { compareTasks } from "../lib/views/project-groups";
 import { applySkip, planSkip, type SkipPlan, skipMatches } from "../lib/views/skip";
 import { type TaskView, toTaskView } from "../lib/views/types";
+import type { ArchiveJournal } from "./archive-journal";
 import { changeProject, changeTask, moveItem, optimisticValue, sortedProjects } from "./mutations";
 
 export interface TaskLoad {
@@ -89,6 +92,8 @@ export interface TaskMoveMapping {
   from: string;
   to: string;
 }
+/** Shared projects read per background poll; the rest wait for later polls. */
+const SHARED_POLL_LIMIT = 4;
 const replaceProject = (state: TasksSnapshot, project: StoredProject): TasksSnapshot => ({
   ...state,
   projects: [...state.projects.filter((item) => item.url !== project.url), project],
@@ -159,6 +164,8 @@ export class TasksCache {
   private completionCopies = new WeakMap<CompletionPlan, StoredTask>();
   private undoRepairs = new Map<string, UndoRepair>();
   private sharedProjects = new Map<string, string>();
+  /** Where the next shared-project poll starts, so every project is reached in turn. */
+  private pollCursor = 0;
   private ownProjects = new Set<string>();
   private removedSharedProjects = new Set<string>();
   /** Bumped when a shared project is forgotten, so a read already in flight is dropped. */
@@ -253,6 +260,8 @@ export class TasksCache {
     private readonly onFailure: MutationFailure,
     private readonly webId: string,
     private readonly onNotice: (message: string) => void = () => {},
+    /** Unconfirmed archives, resumed on the next start (sst-9w43). */
+    private readonly archives?: ArchiveJournal,
   ) {
     this.inboxUrl = `${store.projects}inbox.ttl`;
   }
@@ -318,10 +327,24 @@ export class TasksCache {
     try {
       await this.store.bootstrapInbox();
       await this.refreshProjects();
+      this.resumeArchives();
     } catch (error) {
       this.baseline = { ...this.baseline, status: "error", error };
       this.emit();
     }
+  }
+  /**
+   * An archive or restore the page left before confirming runs again, unless the pod already
+   * holds it. Entries another live tab still runs are left to that tab (sst-3bcb).
+   */
+  private resumeArchives() {
+    this.archives?.resume((entry) => {
+      const project = this.baseline.projects.find((item) => item.url === entry.url);
+      if (!project || !project.tracker.archivedAt !== (entry.kind === "archive")) return undefined;
+      return entry.kind === "archive"
+        ? this.changeProjectFamily(project, "archive", entry.children, entry.scope, false)
+        : this.restoreFamily(project, false);
+    });
   }
   readonly retry = () => {
     this.started = undefined;
@@ -483,22 +506,47 @@ export class TasksCache {
     }
     this.emit();
   }
-  /** Debouncing belongs to the session adapter. Prefixes include stateStore descendants. */
-  async invalidate(url: string): Promise<void> {
+  /** Include remembered remote projects even when the last tracker read failed. */
+  sharedProjectUrls(): string[] {
+    const urls = new Set(this.sharedProjects.keys());
+    for (const { url, tracker } of this.baseline.projects) {
+      if (tracker.archivedAt) urls.delete(url);
+      else if (tracker.groupMembers.some((member) => member !== this.webId)) urls.add(url);
+    }
+    return [...urls];
+  }
+  /** Refresh tracker discovery once for a batch of changes, then reload affected task lists. */
+  async invalidate(change: string | readonly string[]): Promise<void> {
     if (this.pending.length) {
       await this.tail;
     }
     try {
-      const projects = this.baseline.projects;
+      const urls = typeof change === "string" ? [change] : change;
       const matches = (project: StoredProject) =>
-        url.startsWith(project.tracker.stateStore as string) ||
-        (project.tracker.stateStore as string).startsWith(url) ||
-        url === project.url;
-      const affected = new Set(projects.filter(matches).map((project) => project.url));
+        urls.some(
+          (url) =>
+            url.startsWith(project.tracker.stateStore as string) ||
+            (project.tracker.stateStore as string).startsWith(url) ||
+            url === project.url,
+        );
+      const affected = new Set(
+        this.baseline.projects.filter(matches).map((project) => project.url),
+      );
+      // A change inside a known project's task folder changes only its task list.
+      const taskOnly = (url: string) =>
+        this.baseline.projects.some((project) => {
+          const folder = project.tracker.stateStore as string;
+          return url !== folder && url.startsWith(folder) && !this.projectFailures.has(project.url);
+        });
       if (
-        url.startsWith(this.store.projects) ||
-        this.store.projects.startsWith(url) ||
-        affected.has(url)
+        urls.some(
+          (url) =>
+            !taskOnly(url) &&
+            (url.startsWith(this.store.projects) ||
+              this.store.projects.startsWith(url) ||
+              affected.has(url) ||
+              this.sharedProjects.has(url)),
+        )
       )
         await this.refreshProjects();
       await Promise.all(
@@ -512,8 +560,53 @@ export class TasksCache {
       );
     } catch (error) {
       this.onFailure(error, () => {
-        void this.invalidate(url);
+        void this.invalidate(change);
       });
+    }
+  }
+  /**
+   * One background poll of shared projects, taking at most `limit` of them in turn. Own projects
+   * with other members reload only their tasks. A foreign tracker is re-read, and project
+   * discovery runs only when its validator changed or the read failed. Resolves false when any
+   * read failed, or any shared project is still failing from an earlier poll, so the caller
+   * keeps backing off.
+   */
+  async pollShared(limit = SHARED_POLL_LIMIT): Promise<boolean> {
+    if (this.pending.length) await this.tail;
+    const urls = this.sharedProjectUrls();
+    if (!urls.length) return true;
+    const start = this.pollCursor % urls.length;
+    const batch = [...urls.slice(start), ...urls.slice(0, start)].slice(0, limit);
+    this.pollCursor = start + batch.length;
+    const known = (url: string) => this.baseline.projects.find((project) => project.url === url);
+    try {
+      const changed = await Promise.all(
+        batch
+          .filter((url) => this.sharedProjects.has(url))
+          .map(async (url) => {
+            const previous = known(url);
+            if (!previous || this.projectFailures.has(url)) return true;
+            const { etag } = await this.store.readProject(url).catch(() => ({ etag: null }));
+            return etag === null || etag !== previous.etag;
+          }),
+      );
+      if (changed.includes(true)) await this.refreshProjects();
+      await Promise.all(
+        batch
+          .map(known)
+          .filter(
+            (project): project is StoredProject =>
+              project !== undefined && !this.projectFailures.has(project.url),
+          )
+          .map((project) => this.loadTasks(project, true)),
+      );
+      // Any shared project still failing, polled now or earlier, keeps the caller backing off:
+      // batches without it must not reset the delay (review F6).
+      return urls.every(
+        (url) => !this.projectFailures.has(url) && this.baseline.tasks[url]?.status !== "error",
+      );
+    } catch {
+      return false;
     }
   }
   private project(url: string): StoredProject {
@@ -1087,7 +1180,19 @@ export class TasksCache {
             this.project(target.url),
             id,
           );
-          const moved = await operation.run();
+          let moved: StoredTask;
+          const running = operation;
+          try {
+            moved = await running.run();
+          } catch (error) {
+            // The task moved; only its comments are still moving. The move stays committed
+            // and a Retry finishes the comments (int10 590-F9).
+            if (!running.moved) throw error;
+            moved = running.moved;
+            this.onFailure(error, () => {
+              void running.run().catch(() => {});
+            });
+          }
           settled = moved;
           return { result: moved, commit: (state) => relocate(state, moved, true) };
         },
@@ -1219,6 +1324,7 @@ export class TasksCache {
           // Only a confirmed 404/410 makes that ambiguous outcome successful.
           if (await optionalTask(current.url)) throw error;
         }
+        if (this.store.commentCleanupPending.includes(current.url)) this.reportCommentCleanup();
         return { result: true, commit: remove };
       },
       () => {
@@ -1229,6 +1335,21 @@ export class TasksCache {
       undefined,
       options.completedOnly,
     );
+  }
+  private commentCleanupReported = false;
+  /**
+   * The task is deleted but its comments are not (sst-fz69): say so once, with a Retry, instead
+   * of only a console warning. The store also retries on the next delete.
+   */
+  private reportCommentCleanup() {
+    if (this.commentCleanupReported) return;
+    this.commentCleanupReported = true;
+    this.onFailure(new Error("Couldn't remove the comments of a deleted task"), () => {
+      this.commentCleanupReported = false;
+      void this.store.retryCommentCleanup().then(() => {
+        if (this.store.commentCleanupPending.length) this.reportCommentCleanup();
+      });
+    });
   }
   /** Temporary visibility owned by the delayed-delete controller, independent of pod writes. */
   hideTask(url: string, hidden: boolean) {
@@ -2229,6 +2350,32 @@ export class TasksCache {
     children: "cascade" | "promote" = "promote",
     confirmedScope?: readonly string[],
   ) => this.changeProjectFamily(project, "archive", children, confirmedScope);
+  /**
+   * Restore an archived project and the sub-projects archived with it, parents first, so a
+   * sub-project never reappears without its parent. Resolves to how many were restored.
+   */
+  restoreProject = (project: StoredProject) => this.restoreFamily(project);
+  private restoreFamily(project: StoredProject, journal = true): Promise<number> {
+    const run = async () => {
+      const archived = archivedProjects(this.snapshot.archived ?? []);
+      const family = archivedFamily(
+        archived,
+        archived.find((item) => item.url === project.url) ?? project,
+      );
+      let restored = 0;
+      for (const item of family) {
+        const result = await this.updateProject(item, (tracker) => {
+          tracker.archivedAt = undefined;
+        });
+        if (!result) break;
+        restored += 1;
+      }
+      return restored;
+    };
+    return journal && this.archives
+      ? this.archives.track({ url: project.url, kind: "unarchive" }, run)
+      : run();
+  }
   moveProject(project: StoredProject, direction: "up" | "down") {
     const tree = this.projectTree;
     const parent = tree.find((node) => node.project.url === project.url)?.parentUrl;
@@ -2320,7 +2467,8 @@ export class TasksCache {
     kind: "archive" | "delete",
     children: "cascade" | "promote",
     confirmedScope?: readonly string[],
-  ) {
+    journal = true,
+  ): Promise<boolean | undefined> {
     const archivedAt = new Date();
     const planFor = (state: TasksSnapshot) => {
       const tree = this.nestingTree(state);
@@ -2414,7 +2562,7 @@ export class TasksCache {
           };
         },
         () => {
-          void attempt();
+          void run();
         },
         [project.url],
         async (error, retry) => {
@@ -2435,6 +2583,20 @@ export class TasksCache {
         undefined,
         true,
       );
-    return attempt();
+    // An archive, including a Retry from its failure toast, is journalled until it settles
+    // (archived, failed with a Retry, or awaiting confirmation): a reload resumes it (sst-9w43).
+    const run = () =>
+      kind === "archive" && this.archives
+        ? this.archives.track(
+            {
+              url: project.url,
+              kind,
+              children,
+              ...(confirmedScope ? { scope: [...confirmedScope] } : {}),
+            },
+            attempt,
+          )
+        : attempt();
+    return journal ? run() : attempt();
   }
 }

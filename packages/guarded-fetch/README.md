@@ -107,6 +107,9 @@ requests. The Node entry forwards this option to its inner destination guard.
   `createPinningDispatcher`.
 - Pod boundaries: `assertWithinPodScope`, `isWithinPodScope`, `podScopedUrl`,
   `createPodScopedFetch`.
+  A candidate that names a different URL with and without the base, such as the
+  scheme-only spelling `https:evil.example/x` (a path under the base, but another host to
+  `fetch`), is refused. Use the returned canonical string as the request target.
 - Credentialed fetches: `refuseRedirects` rejects every redirect instead of following it.
 - Input capture: `snapshotFetchInput(input, init)` returns the target string and the
   matching string or Request snapshot to validate and forward; `snapshotRequest` remains
@@ -134,6 +137,11 @@ raw causes, which can contain credentials in their stacks or custom properties.
 
 `maxBytes` and `maxRedirects` must be finite non-negative integers; `timeoutMs` must be
 finite and positive. Invalid limits throw `TypeError` at construction.
+If the caller aborts or the deadline expires while waiting for response headers, the
+guard rejects with `SsrfError` even when the transport ignores its signal. The message
+distinguishes caller cancellation from a timeout. The guard cancels any response body
+that arrives late on a best-effort basis.
+
 The bare `createPinningDispatcher` accepts `PinningDispatcherOptions`: only
 `allowLoopback`, `resolveAll`, and `ca`. Existing `NodePinningOptions` values remain
 assignable, but any defined unsupported option throws `TypeError`. Use

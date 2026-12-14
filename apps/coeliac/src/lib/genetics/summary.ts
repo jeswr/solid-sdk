@@ -22,6 +22,7 @@ import {
   parseGeneticSummary,
   serializeGeneticSummary,
 } from "@jeswr/solid-health-diary";
+import { serializeWrite } from "../serialize-write";
 import { type PodStorage, resolvePodStorage } from "../pod/client";
 import { geneticsSummaryUrl } from "../pod/layout";
 import { ensureDiaryReady, putResource } from "../pod/pod-fs";
@@ -31,30 +32,6 @@ export interface GeneticsContext {
   storage: PodStorage;
   webId: string;
   storageRoot: string;
-}
-
-/**
- * Per-resource write serialization. The genetic summary is a SINGLE fixed-URL
- * resource, so two concurrent writers (a rapid double-save, or a reconcile racing a
- * save) could otherwise have their PUTs land OUT OF ORDER — an older in-flight write
- * completing last and overwriting the pod with stale data. Chaining every write to a
- * given URL through one promise guarantees they land in enqueue order, so the LAST
- * write enqueued (the newest save) is the last to hit the pod. Keyed by URL; a
- * failed write does not break the chain (the next write still runs).
- */
-const writeChains = new Map<string, Promise<unknown>>();
-function serializeWrite<T>(url: string, run: () => Promise<T>): Promise<T> {
-  const prev = writeChains.get(url) ?? Promise.resolve();
-  const next = prev.then(run, run); // run regardless of the previous write's outcome
-  // Keep the chain alive even if this write rejects (swallow only for the chain tail).
-  writeChains.set(
-    url,
-    next.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  return next;
 }
 
 /**

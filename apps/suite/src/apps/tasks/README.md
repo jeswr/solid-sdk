@@ -9,6 +9,10 @@ Comments inherit the project stateStore's permissions through its `comments/`
 container, so they need no per-resource ACLs or append-only path. The UI offers
 edit and delete for the signed-in author's comments. The pod enforces project
 access, and denied writes show the existing permission error.
+The container stays flat so every client finds every comment, but each comment
+is named `<task name>.<uuid>.ttl`: opening a task reads only its own comments and
+older un-prefixed ones, never the rest of the project's. The name is a hint;
+every read still checks the annotation's target.
 
 Root deletion conditionally replaces the body with `[Comment deleted]`. Empty
 tombstoned threads are hidden; replies retain their anchor, including replies
@@ -39,5 +43,6 @@ skipped rather than moved; the series keeps its wall-clock time on later days.
 
 `count` is measured in closed copies of the series. Skipping an occurrence does not
 use up the count, so a skipped series can run past its RRULE extent. Skipping the
-final counted occurrence closes the task, as completing it would.
+final counted occurrence ends the series and closes the task, but records no
+completion time: nothing was completed.
 

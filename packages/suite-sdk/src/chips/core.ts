@@ -99,8 +99,12 @@ export interface ResolvedChip extends ChipRef {
   owner?: string;
 }
 
+/**
+ * The in-suite route (or external link) for a chip. An identifier that fails `chipIri`
+ * (relative, credentialed, `javascript:`, …) never becomes an href: it maps to `"#"`.
+ */
 export function chipHref(ref: ChipRef, encodeRef: (iri: string) => string): string {
-  if (!chipIri(ref.iri)) return ref.iri;
+  if (!chipIri(ref.iri)) return "#";
   const kind =
     (
       {

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
 
 import { assertJsonBounds, canonicalJson, digestBytes, validateMessage } from "@jeswr/agent-model";
 import type { CarriageProfile, ChannelBinding } from "../binding.js";
@@ -93,13 +94,17 @@ export function createDiscordSend(
       "sha-256:".length,
     );
     const nonce = Buffer.from(identity, "hex").toString("base64url").slice(0, 25);
-    const bytes = canonicalJson({ ...body, nonce });
+    const request = { ...body, nonce };
+    // The wire names the channel beside the exact request body, so the approval preview
+    // shows where the message goes. Only `request` is posted.
+    const bytes = canonicalJson({ channel, request });
     if (Buffer.byteLength(bytes) > DISCORD_FOOTER.maxBytes)
       throw new ChannelParseError("Discord message exceeds local byte cap");
     return {
       wire: { bytes, mediaType: "application/json", digest: digestBytes(bytes) },
       message,
       channel,
+      request: canonicalJson(request),
     };
   }
   function snapshot(input: Wire): Wire {
@@ -171,7 +176,7 @@ export function createDiscordSend(
               authorization: `Bot ${grant.accessToken}`,
               "content-type": "application/json",
             },
-            body: copy.bytes,
+            body: expected.request,
           },
         );
         if ([400, 401, 403, 404, 405, 413, 429].includes(response.status))

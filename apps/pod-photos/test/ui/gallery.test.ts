@@ -218,6 +218,13 @@ describe('listGallery', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
   });
 
+  it('preserves the reason when cancelled before starting', async () => {
+    const reason = new Error('navigation superseded');
+    await expect(
+      listGallery('https://pod.example/photos/', { signal: AbortSignal.abort(reason) }),
+    ).rejects.toBe(reason);
+  });
+
   it('aborts the photo walk when the signal trips mid-walk', async () => {
     // The signal is NOT aborted up front (so the container read + early-out pass)
     // — it is aborted the moment the first photo GET is issued, so the in-walk
@@ -276,3 +283,39 @@ const MIXED_ROOT = `
 <https://pod.example/photos/note.ttl> a ldp:Resource .
 <https://pod.example/photos/missing.ttl> a ldp:Resource .
 `;
+
+it('cancels a container read even when the listing is empty', async () => {
+  const controller = new AbortController();
+  const url = 'https://pod.example/photos/empty/';
+  const fetch: typeof globalThis.fetch = async () => {
+    controller.abort();
+    return turtleResponse(url, EMPTY);
+  };
+  await expect(listGallery(url, { fetch, signal: controller.signal })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+});
+
+it('forwards cancellation to both reads and stops at a failed child', async () => {
+  const controller = new AbortController();
+  const reason = new Error('Leaving gallery');
+  const url = 'https://pod.example/photos/';
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    signals.push(init?.signal);
+    if (String(input) === url) return turtleResponse(url, ROOT);
+    controller.abort(reason);
+    return statusResponse(String(input), 404);
+  };
+  await expect(listGallery(url, { fetch, signal: controller.signal })).rejects.toBe(reason);
+  expect(signals).toEqual([controller.signal, controller.signal]);
+});
+
+it('propagates transport cancellation even without a caller signal', async () => {
+  const url = 'https://pod.example/photos/';
+  const fetch: typeof globalThis.fetch = async (input) => {
+    if (String(input) === url) return turtleResponse(url, ROOT);
+    throw new DOMException('Cancelled by transport', 'AbortError');
+  };
+  await expect(listGallery(url, { fetch })).rejects.toMatchObject({ name: 'AbortError' });
+});

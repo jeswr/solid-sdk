@@ -5,6 +5,7 @@ import { assertWithinPodScope, createGuardedFetch, refuseRedirects } from "@jesw
 import { z } from "zod";
 import { digestBytes } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import {
   type PublicKeyRecord,
   type SigningKey,
@@ -29,7 +30,7 @@ const requestAuthentication = z.strictObject({
   url: z.string(),
   body: z.string(),
   headers: z.string(),
-  at: z.iso.datetime(),
+  at: isoDateTime(),
   nonce: z.string().min(1).max(128),
 });
 export interface StorageAccess {

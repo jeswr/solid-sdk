@@ -8,6 +8,7 @@ import { shortDayLabel } from "../../lib/views/days";
 import { useTasks } from "../../state/tasks-context";
 import { ProjectDot } from "../project-dot";
 import "./productivity.css";
+import { setDocumentTitle } from "../../../../shell/lib/document-title";
 
 /**
  * Archived projects with Restore (06-tasks §5.2). Restore removes `prov:invalidatedAtTime`
@@ -18,7 +19,7 @@ export function ArchivedView() {
   const tasks = useTasks();
   const [restoring, setRestoring] = useState<readonly string[]>([]);
   useEffect(() => {
-    document.title = "Archived projects · Tasks · Solid Suite";
+    setDocumentTitle("Archived projects · Tasks · Solid Suite");
   }, []);
   const archived = archivedProjects(tasks.archived ?? []);
   const restore = async (url: string) => {
@@ -27,15 +28,8 @@ export function ArchivedView() {
     const title = project.tracker.title || "Project";
     const family = archivedFamily(archived, project);
     setRestoring((current) => [...current, url]);
-    let restored = 0;
-    // Parents first, so a sub-project never reappears without its parent.
-    for (const item of family) {
-      const result = await tasks.updateProject(item, (tracker) => {
-        tracker.archivedAt = undefined;
-      });
-      if (!result) break;
-      restored += 1;
-    }
+    // Parents first, journalled until it lands so a reload resumes it (sst-3bcb).
+    const restored = await tasks.cache.restoreProject(project);
     setRestoring((current) => current.filter((item) => item !== url));
     if (restored === family.length)
       toast.success(

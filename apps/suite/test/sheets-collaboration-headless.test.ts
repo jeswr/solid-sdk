@@ -93,7 +93,12 @@ vi.mock("@/lib/session/pod-session", () => ({
 
 import * as Y from "yjs";
 import { type ChartSpec, readCharts, withCharts } from "../src/apps/sheets/lib/charts/spec";
-import { LOCAL_ORIGIN, seedSheets, sheetStates } from "../src/apps/sheets/lib/collaboration/model";
+import {
+  cells,
+  LOCAL_ORIGIN,
+  seedSheets,
+  sheetStates,
+} from "../src/apps/sheets/lib/collaboration/model";
 import type { WorkbookCollaboration } from "../src/apps/sheets/lib/collaboration/persistence";
 import { currentCommentAnchor } from "../src/apps/sheets/lib/comments/anchors";
 import { CellCommentStore } from "../src/apps/sheets/lib/comments/store";
@@ -927,6 +932,16 @@ it("does not capture the destination side of a move into a sheet the log has not
     });
     // The destination sheet is seeded by the command's commit, not by the move capture.
     expect([...a.getMap("sheets").keys()]).toEqual(["data", "other"]);
+    // sst-8s31: the seed's reconcile must not run before the move's own clear reaches Y,
+    // or it writes the moved-from cell back into the grid while Y has it deleted.
+    expect(left.data()?.cellData?.[2]?.[1]?.v).toBeUndefined();
+    const data = sheetStates(a).get("data");
+    if (!data) throw new Error("Missing data sheet");
+    expect(JSON.stringify(cells(data).toJSON())).not.toContain("Below");
+    const other = (left.engine.snapshot() as unknown as IWorkbookData).sheets.other;
+    expect(other?.cellData?.[0]?.[0]?.v).toBe("Below");
+    a.transact(() => {}, "reconcile-probe");
+    expect(left.data()?.cellData?.[2]?.[1]?.v).toBeUndefined();
   } finally {
     left.engine.dispose();
     a.destroy();
@@ -980,5 +995,62 @@ it("imports workbook sheets into the real engine and seeds their collaborative s
     expect(p.left.engine.snapshot().sheets).toEqual(saved.sheets);
   } finally {
     p.dispose();
+  }
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("does not rewrite a peer's sanitised unsafe link cell on every reconcile (pr540 M2)", async () => {
+  const doc = new Y.Doc();
+  doc.transact(() => seedSheets(doc, initial()));
+  const sheet = sheetStates(doc).get("data") as Parameters<typeof cells>[0];
+  const keyOf = (value: string) =>
+    [...cells(sheet)].find(([, cell]) => cell.v === value)?.[0] as string;
+  const header = keyOf("Header");
+  const below = keyOf("Below");
+  const unsafe = "javascript:alert(1)";
+  const rich: ICellData = {
+    t: 1,
+    p: {
+      id: "cell",
+      documentStyle: {},
+      body: {
+        dataStream: "\u001fClick\u001e\r\n",
+        paragraphs: [{ startIndex: 7, paragraphId: "paragraph" }],
+        customRanges: [
+          {
+            rangeType: headless.core.CustomRangeType.HYPERLINK,
+            rangeId: "link",
+            startIndex: 0,
+            endIndex: 6,
+            properties: { url: unsafe },
+          },
+        ],
+      },
+    },
+  };
+  // A peer (not this engine) wrote unsafe links: the engine sanitises them on apply.
+  doc.transact(() => {
+    cells(sheet).set(header, rich);
+    cells(sheet).set(below, { v: "Legacy", t: 1, linkUrl: unsafe, linkId: "legacy" } as ICellData);
+  }, "peer");
+  const replica = await mounted(doc);
+  try {
+    expect(JSON.stringify(replica.data()?.cellData)).not.toContain(unsafe);
+    const rewritten: string[] = [];
+    replica.commands?.onCommandExecuted((command, options) => {
+      if (!options?.fromCollab || command.id !== "sheet.mutation.set-range-values") return;
+      const { cellValue } = command.params as {
+        cellValue: Record<string, Record<string, unknown>>;
+      };
+      for (const [row, columns] of Object.entries(cellValue))
+        for (const column of Object.keys(columns)) rewritten.push(`${row},${column}`);
+    });
+    // An unrelated remote change reconciles the sheet again.
+    doc.transact(() => doc.getMap("styles").set("peer", {}), "peer");
+    expect(rewritten).toEqual([]);
+    expect(JSON.stringify(replica.data()?.cellData)).not.toContain(unsafe);
+  } finally {
+    replica.engine.dispose();
+    doc.destroy();
   }
 });

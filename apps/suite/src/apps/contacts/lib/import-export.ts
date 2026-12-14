@@ -1,7 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 
+import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
 import { normaliseEmail, normalisePhone } from "./dedupe/normalise";
-import { contactFormData, contactFormDefaults, contactFormSchema } from "./form-schema";
+import {
+  contactFormData,
+  contactFormDefaults,
+  contactFormSchema,
+  secureContactUrl,
+} from "./form-schema";
 import type { ContactAddress, ContactData } from "./model";
 import { parseVcards } from "./model/import";
 import { parseVCards, serializeVCards, type VCardAddress, type VCardField } from "./vcard";
@@ -12,6 +18,11 @@ export interface ImportRow {
   duplicates: string[];
   include: boolean;
   valid: boolean;
+}
+/** A vCard BDAY with a full date (basic `19900421` or extended `1990-04-21`), as `YYYY-MM-DD`. */
+function vcardBirthday(value: string): string | undefined {
+  const basic = /^(\d{4})(\d{2})(\d{2})(?:T|$)/.exec(value);
+  return birthdayOrUndefined(basic ? `${basic[1]}-${basic[2]}-${basic[3]}` : value);
 }
 function key(value: string, phone: boolean): string | undefined {
   try {
@@ -112,14 +123,24 @@ export function previewVcards(text: string, existing: readonly ContactData[]): I
       warnings.push(
         "Only the first URL can be saved as a WebID. Keep the original file for additional URLs.",
       );
-    if (
-      card.bday !== undefined ||
-      card.photo !== undefined ||
-      card.title !== undefined ||
-      card.categories.length
-    )
+    if (card.bday !== undefined) {
+      const birthday = vcardBirthday(card.bday);
+      if (birthday) data.birthday = birthday;
+      else
+        warnings.push(
+          "Only a birthday with a year, month and day can be saved. Keep the original file.",
+        );
+    }
+    if (card.photo !== undefined) {
+      if (secureContactUrl(card.photo)) data.photo = card.photo;
+      else
+        warnings.push(
+          "Only a photo at a secure web address (https) can be saved. Keep the original file.",
+        );
+    }
+    if (card.title !== undefined || card.categories.length)
       warnings.push(
-        "Birthdays, photos, titles and source labels cannot be saved by this contact model. Keep the original file.",
+        "Titles and source labels cannot be saved by this contact model. Keep the original file.",
       );
     if ([...card.emails, ...card.tels].some((field) => field.parameters.TYPE?.length))
       warnings.push("Email and phone types cannot be saved by this contact model.");
@@ -154,6 +175,9 @@ export function exportContacts(contacts: readonly ContactData[]): string {
       ...(data.webId === undefined ? {} : { urls: [{ value: data.webId, parameters: {} }] }),
       ...(data.organization === undefined ? {} : { org: [data.organization] }),
       ...(data.note === undefined ? {} : { note: data.note }),
+      // vCard 4 writes a date in the basic format (RFC 6350 section 4.3.1).
+      ...(data.birthday === undefined ? {} : { bday: data.birthday.replaceAll("-", "") }),
+      ...(data.photo === undefined ? {} : { photo: data.photo }),
     })),
   );
 }

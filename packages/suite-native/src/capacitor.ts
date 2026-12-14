@@ -9,7 +9,16 @@ import type { SharePlugin } from "./share.js";
 import type { ShareIntakePlugin } from "./share-intake.js";
 import type { ShareStagingPlugin } from "./share-staging.js";
 
-/** Native bindings. Import this subpath only in code that runs inside the app shell. */
+/**
+ * Native bindings. Import this subpath only in code that runs inside the app shell.
+ *
+ * Each binding is a Capacitor plugin proxy that answers every property name, `then` included,
+ * so it looks like a thenable (sst-swjn). Never return one from an async function, resolve a
+ * promise with it, or `await` it: `await` calls `then()`, which rejects with
+ * "<Plugin>.then() is not implemented" (MOB-07 on Android). Hand callers a plain object whose
+ * methods delegate to the proxy instead, as apps/suite's solid-backend.ts does for
+ * `authSessionPlugin`.
+ */
 export const authSessionPlugin = registerPlugin<AuthSessionPlugin>("SuiteAuthSession");
 export const shareIntakePlugin = registerPlugin<ShareIntakePlugin>("SuiteShareIntake");
 export const shareStagingPlugin = registerPlugin<ShareStagingPlugin>("SuiteShareStaging");

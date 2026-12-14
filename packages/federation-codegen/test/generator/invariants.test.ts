@@ -401,3 +401,41 @@ describe("hasValue atoms on class-linked collections", () => {
     }
   });
 });
+
+describe("an invalid invariant does not hide other admission diagnostics (sst-mrmf)", () => {
+  it("reports the invariant error alongside the ordinary constraint scan", () => {
+    const orphan = `diet:Orphan a sh:NodeShape; sh:targetClass diet:Elsewhere;
+      sh:property [ sh:path diet:coverageComplete; sh:xone ( [ sh:datatype xsd:string ] ) ].`;
+    let error: unknown;
+    try {
+      const ttl = baseShapes.replace(
+        "sh:datatype xsd:boolean; sh:maxCount 1; sh:hasValue true",
+        "sh:datatype xsd:boolean; sh:hasValue true",
+      );
+      expect(ttl).not.toBe(baseShapes);
+      generate(`${ttl} ${orphan}`);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(AdmissionError);
+    const codes = new Set((error as AdmissionError).violations.map((v) => v.code));
+    expect(codes.has("invalid-invariant")).toBe(true);
+    expect(codes.has("unsupported-constraint")).toBe(true);
+  });
+  it("still rejects the invalid property hasValue when compiling", () => {
+    const ttl = baseShapes.replace(
+      "sh:datatype xsd:boolean; sh:maxCount 1; sh:hasValue true",
+      "sh:datatype xsd:boolean; sh:hasValue true",
+    );
+    expect(() => generate(ttl)).toThrow(/admitted scalar or enum field/);
+    expect(() =>
+      generateModel({
+        ontologyTtl,
+        shapesTtl: ttl,
+        config,
+        admissionNamespace: EX,
+        allowUnadmitted: true,
+      }),
+    ).toThrow(/admitted scalar or enum field/);
+  });
+});

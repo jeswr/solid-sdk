@@ -33,6 +33,32 @@ vi.mock("@jeswr/pod-access/notify", () => ({
   roomInvitation: (url: string) => ({ type: "Offer", object: url }),
 }));
 beforeEach(() => vi.clearAllMocks());
+it("rejects oversized replies before posting unreadable data", async () => {
+  const { repository, fetch } = harness();
+  const event = await repository.create(eventData(), [], "short");
+  const post = vi.fn(fetch);
+  await expect(
+    appendRsvp(post, event, {
+      agent: OWNER,
+      displayName: "é".repeat(32 * 1024),
+      event: entities.Event.subject(event.url),
+      response: RSVP_RESPONSE.yes,
+      additionalGuests: 0,
+      repliedAt: new Date(),
+    }),
+  ).rejects.toThrow(RangeError);
+  expect(post).not.toHaveBeenCalled();
+});
+it("keeps oversized invitation edits out of the public view", async () => {
+  const { repository } = harness();
+  const event = await repository.create(eventData(), [], "keep");
+  const large = { ...event, name: "é".repeat(1024 * 1024) };
+  await expect(repository.update(event, large)).rejects.toThrow(RangeError);
+  expect((await repository.list()).map((item) => item.name)).toEqual([event.name]);
+  await expect(
+    repository.create({ ...eventData(), name: large.name }, [], "large"),
+  ).rejects.toThrow(RangeError);
+}, 30000);
 it("persists and discovers invitations, independent invitees, replies, notification delivery and edits", async () => {
   const { repository, storage, fetch, register } = harness();
   expect(await repository.list()).toEqual([]);

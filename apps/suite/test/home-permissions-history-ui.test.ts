@@ -126,6 +126,8 @@ beforeEach(() => {
     alreadyGone: [],
     copiesRemoved: [],
     stillHeld: [],
+    keptForOther: [],
+    endedForOther: [],
   });
   mocks.trusted.mockResolvedValue(undefined);
 });
@@ -187,6 +189,43 @@ it("asks before removing access, then revokes that approval and reads the histor
   );
   expect(mocks.read).toHaveBeenCalledTimes(2);
   expect(view.host.textContent).toContain(EMPTY_ACTIVE);
+});
+
+it("says which places another approval still gives the recipient (sst-1ugk)", async () => {
+  mocks.revoke.mockResolvedValue({
+    removed: [`${ROOT}activity/`],
+    alreadyGone: [],
+    copiesRemoved: [],
+    stillHeld: [],
+    keptForOther: [`${ROOT}health/sleep/`],
+    endedForOther: [],
+  });
+  const view = await mount(h(HistoryPage));
+  const row = view.host.querySelector('[aria-label="Access shared with maracoach.example"]');
+  await click(button(row as Element, "Remove access"));
+  await click(button(confirmDialog(), "Remove access"));
+  const message = String(mocks.toast.success.mock.calls.at(-1)?.[0]);
+  expect(message).toContain("Another approval still gives maracoach.example 1 place");
+  expect(message).toContain("That access stays until it is revoked too.");
+  expect(message).not.toContain("less access");
+});
+
+it("says which places lost the weaker access another approval gave (PR 865 review)", async () => {
+  mocks.revoke.mockResolvedValue({
+    removed: [`${ROOT}activity/`],
+    alreadyGone: [],
+    copiesRemoved: [],
+    stillHeld: [],
+    keptForOther: [],
+    endedForOther: [`${ROOT}activity/`],
+  });
+  const view = await mount(h(HistoryPage));
+  const row = view.host.querySelector('[aria-label="Access shared with maracoach.example"]');
+  await click(button(row as Element, "Remove access"));
+  await click(button(confirmDialog(), "Remove access"));
+  const message = String(mocks.toast.success.mock.calls.at(-1)?.[0]);
+  expect(message).toContain("Another approval gave maracoach.example less access to 1 place");
+  expect(message).toContain("share it again in Permissions if maracoach.example should keep it.");
 });
 
 it("says exactly what removing does, and names the recipient by full WebID", async () => {

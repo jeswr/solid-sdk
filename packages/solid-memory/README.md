@@ -41,6 +41,11 @@ await memories.forget(created.url);
 `forget` records a PROV-O invalidation tombstone; `delete` performs a hard HTTP delete. Forgotten
 memories are excluded from search unless `includeForgotten: true` is requested.
 
+Routine updates preserve the tombstone using a strong ETag from the read. Missing or weak
+validators prevent that edit. Supply a single matching ETag or `*` to require an existing record.
+Without either, a missing record leads to a create-only write. A concurrent
+change can therefore cause a 412. Re-read the memory before applying the edit again.
+
 ## Key API
 
 - Model: `MemoryItem`, `MemoryData`, `buildMemory`, `parseMemory`, `parseMemoryTtl`,
@@ -61,6 +66,16 @@ for compatibility. New callers may use `assertWithinPodScope` with `{ allowRoot:
 Container listing reads and safe membership parsing use `@jeswr/ldp-container`.
 The store retains its stricter compatibility scope checks and redirect refusal; `list()`
 still returns an empty array for missing containers.
+
+## Changelog
+
+### Unreleased
+
+Routine `MemoryStore.update` calls now require a strong ETag on the read of an existing
+memory so a concurrent `forget` cannot lose its tombstone. Pods and test doubles that
+omit this header or return only weak tags will see the edit refused. A stale `ifMatch`
+can now cause a local `412 Precondition Failed` error before any PUT. Read the current
+memory and reconcile the edit before retrying.
 
 ## Links
 

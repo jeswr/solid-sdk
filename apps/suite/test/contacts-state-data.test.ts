@@ -8,6 +8,7 @@ import {
   contactLabels,
   decodeContactRef,
   displayAddress,
+  displayBirthday,
   displayPhone,
   encodeContactRef,
   filterContacts,
@@ -128,6 +129,9 @@ describe("Contacts presentation and filters", () => {
     expect(unusual.data).toEqual(original);
     expect(displayPhone("tel:+12025550101;ext=42")).toBe("+1 202 555 0101 ext. 42");
     expect(displayPhone("tel:123")).toBe("123");
+    // A birthday is a calendar date: never shifted by the reader's time zone (sst-4b1z).
+    expect(displayBirthday("1990-04-21", "en-GB")).toBe("21 April 1990");
+    expect(displayBirthday("1990-01-01", "en-US")).toBe("January 1, 1990");
     expect(projectContact(snap({ name: "\u200e\n", organization: "\t" }))).toEqual({
       id: `${ALICE}#this`,
     });

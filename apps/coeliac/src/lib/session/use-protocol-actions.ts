@@ -26,7 +26,7 @@ import {
 import { useCallback } from "react";
 import type { PodStorage } from "../pod/client";
 import type { StoredConclusion, StoredProtocol } from "../cache/diary-store";
-import { syncConclusion, syncProtocol } from "../diary/sync";
+import { flushProtocol, syncConclusion } from "../diary/sync";
 import {
   newConclusionRecord,
   newProtocolRecord,
@@ -92,7 +92,7 @@ export function useProtocolActions() {
       }
       const record = newProtocolRecord(result.protocol, ctx.storageRoot, now);
       await ctx.store.putProtocol(record);
-      const syncing = flushProtocol(ctx, record);
+      const syncing = flushProtocol(ctx, ctx.store, record).then(() => undefined);
       return { protocol: record, syncing };
     },
     [requireCtx],
@@ -143,8 +143,8 @@ export function useProtocolActions() {
       }
 
       const syncing = (async () => {
-        await flushProtocol(ctx, updated);
-        if (conclusionRecord) await flushConclusion(ctx, conclusionRecord);
+        const result = await flushProtocol(ctx, ctx.store, updated);
+        if (result !== "superseded" && conclusionRecord) await flushConclusion(ctx, conclusionRecord);
       })();
       return { protocol: updated, conclusion: conclusionRecord, syncing };
     },
@@ -162,19 +162,6 @@ type Ctx = {
   webId: string;
   storage: PodStorage;
 };
-
-async function flushProtocol(ctx: Ctx, record: StoredProtocol): Promise<void> {
-  try {
-    await syncProtocol(
-      { storage: ctx.storage, webId: ctx.webId, storageRoot: ctx.storageRoot },
-      record,
-    );
-    await ctx.store.markProtocolSync(record.ulid, "synced");
-  } catch (err) {
-    await ctx.store.markProtocolSync(record.ulid, "error", podErrorMessage(err));
-    throw err;
-  }
-}
 
 async function flushConclusion(ctx: Ctx, record: StoredConclusion): Promise<void> {
   try {

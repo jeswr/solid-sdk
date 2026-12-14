@@ -162,3 +162,34 @@ it("skips missing images and non-image media, keeping their references", async (
   expect(JSON.stringify(copied)).toContain(page);
   expect(JSON.stringify(copied)).not.toContain(photo);
 });
+// AUTHORED-BY Claude Opus 5.5 (test below)
+it("copies only allow-listed raster images within the size cap (sst-0vuj)", async () => {
+  const { MAX_TEMPLATE_IMAGE_BYTES, TEMPLATE_IMAGE_TYPES } = await import("../src/index.js");
+  expect(TEMPLATE_IMAGE_TYPES).not.toContain("image/svg+xml");
+  const svg = `${root}docs/source/assets/vector.svg`;
+  const huge = `${root}docs/source/assets/huge.png`;
+  const fine = `${root}docs/source/assets/fine.webp`;
+  const json = {
+    type: "doc",
+    content: [svg, huge, fine].map((src) => ({ type: "image", attrs: { src } })),
+  };
+  const upload = vi.fn(async (_data: ArrayBuffer, type: string) => `${root}templates/${type}`);
+  const copied = await copyTemplateImages(json, {
+    root,
+    copyable: () => true,
+    outside: "refuse",
+    read: async (url) =>
+      url === svg
+        ? { data: new ArrayBuffer(4), contentType: "image/svg+xml" }
+        : url === huge
+          ? { data: new ArrayBuffer(MAX_TEMPLATE_IMAGE_BYTES + 1), contentType: "image/png" }
+          : { data: new ArrayBuffer(4), contentType: "image/webp; q=1" },
+    upload,
+  });
+  expect(upload).toHaveBeenCalledExactlyOnceWith(expect.any(ArrayBuffer), "image/webp");
+  expect(copied.content.map((node) => node.attrs.src)).toEqual([
+    svg,
+    huge,
+    `${root}templates/image/webp`,
+  ]);
+});

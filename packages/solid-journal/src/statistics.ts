@@ -90,7 +90,11 @@ export function markdownToPlainText(markdown: string): string {
 }
 
 export function wordCount(markdown: string): number {
-  return markdownToPlainText(markdown).match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+  return (
+    markdownToPlainText(markdown).match(
+      /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu,
+    )?.length ?? 0
+  );
 }
 
 export function excerpt(markdown: string, limit = 180): string {
@@ -114,7 +118,7 @@ export function exportMarkdown(entries: readonly EntryData[]): string {
         "",
         entry.text,
         ...(entry.images ?? []).map(
-          (url) => `\n![Attached photo](<${encodeURI(url).replaceAll(">", "%3E")}>)`,
+          (url) => `\n![Attached photo](<${encodeURI(url).replace(/%25([0-9a-f]{2})/gi, "%$1")}>)`,
         ),
       ].join("\n"),
     )

@@ -229,15 +229,11 @@ export function replicateSolid<RxDocType>(
   const primaryPath = collection.schema.primaryPath as keyof WithDeleted<RxDocType> & string;
   const replicationIdentifier = options.replicationIdentifier ?? `rxdb-solid:${store.container}`;
 
-  /**
-   * Read the document master state for `resourceName` (with its ETag for an
-   * optimistic write). Returns `null` if the resource is absent OR cannot be
-   * deserialised (a corrupt / foreign body) — a parse error never escapes, so a
-   * single bad resource can never break a whole pull/push. The push treats an
-   * unreadable existing resource as a conflict (it will not clobber it).
-   */
-  async function readDoc(
+  /** Skip unreadable entries on pull. On push only genuine absence can mean
+   * deletion, and a conflict must carry the primary key of the pushed row. */
+  async function readConsistentDoc(
     resourceName: string,
+    mode: "pull" | "push" = "pull",
   ): Promise<{ doc: WithDeleted<RxDocType>; etag: string | null } | null> {
     const fetched = await store.getDoc(resourceName);
     if (!fetched) return null;
@@ -245,32 +241,19 @@ export function replicateSolid<RxDocType>(
       const doc = options.fromRdf
         ? options.fromRdf(fetched.body, fetched.contentType)
         : (JSON.parse(fetched.body) as JsonEnvelope<RxDocType>).doc;
-      // A JSON envelope must actually carry a `doc` object; reject a shape that
-      // parsed but is not one of ours.
-      if (doc === null || typeof doc !== "object") return null;
+      const key = doc?.[primaryPath];
+      if (
+        typeof key !== "string" ||
+        keyToResourceName(key) !== resourceName ||
+        typeof doc._deleted !== "boolean"
+      ) {
+        throw new TypeError("[rxdb-solid] inconsistent document master");
+      }
       return { doc, etag: fetched.etag };
-    } catch {
+    } catch (error) {
+      if (mode === "push") throw error;
       return null;
     }
-  }
-
-  /**
-   * Read a document ONLY if it is SELF-CONSISTENT for `resourceName`: the body
-   * deserialises (via {@link readDoc}) AND the document's OWN primary key maps
-   * back to exactly this resource name. Returns `null` otherwise. This is the one
-   * gate used everywhere a stored resource is turned into a replicated document
-   * (both orphan re-indexing AND the pull), so a resource whose body's primary
-   * key disagrees with its name — externally written or corrupted — is never
-   * pulled under the wrong checkpoint key.
-   */
-  async function readConsistentDoc(
-    resourceName: string,
-  ): Promise<{ doc: WithDeleted<RxDocType>; etag: string | null } | null> {
-    const read = await readDoc(resourceName);
-    if (read === null) return null;
-    const docKey = String((read.doc as Record<string, unknown>)[primaryPath]);
-    if (keyToResourceName(docKey) !== resourceName) return null;
-    return read;
   }
 
   /**
@@ -319,34 +302,34 @@ export function replicateSolid<RxDocType>(
     return res.ok;
   }
 
-  /**
-   * Unconditional overwrite — the fallback for a server that returns no ETag (so
-   * an optimistic `if-match` write is impossible). Always "succeeds" (returns
-   * true) on a non-error response. See the README concurrency note.
-   */
-  async function writeDocBestEffort(
-    resourceName: string,
-    doc: WithDeleted<RxDocType>,
-  ): Promise<boolean> {
-    const { body, contentType } = serializeDoc(doc);
-    const res = await store.putDoc(resourceName, body, contentType);
-    return res.ok;
+  function requireValidator(etag: string | null): string {
+    if (!etag || !/^"[^"]*"$/.test(etag)) {
+      throw new Error("[rxdb-solid] cannot update without a strong ETag");
+    }
+    return etag;
   }
 
   /** Read the per-collection metadata resource (with its ETag) or the empty default. */
-  async function readMeta(): Promise<{ meta: Meta; etag: string | null }> {
+  async function readMeta(mode: "pull" | "push"): Promise<{ meta: Meta; etag: string | null }> {
     const fetched = await store.getDoc(META_RESOURCE_NAME);
     if (!fetched) return { meta: { ...EMPTY_META, index: {} }, etag: null };
-    try {
-      const parsed = JSON.parse(fetched.body) as Meta;
-      if (parsed && parsed.v === 1 && typeof parsed.counter === "number" && parsed.index) {
-        return { meta: parsed, etag: fetched.etag };
-      }
-    } catch {
-      // Corrupt/foreign metadata — start fresh rather than throw (the index is
-      // bookkeeping; a fresh index re-derives ordering from the next writes).
+    // Resetting a corrupt counter would strand every replica whose checkpoint
+    // is ahead of the replacement index. Leave it intact for repair and retry.
+    const meta = JSON.parse(fetched.body) as Meta;
+    if (
+      meta?.v !== 1 ||
+      !Number.isSafeInteger(meta.counter) ||
+      meta.counter < 0 ||
+      !meta.index ||
+      typeof meta.index !== "object" ||
+      Array.isArray(meta.index) ||
+      Object.values(meta.index).some(
+        (stamp) => !Number.isSafeInteger(stamp) || stamp < 0 || stamp > meta.counter,
+      )
+    ) {
+      throw new TypeError("[rxdb-solid] invalid metadata index");
     }
-    return { meta: { ...EMPTY_META, index: {} }, etag: fetched.etag };
+    return { meta, etag: mode === "push" ? requireValidator(fetched.etag) : fetched.etag };
   }
 
   /**
@@ -358,7 +341,7 @@ export function replicateSolid<RxDocType>(
     checkpoint: SolidCheckpoint | undefined,
     limit: number,
   ): Promise<{ checkpoint: SolidCheckpoint | undefined; documents: WithDeleted<RxDocType>[] }> {
-    const { meta } = await readMeta();
+    const { meta } = await readMeta("pull");
     // Candidate document resources = the listing intersected with the metadata
     // index (the index is the authority on updatedAt; the listing confirms the
     // resource still exists). A resource in the listing but missing from the
@@ -439,7 +422,14 @@ export function replicateSolid<RxDocType>(
     for (const row of rows) {
       const key = String(row.newDocumentState[primaryPath]);
       const resourceName = keyToResourceName(key);
-      const current = await readDoc(resourceName);
+      const current = await readConsistentDoc(resourceName, "push");
+      // A prior attempt may have committed the body before its index update
+      // failed. Re-stamp even an existing entry so incremental pulls see edits.
+      // Include attachment payloads here. A changed attachment is a real edit.
+      if (current && deepEqual(current.doc, row.newDocumentState)) {
+        written.push(resourceName);
+        continue;
+      }
 
       // Conflict iff the pod's CURRENT master state differs from what the fork
       // assumed. (No assumedMasterState ⇒ the fork believes this is a fresh
@@ -462,19 +452,15 @@ export function replicateSolid<RxDocType>(
 
       // No conflict by the assumed-state check — write CONDITIONALLY so a write
       // that raced in AFTER our read (same ETag window) cannot be clobbered.
-      // create ⇒ if-none-match:* ; update ⇒ if-match:<etag>. If the server gave
-      // no ETag (rare; the suite's servers all do), an optimistic update is not
-      // possible, so we fall back to a best-effort overwrite — documented in the
-      // README's concurrency note.
-      const ok = await (current === null
-        ? writeDocConditional(resourceName, row.newDocumentState, { create: true })
-        : current.etag
-          ? writeDocConditional(resourceName, row.newDocumentState, { ifMatch: current.etag })
-          : writeDocBestEffort(resourceName, row.newDocumentState));
+      const ok = await writeDocConditional(
+        resourceName,
+        row.newDocumentState,
+        current === null ? { create: true } : { ifMatch: requireValidator(current.etag) },
+      );
       if (!ok) {
         // The precondition failed — another client wrote concurrently. Re-read
         // the now-current master and surface it as a conflict for RxDB to resolve.
-        const fresh = await readDoc(resourceName);
+        const fresh = await readConsistentDoc(resourceName, "push");
         conflicts.push(fresh !== null ? fresh.doc : asTombstone(row.newDocumentState));
         continue;
       }
@@ -506,7 +492,7 @@ export function replicateSolid<RxDocType>(
   async function commitMetaIndex(written: readonly string[]): Promise<void> {
     const MaxAttempts = 10;
     for (let attempt = 0; attempt < MaxAttempts; attempt++) {
-      const { meta, etag } = await readMeta();
+      const { meta, etag } = await readMeta("push");
 
       // Find orphans: document resources that exist on the pod but are missing
       // from the (fresh) index. Best-effort — never let a listing error abort the
@@ -532,6 +518,9 @@ export function replicateSolid<RxDocType>(
       // Stamp orphans first, then our written names, from the FRESH counter — both
       // get a strictly-increasing updatedAt so they become pull-discoverable.
       // (Deterministic order: orphans sorted, then the written order.)
+      if (!Number.isSafeInteger(meta.counter + orphans.length + written.length)) {
+        throw new RangeError("[rxdb-solid] metadata counter exhausted");
+      }
       for (const name of [...orphans].sort()) {
         meta.counter += 1;
         meta.index[name] = meta.counter;
@@ -577,10 +566,8 @@ export function replicateSolid<RxDocType>(
 
 /**
  * A view of a `WithDeleted` doc for conflict comparison. RxDB strips its internal
- * `_meta`/`_rev`/`_attachments` before they ever reach a replication handler
- * (the master state is `WithDeleted<RxDocType>`), but a defensively-stored pod
- * resource might carry an `_attachments` stub; drop it so it cannot spuriously
- * register as a conflict.
+ * `_meta` and `_rev`. The assumed master can carry attachment stubs without
+ * the bytes stored in the pod document. Only omit them for this comparison.
  */
 function stripDoc<RxDocType>(doc: WithDeleted<RxDocType>): Record<string, unknown> {
   const rest = { ...(doc as Record<string, unknown>) };

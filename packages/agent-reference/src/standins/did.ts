@@ -13,6 +13,7 @@ import {
 } from "jose";
 import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import { type SigningKey, signCompact, verifyCompact } from "../mechanisms/jws.js";
 import type { PinnedKey } from "../mechanisms/trust.js";
 import { Buffer } from "../platform/index.js";
@@ -27,8 +28,8 @@ const commitmentSchema = z.strictObject({
   party: z.string(),
   actorKid: z.string(),
   partyKid: z.string(),
-  validFrom: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  validFrom: isoDateTime(),
+  validUntil: isoDateTime(),
 });
 export function didWebUrl(did: string): string {
   if (!/^did:web:[a-z0-9.-]+(?::[A-Za-z0-9._~-]+)*$/.test(did))

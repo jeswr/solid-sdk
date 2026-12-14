@@ -339,17 +339,58 @@ describe("manual bookings are trusted only from verified owner-only storage", ()
     expect(await aclBody(memory, Manual)).toBe(before);
   });
 
-  it("trusts a planted booking again once the folder is verified private", async () => {
-    const { memory, store, booking } = await plantedBooking();
+  // sst-4g0b: a version read while the folder was shared stays untrusted for the session.
+  it("keeps a booking read while the folder was shared untrusted until a new session", async () => {
+    const { memory, storage, store, booking } = await plantedBooking();
     const shared = `${ownerOnly(Manual)}\n${rule(Manual, BOB, "acl:Append", true)}`;
     await rewriteAcl(memory, Manual, shared);
     expect((await store.load()).reservations.find((item) => item.id === booking.id)?.trust).toBe(
       "unverified",
     );
     await rewriteAcl(memory, Manual, ownerOnly(Manual));
-    const loaded = (await store.load()).reservations.find((item) => item.id === booking.id);
-    expect(loaded).toMatchObject({ origin: "manual", trust: "verified" });
+    const again = (await store.load()).reservations.find((item) => item.id === booking.id);
+    expect(again).toMatchObject({ trust: "unverified" });
+    expect(again?.origin).toBeUndefined();
     expect(store.sharedFolders).toEqual([]);
+    // A new booking written after the folder is private again is trusted at once.
+    const fresh = await store.addReservation({ kind: "TrainReservation", title: "Later" });
+    const reloaded = await store.load();
+    expect(reloaded.reservations.find((item) => item.id === fresh.id)).toMatchObject({
+      origin: "manual",
+    });
+    // A later session no longer knows about the shared window (documented in the README).
+    const { store: next } = open(storage, sealer(memory, []));
+    await next.initialise();
+    const loaded = (await next.load()).reservations.find((item) => item.id === booking.id);
+    expect(loaded).toMatchObject({ origin: "manual", trust: "verified" });
+  });
+
+  it("does not mark reservations/ shared when its verification fails in transport (sst-4g0b)", async () => {
+    const { memory, storage, booking } = await plantedBooking();
+    const real = verifiedOwnerOnly(storage, OWNER, sealer(memory, []));
+    let failing = false;
+    const store = createTripsStore({
+      storage,
+      index: { register: vi.fn(async () => undefined), findAll: vi.fn(async () => new Map()) },
+      protect: async (url, folder, created) => {
+        if (failing && url === Manual) throw new Error("network down");
+        await real(url, folder, created);
+      },
+    });
+    await store.initialise();
+    failing = true;
+    const loaded = (await store.load()).reservations.find((item) => item.id === booking.id);
+    expect(loaded).toMatchObject({ trust: "unverified" });
+    expect(store.sharedFolders).toEqual([]);
+    // A definite sharing finding still marks it.
+    failing = false;
+    await rewriteAcl(memory, Manual, sharedWithBob(Manual));
+    await store.load();
+    expect(store.sharedFolders).toEqual([Manual]);
+    // A later transport failure keeps the last definite state.
+    failing = true;
+    await store.load();
+    expect(store.sharedFolders).toEqual([Manual]);
   });
 
   it("distrusts a document that is shared individually inside a private folder", async () => {

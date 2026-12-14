@@ -222,6 +222,7 @@ export function mediaRepository(
   }
   return {
     async load(options = {}) {
+      options.signal?.throwIfAborted();
       const signal = options.complete
         ? (options.signal ?? new AbortController().signal)
         : AbortSignal.any([
@@ -432,6 +433,8 @@ export function mediaRepository(
         }
         await requirePrivate(target, signal);
         body = await serializeMediaLog(target, data);
+        if (new TextEncoder().encode(body).byteLength > MAX_MEDIA_BYTES)
+          throw new TypeError("Media entry exceeds the 2 MiB read limit");
         if (newEntry) {
           const fresh = await storage.read(target, { signal, maxBytes: MAX_MEDIA_BYTES });
           if (fresh.kind !== "resource" || isAuxiliaryResource(target, fresh)) {

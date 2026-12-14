@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # 8. The user interface
 
@@ -37,10 +38,36 @@ chapter 3 shows. It draws the account list when accounts are remembered, then th
 provider buttons, "Other provider", and a footer for newcomers. The shared components render the
 account menu once someone is signed in.
 
+## Save preferences
+
+For a setting such as a collapsed sidebar, use `createPreferences` from
+`@jeswr/suite-sdk/preferences`. Call it once per signed-in session with the existing
+`storage`, `typeIndex` and `webId`. It returns a hook. In a component, call
+`usePreferences('rail', schema, { collapsed: false })` with a schema whose `parse`
+validates the value. Render `value`, `loading`, `pending` and `error`. Use `set` to
+change the value. Settings must be JSON and fit in 64 KiB per key.
+
+- **Solid.** The store finds the preferences directory through `pim:preferencesFile` or
+  the Type Index and uses `suite/<key>.json`. On WAC it can create a missing owner-only
+  ACL for the suite folder. It leaves existing ACLs unchanged, including shared ones.
+- **ACP and LWS.** Supply a trusted, idempotent `ensureOwnerOnly(url, signal)` that
+  provisions or verifies private access to the folder and its descendants. Without a
+  supported access check the store reports `unsupported-access`. On LWS, typed links
+  and listings identify the actual server-assigned files. Without a profile pointer,
+  discovery needs a working Type Index lookup.
+- **Offline.** The store keeps the latest pending value per key separately from the
+  [write outbox](06-live-updates-and-offline.md#work-offline). Awaiting `set` can leave
+  delivery pending. It retries on reconnect, on mount or through `usePreferences.flush()`.
+  Pending values are scoped to WebID and storage root. Without IndexedDB they last only
+  in memory. Call `usePreferences.dispose()` on sign-out or session replacement.
+
+See the [sidebar example](../../packages/suite-sdk/README.md#preferences-sdk-app-11)
+and [preferences tests](../../packages/suite-sdk/src/preferences/preferences.test.ts).
+
 ## Show what the pod can do
 
-Hide controls the server cannot support, using `features` (chapter 4), instead of showing a button
-that fails. When a feature is `'unknown'`, prefer hiding it, or let the user try and handle an
-`unsupported` error clearly.
+Use `features` ([chapter 4](04-reading-and-writing.md)) or `useCapabilities()` in React.
+Keep optional controls hidden until the required feature is available. Explain permission
+errors separately when a server supports an action but refuses this user.
 
 Next: [testing](09-testing.md).

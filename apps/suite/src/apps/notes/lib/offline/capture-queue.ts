@@ -1,0 +1,169 @@
+// AUTHORED-BY Claude Opus 5.5
+import { z } from "zod";
+import { NoteColour } from "../model/prefs";
+import type { StoredNote } from "../model/store";
+import { CAPTURE_QUEUE_PREFIX } from "./keys";
+import { noteDraftSchema } from "./stored-note";
+
+export { CAPTURE_QUEUE_PREFIX };
+
+/** Pending cards of queued captures use this prefix; they cannot be opened or changed. */
+export const QUEUED_NOTE_PREFIX = "pending-offline-";
+
+type QueueStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
+
+const entrySchema = z.object({
+  version: z.literal(1),
+  id: z.string().regex(/^[A-Za-z0-9-]{8,64}$/),
+  webId: z.string(),
+  input: noteDraftSchema.pick({ title: true, body: true, labels: true }),
+  pinned: z.boolean(),
+  colour: NoteColour,
+  queuedAt: z.string(),
+  error: z.string().optional(),
+});
+export type QueuedCapture = z.infer<typeof entrySchema>;
+export type CaptureInput = QueuedCapture["input"];
+
+/** One key per capture, so tabs adding captures at once never overwrite each other. */
+const entryKey = (webId: string, id: string) => `${CAPTURE_QUEUE_PREFIX}${webId}\u0000${id}`;
+
+/**
+ * Keep a capture on this device until it can be created in the pod. When storage refuses it
+ * (usually full), `makeRoom` may drop something expendable before one more try. Throws if
+ * storage still fails.
+ */
+export function enqueueCapture(
+  storage: QueueStorage,
+  capture: Omit<QueuedCapture, "version" | "error">,
+  makeRoom?: () => void,
+): QueuedCapture {
+  const entry = entrySchema.parse({ ...capture, version: 1 });
+  const key = entryKey(entry.webId, entry.id);
+  const text = JSON.stringify(entry);
+  try {
+    storage.setItem(key, text);
+  } catch (error) {
+    if (!makeRoom) throw error;
+    makeRoom();
+    storage.setItem(key, text);
+  }
+  return entry;
+}
+
+/** The account's queued captures, oldest first; unreadable entries are left untouched. */
+export function listQueuedCaptures(storage: QueueStorage, webId: string): QueuedCapture[] {
+  const prefix = `${CAPTURE_QUEUE_PREFIX}${webId}\u0000`;
+  const entries: QueuedCapture[] = [];
+  try {
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (!key?.startsWith(prefix)) continue;
+      try {
+        const parsed = entrySchema.safeParse(JSON.parse(storage.getItem(key) as string));
+        if (
+          parsed.success &&
+          key === entryKey(webId, parsed.data.id) &&
+          parsed.data.webId === webId
+        )
+          entries.push(parsed.data);
+      } catch {
+        /* A corrupt entry is kept for inspection and never sent. */
+      }
+    }
+  } catch {
+    return [];
+  }
+  return entries.sort((a, b) => a.queuedAt.localeCompare(b.queuedAt) || a.id.localeCompare(b.id));
+}
+
+export function removeQueuedCapture(storage: QueueStorage, entry: QueuedCapture): void {
+  try {
+    storage.removeItem(entryKey(entry.webId, entry.id));
+  } catch {
+    /* The idempotent create adopts it on the next drain. */
+  }
+}
+
+/** Rewrite an entry that is still queued; one discarded meanwhile stays discarded. */
+function update(storage: QueueStorage, entry: QueuedCapture): void {
+  try {
+    if (stillQueued(storage, entry))
+      storage.setItem(entryKey(entry.webId, entry.id), JSON.stringify(entry));
+  } catch {
+    /* The entry is retried unmarked. */
+  }
+}
+
+function stillQueued(storage: QueueStorage, entry: QueuedCapture): boolean {
+  try {
+    return storage.getItem(entryKey(entry.webId, entry.id)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+const FAILED = "This note couldn't be added to your pod.";
+
+export interface DrainResult {
+  created: number;
+  failed: number;
+  /** True when the pod could not be reached; the remaining captures wait for the next try. */
+  stopped: boolean;
+}
+
+/**
+ * Create queued captures in order. `create` must be idempotent for a capture id. An unreachable
+ * pod stops the drain and leaves every capture waiting, however long the outage lasts: it is not
+ * the capture's fault, and `unreachable` must match only the fetch's own rejection, so one capture
+ * cannot hold the others back. Any other failure marks that capture and continues with the next.
+ */
+export async function drainCaptureQueue(options: {
+  storage: QueueStorage;
+  webId: string;
+  create: (entry: QueuedCapture) => Promise<unknown>;
+  unreachable: (error: unknown) => boolean;
+  /** Also retry captures that failed before; otherwise they wait for the person to ask. */
+  retryFailed?: boolean;
+}): Promise<DrainResult> {
+  const result: DrainResult = { created: 0, failed: 0, stopped: false };
+  for (const entry of listQueuedCaptures(options.storage, options.webId)) {
+    if (entry.error !== undefined && !options.retryFailed) continue;
+    // Discarded (here or in another tab) after the list was read: never create it.
+    if (!stillQueued(options.storage, entry)) continue;
+    try {
+      await options.create(entry);
+      removeQueuedCapture(options.storage, entry);
+      result.created++;
+    } catch (error) {
+      if (options.unreachable(error)) {
+        // A retry the person asked for goes back to waiting.
+        if (entry.error !== undefined) update(options.storage, { ...entry, error: undefined });
+        result.stopped = true;
+        break;
+      }
+      update(options.storage, { ...entry, error: FAILED });
+      result.failed++;
+    }
+  }
+  return result;
+}
+
+/** A disabled card for the grid while the capture waits on this device. */
+export function queuedCaptureNote(entry: QueuedCapture, activeContainer: string): StoredNote {
+  return {
+    url: `${activeContainer}${QUEUED_NOTE_PREFIX}${entry.id}.ttl`,
+    title: entry.input.title,
+    body: entry.input.body,
+    labels: [...entry.input.labels],
+    created: entry.queuedAt,
+    modified: entry.queuedAt,
+    format: "text/html",
+    location: "active",
+    revisions: [],
+    etag: null,
+  };
+}
+
+export const isQueuedNote = (note: Pick<StoredNote, "url" | "etag">) =>
+  note.etag === null && note.url.includes(`/${QUEUED_NOTE_PREFIX}`);

@@ -335,10 +335,14 @@ describe("L4: auto mode expands the roomTemplate of the service features chose",
   });
 
   it("connects when the ticket matches the template and refuses a mismatching room", async () => {
-    const { storage: plain, container } = await makeStorage();
+    const { storage, container } = await makeStorage();
     const relay = newRelay();
-    const storage = withRealtime(plain, relay.endpoint);
-    const base = { fetch: relay.fetch, live: { WebSocket: relay.socketClass } };
+    // The description serves an endpoint the feature did not choose.
+    const base = {
+      mode: "live" as const,
+      fetch: relay.fetch,
+      live: { endpoint: relay.endpoint, WebSocket: relay.socketClass },
+    };
     const good = open({
       storage,
       container,
@@ -356,6 +360,66 @@ describe("L4: auto mode expands the roomTemplate of the service features chose",
     bad.on("error", (error) => errors.push(error));
     await vi.waitFor(() => expect(bad.status).toBe("log"));
     expect(errors.some((e) => /advertised room/.test(e.message))).toBe(true);
+  });
+});
+
+describe("sst-am9b: the room template storage-capabilities validated", () => {
+  const featured = (storage: StorageClient, endpoint: string, roomTemplate: string) => ({
+    ...storage,
+    features: {
+      ...storage.features,
+      realtimeCollab: {
+        state: "available" as const,
+        evidence: "test",
+        detail: { endpoint, protocols: [Y_PROTOCOL_V1], roomTemplate },
+      },
+    },
+  });
+
+  it("checks the socket against the feature's roomTemplate without a description", async () => {
+    const { storage: plain, container } = await makeStorage();
+    const relay = newRelay();
+    const base = { fetch: relay.fetch, live: { WebSocket: relay.socketClass } };
+    const good = open({
+      storage: featured(plain, relay.endpoint, relay.roomTemplate),
+      container,
+      ...base,
+    });
+    await vi.waitFor(() => expect(good.status).toBe("connected"));
+    const errors: Error[] = [];
+    const bad = open({
+      storage: featured(plain, relay.endpoint, "wss://pod.example/.sync/elsewhere/{room}"),
+      container,
+      ...base,
+      // The feature's template wins over a description's for the same service.
+      description: {
+        services: [
+          {
+            type: [CRDT_SYNC_SERVICE],
+            endpoint: relay.endpoint,
+            conformsTo: [Y_PROTOCOL_V1],
+            extra: { roomTemplate: relay.roomTemplate },
+          },
+        ],
+      },
+    });
+    bad.on("error", (error) => errors.push(error));
+    await vi.waitFor(() => expect(bad.status).toBe("log"));
+    expect(errors.some((e) => /advertised room/.test(e.message))).toBe(true);
+  });
+
+  it("stays in log mode, with a reason, for an unusable live room template", async () => {
+    const { storage: plain, container } = await makeStorage();
+    const relay = newRelay();
+    const provider = open({
+      storage: withRealtime(plain, relay.endpoint),
+      container,
+      fetch: relay.fetch,
+      live: { WebSocket: relay.socketClass, roomTemplate: "https://pod.example/rooms/{room}" },
+    });
+    expect(provider.mode).toBe("log");
+    expect(provider.fallbackReason).toMatch(/roomTemplate must use wss:/);
+    await provider.whenSynced;
   });
 });
 
@@ -387,5 +451,74 @@ describe("L5: live clients keep watching the log", () => {
     await vi.waitFor(() =>
       expect(relay.rooms.get(container)?.doc.getText("t").toString()).toBe("from-log"),
     );
+  });
+});
+
+describe("r4 M1: a room template on another host never gets the ticket", () => {
+  const description = (endpoint: string, roomTemplate: string) => ({
+    services: [
+      { type: [CRDT_SYNC_SERVICE], endpoint, conformsTo: [Y_PROTOCOL_V1], extra: { roomTemplate } },
+    ],
+  });
+  const Foreign = "wss://evil.example/.sync/rooms/{room}";
+
+  it("does not take back from the description a template the feature dropped", async () => {
+    const { storage: plain, container } = await makeStorage();
+    const relay = newRelay();
+    const errors: Error[] = [];
+    // storage-capabilities omits detail.roomTemplate for a foreign-host template.
+    const provider = open({
+      storage: withRealtime(plain, relay.endpoint),
+      container,
+      fetch: relay.fetch,
+      live: { WebSocket: relay.socketClass },
+      description: description(relay.endpoint, Foreign),
+    });
+    provider.on("error", (error) => errors.push(error));
+    await vi.waitFor(() => expect(provider.status).toBe("connected"));
+    // The socket is checked against the endpoint's host, never against the foreign room.
+    expect(relay.sockets.length).toBeGreaterThan(0);
+    expect(relay.sockets.every((socket) => new URL(socket.url).hostname === "pod.example")).toBe(
+      true,
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it.each([
+    ["another host", Foreign, /not on the sync service host/],
+    ["a query", "wss://pod.example/.sync/rooms/{room}?via=x", /query/],
+  ])("refuses a description template on %s before the ticket request", async (_, template, reason) => {
+    const { storage, container } = await makeStorage();
+    const relay = newRelay();
+    const provider = open({
+      storage,
+      container,
+      mode: "live",
+      fetch: relay.fetch,
+      live: { endpoint: relay.endpoint, WebSocket: relay.socketClass },
+      description: description(relay.endpoint, template),
+    });
+    expect(provider.mode).toBe("log");
+    expect(provider.fallbackReason).toMatch(reason);
+    await provider.whenSynced;
+    expect(relay.ticketRequests).toBe(0);
+  });
+
+  it.each([
+    ["another host", Foreign, /not on the sync service host/],
+    ["a query", "wss://pod.example/.sync/rooms/{room}?via=x", /query/],
+  ])("refuses a live.roomTemplate on %s before the ticket request", async (_, template, reason) => {
+    const { storage: plain, container } = await makeStorage();
+    const relay = newRelay();
+    const provider = open({
+      storage: withRealtime(plain, relay.endpoint),
+      container,
+      fetch: relay.fetch,
+      live: { WebSocket: relay.socketClass, roomTemplate: template },
+    });
+    expect(provider.mode).toBe("log");
+    expect(provider.fallbackReason).toMatch(reason);
+    await provider.whenSynced;
+    expect(relay.ticketRequests).toBe(0);
   });
 });

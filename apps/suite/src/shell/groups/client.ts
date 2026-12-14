@@ -2,11 +2,17 @@
 
 import { createPodClient } from "@jeswr/storage-client";
 import { GroupDirectory } from "@jeswr/suite-groups";
+import type { PodSession } from "@/lib/session/types";
 
 export interface GroupsSession {
   fetch: typeof globalThis.fetch;
   webId: string;
   storageUrl: string;
+  /**
+   * The session mode. Only "demo" selects the demo pod's owner-only check; absent or any other
+   * mode takes the real effective-policy check, which is the safe default.
+   */
+  mode?: PodSession["mode"];
 }
 const clients = new WeakMap<typeof fetch, Map<string, Promise<GroupDirectory>>>();
 /** Account-owned transports fence retained clients when the shell switches account. */

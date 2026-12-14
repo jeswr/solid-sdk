@@ -375,6 +375,24 @@ describe("expiry (review M1, M2)", () => {
     expect(seen.session.account?.webId).toBe(ALICE);
   });
 
+  it("sst-tgzs: a last active account that did not restore blocks the one that did", async () => {
+    // Bob was active last time; his restore was refused (or failed) without an expiry.
+    const { fake, seen, Probe } = harness({ ...TWO, signedIn: [ALICE], rememberedActive: BOB });
+    await mount(createElement(fake.Provider, null, createElement(Probe)));
+    expect(seen.session.status).toBe("expired");
+    expect(seen.session.account).toBeUndefined();
+    expect(seen.session.expired).toEqual([BOB]);
+    expect(seen.accounts.active?.webId).toBe(ALICE);
+    const before = fake.requests.length;
+    await expect(seen.storage.list(ALICE_ROOT)).rejects.toMatchObject({ code: "unauthenticated" });
+    expect(fake.requests.length).toBe(before);
+    // Choosing to carry on as the restored account is explicit.
+    act(() => seen.session.dismissExpired(BOB));
+    await settle();
+    expect(seen.session.status).toBe("signed-in");
+    expect(seen.session.account?.webId).toBe(ALICE);
+  });
+
   it("L2: switching to the restored account also acknowledges the expiry", async () => {
     const { fake, seen, Probe } = harness({ ...TWO, expiredOnRestore: [ALICE] });
     await mount(createElement(fake.Provider, null, createElement(Probe)));

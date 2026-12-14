@@ -95,6 +95,17 @@ export interface LoadPermissionsOptions {
   maxRequests?: number;
   /** Resolve only this resource's governing policy, without a storage-wide walk. */
   resource?: string;
+  /**
+   * `skip`: do not read the owner's `settings/access-records/` folder, for callers that need only
+   * who has access and not the recorded purpose, dates or expiry.
+   */
+  records?: "skip";
+  /**
+   * Whether the records folder is readable and writable by the owner alone (fails closed). When
+   * given, records found there are used only if the folder passes, as History requires; otherwise
+   * they are dropped and the snapshot says `recordsUntrusted`.
+   */
+  recordsOwnerOnly?: (folder: string) => Promise<boolean>;
 }
 function failureReason(error: unknown): PermissionsSnapshot["failures"][number]["reason"] {
   if (error instanceof UnsupportedAccessError) return "unsupported";
@@ -338,10 +349,26 @@ export async function loadPermissions(
     }
   }
   let records: GrantRecordIndex | undefined;
-  try {
-    records = await readGrantRecords(scoped, storage);
-  } catch (error) {
-    fail(new URL("settings/access-records/", storage).href, error);
+  let recordsUntrusted = false;
+  const recordsFolder = new URL("settings/access-records/", storage).href;
+  if (options.records !== "skip")
+    try {
+      records = await readGrantRecords(scoped, storage);
+    } catch (error) {
+      fail(recordsFolder, error);
+    }
+  if (records?.size && options.recordsOwnerOnly) {
+    let confirmed = false;
+    try {
+      confirmed = await options.recordsOwnerOnly(recordsFolder);
+    } catch {
+      // A check that couldn't run proves nothing.
+    }
+    if (!confirmed) {
+      // Anyone who can write there could relabel a share's purpose or expiry.
+      records = undefined;
+      recordsUntrusted = true;
+    }
   }
   if (records)
     for (const [node, dataset] of aclDatasets) node.records = recordsFrom(dataset, records);
@@ -357,5 +384,6 @@ export async function loadPermissions(
     ),
     warnings,
     truncated,
+    ...(recordsUntrusted ? { recordsUntrusted } : {}),
   };
 }

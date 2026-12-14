@@ -837,7 +837,7 @@ describe('binary extension fetch transport', () => {
     const cache = await caches.open('solid-ext-replica-bytes');
     const cancel = vi.fn();
     vi.spyOn(cache, 'match').mockResolvedValue(
-      new Response(oversizedOpenBody(cancel), { headers: { 'content-length': '1' } }),
+      new Response(oversizedOpenBody(cancel), { headers: { 'content-length': '1', etag: '"v1"' } }),
     );
     const open = vi.spyOn(caches, 'open').mockResolvedValue(cache);
     fetchImpl = async () => new Response(null, { status: 304 });

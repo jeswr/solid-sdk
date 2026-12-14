@@ -29,6 +29,15 @@ describe("formatICalDate / parseICalDate", () => {
 });
 
 describe("iCal events round-trip", () => {
+  it("keeps the description after a quoted ALTREP URI", () => {
+    const ics = [
+      "BEGIN:VCALENDAR", "BEGIN:VEVENT", "SUMMARY:Review", "DTSTART:20260701T090000Z",
+      'DESCRIPTION;ALTREP="https://example.org/x":Details: agenda',
+      "END:VEVENT", "END:VCALENDAR",
+    ].join("\r\n");
+    expect(importICal(ics).events[0]?.description).toBe("Details: agenda");
+  });
+
   it("exports and re-imports an event with all fields", () => {
     const event: CalendarEvent = {
       name: "Team sync; planning",

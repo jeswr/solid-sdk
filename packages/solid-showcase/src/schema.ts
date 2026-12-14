@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5
+// AUTHORED-BY Claude Opus 5.5 (zod 4.6 upgrade)
 /**
  * The walkthrough document schema — the single JSON document that drives a whole
  * walkthrough site (landing, chapters, ecosystem map, launcher, compliance lens, deploy
@@ -23,6 +24,12 @@ import { brandingConfigSchema, themeSpecSchema } from "@jeswr/solid-showcase-kit
 import { z } from "zod";
 
 const LOWER_SLUG = /^[a-z0-9-]+$/;
+/**
+ * A public https URL. zod 4.6 lets the `startsWith` check's internal format name replace
+ * `uri` in the emitted JSON Schema (`"format": "starts_with"`); the explicit metadata keeps
+ * the artifact's `format: uri`. Validation is unchanged.
+ */
+const httpsUrl = () => z.url().startsWith("https://").meta({ format: "uri" });
 const ENV_VAR_NAME = /^[A-Z][A-Z0-9_]*$/;
 const ABSOLUTE_PATH = /^\//;
 
@@ -65,7 +72,7 @@ export const quantifiedAnchorSchema = z.object({
   detail: z.string(),
   source: z.object({
     name: z.string(),
-    url: z.url().startsWith("https://"),
+    url: httpsUrl(),
   }),
 });
 
@@ -168,7 +175,7 @@ export const complianceCheckSchema = z.object({
   /** The public rule, plain English. */
   rule: z.string(),
   citation: z.string(),
-  citationUrl: z.url().startsWith("https://"),
+  citationUrl: httpsUrl(),
   scene: z.int(),
   /** Must resolve to a chapter whose scene equals `scene`. */
   chapterSlug: z.string(),

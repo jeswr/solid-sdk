@@ -337,7 +337,7 @@ it("reads a SolidOS LongChat day via interop and supports authorless, timeless a
   expect(page.messages.find((m) => m.id.endsWith("#deleted"))?.content).toBe("Message deleted");
   expect(await client.unreadCounts([{ url: room }])).toEqual({ [room]: 2 });
 });
-it("encodes share links and caches parsed profile names, including vcard and host/path fallback", async () => {
+it("encodes share links and caches parsed profile names, including vcard and the plain fallback", async () => {
   const room = await client.createRoom({ name: "Links", members: [] });
   expect(client.inviteLink(room.url, "https://suite.example.org/some/path")).toMatch(
     /^https:\/\/suite.example.org\/chat\/r\/aHR0/,
@@ -350,7 +350,8 @@ it("encodes share links and caches parsed profile names, including vcard and hos
   expect(await cached.profile(ME)).toBe("Alice");
   expect(await cached.profile(ME)).toBe("Alice");
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(await cached.profile(BOB)).toBe("bob.example.org/profile/card#me");
+  // No name: a plain label, never the WebID.
+  expect(await cached.profile(BOB)).toBe("bob.example.org");
   const vcard = `${ROOT}profile/other#me`;
   const dataset = new Store();
   new ChatNode(vcard, dataset, DataFactory).setText(`${NS.FOAF}name`, "   ");
@@ -358,7 +359,7 @@ it("encodes share links and caches parsed profile names, including vcard and hos
   await saveChat(pod.fetch, ROOT, vcard.split("#")[0] as string, dataset, { ifNoneMatch: "*" });
   expect(await loadProfileName(pod.fetch, pod.fetch, ROOT, vcard)).toBe("Other");
   expect(await loadProfileName(pod.fetch, pod.fetch, ROOT, `${room.url}index.ttl`)).toBe(
-    "alice.demo.pod/chat/rooms/links/index.ttl",
+    "chat (alice.demo.pod)",
   );
 });
 it("lists only safe room files for Drive without fetching link previews", async () => {
@@ -458,8 +459,8 @@ it("uses anonymous credentials for foreign and same-origin sibling profiles and 
     return new Response(null, { status: 302, headers: { location: `${storage}private` } });
   });
   const guarded = new ChatClient(authenticated, storage, ME, publicFetch);
-  expect(await guarded.profile(BOB)).toBe("bob.example.org/profile/card#me");
-  expect(await guarded.profile(`${ROOT}bob/profile#me`)).toBe("alice.demo.pod/bob/profile#me");
+  expect(await guarded.profile(BOB)).toBe("bob.example.org");
+  expect(await guarded.profile(`${ROOT}bob/profile#me`)).toBe("bob (alice.demo.pod)");
   expect(authenticated).not.toHaveBeenCalled();
   expect(publicFetch).toHaveBeenCalledTimes(2);
   const foreign = new Store();

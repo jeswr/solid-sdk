@@ -2,6 +2,8 @@
 "use client";
 import { useCalendarState } from "../state/calendar-context";
 import { useDefaultView } from "../state/default-view";
+import { useSecondZone } from "../state/second-zone";
+import { zoneChoices, zoneLabel } from "../state/time-zone";
 import { VIEWS } from "../state/view";
 import { DesktopRemindersButton } from "./calendar-reminders";
 import { DefaultReminderSetting } from "./default-reminder";
@@ -11,8 +13,9 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 
 /** `/calendar/settings`: default view, week start, default reminder, tasks and alerts. */
 export function CalendarSettings() {
-  const { prefs, setPrefs } = useCalendarState();
+  const { prefs, setPrefs, session } = useCalendarState();
   const [view, setView] = useDefaultView();
+  const [secondZone, setSecondZone] = useSecondZone(session.webId);
   return (
     <section className="cal-settings" aria-labelledby="cal-settings-title">
       <h2 id="cal-settings-title">Calendar settings</h2>
@@ -47,6 +50,25 @@ export function CalendarSettings() {
         </select>
       </label>
       <DefaultReminderSetting />
+      <label className="cal-week-preference">
+        Second time zone
+        <select
+          aria-label="Second time zone"
+          aria-describedby="cal-second-zone-hint"
+          value={secondZone}
+          onChange={(event) => setSecondZone(event.target.value)}
+        >
+          <option value="">None</option>
+          {zoneChoices(secondZone || undefined).map((zone) => (
+            <option key={zone} value={zone}>
+              {zoneLabel(zone)}
+            </option>
+          ))}
+        </select>
+        <span id="cal-second-zone-hint" className="cal-muted">
+          Shown as a second column of hours beside the week and day views.
+        </span>
+      </label>
       <fieldset>
         <legend>Show on the calendar</legend>
         <ShowTasksSetting />

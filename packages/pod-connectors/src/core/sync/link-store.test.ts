@@ -556,14 +556,16 @@ describe("link manifest", () => {
   });
 });
 
-describe("shard capacity and concurrent writers", () => {
-  /** 130 pod URLs that share one base shard, with the first 128 stored as one full document. */
+// These tests write and re-read full 128-link shard documents: under coverage on a loaded CI runner one
+// has passed the default 5 s, so the group carries an explicit allowance.
+describe("shard capacity and concurrent writers", { timeout: 60_000 }, () => {
+  /** 131 pod URLs that share one base shard, with the first 128 stored as one full document. */
   async function fullShard() {
     const pod = createMemorySyncPod();
     const probe = await loaded(pod);
     const shard = await probe.shardOf(itemUrl(pod, "seed"));
     const names: string[] = [];
-    for (let i = 0; names.length < MAX_LINKS_PER_SHARD + 2; i++)
+    for (let i = 0; names.length < MAX_LINKS_PER_SHARD + 3; i++)
       if ((await probe.shardOf(itemUrl(pod, `n${i}`))) === shard) names.push(`n${i}`);
     const slug = shardSlug(shard);
     const docUrl = pod.writer.resolve(slug);
@@ -594,6 +596,7 @@ describe("shard capacity and concurrent writers", () => {
       names,
       extra: names[MAX_LINKS_PER_SHARD] as string,
       second: names[MAX_LINKS_PER_SHARD + 1] as string,
+      third: names[MAX_LINKS_PER_SHARD + 2] as string,
     };
   }
 
@@ -622,34 +625,157 @@ describe("shard capacity and concurrent writers", () => {
     expect(reloaded.byRemoteId(`remote-${f.extra}`)?.podUrl).toBe(itemUrl(f.pod, f.extra));
   });
 
-  it("keeps its index when another host stored an overflow record in the base document", async () => {
+  /** This host's record sits in the overflow document; another host stores it in the base too. */
+  async function storedTwice() {
     const f = await fullShard();
     const other = await loaded(f.pod);
     await f.write();
     const links = await loaded(f.pod);
     const [first, next] = f.names as [string, string];
-    const moved = itemUrl(f.pod, f.extra);
-    const kept = itemUrl(f.pod, f.second);
+    const twice = itemUrl(f.pod, f.extra);
     await links.put(link(f.pod, f.extra));
     await links.put(link(f.pod, f.second));
     const overflowDoc = shardSlug(f.shard, 1);
-    expect(links.documentOf(moved)).toBe(overflowDoc);
-    expect(links.documentOf(kept)).toBe(overflowDoc);
+    expect(links.documentOf(twice)).toBe(overflowDoc);
+    expect(links.documentOf(itemUrl(f.pod, f.second))).toBe(overflowDoc);
     // Room appears in the base document, and the other host (loaded before the chain grew)
-    // stores the same link there.
+    // stores a newer version of the same link there.
     await links.delete(itemUrl(f.pod, first));
-    await other.put(link(f.pod, f.extra));
-    // This host re-reads the base document and follows the record to it.
-    await links.put(link(f.pod, next, { remoteVersion: "v2" }));
-    expect(links.documentOf(moved)).toBe(f.slug);
-    await links.delete(moved);
-    expect(links.byPodUrl(moved)).toBeUndefined();
-    // The overflow document still lists the record this host no longer indexes: re-reading
-    // it must not fail the write, which is already on the pod.
+    await other.put(link(f.pod, f.extra, { remoteVersion: "v2" }));
+    return { ...f, links, next, twice, overflowDoc };
+  }
+  const storedVersion = async (pod: Pod, slug: string, name: string) =>
+    new LinkRecord(
+      `${pod.writer.resolve(slug)}#${await sha256(itemUrl(pod, name))}`,
+      dataset(pod, pod.writer.resolve(slug)),
+      DataFactory,
+    ).record?.remoteVersion;
+
+  it("refuses a write that re-reads a document storing a link it holds in another, as a load does", async () => {
+    const f = await storedTwice();
+    const malformed = "Malformed or oversized sync links.";
+    // The base document now stores the link too: nothing is written to it and the index stays.
+    await expect(f.links.put(link(f.pod, f.next, { remoteVersion: "v2" }))).rejects.toThrow(
+      malformed,
+    );
+    expect(await storedVersion(f.pod, f.slug, f.next)).toBe("v1");
+    expect(f.links.documentOf(f.twice)).toBe(f.overflowDoc);
+    expect(f.links.byPodUrl(f.twice)?.remoteVersion).toBe("v1");
+    expect(f.links.byPodUrl(itemUrl(f.pod, f.next))?.remoteVersion).toBe("v1");
+    expect(f.links.size).toBe(MAX_LINKS_PER_SHARD + 1);
+    // The same refusal on every attempt, and for a fresh load of the stored state.
+    await expect(f.links.put(link(f.pod, f.next, { remoteVersion: "v2" }))).rejects.toThrow(
+      malformed,
+    );
+    await expect(loaded(f.pod)).rejects.toThrow(malformed);
+  });
+
+  it("refuses to place a new link in a document that stores a second copy, instead of reporting a full shard", async () => {
+    const pod = createMemorySyncPod();
+    const probe = await loaded(pod);
+    const shard = await probe.shardOf(itemUrl(pod, "seed"));
+    const names: string[] = [];
+    for (let i = 0; names.length < 2 * MAX_LINKS_PER_SHARD; i++)
+      if ((await probe.shardOf(itemUrl(pod, `n${i}`))) === shard) names.push(`n${i}`);
+    const write = async (index: number, members: readonly string[]) => {
+      const slug = shardSlug(shard, index);
+      const store = new Store();
+      for (const name of members) {
+        const record = new LinkRecord(
+          `${pod.writer.resolve(slug)}#${await sha256(itemUrl(pod, name))}`,
+          store,
+          DataFactory,
+        );
+        record.types.add(SYNC.Link);
+        record.record = link(pod, name);
+      }
+      if (index === 0) {
+        const header = new LinkShardHeader(`${pod.writer.resolve(slug)}#shard`, store, DataFactory);
+        header.types.add(SYNC.LinkShard);
+        header.overflowCount = 1;
+      }
+      await pod.writer.write({ slug, dataset: store, category: "sync-links", forClass: SYNC.Link });
+    };
+    // A full base document and an overflow document with one free place.
+    await write(0, names.slice(0, MAX_LINKS_PER_SHARD));
+    await write(1, names.slice(MAX_LINKS_PER_SHARD, 2 * MAX_LINKS_PER_SHARD - 1));
+    const links = await loaded(pod);
+    expect(links.size).toBe(2 * MAX_LINKS_PER_SHARD - 1);
+    // Another host fills the overflow document with a second copy of a base record.
+    const overflowUrl = pod.writer.resolve(shardSlug(shard, 1));
+    const copy = new LinkRecord(
+      `${overflowUrl}#${await sha256(itemUrl(pod, names[0] as string))}`,
+      dataset(pod, overflowUrl),
+      DataFactory,
+    );
+    copy.types.add(SYNC.Link);
+    copy.record = link(pod, names[0] as string);
+    const fresh = names[2 * MAX_LINKS_PER_SHARD - 1] as string;
+    const documents = pod.documents.size;
+    await expect(links.put(link(pod, fresh))).rejects.toThrow("Malformed or oversized sync links.");
+    expect(links.byPodUrl(itemUrl(pod, fresh))).toBeUndefined();
+    expect(pod.documents.size).toBe(documents);
+    expect(links.documentOf(itemUrl(pod, names[0] as string))).toBe(shardSlug(shard));
+    await expect(loaded(pod)).rejects.toThrow("Malformed or oversized sync links.");
+  });
+
+  it("takes back the copy another host stored once its own copy is deleted, as origin/main does", async () => {
+    // Not prevented: after the delete the link is stored once, which this host cannot tell
+    // from a link the other host created. Hosts must serialise runs.
+    const f = await storedTwice();
+    await f.links.delete(f.twice);
+    expect(f.links.byPodUrl(f.twice)).toBeUndefined();
+    await f.links.put(link(f.pod, f.next, { remoteVersion: "v2" }));
+    expect(f.links.documentOf(f.twice)).toBe(f.slug);
+    expect(f.links.byPodUrl(f.twice)?.remoteVersion).toBe("v2");
+    expect(f.links.byRemoteId(`remote-${f.extra}`)?.podUrl).toBe(f.twice);
+    // The overflow document no longer lists it; writes there and a fresh load agree.
+    await f.links.put(link(f.pod, f.second, { remoteVersion: "v2" }));
+    expect(f.links.documentOf(f.twice)).toBe(f.slug);
+    const reloaded = await loaded(f.pod);
+    expect(reloaded.byPodUrl(f.twice)?.remoteVersion).toBe("v2");
+    expect(reloaded.size).toBe(f.links.size);
+  });
+
+  it("follows a link another host moved to a later document, and keeps writing it there", async () => {
+    const f = await fullShard();
+    await f.write();
+    const links = await loaded(f.pod);
+    await links.put(link(f.pod, f.extra));
+    await links.put(link(f.pod, f.second));
+    const overflowDoc = shardSlug(f.shard, 1);
+    const [first, next] = f.names as [string, string];
+    const moved = itemUrl(f.pod, first);
+    // Another host moves two base records to the overflow document: each is stored once.
+    const overflowUrl = f.pod.writer.resolve(overflowDoc);
+    for (const name of [first, next]) {
+      const base = dataset(f.pod, f.docUrl);
+      const digest = await sha256(itemUrl(f.pod, name));
+      base.removeQuads(base.getQuads(namedNode(`${f.docUrl}#${digest}`), null, null, null));
+      const record = new LinkRecord(
+        `${overflowUrl}#${digest}`,
+        dataset(f.pod, overflowUrl),
+        DataFactory,
+      );
+      record.types.add(SYNC.Link);
+      record.record = link(f.pod, name);
+    }
+    // This host still indexes both in the base document. A write to the overflow document
+    // checks the base once, finds neither there and follows them.
     await links.put(link(f.pod, f.second, { remoteVersion: "v2" }));
-    expect(links.byPodUrl(kept)?.remoteVersion).toBe("v2");
-    expect(links.byRemoteId(`remote-${f.second}`)?.podUrl).toBe(kept);
-    expect((await loaded(f.pod)).byPodUrl(kept)?.remoteVersion).toBe("v2");
+    expect(links.documentOf(moved)).toBe(overflowDoc);
+    expect(links.documentOf(itemUrl(f.pod, next))).toBe(overflowDoc);
+    expect(links.size).toBe(MAX_LINKS_PER_SHARD + 2);
+    await links.put(link(f.pod, first, { remoteVersion: "v2" }));
+    expect(links.documentOf(moved)).toBe(overflowDoc);
+    expect(await storedVersion(f.pod, overflowDoc, first)).toBe("v2");
+    // The base document's member set gave both up: a new link takes a freed place there.
+    await links.put(link(f.pod, f.third));
+    expect(links.documentOf(itemUrl(f.pod, f.third))).toBe(f.slug);
+    const reloaded = await loaded(f.pod);
+    expect(reloaded.byPodUrl(moved)?.remoteVersion).toBe("v2");
+    expect(reloaded.documentOf(moved)).toBe(overflowDoc);
+    expect(reloaded.size).toBe(MAX_LINKS_PER_SHARD + 3);
   });
 
   it("uses a chain another writer already extended without rewriting the header", async () => {
@@ -765,6 +891,46 @@ describe("shard capacity and concurrent writers", () => {
     expect(links.staleMoves()).toEqual([]);
     links.resolved(urls[1] as string);
     expect(links.duplicates().map((entry) => entry.podUrl)).toEqual([urls[2]]);
+  });
+
+  it("picks the lowest pod URL whichever order the salted shards store a duplicate pair in", async () => {
+    const pod = createMemorySyncPod();
+    const probe = await loaded(pod);
+    // The per-store salt decides which shard, and so which load position, a URL gets. Find
+    // one pair whose lower URL loads first and one whose lower URL loads last, so the load
+    // orders the two groups from opposite directions whatever the salt is.
+    const pairs: { ascending?: [string, string]; descending?: [string, string] } = {};
+    for (let i = 0; !pairs.ascending || !pairs.descending; i += 2) {
+      const [low, high] = [itemUrl(pod, `p${i}`), itemUrl(pod, `p${i + 1}`)].sort() as [
+        string,
+        string,
+      ];
+      const [lowShard, highShard] = [await probe.shardOf(low), await probe.shardOf(high)];
+      if (lowShard < highShard) pairs.ascending ??= [low, high];
+      else if (lowShard > highShard) pairs.descending ??= [low, high];
+    }
+    // Four processes that loaded before any link existed each write one record, so none of
+    // them knows the identity another one linked (even where two records share a document).
+    const records = Object.entries(pairs).flatMap(([remoteId, pair]) =>
+      pair.map((podUrl) => ({ podUrl, remoteId, remoteVersion: "v1" })),
+    );
+    const stale = [];
+    for (const _ of records) stale.push(await loaded(pod));
+    for (const [i, record] of records.entries()) await stale[i]?.put(record);
+    const links = await loaded(pod);
+    // The precondition itself: within each group the load visited the URLs in opposite orders.
+    const position = new Map(links.all().map((entry, at) => [entry.podUrl, at]));
+    const at = (url: string) => position.get(url) as number;
+    expect(at(pairs.ascending[0])).toBeLessThan(at(pairs.ascending[1]));
+    expect(at(pairs.descending[0])).toBeGreaterThan(at(pairs.descending[1]));
+    expect(links.byRemoteId("ascending")?.podUrl).toBe(pairs.ascending[0]);
+    expect(links.byRemoteId("descending")?.podUrl).toBe(pairs.descending[0]);
+    expect(
+      links
+        .duplicates()
+        .map((entry) => entry.podUrl)
+        .sort(),
+    ).toEqual([pairs.ascending[1], pairs.descending[1]].sort());
   });
 });
 

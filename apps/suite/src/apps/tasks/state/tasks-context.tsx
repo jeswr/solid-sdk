@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
 import { toast } from "@jeswr/suite-ui";
@@ -13,13 +15,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { onBeforeSwitch } from "../../../shell/session/accounts-provider";
 import { classifyError } from "../lib/model/errors";
 import type { StoredProject } from "../lib/model/store";
 import { TasksSharingAdapter } from "../lib/share/adapter";
 import { ensurePrivateIndexAccess, ensurePrivateTasksAccess, supportsTasksSharing } from "./access";
 import { pendingDeletes } from "./actions";
+import { archiveJournal, archiveJournalKey, localStorageOrUndefined } from "./archive-journal";
 import { completionVisuals } from "./completion-visuals";
-import { OfflineTaskStore } from "./offline";
+import { failureMessage, OfflineTaskStore } from "./offline";
 import { TasksConflicts, useTasksOffline } from "./offline-session";
 import {
   setPreferencesIdentity,
@@ -32,6 +36,11 @@ export type { NewTask, TaskLoad, TasksSnapshot } from "./tasks-cache";
 export type TasksContextValue = Omit<ReturnType<typeof useTasksValue>["value"], "groupSession"> & {
   groupSession?: PodSession;
 };
+/** Shown under the next account when a delete could not be confirmed before the switch. */
+export const UNFINISHED_DELETE_NOTICE =
+  "A task you deleted before switching accounts may not have been deleted. Switch back to check it.";
+const SHARED_POLL_MS = 30_000;
+const SHARED_POLL_MAX_MS = 5 * 60_000;
 const TasksContext = createContext<TasksContextValue | null>(null);
 function useTasksValue(session: PodSession) {
   const offline = useTasksOffline(session);
@@ -53,14 +62,16 @@ function useTasksValue(session: PodSession) {
         toast.error(
           classifyError(error) === "conflict"
             ? "Changed elsewhere — refreshed"
-            : error instanceof Error
-              ? error.message
-              : "Couldn't save your changes",
+            : failureMessage(error),
           { action: { label: "Retry", onClick: retry } },
         );
       },
       session.webId,
       (message) => toast.info(message),
+      archiveJournal(
+        archiveJournalKey(session.webId, session.storageUrl),
+        localStorageOrUndefined(),
+      ),
     );
   });
   // Issues writes go straight to the pod: the Tasks replay cannot merge an Issues document.
@@ -103,26 +114,65 @@ function useTasksValue(session: PodSession) {
       flush();
     };
   }, [cache]);
+  // A delete confirmed inside its Undo window commits under this account before a switch:
+  // afterwards this account's session rejects the write. One that cannot be confirmed in time
+  // is reported under the next account rather than lost silently.
+  useEffect(
+    () =>
+      onBeforeSwitch(
+        (from) => {
+          if (from.webId !== session.webId || from.storageUrl !== session.storageUrl) return;
+          completionVisuals(cache).flush();
+          return pendingDeletes(cache).settle();
+        },
+        // An instruction is never timed out (WCAG 2.2.1): it stays until the person closes it.
+        () =>
+          toast.warning(UNFINISHED_DELETE_NOTICE, {
+            duration: Number.POSITIVE_INFINITY,
+            closeButton: true,
+          }),
+      ),
+    [cache, session.webId, session.storageUrl],
+  );
   useEffect(() => {
     void cache.start();
   }, [cache]);
   useEffect(() => {
     const urls = new Set<string>();
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = session.subscribe((url) => {
       urls.add(url);
-      clearTimeout(timer);
+      // Focus-only sessions report the user's storage root. Shared trackers can live elsewhere.
+      if (url === session.storageUrl && offline.online())
+        for (const shared of cache.sharedProjectUrls()) urls.add(shared);
+      if (timer !== undefined) return;
       timer = setTimeout(() => {
+        timer = undefined;
         const changed = [...urls];
         urls.clear();
-        for (const target of changed) void cache.invalidate(target);
+        if (session.active?.() !== false) void cache.invalidate(changed);
       }, 150);
     });
+    // Sessions with no remote change feed still see collaborators' edits while the page is open.
+    // A failed poll doubles the wait (up to 5 minutes); a successful one restores 30 seconds.
+    let delay = SHARED_POLL_MS;
+    let stopped = false;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (!document.hidden && offline.online() && session.active?.() !== false) {
+        const ok = await cache.pollShared().catch(() => false);
+        delay = ok ? SHARED_POLL_MS : Math.min(delay * 2, SHARED_POLL_MAX_MS);
+      }
+      if (!stopped) next = setTimeout(poll, delay);
+    };
+    next = setTimeout(poll, delay);
     return () => {
+      stopped = true;
+      clearTimeout(next);
       unsubscribe();
       clearTimeout(timer);
     };
-  }, [cache, session]);
+  }, [cache, session, offline]);
   // Defer sidebar counts until after the frame has painted. A failed project stays isolated.
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -153,6 +203,10 @@ function useTasksValue(session: PodSession) {
               if (!(await cache.syncProjectMember(project, webId, granted, { silent: true })))
                 throw new Error("Couldn't update project members");
             },
+            // "Notify people" reaches other sites' inboxes without session credentials.
+            ...(session.mode !== "demo"
+              ? { announce: { publicFetch: session.publicFetch, senderName: session.displayName } }
+              : {}),
           });
           sharing.set(key, adapter);
         }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT 6.2 Astra (Codex)
 //
 // CONVERGENCE NOTE: this is a deliberate PORT of the magic-byte sniffer in
 // `packages/pod-media-store/src/sniff.ts` (branch `feat/pod-media-store`, not yet on main), with

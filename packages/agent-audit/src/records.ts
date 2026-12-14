@@ -36,6 +36,16 @@ export const taskIdSchema = instrumentationLabel;
 export const digestSchema = z.string().regex(/^sha-256:[a-f0-9]{64}$/);
 export const recipientHashSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 export const instantSchema = z.iso.datetime({ precision: 3 });
+/**
+ * A witness instant as zod 4.4 parsed `z.iso.datetime()`: UTC, seconds optional. zod 4.6
+ * requires seconds (RFC 3339), but the reference runtime that signs record-anchor receipts
+ * accepts minute-precision instants, and signed receipts cannot be re-issued.
+ */
+const witnessInstant = z.iso.datetime({
+  pattern:
+    /^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z))$/,
+  // zod's public params omit `pattern`, but $ZodISODateTime keeps a supplied one.
+} as z.core.$ZodISODateTimeParams);
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 /** Exact body-free terms signed by an approval. Hash the message bytes separately. */
 export const termsSchema = z.strictObject({
@@ -228,7 +238,7 @@ const witnessPayload = z.strictObject({
   subjectParty: iri,
   seq: count.min(1),
   hash: linkedDigest,
-  at: z.iso.datetime(),
+  at: witnessInstant,
 });
 
 function jwsJson(part: string): unknown {

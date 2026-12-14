@@ -2,7 +2,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-5
 /** Public scene API over the generated drawing model; the canvas remains opaque. */
-import { isSafeAbsoluteIri, isXsdDateTime, literalMapper, tryRead } from "@jeswr/model-runtime";
+import {
+  isSafeAbsoluteIri,
+  isXsdDateTime,
+  literalMapper,
+  readLiteral,
+  tryRead,
+} from "@jeswr/model-runtime";
 import { serialize } from "@jeswr/rdf-serialize";
 import type { DatasetCore, NamedNode, DataFactory as RdfDataFactory, Term } from "@rdfjs/types";
 import { LiteralAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
@@ -23,7 +29,6 @@ const timestampFrom = literalMapper(XSD_DATE_TIME.value).from as (
   value: Date,
   factory: RdfDataFactory,
 ) => Term;
-const hasTimestampZone = (value: string): boolean => /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
 
 /** Scene descriptor data; timestamp strings are the public adapter over generated Dates. */
 export interface SceneData extends Omit<GeneratedSceneData, "created" | "modified"> {
@@ -48,19 +53,7 @@ export function sceneSubject(resourceUrl: string): NamedNode {
 /** Validate XSD timestamps and interpret absent zones as UTC, independent of the host. */
 function date(value: string | undefined): Date | undefined {
   if (typeof value !== "string" || !isXsdDateTime(value)) return undefined;
-  // XSD expanded/negative years need ECMAScript's signed six-digit spelling.
-  const yearEnd = value.indexOf("-", value.startsWith("-") ? 1 : 0);
-  const year = Number(value.slice(0, yearEnd));
-  if (!Number.isSafeInteger(year) || Math.abs(year) > 275760 || Object.is(year, -0)) {
-    return undefined;
-  }
-  const jsYear =
-    year < 0 || year > 9999
-      ? `${year < 0 ? "-" : "+"}${String(Math.abs(year)).padStart(6, "0")}`
-      : String(year).padStart(4, "0");
-  const lexical = jsYear + value.slice(yearEnd);
-  const parsed = new Date(hasTimestampZone(value) ? lexical : `${lexical}Z`);
-  return Number.isFinite(parsed.getTime()) ? parsed : undefined;
+  return tryRead(() => readLiteral(DataFactory.literal(value, XSD_DATE_TIME))) as Date | undefined;
 }
 
 /**
@@ -109,7 +102,6 @@ export function parseScene(resourceUrl: string, dataset: DatasetCore): SceneData
   const subject = sceneSubject(resourceUrl);
   const conflicts: (keyof SceneData)[] = [];
   const carried: Partial<Pick<SceneData, "schemaVersion" | "viewBackgroundColor">> = {};
-  const zoneless: Partial<Pick<SceneData, "created" | "modified">> = {};
   const view = new TermWrapper(subject, dataset, DataFactory);
   for (const field of sceneFields) {
     let object: Term | undefined;
@@ -135,16 +127,6 @@ export function parseScene(resourceUrl: string, dataset: DatasetCore): SceneData
         );
       }
     }
-    if (
-      (field.name === "created" || field.name === "modified") &&
-      object?.termType === "Literal" &&
-      object.datatype.equals(XSD_DATE_TIME)
-    ) {
-      const lexical = tryRead(() =>
-        OptionalFrom.subjectPredicate(view, field.predicate, LiteralAs.string),
-      );
-      if (lexical !== undefined && !hasTimestampZone(lexical)) zoneless[field.name] = lexical;
-    }
   }
   const core = scene.parse(sceneBase(resourceUrl), dataset);
   if (core === undefined) return undefined;
@@ -158,9 +140,7 @@ export function parseScene(resourceUrl: string, dataset: DatasetCore): SceneData
     ["created", created],
     ["modified", modified],
   ] as const) {
-    // The runtime Date used local time for zoneless literals; re-read their lexical value.
-    const parsed = zoneless[key] === undefined ? value : date(zoneless[key]);
-    if (parsed !== undefined) data[key] = timestampFrom(parsed, DataFactory).value;
+    if (value !== undefined) data[key] = timestampFrom(value, DataFactory).value;
   }
   for (const key of conflicts) delete data[key];
   return data;

@@ -111,6 +111,33 @@ export function SearchBox({ search }: { search: NonNullable<SuiteFrameProps["sea
   );
 }
 
+/**
+ * Whether a click in the navigation drawer follows one of its own links, so the drawer closes.
+ * A link to the current path with a different query changes no pathname, so any followed link
+ * counts. Next's Link prevents the native default for client navigation, so that flag cannot
+ * tell whether the link was followed. Not followed here (PR 562 review F4): a modified click
+ * (new tab or window, or Alt's download), a button other than the main one, an anchor that acts
+ * as a button, and a link in a menu or popover portalled out of the drawer (React bubbles its
+ * clicks through the portal, but it is not inside the drawer's DOM).
+ */
+export function followsDrawerLink(event: {
+  target: EventTarget | null;
+  currentTarget: EventTarget | null;
+  button: number;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}): boolean {
+  if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return false;
+  if (!(event.target instanceof Element) || !(event.currentTarget instanceof Node)) return false;
+  const link = event.target.closest("a[href]");
+  return (
+    link !== null && link.getAttribute("role") !== "button" && event.currentTarget.contains(link)
+  );
+}
+
 export function SuiteFrame({
   app,
   sidebar,
@@ -179,12 +206,8 @@ export function SuiteFrame({
         <SheetContent
           side="left"
           className="ish-drawer"
-          // A link to the current path with a different query changes no pathname, so close on any
-          // followed link. Next's Link prevents the native default for client navigation, so that
-          // flag cannot tell us whether the link was followed; modified clicks open a new tab instead.
           onClick={(event) => {
-            const link = (event.target as Element).closest("a[href]");
-            if (link && !event.metaKey && !event.ctrlKey && !event.shiftKey) setDrawer(false);
+            if (followsDrawerLink(event)) setDrawer(false);
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();

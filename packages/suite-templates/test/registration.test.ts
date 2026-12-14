@@ -190,6 +190,17 @@ describe.each(["solid", "lws"] as const)("%s Type Index registration", (protocol
       });
       return { store, failures };
     };
+    it("registers on a clean save lookup after listing found no collection", async () => {
+      const index = fakeIndex(async () => undefined);
+      index.find.mockRejectedValue(new StorageError("forbidden", { method: "GET", url: root }));
+      const { store, failures } = reporting(pod());
+      expect(await store.list()).toEqual([]);
+      index.find.mockResolvedValue([]);
+      await store.save(input);
+      expect(store.registration).toEqual({ state: "registered" });
+      expect(failures).toEqual([]);
+      expect(index.register).toHaveBeenCalledOnce();
+    });
     it.each([
       "forbidden",
       "not-rdf",
@@ -238,6 +249,25 @@ describe.each(["solid", "lws"] as const)("%s Type Index registration", (protocol
       index.find.mockResolvedValue([`${root}my-templates/`, used] as never);
       expect(await store.retryRegistration()).toEqual({ state: "registered" });
       expect(index.register).toHaveBeenCalledOnce();
+    });
+    // AUTHORED-BY Claude Opus 5.5 (test below)
+    it("uses the privately registered collection when only another index is unreadable (sst-6n0m)", async () => {
+      const storage = pod();
+      const registered = (
+        await storage.create(root, null, { kind: "container", name: "my-templates" })
+      ).url;
+      const index = fakeIndex(async () => undefined);
+      index.find.mockImplementation((async (_iri: string, options?: { sources?: string[] }) => {
+        if (!options?.sources) throw new StorageError("forbidden", { method: "GET", url: root });
+        return [registered];
+      }) as never);
+      const { store, failures } = reporting(storage);
+      const saved = await store.save(input);
+      // Content goes to the registered folder, not to an unregistered conventional duplicate.
+      expect(saved.id.startsWith(registered)).toBe(true);
+      expect(await store.container()).toBe(registered);
+      expect(failures).toEqual([]);
+      expect(store.registration).toEqual({ state: "registered" });
     });
     it("does not report a degraded lookup that only lists or reads", async () => {
       const index = fakeIndex(async () => undefined);

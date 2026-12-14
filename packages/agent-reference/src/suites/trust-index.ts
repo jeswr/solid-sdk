@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { digestBytes } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import type { EvidenceItem } from "../core/types.js";
 import { verifyConsistency, verifyInclusion } from "../mechanisms/merkle-log.js";
 import { verifyStatement } from "../mechanisms/statements.js";
@@ -17,7 +18,7 @@ export const headSchema = z.strictObject({
   issuer: z.string(),
   treeSize: z.number().int().positive().max(4096),
   rootHash: hash,
-  at: z.iso.datetime(),
+  at: isoDateTime(),
 });
 export const receiptSchema = z.strictObject({
   type: z.literal("IndexReceipt"),

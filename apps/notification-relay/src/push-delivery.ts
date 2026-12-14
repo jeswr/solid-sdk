@@ -98,6 +98,9 @@ export function createDeliverySink(options: DeliveryOptions) {
     options.onOutcome ?? ((entry: DeliveryOutcome) => console.info("push-delivery", entry));
   const jobs = new Set<Job>();
   const topics = new Map<string, Job>();
+  // The relay accepts only the latest challenge nonce for an installation. Track in-flight
+  // attempts too, so a delayed provider failure cannot schedule an obsolete retry.
+  const challenges = new Map<string, Job>();
   // At most limit registrations, each with at most 60 provider-attempt timestamps.
   const history = new Map<string, number[]>();
   const paused = new Set<PushPlatform>();
@@ -110,6 +113,8 @@ export function createDeliverySink(options: DeliveryOptions) {
   }
   function forget(job: Job) {
     jobs.delete(job);
+    const id = job.installation.installationId;
+    if (challenges.get(id) === job) challenges.delete(id);
     if (job.topic !== undefined) topics.delete(job.topic);
   }
   function drop(job: Job, value: string) {
@@ -162,19 +167,27 @@ export function createDeliverySink(options: DeliveryOptions) {
       }
       job.inFlight = true;
       running++;
-      void attempt(job);
+      void attempt(job, at);
     }
     if (Number.isFinite(next)) cancel = schedule(pump, Math.max(0, next - at));
   }
-  async function attempt(job: Job) {
+  async function attempt(job: Job, at: number) {
     job.attempts++;
     const platform = job.installation.platform;
     let result: TransportResult;
     try {
-      result =
-        platform === "android"
-          ? await (options.fcm as PushTransport<FcmMessage>).send(job.message as FcmMessage)
-          : await (options.apns as PushTransport<ApnsMessage>).send(job.message as ApnsMessage);
+      if (platform === "android") {
+        // FCM uses a relative TTL. Queue time and retry backoff count against it.
+        const { message } = job.message as FcmMessage;
+        const ttl = Math.min(86_400, Math.floor((job.expiresAt - at) / 1000));
+        result = await (options.fcm as PushTransport<FcmMessage>).send(
+          buildFcmMessage(message.token, message.data.p, ttl),
+        );
+      } else {
+        result = await (options.apns as PushTransport<ApnsMessage>).send(
+          job.message as ApnsMessage,
+        );
+      }
     } catch {
       result = { status: 503 };
     }
@@ -185,17 +198,17 @@ export function createDeliverySink(options: DeliveryOptions) {
     }
     if (result.status >= 200 && result.status < 300) drop(job, "delivered");
     else if (
-      (platform === "android" && (result.status === 404 || result.reason === "UNREGISTERED")) ||
-      (platform === "ios" && result.status === 410)
+      (platform === "android" &&
+        (result.status === 400 || result.status === 404) &&
+        result.reason === "UNREGISTERED") ||
+      (platform === "ios" && result.status === 410 && Number.isSafeInteger(result.timestamp))
     ) {
       drop(job, "invalid-token");
       try {
         await callbacks.onInvalid({
           installationId: job.installation.installationId,
           tokenVersion: job.installation.tokenVersion,
-          ...(platform === "ios" && result.timestamp !== undefined
-            ? { providerTimestamp: result.timestamp }
-            : {}),
+          ...(platform === "ios" ? { providerTimestamp: result.timestamp } : {}),
         });
       } catch {
         outcome(job, "invalidation-failed");
@@ -221,6 +234,11 @@ export function createDeliverySink(options: DeliveryOptions) {
       }
     } else if (result.status === 429 || result.status >= 500) {
       if (paused.has(platform)) drop(job, "paused");
+      else if (
+        job.payload.kind === "challenge" &&
+        challenges.get(job.installation.installationId) !== job
+      )
+        drop(job, "coalesced");
       else if (job.attempts >= 6) drop(job, "exhausted");
       else {
         const at = now();
@@ -275,14 +293,14 @@ export function createDeliverySink(options: DeliveryOptions) {
               );
       } catch {
         log({ id: payload.id, kind: payload.kind, outcome: "encryption-error" });
-        return;
+        throw new Error("Push encryption failed");
       }
       const topic =
         payload.kind === "challenge"
           ? undefined
           : JSON.stringify([payload.registrationId, payload.topicIndex]);
-      const old = topic === undefined ? undefined : topics.get(topic);
-      if (old) drop(old, "coalesced");
+      const old = topic === undefined ? challenges.get(snapshot.installationId) : topics.get(topic);
+      if (old && !old.inFlight) drop(old, "coalesced");
       const job: Job = {
         order: ++sequence,
         installation: snapshot,
@@ -299,11 +317,12 @@ export function createDeliverySink(options: DeliveryOptions) {
         if (oldest) drop(oldest, "overflow");
         else {
           outcome(job, "overflow");
-          return;
+          throw new Error("Push queue at capacity");
         }
       }
       jobs.add(job);
       if (topic !== undefined) topics.set(topic, job);
+      else challenges.set(snapshot.installationId, job);
       pump();
     },
   };
@@ -318,6 +337,7 @@ export function createDeliverySink(options: DeliveryOptions) {
       cancel?.();
       jobs.clear();
       topics.clear();
+      challenges.clear();
       history.clear();
       options.fcm?.close?.();
       options.apns?.close?.();

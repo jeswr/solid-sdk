@@ -434,8 +434,14 @@ describe('unsupported, malformed and bounded shapes', () => {
       Array.from({ length: 128 }, (_, i) => `:Shape sh:property [ sh:path :p${i} ] .`).join('\n'),
     );
     const data = graph(Array.from({ length: 8000 }, (_, i) => `:n${i} a :C .`).join('\n'));
-    const b = budget();
-    expect(compileShaclLite({ iri: S, store: shape }, b)(data, C).incomplete).toBe(true);
-    expect(b.truncated).toBe(false);
+    // Exercise the operation limit independently of elapsed time on a busy runner.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const b = budget();
+      expect(compileShaclLite({ iri: S, store: shape }, b)(data, C).incomplete).toBe(true);
+      expect(b.truncated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -149,7 +149,10 @@ describe("LWS PUT and POST fixture replay", () => {
     expect(new Store(new Parser().parse(calls[0]?.body as string)).has(added)).toBe(true);
     expect(calls[0]?.headers.get("content-type")).toBe("text/turtle");
     await rejects(
-      storage.writeRdf(URL, [], { ifMatch: tag, contentType: "application/ld+json" }),
+      storage.writeRdf(URL, [], {
+        ifMatch: tag,
+        contentType: "application/rdf+xml" as "text/turtle",
+      }),
       "unsupported",
     );
     await storage.writeRdf(URL, [], { ifMatch: tag, contentType: "text/turtle" });
@@ -1838,6 +1841,24 @@ describe("verifying server-assigned LWS destinations", () => {
       message: "Invalid Location",
     });
     expect(calls.map(({ method }) => method)).toEqual(["POST"]);
+  });
+
+  test.each([
+    "policy%2Eacl/",
+    "notes./",
+    "nested/%20/",
+    "ctl%01/",
+  ])("refuses an unsafe parent path before POST, never orphaning a create: %s", async (path) => {
+    // Int3 review A-2 (sst-ou3q): the post-POST Location screen covers the parent's segments too.
+    const parent = `${ROOT}${path}`;
+    const { storage, calls } = backend({
+      [`POST ${parent}`]: reply(201, { location: `${parent}assigned` }),
+    });
+    await expect(storage.create(parent, "", { contentType: "text/plain" })).rejects.toMatchObject({
+      code: "bad-request",
+      url: parent,
+    });
+    expect(calls).toEqual([]);
   });
 
   test.each([

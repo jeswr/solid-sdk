@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Codex GPT-6
 //
 // The SECURITY-CRITICAL cache-key derivation for the shared replica. The key IS the
 // cross-user / cross-grant boundary in the extension's single shared storage partition
@@ -10,6 +11,8 @@ import {
   canonicalAccept,
   computeReplicaKey,
   computeVaryKey,
+  REPLICA_KEY_ORIGIN,
+  replicaKeyBelongsTo,
   replicaKeyRequest,
 } from '../src/background/core/replica-key';
 
@@ -99,4 +102,11 @@ describe('canonicalAccept / computeVaryKey — RDF variant collapse (one byte co
     const kJsonLd = computeReplicaKey(scope, URL_A, computeVaryKey('application/ld+json'));
     expect(kTurtle).toBe(kJsonLd);
   });
+});
+
+it.each([
+  URL_A,
+  `${REPLICA_KEY_ORIGIN}%ff`,
+])('ignores foreign or undecodable purge keys (%s)', (url) => {
+  expect(replicaKeyBelongsTo(new Request(url), WEBID_A)).toBe(false);
 });

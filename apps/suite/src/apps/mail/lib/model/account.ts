@@ -25,21 +25,18 @@ export async function readOwnerAddresses(store: MailStore, root: string): Promis
   const loaded = await store.load(accountDocument(root), true);
   return [...account(loaded.mailbox, root).emails].sort();
 }
-/** Adds addresses (lower-cased) to the account document, re-reading after a concurrent change. */
-export async function recordOwnerAddresses(
+function cleaned(addresses: readonly string[]): string[] {
+  return [...new Set(addresses.map((value) => value.trim().toLowerCase()))].filter(Boolean);
+}
+/** Applies `apply` to the fresh account's addresses and saves, re-reading after a conflict. */
+async function updateOwnerAddresses(
   store: MailStore,
   root: string,
-  addresses: readonly string[],
+  apply: (emails: Set<string>) => boolean,
 ): Promise<void> {
-  const wanted = [...new Set(addresses.map((value) => value.trim().toLowerCase()))].filter(Boolean);
-  if (wanted.length === 0) return;
   for (let attempt = 0; ; attempt++) {
     const loaded = await store.load(accountDocument(root), true);
-    const emails = account(loaded.mailbox, root).emails;
-    const missing = wanted.filter((value) => !emails.has(value));
-    if (missing.length === 0) return;
-    for (const value of missing.slice(0, Math.max(0, MAX_OWNER_ADDRESSES - emails.size)))
-      emails.add(value);
+    if (!apply(account(loaded.mailbox, root).emails)) return;
     try {
       await store.save(loaded);
       return;
@@ -47,4 +44,50 @@ export async function recordOwnerAddresses(
       if (!(error instanceof MailError && error.code === "conflict") || attempt === 2) throw error;
     }
   }
+}
+/** Adds addresses (lower-cased) to the account document, re-reading after a concurrent change. */
+export async function recordOwnerAddresses(
+  store: MailStore,
+  root: string,
+  addresses: readonly string[],
+): Promise<void> {
+  const wanted = cleaned(addresses);
+  if (wanted.length === 0) return;
+  await updateOwnerAddresses(store, root, (emails) => {
+    const missing = wanted.filter((value) => !emails.has(value));
+    if (missing.length === 0) return false;
+    for (const value of missing.slice(0, Math.max(0, MAX_OWNER_ADDRESSES - emails.size)))
+      emails.add(value);
+    return true;
+  });
+}
+/** Thrown when an edit would keep more than {@link MAX_OWNER_ADDRESSES} own addresses. */
+export class OwnerAddressLimitError extends RangeError {
+  readonly code = "too-many-addresses";
+  constructor() {
+    super(`An account keeps at most ${MAX_OWNER_ADDRESSES} of your own addresses.`);
+    this.name = "OwnerAddressLimitError";
+  }
+}
+/**
+ * The owner's edit of their own addresses. It is applied to the stored list as a change, so
+ * addresses an import records meanwhile are kept; unlike learning at import, going over the
+ * limit fails instead of dropping addresses. Addresses are not validated here.
+ */
+export async function editOwnerAddresses(
+  store: MailStore,
+  root: string,
+  change: { add?: readonly string[]; remove?: readonly string[] },
+): Promise<void> {
+  const add = cleaned(change.add ?? []);
+  const remove = new Set(cleaned(change.remove ?? []));
+  await updateOwnerAddresses(store, root, (emails) => {
+    const next = new Set([...emails].filter((value) => !remove.has(value)));
+    for (const value of add) next.add(value);
+    if (next.size > MAX_OWNER_ADDRESSES) throw new OwnerAddressLimitError();
+    if (next.size === emails.size && [...next].every((value) => emails.has(value))) return false;
+    for (const value of [...emails]) if (!next.has(value)) emails.delete(value);
+    for (const value of next) emails.add(value);
+    return true;
+  });
 }

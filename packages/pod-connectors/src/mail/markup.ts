@@ -201,6 +201,7 @@ export function extractEmailMarkupResult(
     const type = nodeType(value["@type"]);
     if (type && rootTypes.has(type)) {
       const normalized = normalize(value);
+      /* v8 ignore else -- @preserve: visit() already checked the depth, node count, context and type that make normalize() refuse a root */
       if (normalized) out.push(normalized as EmailMarkupItem);
     }
     if (value["@graph"] !== undefined) visit(value["@graph"], depth + 1);

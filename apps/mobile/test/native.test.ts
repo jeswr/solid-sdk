@@ -2,7 +2,16 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,6 +27,7 @@ import {
 } from "../src/www.ts";
 
 vi.mock("@jeswr/suite-native", { spy: true });
+vi.mock("node:fs", { spy: true });
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -185,11 +195,86 @@ describe("iOS project", () => {
       }
     };
 
-    test("copies a checked native export into www-bundled and drops app-bound domains", () =>
+    test.each([
+      "same",
+      "nested",
+      "alias",
+    ])("preserves an overlapping %s bundle instead of deleting the source", (kind) =>
+      withRoot((root) => {
+        const target = join(root, "www-bundled");
+        const dir = kind === "same" ? target : exportTree(target, good);
+        if (kind === "same") renameSync(exportTree(root, good), target);
+        const alias = join(root, "alias");
+        if (kind === "alias") symlinkSync(dir, alias, "dir");
+        expect(() =>
+          prepareNative(pathToFileURL(`${root}/`), {
+            SUITE_MODE: "bundled",
+            SUITE_EXPORT_DIR: kind === "alias" ? alias : dir,
+          }),
+        ).toThrow(/overlap/);
+        expect(readFileSync(join(dir, "index.html"), "utf8")).toBe("index.html");
+      }));
+
+    test.each([
+      "copy",
+      "publish",
+    ])("a failed %s leaves the last usable bundle intact", async (operation) => {
+      const real = await vi.importActual<typeof import("node:fs")>("node:fs");
       withRoot((root) => {
         const dir = exportTree(root, good);
-        mkdirSync(join(root, "www-bundled"));
-        writeFileSync(join(root, "www-bundled/stale.html"), "stale");
+        const target = join(root, "www-bundled");
+        mkdirSync(target);
+        writeFileSync(join(target, "index.html"), "old");
+        const fail = () => {
+          throw new Error("disk full");
+        };
+        if (operation === "copy") vi.mocked(cpSync).mockImplementationOnce(fail);
+        else
+          vi.mocked(renameSync)
+            .mockImplementationOnce(real.renameSync)
+            .mockImplementationOnce(fail);
+        expect(() =>
+          prepareNative(pathToFileURL(`${root}/`), {
+            SUITE_MODE: "bundled",
+            SUITE_EXPORT_DIR: dir,
+          }),
+        ).toThrow("disk full");
+        expect(readFileSync(join(target, "index.html"), "utf8")).toBe("old");
+      });
+    });
+
+    test("restores a relative symlink after publish fails", async () => {
+      const real = await vi.importActual<typeof import("node:fs")>("node:fs");
+      withRoot((root) => {
+        const dir = exportTree(root, good);
+        mkdirSync(join(root, "previous"));
+        writeFileSync(join(root, "previous/index.html"), "old");
+        symlinkSync("previous", join(root, "www-bundled"), "dir");
+        vi.mocked(renameSync)
+          .mockImplementationOnce(real.renameSync)
+          .mockImplementationOnce(() => {
+            throw new Error("publish failed");
+          });
+        expect(() =>
+          prepareNative(pathToFileURL(`${root}/`), {
+            SUITE_MODE: "bundled",
+            SUITE_EXPORT_DIR: dir,
+          }),
+        ).toThrow("publish failed");
+        expect(readFileSync(join(root, "www-bundled/index.html"), "utf8")).toBe("old");
+      });
+    });
+
+    test.each([
+      true,
+      false,
+    ])("installs a checked native export and drops app-bound domains (upgrade=%s)", (upgrade) =>
+      withRoot((root) => {
+        const dir = exportTree(root, good);
+        if (upgrade) {
+          mkdirSync(join(root, "www-bundled"));
+          writeFileSync(join(root, "www-bundled/stale.html"), "stale");
+        }
         prepareNative(pathToFileURL(`${root}/`), { SUITE_MODE: "bundled", SUITE_EXPORT_DIR: dir });
         expect(readFileSync(join(root, "www-bundled/_next/static/a.js"), "utf8")).toBe(
           "_next/static/a.js",
@@ -785,7 +870,10 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(ios).toContain("pnpm --filter @jeswr/app-mobile run sync:ios");
     expect(ios.replace(releaseGuard, "")).not.toMatch(/MOBILE_DEBUG|SUITE_URL|ios-e2e\.mjs/);
     expect(job).toContain("runs-on: macos-15");
-    expect(job).toContain("timeout-minutes: 75");
+    expect(job).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
+      "timeout-minutes: ${{ needs.scope.outputs.bundled == 'false' && 45 || 75 }}",
+    );
     expect(job).toContain("node-version: 24");
     expect(job).toContain("SUITE_URL: http://localhost:4173");
     expect(job).toContain('MOBILE_DEBUG: "1"');
@@ -842,8 +930,12 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(step).toContain("node apps/mobile/e2e/ios-bundled.mjs");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
     expect(step).toContain("TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}");
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
-    expect(step).toContain("if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}");
+    // Main pushes and manual dispatch only, to keep pull-request macOS time down (sst-tp82).
+    expect(step).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
+      "if: ${{ !cancelled() && steps.simulator.outcome == 'success' && needs.scope.outputs.bundled != 'false' }}",
+    );
+    expect(workflow).toMatch(/^ {2}workflow_dispatch:$/m);
     expect(job.indexOf("node apps/mobile/e2e/ios-e2e.mjs")).toBeLessThan(job.indexOf(step));
     const driver = read("e2e/ios-bundled.mjs");
     expect(driver).toContain('"-only-testing:AppUITests/FixtureTests/testBundledOrigin"');

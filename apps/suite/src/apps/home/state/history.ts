@@ -7,24 +7,22 @@
  * Permissions page and the Requests inbox do.
  */
 
-import { checkOwnerOnly } from "@jeswr/pod-access";
-import { createPodClient } from "@jeswr/storage-client";
 import { isPublicHttpsUrl } from "@jeswr/suite-sdk/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
-import type { PodSession } from "@/lib/session/pod-session";
 import { useHomeSession } from "../components/home-app";
 import {
   type ActiveHistoryEntry,
   assertTrustedRecords,
   type HistoryEntry,
   HistoryUntrustedError,
-  type OwnerOnlyCheck,
   type RevokeOutcome,
   readAccessHistory,
   revokeHistoryGrant,
 } from "../lib/permissions/history";
+import { sessionOwnerOnly } from "./owner-only";
 import { createPeopleNameResolver } from "./permissions";
+
+export { sessionOwnerOnly };
 
 export interface HistoryBinding {
   /** `untrusted`: the records folder isn't proven private, so its contents aren't shown. */
@@ -37,31 +35,6 @@ export interface HistoryBinding {
   refresh(): Promise<void>;
   /** Revoke one active approval; the history is read again whatever the outcome. */
   revoke(entry: ActiveHistoryEntry): Promise<RevokeOutcome>;
-}
-
-/**
- * Whether a folder in this session's pod is the owner's alone, by pod-access `checkOwnerOnly`
- * (raw effective access on the folder and every ancestor). ACP is read as the CSS dialect, the
- * only one request approval writes records under; anything else is refused, not assumed private.
- */
-export function sessionOwnerOnly(
-  session: Pick<PodSession, "mode" | "storageUrl" | "webId" | "fetch">,
-): OwnerOnlyCheck {
-  return async (folder) => {
-    const capabilities = await sessionCapabilitiesCache(session);
-    const client = await createPodClient({
-      fetch: session.fetch,
-      storage: session.storageUrl,
-      capabilities,
-    });
-    const result = await checkOwnerOnly({
-      storage: client.storage,
-      url: folder,
-      ownerWebId: session.webId,
-      acpDialect: "css",
-    });
-    return result.private;
-  };
 }
 
 export function useAccessHistory(): HistoryBinding {

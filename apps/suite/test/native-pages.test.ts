@@ -12,6 +12,7 @@ it.each([
   ["../src/app/(suite)/contacts/label/[group]/page.tsx", "group"],
   ["../src/app/(suite)/drive/f/[ref]/page.tsx", "ref"],
   ["../src/app/(suite)/docs/d/[ref]/page.tsx", "ref"],
+  ["../src/app/(suite)/docs/d/[ref]/history/page.tsx", "ref"],
   ["../src/app/(suite)/drive/p/[ref]/page.tsx", "ref"],
   ["../src/app/(suite)/chat/r/[ref]/page.tsx", "ref"],
   ["../src/app/(suite)/chat/r/[ref]/t/[msgRef]/page.tsx", ["ref", "msgRef"]],

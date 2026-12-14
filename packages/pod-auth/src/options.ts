@@ -41,7 +41,9 @@ export function accountMatches(account: FetchAccount, identity: Identity | null)
     account !== null &&
     typeof account === "object" &&
     account.webId === identity.webId &&
-    account.issuer === identity.issuer
+    account.issuer === identity.issuer &&
+    // Two sessions without a WebID at one issuer differ only by subject.
+    (account.subject === undefined || account.subject === identity.subject)
   );
 }
 

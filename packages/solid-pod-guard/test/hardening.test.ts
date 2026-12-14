@@ -5,7 +5,7 @@
  * loopback flag, forwarded-header configuration and the service identity's issuer and
  * token-type checks. Transport is injected through the package's seams.
  */
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   configFromEnv,
   createPodRouteGuard,
@@ -178,6 +178,25 @@ describe("service identity discovery and token checks", () => {
       return new Response("ok");
     };
   }
+
+  test.each(["discovery", "token"])("discards an unread %s error", async (stage) => {
+    const cancel = vi.fn(async () => {
+      throw new Error("cleanup failed");
+    });
+    const svc = createServicePodFetch({
+      issuer,
+      clientId: "svc",
+      clientSecret: "fixture",
+      fetch: async (input) => {
+        if (stage === "token" && !String(input).endsWith("/token")) {
+          return Response.json({ issuer, token_endpoint: `${issuer}/token` });
+        }
+        return new Response(new ReadableStream({ cancel }), { status: 503 });
+      },
+    });
+    await expect(svc(`${HOST}/alex/doc`)).rejects.toThrow(/503/);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
 
   test("a discovery document naming another issuer is refused before the secret is sent", async () => {
     let tokenRequests = 0;

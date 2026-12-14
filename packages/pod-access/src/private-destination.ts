@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
-import { checkOwnerOnly } from "./owner-only.js";
+import { untilAborted } from "./access-detect.js";
+import { checkOwnerOnly, checkOwnerOnlyAuto, checkPresetAccess } from "./owner-only.js";
 
 /** Returns a rejection when the session has refused further mutations. */
 export type MutationGuard = () => Promise<never> | undefined;
@@ -27,29 +29,84 @@ interface DestinationOptions {
   /** Use the supplied signal for pre-write reads. Confirmation opens without the run signal. */
   readonly openStorage: (signal?: AbortSignal) => StorageClient | Promise<StorageClient>;
   readonly signal?: AbortSignal;
+  /**
+   * The pod's ACP dialect, from trusted deployment knowledge, as for `checkOwnerOnly`. Without
+   * it only WAC pods can be verified: every check on an ACP pod refuses (`false`). `"detect"`
+   * runs every check through `checkOwnerOnlyAuto` instead, which determines the model and the
+   * ACP dialect from each access document (fail closed: anything undecided refuses).
+   */
+  readonly acpDialect?: "css" | "ess" | "detect";
+  /**
+   * Before writing a document that does not exist yet, also check an access document already set
+   * up for it (a pre-provisioned ACL or ACR, which governs the document once written): it must be
+   * absent or owner-only, else verification refuses. Off by default, when only the after-write
+   * confirmation sees such a document. See `checkPresetAccess` in the README for its limits.
+   */
+  readonly checkPresetAccess?: boolean;
+  /**
+   * How long one `confirmPrivateWrite` may take, in milliseconds (default 30 000). Each
+   * confirmation's requests carry this deadline, and when it passes the confirmation refuses
+   * (`false`) even if a request never settles, so a caller's clean-up can start. Each container
+   * create, which the run signal cannot cancel, gets its own deadline of the same length and
+   * fails with a `TimeoutError` when it passes. Must be an integer from 1 to 2 147 483 647
+   * (the largest timer delay); any other value throws a `RangeError` when the checks are created.
+   */
+  readonly confirmationTimeoutMs?: number;
 }
+
+const CONFIRMATION_TIMEOUT_MS = 30_000;
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 
 /** Open scoped storage lazily for pre-write verification and independent confirmation. */
 export function createOwnerOnlyDestinationChecks(
   options: DestinationOptions,
 ): PrivateDestinationChecks {
-  const { ownerWebId, openStorage, signal } = options;
-  const root = normalizePodBase(options.podRoot);
-  let opened: StorageClient | Promise<StorageClient> | undefined;
-  let confirmation: StorageClient | Promise<StorageClient> | undefined;
+  return destinationChecks(options, true);
+}
 
-  async function openFor(url: string, forConfirmation = false) {
+/**
+ * `independent`: open a second client without the run signal for confirmation and for container
+ * creation. The plain verifier's `openStorage` takes no signal, so it never needs one.
+ */
+function destinationChecks(
+  options: DestinationOptions,
+  independent: boolean,
+): PrivateDestinationChecks {
+  const { ownerWebId, openStorage, signal, acpDialect } = options;
+  const preset = options.checkPresetAccess === true;
+  const root = normalizePodBase(options.podRoot);
+  const timeout = options.confirmationTimeoutMs ?? CONFIRMATION_TIMEOUT_MS;
+  // Refuse a bad deadline now: AbortSignal.timeout would throw later, inside a confirmation that
+  // must answer `false` rather than reject.
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > MAX_TIMEOUT_MS)
+    throw new RangeError(
+      `confirmationTimeoutMs must be an integer from 1 to ${MAX_TIMEOUT_MS}, got ${timeout}`,
+    );
+  let opened: Promise<StorageClient> | undefined;
+  let unsignalled: Promise<StorageClient> | undefined;
+
+  /** Open once, but forget a rejected open so a transient failure is not permanent. */
+  function open(withSignal: boolean): Promise<StorageClient> {
+    const cached = withSignal ? opened : unsignalled;
+    if (cached) return cached;
+    const pending = Promise.resolve().then(() =>
+      withSignal ? openStorage(signal) : openStorage(),
+    );
+    pending.catch(() => {
+      if (opened === pending) opened = undefined;
+      if (unsignalled === pending) unsignalled = undefined;
+    });
+    if (withSignal) opened = pending;
+    else unsignalled = pending;
+    return pending;
+  }
+
+  /** The run client, or (`unsignalled`) the client whose requests a run cancellation cannot stop. */
+  async function openFor(url: string, unsignalledClient = false) {
     assertWithinPodScope(root, url, { allowRoot: false });
-    if (!forConfirmation) signal?.throwIfAborted();
-    let pending: StorageClient | Promise<StorageClient>;
-    if (forConfirmation && signal) {
-      confirmation ??= openStorage();
-      pending = confirmation;
-    } else {
-      opened ??= openStorage(signal);
-      pending = opened;
-    }
-    const storage = await pending;
+    if (!unsignalledClient) signal?.throwIfAborted();
+    const storage = await open(!(unsignalledClient && signal && independent));
     if (storage.protocol === "solid" && storage.root === root) return storage;
   }
 
@@ -78,27 +135,72 @@ export function createOwnerOnlyDestinationChecks(
 
   async function privateAccess(storage: StorageClient, url: string, signal?: AbortSignal) {
     signal?.throwIfAborted();
-    return (await checkOwnerOnly({ storage, url, ownerWebId })).private;
+    const check = { storage, url, ownerWebId, ...(signal && { signal }) };
+    if (acpDialect === "detect") return (await checkOwnerOnlyAuto(check)).private;
+    return (await checkOwnerOnly({ ...check, ...(acpDialect && { acpDialect }) })).private;
+  }
+
+  /**
+   * Take away, deepest first, the empty containers this verification created before it refused.
+   * Best effort: each delete is bound to an empty listing's validator (a container that gained
+   * a member, or changed at all, stays), goes through the client a run cancellation cannot stop
+   * with its own deadline, and asks the guard first; the first container that cannot be removed
+   * ends the clean-up, since its parents are then not empty. Not atomic with other writers:
+   * another verifier may meanwhile have met this container (a 412 on its create) and be about to
+   * write into it; deleting it then lets that write recreate it implicitly. Its parent was proven
+   * owner-only and its confirmation re-checks, so that costs the write, not privacy.
+   */
+  async function removeCreated(created: string[], guard?: MutationGuard) {
+    for (const url of created.reverse()) {
+      const refused = guard?.();
+      if (refused) {
+        refused.catch(() => {});
+        return;
+      }
+      const deadline = AbortSignal.timeout(timeout);
+      try {
+        // The client that created these containers, still cached: never a different one.
+        const remover = (await openFor(url, true)) as StorageClient;
+        await untilAborted(
+          (async () => {
+            const listing = await remover.list(url, { signal: deadline });
+            if (listing.items.length || listing.etag === null)
+              throw new Error("Not an empty container");
+            await remover.delete(url, { ifMatch: listing.etag, signal: deadline });
+          })(),
+          deadline,
+        );
+      } catch {
+        return;
+      }
+    }
   }
 
   async function ensureContainer(
     storage: StorageClient,
     url: string,
+    created: string[],
     guard?: MutationGuard,
   ): Promise<boolean> {
     if (!(await exists(storage, url, "container"))) {
       if (url === root) return false;
       const parent = new URL("../", url).href;
-      if (!(await ensureContainer(storage, parent, guard))) return false;
+      if (!(await ensureContainer(storage, parent, created, guard))) return false;
       signal?.throwIfAborted();
       const refused = guard?.();
       if (refused) return refused;
+      // Once dispatched, the create finishes: a cancelled run must not leave it unknown whether
+      // the empty container exists, so it goes through the client without the run signal. It
+      // has its own deadline instead, so a server that never answers still fails it in time.
+      const creator = await openFor(url, true);
+      if (!creator) return false;
+      const deadline = AbortSignal.timeout(timeout);
       try {
-        await storage.create(parent, null, {
-          exactUrl: url,
-          kind: "container",
-          ...(signal && { signal }),
-        });
+        await untilAborted(
+          creator.create(parent, null, { exactUrl: url, kind: "container", signal: deadline }),
+          deadline,
+        );
+        created.push(url);
       } catch (error) {
         if (!(error instanceof StorageError && error.status === 412)) throw error;
       }
@@ -108,12 +210,79 @@ export function createOwnerOnlyDestinationChecks(
 
   async function verifyPrivateDestination(url: string, guard?: MutationGuard): Promise<boolean> {
     const storage = await openFor(url);
-    if (!storage || !(await ensureContainer(storage, new URL(".", url).href, guard))) return false;
-    // A stored document may have its own policy even in an owner-only container.
-    const verified =
-      !(await exists(storage, url, "resource")) || (await privateAccess(storage, url, signal));
+    if (!storage) return false;
+    // Containers this call creates. A refusal removes them again, so a refused write leaves no
+    // empty folder behind; one somebody else created (a 412 on create) is never listed.
+    const created: string[] = [];
+    let verified: boolean;
+    try {
+      // A stored document may have its own policy even in an owner-only container.
+      verified =
+        (await ensureContainer(storage, new URL(".", url).href, created, guard)) &&
+        ((await exists(storage, url, "resource"))
+          ? await privateAccess(storage, url, signal)
+          : !preset ||
+            (await checkPresetAccess({
+              storage,
+              url,
+              ownerWebId,
+              acpDialect,
+              ...(signal && { signal }),
+            })));
+    } catch (error) {
+      // A rejection after a create (a failed HEAD or create, a conflict, an abort) is a refusal
+      // too: take the created containers away, then rethrow. Clean-up uses the unsignalled
+      // client with its own deadline, so it still runs after an abort.
+      await removeCreated(created, guard);
+      throw error;
+    }
+    if (!verified) await removeCreated(created, guard);
     signal?.throwIfAborted();
     return verified;
+  }
+
+  async function confirm(
+    url: string,
+    etag: string | undefined,
+    observeEtag: ((etag: string) => void) | undefined,
+    deadline: AbortSignal,
+  ): Promise<boolean> {
+    const storage = await openFor(url, true);
+    if (!storage) return false;
+    const head = await exactHead(storage, url, "resource", deadline);
+    if (head.etag === null || !STRONG_ETAG.test(head.etag)) return false;
+    // A bound confirmation never reports a version other than the write's own: the validator
+    // must equal the write ETag, or match a weak write ETag's opaque tag (which cannot bind it,
+    // so confirmation still refuses). Unbound, the first observed validator is the only one.
+    if (etag === undefined || etag.replace(/^W\//, "") === head.etag) {
+      if (!deadline.aborted) observeEtag?.(head.etag);
+    }
+    if (etag !== undefined && head.etag !== etag) return false;
+    const container = new URL(".", url).href;
+    await exactHead(storage, container, "container", deadline);
+    // Bind the policy discovery HEAD to the written version as well as the final HEAD.
+    let sameVersion = true;
+    const versionedStorage: StorageClient = {
+      ...storage,
+      protocol: storage.protocol,
+      root: storage.root,
+      features: storage.features,
+      read: storage.read.bind(storage),
+      isWithinStorage: storage.isWithinStorage.bind(storage),
+      async head(target, options) {
+        const metadata = await storage.head(target, options);
+        if (target === url && (metadata.kind !== "resource" || metadata.etag !== head.etag))
+          sameVersion = false;
+        return metadata;
+      },
+    };
+    if (
+      !(await privateAccess(versionedStorage, url, deadline)) ||
+      !(await privateAccess(storage, container, deadline))
+    )
+      return false;
+    const last = await exactHead(storage, url, "resource", deadline);
+    return sameVersion && last.etag === head.etag;
   }
 
   return {
@@ -121,51 +290,41 @@ export function createOwnerOnlyDestinationChecks(
       beforeWrite: verifyPrivateDestination,
     }),
     async confirmPrivateWrite(url, { etag }, observeEtag) {
-      const storage = await openFor(url, true);
-      if (!storage) return false;
-      const head = await exactHead(storage, url, "resource");
-      if (head.etag === null || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(head.etag)) return false;
-      observeEtag?.(head.etag);
-      if (etag !== undefined && head.etag !== etag) return false;
-      const container = new URL(".", url).href;
-      await exactHead(storage, container, "container");
-      // Bind the policy discovery HEAD to the written version as well as the final HEAD.
-      let sameVersion = true;
-      const versionedStorage: StorageClient = {
-        ...storage,
-        protocol: storage.protocol,
-        root: storage.root,
-        features: storage.features,
-        read: storage.read.bind(storage),
-        isWithinStorage: storage.isWithinStorage.bind(storage),
-        async head(target, options) {
-          const metadata = await storage.head(target, options);
-          if (target === url && (metadata.kind !== "resource" || metadata.etag !== head.etag))
-            sameVersion = false;
-          return metadata;
-        },
-      };
-      if (
-        !(await privateAccess(versionedStorage, url)) ||
-        !(await privateAccess(storage, container))
-      )
-        return false;
-      const last = await exactHead(storage, url, "resource");
-      return sameVersion && last.etag === head.etag;
+      const deadline = AbortSignal.timeout(timeout);
+      try {
+        return await untilAborted(confirm(url, etag, observeEtag, deadline), deadline);
+      } catch (error) {
+        // Expiry is a refusal, never a hang: the caller's clean-up can start.
+        if (deadline.aborted) return false;
+        throw error;
+      }
     },
   };
 }
 
-/** Verify the containing policy and any existing resource policy before writing. */
+/**
+ * Verify the containing policy and any existing resource policy before writing. Only the
+ * `beforeWrite(url, guard)` form honours a session's refusal of further mutations; the plain
+ * form may still create missing empty containers (only ever under a parent proven owner-only).
+ * Its single client observes the run signal, so a cancellation can interrupt a dispatched
+ * container create; use `createOwnerOnlyDestinationChecks` where that matters.
+ */
 export function createOwnerOnlyDestinationVerifier(options: {
   readonly podRoot: string;
   readonly ownerWebId: string;
   /** Use a client whose transport observes the run signal, including during policy reads. */
   readonly openStorage: () => StorageClient | Promise<StorageClient>;
   readonly signal?: AbortSignal;
+  /** As for `createOwnerOnlyDestinationChecks`: without it ACP pods always refuse. */
+  readonly acpDialect?: "css" | "ess" | "detect";
+  /** As for `createOwnerOnlyDestinationChecks`: also check a missing document's preset access. */
+  readonly checkPresetAccess?: boolean;
 }): PrivateDestinationVerifier {
-  return createOwnerOnlyDestinationChecks({
-    ...options,
-    openStorage: () => options.openStorage(),
-  }).verifyPrivateDestination;
+  return destinationChecks(
+    {
+      ...options,
+      openStorage: () => options.openStorage(),
+    },
+    false,
+  ).verifyPrivateDestination;
 }

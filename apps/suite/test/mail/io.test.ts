@@ -397,8 +397,8 @@ describe("injected pod I/O", () => {
     await setRead(s.store, message, true, new Date("2026-10-24T00:00:00Z"));
     expect((await s.store.load(documentOf(message))).mailbox.message(message).isRead).toBe(true);
     await setRead(s.store, message, false, new Date(0));
-    await setLabel(s.store, message, archived, true);
-    await setLabel(s.store, message, archived, false);
+    await setLabel(s.store, root, message, archived, true);
+    await setLabel(s.store, root, message, archived, false);
     await setStarred(s.store, root, message, true);
     await setStarred(s.store, root, message, false);
     await archive(s.store, root, message);

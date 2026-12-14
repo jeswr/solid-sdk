@@ -53,4 +53,14 @@ describe("public schema interpreter guards", () => {
     expect(budget.reads).toBeGreaterThan(budget.limit);
     expect(hasDatasetClass(doc, doc.value, top, { reads: 0, limit: Number.NaN })).toBe(false);
   });
+  it("fails closed on a caller budget whose reads could never exceed the limit (pr549 F18)", () => {
+    const store = new Store(
+      new Parser().parse(`@prefix ex: <https://example.org/>. ex:s a ex:Child.`),
+    );
+    const doc = new TermWrapper(DataFactory.namedNode("https://example.org/s"), store, DataFactory);
+    const child = ["https://example.org/Child"];
+    for (const reads of [Number.NEGATIVE_INFINITY, -1, 0.5, Number.NaN])
+      expect(hasDatasetClass(doc, doc.value, child, { reads, limit: 100 })).toBe(false);
+    expect(hasDatasetClass(doc, doc.value, child, { reads: 0, limit: 100 })).toBe(true);
+  });
 });

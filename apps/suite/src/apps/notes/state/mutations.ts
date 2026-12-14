@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
 import { NoteConflictError } from "../lib/model/errors";
 import type { NoteChanges, NotesStore, StoredNote } from "../lib/model/store";
+import { QUEUED_NOTE_PREFIX } from "../lib/offline/capture-queue";
 
 type Projection = (notes: readonly StoredNote[]) => StoredNote[];
 
@@ -53,7 +55,8 @@ export function useNotesMutations(store: NotesStore, refresh: () => Promise<unkn
       pending
         .filter((item) => item.store === store)
         .reduce((data, item) => item.apply(data), [...notes]),
-    create: (input: NoteChanges = {}) => {
+    /** With a capture key the create is idempotent (see NotesStore.createOnce). */
+    create: (input: NoteChanges = {}, key?: string) => {
       const draft: StoredNote = {
         url: `${store.containers.active}pending-${crypto.randomUUID()}.ttl`,
         title: input.title ?? "",
@@ -67,9 +70,13 @@ export function useNotesMutations(store: NotesStore, refresh: () => Promise<unkn
         revisions: [],
         etag: null,
       };
+      // A capture sent from this device's queue replaces its "Saved on this device" card
+      // instead of showing a second card beside it while it is created.
+      const queued =
+        key === undefined ? undefined : `${store.containers.active}${QUEUED_NOTE_PREFIX}${key}.ttl`;
       return run(
-        (notes) => [draft, ...notes],
-        () => store.create(input),
+        (notes) => [draft, ...notes.filter((item) => item.url !== queued)],
+        () => (key === undefined ? store.create(input) : store.createOnce(input, key)),
       );
     },
     save: (note: StoredNote, change: NoteChanges) =>

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2-Astra
 import { computeFireTimes, pendingReminders, type Reminder } from "../model/reminders";
 import { type FiredReminderStore, reminderKey } from "./fired-store";
 
@@ -17,8 +18,11 @@ export interface DueReminder {
   title: string;
   fireTime: Date;
 }
+export interface CollectedReminder extends DueReminder {
+  dispatch?: (send: () => Promise<boolean>) => Promise<boolean>;
+}
 export interface ReminderTickResult {
-  due: DueReminder[];
+  due: CollectedReminder[];
   errors: unknown[];
 }
 
@@ -57,11 +61,13 @@ export async function collectDueReminders(
   store: FiredReminderStore,
   windowMs = 86400000,
   active: () => boolean = () => true,
+  /** When delivering under a browser lock, defer recording these keys until notification succeeds. */
+  deliver?: FiredReminderStore["deliver"],
 ): Promise<ReminderTickResult> {
   if (!Number.isFinite(now.getTime()) || !Number.isFinite(windowMs) || windowMs < 0)
     throw new RangeError("Invalid reminder clock or window.");
   const lower = now.getTime() - Math.min(windowMs, 86400000);
-  const due: DueReminder[] = [];
+  const due: CollectedReminder[] = [];
   const errors: unknown[] = [];
   try {
     if (active()) await store.prune?.();
@@ -81,30 +87,23 @@ export async function collectDueReminders(
         const times = pendingReminders(reminderFireTimes(task, reminder), now, new Set());
         for (const time of times) {
           if (!active()) break;
-          const legacy = {
-            prefixes: legacyPrefixes,
-            fireTime: time.at,
-          };
-          if (
-            time.at.getTime() <= lower ||
-            !(await store.claim(
-              reminderKey(task.url, reminder, time.at, reminderDue(task)),
-              legacy,
-            ))
-          )
-            continue;
-          // A moved task's new URL claims afresh; its identity key still records the fire.
+          if (time.at.getTime() <= lower) continue;
+          const dueAt = reminderDue(task);
+          const key = reminderKey(task.url, reminder, time.at, dueAt);
           const trigger = reminder.offset ?? (reminder.time as Date).toISOString();
-          if (
+          const identity =
             task.identity &&
-            active() &&
-            !(await store.claim(
-              `${task.identity}|${trigger}@${time.at.toISOString()}|due=${reminderDue(task)?.toISOString()}`,
-              legacy,
-            ))
-          )
-            continue;
-          due.push({ taskUrl: task.url, title: task.title, fireTime: time.at });
+            `${task.identity}|${trigger}@${time.at.toISOString()}|due=${dueAt?.toISOString()}`;
+          const event = { taskUrl: task.url, title: task.title, fireTime: time.at };
+          if (deliver) {
+            const keys = identity ? [key, identity] : [key];
+            due.push({ ...event, dispatch: (send) => deliver(keys, send, active) });
+          } else {
+            const legacy = { prefixes: legacyPrefixes, fireTime: time.at };
+            if (!(await store.claim(key, legacy))) continue;
+            if (identity && active() && !(await store.claim(identity, legacy))) continue;
+            due.push(event);
+          }
         }
       } catch (error) {
         errors.push(error);

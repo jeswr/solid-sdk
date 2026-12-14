@@ -1,8 +1,80 @@
 // AUTHORED-BY Claude Sonnet 5.5
 import { describe, expect, it } from "vitest";
-import { allResources, harness, intercept, must, putInput, ROOT } from "../test/support.js";
+import {
+  allResources,
+  flush,
+  gate,
+  harness,
+  intercept,
+  must,
+  putInput,
+  ROOT,
+  serverNames,
+} from "../test/support.js";
 
 const aborted = { ok: false, error: { kind: "failed", reason: "aborted" } };
+
+it("reports adoption of a preexisting unregistered Solid library", async () => {
+  const h = await harness("solid");
+  const existing = await h.storage.create(ROOT, null, { kind: "container", name: "media" });
+  expect(must(await h.store.ensureLibrary())).toMatchObject({ created: false, url: existing.url });
+  expect((await h.reopen()).library).toBe(existing.url);
+});
+
+it("concurrent initialisation creates only one server-named LWS library", async () => {
+  const pending = gate();
+  let creates = 0;
+  const h = await harness("lws", {}, (storage) =>
+    intercept(serverNames(storage), async ({ method, args }) => {
+      if (method === "create" && args[0] === ROOT && ++creates === 1) await pending.wait();
+    }),
+  );
+  const first = h.store.ensureLibrary();
+  await pending.hit;
+  const second = h.store.ensureLibrary();
+  await flush();
+  pending.open();
+  const a = must(await first);
+  const b = must(await second);
+  expect(creates).toBe(1);
+  expect(a.created).toBe(true);
+  expect(b).toMatchObject({ url: a.url, created: false });
+  expect((await h.reopen()).library).toBe(a.url);
+});
+
+it("concurrent LWS puts share server-named year and month containers", async () => {
+  const pending = gate();
+  const lookup = gate();
+  let lookups = 0;
+  let creates = 0;
+  const h = await harness(
+    "lws",
+    {
+      findByHash: async () => {
+        if (++lookups === 2) await lookup.wait();
+        return undefined;
+      },
+    },
+    (storage) =>
+      intercept(serverNames(storage), async ({ method, args }) => {
+        if (method === "create" && args[0] !== ROOT && args[1] === null && ++creates === 1)
+          await pending.wait();
+      }),
+  );
+  must(await h.store.ensureLibrary());
+  const first = h.store.put(putInput());
+  await pending.hit;
+  const second = h.store.put(putInput({ seed: 2 }));
+  await lookup.hit;
+  lookup.open();
+  await flush();
+  pending.open();
+  must(await first);
+  must(await second);
+  expect(creates).toBe(2);
+  expect(must(await h.store.listShards())).toHaveLength(1);
+  expect(must(await h.store.list()).items).toHaveLength(2);
+});
 
 describe.each(["solid", "lws"] as const)("ensureLibrary (%s)", (protocol) => {
   /** Mutating calls that reached the pod, recorded by an interceptor. */

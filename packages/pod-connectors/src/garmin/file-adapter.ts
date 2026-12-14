@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY Claude Fable 5.2 (GPX header fallback)
+// AUTHORED-BY Claude Fable 5.2 (GPX header fallback, in-place GPX track reader)
 /**
  * Garmin Connect → Health + Mobility (file import).
  *
@@ -50,6 +50,7 @@ import {
   garminInput,
   importGarminArchive,
 } from "./archive.js";
+import { gpxHeaderTime, readGpxTracks } from "./gpx.js";
 import { vocabMap } from "./vocab-map.js";
 
 const ID = "garmin";
@@ -102,8 +103,9 @@ export function createGarminFileAdapter(
       const sink: ActivitySink = { exercises, journeys, exDoc, travelDoc };
 
       const kind = detectShape(file.name, text);
+      let complete = true;
       if (kind === "csv") parseActivitiesCsv(text, ctx.maxRows, sink);
-      else if (kind === "gpx") parseGpx(text, ctx.maxRows, sink);
+      else if (kind === "gpx") complete = parseGpx(text, ctx.maxRows, sink);
       else if (kind === "tcx") parseTcx(text, ctx.maxRows, sink);
       // Unknown shape writes nothing; the runner reports "nothing importable".
 
@@ -125,6 +127,9 @@ export function createGarminFileAdapter(
         });
       }
       ctx.progress({ label: "Done", done: 2, total: 2 });
+      // Markup that never ends hid the rest of a GPX file: say so instead of reporting a
+      // clean import (or, with nothing before it, the wrong-file error).
+      if (!complete) return { skipped: 1, unsupported: [GPX_UNTERMINATED_NOTE] };
     },
   };
 }
@@ -162,13 +167,14 @@ export function detectShape(name: string, text: string): "csv" | "gpx" | "tcx" |
   if (lower.endsWith(".gpx")) return "gpx";
   if (lower.endsWith(".tcx")) return "tcx";
   const head = text.slice(0, 2048).replace(/^\uFEFF/, "");
-  if (/<gpx[\s>]/i.test(head)) return "gpx";
+  if (/<(?:[A-Za-z_][\w.-]{0,63}:)?gpx[\s>]/i.test(head)) return "gpx";
   if (/<TrainingCenterDatabase[\s>]/i.test(head)) return "tcx";
   if (/^["']?Activity Type["']?\s*,/i.test(head)) return "csv";
   return "unknown";
 }
 
 export { isTravelActivity } from "./activity-kind.js";
+export { gpxHeaderTime, MAX_GPX_HEADER_DEPTH } from "./gpx.js";
 
 /** Write one activity into the right store as the right typed class. */
 function addActivity(a: Activity, sink: ActivitySink): void {
@@ -255,44 +261,31 @@ function formatCalories(raw: string): string | undefined {
 // ---------------------------------------------------------------------------
 
 /**
- * Offset of the first track, waypoint or route start tag, or the file length when there is
- * none. Comments and CDATA sections are skipped, names match in any case and with any
- * namespace prefix (`<gpx:trk>`), and `<trkpt>`/`<rtept>` are not `<trk>`/`<rte>`. One pass,
- * no nested quantifier. A `<metadata>` after the first track is not schema-valid GPX and is
- * deliberately not supported: its time is never used as a fallback.
+ * The report note for a GPX file cut short by markup that never ends, or holding a quoted
+ * attribute value that took a track or track point with it (a stray quote).
  */
-function gpxBodyStart(xml: string): number {
-  const marker = /<!--|<!\[CDATA\[|<(?:[A-Za-z_][\w.-]*:)?(?:trk|wpt|rte)(?=[\s/>])/gi;
-  for (let m = marker.exec(xml); m; m = marker.exec(xml)) {
-    const close = m[0] === "<!--" ? "-->" : m[0].startsWith("<![") ? "]]>" : undefined;
-    if (!close) return m.index;
-    const end = xml.indexOf(close, m.index + m[0].length);
-    if (end < 0) break; // unterminated: the rest of the file is comment or CDATA
-    marker.lastIndex = end + close.length;
-  }
-  return xml.length;
-}
+export const GPX_UNTERMINATED_NOTE = "Garmin unterminated-GPX-markup: 1 skipped.";
 
-function parseGpx(xml: string, maxPoints: number, sink: ActivitySink): void {
-  const header = xml.slice(0, gpxBodyStart(xml));
-  for (const trk of extractBlocks(xml, "trk", 50)) {
-    const name = firstTagText(trk.inner, "name") ?? "Garmin activity";
-    const type = firstTagText(trk.inner, "type") ?? "";
-
-    let first: Date | undefined;
-    let last: Date | undefined;
-    let metres = 0;
-    let prev: { lat: number; lon: number } | undefined;
-    let points = 0;
-    for (const pt of extractBlocks(trk.inner, "trkpt", maxPoints)) {
-      points++;
-      const when = parseIsoDate(firstTagText(pt.inner, "time"));
+/**
+ * Reads the tracks of a GPX file into the sink. Returns `false` when markup that never ends
+ * hid the rest of the file, or a mispaired quote hid a track or point inside it (see
+ * `readGpxTracks`): everything else is still imported.
+ */
+function parseGpx(xml: string, maxPoints: number, sink: ActivitySink): boolean {
+  const headerTime = parseIsoDate(gpxHeaderTime(xml));
+  let first: Date | undefined;
+  let last: Date | undefined;
+  let metres = 0;
+  let prev: { lat: number; lon: number } | undefined;
+  return readGpxTracks(xml, maxPoints, {
+    point(attrs, time) {
+      const when = parseIsoDate(time);
       if (when) {
         first ??= when;
         last = when;
       }
-      const lat = Number.parseFloat(pt.attrs.lat ?? "");
-      const lon = Number.parseFloat(pt.attrs.lon ?? "");
+      const lat = Number.parseFloat(attrs.lat ?? "");
+      const lon = Number.parseFloat(attrs.lon ?? "");
       if (
         Number.isFinite(lat) &&
         Number.isFinite(lon) &&
@@ -302,26 +295,32 @@ function parseGpx(xml: string, maxPoints: number, sink: ActivitySink): void {
         if (prev) metres += haversineMetres(prev.lat, prev.lon, lat, lon);
         prev = { lat, lon };
       }
-    }
-    if (points === 0) continue; // an empty <trk> is not an activity
-
-    // Metadata fallback: only the file header (GPX 1.1 <metadata><time>, GPX 1.0 top-level
-    // <time>). A later track's point time is never this track's start.
-    const start = first ?? parseIsoDate(firstTagText(header, "time"));
-    const seconds = first && last ? (last.getTime() - first.getTime()) / 1000 : undefined;
-    addActivity(
-      {
-        name,
-        type,
-        start,
-        duration:
-          seconds !== undefined && seconds > 0 ? isoDurationFromSeconds(seconds) : undefined,
-        distance: metres > 0 ? `${(metres / 1000).toFixed(2)} km` : undefined,
-        // GPX has no calories — never invent them.
-      },
-      sink,
-    );
-  }
+    },
+    track(name, type, points) {
+      // Metadata fallback: only the file header (GPX 1.1 <metadata><time>, GPX 1.0 top-level
+      // <time>). A later track's point time is never this track's start.
+      const start = first ?? headerTime;
+      const seconds = first && last ? (last.getTime() - first.getTime()) / 1000 : undefined;
+      // An empty <trk> is not an activity.
+      if (points > 0)
+        addActivity(
+          {
+            name: name ?? "Garmin activity",
+            type: type ?? "",
+            start,
+            duration:
+              seconds !== undefined && seconds > 0 ? isoDurationFromSeconds(seconds) : undefined,
+            distance: metres > 0 ? `${(metres / 1000).toFixed(2)} km` : undefined,
+            // GPX has no calories — never invent them.
+          },
+          sink,
+        );
+      first = undefined;
+      last = undefined;
+      metres = 0;
+      prev = undefined;
+    },
+  });
 }
 
 // ---------------------------------------------------------------------------

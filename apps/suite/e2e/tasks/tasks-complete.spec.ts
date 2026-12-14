@@ -156,8 +156,9 @@ const rowFor = (page: Page, title: string) =>
   page
     .locator("[data-tsk-row]")
     .filter({ has: page.getByRole("link", { name: title, exact: true }) });
+/** A toast still on screen: a dismissed one keeps its node while it animates out. */
 const undoToast = (page: Page, message: string) =>
-  page.locator("[data-sonner-toast]").filter({ hasText: message });
+  page.locator('[data-sonner-toast]:not([data-removed="true"])').filter({ hasText: message });
 
 test("scenario 3: complete, Undo clears endedAt, then complete for the Completed view", async ({
   page,
@@ -279,7 +280,9 @@ test("monthly ordinal editing, row skip and detail skip preserve history and sup
   await expect.poll(async () => (await readTask(page, url)).allDay).toBe("2026-12-18");
   await skipped.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(async () => (await readTask(page, url)).allDay).toBe("2026-11-20");
-  await row.getByRole("link", { name: "Monthly review", exact: true }).click();
+  // Undo returns focus to the row, and clicking a focused row's title renames it inline;
+  // the row's Edit link opens the details.
+  await row.getByRole("link", { name: "Edit 'Monthly review'", exact: true }).click();
   const detail = page.locator(".tsk-detail");
   await detail.getByRole("button", { name: "Repeat", exact: true }).click();
   await page.getByRole("combobox", { name: "Which week", exact: true }).selectOption("-1");

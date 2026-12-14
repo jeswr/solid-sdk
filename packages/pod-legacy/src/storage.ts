@@ -180,9 +180,18 @@ export function createLegacyStore(options: {
     try {
       rdf = await storage.readRdf(url);
     } catch (error) {
-      if (error instanceof StorageError && error.code === "not-rdf")
-        return { plan: null, etag, invalid: true };
-      throw error;
+      // A negotiation failure says nothing about the contents of the plan.
+      if (
+        !(error instanceof StorageError) ||
+        error.code !== "not-rdf" ||
+        error.status === 406 ||
+        error.status === 501
+      )
+        throw error;
+      // A parse failure has no RDF result carrying an ETag.
+      if ((await storage.head(url, { revalidate: true })).etag !== etag)
+        throw new Error("The legacy plan changed. Reload before saving.");
+      return { plan: null, etag, invalid: true };
     }
     if (rdf.etag !== etag) throw new Error("The legacy plan changed. Reload before saving.");
     const parsed = parsePlan(url, rdf.dataset);

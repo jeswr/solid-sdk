@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 export interface Money {
   readonly amount: string;
   readonly currency: string;
@@ -37,6 +38,22 @@ export interface Transaction extends Money {
    * Writers ignore this field; a snapshot that carries it is refused.
    */
   readonly unreadableLinks?: readonly TransactionLink[];
+}
+/** A transaction subject that `listTransactions()` could not read and left out. */
+export interface SkippedTransaction {
+  /**
+   * The subject's IRI, or its label when it is a blank node. Untrusted and unvalidated,
+   * unlike the IDs of listed records: it may be an unsafe IRI, so never use it as a link.
+   */
+  readonly id: string;
+  /** Why the read failed, for example "Incomplete money RDF record". */
+  readonly reason: string;
+}
+/** The result of `listTransactions()`; `transactions()` throws where this skips. */
+export interface TransactionListing {
+  readonly items: Transaction[];
+  /** Subjects typed as a transaction that could not be read; they stay in the dataset. */
+  readonly skipped: SkippedTransaction[];
 }
 export interface Category {
   readonly id: string;

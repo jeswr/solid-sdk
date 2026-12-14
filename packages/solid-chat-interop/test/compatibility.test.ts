@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { createRdfEngine } from "@jeswr/rdf-engine/node";
 import { DataFactory, Parser, Store } from "n3";
 import { afterAll, describe, expect, it } from "vitest";
@@ -16,6 +17,7 @@ import {
   parseAs2Message,
   safeHttpIri,
   serializeAs2,
+  storeToTurtle,
 } from "../src/index.js";
 import { messageShapeTtl } from "../src/shape.js";
 
@@ -73,6 +75,16 @@ it("preserves the original full-message Turtle bytes and arbitrary subject fragm
   expect(
     JSON.stringify(parseAs2Message(oracle.subject, buildAs2Message(oracle.subject, oracle.msg))),
   ).toBe(JSON.stringify({ id: oracle.subject, ...oracle.msg }));
+});
+
+it("rejects a chat dataset containing a named graph when writing Turtle", async () => {
+  const store = await parseRdf(
+    `${prefixes}
+     <${SUBJECT}> a as:Note .
+     <urn:conversation> { <${SUBJECT}> as:content "Hello" . }`,
+    "application/trig",
+  );
+  await expect(storeToTurtle(store)).rejects.toThrow(/named graph/i);
 });
 
 it("keeps incomplete foreign-note reads while the generated entity enforces both MUSTs", () => {

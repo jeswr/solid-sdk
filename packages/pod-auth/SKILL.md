@@ -112,13 +112,14 @@ first; storage failures are harmless. Providers use monograms by default; host-s
 - `auth.fetchFor({ webId, issuer }, { extraResourceOrigins: [BUILD_TIME_ORIGIN] })` pins a fetch
   to the current session for explicit non-pod resource servers. Require canonical HTTPS origins
   (no trailing slash, userinfo, path, query, fragment, wildcard host or URL normalization).
-  Exclude the selected issuer's advertised token and registration endpoints even on other
-  origins or with query parameters; protocol transport alone owns those endpoints. Never derive them
-  from pod data or a challenge. Extra resources reuse the same in-memory Solid grant, context,
+  Refuse the selected issuer's own server and every advertised endpoint's server (`*_endpoint`,
+  `*_uri`, `mtls_endpoint_aliases` values; `sameServer`) whatever the path, even on other origins; protocol transport alone owns them.
+  Never derive them from pod data or a challenge. Extra-origin 401s never emit the `challenge`
+  event. `FetchAccount.subject`, when given, must match. Extra resources reuse the same in-memory Solid grant, context,
   DPoP key, generation fence and refresh lock; they refuse redirects, omit cookies, and cannot
   start UI or exchange LWS/UMA credentials. Their origin boundary is separate from `auth.fetch`
-  and `Identity.storages`. Normal pod requests keep normal provider routing. Handles fail after
-  logout/relogin, cross-realm supersession or a transition to LWS; recreate after restore.
+  and `Identity.storages`. Normal pod requests keep normal provider routing, but non-interactively
+  (a 401, never a sign-in). Handles fail after logout/relogin, cross-realm supersession or a transition to LWS; recreate after restore.
   Reject extra origins for every LWS session, including human sessions with an underlying Solid
   grant, and for agents. P2-PUSH-RELAY §3 P2 defers LWS-only relay authentication to MOB-P2g.
 

@@ -69,11 +69,10 @@ derives it:
 
 1. **pod root** = the **first `pim:storage`** on the WebID profile (else the WebID
    origin), exactly as the shared `@jeswr/app-session` `deriveSession` helper derives it.
-2. **inbox document** — discovered from the user's **Type Index**: read the
-   `solid:publicTypeIndex` (else `solid:privateTypeIndex`) pointer off the
-   profile, fetch that index, and `locate(schema:EmailMessage)`. A registration
-   points at Pod Mail's **mail root container**, so the inbox document is derived
-   as `<mailContainer>folders/inbox.ttl`.
+2. **inbox document** — look for a `schema:EmailMessage` registration in the
+   private Type Index first, then the public index. Open a registered
+   `solid:instance` directly. For a `solid:instanceContainer`, open
+   `folders/inbox.ttl` inside the registered mail root.
 3. **fallback** — when no `schema:EmailMessage` registration is discoverable, the
    conventional `folderDocument(podRoot, "inbox")` = `<podRoot>mail/folders/inbox.ttl`.
    A **banner** tells the user the location was assumed, not discovered.

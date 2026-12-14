@@ -581,6 +581,15 @@ it("puts Requests beside the tabs as a link and counts unchecked items once", as
   expect(notices.host.textContent).toBe("1 item couldn't be checked");
 });
 
+it("says when purposes and end dates were withheld from an unproven records folder", async () => {
+  const state = binding();
+  state.recordsUntrusted = true;
+  const notices = await mount(h(PermissionNotices, { binding: state }));
+  expect(notices.host.querySelector("[role=status]")?.textContent).toContain(
+    "couldn't be confirmed as private",
+  );
+});
+
 it("shows Client ID Document links safely and loads a remote logo only after consent", async () => {
   const view = await mount(
     h(ClientCard, {

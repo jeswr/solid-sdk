@@ -18,6 +18,7 @@ import { seedOriginGrantFixtures } from './profile-fixtures';
 
 import * as jose from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setSignedInIcon } from '../src/background/action-icon';
 import { generateDpopKeyPair } from '../src/background/core/dpop';
 import type { StoredDpopKeyRecord } from '../src/background/core/dpop-key-db';
 import { ProfileStore } from '../src/background/core/profile-store';
@@ -306,7 +307,7 @@ afterEach(() => {
 });
 
 /** Exercise the real asynchronous icon renderer without a browser canvas. */
-function installIconCanvas(): void {
+function installIconCanvas(drawImage = vi.fn(), fillText = vi.fn()): void {
   vi.stubGlobal(
     'OffscreenCanvas',
     class {
@@ -319,11 +320,11 @@ function installIconCanvas(): void {
           beginPath() {},
           roundRect() {},
           fill() {},
-          fillText() {},
+          fillText,
           save() {},
           arc() {},
           clip() {},
-          drawImage() {},
+          drawImage,
           restore() {},
           getImageData: () => ({
             width: this.width,
@@ -336,6 +337,77 @@ function installIconCanvas(): void {
   );
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
 }
+
+describe('toolbar avatar rendering', () => {
+  const profile = {
+    webId: 'https://pod.example/me',
+    name: 'Alice A',
+    photoUrl: 'https://pod.example/photo',
+  };
+
+  it.each([
+    true,
+    false,
+  ])('decodes and closes one bitmap per update, including draw failure (%s)', async (fail) => {
+    const draw = vi.fn(() => {
+      if (fail) throw new Error('draw failed');
+    });
+    const initials = vi.fn();
+    installIconCanvas(draw, initials);
+    const close = vi.fn();
+    const decode = vi.fn(async () => ({ width: 3, height: 2, close }));
+    vi.stubGlobal('createImageBitmap', decode);
+    const fetchPhoto = vi.fn(async () => new Response('fixture'));
+    fetchImpl = fetchPhoto;
+    const icon = vi.spyOn(chrome.action, 'setIcon');
+    await setSignedInIcon(profile, () => true);
+    expect(fetchPhoto).toHaveBeenCalledOnce();
+    expect(decode).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(fail ? initials : draw).toHaveBeenCalledTimes(4);
+    expect(icon).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    'fetch',
+    'decode',
+  ])('falls back to initials when %s stalls and ignores late results', async (stage) => {
+    vi.useFakeTimers();
+    try {
+      const draw = vi.fn();
+      const initials = vi.fn();
+      installIconCanvas(draw, initials);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let signal: AbortSignal | null | undefined;
+      fetchImpl = async (_, init) => {
+        signal = init?.signal;
+        if (stage === 'fetch') await held;
+        return new Response('fixture');
+      };
+      const close = vi.fn();
+      vi.stubGlobal('createImageBitmap', async () => {
+        await held;
+        return { width: 1, height: 1, close };
+      });
+      const icon = vi.spyOn(chrome.action, 'setIcon');
+      const update = setSignedInIcon(profile, () => true);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(signal?.aborted).toBe(true);
+      await update;
+      expect(initials).toHaveBeenCalledTimes(4);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(draw).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledTimes(stage === 'decode' ? 1 : 0);
+      expect(icon).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('service-worker per-requesting-origin gate (wired)', () => {
   it.each([

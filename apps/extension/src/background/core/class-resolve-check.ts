@@ -7,6 +7,7 @@ import { RESOLUTION_LIMITS, type ResolutionBudget } from './class-resolution-bud
 import type { ResolveFetch } from './class-resolve';
 import type { InternalRead } from './class-resolve-read';
 import type { ResolvedTarget } from './class-resolve-sai';
+import { shippedClassShape } from './class-shapes';
 import { type ClassShape, compileShaclLite, memberEvidence } from './shacl-lite';
 
 const CONTAINS = DataFactory.namedNode('http://www.w3.org/ns/ldp#contains');
@@ -99,7 +100,10 @@ export async function checkClassCandidates(
   signal?: AbortSignal,
 ): Promise<{ targets: readonly ResolvedTarget[]; shape: string | null }> {
   const checked: ResolvedTarget[] = [];
-  const fallback = shapes.values().next().value as ClassShape | undefined;
+  // C4 "Which shape": a shape the SAI rung found wins; else the shape shipped for the
+  // class, if any; else the type-only check.
+  const fallback =
+    (shapes.values().next().value as ClassShape | undefined) ?? shippedClassShape(classIRI);
   const validators = new Map<ClassShape, ReturnType<typeof compileShaclLite>>();
   const active = () => !signal?.aborted && budget.active();
   for (const target of targets) {

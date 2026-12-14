@@ -42,10 +42,13 @@ describe("discoverHealthResource", () => {
     expect(urls(session)).toEqual([PRIVATE_INDEX]);
   });
 
-  it("reads an index outside the pod without the session credential", async () => {
+  it.each([
+    "clinic",
+    "clinic?view=recent#x",
+  ])("resolves %s via an index outside the pod without the session credential", async (path) => {
     const open = serve({
       [WEB_ID]: profile(["public", PUBLIC_INDEX]),
-      [PUBLIC_INDEX]: registration("instanceContainer", `${POD}clinic`),
+      [PUBLIC_INDEX]: registration("instanceContainer", `${POD}${path}`),
     });
     const session = serve({});
     expect(await discoverHealthResource(WEB_ID, POD, session, open)).toEqual({

@@ -239,6 +239,12 @@ function sectorUseNodeToView(node: SectorUseNode, issues: VerificationIssue[]): 
       message: "fedapp:SectorUse node has no fedapp:sector.",
       subject: id,
     });
+  } else if (sectors.length > 1) {
+    issues.push({
+      code: "sector-use-multiple-sectors",
+      message: "A fedapp:SectorUse must describe exactly one sector.",
+      subject: id,
+    });
   }
   if (access.length === 0) {
     issues.push({
@@ -250,7 +256,7 @@ function sectorUseNodeToView(node: SectorUseNode, issues: VerificationIssue[]): 
 
   return {
     id,
-    sector: sectors[0] ?? "",
+    sector: sectors.length === 1 ? (sectors[0] ?? "") : "",
     access,
     consumes: validIris(node.consumes, id, FEDAPP_CONSUMES, issues),
     produces: validIris(node.produces, id, FEDAPP_PRODUCES, issues),

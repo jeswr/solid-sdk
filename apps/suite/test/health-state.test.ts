@@ -14,6 +14,7 @@ import {
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, deferred, h, mount } from "./drive-ui-dom";
+import { withoutHealthSample } from "./health-no-sample";
 
 const notifications = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () => ({ toast: notifications }));
@@ -57,6 +58,7 @@ it.each([
 ])("refreshes external record and trend edits after a notification for /%s", async (path) => {
   const root = `${ROOT}users/alice/`;
   const pod = createDemoPod({ root });
+  await withoutHealthSample(pod.fetch, root, OWNER);
   const store = createHealthDataStore(pod.fetch, root, OWNER);
   const at = new Date();
   const original = {
@@ -153,6 +155,7 @@ it("rolls back only a failed queued entry, then reconciles external changes thro
   notifications.error.mockClear();
   notifications.success.mockClear();
   const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
   const waiting = deferred<Response>();
   let delay = false,
     intercepted = false;
@@ -211,6 +214,7 @@ it("rolls back only a failed queued entry, then reconciles external changes thro
 it("refreshes after a 412, preserves external record edits and writes pressure as one pair", async () => {
   notifications.error.mockClear();
   const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
   const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
   await store.initialize();
   await mount(h(HealthProvider, { session: sessionFor(pod), children: h(Probe) }));
@@ -280,6 +284,7 @@ it.each([
   "delete",
 ])("retires a completed optimistic record after a delayed refresh sees an external %s", async (change) => {
   const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
   const gate = deferred<void>();
   const started = deferred<void>();
   let delay = false;

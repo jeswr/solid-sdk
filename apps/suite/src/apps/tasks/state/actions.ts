@@ -122,7 +122,7 @@ export async function deleteTask(view: TaskView, tasks: TasksContextValue): Prom
         // Unhide only after the cache has installed its optimistic remove transform.
         const deleting = tasks.cache.deleteTask(stored);
         tasks.cache.hideTask(view.url, false);
-        void deleting;
+        return deleting;
       },
       () => {
         // Also reached without the toast's own Undo (convert-to-project restores the row).

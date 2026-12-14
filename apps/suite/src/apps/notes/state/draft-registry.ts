@@ -1,43 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { z } from "zod";
 import type { NotesStore, StoredNote } from "../lib/model/store";
+import { noteDraftSchema, storedNoteSchema } from "../lib/offline/stored-note";
 import { createPendingDrafts, type PendingDraft } from "./pending-drafts";
 
-const draft = z.object({
-  title: z.string(),
-  body: z.string(),
-  labels: z.array(z.string()),
-  preserveCurrent: z.boolean().optional(),
-  restoredMentions: z.array(z.string()).optional(),
-});
-const optionalText = z.string().optional();
-const stored = draft.extend({
-  url: z.url(),
-  etag: z.string().nullable(),
-  readOnly: z.boolean().optional(),
-  location: z.enum(["active", "archived", "trashed"]),
-  previous: z.enum(["active", "archived"]).optional(),
-  trashedAt: optionalText,
-  reminder: optionalText,
-  reminderId: optionalText,
-  format: z.string(),
-  created: optionalText,
-  modified: optionalText,
-  creator: optionalText,
-  revisions: z.array(
-    z.object({
-      id: z.string(),
-      title: optionalText,
-      body: z.string(),
-      format: z.string(),
-      generatedAt: z.string(),
-      label: optionalText,
-      attributedTo: optionalText,
-      wasRevisionOf: optionalText,
-    }),
-  ),
-});
+const draft = noteDraftSchema;
+const stored = storedNoteSchema;
 const snapshot = z.object({
   note: stored,
   draft,

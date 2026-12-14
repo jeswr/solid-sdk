@@ -38,7 +38,9 @@ name, rdfs label, code value/preferred label/rdfs label, then humanised kind. Se
 are recognised. `healthTimeline(view, { beliefs?, now? })` returns five lanes, including
 dated `documents`. An end at or before `now` (default: current time) is `past`, a future
 end is ongoing, an unparsable end is `neutral`; lanes sort by parsed start instant.
-Imported attribution and epistemic status are unsigned and unverified.
+Imported attribution and epistemic status are unsigned and unverified. A
+SelfReportedExplicit fact attributed to a non-owner agent (assistant import) projects
+as at most `might`; only `definitely` facts get the `active` timeline tone.
 Notes use propertyID labels and require owner additionalProperty links plus health
 categories; documents require owner about/subjectOf links and a health category or
 no categories at all. Exclude documents categorized only as non-health. Expose
@@ -68,8 +70,8 @@ names here. An unreadable provenance record degrades only its own facts: they st
 the view with `provenanceUnavailable: true` and envelope-only provenance (no sources,
 agent label, message times or speakers); never fail the whole projection for it. Message timestamps/speakers are optional and unavailable for direct
 non-message evidence. Keep quotes attached to their own nanopub, even when assertions
-are shared. Use only fictional example.org fixtures. `@jeswr/pkg-health/testing` exports
-`exampleHealthKnowledge({ now? })`, a fixed-clock fictional Avery story built solely
+are shared. Use only fictional example.org fixtures. `@jeswr/pkg-health/demo` exports
+`exampleHealthKnowledge({ now? })` (re-exported by `/testing` for tests), a fixed-clock fictional Avery story built solely
 with batch/fact/generated builders. Do not add hand-written quads or Turtle to it.
 Its qualitative observation builds are omitted for the documented generator union
 gap. Preserve per-projection assertion and provenance graph caches; do not introduce

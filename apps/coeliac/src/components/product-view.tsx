@@ -15,10 +15,9 @@ import {
 import { useMemo, useState } from "react";
 import { dataQualityNote, exposureDisplay, triggerLabel } from "@/lib/off/exposure-display";
 import { offProductToFoodItem, type OffProduct } from "@/lib/off/off";
-import { podErrorMessage } from "@/lib/pod/errors";
 import { useDiaryActions } from "@/lib/session/use-diary-actions";
 
-type Phase = "idle" | "saving" | "saved" | "error";
+import { useLogStatus } from "./use-log-status";
 
 export function ProductView({
   product,
@@ -31,24 +30,16 @@ export function ProductView({
 }) {
   const { logMeal } = useDiaryActions();
   const [context, setContext] = useState<MealContext>("home");
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { phase, message, save, reset } = useLogStatus();
 
   const foodItem = useMemo(() => offProductToFoodItem(product), [product]);
   const exposures = useMemo(() => deriveExposures([foodItem]), [foodItem]);
 
   async function ateItNow() {
-    setPhase("saving");
-    setErrorMsg(null);
-    try {
-      const { syncing } = await logMeal({ items: [foodItem], context, exposures });
-      setPhase("saved"); // optimistic — the record is already cached
-      onLogged?.();
-      await syncing;
-    } catch (err) {
-      setPhase("error");
-      setErrorMsg(podErrorMessage(err));
-    }
+    await save(
+      () => logMeal({ items: [foodItem], context, exposures }),
+      onLogged,
+    );
   }
 
   return (
@@ -90,7 +81,11 @@ export function ProductView({
           Where?
           <select
             value={context}
-            onChange={(e) => setContext(e.target.value as MealContext)}
+            disabled={phase === "saving"}
+            onChange={(e) => {
+              setContext(e.target.value as MealContext);
+              reset();
+            }}
             aria-label="Where did you eat this?"
           >
             {MEAL_CONTEXTS.map((c) => (
@@ -108,9 +103,7 @@ export function ProductView({
         >
           {phase === "saving" ? "Saving…" : phase === "saved" ? "Saved ✓ — log again?" : "Ate it now"}
         </button>
-        <span aria-live="polite" className="product__status">
-          {phase === "saved" ? "Saved to your pod" : phase === "error" ? `Couldn't sync: ${errorMsg} (will retry)` : ""}
-        </span>
+        <span role={phase === "error" ? "alert" : "status"} className="product__status">{message}</span>
       </div>
 
       <footer className="product__attribution">

@@ -97,7 +97,9 @@ function show(options: Partial<DriveShareDialogProps> = {}) {
 async function ready() {
   await screen.findByRole("heading", { name: "People with access" });
 }
-const row = (webId: string) => screen.getByRole("listitem", { name: webId });
+// The signed-in account (Alice) reads "(you)" through the shell dialog's selfWebId.
+const row = (webId: string) =>
+  screen.getByRole("listitem", { name: webId === ALICE ? `${webId} (you)` : webId });
 function choose(combobox: HTMLElement, option: string) {
   fireEvent.keyDown(combobox, { key: "ArrowDown" });
   fireEvent.click(screen.getByRole("option", { name: option }));
@@ -331,18 +333,21 @@ it("clears controls and group sharing after an unconfirmed save whose reload fai
   expect(apply).toHaveBeenCalledOnce();
 });
 
-it("refreshes Drive's access after a group change found on reload", async () => {
-  const grouped = { ...snapshot(), state: { ...state, groups: ["https://example.org/team#g"] } };
+it("refreshes Drive's access after a group change reported by the shell dialog (sst-c92e)", async () => {
   show();
   await ready();
-  // A reload with the same groups is not a change.
-  fireEvent.click(screen.getByRole("button", { name: "Share group fixture" }));
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
-  await ready();
   expect(onSaved).not.toHaveBeenCalled();
-  load.mockResolvedValue(grouped);
   fireEvent.click(screen.getByRole("button", { name: "Share group fixture" }));
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  await ready();
+  expect(onSaved).toHaveBeenCalledOnce();
+});
+it("marks the signed-in account's row as you (sst-c92e)", async () => {
+  show();
+  await ready();
+  expect(screen.getByRole("listitem", { name: `${ALICE} (you)` }).textContent).toContain("(you)");
+  expect(row(BOB).textContent).not.toContain("(you)");
 });
 
 it("never shows a replaced account's snapshot, nor its late reloads", async () => {

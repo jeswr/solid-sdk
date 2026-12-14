@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Claude Fable 5.2
 /**
  * Legacy session migration plus extension settings in `chrome.storage.local`.
  * New sessions, keys, grants and pod settings belong to ProfileStore in IndexedDB;
@@ -151,18 +152,36 @@ export async function rememberAccount(profile: StoredProfile): Promise<void> {
 
 // --- Per-origin client IDs + pod origins (credential-boundary inputs) ------------------
 
-export type ClientIdMode = 'document' | 'dcr';
+/** The closed set of client identity modes. `dcr` is the default. */
+export const CLIENT_ID_MODES = ['dcr', 'document'] as const;
+export type ClientIdMode = (typeof CLIENT_ID_MODES)[number];
 
 /** Keep login working until Jesse enables Pages (DESIGN §2 D2). */
 export const DEFAULT_CLIENT_ID_MODE: ClientIdMode = 'dcr';
+
+export function isClientIdMode(value: unknown): value is ClientIdMode {
+  return value === 'document' || value === 'dcr';
+}
 
 /** Only extension contexts configure this setting; page messages cannot override it. */
 export async function loadClientIdMode(): Promise<ClientIdMode> {
   const result = await chrome.storage.local.get(KEYS.clientIdMode);
   const mode: unknown = result[KEYS.clientIdMode];
   if (mode === undefined) return DEFAULT_CLIENT_ID_MODE;
-  if (mode === 'document' || mode === 'dcr') return mode;
+  if (isClientIdMode(mode)) return mode;
   throw new Error('Invalid clientIdMode setting; expected document or dcr.');
+}
+
+/**
+ * Persist the mode. The service worker calls this only for its own settings page
+ * (`handleSettings`). It writes this one key: sessions, profiles and grants are untouched,
+ * so the new mode is first read by the next `initiateLogin`.
+ */
+export async function saveClientIdMode(mode: unknown): Promise<void> {
+  if (!isClientIdMode(mode)) {
+    throw new Error('Invalid clientIdMode setting; expected document or dcr.');
+  }
+  await set(KEYS.clientIdMode, mode);
 }
 
 export async function loadClientIds(): Promise<Record<string, string>> {

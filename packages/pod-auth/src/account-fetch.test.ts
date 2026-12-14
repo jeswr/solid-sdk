@@ -585,3 +585,172 @@ test("extra resources work when the issuer advertises no dynamic registration en
     200,
   );
 });
+
+// sst-0d95: the handle's fallback for in-storage URLs outside the extra origins never signs in.
+test("an extra-origin handle never starts interaction for a storage context without a session", async () => {
+  const other = "https://pod.example/other/";
+  const op = createMockOp({ refreshTokens: true, protectedUrls: [`${relay}/`, other] });
+  vi.stubGlobal("fetch", op.fetch);
+  const ui = {
+    getWebId: vi.fn(async () => op.webId!),
+    getCode: vi.fn(op.getCode),
+    chooseIssuer: vi.fn(async (issuers: string[]) => issuers[0]!),
+  };
+  const auth = createPodAuth({
+    clientId: op.clientId,
+    redirectUri: op.redirectUri,
+    storage: { sessions: createMemoryStore(), caches: createMemoryStore() },
+    boundary: { roots: [op.root, other], automatic: false },
+    ui,
+  });
+  await auth.login({ issuer: op.issuer });
+  ui.getCode.mockClear();
+  const authorizations = op.stats.authorizations;
+  const scoped = auth.fetchFor(
+    { webId: op.webId ?? null, issuer: op.issuer },
+    { extraResourceOrigins: [relay] },
+  );
+  // The signed-in storage context and the extra origin still work.
+  expect((await scoped(op.root + "private")).status).toBe(200);
+  expect((await scoped(path)).status).toBe(200);
+  // Another storage context has no session: the challenge is returned, no authorization opens.
+  expect((await scoped(other + "doc")).status).toBe(401);
+  expect(ui.getWebId).not.toHaveBeenCalled();
+  expect(ui.chooseIssuer).not.toHaveBeenCalled();
+  expect(ui.getCode).not.toHaveBeenCalled();
+  expect(op.stats.authorizations).toBe(authorizations);
+  // The ordinary interactive fetch would have signed in for it.
+  expect((await auth.fetch(other + "doc")).status).toBe(200);
+  expect(ui.getCode).toHaveBeenCalledOnce();
+});
+
+// AUTHORED-BY Claude Opus 5.5
+// Review int3 A-8: every server of the issuer is refused, not just two exact endpoint paths.
+test.each([
+  "token/",
+  "Token",
+  "%74oken",
+  "/token",
+  "token;x",
+  "anything",
+  "",
+])("an admitted issuer origin refuses every path, including %j", async (suffix) => {
+  const f = fixture();
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, {
+    extraResourceOrigins: [new URL(f.op.issuer).origin],
+  });
+  const before = f.transport.mock.calls.length;
+  await expect(scoped(f.op.issuer + suffix)).rejects.toThrow("OIDC credential endpoints");
+  expect(f.transport).toHaveBeenCalledTimes(before);
+});
+
+test.each([
+  "revocation_endpoint",
+  "introspection_endpoint",
+  "pushed_authorization_request_endpoint",
+  "userinfo_endpoint",
+  "end_session_endpoint",
+  "jwks_uri",
+])("a relay that hosts the issuer's %s is refused entirely", async (name) => {
+  const f = fixture();
+  f.transport.mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const response = await f.op.fetch(request);
+    if (request.url === `${f.op.issuer}.well-known/openid-configuration`)
+      return Response.json({ ...(await response.json()), [name]: `${relay}./elsewhere` });
+    return response;
+  });
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  await expect(scoped(path)).rejects.toThrow("OIDC credential endpoints");
+  expect(authenticated(f.op.requests, path)).toHaveLength(0);
+});
+
+// Review r3 a4: RFC 8705 mTLS endpoint aliases are credential endpoints as well.
+test.each([
+  ["token_endpoint"],
+  ["revocation_endpoint"],
+  ["introspection_endpoint"],
+  ["anything"],
+])("a relay that hosts the issuer's mTLS alias %s is refused entirely", async (name) => {
+  const f = fixture();
+  f.transport.mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const response = await f.op.fetch(request);
+    if (request.url === `${f.op.issuer}.well-known/openid-configuration`)
+      return Response.json({
+        ...(await response.json()),
+        mtls_endpoint_aliases: { [name]: `${relay}./mtls/elsewhere` },
+      });
+    return response;
+  });
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  await expect(scoped(path)).rejects.toThrow("OIDC credential endpoints");
+  expect(authenticated(f.op.requests, path)).toHaveLength(0);
+});
+
+test.each([
+  ["not an object", "https://relay.example/mtls"],
+  ["null", null],
+  ["unparseable and non-string values", { token_endpoint: "not a url", userinfo_endpoint: 7 }],
+])("mTLS aliases that are %s do not refuse a relay", async (_case, aliases) => {
+  const f = fixture();
+  f.transport.mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const response = await f.op.fetch(request);
+    if (request.url === `${f.op.issuer}.well-known/openid-configuration`)
+      return Response.json({ ...(await response.json()), mtls_endpoint_aliases: aliases });
+    return response;
+  });
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  expect((await scoped(path)).status).toBe(200);
+});
+
+test("unparseable or non-string advertised endpoints do not refuse a relay", async () => {
+  const f = fixture();
+  f.transport.mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const response = await f.op.fetch(request);
+    if (request.url === `${f.op.issuer}.well-known/openid-configuration`)
+      return Response.json({
+        ...(await response.json()),
+        revocation_endpoint: "not a url",
+        userinfo_endpoint: 7,
+        service_documentation: `${relay}/docs`,
+      });
+    return response;
+  });
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  expect((await scoped(path)).status).toBe(200);
+});
+
+// Review int3 A-9: extra-origin challenges are not pod challenges.
+test("an extra-origin 401 does not emit the application challenge event", async () => {
+  const f = fixture();
+  await f.auth.login();
+  const challenged: (string | undefined)[] = [];
+  f.auth.on("challenge", (event) => challenged.push(event.url));
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  expect((await scoped(path)).status).toBe(200);
+  expect(authenticated(f.op.requests, path)).toHaveLength(1);
+  expect(challenged).toEqual([]);
+  expect((await scoped(f.op.root + "private")).status).toBe(200);
+  expect(challenged).toEqual([f.op.root + "private"]);
+});
+
+// Review int3 A-10: a selector may name the session's subject.
+test("a selector's subject must match the session's", async () => {
+  const f = fixture();
+  await f.auth.login();
+  const { subject } = (await f.auth.identity())!;
+  expect((await f.auth.fetchFor({ ...f.account, subject })(f.op.root + "private")).status).toBe(
+    200,
+  );
+  expect(() => f.auth.fetchFor({ ...f.account, subject: `${subject}-other` })).toThrow(
+    "unavailable",
+  );
+});

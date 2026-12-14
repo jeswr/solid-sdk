@@ -30,7 +30,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "lint": "biome check .",
     "test": "vitest run",
-    "conformance": "node dist/cli.js",
+    "conformance": "node --experimental-eventsource dist/cli.js",
+    "test:live": "vitest run --config vitest.live.config.ts",
     "test:registration": "vitest run --config vitest.registration.config.ts",
     "test:media-store": "vitest run --config vitest.media-store.config.ts"
   },

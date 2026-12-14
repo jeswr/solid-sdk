@@ -56,6 +56,10 @@ styles for the class names used by the components.
 `AccountControl` accepts `webId`, `displayName`, `avatarUrl` and required `onSignOut` with
 the same types as `AccountMenu`. It renders the account menu when the extension is absent,
 or an isolated ghost sign-out button when `useSolidExtensionPresent()` reports presence.
+The menu shows `avatarUrl` only when it is an absolute HTTPS URL without credentials on a
+non-loopback host, and loads it without a referrer (`AvatarImage` defaults to `no-referrer`);
+anything else falls back to initials. Extension presence means the page's `window.solid` API
+object (or the `data-solid-extension` marker), never an element that happens to be named `solid`.
 Optional `signOutLabel` customizes that standalone button (default “Sign out”). Presence
 changes presentation only; the callback always signs out the host's session. Use `AccountMenu`
 directly when you need its extra navigation callbacks or menu items.

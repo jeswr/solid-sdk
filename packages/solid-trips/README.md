@@ -34,8 +34,13 @@ timeout) are verified owner-only with `checkOwnerOnly`, verify-only and never re
 the record is read as `"unverified"` with no `origin`, whatever trust it states, because anyone
 with Write or Append there could have planted it. A document in a sub-folder of `reservations/`
 is judged by its own container and is never `origin: "manual"`; the `trips/` folder, which holds
-trips, never confers trust on a booking. A later successful verification restores trust and
-clears the folder from `store.sharedFolders`. `load()` verifies `reservations/` once whether or
+trips, never confers trust on a booking. A later successful verification clears the folder from
+`store.sharedFolders` and trusts new versions, but a document version the store read while it
+or its folder was unverified stays untrusted for that store's lifetime (anyone could have
+written it then); a later session, which has no record of the shared window, judges it afresh.
+Only a definite sharing finding (`TripsPrivacyError` reason `shared`) adds `reservations/` to
+`sharedFolders`; a transport error while verifying distrusts its bookings for that load but
+keeps the last verified state. `load()` verifies `reservations/` once whether or
 not it holds a document, so `sharedFolders` follows a folder shared (or made private) after
 opening even while it is empty. `scan()` reads and verifies up to four documents at a time
 inside its 30 s budget, making the same requests as a serial pass (each container is still
@@ -98,10 +103,13 @@ folder immediately before writing. Trips never widens and never silently narrows
 model `checkOwnerOnly` cannot represent (LWS, or ACP without a trusted dialect) is treated the
 same way, failing closed.
 
-**ACP pods currently fail closed for private writes.** Trips passes no `acpDialect`, so on an ACP
-pod `checkOwnerOnly` cannot represent the policy: Trips cannot create or verify its own folders
-there, and every private write refuses with a `TripsPrivacyError`. Nothing falls back to an
-unverified write. A trusted dialect belongs to later ACP storage integration.
+**ACP pods fail closed unless the deployment supplies a trusted dialect.** Without
+`openTripsStore(fetch, root, owner, demo, { acpDialect })`, `checkOwnerOnly` cannot represent an
+ACP policy: Trips cannot create or verify its own folders there, and every private write refuses
+with a `TripsPrivacyError`. Nothing falls back to an unverified write. `acpDialect` (`"css"` or
+`"ess"`) is forwarded to every seal (`setGrants` `implementation`) and every owner-only
+verification, including the private Type Index checks. Supply it only from deployment
+configuration, never from what the pod reports about itself.
 
 Editing an existing trip re-verifies the trip document's own access as well as `trips/`, so a trip
 shared individually is refused.
@@ -113,11 +121,19 @@ is `registered`, `skipped` (shared folder), or `failed` with a user-facing `mess
 The tolerant open for a WebID outside the storage is `tripsTypeIndex` (this package's local
 read-only shim); `@jeswr/pod-type-index` has no shared tolerant constructor yet.
 
+Saved trips and manual bookings return the text stored by the generated model. When the PUT
+response lacks a strong ETag, `saveTrip` reads the trip back once. It uses the GET's strong
+ETag only if the entire RDF graph matches the saved trip. This lets the next edit or move
+rollback proceed conditionally even on pods that omit PUT validators. A HEAD alone cannot
+confirm the contents. If the read fails, the graph differs or the GET lacks a strong ETag,
+the save succeeds with `etag: null`. Reload before editing that trip again.
+
 Scan discovers the connector's per-reservation-class trips/ registrations. EmailMessage
 registrations point at messages/ and are never used to guess a trips/ path. It does not crawl messages or modify connector data. Reads are bounded
 by 30 seconds, 16 sources, 200 documents, eight pages per container, 1 MiB listing pages and
 512 KiB/10,000 quads per RDF document and 200 parsed reservations. Scans retain partial
 results and return `{ notice: { skipped, capped } }` when sources fail or limits are reached.
+Trip and manual booking writes enforce the same 512 KiB document limit before saving.
 Own Trips/manual containers skip the scan's 200-document/eight-page caps but have a generous
 `loadBudget` (default 100 pages per container and 60 seconds per load); exceeding it returns
 the partial result with a capped notice. Per-document failures are skipped and counted.
@@ -140,7 +156,7 @@ Known generator/profile gaps:
 - Blank nodes cannot be projected by the IRI-only link profile; omit those children.
 - DateTime maps to Date and loses lexical offsets; typed wrapper accessors retain validated
   original times, without changing the generator or runtime.
-Event end times are outside this first-cut profile; only event start time is projected.
+- The facade preserves both start and end times on Event nodes.
 
 The app has no calendar exporter: needs extraction: calendar ics writer. Deferred features:
 flight status; maps; sharing with companions; calendar sync; automatic email extraction.

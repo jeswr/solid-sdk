@@ -309,15 +309,18 @@ describe("Upcoming", () => {
       const label = cell.querySelector(".tsk-day-label")?.textContent?.trim() ?? "";
       expect(label).toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}$/);
       expect(cell.textContent?.startsWith(label)).toBe(true);
-      expect(cell.getAttribute("aria-label")?.startsWith(label)).toBe(true);
+      // Every word shown, the count included, is in the name in the order shown (WCAG 2.5.3).
+      const count = cell.querySelector(".tsk-day-count")?.textContent ?? "";
+      expect(cell.textContent).toBe(`${label} ${count}`);
+      expect(cell.getAttribute("aria-label")?.startsWith(`${label}, ${count} task`)).toBe(true);
     }
     const monday = host.querySelector('[data-day-key="2026-11-02"].tsk-day-cell');
     expect(monday?.querySelector(".tsk-day-label")?.textContent).toBe("Mon 2");
     expect(monday?.querySelector(".tsk-day-count")?.textContent).toBe("1");
-    expect(monday?.getAttribute("aria-label")).toBe("Mon 2 Nov, 1 task");
+    expect(monday?.getAttribute("aria-label")).toBe("Mon 2, 1 task, November");
     expect(
       host.querySelector('.tsk-day-cell[data-day-key="2026-11-03"]')?.getAttribute("aria-label"),
-    ).toBe("Tue 3 Nov, 0 tasks");
+    ).toBe("Tue 3, 0 tasks, November");
   });
 
   it("renders default locale preferences when both week-info APIs are missing", async () => {

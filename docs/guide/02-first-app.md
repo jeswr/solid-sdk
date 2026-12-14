@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # 2. Your first app: a reading list
 
@@ -10,11 +11,10 @@ The complete code is
 [`tools/guide-examples/src/reading-list.ts`](../../tools/guide-examples/src/reading-list.ts),
 and its tests are in
 [`tools/guide-examples/test/reading-list.test.ts`](../../tools/guide-examples/test/reading-list.test.ts).
-Run them from the workspace root:
+Follow the [workspace setup](README.md#try-it-locally) once. From the root, run
 
 ```sh
-pnpm install
-npx turbo run test --filter=@jeswr/guide-examples
+pnpm exec turbo run test --filter=@jeswr/guide-examples
 ```
 
 ## The plan
@@ -37,6 +37,7 @@ export interface ReadingItem {
 
 export interface ReadingList {
   readonly container: string;
+  get(url: string, signal?: AbortSignal): Promise<ReadingItem | undefined>;
   list(signal?: AbortSignal): Promise<ReadingItem[]>;
   add(data: BookmarkData): Promise<ReadingItem>;
   update(item: ReadingItem, changes: Partial<BookmarkData>): Promise<ReadingItem>;
@@ -173,19 +174,22 @@ Deletes are conditional too, so you cannot delete something that changed under y
 
 ## Step 6: test it on an in-memory pod
 
-```ts
-import { createMemoryStorage } from '@jeswr/storage-client/memory';
+Run just the [adoption tests](../../tools/guide-examples/test/adoption.test.ts) after the
+initial build. Each test starts with a fresh `createMemoryStorage({ protocol })`, once
+for `solid` and once for `lws`.
 
-for (const protocol of ['solid', 'lws'] as const) {
-  const storage = createMemoryStorage({ protocol });
-  // Run the same tests against `storage` for each protocol.
-  console.log(protocol, storage.root);
-}
+```sh
+pnpm --filter @jeswr/guide-examples exec vitest run test/adoption.test.ts --reporter=verbose
 ```
 
-The memory pod enforces ETags and, in `lws` mode, picks its own URLs, so it catches the two most
-common mistakes before you ever touch a real server. The tutorial's tests also cover a conflicting
-edit and a stray non-bookmark file in the container.
+1. Open the list and save a link titled “Draft”. Change its title to “Published” and check
+   that the resource URL stayed the same and its ETag changed.
+2. Simulate a reload by calling `openReadingList(storage, list.container)` again. The new
+   list must read “Published” from the same pod. A new memory pod would be empty.
+3. Mark the original “Draft” copy as read. Its stale ETag must cause a 412, leaving the
+   published copy untouched.
+4. Use `updateWithRetry` to reapply only `{ archived: true }`. Check both `get` and `list`
+   through the reopened list. There must be one bookmark, titled “Published” and marked read.
 
 ## Step 7: connect a real pod
 

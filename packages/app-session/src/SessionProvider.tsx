@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2 (review follow-ups: pinned fetch, verified roots, cross-tab re-check,
 // pod root derived during render)
+// AUTHORED-BY Claude Opus 5.5 (cancelLogin)
 import type { Identity, LoginHint, PodAuth } from "@jeswr/pod-auth";
 import { createRecentProvidersStore, resolveLoginTarget } from "@jeswr/pod-auth/directory";
 import { sameIssuer } from "@jeswr/reactive-authentication";
@@ -49,6 +50,12 @@ export interface SessionContextValue {
   loginWithAddress(input: string, kind?: "webid" | "custom"): Promise<void>;
   loginWithIssuer(issuer: string): Promise<void>;
   loginWithAccount(webId: string): Promise<void>;
+  /**
+   * Abandon the sign-in in flight, if any: its address lookup or login is aborted, its result is
+   * ignored, and the card returns to idle with no error. It never signs anyone out. Use it when the
+   * user dismisses the sign-in UI (for example, closes a sign-in dialog) while a lookup is running.
+   */
+  cancelLogin(): void;
   /** True when the auth runtime failed to initialise; `retry` starts it again. */
   startupFailed: boolean;
   retry(): void;
@@ -446,6 +453,16 @@ export function SessionProvider({
       ),
     [runLogin],
   );
+  const cancelLogin = useCallback(() => {
+    if (!activeLogin.current) return;
+    // Invalidate the attempt first, so the abort's rejection cannot surface as an error.
+    ++generation.current;
+    activeLogin.current = null;
+    loginController.current?.abort();
+    setPending(null);
+    setError(null);
+    setIssuerChoice(undefined);
+  }, []);
   const logout = useCallback(async () => {
     loginController.current?.abort();
     ++generation.current;
@@ -506,6 +523,7 @@ export function SessionProvider({
     loginWithAddress,
     loginWithIssuer,
     loginWithAccount,
+    cancelLogin,
   };
   return (
     <SessionContext.Provider value={value}>

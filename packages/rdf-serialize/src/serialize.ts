@@ -105,7 +105,7 @@ export interface SerializeOptions {
  * ```
  */
 export function serialize(quads: readonly Quad[], options?: SerializeOptions): Promise<string> {
-  const format = options?.format ?? DEFAULT_FORMAT;
+  const format = options?.format?.split(";", 1)[0]?.trim().toLowerCase() || DEFAULT_FORMAT;
   if (format === "application/ld+json") {
     return new Promise((resolve) => resolve(serializeJsonLd(quads)));
   }
@@ -114,6 +114,12 @@ export function serialize(quads: readonly Quad[], options?: SerializeOptions): P
 
   return new Promise((resolve, reject) => {
     const safe = injectionSafe(quads);
+    if (
+      /^(?:(?:text\/)?turtle|(?:application\/)?n-?triples)$/.test(format) &&
+      safe.some((q) => q.graph.termType !== "DefaultGraph")
+    ) {
+      throw new TypeError(`${format} cannot represent a named graph. Use TriG or N-Quads.`);
+    }
     const checkedPrefixes = safePrefixes(safe, prefixes);
     // Validate even an empty input's prefixes before omitting its content-free preamble.
     if (emptyAsEmptyString && safe.length === 0) {

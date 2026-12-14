@@ -46,6 +46,12 @@ describe("isActivity", () => {
 });
 
 describe("iterateObjects", () => {
+  it("keeps a valid array when the sibling collection field is malformed", () => {
+    const payload = { type: "Collection", items: {}, orderedItems: [mastodonNote] };
+    expect([...iterateObjects(payload as GranaryAs2Object)]).toEqual([mastodonNote]);
+    expect([...iterateObjects(null as unknown as GranaryAs2Object)]).toEqual([]);
+  });
+
   it("yields a single object as one item", () => {
     const items = [...iterateObjects(mastodonNote)];
     expect(items).toHaveLength(1);

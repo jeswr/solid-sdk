@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 
+import { ensurePrivateContainerAccess, verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createPodClient } from "@jeswr/storage-client";
 import { type FamilySpace, ownerOnlyAccess } from "@jeswr/suite-groups";
 import { createCalendar, eventContainer } from "@/apps/calendar/state/repository";
@@ -15,9 +16,14 @@ export function familySpaces(
   role: "viewer" | "editor",
 ): FamilySpace[] {
   const client = () => createPodClient({ fetch: session.fetch, storage: session.storageUrl });
+  const { mode } = session;
+  // Demo sessions use the demo pod's check, as the Calendar and Tasks apps do; every other
+  // session (or a session without a mode) reads the effective policy.
   const privateAccess = async (url: string, owner: string) =>
-    owner === session.webId &&
-    ownerOnlyAccess({ ...session, storage: (await client()).storage }, url);
+    mode === "demo"
+      ? verifyPrivateDemoAccess({ ...session, mode }, url, owner)
+      : owner === session.webId &&
+        ownerOnlyAccess({ ...session, storage: (await client()).storage }, url);
   return chosen.map(
     (key): FamilySpace => ({
       key,
@@ -32,7 +38,21 @@ export function familySpaces(
           // Album membership is a reference: Photos extends the album's group access to each
           // photo's document, original and thumbnail as photos are added (album-groups.ts).
           const album = await createAlbum(
-            photoStorage(session.fetch, session.storageUrl),
+            photoStorage(session.fetch, session.storageUrl, {
+              // The album is written only into a Photos folder shown to be the owner's alone;
+              // its group access is granted on the album document afterwards. A Photos folder
+              // this write has just created is set up owner-only first, as Photos' own writes do
+              // (destinationGuard); an existing one is only verified, never rewritten.
+              verifyDestination: async (container, options) =>
+                options?.created === true
+                  ? (
+                      await ensurePrivateContainerAccess({ ...session, mode: "solid" }, container, {
+                        created: true,
+                        storage: (await client()).storage,
+                      })
+                    ).private
+                  : privateAccess(container, session.webId),
+            }),
             "Family",
             new Date().toISOString(),
           );

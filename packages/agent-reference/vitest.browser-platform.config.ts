@@ -1,8 +1,11 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09-c)
+// AUTHORED-BY Claude Opus 5.5
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { fileURLToPath } from "url";
 import { defineConfig } from "vitest/config";
+import { SUITES } from "./scripts/test-shards.mjs";
+import { DurationSequencer } from "./vitest.sequencer.js";
 
 export default defineConfig({
   resolve: {
@@ -20,7 +23,9 @@ export default defineConfig({
     ],
   },
   test: {
-    include: ["test/platform/scenarios.browser.test.ts"],
+    include: SUITES.browser.include,
+    sequence: { sequencer: DurationSequencer },
+    globalSetup: ["./vitest.shard-setup.ts"],
     environment: "node",
     testTimeout: 60_000,
   },

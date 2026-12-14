@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import type { Quad } from "@rdfjs/types";
+import type { BlankNode, Quad } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { codec, gunzip, gzip } from "./compression.js";
 import { parseN3, writeN3 } from "./rdf.js";
@@ -54,7 +54,30 @@ export async function createLocalIndex(
     return [...graphs.values()].flat();
   }
   async function snapshot() {
-    const bytes = await gzip(writeN3(quads(), "application/n-quads"));
+    // n3 scopes blank labels on each parse. Relabel once per snapshot so
+    // those prefixes never accumulate across saves or split shared nodes.
+    const labels = new Map<string, BlankNode>();
+    function relabel(term: Quad): Quad;
+    function relabel(term: Quad["subject"]): Quad["subject"];
+    function relabel(term: Quad["object"]): Quad["object"];
+    function relabel(term: Quad["object"]): Quad["object"] {
+      if (term.termType === "Quad") {
+        const subject = relabel(term.subject);
+        const object = relabel(term.object);
+        return subject === term.subject && object === term.object
+          ? term
+          : DataFactory.quad(subject, term.predicate, object, term.graph);
+      }
+      if (term.termType !== "BlankNode") return term;
+      let node = labels.get(term.value);
+      if (!node) {
+        node = DataFactory.blankNode(`b${labels.size}`);
+        labels.set(term.value, node);
+      }
+      return node;
+    }
+    const data = quads().map((q) => relabel(q));
+    const bytes = await gzip(writeN3(data, "application/n-quads"));
     check();
     return bytes;
   }

@@ -8,10 +8,12 @@ import {
   applyNotesBulk,
   bulkFailureMessage,
   bulkNeedsConnection,
+  bulkQueueable,
   type NotesBulkAction,
   notesBulkActions,
 } from "../lib/bulk";
 import type { StoredNote } from "../lib/model/store";
+import { queueErrorMessage } from "../lib/offline/change-queue";
 import { useNotesContext } from "./notes-context";
 
 type BulkFailure = {
@@ -100,6 +102,8 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
     const current = latest.current;
     const startedFor = current.session?.webId;
     const fromSelection = targets.some((note) => keys.has(note.url));
+    // Offline, moves and label changes wait on this device until the pod answers again.
+    const queueing = connection !== "online" && bulkQueueable(action.type);
     // A batch outliving its account must stop writing: check before every note's write.
     const stillSameAccount = () => {
       if (!mounted.current || latest.current.session?.webId !== startedFor)
@@ -127,6 +131,12 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
         current.colour(url, value);
       },
       prefs: current.prefs,
+      queue: queueing
+        ? (note, change) => {
+            stillSameAccount();
+            current.offlineChanges.queue([note], change);
+          }
+        : undefined,
     });
     if (!mounted.current || latest.current.session?.webId !== startedFor) {
       running.current = false;
@@ -137,6 +147,10 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
       }
       return;
     }
+    if (queueing && result.succeeded.length)
+      toast.success(
+        "Saved on this device. The change will be made in your notes when you're back online.",
+      );
     const failedAll = [...result.failed, ...carried];
     if (retrying) {
       if (scopeRef.current === startedIn) {
@@ -178,6 +192,10 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
     if (failed)
       toast.error(bulkFailureMessage(failed.failed.length, failed.total, failed.action), {
         id: failureToast,
+        // Notes with as many changes waiting as this device keeps say so.
+        description: failed.failed
+          .map(({ error }) => queueErrorMessage(error, ""))
+          .find((message) => message !== ""),
         duration: Infinity,
         action: { label: "Retry", onClick: () => retry(failed) },
       });

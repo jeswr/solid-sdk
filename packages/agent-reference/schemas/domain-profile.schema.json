@@ -977,16 +977,10 @@
                         "minItems": 1,
                         "type": "array",
                         "items": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "number"
-                            },
-                            {
-                              "type": "boolean"
-                            }
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
                           ]
                         }
                       }
@@ -1162,7 +1156,10 @@
               "type": "string",
               "const": "own-list"
             }
-          ]
+          ],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
         },
         "onUnknown": {
           "type": "string",
@@ -1462,16 +1459,10 @@
           "values": {
             "type": "array",
             "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "boolean"
-                }
+              "type": [
+                "string",
+                "number",
+                "boolean"
               ]
             }
           }
@@ -1558,16 +1549,10 @@
           "values": {
             "type": "array",
             "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "boolean"
-                }
+              "type": [
+                "string",
+                "number",
+                "boolean"
               ]
             }
           },

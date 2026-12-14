@@ -279,4 +279,56 @@ describe("sign-in dialog follow-ups", () => {
     await openSignIn();
     expect(screen.getByRole("button", { name: /Suggested by the link you opened/ })).toBeVisible();
   });
+
+  // AUTHORED-BY Claude Opus 5.5 (sst-ris3)
+  it("keeps a single main landmark while the dialog is open", async () => {
+    mount();
+    const modal = await openSignIn();
+    expect(screen.getAllByRole("main", { hidden: true })).toHaveLength(1);
+    expect(modal.querySelector("main")).toBeNull();
+    expect(modal.querySelector(".login-screen")).not.toBeNull();
+  });
+
+  it.each([
+    ["the Close button", () => fireEvent.click(screen.getByRole("button", { name: "Close" }))],
+    [
+      "Escape",
+      () =>
+        fireEvent(
+          screen.getByRole("dialog", { name: "Sign in to App Store" }),
+          new Event("cancel", { cancelable: true }),
+        ),
+    ],
+  ])("closes with %s while a sign-in is under way, abandoning it", async (_label, close) => {
+    const fake = fakePodAuth();
+    const login = deferred<typeof identity>();
+    fake.auth.login.mockReturnValue(login.promise);
+    mount(fake);
+    await openSignIn();
+    fireEvent.click(screen.getByRole("button", { name: "Home provider" }));
+    await waitFor(() => expect(fake.auth.login).toHaveBeenCalledTimes(1));
+    const signal = fake.auth.login.mock.calls[0]?.[1]?.signal;
+    expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
+    close();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(signal?.aborted).toBe(true);
+    // A late answer from the abandoned attempt neither signs in nor leaves an error behind.
+    await act(async () => login.resolve(identity));
+    expect(screen.queryByText(/Signed in as/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(fake.auth.logout).not.toHaveBeenCalled();
+    // The dialog opens again ready for a fresh attempt.
+    await openSignIn();
+    expect(screen.getByRole("button", { name: "Home provider" })).toBeEnabled();
+  });
+
+  it("Escape with nothing under way closes the dialog without touching the session", async () => {
+    const fake = mount();
+    const modal = await openSignIn();
+    const cancel = new Event("cancel", { cancelable: true });
+    fireEvent(modal, cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fake.auth.login).not.toHaveBeenCalled();
+  });
 });

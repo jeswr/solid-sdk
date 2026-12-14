@@ -174,6 +174,19 @@
               }
             },
             {
+              "kind": "field",
+              "name": "saveStatus",
+              "type": {
+                "text": "SaveStatus"
+              },
+              "privacy": "protected",
+              "default": "\"idle\"",
+              "inheritedFrom": {
+                "name": "AbstractFormElement",
+                "module": "src/components/form-base.ts"
+              }
+            },
+            {
               "kind": "method",
               "name": "mergeSaveCallback",
               "privacy": "protected",
@@ -1143,6 +1156,19 @@
               }
             },
             {
+              "kind": "field",
+              "name": "saveStatus",
+              "type": {
+                "text": "SaveStatus"
+              },
+              "privacy": "protected",
+              "default": "\"idle\"",
+              "inheritedFrom": {
+                "name": "AbstractFormElement",
+                "module": "src/components/form-base.ts"
+              }
+            },
+            {
               "kind": "method",
               "name": "valuesTransform",
               "privacy": "protected",
@@ -1751,6 +1777,15 @@
               },
               "description": "Resolver options forwarded to the §9 pre-fetch (max bytes / timeout / test stub).",
               "default": "undefined"
+            },
+            {
+              "kind": "field",
+              "name": "saveStatus",
+              "type": {
+                "text": "SaveStatus"
+              },
+              "privacy": "protected",
+              "default": "\"idle\""
             },
             {
               "kind": "method",
@@ -2771,6 +2806,16 @@
               },
               "default": "0",
               "description": "A monotonically increasing token so a stale save can't flip a newer one's state."
+            },
+            {
+              "kind": "method",
+              "name": "#resetSave",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
             },
             {
               "kind": "method",
@@ -3822,6 +3867,19 @@
               }
             },
             {
+              "kind": "field",
+              "name": "saveStatus",
+              "type": {
+                "text": "SaveStatus"
+              },
+              "privacy": "protected",
+              "default": "\"idle\"",
+              "inheritedFrom": {
+                "name": "AbstractFormElement",
+                "module": "src/components/form-base.ts"
+              }
+            },
+            {
               "kind": "method",
               "name": "valuesTransform",
               "privacy": "protected",
@@ -4577,6 +4635,30 @@
           "declaration": {
             "name": "NotFoundError",
             "module": "./errors.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "canRequestAccess",
+          "declaration": {
+            "name": "canRequestAccess",
+            "module": "./request-access.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "RequestAccessUnavailableError",
+          "declaration": {
+            "name": "RequestAccessUnavailableError",
+            "module": "./request-access.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "requestAccessAfterDenial",
+          "declaration": {
+            "name": "requestAccessAfterDenial",
+            "module": "./request-access.js"
           }
         },
         {

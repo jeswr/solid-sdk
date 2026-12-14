@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2-Astra
 import { computeFireTimes, type Reminder } from "../model/reminders";
 
 export interface LegacyReminderClaim {
@@ -9,10 +11,18 @@ export interface LegacyReminderClaim {
 export interface FiredReminderStore {
   /** Atomically record a new fire key; true only for the caller that claims it first. */
   claim(key: string, legacy?: LegacyReminderClaim): Promise<boolean>;
+  /** Deliver under an exclusive reservation, recording the URL and move keys after success. */
+  deliver?(
+    keys: readonly string[],
+    send: () => Promise<boolean>,
+    active?: () => boolean,
+  ): Promise<boolean>;
   /** Claims to merge into a recovered primary store before it accepts new claims. */
   keys?(): Promise<string[]>;
   /** Called once per scheduler tick, outside the individual claim transactions. */
   prune?(): Promise<void>;
+  /** Whether a key is recorded, without claiming it. Reads claims of an earlier key format. */
+  has?(key: string): Promise<boolean>;
 }
 
 /** Legacy keys end at the fire instant; current keys also carry the due instant. */
@@ -48,6 +58,9 @@ export function createMemoryFiredStore(): FiredReminderStore {
   return {
     async keys() {
       return [...keys.keys()];
+    },
+    async has(key) {
+      return keys.has(key);
     },
     async claim(key, legacy) {
       if (keys.has(key) || legacyClaimed(keys, legacy)) return false;
@@ -128,26 +141,146 @@ function digest(text: string): string {
   return h.map((value) => (value >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
+/** The prefix of every claim one account records, so sign-out can remove them (sst-1wq3). */
+export const accountFiredPrefix = (webId: string) => `${digest(webId)}:`;
 /**
- * Scope claims to one account and keep task URLs and titles out of storage: every key becomes a
- * digest of the WebID and the key. One account's claim never suppresses another's reminder.
- * Legacy-prefix suppression is dropped: the unscoped records it matched are purged.
+ * Scope claims to one account and keep task URLs and titles out of storage: every key becomes
+ * `<digest of the WebID>:<digest of the WebID and the key>`. One account's claim never suppresses
+ * another's reminder, and {@link clearFiredRemindersFor} removes one account's claims.
+ * A bare digest recorded before the account prefix still suppresses its reminder until it
+ * expires. Legacy-prefix suppression is dropped: the unscoped records it matched are purged.
  */
 export function createAccountFiredStore(
   inner: FiredReminderStore,
   account: () => string,
+  locks?: FiredStoreLocks,
 ): FiredReminderStore {
-  const scoped = (key: string) => digest(`${account()}\n${key}`);
-  return {
+  const hashKey = (webId: string, key: string) => digest(`${webId}\n${key}`);
+  const scoped: FiredReminderStore = {
     async claim(key) {
-      return inner.claim(scoped(key));
+      const webId = account();
+      const previous = hashKey(webId, key);
+      if (await inner.has?.(previous)) return false;
+      return inner.claim(accountFiredPrefix(webId) + previous);
     },
     ...(inner.prune ? { prune: () => inner.prune?.() as Promise<void> } : {}),
   };
+  const has = inner.has?.bind(inner);
+  if (!has) return scoped;
+  scoped.deliver = async (keys, send, active) => {
+    const webId = account();
+    const scope = accountFiredPrefix(webId);
+    const hashes = keys.map((key) => hashKey(webId, key));
+    const alreadyDelivered = async () => {
+      const missing: string[] = [];
+      for (const hash of hashes) {
+        if (!(await has(hash)) && !(await has(scope + hash))) missing.push(hash);
+      }
+      if (missing.length === hashes.length) return false;
+      // Record the new URL when the move identity already has a receipt.
+      for (const hash of missing) await inner.claim(scope + hash);
+      return true;
+    };
+    const finish = async () => {
+      if ((await alreadyDelivered()) || !(await send())) return false;
+      for (const hash of hashes) await inner.claim(scope + hash);
+      return true;
+    };
+    // Use a different name from the fallback record lock acquired inside finish.
+    if (locks) return locks.request(`tasks.reminder-delivery.${scope}`, finish);
+    if (await alreadyDelivered()) return false;
+    const reserve = async (slot: number) => {
+      for (const hash of hashes) {
+        if (!(await inner.claim(scope + digest(`attempt:${slot}:${hash}`)))) return false;
+      }
+      return true;
+    };
+    return withDeliveryReservation(reserve, finish, active);
+  };
+  return scoped;
+}
+
+/** Reserve adjacent wall-clock minutes when Web Locks are unavailable. A live sender
+ * renews ahead of the boundary. Stopping or reloading lets the next tick recover.
+ */
+async function withDeliveryReservation(
+  reserve: (slot: number) => Promise<boolean>,
+  finish: () => Promise<boolean>,
+  active?: () => boolean,
+): Promise<boolean> {
+  const minute = () => Math.floor(Date.now() / 60_000);
+  let through = minute() + 1;
+  if (!(await reserve(through - 1)) || !(await reserve(through))) return false;
+  const stop = () => clearInterval(timer);
+  const timer = setInterval(() => {
+    if (active && !active()) return stop();
+    const next = minute() + 1;
+    if (next > through) {
+      through = next;
+      void reserve(next).then((won) => {
+        if (!won) stop();
+      }, stop);
+    }
+  }, 30_000);
+  try {
+    return await finish();
+  } finally {
+    stop();
+  }
+}
+
+/**
+ * Remove one account's fired-reminder claims from the localStorage fallback and IndexedDB.
+ * Called at sign-out. Best effort: storage may be blocked, and a failure is not reported.
+ */
+export async function clearFiredRemindersFor(
+  webId: string,
+  options: {
+    storage?: LocalRecordStorage | undefined;
+    indexedDB?: IDBFactory | undefined;
+  } = {},
+): Promise<void> {
+  const prefix = accountFiredPrefix(webId);
+  try {
+    const storage = options.storage;
+    if (storage)
+      await editLocalRecord(storage, SCOPED_LOCAL_KEY, browserFiredLocks(), () => {
+        for (const name of Object.keys(storage)) {
+          if (name.startsWith(`${SCOPED_LOCAL_KEY}.claim.${prefix}`)) storage.removeItem(name);
+        }
+        const value: unknown = JSON.parse(storage.getItem(SCOPED_LOCAL_KEY) ?? "null");
+        if (value && typeof value === "object") {
+          const kept = Object.entries(value).filter(([key]) => !key.startsWith(prefix));
+          storage.setItem(SCOPED_LOCAL_KEY, JSON.stringify(Object.fromEntries(kept)));
+        }
+      });
+  } catch {
+    /* Unavailable or corrupt storage. */
+  }
+  const factory = options.indexedDB;
+  if (!factory) return;
+  try {
+    // Opening a database that does not exist creates it, and its open request waits on the
+    // event loop: an account that never claimed a reminder here has nothing to clear (sst-1wq3).
+    if (typeof factory.databases === "function") {
+      const existing = await factory.databases();
+      if (!existing.some((database) => database.name === "tasks")) return;
+    }
+    await deleteFiredKeys(factory, (key) => key.startsWith(prefix));
+  } catch {
+    /* Blocked or unavailable IndexedDB. */
+  }
 }
 
 /** Delete pre-scoping IndexedDB records (any key that is not a digest). Best effort. */
-export async function purgeUnscopedFiredReminders(indexedDB: IDBFactory): Promise<void> {
+export function purgeUnscopedFiredReminders(indexedDB: IDBFactory): Promise<void> {
+  return deleteFiredKeys(indexedDB, (key) => !HASHED.test(key));
+}
+/** Delete every record whose key is not a string or matches `remove`, then close. */
+async function deleteFiredKeys(
+  indexedDB: IDBFactory,
+  remove: (key: string) => boolean,
+): Promise<void> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("tasks");
     request.onerror = () => reject(request.error);
@@ -163,7 +296,7 @@ export async function purgeUnscopedFiredReminders(indexedDB: IDBFactory): Promis
       scan.onsuccess = () => {
         const cursor = scan.result;
         if (!cursor) return;
-        if (typeof cursor.key !== "string" || !HASHED.test(cursor.key)) cursor.delete();
+        if (typeof cursor.key !== "string" || remove(cursor.key)) cursor.delete();
         cursor.continue();
       };
     });
@@ -176,25 +309,63 @@ const LOCAL_KEY = "tasks.firedReminders";
 export const SCOPED_LOCAL_KEY = "tasks.firedReminders.v2";
 /** The unscoped record that held task URLs and titles in clear text. Dropped, never migrated. */
 export const LEGACY_LOCAL_KEY = LOCAL_KEY;
-const HASHED = /^[0-9a-f]{64}$/;
+const HASHED = /^(?:[0-9a-f]{64}:)?[0-9a-f]{64}$/;
 
 /** The part of the Web Locks API the fallback uses to serialise its writes across tabs. */
 export interface FiredStoreLocks {
   request<T>(name: string, callback: () => Promise<T>): Promise<T>;
 }
 
+export function browserFiredLocks(): FiredStoreLocks | undefined {
+  const locks = globalThis.navigator?.locks;
+  return locks && { request: (name, callback) => locks.request(name, callback) as never };
+}
+
+type LocalRecordStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** Serialize the short synchronous read/modify/write on browsers without Web Locks.
+ * Each writer announces itself in its own slot before checking for other live writers.
+ * On contention it withdraws and retries. A crashed writer's slot expires.
+ */
+async function editLocalRecord<T>(
+  storage: LocalRecordStorage,
+  name: string,
+  locks: FiredStoreLocks | undefined,
+  change: () => T,
+): Promise<T> {
+  if (locks) return locks.request(`${name}.lock`, async () => change());
+  const prefix = `${name}.writer.`;
+  for (;;) {
+    const ticket = prefix + crypto.getRandomValues(new Uint32Array(4)).join("-");
+    const now = Date.now();
+    storage.setItem(ticket, String(now + 5_000));
+    try {
+      let busy = false;
+      for (const other of Object.keys(storage)) {
+        if (!other.startsWith(prefix) || other === ticket) continue;
+        if (Number(storage.getItem(other)) > now) busy = true;
+        else storage.removeItem(other);
+      }
+      if (!busy) return change();
+    } finally {
+      storage.removeItem(ticket);
+    }
+    // Jitter the back-off so two tabs that collided do not retry in lockstep.
+    await new Promise<void>((resolve) => setTimeout(resolve, 25 + Math.random() * 25));
+  }
+}
+
 /**
  * Reload-safe fallback. IndexedDB remains the cross-tab atomic authority when available.
- * The record is one JSON value, so each read-modify-write runs under a Web Lock where the
- * browser has one: without it, two tabs writing together can drop each other's keys
- * (int10 584-5).
+ * Each new claim has its own record. Claims, retention and sign-out share a short write lock.
  */
 export function createLocalStorageFiredStore(
   storage: Storage,
   localKey = LOCAL_KEY,
   locks?: FiredStoreLocks,
 ): FiredReminderStore {
-  function read(): Map<string, number> {
+  const prefix = `${localKey}.claim.`;
+  function readGroup(): Map<string, number> {
     const value: unknown = JSON.parse(storage.getItem(localKey) ?? "{}");
     return new Map(
       Object.entries(value && typeof value === "object" ? value : {}).filter(
@@ -203,28 +374,52 @@ export function createLocalStorageFiredStore(
       ),
     );
   }
-  function write(keys: Map<string, number>) {
-    storage.setItem(localKey, JSON.stringify(Object.fromEntries(keys)));
+  function claimTime(key: string): number {
+    const raw = storage.getItem(prefix + key);
+    const at = raw?.trim() ? Number(raw) : Number.NaN;
+    return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
   }
-  const exclusive = async <T>(change: () => T): Promise<T> =>
-    locks ? locks.request(`${localKey}.lock`, async () => change()) : change();
+  function individualClaims(): [string, number][] {
+    return Object.keys(storage)
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => name.slice(prefix.length))
+      .map((key) => [key, claimTime(key)]);
+  }
   return {
     async keys() {
-      return [...read().keys()];
+      return [
+        ...new Set([
+          ...readGroup().keys(),
+          ...individualClaims()
+            .filter(([, at]) => Number.isFinite(at))
+            .map(([key]) => key),
+        ]),
+      ];
+    },
+    async has(key) {
+      return Number.isFinite(claimTime(key)) || readGroup().has(key);
     },
     claim: (key, legacy) =>
-      exclusive(() => {
-        const keys = read();
-        if (keys.has(key) || legacyClaimed(keys, legacy)) return false;
-        keys.set(key, Date.now());
-        write(keys);
+      editLocalRecord(storage, localKey, locks, () => {
+        const group = readGroup();
+        if (group.has(key) || Number.isFinite(claimTime(key))) return false;
+        if (legacy && legacyClaimed(new Map([...group, ...individualClaims()]), legacy))
+          return false;
+        // Never replace another writer's claims, even if a suspended tab resumes after
+        // its writer slot expires. Older grouped records remain authoritative.
+        storage.setItem(prefix + key, String(Date.now()));
         return true;
       }),
     prune: () =>
-      exclusive(() => {
-        const keys = read();
-        for (const [key, at] of keys) if (at < Date.now() - RETENTION) keys.delete(key);
-        write(keys);
+      editLocalRecord(storage, localKey, locks, () => {
+        const cutoff = Date.now() - RETENTION;
+        for (const [key, at] of individualClaims()) {
+          if (at < cutoff) storage.removeItem(prefix + key);
+        }
+        const group = readGroup();
+        const kept = [...group].filter(([, at]) => at >= cutoff);
+        if (kept.length < group.size)
+          storage.setItem(localKey, JSON.stringify(Object.fromEntries(kept)));
       }),
   };
 }
@@ -343,5 +538,16 @@ export function createIndexedDbFiredStore(indexedDB: IDBFactory): FiredReminderS
         }),
     );
   }
-  return { claim, prune };
+  async function has(key: string): Promise<boolean> {
+    if (known.has(key)) return true;
+    return withDb(
+      (database) =>
+        new Promise((resolve, reject) => {
+          const request = database.transaction(STORE).objectStore(STORE).get(key);
+          request.onsuccess = () => resolve(request.result !== undefined);
+          request.onerror = () => reject(request.error);
+        }),
+    );
+  }
+  return { claim, prune, has };
 }

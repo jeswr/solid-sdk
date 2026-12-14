@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import type { StoredTask } from "../model/store";
 import { planCompletion, type TaskDetails, type TaskItem, taskDetails } from "../model/task";
 import { shortDayLabel } from "./days";
@@ -23,9 +24,13 @@ export function planSkip(
     (task) => task.state === "closed" && task.derivedFrom === stored.task.id,
   ).length;
   const plan = planCompletion(previous, stored.task.id, now, completed);
+  const original = structuredClone(plan.original);
+  // Skipping the final counted occurrence ends the series, but nothing was completed: no
+  // completion time is recorded for it (int10 533-4).
+  if (!plan.copy) delete original.endedAt;
   return {
     kind: plan.copy ? "advance" : "close",
-    original: structuredClone(plan.original),
+    original,
     previous: structuredClone(previous),
   };
 }

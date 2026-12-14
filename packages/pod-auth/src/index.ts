@@ -38,6 +38,7 @@ export { ResourceGrantError, withinResourceGrants } from "./grants.js";
 export type {
   AuthEvent,
   AuthEventType,
+  AuthorizationRequestContext,
   CidSubject,
   FetchAccount,
   FetchForOptions,

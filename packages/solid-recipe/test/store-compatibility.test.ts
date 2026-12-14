@@ -13,6 +13,14 @@ vi.mock("@jeswr/pod-access", async (original) => ({
 }));
 const OWNER = "https://pod.example/profile#me";
 const data = { name: "Soup", ingredients: ["2 eggs"], instructions: ["Mix"] };
+it.each(["create", "update"])("keeps oversized recipes out of the store on %s", async (op) => {
+  const { store, good } = await setup();
+  const large = { ...data, description: "é".repeat(524288) };
+  await expect(op === "create" ? store.create(large) : store.update(good, large)).rejects.toThrow(
+    RangeError,
+  );
+  expect((await store.list()).recipes.map((record) => record.data.name)).toEqual(["Soup"]);
+});
 async function setup(protocol: "solid" | "lws" = "solid") {
   const storage = createMemoryStorage({ root: "https://pod.example/", protocol });
   const recipes = await storage.create(storage.root, null, { kind: "container", name: "recipes" });

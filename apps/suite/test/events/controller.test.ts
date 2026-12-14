@@ -254,3 +254,30 @@ it("confirms a saved invitation whose registration warning has no listener", asy
   await controller.settled();
   expect(controller.snapshot()).toMatchObject({ saving: 0, error: false });
 });
+it("reshares from the confirmed version behind queued edits and reports failures (sst-9j7g)", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const edit = deferred<Invitation>();
+  repository.update.mockReturnValueOnce(edit.promise);
+  controller.save({ ...event, name: "Dinner" }, [], event);
+  const confirmed = { ...event, name: "Dinner", etag: '"two"' };
+  const shared = { ...confirmed, etag: '"two"' };
+  repository.reshare.mockResolvedValueOnce(shared);
+  const done = controller.reshare(event);
+  expect(controller.snapshot().saving).toBe(2);
+  expect(repository.reshare).not.toHaveBeenCalled();
+  edit.resolve(confirmed);
+  await expect(done).resolves.toBe(true);
+  expect(repository.reshare).toHaveBeenCalledWith(confirmed);
+  const error = new Error("refused");
+  repository.reshare.mockRejectedValueOnce(error);
+  await expect(controller.reshare(event)).resolves.toBe(false);
+  expect(failure).toHaveBeenCalledWith(error);
+  expect(controller.snapshot().saving).toBe(0);
+});
+it("reshares a supplied invitation before the initial list has returned (sst-9j7g)", async () => {
+  const { repository, controller } = fixture();
+  repository.reshare.mockResolvedValueOnce(event);
+  await expect(controller.reshare(event)).resolves.toBe(true);
+  expect(repository.reshare).toHaveBeenCalledWith(event);
+});

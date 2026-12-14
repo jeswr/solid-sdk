@@ -2,7 +2,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
-import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
   createGuardedFetch,
@@ -11,20 +12,28 @@ import {
   SsrfError,
 } from "@jeswr/guarded-fetch";
 import { readContainerMembers } from "@jeswr/ldp-container";
+import type { AcpDialect } from "@jeswr/pod-access";
 import { createNotify, roomInvitation } from "@jeswr/pod-access/notify";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import {
   createPodClient,
+  isAuxiliaryResource,
   type PodClient,
   type StorageClient,
   StorageError,
+  type WriteResult,
 } from "@jeswr/storage-client";
+import { isExactChildUrl } from "@jeswr/storage-client/helpers";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import {
+  checkEventRoot,
   closeReplies,
+  eventStorage,
+  preflightAccess,
   publishAccess,
   revokeAccess,
   sealNewResource,
+  sharing,
   withdrawReplyRead,
 } from "./access.js";
 import {
@@ -42,6 +51,51 @@ import {
 } from "./model.js";
 import type { Reply } from "./summary.js";
 
+const INVITATION_BYTES = 2 * 1024 * 1024;
+const REPLY_BYTES = 64 * 1024;
+
+function boundedBody(body: string, maxBytes: number) {
+  if (new TextEncoder().encode(body).byteLength > maxBytes)
+    throw new RangeError(`Document exceeds the ${maxBytes / 1024} KiB limit`);
+  return body;
+}
+async function prepareInvitation(url: string, data: EventData) {
+  const graph = entities.Event.build(url, data);
+  const body = boundedBody(await entities.Event.storeToTurtle(graph), INVITATION_BYTES);
+  return { graph, body };
+}
+
+type Publication = WriteResult & { graph: ReturnType<typeof entities.Event.build> };
+
+function strongEtag(etag: string | null): etag is string {
+  return etag !== null && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag);
+}
+
+async function publishedSnapshot(storage: StorageClient, url: string, publication: Publication) {
+  let etag = publication.etag;
+  if (publication.etagSource !== "response" || !strongEtag(etag)) {
+    // HEAD may already reflect another writer. Check the complete RDF document,
+    // including any triples outside the Event model.
+    const signal = AbortSignal.timeout(12_000);
+    const stored = await storage.read(url, {
+      accept: "text/turtle, application/ld+json;q=0.9",
+      headers: { "Cache-Control": "no-cache" },
+      maxBytes: INVITATION_BYTES,
+      signal,
+    });
+    const observed = await parseRdf(stored.body ?? "", stored.contentType, {
+      baseIRI: url,
+      maxBytes: INVITATION_BYTES,
+      maxQuads: 10_000,
+      signal,
+    });
+    if (!strongEtag(stored.etag) || !publication.graph.equals(observed)) return;
+    etag = stored.etag;
+  }
+  // The caller may still be editing its input. Restore from the graph we actually sent.
+  return { etag, event: entities.Event.parse(url, publication.graph) };
+}
+
 export interface Invitation extends EventData {
   url: string;
   etag: string | null;
@@ -54,9 +108,8 @@ export interface CreatedInvitation extends Invitation {
 }
 /** A failed publication. Access was widened only after the state was committed, and has been
  * revoked and re-read; `sharingWithdrawn` is false only when that confirmation itself failed.
- * `draftRestored` is false when the private draft state could not be written back: the stored
- * state is then still `published` with no audience, and `reshare` (or a fresh publish after a
- * fix) shares it again.
+ * When `draftRestored` is false, reload to see whether the invitation is still published
+ * or has been changed by another writer.
  * `operation` is `reshare` when sharing a published invitation again failed: no draft restore is
  * attempted then (`draftRestored` is always false) and the stored invitation is left as it is. */
 export class PublicationError extends Error {
@@ -90,13 +143,17 @@ function publicationMessage(withdrawn: boolean, restored: boolean): string {
   if (withdrawn && restored)
     return "Couldn't publish the invitation. Sharing was withdrawn and it is a private draft.";
   if (withdrawn)
-    return "Couldn't publish the invitation. Sharing was withdrawn, but it couldn't be set back to a private draft, so it is still marked published although nobody can open it. Share it again, or try later.";
+    return "Couldn't publish the invitation. Sharing was withdrawn. Reload to check if the invitation is still marked published.";
   return `Couldn't publish the invitation, and couldn't confirm that sharing was withdrawn.${restored ? "" : " It also couldn't be set back to a private draft."} Check its sharing settings.`;
 }
 export interface EventsRepositoryOptions {
   fetch: typeof globalThis.fetch;
   storageRoot: string;
   owner: string;
+  /** Trusted client for this account and storage root. Skips discovery outside demo mode. */
+  storage?: StorageClient;
+  /** From trusted deployment configuration only. Events supports CSS ACP. */
+  acpDialect?: AcpDialect;
   /** Explicit non-enforcing in-browser fixture; never enable for real storage. */
   demo?: boolean;
   onInvalidInvitation?: () => void;
@@ -117,7 +174,7 @@ export async function readInvitation(
 }
 export function publicEventFetch(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
   return refuseRedirects(
-    createGuardedFetch({ fetch, maxBytes: 2 * 1024 * 1024, timeoutMs: 12000 }),
+    createGuardedFetch({ fetch, maxBytes: INVITATION_BYTES, timeoutMs: 12000 }),
   );
 }
 
@@ -187,7 +244,7 @@ export async function readReplies(
   async function read(url: string, index: number) {
     try {
       assertWithinPodScope(container, url, { allowRoot: false });
-      const result = await fetchRdf(url, { fetch: transport, maxBytes: 64 * 1024 });
+      const result = await fetchRdf(url, { fetch: transport, maxBytes: REPLY_BYTES });
       // A POST Slug is a hint: the document URL and RDF subject may differ.
       // Discover subjects only; every field and type is read by the generated parser.
       const subjects = new Set(
@@ -268,7 +325,7 @@ export async function appendRsvp(
     method: "POST",
     redirect: "error",
     headers: { "content-type": "text/turtle", slug: `${encodeURIComponent(id)}.ttl` },
-    body: await entities.Rsvp.serialize(url, safeReply),
+    body: boundedBody(await entities.Rsvp.serialize(url, safeReply), REPLY_BYTES),
   });
   if (!response.ok) throw new Error("Couldn't send your reply");
   const location = response.headers.get("location");
@@ -288,21 +345,23 @@ export async function appendRsvp(
 }
 
 export function createEventsRepository(options: EventsRepositoryOptions) {
-  const { owner } = options;
+  const { owner, acpDialect, storageRoot, demo } = options;
   eventDocumentUrl(owner);
-  const fetch = createPodScopedFetch(options.storageRoot, { fetch: options.fetch });
-  const base = assertWithinPodScope(
-    options.storageRoot,
-    new URL("events/", options.storageRoot).href,
-  );
+  const fetch = createPodScopedFetch(storageRoot, { fetch: options.fetch });
+  const base = assertWithinPodScope(storageRoot, new URL("events/", storageRoot).href);
+  const supplied = demo ? undefined : options.storage;
+  if (supplied && supplied.root !== new URL(storageRoot).href)
+    throw new TypeError("The supplied client must use the invitation storage root");
+  let model = supplied?.features.accessControl.detail.model;
   let client: Promise<Pick<PodClient, "storage" | "features">> | undefined;
-  const getClient = () =>
+  const discover = () =>
     (client ??= (async () => {
-      if (!options.demo) return createPodClient({ fetch, storage: options.storageRoot });
-      const response = await fetch(options.storageRoot, { method: "HEAD", redirect: "error" });
+      if (supplied) return { storage: supplied, features: supplied.features };
+      if (!demo) return createPodClient({ fetch, storage: storageRoot });
+      const response = await fetch(storageRoot, { method: "HEAD", redirect: "error" });
       if (response.headers.get("x-solid-demo-access-control") !== "none")
         throw new Error("The demo adapter requires the in-browser fixture");
-      const initial = createSolidBackend({ fetch, root: options.storageRoot });
+      const initial = createSolidBackend({ fetch, root: storageRoot });
       const features = {
         ...initial.features,
         accessControl: {
@@ -312,16 +371,23 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         },
       };
       return {
-        storage: createSolidBackend({ fetch, root: options.storageRoot, features }),
+        storage: createSolidBackend({ fetch, root: storageRoot, features }),
         features,
       };
     })().catch((error: unknown) => {
       client = undefined;
       throw error;
     }));
+  async function getClient() {
+    const { storage, features } = await discover();
+    const current = sharing(storage, acpDialect).model();
+    model ??= current;
+    if (current !== model) throw new Error("The invitation storage access model changed");
+    return { storage: eventStorage(storage), features };
+  }
   const session = {
     fetch,
-    storageUrl: options.storageRoot,
+    storageUrl: storageRoot,
     webId: owner,
     mode: "solid",
   };
@@ -338,11 +404,21 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       exists = false;
     }
     if (exists) {
-      await sealNewResource(storage, session, expected, { created: false });
+      await sealNewResource(storage, session, expected, { created: false, acpDialect });
       return expected;
     }
     const created = await storage.create(parent, null, { name, kind: "container" });
-    await sealNewResource(storage, session, created.url, { created: true });
+    // Only the per-event folder is a server-chosen identifier. All other
+    // folder names are part of the invitation layout used by readers.
+    if (
+      created.url !== expected &&
+      (parent !== base ||
+        !created.url.endsWith("/") ||
+        !isExactChildUrl(base, created.url) ||
+        isAuxiliaryResource(created.url))
+    )
+      throw new Error("The pod changed a required invitation folder name");
+    await sealNewResource(storage, session, created.url, { created: true, acpDialect });
     return created.url;
   }
   /** Create a Turtle document whose subject is the location the server assigned. A Solid pod
@@ -355,13 +431,40 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     serialize: (url: string) => Promise<string>,
   ): Promise<{ url: string; etag: string | null }> {
     const derived = new URL(name, parent).href;
-    const created = await storage.create(parent, await serialize(derived), {
+    const staged = sharing(storage, acpDialect).model() === "acp";
+    const content = await serialize(derived);
+    const created = await storage.create(parent, staged ? "" : content, {
       name,
       contentType: "text/turtle",
     });
     const url = assertWithinPodScope(parent, created.url, { allowRoot: false });
-    if (new URL(url).hash || new URL(url).search || url.endsWith("/"))
+    if (
+      new URL(url).hash ||
+      new URL(url).search ||
+      url.endsWith("/") ||
+      new URL(".", url).href !== parent ||
+      isAuxiliaryResource(url)
+    )
       throw new Error("The pod returned an invalid document location");
+    if (staged) {
+      // Additive inheritance alone does not prove a new file private. Verify
+      // the actual document before sending invitation or invitee details.
+      let etag = created.etagSource === "response" ? created.etag : null;
+      if (!strongEtag(etag)) {
+        const empty = await storage.read(url, { maxBytes: 1 });
+        if ((await empty.bytes()).length || !strongEtag(empty.etag))
+          throw new Error("Cannot confirm an empty invitation document and its version");
+        etag = empty.etag;
+      }
+      try {
+        const body = url === derived ? content : await serialize(url);
+        await sealNewResource(storage, session, url, { created: true, acpDialect });
+        return await storage.write(url, body, { contentType: "text/turtle", ifMatch: etag });
+      } catch (error) {
+        await storage.delete(url, { ifMatch: etag }).catch(() => undefined);
+        throw error;
+      }
+    }
     if (url === derived) return { url, etag: created.etag };
     const version = created.etag ?? (await storage.head(url)).etag;
     if (!version) throw new Error("A version is required to finish saving");
@@ -388,42 +491,88 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       return "This invitation is saved, but it couldn't be added to your private Type Index, so other apps may not find it.";
     }
   }
-  /** Widen access only after the published state is committed. Any failure from here on revokes
-   * the audience's grants, confirms by re-reading them, restores a private draft and fails closed. */
+  /** Widen access only after publication. On failure try to revoke and confirm the audience's
+   * grants are gone, then restore the draft if we can verify the published version. */
   async function widen(
     storage: StorageClient,
     url: string,
     data: EventData,
     invitees: readonly InviteeData[],
     after: () => Promise<void>,
-    restoreDraft = true,
+    publication?: Publication,
   ): Promise<void> {
     try {
-      await publishAccess(storage, url, data, invitees);
+      await publishAccess(storage, url, data, invitees, acpDialect);
       await after();
     } catch (cause) {
       let withdrawn = true;
       try {
-        await revokeAccess(storage, url, data, invitees);
+        await revokeAccess(storage, url, data, invitees, acpDialect);
       } catch {
         withdrawn = false;
       }
-      // A reshare only repairs access: it never rewrites the stored document.
-      let restored = restoreDraft;
-      try {
-        if (!restoreDraft) throw new Error("The stored document is left as it is");
-        const head = await storage.head(url);
-        if (!head.etag) throw new Error("No version to restore");
-        await storage.write(
-          url,
-          await entities.Event.serialize(url, { ...data, publication: "draft" }),
-          { contentType: "text/turtle", ifMatch: head.etag },
-        );
-      } catch {
-        restored = false;
+      // A reshare has no publication write to undo.
+      let restored = false;
+      if (publication) {
+        try {
+          const snapshot = await publishedSnapshot(storage, url, publication);
+          if (snapshot?.event) {
+            const { body } = await prepareInvitation(url, {
+              ...snapshot.event,
+              publication: "draft",
+            });
+            await storage.write(url, body, {
+              contentType: "text/turtle",
+              ifMatch: snapshot.etag,
+            });
+            restored = true;
+          }
+        } catch {
+          // Report the failed conditional restore alongside the original failure.
+        }
       }
-      throw new PublicationError(withdrawn, cause, restored, restoreDraft ? "publish" : "reshare");
+      throw new PublicationError(
+        withdrawn,
+        cause,
+        restored,
+        publication === undefined ? "reshare" : "publish",
+      );
     }
+  }
+  async function readFolder(folder: string): Promise<Invitation | undefined> {
+    try {
+      return await readInvitation(fetch, new URL("index.ttl", folder).href);
+    } catch (error) {
+      if (!(error instanceof RdfFetchError) || error.status !== 404) throw error;
+    }
+    // Servers may choose a different name. An invitation folder has one document.
+    const children = await readContainerMembers(fetch, folder, { scope: folder });
+    const files = children?.filter(
+      ({ url }) => !url.endsWith("/") && !url.endsWith(".acl") && !url.endsWith(".acr"),
+    );
+    if (!files?.[0]) return undefined;
+    if (files.length !== 1) throw new Error("Ambiguous invitation folder");
+    return readInvitation(fetch, files[0].url);
+  }
+  async function readInvitees(eventUrl: string, storage: StorageClient): Promise<InviteeData[]> {
+    const container = assertWithinPodScope(base, new URL("invitees/", eventUrl).href);
+    const verify =
+      model === "acp"
+        ? (url: string) => sealNewResource(storage, session, url, { created: false, acpDialect })
+        : undefined;
+    await verify?.(container);
+    const members = await readContainerMembers(fetch, container, { scope: base });
+    if (!members) return [];
+    const result: InviteeData[] = [];
+    for (const { url } of members) {
+      if (url.endsWith(".ttl")) {
+        await verify?.(url);
+        const read = await fetchRdf(url, { fetch });
+        const guest = entities.Invitee.parse(url, read.dataset);
+        if (guest?.event === entities.Event.subject(eventUrl)) result.push(guest);
+      }
+    }
+    return result;
   }
   return {
     base,
@@ -434,9 +583,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       for (const { url: folder } of members) {
         if (folder.endsWith("/")) {
           try {
-            events.push(await readInvitation(fetch, new URL("index.ttl", folder).href));
-          } catch (e) {
-            if (!(e instanceof RdfFetchError) || e.status !== 404) options.onInvalidInvitation?.();
+            const event = await readFolder(folder);
+            if (event) events.push(event);
+          } catch {
+            options.onInvalidInvitation?.();
           }
         }
       }
@@ -447,6 +597,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       invitees: readonly InviteeData[] = [],
       id: string = crypto.randomUUID(),
     ): Promise<CreatedInvitation> {
+      // Keep publication and the subsequent widening on one audience even
+      // if the caller continues editing the form while requests are pending.
+      data = { ...data };
+      invitees = invitees.map((guest) => ({ ...guest }));
       // A link holder never reads raw replies, so a link invitation has no guest list.
       if (data.guestListVisible && !guestListAvailable(data))
         data = { ...data, guestListVisible: false };
@@ -454,19 +608,22 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       if (data.organizer !== owner)
         throw new TypeError("The organiser must be the signed-in account");
       const { storage, features } = await getClient();
-      if (storage.protocol !== "solid")
-        throw new Error("This invitation layout currently needs a Solid pod");
+      await checkEventRoot(storage, session, acpDialect);
       // Each container is sealed when created here and otherwise only verified owner-only, so
       // invitation content is never written under public inheritance.
-      await container(storage, options.storageRoot, "events");
+      await container(storage, storageRoot, "events");
       const folder = await container(storage, base, id);
       await container(storage, folder, "rsvps");
       const guests = await container(storage, folder, "invitees");
       const draft = { ...data, publication: "draft" as const };
-      const created = await createDocument(storage, folder, "index.ttl", (url) =>
-        entities.Event.serialize(url, draft),
+      const created = await createDocument(
+        storage,
+        folder,
+        "index.ttl",
+        async (url) => (await prepareInvitation(url, draft)).body,
       );
-      await sealNewResource(storage, session, created.url, { created: true });
+      if (storage.features.accessControl.detail.model === "wac")
+        await sealNewResource(storage, session, created.url, { created: true });
       const savedInvitees = invitees.map((i) => ({
         ...i,
         event: entities.Event.subject(created.url),
@@ -479,17 +636,26 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       }
       const registrationWarning = await register(storage, features, created.url);
       if (data.publication === "published") {
+        await preflightAccess(storage, session, created.url, draft, acpDialect, savedInvitees);
         // Commit the published state first; widen access only afterwards, and revoke on failure.
         const current = created.etag ? created : await storage.head(created.url);
         if (!current.etag) throw new Error("A version is required to publish");
-        await storage.write(created.url, await entities.Event.serialize(created.url, data), {
+        const { body, graph } = await prepareInvitation(created.url, data);
+        const published = await storage.write(created.url, body, {
           contentType: "text/turtle",
           ifMatch: current.etag,
         });
         let result: Invitation | undefined;
-        await widen(storage, created.url, data, savedInvitees, async () => {
-          result = await readInvitation(fetch, created.url);
-        });
+        await widen(
+          storage,
+          created.url,
+          data,
+          savedInvitees,
+          async () => {
+            result = await readInvitation(fetch, created.url);
+          },
+          { ...published, graph },
+        );
         return { ...(result as Invitation), ...(registrationWarning && { registrationWarning }) };
       }
       return {
@@ -501,9 +667,12 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     async registerInTypeIndex(event: Invitation): Promise<string | undefined> {
       assertWithinPodScope(base, event.url);
       const { storage, features } = await getClient();
+      await checkEventRoot(storage, session, acpDialect);
       return register(storage, features, event.url);
     },
     async update(existing: Invitation, data: EventData): Promise<Invitation> {
+      data = { ...data };
+      existing = { ...existing };
       validateEvent(data);
       assertWithinPodScope(base, existing.url);
       if (data.organizer !== owner || existing.organizer !== owner)
@@ -524,15 +693,24 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
           method: "PUT",
           status: 412,
         });
+      const { body, graph } = await prepareInvitation(existing.url, data);
       const publishing = existing.publication === "draft" && data.publication === "published";
-      const invitees = publishing ? await this.invitees(existing) : [];
+      const invitees = publishing ? await readInvitees(existing.url, storage) : [];
+      await preflightAccess(
+        storage,
+        session,
+        existing.url,
+        existing,
+        acpDialect,
+        publishing ? invitees : undefined,
+      );
       // Narrowing is safe before the commit: close replies, and withdraw any public guest-list
       // Read an earlier version granted on a link invitation.
       if (data.eventStatus !== EVENT_STATUS.scheduled && existing.publication === "published")
-        await closeReplies(storage, existing.url, owner);
+        await closeReplies(storage, existing.url, owner, acpDialect);
       if (existing.publication === "published" && existing.visibility === "link")
-        await withdrawReplyRead(storage, existing.url, data);
-      await storage.write(existing.url, await entities.Event.serialize(existing.url, data), {
+        await withdrawReplyRead(storage, existing.url, data, acpDialect);
+      const published = await storage.write(existing.url, body, {
         contentType: "text/turtle",
         ifMatch: existing.etag,
       });
@@ -540,18 +718,26 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       // Append after the first close and finished before the write. Close again now that the
       // new status is committed (a reshare that reads after the write revokes by itself).
       if (data.eventStatus !== EVENT_STATUS.scheduled && existing.publication === "published")
-        await closeReplies(storage, existing.url, owner);
+        await closeReplies(storage, existing.url, owner, acpDialect);
       if (!publishing) return readInvitation(fetch, existing.url);
       // The published state is committed; widen access only now and revoke on any failure.
       let result: Invitation | undefined;
-      await widen(storage, existing.url, data, invitees, async () => {
-        result = await readInvitation(fetch, existing.url);
-      });
+      await widen(
+        storage,
+        existing.url,
+        data,
+        invitees,
+        async () => {
+          result = await readInvitation(fetch, existing.url);
+        },
+        { ...published, graph },
+      );
       return result as Invitation;
     },
     /** Share a published invitation again, e.g. after a failed publication could not restore its
      * private draft state. Explicit and organiser-only: an edit never widens a published invitation. */
     async reshare(existing: Invitation): Promise<Invitation> {
+      existing = { ...existing };
       assertWithinPodScope(base, existing.url);
       if (existing.organizer !== owner)
         throw new TypeError("Only the organiser can share this invitation");
@@ -572,41 +758,22 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         throw new TypeError("Only the organiser can share this invitation");
       if (stored.publication !== "published")
         throw new Error("Only a published invitation can be shared again");
-      const invitees = await this.invitees(stored);
+      const invitees = await readInvitees(stored.url, storage);
+      await preflightAccess(storage, session, stored.url, stored, acpDialect, invitees);
       let result: Invitation | undefined;
-      await widen(
-        storage,
-        stored.url,
-        stored,
-        invitees,
-        async () => {
-          const again = await readInvitation(fresh, stored.url);
-          if (again.etag !== stored.etag || again.publication !== "published")
-            throw new StorageError("precondition-failed", {
-              url: stored.url,
-              method: "PUT",
-              status: 412,
-            });
-          result = again;
-        },
-        false,
-      );
+      await widen(storage, stored.url, stored, invitees, async () => {
+        const again = await readInvitation(fresh, stored.url);
+        if (again.etag !== stored.etag || again.publication !== "published")
+          throw new StorageError("precondition-failed", {
+            url: stored.url,
+            method: "PUT",
+            status: 412,
+          });
+        result = again;
+      });
       return result as Invitation;
     },
-    async invitees(event: Invitation): Promise<InviteeData[]> {
-      const container = new URL("invitees/", event.url).href;
-      const members = await readContainerMembers(fetch, container, { scope: base });
-      if (!members) return [];
-      const result: InviteeData[] = [];
-      for (const { url } of members) {
-        if (url.endsWith(".ttl")) {
-          const read = await fetchRdf(url, { fetch });
-          const guest = entities.Invitee.parse(url, read.dataset);
-          if (guest?.event === entities.Event.subject(event.url)) result.push(guest);
-        }
-      }
-      return result;
-    },
+    invitees: async (event: Invitation) => readInvitees(event.url, (await getClient()).storage),
     async notify(event: Invitation, webIds: readonly string[]) {
       const notify = createNotify({ fetch: options.fetch, webId: owner });
       return Promise.all(

@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import type { EvidenceItem } from "../core/types.js";
 import { verifyStatement } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
@@ -16,8 +17,8 @@ const addressSchema = z.strictObject({
   subject: z.string().url(),
   recordId: z.string(),
   address: z.string().url(),
-  issuedAt: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  issuedAt: isoDateTime(),
+  validUntil: isoDateTime(),
 });
 export class OriginHostedVerifier {
   private readonly observed = new Map<string, SuiteValuesNode>();

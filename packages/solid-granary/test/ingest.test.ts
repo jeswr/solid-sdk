@@ -18,6 +18,38 @@ function recordingFetch(status = 201) {
 const CONTAINER = "https://alice.pod.example/imports/granary/";
 
 describe("ingestGranary", () => {
+  it.each([201, 409])("discards a %s write response body", async (status) => {
+    const cancel = vi.fn();
+    const result = await ingestGranary(mastodonNote, {
+      container: CONTAINER,
+      writeFetch: async () => new Response(new ReadableStream({ cancel }), { status }),
+    });
+    expect(result.items).toMatchObject([{ status, written: status === 201 }]);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+  it("keeps distinct authors and dates for unlinked posts with the same text", async () => {
+    const one = {
+      type: "Note",
+      content: "Hello",
+      attributedTo: "https://forum.example/a",
+      published: "2026-01-01",
+    };
+    const items = [
+      one,
+      { ...one, attributedTo: "https://forum.example/b" },
+      { ...one, published: "2026-01-02" },
+    ];
+    const run = async () => {
+      const { fetchFn, calls } = recordingFetch();
+      await ingestGranary({ items }, { writeFetch: fetchFn, container: CONTAINER });
+      expect(new Set(calls.map((c) => c.url)).size).toBe(3);
+      return calls.map((c) => c.url);
+    };
+    const original = await run();
+    items.reverse();
+    expect(await run()).toEqual(original.reverse());
+  });
+
   it("writes a single AS2 object as one Turtle resource under the container", async () => {
     const { fetchFn, calls } = recordingFetch();
     const result = await ingestGranary(mastodonNote, {
@@ -358,14 +390,13 @@ describe("ingestGranary", () => {
       let n = 0;
       const fetchFn = vi.fn(async () => {
         n++;
-        return new Response(null, { status: n === 1 ? 201 : 500 });
+        return new Response(null, { status: n === 1 ? 500 : 201 });
       }) as unknown as typeof globalThis.fetch;
       const result = await ingestGranary(rssFeed, { writeFetch: fetchFn, container: CONTAINER });
-      expect(result.written).toBe(1);
+      expect(result.written).toBe(0);
       expect(result.failed).toBe(1);
-      expect(result.items[1]?.status).toBe(500);
-      // stopped — only two attempts despite a 2-item feed where item 2 failed
-      expect((fetchFn as unknown as { mock: { calls: unknown[] } }).mock.calls).toHaveLength(2);
+      expect(result.items[0]?.status).toBe(500);
+      expect(fetchFn).toHaveBeenCalledOnce();
     });
 
     it("continueOnError: records failures and keeps going", async () => {
@@ -392,6 +423,7 @@ describe("ingestGranary", () => {
         ingestGranary(mastodonNote, { writeFetch: fetchFn, container: CONTAINER }),
       ).rejects.toMatchObject({
         message: expect.stringContaining("write failed at item 0"),
+        result: { total: 1, written: 0, failed: 1, items: [{ index: 0, written: false }] },
       });
     });
 

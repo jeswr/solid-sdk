@@ -3,9 +3,9 @@ import { WebIdRequestCancelledError } from "./WebIdRequestCancelledError.js";
 const onlyOnce = { once: true };
 const searchString = "YOUR_USERNAME";
 const html = `
-<dialog>
+<dialog aria-labelledby="picker-title">
     <fieldset>
-        <legend>
+        <legend id="picker-title">
             <slot name="legend">WebID required</slot>
         </legend>
         <p>
@@ -45,6 +45,7 @@ export class WebIdPicker extends HTMLElement {
 
   /** @ignore */
   connectedCallback() {
+    if (this.#dialog) return;
     const template = this.ownerDocument.createElement("template");
     template.innerHTML = html;
 

@@ -10,34 +10,30 @@
 import { isEmergencySymptomType, type SymptomType, SYMPTOM_TYPES } from "@jeswr/solid-health-diary";
 import { useState } from "react";
 import { triggerLabel } from "@/lib/off/exposure-display";
-import { podErrorMessage } from "@/lib/pod/errors";
 import { useDiaryActions } from "@/lib/session/use-diary-actions";
 import { EmergencyRail } from "./emergency-rail";
 
-type Phase = "idle" | "saving" | "saved" | "error";
+import { useLogStatus } from "./use-log-status";
 
 export function SymptomQuickLog({ onLogged }: { onLogged?: () => void }) {
   const { logSymptom } = useDiaryActions();
   const [selected, setSelected] = useState<SymptomType | null>(null);
   const [severity, setSeverity] = useState(5);
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [unsaved, setUnsaved] = useState<SymptomType[]>([]);
+  const { phase, message, save, reset } = useLogStatus();
 
   const isEmergency = selected != null && isEmergencySymptomType(selected);
 
   async function log() {
     if (!selected) return;
-    setPhase("saving");
-    setErrorMsg(null);
-    try {
-      const { syncing } = await logSymptom({ symptomType: selected, severity });
-      setPhase("saved");
-      onLogged?.();
-      await syncing;
-    } catch (err) {
-      setPhase("error");
-      setErrorMsg(podErrorMessage(err));
-    }
+    await save(
+      () => logSymptom({ symptomType: selected, severity }),
+      () => {
+        setUnsaved((previous) => previous.filter((s) => s !== selected));
+        onLogged?.();
+      },
+      () => setUnsaved((previous) => previous.includes(selected) ? previous : [...previous, selected]),
+    );
   }
 
   return (
@@ -54,7 +50,7 @@ export function SymptomQuickLog({ onLogged }: { onLogged?: () => void }) {
             aria-pressed={selected === s}
             onClick={() => {
               setSelected(s);
-              setPhase("idle");
+              reset();
             }}
           >
             {triggerLabel(s)}
@@ -73,24 +69,27 @@ export function SymptomQuickLog({ onLogged }: { onLogged?: () => void }) {
               min={0}
               max={10}
               value={severity}
-              onChange={(e) => setSeverity(Number(e.target.value))}
+              disabled={phase === "saving"}
+              onChange={(e) => {
+                setSeverity(Number(e.target.value));
+                reset();
+              }}
               aria-label="Severity from 0 to 10"
             />
           </label>
           <button type="button" className="btn btn--primary" onClick={log} disabled={phase === "saving"}>
             {phase === "saving" ? "Saving…" : phase === "saved" ? "Saved ✓" : `Log ${triggerLabel(selected)}`}
           </button>
-          <span aria-live="polite" className="symptom-log__status">
-            {phase === "saved"
-              ? "Saved to your pod — onset now"
-              : phase === "error"
-                ? `Couldn't sync: ${errorMsg} (will retry)`
-                : ""}
-          </span>
+          <span role={phase === "error" ? "alert" : "status"} className="symptom-log__status">{message}</span>
         </div>
       ) : (
         <p className="symptom-log__hint">Tap a symptom to log it — onset is set to now.</p>
       )}
+      {unsaved.map((symptom) => (
+        <p role="alert" key={symptom}>
+          Couldn&apos;t save {triggerLabel(symptom)} on this device. Please try again.
+        </p>
+      ))}
     </section>
   );
 }

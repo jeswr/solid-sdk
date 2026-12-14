@@ -14,6 +14,19 @@ export const invitationDismissalKey = (webId: string) =>
 export const MAX_DISMISSALS = 2 * INBOX_SCAN_LIMIT;
 export const invitationDismissals = (webId: string) =>
   createAccountIdSet(invitationDismissalKey(webId), webId, MAX_DISMISSALS);
+/**
+ * Hide the invitations to a room the user has just left (sst-ndcw F18): inbox Offers are never
+ * deleted, so they would otherwise come back once the room is no longer joined. The room URL is
+ * the legacy dismissal key; the next scan replaces it with the room's inbox items, so an Offer
+ * that arrives after that shows again.
+ */
+export function dismissRoomInvitations(webId: string, room: string): void {
+  const store = invitationDismissals(webId);
+  store.save(new Set([room]));
+  // Also when storage is denied: open panels hide the room for this page's lifetime.
+  const rooms = [...new Set([...store.load(), room])];
+  window.dispatchEvent(new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms } }));
+}
 type Kind = "outbox" | "draft" | "access";
 const keyFor = (kind: Kind, webId: string, room: string) =>
   `${PREFIX}${kind}:${JSON.stringify([webId, room])}`;
@@ -71,6 +84,55 @@ export class ChatLocalState {
       /* A corrupt key must not hide other rooms' pending sends. */
     }
     return undefined;
+  }
+  /**
+   * Remove this account's unsent text: legacy queue copies and drafts. Other accounts' keys and
+   * the access-check reminders stay. Never throws.
+   */
+  discardUnsent(): void {
+    try {
+      const keys: string[] = [];
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index);
+        if (key && (this.ownKey(key, "outbox") || this.ownKey(key, "draft"))) keys.push(key);
+      }
+      for (const key of keys) localStorage.removeItem(key);
+    } catch {
+      /* Unavailable storage holds nothing to remove. */
+    }
+  }
+  /**
+   * How many unsent messages this account keeps in localStorage: legacy queue entries and
+   * non-empty drafts. Never throws.
+   */
+  unsentCount(): number {
+    let count = 0;
+    try {
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = String(localStorage.key(index));
+        const room = this.outboxRoom(key);
+        if (room !== undefined) {
+          const queued = this.read("outbox", room);
+          if (Array.isArray(queued)) count += queued.length;
+        } else if (this.ownKey(key, "draft")) {
+          const [, draftRoom] = JSON.parse(key.slice(`${PREFIX}draft:`.length)) as unknown[];
+          const draft = typeof draftRoom === "string" ? this.read("draft", draftRoom) : undefined;
+          if (typeof draft === "string" && draft.trim()) count++;
+        }
+      }
+    } catch {
+      /* Unavailable storage holds nothing. */
+    }
+    return count;
+  }
+  private ownKey(key: string, kind: Kind): boolean {
+    if (!key.startsWith(`${PREFIX}${kind}:`)) return false;
+    try {
+      const pair: unknown = JSON.parse(key.slice(`${PREFIX}${kind}:`.length));
+      return Array.isArray(pair) && pair[0] === this.webId;
+    } catch {
+      return false;
+    }
   }
   pendingRooms(): string[] {
     const rooms: string[] = [];

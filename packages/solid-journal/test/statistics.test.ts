@@ -12,6 +12,15 @@ import {
 } from "../src/statistics.js";
 
 const entry = (date: string) => ({ created: new Date(date), text: "Some **lovely** words." });
+it("keeps combining marks within words", () => {
+  expect(wordCount("cafe\u0301ine")).toBe(1);
+});
+it("preserves percent escapes in attached image URLs", () => {
+  const images = ["https://pod.example/a%20b%23c.png"];
+  expect(exportMarkdown([{ ...entry("2026-01-01"), images }])).toContain(
+    "(<https://pod.example/a%20b%23c.png>)",
+  );
+});
 it("counts distinct calendar days and streaks ending today or yesterday", () => {
   const now = new Date("2026-11-11T12:00:00Z");
   expect(calculateStreak([], now)).toEqual({ current: 0, longest: 0 });

@@ -2,7 +2,7 @@
 
 ## Overview
 
-A Chrome browser extension that enables Solid authentication at the browser level. Injects `window.solid` into all pages providing `.fetch`, `.webId`, `.setClientId()`, `.login()`, and `.logout()`.
+A Chrome browser extension that enables Solid authentication at the browser level. Injects `window.solid` into all pages providing `.login()`, `.requestAccess()` and `.disconnect()` on every page, and `.fetch`, `.webId`, `.setClientId()`, `.logout()`, `.listGrants()`, `.revokeGrant()` and `.resolveClass()` to an origin with a live grant. `PLAN.md` describes the extension as built; the README is the API reference.
 
 ## Architecture
 
@@ -22,7 +22,10 @@ Page (MAIN world)  <--postMessage-->  Content Script (ISOLATED)  <--chrome.runti
   - `webid.ts` (RDF issuer/profile resolution via N3.js)
 - **auth-flow.ts**: Solid-OIDC auth-code + PKCE + DPoP via `chrome.identity.launchWebAuthFlow`
 - **action-icon.ts**: the toolbar avatar (OffscreenCanvas render of photo/initials)
-- **session-store.ts**: token/key/profile/recent-accounts persistence via `chrome.storage.local`
+- **session-store.ts**: legacy session record in `chrome.storage.local`; it strips any inline
+  extractable key pair left by older versions
+- **core/profile-store.ts**, **profile-db.ts**: each profile's tokens and non-extractable DPoP
+  key, committed together in worker-owned IndexedDB
 - **shared/messages.ts**: the JSON-serialisable 4-context message protocol
 
 ## Auth + suite packages
@@ -42,8 +45,11 @@ styles to `#login-form`** (the suite CSS-leak guards).
   origins, never a foreign origin, never `/token`, never over cleartext (loopback dev excepted).
 - Page-supplied `Authorization`/`DPoP` headers are stripped; the content script stamps the REAL
   page origin so a page can't impersonate another origin's client-id mapping.
-- **Access management is OUT OF SCOPE** — `window.solid.requestAccess?` is a declared,
-  throwing SEAM only. Do not implement it without the access-management design track.
+- **Access management is implemented, and is the only way an origin gets access.**
+  `window.solid.requestAccess` needs a user gesture and opens the extension's consent window;
+  approved classes become origin and class grants in worker-owned storage (`core/class-request.ts`,
+  `core/class-grant.ts`, `core/origin-grant.ts`). Signing in, `setClientId` and being a
+  credential origin confer no access.
 
 ## Gate
 
@@ -113,7 +119,7 @@ Review verdicts: **P** (pass), **W** (warning), **F** (fail).
 
 1. Read the finding in `roborev tui` or `roborev show`
 2. Either fix manually and commit, or run `roborev fix` to auto-remediate
-3. If the finding is a false positive for this project (e.g. extractable DPoP keys, localhost CLIENT_ID), it is already suppressed in `.roborev.toml` review guidelines — if new patterns need suppressing, update the `review_guidelines` field there.
+3. If the finding is a false positive for this project (e.g. localhost CLIENT_ID), it is already suppressed in `.roborev.toml` review guidelines — if new patterns need suppressing, update the `review_guidelines` field there.
 
 ### For AI agents (IMPORTANT — read before making any changes)
 
@@ -135,11 +141,12 @@ Rules:
 ## Key Conventions
 
 - TypeScript throughout, strict mode; biome lint + format
-- Webpack bundler, 4 entry points (service-worker, popup, content-script, inject)
+- Webpack bundler, 9 entry points (service-worker, popup, sidepanel, content-script,
+  fetch-patch, inject, consent, formfill preview, options)
 - Manifest V3 with `world: "MAIN"` for the `window.solid` injection
-- DPoP keys stored as extractable JWK (the MV3 worker is killed and would lose a
-  non-extractable key, breaking the jkt-bound refresh) — kept in page-unreachable
-  `chrome.storage.local`
+- DPoP keys are generated non-extractable (`core/dpop.ts`) and stored as `CryptoKey` objects in
+  the worker's IndexedDB (`core/dpop-key-db.ts`, `core/profile-store.ts`), where they survive
+  worker suspension. No private key is written to `chrome.storage.local`
 - Per-origin client ID via `solid.setClientId()`; a published Client Identifier Document
   client_id with dynamic-registration dev fallback
 - Popup themed via the app-shell OKLCH tokens (light/dark), consistent with Pod Manager

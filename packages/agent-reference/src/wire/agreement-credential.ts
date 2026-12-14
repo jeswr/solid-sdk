@@ -14,6 +14,7 @@ import { importJWK } from "jose";
 import { z } from "zod";
 import { canonicalJson, digestBytes, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import type { SigningKey } from "../mechanisms/jws.js";
 import type { MandateStatusLists } from "../mechanisms/mandate-status.js";
 import { signStatement } from "../mechanisms/statements.js";
@@ -33,7 +34,7 @@ const proofSchema = z.strictObject({
   cryptosuite: z.literal("eddsa-rdfc-2022"),
   verificationMethod: z.string(),
   proofPurpose: z.literal("assertionMethod"),
-  created: z.iso.datetime(),
+  created: isoDateTime(),
   proofValue: z.string(),
 });
 const statusSchema = z.strictObject({
@@ -46,8 +47,8 @@ const credentialSchema = z.strictObject({
   id: z.string(),
   type: z.array(z.string()),
   issuer: z.string(),
-  validFrom: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  validFrom: isoDateTime(),
+  validUntil: isoDateTime(),
   credentialSubject: z.record(z.string(), z.json()),
   credentialStatus: z.array(statusSchema),
   proof: z.union([proofSchema, z.array(proofSchema).min(1).max(2)]),

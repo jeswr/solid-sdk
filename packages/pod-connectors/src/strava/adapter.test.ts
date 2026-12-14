@@ -107,3 +107,24 @@ describe("strava adapter contract", () => {
     expect(badDate.startTime).toBeUndefined(); // invalid date omitted
   });
 });
+
+// AUTHORED-BY Claude Fable 5.2
+describe("strava cursor recovery", () => {
+  it("replaces an unreadable stored cursor with the newest imported start time", async () => {
+    const { pod, report } = await sparseImport(
+      stravaAdapter,
+      [
+        {
+          url: "https://www.strava.com/api/v3/athlete/activities",
+          json: [{ id: 7, name: "Morning Run", start_date: "2026-06-05T06:31:00Z" }],
+        },
+        { url: "https://www.strava.com/api/v3/athlete/activities", json: [] },
+      ],
+      { cursor: "not-a-number" },
+    );
+    expect(report.cursor).toBe(String(Math.floor(Date.parse("2026-06-05T06:31:00Z") / 1000)));
+    expect(
+      new ExerciseAction(`${WORKOUTS_DOC}#activity-7`, pod.dataset(WORKOUTS_DOC), DataFactory).name,
+    ).toBe("Morning Run");
+  });
+});

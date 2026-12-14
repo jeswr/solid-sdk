@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import { addIssueComment, issueComments } from "../../src/apps/tasks/lib/issues/model";
 import { IssuesTaskStore } from "../../src/apps/tasks/lib/issues/store";
@@ -215,13 +216,21 @@ describe("Issues store boundaries", () => {
     await expect(
       store.createTask(project, { title: "Unsafe", state: "open" }, "../escape"),
     ).rejects.toThrow("Invalid task identifier");
-    // The generated Task accessor (@jeswr/solid-task-model) drops a non-HTTP(S) assignee on write,
-    // so an unsafe value never reaches the pod: the update is a no-op.
-    const unsafe = await store.updateTask(updated, (task) => {
-      task.assignee = "javascript:alert(1)";
+    // A non-HTTP(S) assignee is rejected, not dropped: on an assigned task a silent drop would
+    // write an unassignment (sst-drnj).
+    const assignee = "https://alice.example/profile/card#me";
+    const assigned = await store.updateTask(updated, (task) => {
+      task.assignee = assignee;
     });
-    expect(unsafe).toBe(updated);
-    expect(unsafe.task.assignee).toBeUndefined();
+    expect(assigned.task.assignee).toBe(assignee);
+    const before = pod.mutations().length;
+    await expect(
+      store.updateTask(assigned, (task) => {
+        task.assignee = "javascript:alert(1)";
+      }),
+    ).rejects.toThrow(TypeError);
+    expect(pod.mutations()).toHaveLength(before);
+    expect((await store.readTask(assigned.url)).task.assignee).toBe(assignee);
     expect((await store.listProjects()).map((project) => project.url)).toEqual([trackerUrl]);
   });
 });

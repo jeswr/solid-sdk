@@ -5,6 +5,7 @@
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { normaliseAddress } from "../address";
 import { sanitizeMessageHtml } from "../mime";
 import {
   archive,
@@ -16,6 +17,7 @@ import {
   detachFromDraft,
   discardDraft,
   documentOf,
+  editOwnerAddresses,
   importMbox,
   isAppDraft,
   loadFolders,
@@ -37,6 +39,7 @@ import {
   setLabel,
   setRead,
   setStarred,
+  snapshotPresent,
   unavailableThread,
   updateDraft,
 } from "../model";
@@ -177,6 +180,25 @@ export class MailClient {
   /** The account owner's own addresses, as learned at import; empty when none are known. */
   ownerAddresses(account: string): Promise<string[]> {
     return readOwnerAddresses(this.store, this.root(account));
+  }
+  /**
+   * The owner's own edit of the addresses shown as "me". Each added address must be a bare
+   * address (`name@example.org`); anything else is rejected before the pod is written.
+   */
+  async editOwnerAddresses(
+    account: string,
+    change: { add?: readonly string[]; remove?: readonly string[] },
+  ): Promise<string[]> {
+    const add = (change.add ?? []).map((value) => {
+      try {
+        return normaliseAddress(value.trim());
+      } catch {
+        throw new TypeError(`"${value.trim()}" isn't an email address.`);
+      }
+    });
+    const root = this.root(account);
+    await editOwnerAddresses(this.store, root, { add, remove: change.remove ?? [] });
+    return readOwnerAddresses(this.store, root);
   }
   /**
    * The addresses shown as "me" in an account: the WebID and the account's own addresses, learnt
@@ -352,9 +374,10 @@ export class MailClient {
     });
   }
   async label(iri: string, folderIri: string, on: boolean): Promise<void> {
-    if (this.rootOf(iri) !== this.rootOf(folderIri))
+    const root = this.rootOf(iri);
+    if (root !== this.rootOf(folderIri))
       throw new TypeError("Labels must belong to the same account");
-    await setLabel(this.store, iri, folderIri, on);
+    await setLabel(this.store, root, iri, folderIri, on);
   }
   /**
    * Saves a new draft (no `draft`) or rewrites the version the caller read (its ETag); returns
@@ -520,7 +543,8 @@ export class MailClient {
         ),
     );
     const iris = [...snapshot.folders].flatMap((f) => [...f.messageIris].map(documentOf));
-    return [...(await this.store.snapshot(iris)).messages].sort(newestFirst).slice(0, cap);
+    // A few reads at a time; a member whose document is gone is skipped, not fatal to search.
+    return [...(await snapshotPresent(this.store, iris)).messages].sort(newestFirst).slice(0, cap);
   }
   async search(account: string, query: string, limit = 200): Promise<ThreadRow[]> {
     const ast = parseQuery(query);

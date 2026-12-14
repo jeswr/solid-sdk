@@ -263,6 +263,31 @@ it("refuses invalid content on a pod that fails the privacy proof, without expos
   });
   await expect(store.load()).rejects.toBeInstanceOf(LegacyPrivacyError);
 });
+it.each([
+  406, 501,
+])("does not label a plan invalid when RDF negotiation fails with %i", async (status) => {
+  const { storage, store } = await fixture();
+  await store.save(plan(), null);
+  const read = storage.readRdf.bind(storage);
+  vi.spyOn(storage, "readRdf").mockImplementation(async (target, opts) => {
+    if (target === url) throw new StorageError("not-rdf", { url, method: "GET", status });
+    return read(target, opts);
+  });
+  await expect(store.load()).rejects.toMatchObject({ code: "not-rdf", status });
+});
+
+it("refuses a malformed RDF read from a different revision", async () => {
+  const { storage, store } = await fixture();
+  const saved = await store.save(plan(), null);
+  const read = storage.readRdf.bind(storage);
+  vi.spyOn(storage, "readRdf").mockImplementation(async (target, opts) => {
+    if (target === url)
+      await storage.write(url, "<<<", { ifMatch: saved.etag, contentType: "text/turtle" });
+    return read(target, opts);
+  });
+  await expect(store.load()).rejects.toThrow("changed");
+});
+
 it("propagates RDF read failures other than not-rdf", async () => {
   const { storage, store } = await fixture();
   await store.save(plan(), null);

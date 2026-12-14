@@ -61,7 +61,8 @@ URIs, and attempts `abort` on every failure after a valid ID is allocated. Optio
 `maxFileBytes` and `chunkBytes` limits can only lower the 100 MiB and 512 KiB caps.
 No credentials or fetch URLs enter the staging plugin. `shareFiles` accepts 1–20 files,
 preflights their combined size against the 100 MiB cache cap, and calls `share()` with
-the resulting `files` array. It requires native sharing.
+the resulting `files` array. It requires native sharing. If staging fails before the sheet
+opens, the SDK asks the plugin to discard every file staged for that share.
 
 Both platforms return `file://` URLs: Capacitor Share 8.0.3 on Android wraps those paths
 in its FileProvider; iOS passes the file URLs to its activity controller. Android exposes
@@ -145,8 +146,17 @@ pod-auth only writes grants it has read or just created. A `stale` write drops t
 `delete` removes only that grant's key, without reading it, and a grant it deleted can never be
 written again, so a refresh in flight at sign-out cannot bring it back. The gating policy
 (`status().userPresence && unlock()`) is decided once per instance, at the first `get` or `set`,
-so a rotation makes no extra bridge call after the issuer has rotated the token. A changed
-preference applies from the next cold start, and a failed decision is retried on the next call.
+so a rotation makes no extra bridge call after the issuer has rotated the token. A failed
+decision is retried on the next call. `regate()` decides it again after the preference changed
+and rewrites every token held in memory under it, without reading (sst-72th).
+
+The unlock preference is native (sst-72th): `unlockPreference()` → `{ enabled }` and
+`setUnlockPreference({ enabled })` on the plugin (`SecureStore.unlockPreference()` and
+`setUnlockPreference(enabled)` on the wrapper). While it is on and the device supports user
+presence, native `set` gates every value whatever `userPresence` asks for, so a page script
+cannot downgrade the store. Turning it off asks the device owner to authenticate (refusals reject
+`cancelled`, `background` or `lockout`); iOS keeps it in `UserDefaults`, Android as a marker file
+in the no-backup directory.
 If the token write itself fails during a rotation, the session ends, as a failed IndexedDB write
 always did: the issuer has already consumed the old token. An empty stored value reads as no
 token. Calls on one key are serialised. `isUnlockRefused(error)` also looks through `cause`,
@@ -154,16 +164,19 @@ because pod-auth wraps storage errors.
 
 Known limits (tracked for follow-up):
 
-- **The unlock preference is page-writable (review L5).** The suite keeps `suite:native-unlock` in
-  the WebView's `localStorage`. Any script on the suite origin can turn it off, and the next cold
-  start then writes rotated tokens ungated, with no signal to the user. Before a settings toggle
-  ships, the preference should move native-side (read through `status()`), or restore should
-  report when a stored item's mode differs from the preference. The default is off, so today no
-  token is gated.
+- **The 32-key cap counts grants (review N1, sst-06gd).** Each grant has its own key, and
+  pod-auth keeps a superseded grant (and so its key) until logout. After about 30
+  reauthorizations without signing out (fewer with several accounts), a new grant's `set` fails
+  with `full` after its code was redeemed, so that login fails until the user signs out of the
+  account. Rotations of existing keys still succeed at the cap. The fix belongs in pod-auth:
+  revoke and delete a superseded grant once its replacement is committed.
 - **Signing out may prompt for an unlock (review L6).** To revoke a grant at the issuer, logout
   must read its token. On a cold, locked app, "Sign out" therefore shows Face ID or the
-  fingerprint prompt. If the user cancels, the grant is still purged locally, but it is not
-  revoked.
+  fingerprint prompt. pod-auth purges a grant whose read is refused without revoking it, so the
+  suite asks to unlock before it starts pod-auth's logout, and a refused unlock keeps the grant,
+  still gated, and tells the user to unlock and sign out again (sst-htgg). Superseded grants that
+  this run never read can still prompt during pod-auth's logout, and a refusal there drops them
+  unrevoked.
 
 Private at 0.1.0. From the workspace root:
 
@@ -232,7 +245,9 @@ proof. Authentication, refresh, access tokens and DPoP keys stay inside pod-auth
 - `renew(accountId)` refreshes the relay and OS token on launch/resume; it asks the pod for seven
   days when less than two days remain. It stores the expiry the pod actually returned, and schedules
   the native availability reminder from the earliest active expiry. Expired relay installations
-  are recreated; lost inbox responses are recovered through `rotate-inbox`.
+  are recreated. Lost inbox responses are recovered through `rotate-inbox`. Replacement
+  channels must bind at the relay before cleanup retires the previous channels. A channel
+  renewed at the same URL stays active.
 - `remove(accountId)` aborts that account's in-flight work, silences its native registrations first,
   then attempts pod cleanup and proof-only relay cleanup within ten seconds per operation. Other
   accounts retain their maps. Failed cleanup remains durable for `retryCleanup()` on a later launch.

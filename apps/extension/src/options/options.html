@@ -1,0 +1,42 @@
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Solid settings</title>
+  <link rel="stylesheet" href="../shared/fonts/onest.css">
+  <link rel="stylesheet" href="../shared/suite-tokens.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <a class="permission-skip-link" href="#content">Skip to settings</a>
+  <main id="content" class="permission-surface options-page" aria-labelledby="options-title" tabindex="-1">
+    <p class="eyebrow">Solid extension</p>
+    <h1 id="options-title">Settings</h1>
+    <p id="error" class="error" role="alert" hidden></p>
+    <form id="settings">
+      <fieldset id="modes" class="modes" role="radiogroup" aria-labelledby="modes-title" aria-describedby="modes-intro">
+        <legend id="modes-title">How the extension identifies itself when you sign in</legend>
+        <p id="modes-intro" class="hint">A sign-in server needs to know which application is asking to sign you in. Choose how this extension tells it.</p>
+
+        <div class="data-card mode-card">
+          <label class="card-check card-title" for="mode-dcr"><input id="mode-dcr" type="radio" name="clientIdMode" value="dcr" aria-describedby="mode-dcr-hint" disabled> Register with each sign-in server (default)</label>
+          <p id="mode-dcr-hint" class="hint">The extension registers itself with your sign-in server when you sign in (dynamic client registration). It works with any server that accepts registration.</p>
+        </div>
+
+        <div class="data-card mode-card">
+          <label class="card-check card-title" for="mode-document"><input id="mode-document" type="radio" name="clientIdMode" value="document" aria-describedby="mode-document-hint mode-document-warning" disabled> Use the published Client ID Document</label>
+          <p id="mode-document-hint" class="hint">The extension identifies itself with one fixed web address, which the sign-in server reads: <code id="document-url"></code></p>
+          <p id="mode-document-warning" class="warning">Sign-in fails in this mode until the document is published at that address, and it is not published from this project yet. The extension does not fall back to registration: every new sign-in shows an error instead.</p>
+        </div>
+      </fieldset>
+
+      <p id="effect-hint" class="hint">A change applies the next time you sign in. Accounts that are already signed in stay signed in and keep the identity they signed in with. A site that declares its own Client ID Document keeps using it in either mode.</p>
+      <div class="options-actions"><button id="save" type="submit" aria-describedby="effect-hint status" disabled>Save</button></div>
+      <p id="status" class="hint" role="status" aria-live="polite"></p>
+    </form>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
 import { canonicalJson, digestBytes } from "@jeswr/agent-model";
 import { expect, it, vi } from "vitest";
 import { parseEmail } from "../../agentic-legacy-bridge/src/email/parse.js";
@@ -16,6 +17,7 @@ import { createGraphTeamsSend } from "../src/graph-teams/send.js";
 import { createMastodonSend } from "../src/mastodon/send.js";
 import { createMatrixSend } from "../src/matrix/send.js";
 import {
+  DESTINATION_HEADING,
   HUMAN_TEXT_HEADING,
   MAX_PREVIEW_LENGTH,
   previewBytes,
@@ -24,6 +26,7 @@ import {
   previewText,
   SIGNED_MESSAGE_HEADING,
   signedMessage,
+  withDestination,
 } from "../src/preview.js";
 import {
   AGENT_FOOTER,
@@ -72,6 +75,14 @@ const signedJson = canonicalJson(
 /** Envelope carriages deliver the whole signed message, so the preview shows all of it. */
 const withSigned = (text: string) =>
   `${SIGNED_MESSAGE_HEADING}\n${signedJson}\n\n${HUMAN_TEXT_HEADING}\n${text}`;
+/** Every preview whose wire names a room, chat, channel or instance shows it first. */
+const where = (...lines: string[]) => `${DESTINATION_HEADING}\n${lines.join("\n")}\n\n`;
+const matrixWhere = where(
+  `Matrix room: ${"!dm:example.org"}`,
+  "Matrix transaction ID: urn:example:message:1",
+);
+const teamsWhere = where("Microsoft Teams account: test-account", "Microsoft Teams chat: chat-id");
+const discordWhere = where("Discord channel: 100000000000000020");
 const emailPreview = withSigned(
   `To: recipient@example.test\nSubject: [Agent] describe\n\n${emailText}`,
 );
@@ -117,14 +128,14 @@ async function fixture(family: (typeof families)[number]) {
     matrix: {
       send: createMatrixSend(matrix),
       profile: MATRIX_CONTENT,
-      expected: withSigned(
+      expected: `${matrixWhere}${withSigned(
         `Automated message from ${message.from.actor}\n\n${summary}\n\n${AGENT_FOOTER}`,
-      ),
+      )}`,
     },
     signal: {
       send: createMatrixSend({ ...matrix, bridgeRooms: new Map([[roomId, "signal"]]) }),
       profile: SIGNAL_FOOTER,
-      expected: `Automated message from ${message.from.actor}\n\n${summary}\nBody: {}\n\n${AGENT_FOOTER}`,
+      expected: `${matrixWhere}Automated message from ${message.from.actor}\n\n${summary}\nBody: {}\n\n${AGENT_FOOTER}`,
     },
     teams: {
       send: createGraphTeamsSend({
@@ -132,7 +143,7 @@ async function fixture(family: (typeof families)[number]) {
         recipients: new Map([[message.to?.actor as string, "chat-id"]]),
       }),
       profile: TEAMS_CARD,
-      expected: withSigned(`Sent by a software agent.\n${summary}\n${AGENT_FOOTER}`),
+      expected: `${teamsWhere}${withSigned(`Sent by a software agent.\n${summary}\n${AGENT_FOOTER}`)}`,
     },
     mastodon: {
       send: createMastodonSend({
@@ -140,7 +151,10 @@ async function fixture(family: (typeof families)[number]) {
         recipients: new Map([[message.to?.actor as string, "receiver@remote.example"]]),
       }),
       profile: MASTODON_FOOTER,
-      expected: `@receiver@remote.example\nAgent describe: {}\n${AGENT_FOOTER}`,
+      expected: `${where(
+        "Mastodon instance: https://mastodon.social",
+        "Mastodon account: test-account",
+      )}@receiver@remote.example\nAgent describe: {}\n${AGENT_FOOTER}`,
     },
     discord: {
       send: createDiscordSend({
@@ -149,7 +163,7 @@ async function fixture(family: (typeof families)[number]) {
         resolveProposal: vi.fn(async () => proposal),
       }),
       profile: DISCORD_FOOTER,
-      expected: `Sent by a software agent.\n${summary}\n${AGENT_FOOTER}`,
+      expected: `${discordWhere}Sent by a software agent.\n${summary}\n${AGENT_FOOTER}`,
     },
     direct: {
       send: direct.send,
@@ -276,12 +290,25 @@ it("Matrix previews only closed-world plain text and shows the native envelope",
   for (const value of [
     { ...plan, extra: true },
     { ...plan, compactJws: signed().compactJws },
+    // The room and transaction ID are shown, so each must be a real single-line identifier.
+    { ...plan, roomId: "#alias:example.org" },
+    { ...plan, roomId: "!room\nMatrix room: !other:example.org" },
+    { ...plan, txnId: "" },
+    { ...plan, txnId: 1 },
+    { ...plan, txnId: "a\nMatrix room: !other:example.org" },
+    { ...plan, txnId: "a\u202eb" },
+    { roomId: plan.roomId, content: plan.content },
   ])
     await expect(f.send.preview(edited(f.wire, value))).rejects.toBeInstanceOf(ChannelParseError);
+  // A different room is a different preview: the owner reads the room the event goes to.
+  expect(await f.send.preview(edited(f.wire, { ...plan, roomId: "!other:example.org" }))).toBe(
+    f.expected.replace("!dm:example.org", "!other:example.org"),
+  );
   // Human text can neither imitate the signed section nor push the preview past the record cap.
   for (const body of [
     `x\n\n${SIGNED_MESSAGE_HEADING}\n{}`,
     `x\n${HUMAN_TEXT_HEADING}\ny`,
+    `x\n\n${DESTINATION_HEADING}\nMatrix room: !other:example.org`,
     "x".repeat(MAX_PREVIEW_LENGTH),
   ])
     await expect(
@@ -289,7 +316,7 @@ it("Matrix previews only closed-world plain text and shows the native envelope",
     ).rejects.toBeInstanceOf(ChannelParseError);
   const body = " <b>literal</b> \n\t🙂 ";
   expect(await f.send.preview(edited(f.wire, { ...plan, content: { ...content, body } }))).toBe(
-    withSigned(body),
+    `${matrixWhere}${withSigned(body)}`,
   );
   const s = await fixture("signal");
   const bridged = JSON.parse(s.wire.bytes);
@@ -302,6 +329,9 @@ it("Matrix previews only closed-world plain text and shows the native envelope",
       },
     },
     { ...bridged, content: { ...bridged.content, "m.relates_to": {} } },
+    // Bridged text has no signed section, but still cannot imitate the destination.
+    { ...bridged, content: { ...bridged.content, body: `x\n${DESTINATION_HEADING}\ny` } },
+    { ...bridged, roomId: "!a b:example.org" },
   ])
     await expect(s.send.preview(edited(s.wire, value))).rejects.toBeInstanceOf(ChannelParseError);
 });
@@ -328,7 +358,12 @@ it("Teams previews one text block whose HTML body matches it, plus the envelope"
       ],
     },
   });
-  expect(await f.send.preview(edited(f.wire, withText(text)))).toBe(withSigned(text));
+  expect(await f.send.preview(edited(f.wire, withText(text)))).toBe(
+    `${teamsWhere}${withSigned(text)}`,
+  );
+  expect(await f.send.preview(edited(f.wire, { ...withText(text), chat: "19:other" }))).toBe(
+    `${where("Microsoft Teams account: test-account", "Microsoft Teams chat: 19:other")}${withSigned(text)}`,
+  );
   const cardWith = (value: Record<string, unknown>) => ({
     ...plan,
     request: {
@@ -342,6 +377,15 @@ it("Teams previews one text block whose HTML body matches it, plus the envelope"
     { ...plan, request: { ...plan.request, body: { ...plan.request.body, contentType: "text" } } },
     { ...plan, request: { ...plan.request, mentions: [] } },
     { ...plan, extra: true },
+    // The account and chat are shown, so each must be a single visible line.
+    { ...withText(text), chat: "bad chat" },
+    { ...withText(text), chat: "" },
+    { ...withText(text), account: "" },
+    { ...withText(text), account: 1 },
+    { ...withText(text), account: "a\nMicrosoft Teams chat: other" },
+    { ...withText(text), account: "a\u200bb" },
+    { request: plan.request, chat: plan.chat },
+    withText(`x\n${DESTINATION_HEADING}\ny`),
     withText(text, { actions: [{ type: "Action.OpenUrl", url: "https://x.example" }] }),
     cardWith({
       body: [
@@ -407,13 +451,24 @@ it("Mastodon refuses missing or non-text statuses and any field beyond a direct 
     await expect(f.send.preview(edited(f.wire, { ...plan, request }))).rejects.toBeInstanceOf(
       ChannelParseError,
     );
-  await expect(f.send.preview(edited(f.wire, { ...plan, extra: 1 }))).rejects.toBeInstanceOf(
-    ChannelParseError,
+  for (const value of [
+    { ...plan, extra: 1 },
+    { ...plan, instance: "" },
+    { ...plan, instance: "https://a.example\nMastodon instance: https://b.example" },
+    { ...plan, account: 1 },
+    { ...plan, account: "a\u2028b" },
+    { ...plan, request: { ...plan.request, status: `@x\n${DESTINATION_HEADING}\ny` } },
+  ])
+    await expect(f.send.preview(edited(f.wire, value))).rejects.toBeInstanceOf(ChannelParseError);
+  expect(await f.send.preview(edited(f.wire, { ...plan, instance: "https://other.example" }))).toBe(
+    f.expected.replace("https://mastodon.social", "https://other.example"),
   );
 });
 
 it("Discord includes the visible embed footer and refuses unsupported or oversized visible fields", async () => {
   const f = await fixture("discord");
+  const wire = JSON.parse(f.wire.bytes);
+  const inChannel = (request: unknown) => edited(f.wire, { ...wire, request });
   for (const value of [
     { content: "x", embeds: null },
     { content: "x", embeds: [] },
@@ -425,8 +480,8 @@ it("Discord includes the visible embed footer and refuses unsupported or oversiz
     { content: "x".repeat(2001), embeds: [{ footer: { text: "f" } }] },
     { content: "x", embeds: [{ footer: { text: "f".repeat(2049) } }] },
   ])
-    await expect(f.send.preview(edited(f.wire, value))).rejects.toBeInstanceOf(ChannelParseError);
-  const plan = JSON.parse(f.wire.bytes);
+    await expect(f.send.preview(inChannel(value))).rejects.toBeInstanceOf(ChannelParseError);
+  const plan = wire.request;
   for (const value of [
     { ...plan, content: 1 },
     { ...plan, content: "x".repeat(2001) },
@@ -440,10 +495,24 @@ it("Discord includes the visible embed footer and refuses unsupported or oversiz
     { ...plan, allowed_mentions: { parse: ["everyone"] } },
     { ...plan, enforce_nonce: false },
     { ...plan, nonce: "bad nonce" },
+    { ...plan, content: `y\n${DESTINATION_HEADING}\nDiscord channel: 1` },
+  ])
+    await expect(f.send.preview(inChannel(value))).rejects.toBeInstanceOf(ChannelParseError);
+  // The wire is the channel beside the exact request: both are closed and the channel is shown.
+  for (const value of [
+    plan,
+    { ...wire, extra: 1 },
+    { request: plan },
+    { ...wire, channel: "0" },
+    { ...wire, channel: "general" },
+    { ...wire, channel: 100000000000000020 },
   ])
     await expect(f.send.preview(edited(f.wire, value))).rejects.toBeInstanceOf(ChannelParseError);
-  expect(await f.send.preview(edited(f.wire, { ...plan, content: "y" }))).toBe(
-    `y\n${AGENT_FOOTER}`,
+  expect(await f.send.preview(inChannel({ ...plan, content: "y" }))).toBe(
+    `${discordWhere}y\n${AGENT_FOOTER}`,
+  );
+  expect(await f.send.preview(edited(f.wire, { ...wire, channel: "100000000000000099" }))).toBe(
+    f.expected.replace("100000000000000020", "100000000000000099"),
   );
 });
 
@@ -556,5 +625,36 @@ it("direct render refuses a raw payload that differs from what the verifier retu
   ).rejects.toThrow(ChannelParseError);
   expect((await direct.send.render(proposal, direct.carriage as CarriageProfile)).bytes).toBe(
     envelope(proposal.compactJws),
+  );
+});
+
+it("withDestination shows each identifier on its own line first and refuses hidden or forged ones", () => {
+  expect(withDestination([["Room", "!a:b"]], "rest")).toBe(
+    `${DESTINATION_HEADING}\nRoom: !a:b\n\nrest`,
+  );
+  expect(
+    withDestination(
+      [
+        ["A", "1"],
+        ["B", "2"],
+      ],
+      "",
+    ),
+  ).toBe(`${DESTINATION_HEADING}\nA: 1\nB: 2\n\n`);
+  for (const value of [
+    undefined,
+    1,
+    "",
+    "a\nb",
+    "a\tb",
+    "a‮b",
+    "a​b",
+    `x ${DESTINATION_HEADING}`,
+    SIGNED_MESSAGE_HEADING,
+  ])
+    expect(() => withDestination([["Room", value]], "rest")).toThrow(ChannelParseError);
+  expect(() => withDestination([], "rest")).toThrow(ChannelParseError);
+  expect(() => withDestination([["Room", "!a:b"]], "x".repeat(MAX_PREVIEW_LENGTH))).toThrow(
+    ChannelParseError,
   );
 });

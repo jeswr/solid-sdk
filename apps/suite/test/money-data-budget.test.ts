@@ -43,7 +43,12 @@ const assignment = (decimal = "100", currency = "GBP", categoryId = category) =>
 });
 function setup() {
   const pod = createDemoPod({ root, latency: 0 });
-  const client = { storageUrl: root, fetch: pod.fetch };
+  const client = {
+    storageUrl: root,
+    fetch: pod.fetch,
+    webId: `${root}profile#me`,
+    mode: "demo" as const,
+  };
   return { pod, client, store: storeOf(client) };
 }
 const budgetNode = (doc: MoneyDocument, id: string) =>

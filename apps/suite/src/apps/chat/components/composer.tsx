@@ -8,6 +8,7 @@ import { Paperclip, Send, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChipTextarea } from "@/components/chips";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { RequiresOnline } from "@/shell/sync/requires-online";
 import type { Message } from "../lib/client";
 import { ChatModelError } from "../lib/model";
 import { useChatActions, useDraft } from "../state/chat-context";
@@ -138,14 +139,17 @@ export function Composer({
                 if (file) void upload(file);
               }}
             />
-            <IconButton
-              label="Attach file"
-              variant="ghost"
-              disabled={!!disabledReason || !!editing || !!uploading}
-              onClick={() => picker.current?.click()}
-            >
-              <Paperclip size={18} aria-hidden="true" />
-            </IconButton>
+            {/* An upload is not queued like a message: it needs a connection. */}
+            <RequiresOnline>
+              <IconButton
+                label="Attach file"
+                variant="ghost"
+                disabled={!!disabledReason || !!editing || !!uploading}
+                onClick={() => picker.current?.click()}
+              >
+                <Paperclip size={18} aria-hidden="true" />
+              </IconButton>
+            </RequiresOnline>
           </>
         )}
         <ChipTextarea

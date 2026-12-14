@@ -340,7 +340,7 @@ function installSolidInjection(): void {
         assertBodySize(body.length); // Form encoding is ASCII.
       }
 
-      const requestInput = request ?? new URL(snapInput.toString(), window.location.href).href;
+      const requestInput = request ?? new URL(snapInput.toString(), window.document.baseURI).href;
       if (source instanceof FormData || source instanceof ReadableStream) {
         if (autoDivert) return PRISTINE_FETCH(snapInput, snapInit);
         // Validate native errors before the explicit API's unsupported-body error.
@@ -361,7 +361,7 @@ function installSolidInjection(): void {
         request && source == null ? request.clone() : requestInput,
         snapInit,
       );
-      if (request) snapInput = normalized;
+      snapInput = request ? normalized : normalized.url;
       method = normalized.method;
       if (source != null) {
         if (typeof source === 'string') {
@@ -586,7 +586,7 @@ function installSolidInjection(): void {
     try {
       const url = new URL(
         typeof input === 'string' ? input : urlLike(input) ? input.href : (input as Request).url,
-        window.location.href,
+        window.document.baseURI,
       );
       if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
       // Same-origin requests are the app's own assets/APIs — leave them on native fetch.

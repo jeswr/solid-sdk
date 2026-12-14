@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 /**
  * The MV3 background service worker — the session manager + message router + the one
  * holder of the access token. It:
@@ -50,6 +51,8 @@ import type {
   RevokeGrantRequest,
   SessionState,
   SetClientIdRequest,
+  SettingsRequest,
+  SettingsResponse,
   WorkerRequest,
 } from '../shared/messages';
 import { setSignedInIcon, setSignedOutIcon } from './action-icon';
@@ -59,6 +62,7 @@ import {
   type ClassGrant,
   decideClassAccess,
   grantsForSession,
+  isGrantExpired,
   modeSatisfies,
   type PinnedTarget,
   pruneExpiredGrants,
@@ -106,11 +110,13 @@ import { makeFormFillFetch } from './formfill-fetch';
 import { syncOriginFetchInjection } from './global-fetch-register';
 import { profileAuthority } from './profile-authority';
 import {
+  loadClientIdMode,
   loadClientIds,
   loadRecentAccounts,
   rememberAccount,
   type StoredSession,
   saveClientId,
+  saveClientIdMode,
 } from './session-store';
 import { registerSidePanel } from './side-panel';
 
@@ -174,13 +180,6 @@ async function purgeGrantSlices(gone: readonly ClassGrant[], retainPool: readonl
   }
 }
 
-/**
- * Prune expired class grants AND purge each expired grant's replica slice (access-management
- * residual b). Returns the LIVE grants (the same value the callers previously got from
- * `pruneExpiredClassGrants`). The store prune is the authoritative deny; the byte purge is
- * best-effort. The surviving `live` grants are the retain-pool so an expiring grant that overlaps a
- * still-live one does not evict the survivor's data.
- */
 const originGrants = new OriginGrantStore({
   read: async () => (await chrome.storage.local.get('solid:origin-grants'))['solid:origin-grants'],
   write: async (grants) => chrome.storage.local.set({ 'solid:origin-grants': grants }),
@@ -190,17 +189,33 @@ async function originGrantFor(origin: string): Promise<OriginGrant | null> {
   return liveOriginGrant(await originGrants.list(), origin, Date.now());
 }
 
+function pruneClasses(
+  grant: OriginGrant,
+  now: number,
+  expired: ClassGrant[],
+  live: ClassGrant[],
+): OriginGrant {
+  if (!grant.scope.classes) return grant;
+  const classes = grant.scope.classes.filter((child) => {
+    const gone = isGrantExpired(child, now);
+    (gone ? expired : live).push(child);
+    return !gone;
+  });
+  return { ...grant, scope: { ...grant.scope, classes } };
+}
+
+/**
+ * Prune expired class grants AND purge each expired grant's replica slice (access-management
+ * residual b). Returns the LIVE grants (the same value the callers previously got from
+ * `pruneExpiredClassGrants`). The store prune is the authoritative deny; the byte purge is
+ * best-effort. The surviving `live` grants are the retain-pool so an expiring grant that overlaps a
+ * still-live one does not evict the survivor's data.
+ */
 async function pruneAndPurgeExpiredGrants(profileId: string, now: number): Promise<ClassGrant[]> {
   const expired: ClassGrant[] = [];
   const live: ClassGrant[] = [];
   await originGrants.update((grants) =>
-    grants.map((g) => {
-      if (g.profileId !== profileId || g.scope.classes === undefined) return g;
-      const keep = pruneExpiredGrants(g.scope.classes, now);
-      expired.push(...g.scope.classes.filter((c) => !keep.includes(c)));
-      live.push(...keep);
-      return { ...g, scope: { ...g.scope, classes: keep } };
-    }),
+    grants.map((g) => (g.profileId === profileId ? pruneClasses(g, now, expired, live) : g)),
   );
   await purgeGrantSlices(expired, live);
   return live;
@@ -222,14 +237,19 @@ async function reconcileOriginGrants(): Promise<void> {
   const active = new Set(profiles.filter((p) => p.sessionState === 'active').map((p) => p.id));
   await formFill.reconcile(profiles);
   const gone: OriginGrant[] = [];
-  await originGrants.update((grants) =>
-    grants.filter((g) => {
-      const keep =
-        active.has(g.profileId) && (g.expiresAt === undefined || g.expiresAt > Date.now());
-      if (!keep) gone.push(g);
-      return keep;
-    }),
-  );
+  const expired: ClassGrant[] = [];
+  const live: ClassGrant[] = [];
+  await originGrants.update((grants) => {
+    const now = Date.now();
+    return grants
+      .filter((g) => {
+        const keep = active.has(g.profileId) && (g.expiresAt === undefined || g.expiresAt > now);
+        if (!keep) gone.push(g);
+        return keep;
+      })
+      .map((g) => pruneClasses(g, now, expired, live));
+  });
+  await purgeGrantSlices(expired, live);
   for (const g of gone) {
     cancelProfileOperations(g.profileId);
     const profile = profiles.find((p) => p.id === g.profileId);
@@ -253,12 +273,16 @@ async function refreshOriginGrantRegistrations(): Promise<void> {
   );
   // An overdue grant still needs its replica purged by reconciliation. Request an immediate
   // alarm instead of losing that cleanup when another origin refreshes registrations.
-  const expiries = grants.flatMap((g) => (g.expiresAt === undefined ? [] : [g.expiresAt]));
   if (chrome.alarms) {
+    let next = Number.POSITIVE_INFINITY;
+    for (const grant of grants) {
+      if (grant.expiresAt !== undefined) next = Math.min(next, grant.expiresAt);
+      for (const child of grant.scope.classes ?? []) next = Math.min(next, child.expiresAt);
+    }
     await chrome.alarms.clear('solid-origin-expiry');
-    if (expiries.length)
+    if (Number.isFinite(next))
       await chrome.alarms.create('solid-origin-expiry', {
-        when: Math.max(now, Math.min(...expiries)),
+        when: Math.max(now, next),
       });
   }
 }
@@ -1254,6 +1278,49 @@ function isExtensionContext(sender: MessageSender | undefined): boolean {
 }
 
 /**
+ * Whether a message comes from this extension's own top-level settings page. Stricter than
+ * {@link isExtensionContext}, which it also requires: Chrome must attest this extension's
+ * id, its exact origin and the settings document's URL, in the top frame. A content script
+ * carries this extension's id but the web page's origin and URL, so it fails; another
+ * extension has a different id and origin (and could only arrive through Chrome's
+ * external-message events, which this worker never registers). When Chrome reports the tab, it
+ * must be showing the settings page itself.
+ */
+function isSettingsPage(sender: chrome.runtime.MessageSender | undefined): boolean {
+  const extensionOrigin = `chrome-extension://${chrome.runtime.id}`;
+  const settingsUrl = `${extensionOrigin}/options/options.html`;
+  const documentUrl = (url: string | undefined) => url?.split(/[?#]/)[0];
+  return (
+    isExtensionContext(sender) &&
+    sender?.id === chrome.runtime.id &&
+    sender.origin === extensionOrigin &&
+    documentUrl(sender.url) === settingsUrl &&
+    !sender.frameId &&
+    (!sender.tab || documentUrl(sender.tab.url) === settingsUrl)
+  );
+}
+
+/**
+ * Read or change the extension's settings. A change writes only the stored mode: it is
+ * read by the next sign-in (`initiateLogin`), while signed-in profiles keep the client
+ * identity recorded in their own session.
+ */
+async function handleSettings(
+  message: SettingsRequest,
+  sender: chrome.runtime.MessageSender | undefined,
+): Promise<SettingsResponse> {
+  if (!isSettingsPage(sender)) return { error: 'Settings require the extension settings page.' };
+  try {
+    if (message.type === 'SOLID_SETTINGS_SET_CLIENT_ID_MODE') {
+      await saveClientIdMode(message.clientIdMode);
+    }
+    return { ok: true, clientIdMode: await loadClientIdMode() };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Settings are unavailable.' };
+  }
+}
+
+/**
  * Answer `SOLID_GET_STATE`. The extension's OWN contexts (popup/side panel) get the full
  * session view. A WEB PAGE gets identity (WebID + profile) ONLY if its verified+granted
  * origin holds a grant — otherwise the PII is withheld (design §4.3 "PII broadcast"): a page
@@ -2165,6 +2232,10 @@ chrome.runtime.onMessage.addListener(
       case 'SOLID_ORIGIN_GRANT_PROFILE':
       case 'SOLID_ORIGIN_GRANT_EXPIRY':
         respond(handleOriginGrants(message, sender));
+        return true;
+      case 'SOLID_SETTINGS_GET':
+      case 'SOLID_SETTINGS_SET_CLIENT_ID_MODE':
+        respond(handleSettings(message, sender));
         return true;
       case 'SOLID_PROFILES_LIST':
       case 'SOLID_PROFILE_ADD':

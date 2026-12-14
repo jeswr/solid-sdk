@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
@@ -16,6 +17,7 @@ export function CalendarFirstRun({ date, view }: { date: string; view: CalendarV
   });
   return (
     <EmptyState
+      headingLevel={2}
       title="Your calendar starts here"
       body="Keep your plans together. Add an event or import an .ics file, then choose a name for your first calendar."
       icon={<CalendarDays size={24} aria-hidden="true" />}
@@ -33,6 +35,7 @@ export function CalendarEmptyRange({ from, to }: { from: string; to: string }) {
   const format = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
   return (
     <EmptyState
+      headingLevel={2}
       title="Nothing scheduled"
       body={`There are no events from ${format.format(localDate(from))} to ${format.format(localDate(addDays(to, -1)))}.`}
       icon={<CalendarDays size={24} aria-hidden="true" />}
@@ -48,12 +51,12 @@ export function CalendarLoadError({ error, retry }: { error: unknown; retry: () 
   const category = classifyError(error);
   if (category === "unreachable" || category === "offline")
     return (
-      <ErrorState error="unreachable" actions={{ retry }}>
+      <ErrorState error="unreachable" actions={{ retry }} headingLevel={2}>
         <p>We couldn't load your calendar. Check your connection and try again.</p>
       </ErrorState>
     );
   return (
-    <ErrorState error={category}>
+    <ErrorState error={category} headingLevel={2}>
       <p>We couldn't load your calendar.</p>
       <Button onClick={retry}>Retry</Button>
     </ErrorState>

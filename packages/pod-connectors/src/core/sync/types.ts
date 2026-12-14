@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2
+// AUTHORED-BY Claude Fable 5.2
 import type { DatasetCore } from "@rdfjs/types";
 import type { RunLimits } from "../budget.js";
 import type {
@@ -165,6 +166,12 @@ export interface SyncPorts extends ConnectorStateOptions {
   readonly maxResources?: number;
   /** Lower the hard per-connection link cap (MAX_SYNC_LINKS = 50,000). */
   readonly maxLinks?: number;
+  /**
+   * Opt in, for this run, to the link store's `repair()` before the links load: a pod URL
+   * stored in two link documents (overlapping hosts) is resolved to one copy and reported in
+   * `report.linkRepair`. A URL it cannot reconcile fails the run with `LinkRepairRefusedError`.
+   */
+  readonly repairLinks?: boolean;
   readonly notifications?: SyncNotificationSource;
   readonly now?: () => Date;
 }

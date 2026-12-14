@@ -19,8 +19,8 @@ beforeAll(async () => {
   uma = await startUma(op);
 });
 afterAll(async () => {
-  await uma.close();
-  await op.close();
+  await uma?.close();
+  await op?.close();
 });
 function provider(fetch, options = {}) {
   return new SolidUmaTokenProvider(

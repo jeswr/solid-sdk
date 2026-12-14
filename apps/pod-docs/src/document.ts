@@ -295,6 +295,32 @@ export interface BuildDocumentInput {
   now?: Date;
 }
 
+/** The snapshot to retain after a successful write. Use the same clock as the writer. */
+export function documentSnapshot(resourceUrl: string, input: BuildDocumentInput) {
+  const now = input.now ?? new Date();
+  const format = input.format?.trim() || DEFAULT_FORMAT;
+  const body = input.body ?? "";
+  const prior = input.priorRevisions ?? [];
+  const head: Revision = {
+    id: revisionSubject(resourceUrl, highestRevisionIndex(resourceUrl, prior) + 1),
+    body,
+    format,
+    generatedAt: now.toISOString(),
+    attributedTo: input.creator,
+    wasRevisionOf: prior[0]?.id,
+  };
+  const revisions: [Revision, ...Revision[]] = [head, ...prior];
+  return {
+    title: input.title,
+    body,
+    format,
+    creator: input.creator,
+    created: new Date(input.created ?? now).toISOString(),
+    modified: head.generatedAt,
+    revisions,
+  };
+}
+
 /**
  * Serialise a {@link BuildDocumentInput} into a fresh dataset rooted at
  * `<resource>#it`, materialising a new head `prov:Entity` revision that records
@@ -305,36 +331,17 @@ export interface BuildDocumentInput {
  */
 export function buildDocument(resourceUrl: string, input: BuildDocumentInput): Store {
   const store = new Store();
-  const now = input.now ?? new Date();
-  const format = input.format?.trim() || DEFAULT_FORMAT;
-  const body = input.body ?? "";
-  const prior = input.priorRevisions ?? [];
-
-  const created = input.created === undefined ? now : new Date(input.created);
+  const snapshot = documentSnapshot(resourceUrl, input);
   const doc = new DocumentDoc(documentSubject(resourceUrl), store, DataFactory).mark();
-  doc.title = input.title || undefined;
-  doc.body = body;
-  doc.format = format;
-  doc.creator = input.creator;
-  doc.created = created;
-  doc.modified = now;
+  doc.title = snapshot.title || undefined;
+  doc.body = snapshot.body;
+  doc.format = snapshot.format;
+  doc.creator = snapshot.creator;
+  doc.created = new Date(snapshot.created);
+  doc.modified = new Date(snapshot.modified);
+  doc.currentRevision = snapshot.revisions[0].id;
 
-  // New head revision index = (max prior index for THIS resource) + 1.
-  const nextIndex = highestRevisionIndex(resourceUrl, prior) + 1;
-  const headUrl = revisionSubject(resourceUrl, nextIndex);
-  const prevHeadUrl = prior[0]?.id;
-
-  const head = new RevisionDoc(headUrl, store, DataFactory).mark();
-  head.body = body;
-  head.format = format;
-  head.generatedAt = now;
-  head.attributedTo = input.creator;
-  head.wasRevisionOf = prevHeadUrl;
-  doc.currentRevision = headUrl;
-
-  // Re-materialise the prior revision chain so the history resource is
-  // self-contained (one resource per document holds its whole history).
-  for (const rev of prior) {
+  for (const rev of snapshot.revisions) {
     const r = new RevisionDoc(rev.id, store, DataFactory).mark();
     r.body = rev.body;
     r.format = rev.format;

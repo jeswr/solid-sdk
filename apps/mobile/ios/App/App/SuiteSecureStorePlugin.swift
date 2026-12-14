@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import Foundation
 import Capacitor
+import LocalAuthentication
 import UIKit
 import WebKit
 
@@ -17,7 +18,9 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "set", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "unlockPreference", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setUnlockPreference", returnType: CAPPluginReturnPromise)
     ]
     private let queue = DispatchQueue(label: "org.jeswr.suite.securestore")
     private let cancellation = SecureStoreCancellation()
@@ -173,7 +176,10 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
                 let value = try SecureStoreValidation.value(call.options["value"])
                 let presence = try SecureStoreValidation.boolean(call.options["userPresence"])
                 let version = try SecureStoreValidation.version(call.options["version"])
-                call.resolve(["version": try self.store().set(key: key, value: value, userPresence: presence, version: version)])
+                let store = try self.store()
+                // sst-72th: the native preference wins over a page that asks for an ungated write.
+                let gated = presence || (SecureStoreUnlockPreference.enabled && store.userPresence)
+                call.resolve(["version": try store.set(key: key, value: value, userPresence: gated, version: version)])
             } catch { Self.reject(call, error) }
         }
     }
@@ -199,6 +205,52 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func unlockPreference(_ call: CAPPluginCall) {
+        queue.async { call.resolve(["enabled": SecureStoreUnlockPreference.enabled]) }
+    }
+
+    @objc func setUnlockPreference(_ call: CAPPluginCall) {
+        let enabled: Bool
+        do { enabled = try SecureStoreValidation.boolean(call.options["enabled"]) }
+        catch { Self.reject(call, error); return }
+        queue.async {
+            let userPresence = (try? self.store())?.userPresence ?? false
+            // Turning it on, keeping it off, or a device that cannot check presence: no prompt.
+            guard !enabled, SecureStoreUnlockPreference.enabled, userPresence else {
+                SecureStoreUnlockPreference.set(enabled)
+                call.resolve(["enabled": enabled])
+                return
+            }
+            DispatchQueue.main.async {
+                self.confirmOwner { result in
+                    self.queue.async {
+                        switch result {
+                        case .success:
+                            SecureStoreUnlockPreference.set(false)
+                            call.resolve(["enabled": false])
+                        case .failure(let error): Self.reject(call, error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The device owner confirms turning unlock off: biometrics or the passcode, in the foreground only.
+    private func confirmOwner(_ completion: @escaping (Result<Void, SecureStoreFailure>) -> Void) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard bridge?.webView?.window?.windowScene?.activationState == .foregroundActive else {
+            completion(.failure(.background))
+            return
+        }
+        let context = LAContext()
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        context.evaluatePolicy(.deviceOwnerAuthentication,
+                               localizedReason: NSLocalizedString("Turn off unlock for Solid Suite", comment: "Secure store unlock preference prompt")) { success, error in
+            completion(success ? .success(()) : .failure(SecureStoreAuthenticationSession.failure(error)))
+        }
+    }
+
     @objc func cancel(_ call: CAPPluginCall) {
         cancelReads()
         queue.async {
@@ -206,6 +258,15 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
             catch { Self.reject(call, error) }
         }
     }
+}
+
+/// sst-72th: the unlock preference, kept natively and out of the WebView's reach. While it is on and
+/// the device supports user presence, the plugin gates every write whatever the page asks for.
+/// Turning it off needs the device owner to authenticate. Read and written on the plugin's queue.
+enum SecureStoreUnlockPreference {
+    static let key = "org.jeswr.suite.securestore.unlock"
+    static var enabled: Bool { return UserDefaults.standard.bool(forKey: key) }
+    static func set(_ enabled: Bool) { UserDefaults.standard.set(enabled, forKey: key) }
 }
 
 /// Cancels reads at every main-frame commit before forwarding to Capacitor. All other optional

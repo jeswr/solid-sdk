@@ -4,8 +4,8 @@
 import { HEALTH, HealthObservation } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
 import { strToU8, zipSync } from "fflate";
-import { DataFactory } from "n3";
-import { describe, expect, it } from "vitest";
+import { DataFactory, Store } from "n3";
+import { describe, expect, it, vi } from "vitest";
 import { runImport } from "../core/import-runner.js";
 import { createFetchPodWriter } from "../core/pod-writer.js";
 import {
@@ -24,7 +24,14 @@ import { CLASSES, ExerciseAction } from "../core/vocab.js";
 import { whoopAdapter } from "./adapter.js";
 import { createWhoopFileAdapter, whoopFileAdapter } from "./file-adapter.js";
 import { RECOVERY, SLEEP, WHOOP_FIXTURES } from "./fixtures.js";
-import { API, timestamp } from "./model.js";
+import {
+  API,
+  MAX_STORED_OBSERVATIONS,
+  MAX_STORED_QUADS,
+  timestamp,
+  type WhoopRecord,
+  writeRecords,
+} from "./model.js";
 
 const ROOT = `${TEST_POD_ROOT}integrations/whoop/`;
 const MONTH = `${ROOT}health/observations/2026-06.ttl`;
@@ -323,5 +330,74 @@ describe("WHOOP stored shard handling", () => {
       3,
     );
     expect([...stored].some((quad) => quad.object.value === "anonymous")).toBe(true);
+  });
+});
+
+describe("WHOOP records written directly through the shared model", () => {
+  const { namedNode, literal, quad } = DataFactory;
+  /** A host context over one stored shard: only the staged write is observed. */
+  const context = (stored?: Store) => ({
+    resolve: (slug: string) => `${ROOT}${slug}`,
+    read: vi.fn(async (_slug: string) => stored),
+    write: vi.fn(async (_doc: { slug: string; dataset: Store }) => undefined),
+  });
+  type Ctx = Parameters<typeof writeRecords>[1];
+  const filler = (count: number, object = () => literal("x")) => {
+    const store = new Store();
+    for (let i = 0; i < count; i++)
+      store.addQuad(quad(namedNode(`${MONTH}#other-${i}`), namedNode(`${NS.RDF}type`), object()));
+    return store;
+  };
+  const recovery: WhoopRecord = {
+    kind: "recovery",
+    id: "r1",
+    start: new Date("2026-06-07T06:00:00Z"),
+    values: { restingHR: 50 },
+  };
+
+  it("writes a workout that has no end time without a duration", async () => {
+    const ctx = context();
+    await writeRecords(
+      [{ kind: "workout", id: "w1", start: new Date("2026-06-07T06:00:00Z"), values: {} }],
+      ctx as unknown as Ctx,
+    );
+    expect(ctx.write).toHaveBeenCalledTimes(1);
+    const [doc] = ctx.write.mock.calls[0] as [{ slug: string; dataset: Store }];
+    expect(doc.slug).toBe("health/workouts/2026-06.ttl");
+    const action = new ExerciseAction(`${WORKOUTS}#workout-w1/action`, doc.dataset, DataFactory);
+    expect(action.name).toBe("WHOOP workout");
+    expect(action.startTime?.toISOString()).toBe("2026-06-07T06:00:00.000Z");
+    expect(action.duration).toBeUndefined();
+    expect(action.calories).toBeUndefined();
+  });
+
+  it("refuses a stored shard above the Health reader's quad limit before staging", async () => {
+    const ctx = context(filler(MAX_STORED_QUADS + 1));
+    await expect(writeRecords([recovery], ctx as unknown as Ctx)).rejects.toThrow(
+      "Stored WHOOP document exceeds the Health reader limit.",
+    );
+    expect(ctx.write).not.toHaveBeenCalled();
+  });
+
+  it("stops staging as soon as a full shard would grow past the quad limit", async () => {
+    // Exactly at the limit: readable as stored, but any new record no longer fits.
+    const ctx = context(filler(MAX_STORED_QUADS));
+    await expect(writeRecords([recovery], ctx as unknown as Ctx)).rejects.toThrow(
+      "WHOOP document would exceed the Health reader limit.",
+    );
+    expect(ctx.write).not.toHaveBeenCalled();
+  });
+
+  it("refuses a shard that would hold more observations than the Health reader accepts", async () => {
+    const observations = () => namedNode(HEALTH.Observation);
+    const full = context(filler(MAX_STORED_OBSERVATIONS, observations));
+    await expect(writeRecords([recovery], full as unknown as Ctx)).rejects.toThrow(
+      "WHOOP document would exceed the Health reader limit.",
+    );
+    expect(full.write).not.toHaveBeenCalled();
+    // One fewer stored observation leaves room for this record's single metric.
+    const room = context(filler(MAX_STORED_OBSERVATIONS - 1, observations));
+    await writeRecords([recovery], room as unknown as Ctx);
+    expect(room.write).toHaveBeenCalledTimes(1);
   });
 });

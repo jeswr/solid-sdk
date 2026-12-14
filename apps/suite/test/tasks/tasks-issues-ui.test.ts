@@ -37,6 +37,7 @@ import { IssuesView } from "../../src/apps/tasks/components/issues/issues-view";
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";
 import { TaskRow } from "../../src/apps/tasks/components/task-row";
 import { issueComments } from "../../src/apps/tasks/lib/issues/model";
+import { ViewSearchProvider } from "../../src/apps/tasks/state/view-search";
 
 beforeEach(() => {
   localStorage.clear();
@@ -289,4 +290,44 @@ it("creates an issue from the table and saves comments, assignment and state thr
     await vi.waitFor(() => expect(cache.getSnapshot().saving).toHaveLength(0));
   });
   expect((await store.readTask(item.url)).task.state).toBe("open");
+});
+
+it("filters the Team table through the in-view filter: f focuses it, no match offers Clear", async () => {
+  const { project } = await ready();
+  await cache.createTask(project, { title: "Login crash", description: "On Safari" });
+  await cache.createTask(project, { title: "Café menu typo" });
+  const { host } = await mount(h(ViewSearchProvider, null, h(IssuesView)));
+  const field = host.querySelector<HTMLInputElement>('input[aria-label="Filter issues"]');
+  if (!field) throw new Error("Missing filter");
+  await key(document.body, "f");
+  await act(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(document.activeElement).toBe(field);
+  const type = (value: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await type("cafe");
+  const titles = () => [...host.querySelectorAll("table a")].map((link) => link.textContent);
+  expect(titles()).toEqual(["Café menu typo"]);
+  await type("safari crash");
+  expect(titles()).toEqual(["Login crash"]);
+  await type("nothing here");
+  expect(host.textContent).toContain("No issues match 'nothing here'");
+  expect(host.textContent).not.toContain("No open issues");
+  const clear = [...host.querySelectorAll("button")].find((b) => b.textContent === "Clear");
+  await click(clear as Element);
+  expect(field.value).toBe("");
+  expect(titles()).toHaveLength(2);
+  await type("crash");
+  await key(field, "a");
+  expect(titles()).toEqual(["Login crash"]);
+  await key(field, "Escape");
+  expect(field.value).toBe("");
+  expect(titles()).toHaveLength(2);
 });

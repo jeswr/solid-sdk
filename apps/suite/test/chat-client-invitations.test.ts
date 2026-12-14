@@ -5,7 +5,11 @@
 import { Parser } from "n3";
 import { expect, it, vi } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
-import { deliveryFetch, MAX_SCAN_REQUESTS } from "../src/apps/chat/lib/client/invitations";
+import {
+  deliveryFetch,
+  MAX_SCAN_REQUESTS,
+  ROOM_CHECK_TTL_MS,
+} from "../src/apps/chat/lib/client/invitations";
 import { MAX_ROOM_URL_LENGTH } from "../src/lib/chat-invitation-room";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
@@ -375,16 +379,52 @@ it("returns every verified row and reports the room-check budget as truncated", 
     ...real.map((url) => offer(url, `; as:actor <${BOB}>${published(20)}`)),
     ...empty.map((url) => offer(url, `; as:actor <${BOB}>${published(10)}`)),
   ]);
+  const indexReads = (from: number) =>
+    fetch.mock.calls.slice(from).filter(([url]) => String(url).endsWith("/index.ttl")).length;
+  let before = fetch.mock.calls.length;
+  const found = await client.invitations();
+  // 111 existing claimed rooms, but only 100 indexes are read, in room-URL order (never in the
+  // poster-chosen date order, E4): the 60 empty rooms and 40 genuine ones. The other 11 genuine
+  // rooms are returned unverified, after the verified ones, and the scan reports the cut-off.
+  expect(indexReads(before)).toBe(100);
+  expect(found.invitations).toHaveLength(51);
+  expect(found.invitations.filter((item) => item.verified)).toHaveLength(40);
+  expect(found.invitations.slice(0, 40).every((item) => item.verified)).toBe(true);
+  expect(found.truncated).toBe(true);
+  // A cached check costs no request, so the next scan spends the budget on the 11 rooms left
+  // and every genuine room is verified (no row cap: all 51 are returned).
+  before = fetch.mock.calls.length;
+  const next = await client.invitations();
+  expect(indexReads(before)).toBe(11);
+  expect(next.invitations).toHaveLength(51);
+  expect(next.invitations.every((item) => item.verified)).toBe(true);
+  expect(next.truncated).toBe(false);
+});
+it("spends the room-check budget in room-URL order, not the poster-chosen date order (E4)", async () => {
+  const { client, fetch } = await inboxFixture([]);
+  const { url: genuine } = await client.createRoom({ name: "Zebra", members: [BOB] });
+  await client.leave(genuine);
+  // 100 existing, unjoined rooms whose URLs sort after the genuine one, claimed by newer Offers.
+  const decoys = Array.from({ length: 100 }, (_, i) => `${ROOT}chat/rooms/zz${i}/`);
+  for (const url of decoys)
+    await client.fetch(`${url}index.ttl`, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: "",
+    });
+  await writeInbox(client, [
+    offer(genuine, `; as:actor <${BOB}>${published(1)}`),
+    ...decoys.map((url) => offer(url, `; as:actor <${BOB}>${published(30)}`)),
+  ]);
   const before = fetch.mock.calls.length;
   const found = await client.invitations();
-  // Changed: no 50-row cap on verified rows; all 51 genuine rooms are returned, and the room-check
-  // budget (100 of 111 listed rooms) still reports a cut-off scan, and the 11 unchecked rooms
-  // are returned as unverified rows after the verified ones.
-  expect(found.invitations).toHaveLength(62);
-  expect(found.invitations.filter((item) => item.verified)).toHaveLength(51);
-  expect(found.invitations.slice(0, 51).every((item) => item.verified)).toBe(true);
+  // Newest first, the decoys would have spent the whole budget; by URL the genuine room is
+  // checked and one decoy is left unchecked (an unverified row, and a cut-off scan).
+  expect(found.invitations).toEqual([
+    { room: genuine, actor: BOB, name: "Zebra", verified: true },
+    { room: `${ROOT}chat/rooms/zz99/`, actor: BOB, verified: false },
+  ]);
   expect(found.truncated).toBe(true);
-  // 111 existing claimed rooms, but only 100 indexes are read.
   expect(
     fetch.mock.calls.slice(before).filter(([url]) => String(url).endsWith("/index.ttl")),
   ).toHaveLength(100);
@@ -759,6 +799,8 @@ it("drops own-pod claims when the rooms listing is missing, without marking them
     invitations: [{ room: foreign, verified: false }],
     truncated: false,
     ownUnchecked: false,
+    // Only listed rooms name their inbox items: the dropped own-pod claim names none.
+    notifications: { [foreign]: [`${INBOX}1.ttl`] },
   });
 });
 
@@ -803,4 +845,78 @@ it("treats a request with no explicit POST as a credential-free read", async () 
   expect(open).toHaveBeenLastCalledWith("https://8.8.4.4/profile", { credentials: "omit" });
   expect(await (await fetch("https://8.8.4.4/inbox/", { method: "post" })).text()).toBe("session");
   expect(session).toHaveBeenCalledTimes(1);
+});
+
+it("starts a fresh scan after a join instead of attaching to one that read the old rooms", async () => {
+  const { client, fetch } = await inboxFixture([]);
+  const { url: room } = await client.createRoom({ name: "Club", members: [BOB] });
+  await client.leave(room);
+  await writeInbox(client, [offer(room, dated(BOB, 1))]);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let waiting = false;
+  const transport: typeof globalThis.fetch = async (input, init) => {
+    if (String(input) === INBOX && !waiting) {
+      waiting = true;
+      await gate;
+    }
+    return fetch(input, init);
+  };
+  const reader = new ChatClient(transport, ROOT, ME, transport);
+  // This scan has read the joined rooms (without the room) and waits on the inbox listing.
+  const stale = reader.invitations();
+  await vi.waitFor(() => expect(waiting).toBe(true));
+  await reader.join(room);
+  const fresh = reader.invitations();
+  release();
+  expect((await stale).invitations.map((row) => row.room)).toEqual([room]);
+  // (sst-ndcw F9) The joined room is no longer offered by the scan asked for after the join.
+  expect((await fresh).invitations).toEqual([]);
+});
+
+it("checks a room again once its cached check is older than the TTL", async () => {
+  const { client, fetch } = await inboxFixture([]);
+  const { url: room } = await client.createRoom({ name: "Later", members: [BOB] });
+  await client.leave(room);
+  await writeInbox(client, [offer(room, dated(BOB, 1))]);
+  let forbidden = true;
+  const transport: typeof globalThis.fetch = (input, init) =>
+    forbidden && String(input) === `${room}index.ttl`
+      ? Promise.resolve(new Response(null, { status: 403 }))
+      : fetch(input, init);
+  const reader = new ChatClient(transport, ROOT, ME, transport);
+  const now = vi.spyOn(Date, "now");
+  try {
+    now.mockReturnValue(1_000_000);
+    expect(await rows(reader)).toEqual([]);
+    forbidden = false;
+    // (sst-ndcw F10) Within the TTL the "missing" check is reused...
+    now.mockReturnValue(1_000_000 + ROOM_CHECK_TTL_MS - 1);
+    expect(await rows(reader)).toEqual([]);
+    // ...and after it the room is read again, so the fixed room is offered without a reload.
+    now.mockReturnValue(1_000_000 + ROOM_CHECK_TTL_MS);
+    expect(await rows(reader)).toEqual([{ room, actor: BOB, name: "Later", verified: true }]);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it("names every inbox item behind a row, so a dismissal can be keyed by them", async () => {
+  const { client } = await inboxFixture([]);
+  const { url: room } = await client.createRoom({ name: "Club", members: [BOB] });
+  await client.leave(room);
+  const far = `${FOREIGN}chat/rooms/far/`;
+  await writeInbox(client, [
+    offer(room, dated(BOB, 3)),
+    offer(room, dated("https://forged.example/#me", 2)),
+    offer(far, dated(BOB, 1)),
+  ]);
+  const found = await client.invitations();
+  expect(found.invitations.map((row) => row.room)).toEqual([room, far]);
+  expect(found.notifications).toEqual({
+    [room]: [`${INBOX}0.ttl`, `${INBOX}1.ttl`],
+    [far]: [`${INBOX}2.ttl`],
+  });
 });

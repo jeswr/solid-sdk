@@ -5,9 +5,13 @@ import { buildPhoto } from "@jeswr/solid-photos";
 import { isomorphic } from "rdf-isomorphic";
 import {
   type CaptureMetadata,
+  type ConfirmPrivateWrite,
   type ImageEncoder,
   type PreparedPhoto,
+  PrivateDestinationError,
+  PrivateWriteUnconfirmedError,
   preparePhoto,
+  type VerifyDestination,
 } from "../model";
 import { statusOf } from "./shared";
 import type { PhotoDataStorage } from "./storage";
@@ -24,7 +28,9 @@ export interface UploadOptions {
   now: string;
   id: () => string;
   /** Owner-only check for each destination container; required by every production caller. */
-  verifyDestination: (container: string) => Promise<boolean>;
+  verifyDestination: VerifyDestination;
+  /** After-write owner-only confirmation of each stored resource; required as well. */
+  confirmWrite: ConfirmPrivateWrite;
   onProgress?: (index: number, progress: number) => void;
 }
 export type UploadResult =
@@ -36,24 +42,10 @@ export async function uploadFiles(
   files: readonly UploadFile[],
   options: UploadOptions,
 ): Promise<UploadResult[]> {
-  // Fail closed: a caller that omits the owner-only check must not write unchecked.
-  if (typeof options.verifyDestination !== "function")
-    throw new TypeError("An owner-only destination check is required");
+  // Fail closed: a caller that omits an owner-only check must not write unchecked.
+  if (typeof options.verifyDestination !== "function" || typeof options.confirmWrite !== "function")
+    throw new TypeError("Owner-only destination checks are required");
   const results: UploadResult[] = [];
-  // Each container is verified once per batch; only a positive result is remembered.
-  const verified = new Map<string, Promise<boolean>>();
-  const verifyDestination = (container: string) => {
-    let known = verified.get(container);
-    if (!known) {
-      known = options.verifyDestination(container).then((ok) => {
-        if (!ok) verified.delete(container);
-        return ok;
-      });
-      known.catch(() => verified.delete(container));
-      verified.set(container, known);
-    }
-    return known;
-  };
   for (const [index, file] of files.entries()) {
     const id = options.id();
     let prepared: PreparedPhoto | undefined;
@@ -75,18 +67,10 @@ export async function uploadFiles(
       const now = retry?.now ?? options.now;
       io.uploads.set(id, { input, prepared, now });
       options.onProgress?.(index, 30);
-      const ready = prepared;
-      // Preparation is cached; the model owns the create-only upload sequence.
-      const encoder: ImageEncoder = {
-        dimensions: async () => ({
-          width: ready.photo.exif.pixelWidth as number,
-          height: ready.photo.exif.pixelHeight as number,
-          durationSeconds: ready.photo.durationSeconds,
-        }),
-        stripLocation: async () => ready.original,
-        thumbnail: async () => ready.thumbnail,
-      };
-      await io.uploadPhotos([input], encoder, now, verifyDestination);
+      // Preparation is cached; the model writes the prepared bytes without reading the file
+      // again. Every file re-checks its destinations (the caller may cache briefly) and
+      // confirms what it wrote.
+      await io.uploadPrepared([prepared], options.verifyDestination, options.confirmWrite);
       options.onProgress?.(index, 100);
       io.forgetBinary(prepared.photo.contentUrl);
       io.forgetBinary(prepared.photo.thumbnailUrl as string);
@@ -95,18 +79,43 @@ export async function uploadFiles(
     } catch (error) {
       // Never delete a create-only collision. Metadata may have reached the pod even
       // when its response was lost; in that case keep both binaries for reconciliation.
-      if (prepared) {
+      // An owner-only refusal is never reconciled into a success: the model has already
+      // removed what it wrote where it could.
+      let failure = error;
+      if (prepared && !(error instanceof PrivateDestinationError)) {
         try {
           const existing = await io.read(prepared.itemUrl).catch((failure: unknown) => {
             if (statusOf(failure) === 404) return null;
             throw failure;
           });
+          const original = existing && (await io.ownedBinary(prepared.photo.contentUrl));
+          const thumbnail =
+            original && (await io.ownedBinary(prepared.photo.thumbnailUrl as string));
           if (
             existing &&
-            (await io.ownsBinary(prepared.photo.contentUrl)) &&
-            (await io.ownsBinary(prepared.photo.thumbnailUrl as string)) &&
+            original &&
+            thumbnail &&
             isomorphic([...existing.dataset], [...buildPhoto(prepared.itemUrl, prepared.photo)])
           ) {
+            // A reconciled upload (a lost response, or a retry after an earlier refusal whose
+            // cleanup failed) is confirmed owner-only like a fresh one before it counts.
+            try {
+              await io.confirmUploaded(options.confirmWrite, [
+                // Each binary at the version just verified as this upload's own.
+                [prepared.itemUrl, existing.etag],
+                [prepared.photo.contentUrl, original],
+                [prepared.photo.thumbnailUrl as string, thumbnail],
+              ]);
+            } catch (refusal) {
+              if (!(refusal instanceof PrivateWriteUnconfirmedError)) throw refusal;
+              if (refusal.removed) {
+                io.forgetBinary(prepared.photo.contentUrl);
+                io.forgetBinary(prepared.photo.thumbnailUrl as string);
+                io.uploads.delete(id);
+              }
+              failure = refusal;
+              throw refusal;
+            }
             io.forgetBinary(prepared.photo.contentUrl);
             io.forgetBinary(prepared.photo.thumbnailUrl as string);
             io.uploads.delete(id);
@@ -127,7 +136,7 @@ export async function uploadFiles(
           /* Preserve recoverable binaries when storage is unavailable. */
         }
       }
-      results.push({ ok: false, error, id });
+      results.push({ ok: false, error: failure, id });
     }
   }
   return results;

@@ -462,3 +462,30 @@ describe("F5: class-walk limits", () => {
     expect(LIMIT.quads).toBeLessThanOrEqual(LIMIT.classWalk);
   });
 });
+
+describe("F16: malformed designer descriptors are admission errors", () => {
+  const model = () => plain(form("sh:datatype xsd:string; sh:maxCount 1"));
+  const rejects = (mutate: (draft: FormValues & ReturnType<typeof model>) => void) => {
+    const draft = model() as FormValues & ReturnType<typeof model>;
+    mutate(draft);
+    expect(() => formToShapes(draft)).toThrow(FormAdmissionError);
+  };
+  it("looks severities up as own keys only", () => {
+    for (const severity of ["constructor", "toString", "__proto__", "hasOwnProperty"])
+      rejects((draft) => {
+        (required(draft.fields[0]) as { severity: unknown }).severity = severity;
+      });
+    rejects((draft) => {
+      (required(draft.fields[0]) as { severity: unknown }).severity = 1;
+    });
+    expect(() => formToShapes(model())).not.toThrow();
+  });
+  it("converts a group without an IRI and a BigInt in a shared shape", () => {
+    rejects((draft) => {
+      (draft as { groups: unknown[] }).groups = [{ label: "no iri" }];
+    });
+    rejects((draft) => {
+      (required(draft.fields[0]) as { minCount: unknown }).minCount = 1n;
+    });
+  });
+});

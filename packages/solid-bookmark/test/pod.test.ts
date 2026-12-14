@@ -39,6 +39,32 @@ function setup(protocol: "solid" | "lws" = "solid") {
     }),
   };
 }
+it("refuses to erase the required URL with an undefined patch", async () => {
+  const { repo } = setup();
+  const stored = await repo.create({ url: "https://example.org/" });
+  await expect(repo.update(stored, { url: undefined } as never)).rejects.toThrow("URL");
+  expect((await repo.list()).items[0]?.data.url).toBe(stored.data.url);
+});
+it("returns the normalized bookmark for each saved version", async () => {
+  const { repo } = setup();
+  const created = await repo.create({
+    url: "https://example.org/",
+    title: "",
+    tags: [" z ", "a", "a", " "],
+  });
+  expect(created).toEqual((await repo.list()).items[0]);
+  const edited = await repo.update(created, { title: "", tags: [" c ", "b", "b"] });
+  expect(edited).toEqual((await repo.list()).items[0]);
+});
+it.each(["create", "update"])("refuses oversized bookmark %s", async (op) => {
+  const { repo } = setup();
+  const stored = await repo.create({ url: "https://example.org/" });
+  const large = { url: "https://other.example/", notes: "é".repeat(524288) };
+  await expect(op === "create" ? repo.create(large) : repo.update(stored, large)).rejects.toThrow(
+    RangeError,
+  );
+  expect((await repo.list()).items.map((item) => item.data.url)).toEqual([stored.data.url]);
+});
 const fault = (code: "forbidden" | "conflict" | "not-found") =>
   new StorageError(code, { url: "https://pod.example/owner/", method: "HEAD" });
 

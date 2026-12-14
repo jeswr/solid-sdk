@@ -199,6 +199,8 @@ function MessageCard({
     </article>
   );
 }
+/** Shown on a label that only an unsent draft carries: it cannot be changed from the thread. */
+const DRAFT_LABEL_NOTE = "Applies when the draft is sent";
 export function ThreadView({
   iri,
   back = "/mail/inbox",
@@ -231,6 +233,9 @@ export function ThreadView({
           const iris = sent.map((m) => m.iri);
           const starred = sent.some((m) => m.starred);
           const labels = [...new Set(thread.messages.flatMap((m) => m.labels))];
+          // Only a sent message's labels can change here: one another app put on an unsent
+          // draft shows, but applies (and can be removed) once the message is sent.
+          const sentLabels = new Set(sent.flatMap((m) => m.labels));
           const label = async (folderIri: string, on: boolean) => {
             try {
               for (const id of iris) await client.label(id, folderIri, on);
@@ -274,11 +279,20 @@ export function ThreadView({
               <div className="mail-chips">
                 {labels.map((iri) => {
                   const folder = folders.data?.find((f) => f.iri === iri);
+                  const draftOnly = !!folder && !folder.system && !sentLabels.has(iri);
                   return (
                     folder && (
-                      <Badge variant="secondary" className="mail-chip" key={iri}>
+                      <Badge
+                        variant="secondary"
+                        className="mail-chip"
+                        key={iri}
+                        {...(draftOnly ? { title: DRAFT_LABEL_NOTE } : {})}
+                      >
                         {folder.title}
-                        {!folder.system && (
+                        {draftOnly && (
+                          <span className="sr-only">{`, ${DRAFT_LABEL_NOTE.toLowerCase()}`}</span>
+                        )}
+                        {!folder.system && sentLabels.has(iri) && (
                           <IconButton
                             size="icon-sm"
                             label={`Remove ${folder.title} label`}
@@ -292,14 +306,14 @@ export function ThreadView({
                     )
                   );
                 })}
-                {folders.data?.some((f) => !f.system && !labels.includes(f.iri)) && (
+                {folders.data?.some((f) => !f.system && !sentLabels.has(f.iri)) && (
                   <Select value="" onValueChange={(value) => void label(value, true)}>
                     <SelectTrigger aria-label="Add label">
                       <SelectValue placeholder="Add label" />
                     </SelectTrigger>
                     <SelectContent>
                       {folders.data
-                        .filter((f) => !f.system && !labels.includes(f.iri))
+                        .filter((f) => !f.system && !sentLabels.has(f.iri))
                         .map((f) => (
                           <SelectItem key={f.iri} value={f.iri}>
                             {f.title}

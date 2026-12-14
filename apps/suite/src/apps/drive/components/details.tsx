@@ -23,6 +23,7 @@ import { useLiveItems } from "../state/resource";
 import { useDriveUi } from "../state/ui";
 import { ItemIcon } from "./item-icon";
 import { ProtectionBanner } from "./protection-banner";
+import { VersionHistory } from "./version-history";
 
 function Location({ url }: { url: string }) {
   const { driveRoot } = useDrive();
@@ -154,6 +155,7 @@ export function DetailsPane({
         >
           {technical ? "Hide technical details" : "Show technical details"}
         </button>
+        <VersionHistory key={item.url} item={item} />
         {technical ? (
           <dl className="drv-facts">
             <div>

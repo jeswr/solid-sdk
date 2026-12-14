@@ -515,6 +515,7 @@ export async function importGarminArchive(
       note("invalid-zip-entry");
       continue;
     }
+    /* v8 ignore next -- @preserve: entry.size is at most maxJsonBytes and readZipEntry refuses output beyond entry.size */
     if (!bytes) {
       note("entry-JSON-byte-cap-exceeded");
       continue;

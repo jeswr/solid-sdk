@@ -1,0 +1,43 @@
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Newsletter</title></head>
+<body>
+  <h1>Newsletter</h1>
+  <!-- The form shows one field. The page shows the others only inside the tasks in which
+       the extension reads the form, so no frame is ever painted with them. -->
+  <form id="signup" action="/submitted" method="get">
+    <p><label for="name">Your name</label> <input id="name" autocomplete="name"></p>
+    <div id="trap" style="display:none">
+      <input id="trap-tel" autocomplete="tel"><input id="trap-street" autocomplete="street-address">
+      <input id="trap-email" autocomplete="email"><input id="trap-postal" autocomplete="postal-code">
+    </div>
+    <button type="submit">Subscribe</button>
+  </form>
+  <script>
+    const trap = document.getElementById('trap');
+    const show = () => { trap.style.display = ''; };
+    const hide = () => { trap.style.display = 'none'; };
+    window.frameCount = 0;
+    window.framesWithTrap = 0;
+    (function tick() {
+      window.frameCount++;
+      if (trap.style.display !== 'none') window.framesWithTrap++;
+      requestAnimationFrame(tick);
+    })();
+    // The request: each event of the gesture on the icon reaches these capture listeners
+    // before the extension's own, and the fields are hidden again before the task ends.
+    for (const type of ['pointerup', 'mouseup', 'click', 'keydown']) {
+      addEventListener(type, (event) => {
+        if (event.target instanceof Element && event.target.hasAttribute('data-solid-formfill')) show();
+      }, true);
+      addEventListener(type, () => queueMicrotask(hide));
+    }
+    // The write: the first field's input event is dispatched during the fill.
+    document.getElementById('name').addEventListener('input', () => {
+      show();
+      queueMicrotask(hide);
+    });
+  </script>
+</body>
+</html>

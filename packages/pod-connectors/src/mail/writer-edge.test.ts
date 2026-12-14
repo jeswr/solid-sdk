@@ -166,3 +166,34 @@ it("names an attachment without a file name", async () => {
     },
   ]);
 });
+
+it("leaves sub-containers and other files in the folders container alone", async () => {
+  const pod = createMemoryPod();
+  const folders = url(folderSlug(ME, "Inbox")).replace(/[^/]+$/, "");
+  // Another app's resources beside the folder documents: neither is a folder to reconcile.
+  const foreign = [`${folders}archive/2019.ttl`, `${folders}notes.txt`];
+  for (const resource of foreign) {
+    const response = await pod.fetch(resource, {
+      method: "PUT",
+      headers: { "content-type": resource.endsWith(".ttl") ? "text/turtle" : "text/plain" },
+      body: resource.endsWith(".ttl") ? '<#it> <https://schema.org/name> "Kept".' : "Kept",
+    });
+    expect(response.ok).toBe(true);
+  }
+  const before = foreign.map((resource) => pod.get(resource));
+  await withWriter(
+    async (mail) => void (await mail.add(item("a", "t", [{ key: "Inbox", title: "Inbox" }]))),
+    pod,
+  );
+  expect([...collection(pod, folderSlug(ME, "Inbox")).members]).toEqual([iri("a")]);
+  // A later run that deletes the message reconciles the same listing.
+  await withWriter((mail) => mail.removeMessage(messageSlug(ME, "<a@x.test>")), pod);
+  expect([...collection(pod, folderSlug(ME, "Inbox")).members]).toEqual([]);
+  expect(foreign.map((resource) => pod.get(resource))).toEqual(before);
+  expect(
+    pod
+      .urls()
+      .filter((resource) => resource.startsWith(folders))
+      .sort(),
+  ).toEqual([...foreign, url(folderSlug(ME, "Inbox"))].sort());
+});

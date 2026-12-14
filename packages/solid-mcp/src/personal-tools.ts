@@ -6,6 +6,7 @@ import { DataFactory as df } from "n3";
 import { z } from "zod";
 import { auditSpecialRead } from "./audit.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
+import { offsetDateTime } from "./iso-datetime.js";
 import {
   assertion,
   existingPolicy,
@@ -26,7 +27,7 @@ const HEALTH = ["https://jeswr.org/ns/sectors/health#", "https://w3id.org/jeswr/
 const FHIR = "http://hl7.org/fhir/";
 const purposeSchema = z.enum(["ServiceProvision", "Personalisation"]);
 const instantSchema = z
-  .union([z.iso.date(), z.iso.datetime({ offset: true })])
+  .union([z.iso.date(), offsetDateTime()])
   .refine((value) => !value.startsWith("0000") && !/\.\d{7}/.test(value));
 
 function terms(node: MemoryNode, predicate: string): Term[] {

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2 (workout attribute filter)
 /**
  * Apple Health → Health (Tier-C file import).
  *
@@ -41,6 +42,16 @@ const metadata: IntegrationMetadata = {
   requirements: [],
 };
 
+/** The `<Workout>` attributes that are read; a tag's other attributes are never kept. */
+const WORKOUT_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "workoutActivityType",
+  "startDate",
+  "duration",
+  "durationUnit",
+  "totalDistance",
+  "totalDistanceUnit",
+]);
+
 export const appleHealthFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
@@ -57,7 +68,7 @@ export const appleHealthFileAdapter: FileImportAdapter = {
     for await (const token of xmlTags(fileText(file), ctx.skip, "Workout")) {
       if (count >= ctx.maxRows) break;
       if (!/^<Workout(?:\s|\/?>)/.test(token)) continue;
-      const w = parseAttrs(token.slice(8, -1));
+      const w = parseAttrs(token.slice(8, -1), WORKOUT_ATTRIBUTES);
       const type = humanWorkoutType(w.workoutActivityType ?? "");
       const start = parseAppleDate(w.startDate);
       const key = `${w.startDate ?? ""}|${w.workoutActivityType ?? ""}|${w.duration ?? ""}`;

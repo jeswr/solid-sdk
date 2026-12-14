@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 import type { DatasetCore } from "@rdfjs/types";
 import { pkgId } from "./ids.js";
@@ -107,7 +108,9 @@ function readProvenance(sources: DatasetCore, np: Nanopublication): FactProvenan
     agent: { iri: np.agent, label: text(node(np.agent), `${NS.rdfs}label`) },
     batch: np.batch,
     attributedTo: [...np.attributedTo],
-    sources: [...records.values()].sort((a, b) => a.iri.localeCompare(b.iri)),
+    // Locale-independent order: the same sources sort identically in every runtime.
+    // Records are keyed by IRI, so two distinct records never compare equal.
+    sources: [...records.values()].sort((a, b) => (a.iri < b.iri ? -1 : 1)),
     evidence,
   };
 }

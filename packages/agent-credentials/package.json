@@ -39,6 +39,10 @@
     "./matrix": {
       "types": "./dist/matrix.d.ts",
       "default": "./dist/matrix.js"
+    },
+    "./slack": {
+      "types": "./dist/slack.d.ts",
+      "default": "./dist/slack.js"
     }
   },
   "files": [
@@ -57,6 +61,6 @@
   },
   "dependencies": {
     "jose": "^6.2.3",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   }
 }

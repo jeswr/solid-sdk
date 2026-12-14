@@ -57,6 +57,7 @@ it('stamps origin and activation in ISOLATED, ignoring page-supplied authority a
   post('SOLID_FORMFILL_PREVIEW');
   post('SOLID_FORMFILL_DECISION');
   post('SOLID_FORMFILL_TRIGGER');
+  post('SOLID_FORMFILL_CHECK');
   post('SOLID_ORIGIN_GRANT_PROFILE');
   post('SOLID_ORIGIN_GRANT_REVOKE');
   expect(sendMessage).not.toHaveBeenCalled();
@@ -224,4 +225,46 @@ it.each([
     }),
     'https://granted.example',
   );
+});
+
+it.each([
+  'closed',
+  'missing',
+  'throw',
+])('correlates bridge failures when the port is %s', async (failure) => {
+  const { sendMessage, posted, post } = await bodyBridge();
+  if (failure === 'closed')
+    Object.assign(chrome.runtime, { lastError: { message: 'internal detail' } });
+  sendMessage.mockImplementation((_message, callback) => {
+    if (failure === 'throw') throw new Error('internal detail');
+    callback?.(failure === 'missing' ? undefined : { ok: true });
+  });
+  for (const type of [
+    'SOLID_FETCH_REQUEST',
+    'SOLID_REQUEST_ACCESS',
+    'SOLID_LIST_GRANTS',
+    'SOLID_DISCONNECT',
+    'SOLID_REVOKE_GRANT',
+    'SOLID_RESOLVE_CLASS',
+    'SOLID_LOGIN',
+    'SOLID_LOGOUT',
+  ]) {
+    posted.mockClear();
+    const action = type === 'SOLID_LOGIN' || type === 'SOLID_LOGOUT';
+    const id = action ? { actionId: type } : { requestId: type };
+    post({ type, ...id });
+    expect(posted).toHaveBeenCalledTimes(1);
+    expect(posted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ...id,
+        type: action
+          ? 'SOLID_ACTION_RESPONSE'
+          : type === 'SOLID_FETCH_REQUEST'
+            ? 'SOLID_FETCH_RESPONSE'
+            : 'SOLID_ACCESS_RESPONSE',
+        error: 'Extension worker unavailable',
+      }),
+      dom.window.location.origin,
+    );
+  }
 });

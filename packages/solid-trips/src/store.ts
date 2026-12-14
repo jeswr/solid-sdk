@@ -10,11 +10,12 @@ import type { TypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import {
+  entities,
   parseReservations,
   parseTrip,
+  prepareReservation,
+  prepareTrip,
   SCHEMA,
-  serializeReservation,
-  serializeTrip,
 } from "./model.js";
 import { groupIntoTrips } from "./planning.js";
 import { TypeIndexSetupError, tripsTypeIndex } from "./type-index.js";
@@ -46,6 +47,17 @@ export interface StorePorts {
 export const DEFAULT_LOAD_BUDGET = { maxPages: 100, timeoutMs: 60_000 } as const;
 /** Scanned documents read and verified at once; the total number of requests is unchanged. */
 const SCAN_CONCURRENCY = 4;
+const DOCUMENT_BYTES = 512 * 1024;
+
+function strongEtag(etag: string | null): boolean {
+  return etag !== null && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag);
+}
+
+function checkDocumentSize(body: string): string {
+  if (new TextEncoder().encode(body).byteLength > DOCUMENT_BYTES)
+    throw new RangeError("Trips documents cannot exceed 512 KiB");
+  return body;
+}
 /**
  * Trips will not keep private data in a place it cannot prove is owner-only. `shared` means
  * the folder (pre-existing, so never rewritten) is readable by others or its access could not
@@ -174,15 +186,16 @@ export function createTripsStore(ports: StorePorts) {
     } else manual = await folder(base, "reservations");
     await register();
   }
-  async function read(url: string, signal?: AbortSignal) {
+  async function read(url: string, signal?: AbortSignal, headers?: RequestInit["headers"]) {
     const scoped = assertWithinPodScope(storage.root, documentOf(url));
     const response = await storage.read(scoped, {
       signal,
+      headers,
       accept: "text/turtle, application/ld+json;q=0.9",
     });
     const dataset = await parseRdf(response.body ?? "", response.contentType, {
       baseIRI: scoped,
-      maxBytes: 512 * 1024,
+      maxBytes: DOCUMENT_BYTES,
       maxQuads: 10000,
       signal,
     });
@@ -233,6 +246,17 @@ export function createTripsStore(ports: StorePorts) {
     } while (cursor);
     return [...urls];
   }
+  /**
+   * Document versions read while they or their folder were not verified owner-only. Someone
+   * else could have written such a version, so it stays untrusted for this store's lifetime even
+   * once the folder verifies private again; a new version (a fresh write) is judged afresh.
+   */
+  const tainted = new Set<string>();
+  function trusted(url: string, etag: string | null, verified: boolean) {
+    const key = `${etag ?? ""} ${url}`;
+    if (!verified) tainted.add(key);
+    return verified && !tainted.has(key);
+  }
   /** A direct child of `reservations/` (not a deeper or merely prefixed path). */
   const isManualDocument = (url: string) =>
     manualExists && url !== manual && new URL(".", url).href === manual;
@@ -243,7 +267,8 @@ export function createTripsStore(ports: StorePorts) {
    * check is bounded by the load signal. Trip documents' folder never holds trusted bookings.
    */
   function trustCheck(signal: AbortSignal) {
-    const containers = new Map<string, Promise<boolean>>();
+    const containers = new Map<string, Promise<true | { error: unknown }>>();
+    /** Resolves to `true`, or to the verification failure (any failure means "not trusted"). */
     const bounded = (check: Promise<void>) => {
       let onAbort = () => {};
       const aborted = new Promise<never>((_, reject) => {
@@ -251,32 +276,35 @@ export function createTripsStore(ports: StorePorts) {
         if (signal.aborted) onAbort();
         else signal.addEventListener("abort", onAbort, { once: true });
       });
-      return Promise.race([check.then(() => true), aborted])
-        .catch((error) => {
+      return Promise.race([check.then(() => true as const), aborted])
+        .catch((error: unknown) => {
           if (signal.aborted) throw error;
-          return false;
+          return { error };
         })
         .finally(() => signal.removeEventListener("abort", onAbort));
     };
-    /** Verified once per load; also refreshes `sharedFolders` for `reservations/`. */
+    /** Verified once per load; also refreshes `sharedFolders` for `reservations/`. Only a
+     * definite sharing finding marks the folder shared: a transport or parsing error while
+     * verifying distrusts its bookings but leaves the last verified state as it was. */
     const container = async (url: string) => {
       let ok = containers.get(url);
       if (!ok) {
         ok = bounded(protect(url, true, false));
         containers.set(url, ok);
       }
-      const containerOk = await ok;
+      const outcome = await ok;
       if (url === manual) {
-        if (containerOk) unprivate.delete(manual);
-        else unprivate.add(manual);
+        if (outcome === true) unprivate.delete(manual);
+        else if (outcome.error instanceof TripsPrivacyError && outcome.error.reason === "shared")
+          unprivate.add(manual);
       }
-      return containerOk;
+      return outcome === true;
     };
     const document = async (url: string) => {
       const parent = new URL(".", url).href;
       if (parent === base) return false;
       if (!(await container(parent))) return false;
-      return bounded(protect(url, false, false));
+      return (await bounded(protect(url, false, false))) === true;
     };
     return { container, document };
   }
@@ -309,8 +337,10 @@ export function createTripsStore(ports: StorePorts) {
     for (const url of docs) {
       try {
         const scoped = assertWithinPodScope(storage.root, url);
-        const verified = await trust.document(scoped);
-        const parsed = parseReservations((await read(scoped, signal)).dataset, scoped, {
+        const checked = await trust.document(scoped);
+        const { dataset, etag } = await read(scoped, signal);
+        const verified = trusted(scoped, etag, checked);
+        const parsed = parseReservations(dataset, scoped, {
           manual: verified && isManualDocument(scoped),
           untrusted: !verified,
         });
@@ -337,12 +367,14 @@ export function createTripsStore(ports: StorePorts) {
     });
     let cleanupTag = created?.etagSource === "response" ? created.etag : null;
     try {
-      if (creating) await protect(url, false, true);
-      const original = await storage.read(url);
-      if (creating && (await original.bytes()).length)
-        throw new Error("New trip is no longer empty");
-      if (creating) cleanupTag = original.etag;
-      const etag = creating ? original.etag : trip.etag;
+      let etag: Trip["etag"] = trip.etag;
+      if (creating) {
+        await protect(url, false, true);
+        const original = await storage.read(url);
+        if ((await original.bytes()).length) throw new Error("New trip is no longer empty");
+        cleanupTag = original.etag;
+        etag = original.etag;
+      }
       if (!etag) throw new Error("A version is required to save safely");
       const saved = {
         ...trip,
@@ -350,14 +382,28 @@ export function createTripsStore(ports: StorePorts) {
         modified: new Date().toISOString(),
         created: trip.created ?? new Date().toISOString(),
       };
-      const body = await serializeTrip(saved);
+      const prepared = prepareTrip(saved);
+      const body = checkDocumentSize(await entities.Trip.storeToTurtle(prepared.graph));
       let result: Awaited<ReturnType<StorageClient["write"]>>;
       try {
         result = await storage.write(url, body, { contentType: "text/turtle", ifMatch: etag });
       } catch (error) {
         throw definiteRefusal(error) ? error : new UnconfirmedWriteError(error);
       }
-      return { ...saved, etag: result.etag };
+      if (result.etagSource === "response" && strongEtag(result.etag))
+        return { ...prepared.trip, etag: result.etag };
+      // A later HEAD may see another edit. Only adopt a GET's version if the entire
+      // graph matches, including any data that the next replacement PUT would erase.
+      try {
+        const observed = await read(url, AbortSignal.timeout(budget.timeoutMs), {
+          "Cache-Control": "no-cache",
+        });
+        if (strongEtag(observed.etag) && prepared.graph.equals(observed.dataset))
+          return { ...prepared.trip, etag: observed.etag };
+      } catch {
+        // The PUT succeeded. Failure to recover its version must not trigger cleanup.
+      }
+      return { ...prepared.trip, etag: null };
     } catch (error) {
       if (creating) await cleanup(url, cleanupTag);
       throw error;
@@ -374,16 +420,16 @@ export function createTripsStore(ports: StorePorts) {
       if ((await fresh.bytes()).length) throw new Error("New booking is no longer empty");
       cleanupTag = fresh.etag;
       if (!fresh.etag) throw new Error("A version is required to save safely");
-      const result = await storage.write(url, await serializeReservation(url, input), {
+      const { graph, reservation } = prepareReservation(url, input);
+      const body = checkDocumentSize(await entities[input.kind].storeToTurtle(graph));
+      const result = await storage.write(url, body, {
         contentType: "text/turtle",
         ifMatch: fresh.etag,
       });
       // Only response validators can authorise later compensation (follow-up HEADs can race).
       return {
-        ...input,
-        id: `${url}#it`,
+        ...reservation,
         etag: result.etagSource === "response" ? result.etag : null,
-        origin: "manual",
       };
     } catch (error) {
       await cleanup(url, cleanupTag);
@@ -397,8 +443,22 @@ export function createTripsStore(ports: StorePorts) {
   }
   async function scan(existing: Trip[], known: Reservation[] = []) {
     const signal = AbortSignal.timeout(30000);
-    signal.throwIfAborted();
-    const found = await index.findAll(reservationKinds.map((kind) => SCHEMA + kind));
+    let found: Map<string, string[]>;
+    try {
+      found = await index.findAll(
+        reservationKinds.map((kind) => SCHEMA + kind),
+        { signal },
+      );
+      signal.throwIfAborted();
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      return {
+        reservations: [...known],
+        suggestions: groupIntoTrips(known, existing),
+        sources: 0,
+        notice: { skipped: 1, capped: true },
+      };
+    }
     const sources = new Set(reservationKinds.flatMap((kind) => found.get(SCHEMA + kind) ?? []));
     const notice: ReadNotice = {
       skipped: Math.max(0, sources.size - 16),
@@ -438,13 +498,15 @@ export function createTripsStore(ports: StorePorts) {
         const url = urls[at] as string;
         try {
           signal.throwIfAborted();
-          const { dataset } = await read(url, signal);
+          const { dataset, etag } = await read(url, signal);
           // Read in time but not verified in time: shown, unverified, never dropped or trusted.
-          const verified = await trust.document(url).catch(() => {
+          const checked = await trust.document(url).catch(() => {
             notice.capped = true;
             return false;
           });
-          parsed[at] = parseReservations(dataset, url, { untrusted: !verified });
+          parsed[at] = parseReservations(dataset, url, {
+            untrusted: !trusted(url, etag, checked),
+          });
         } catch {
           notice.skipped++;
           notice.capped ||= signal.aborted;
@@ -505,24 +567,43 @@ export function createTripsStore(ports: StorePorts) {
   };
 }
 export type TripsStore = ReturnType<typeof createTripsStore>;
+/**
+ * A trusted ACP dialect assertion, as for `checkOwnerOnly`. Supply it only from deployment
+ * configuration, never from the pod itself; without it an ACP pod fails closed.
+ */
+export type TripsAcpDialect = "css" | "ess";
 export async function openTripsStore(
   fetch: typeof globalThis.fetch,
   root: string,
   owner: string,
   demo = false,
+  options: { acpDialect?: TripsAcpDialect } = {},
 ): Promise<TripsStore> {
+  const { acpDialect } = options;
   const storage = demo
     ? createSolidBackend({ fetch, root })
     : (await createPodClient({ fetch, storage: root })).storage;
-  const { index, verifyPrivateIndex } = tripsTypeIndex(storage, fetch, owner, demo);
-  const verified = verifiedOwnerOnly(storage, owner, async (url, folder) => {
-    const result = await setGrants(
-      [url],
-      [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: "" }],
-      { fetch, webId: owner, root, kind: folder ? "folder" : "resource", ownOnly: true },
-    );
-    return !result.failed.length;
-  });
+  const { index, verifyPrivateIndex } = tripsTypeIndex(storage, fetch, owner, demo, acpDialect);
+  const verified = verifiedOwnerOnly(
+    storage,
+    owner,
+    async (url, folder) => {
+      const result = await setGrants(
+        [url],
+        [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: "" }],
+        {
+          fetch,
+          webId: owner,
+          root,
+          kind: folder ? "folder" : "resource",
+          ownOnly: true,
+          ...(acpDialect && { implementation: acpDialect }),
+        },
+      );
+      return !result.failed.length;
+    },
+    acpDialect,
+  );
   return createTripsStore({
     storage,
     index,
@@ -543,11 +624,16 @@ export function verifiedOwnerOnly(
   storage: StorageClient,
   owner: string,
   establish: (url: string, folder: boolean) => Promise<boolean>,
+  acpDialect?: TripsAcpDialect,
 ): StorePorts["protect"] {
   return async (url, folder, created) => {
     if (created && !(await establish(url, folder)))
       throw new TripsPrivacyError("Could not establish owner-only Trips storage", "unestablished");
-    if (!(await checkOwnerOnly({ storage, url, ownerWebId: owner })).private)
+    if (
+      !(
+        await checkOwnerOnly({ storage, url, ownerWebId: owner, ...(acpDialect && { acpDialect }) })
+      ).private
+    )
       throw created
         ? new TripsPrivacyError("Could not verify owner-only Trips storage", "unverified")
         : new TripsPrivacyError(

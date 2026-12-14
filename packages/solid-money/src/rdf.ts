@@ -76,14 +76,11 @@ export function putBalance(document: MoneyDocument, value: Balance): void {
   validateMoney(value);
   if (value.asOf !== undefined) instant(value.asOf);
   const node = document.node(value.id);
-  writeCore(
-    document,
-    value.id,
-    "Balance",
-    entities.Balance.build(value.id, { balanceAccount: value.account }),
-  );
+  const core = entities.Balance.build(value.id, { balanceAccount: value.account });
+  const amount = putMoney(document, value.id, value);
+  writeCore(document, value.id, "Balance", core);
   node.asOf = value.asOf;
-  node.amountNode = putMoney(document, value.id, value);
+  node.amountNode = amount;
 }
 export function putTransaction(document: MoneyDocument, value: Transaction): void {
   validateTransaction(value);
@@ -99,14 +96,17 @@ export function putTransaction(document: MoneyDocument, value: Transaction): voi
   // default back is not an edit of the description, so the stored terms are kept.
   const kept =
     value.description === DEFAULT_DESCRIPTION ? document.unreadableDescription(value.id) : [];
-  writeCore(document, value.id, "Transaction", entities.Transaction.build(value.id, value));
+  const core = entities.Transaction.build(value.id, value);
+  // An ambiguous stored amount can still throw. Leave the record intact in that case.
+  const amount = putMoney(document, value.id, value);
+  writeCore(document, value.id, "Transaction", core);
   if (kept.length) {
     for (const quad of [...document.dataset.match(kept[0]?.subject, kept[0]?.predicate)])
       document.dataset.delete(quad);
     for (const quad of kept) document.dataset.add(quad);
   }
   node.postingTime = value.postingTime;
-  node.amountNode = putMoney(document, value.id, value);
+  node.amountNode = amount;
 }
 export function putCategories(document: MoneyDocument, values: readonly Category[]): void {
   categoryTree(values);

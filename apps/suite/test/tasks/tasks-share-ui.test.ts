@@ -19,6 +19,7 @@ let path = "/tasks/inbox";
 let ref: string | undefined;
 let adapter: MemorySharingAdapter;
 let sharingAvailable = true;
+let groupSession: { mode: string; webId: string; publicFetch?: typeof fetch } | undefined;
 const bob = "https://bob.example/profile#me";
 vi.mock("next/navigation", () => ({
   usePathname: () => path,
@@ -52,6 +53,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     inboxUrl: cache.inboxUrl,
     shareAdapter: () => adapter,
     sharingAvailable,
+    groupSession,
     updateTask: cache.updateTask.bind(cache),
     updateProject: cache.updateProject.bind(cache),
     renameProject: cache.renameProject,
@@ -109,6 +111,7 @@ beforeEach(() => {
   vi.mocked(toast.error).mockClear();
   vi.mocked(toast.success).mockClear();
   sharingAvailable = true;
+  groupSession = undefined;
   ref = undefined;
   path = "/tasks/inbox";
   vi.stubGlobal("matchMedia", window.matchMedia);
@@ -152,6 +155,48 @@ it("opens the shared shell dialog from TopBar and the sidebar project menu; uses
   await key(trigger, "Enter");
   await click(button("Share", document.querySelector('[role="menu"]') as HTMLElement));
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Share Home");
+});
+it("offers Notify people on a session that reaches inboxes and notifies only those added", async () => {
+  groupSession = { mode: "solid", webId, publicFetch: vi.fn() };
+  const f = await frameCache();
+  cache = f.cache;
+  const home = await cache.createProject("Home");
+  if (!home) throw new Error("Missing project");
+  ref = encodeRef(home.url);
+  path = `/tasks/p/${ref}`;
+  const notify = vi.spyOn(adapter, "notify");
+  const { host } = await mount(h(TasksApp, null, "Project content"));
+  await click(button("Share", host.querySelector("header") as HTMLElement));
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Notify people"),
+    );
+  });
+  const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+  const message = [...dialog.querySelectorAll("label")]
+    .find((label) => label.textContent === "Message")
+    ?.getAttribute("for");
+  const field = message ? document.getElementById(message) : null;
+  if (!(field instanceof HTMLInputElement)) throw new Error("Missing message");
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      field,
+      "Groceries list",
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const query = dialog.querySelector<HTMLInputElement>('input[role="combobox"]');
+  if (!query) throw new Error("Missing people picker");
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(query, bob);
+    query.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await key(query, "Enter");
+  await click(button("Add", dialog));
+  await act(async () => {
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(home.url, [bob], "Groceries list"));
+  });
+  expect(notify).toHaveBeenCalledTimes(1);
 });
 it("records an opened external tracker, lists Shared with me, and keeps the saved title on a 403", async () => {
   const f = await frameCache();

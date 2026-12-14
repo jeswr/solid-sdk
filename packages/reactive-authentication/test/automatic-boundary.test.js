@@ -42,8 +42,8 @@ before(async () => {
   });
 });
 after(async () => {
-  await rs.close();
-  await op.close();
+  await rs?.close();
+  await op?.close();
 });
 
 function automaticClient(boundaryOptions = {}) {

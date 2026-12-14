@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { type DpopKeyPair, importDpopKeyPairJwk } from "@jeswr/solid-dpop";
-import { assertSecureTransport, buildDpopCustomFetch } from "./dpopFetch.js";
+import { assertSecureTransport, buildDpopCustomFetch, discardResponse } from "./dpopFetch.js";
 import type { SolidJwtState } from "./session.js";
 import type { FetchLike } from "./types.js";
 
@@ -70,6 +70,7 @@ async function jsonObject(response: Response): Promise<Record<string, unknown>> 
   try {
     const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     if (type !== "application/json") {
+      discardResponse(response);
       throw new Error();
     }
     const body: unknown = await response.json();
@@ -158,6 +159,7 @@ export async function refreshSolidSession(
     throw new SolidSessionRefreshError("network");
   }
   if (discovery.status !== 200) {
+    discardResponse(discovery);
     throw new SolidSessionRefreshError("invalid_response");
   }
   const metadata = await jsonObject(discovery);

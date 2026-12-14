@@ -6,6 +6,7 @@ export function isCatalogRoute(
   url = typeof window === "undefined" ? undefined : new URL(window.location.href),
 ): boolean {
   if (!url) return false;
+  if (url.hash === "#/") return false;
   if (url.hash === "#/catalog") return true;
   const catalogPath = new URL(appUrl("catalog", import.meta.env.BASE_URL, url.origin)).pathname;
   return [catalogPath, `${catalogPath}/`].includes(url.pathname);

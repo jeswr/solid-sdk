@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
+// AUTHORED-BY Claude Opus 5.5 (close during a lookup; no nested main)
 // Preserve the public catalog's native modal while the shared card owns sign-in choices.
 import { LoginScreen, useSession } from "@jeswr/app-session/react";
 import { useEffect, useRef } from "react";
@@ -11,7 +12,13 @@ export interface SignInDialogProps {
 
 export function SignInDialog({ open, onClose }: SignInDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const { pending } = useSession();
+  const { pending, cancelLogin } = useSession();
+  // Closing never waits for a sign-in under way: it abandons the lookup or login (never signing
+  // anyone out), so a silent address cannot trap the user in the modal.
+  const dismiss = () => {
+    if (pending) cancelLogin();
+    onClose();
+  };
   useEffect(() => {
     const element = dialogRef.current;
     if (!element) return;
@@ -26,13 +33,15 @@ export function SignInDialog({ open, onClose }: SignInDialogProps) {
       aria-label="Sign in to App Store"
       onClose={onClose}
       onCancel={(event) => {
-        if (pending) event.preventDefault();
-        else onClose();
+        // Escape: close through the same path as the Close button, not the native default.
+        event.preventDefault();
+        dismiss();
       }}
     >
       {/* Mount when opened, after remembered accounts are available to the card. */}
       {open ? (
         <LoginScreen
+          as="div"
           appName={APP_NAME}
           knownProviders={import.meta.env.VITE_KNOWN_PROVIDERS}
           homeIdp={import.meta.env.VITE_HOME_IDP}
@@ -41,7 +50,7 @@ export function SignInDialog({ open, onClose }: SignInDialogProps) {
         />
       ) : null}
       <div className="signin-actions">
-        <button type="button" className="signin-cancel" onClick={onClose} disabled={!!pending}>
+        <button type="button" className="signin-cancel" onClick={dismiss}>
           Close
         </button>
       </div>

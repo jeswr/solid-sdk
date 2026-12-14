@@ -2134,6 +2134,48 @@ it("polls and heartbeats even while ingest is suspended; detects approvals, remo
   await run;
   expect(h.executor.runOutboxOnce).not.toHaveBeenCalled();
 });
+it("waits for unfinished reconciliation after a sibling hook fails", async () => {
+  vi.useFakeTimers({ now: AT });
+  const h = harness();
+  let finish!: () => void;
+  const slow = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  h.executor.onControlOrMandateChange.mockImplementationOnce(async () => {
+    await slow;
+    return {};
+  });
+  h.executor.onApprovalChange.mockRejectedValueOnce(new Error("fixture"));
+  const failed = expect(createDaemon(h.options).once()).rejects.toThrow("reconciliation");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(h.executor.onApprovalChange).toHaveBeenCalledOnce();
+  expect(h.executor.drain).not.toHaveBeenCalled();
+  expect(h.state.held()).toBe(true);
+  finish();
+  await failed;
+  expect(h.executor.drain).toHaveBeenCalledOnce();
+  expect(h.state.held()).toBe(false);
+});
+it("allows a new session after reporting a lease release failure", async () => {
+  const h = harness();
+  let fail = true;
+  const daemon = createDaemon({
+    ...h.options,
+    lease: {
+      async acquire() {
+        const release = await h.options.lease.acquire();
+        return async () => {
+          await release();
+          if (fail) throw new Error("release failed");
+        };
+      },
+    },
+  });
+  await expect(daemon.once()).rejects.toThrow("release failed");
+  fail = false;
+  await daemon.once();
+  expect(h.executor.drain).toHaveBeenCalledTimes(2);
+});
 it("falls back on failed subscription and fences execution after reconciliation failure", async () => {
   vi.useFakeTimers({ now: AT });
   const h = harness();

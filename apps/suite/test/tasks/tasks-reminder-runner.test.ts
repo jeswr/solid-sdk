@@ -1,9 +1,12 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2-Astra
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Reminder } from "../../src/apps/tasks/lib/model/reminders";
 import type { StoredTask } from "../../src/apps/tasks/lib/model/store";
 import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import {
+  createAccountFiredStore,
   createLocalStorageFiredStore,
   createMemoryFiredStore,
   type FiredReminderStore,
@@ -355,6 +358,27 @@ describe("reminder tick", () => {
     expect(result.delivered).toHaveLength(1);
     expect(result.undelivered).toHaveLength(1);
   });
+  it("leaves the receipt unwritten when the scheduler stops while waiting for the delivery lock", async () => {
+    const memory = createMemoryFiredStore();
+    let active = true;
+    const store = createAccountFiredStore(memory, () => "alice", {
+      async request(_name, run) {
+        active = false;
+        return run();
+      },
+    });
+    const notify = vi.fn();
+    const result = await runReminderTick(oneHourBefore(), now, store, notify, {
+      active: () => active,
+    });
+    expect(result.undelivered).toHaveLength(1);
+    expect(notify).not.toHaveBeenCalled();
+    expect(await memory.keys?.()).toEqual([]);
+    const next = createAccountFiredStore(memory, () => "alice");
+    expect((await runReminderTick(oneHourBefore(), now, next, notify)).delivered).toHaveLength(1);
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
   it("reports an invalid clock", async () => {
     const result = await runReminderTick(
       oneHourBefore(),
@@ -480,15 +504,9 @@ describe("fallback fired store", () => {
     vi.setSystemTime(now);
     const claimedAt = new Date(now.getTime() - 3600000);
     const legacyKey = `${url}#it/reminder--PT1H@${claimedAt.toISOString()}`;
-    const values = new Map([
-      ["tasks.firedReminders", JSON.stringify({ [legacyKey]: claimedAt.getTime() })],
-    ]);
-    const storage = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        values.set(key, value);
-      },
-    } as Storage;
+    const storage = localStorage;
+    storage.clear();
+    storage.setItem("tasks.firedReminders", JSON.stringify({ [legacyKey]: claimedAt.getTime() }));
     const primary = createMemoryFiredStore();
     if (unavailable) vi.spyOn(primary, "claim").mockRejectedValue(new Error("Unavailable"));
     const makeStore = () =>
@@ -499,6 +517,48 @@ describe("fallback fired store", () => {
     expect(result.errors).toEqual([]);
     expect(result.delivered.map((event) => event.fireTime)).toEqual([later]);
     expect((await runReminderTick(data, now, makeStore(), vi.fn())).delivered).toEqual([]);
+  });
+
+  it("answers has() from this tab, then the primary, then the fallback", async () => {
+    const primary = createMemoryFiredStore();
+    const fallback = createMemoryFiredStore();
+    const store = fallbackFiredStore(primary, vi.fn(), fallback);
+    expect(await store.claim("mine")).toBe(true);
+    const primaryHas = vi.spyOn(primary, "has");
+    expect(await store.has?.("mine")).toBe(true);
+    expect(primaryHas).not.toHaveBeenCalled();
+    await primary.claim("primary");
+    await fallback.claim("fallback");
+    expect(await store.has?.("primary")).toBe(true);
+    expect(await store.has?.("fallback")).toBe(true);
+    expect(await store.has?.("unclaimed")).toBe(false);
+    // A fallback that cannot answer has() has no claim to report.
+    const bare = fallbackFiredStore(createMemoryFiredStore(), vi.fn(), { claim: async () => true });
+    expect(await bare.has?.("unclaimed")).toBe(false);
+  });
+
+  it("treats has() failures as unclaimed, falling back and reporting the first failure", async () => {
+    const primaryFailure = new Error("Primary blocked");
+    const fallbackFailure = new Error("Fallback blocked");
+    const fallback = createMemoryFiredStore();
+    await fallback.claim("saved");
+    const report = vi.fn();
+    const store = fallbackFiredStore(
+      { claim: async () => true, has: vi.fn().mockRejectedValue(primaryFailure) },
+      report,
+      fallback,
+    );
+    expect(await store.has?.("saved")).toBe(true);
+    vi.spyOn(fallback, "has").mockRejectedValue(fallbackFailure);
+    expect(await store.has?.("saved")).toBe(false);
+    expect(report).toHaveBeenCalledExactlyOnceWith(primaryFailure);
+    const reportFallback = vi.fn();
+    const failing = fallbackFiredStore(createMemoryFiredStore(), reportFallback, {
+      claim: async () => true,
+      has: vi.fn().mockRejectedValue(fallbackFailure),
+    });
+    expect(await failing.has?.("saved")).toBe(false);
+    expect(reportFallback).toHaveBeenCalledExactlyOnceWith(fallbackFailure);
   });
 
   it("honours an existing fallback claim even when that store cannot enumerate keys", async () => {
@@ -547,13 +607,8 @@ describe("fallback fired store", () => {
   });
 
   it("preserves a single primary winner when tabs share a durable fallback", async () => {
-    const values = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        values.set(key, value);
-      },
-    } as Storage;
+    const storage = localStorage;
+    storage.clear();
     const primary = createMemoryFiredStore();
     const first = fallbackFiredStore(primary, vi.fn(), createLocalStorageFiredStore(storage));
     const other = fallbackFiredStore(primary, vi.fn(), createLocalStorageFiredStore(storage));
@@ -563,13 +618,8 @@ describe("fallback fired store", () => {
   });
 
   it("merges outage claims before accepting claims after recovery and reload", async () => {
-    const values = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        values.set(key, value);
-      },
-    } as Storage;
+    const storage = localStorage;
+    storage.clear();
     const primary = createMemoryFiredStore();
     const claim = vi.spyOn(primary, "claim").mockRejectedValue(new Error("Unavailable"));
     const fallback = () => fallbackFiredStore(createLocalStorageFiredStore(storage), vi.fn());

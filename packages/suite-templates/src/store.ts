@@ -3,10 +3,10 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
+import { createTypeIndex, findTolerant, type TypeIndex } from "@jeswr/pod-type-index";
 import { displayNameOf, type StorageClient, StorageError } from "@jeswr/storage-client";
 import type { TemplateApp } from "./builtins.js";
-import { copyTemplateImages } from "./images.js";
+import { copyTemplateImages, MAX_TEMPLATE_IMAGE_BYTES } from "./images.js";
 import { serializeTemplate, TEMPLATE_CLASS, type TemplateData, templateModel } from "./model.js";
 export interface UserTemplate {
   id: string;
@@ -46,23 +46,6 @@ export class TemplateAccessError extends Error {
 }
 function missing(error: unknown): boolean {
   return error instanceof StorageError && error.code === "not-found";
-}
-/** Definite "no usable index" outcomes. Anything else (network, timeout, 5xx, unknown) is
- * transient: it must surface, never lead to creating or registering a second collection. */
-function indexUnusable(error: unknown): boolean {
-  return (
-    error instanceof StorageError &&
-    ["not-found", "scope", "forbidden", "unsupported", "invalid-response", "not-rdf"].includes(
-      error.code,
-    )
-  );
-}
-/** A lookup that may have missed an existing registration (an unreadable or malformed index). */
-function indexDegraded(error: unknown): boolean {
-  return (
-    error instanceof StorageError &&
-    ["forbidden", "invalid-response", "not-rdf"].includes(error.code)
-  );
 }
 function validator(etag: string | null): string {
   if (!etag || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag))
@@ -139,31 +122,29 @@ export function createTemplateStore(options: {
   let containerUrl: string | undefined;
   // A collection this store created; kept until access is established so a retry provisions.
   let createdUrl: string | undefined;
-  function remember(url: string) {
+  function remember(url: string, reason?: string) {
+    // Only the lookup that selected our collection determines registration status.
+    degraded = reason;
     containerUrl = url;
     return url;
   }
   /** Adopts an existing folder only when it is verifiably owner-only; never changes its sharing. */
-  async function adopt(url: string): Promise<string> {
+  async function adopt(url: string, reason?: string): Promise<string> {
     if (!(await options.ensurePrivateAccess(url, { created: false })))
       throw new TemplateAccessError(false);
-    return remember(url);
+    return remember(url, reason);
   }
   async function locate(create: boolean): Promise<string | undefined> {
     if (containerUrl) return containerUrl;
     const conventional = new URL("templates/", storage.root).href;
-    let registered: string[] = [];
     let untyped: string | undefined;
-    try {
-      registered = (await index?.find(TEMPLATE_CLASS)) ?? [];
-    } catch (error) {
-      // An absent, out-of-scope, forbidden or malformed index only means there is no usable
-      // entry: the conventional folder is still adopted (after verification). A transient
-      // failure surfaces so a registered collection is never missed and duplicated.
-      if (!indexUnusable(error)) throw error;
-      if (indexDegraded(error)) degraded = (error as StorageError).code;
-      registered = [];
-    }
+    // An absent, out-of-scope, forbidden or malformed index only means there is no usable
+    // entry: the conventional folder is still adopted (after verification). A transient
+    // failure surfaces so a registered collection is never missed and duplicated. A degraded
+    // lookup still reads the private index alone, so a collection registered there is used
+    // rather than an unregistered conventional folder (sst-6n0m).
+    const lookup = await findTolerant(index, TEMPLATE_CLASS);
+    const registered = lookup.locations;
     for (const url of registered) {
       // A stale or foreign registration must not block the collection for good.
       try {
@@ -178,13 +159,17 @@ export function createTemplateStore(options: {
         if (missing(error)) continue;
         throw error;
       }
-      if (found.kind === "container" && found.url !== storage.root) return remember(found.url);
+      if (found.kind === "container" && found.url !== storage.root) {
+        // Registered in a readable index: this is a normal session for it, even when another
+        // index failed, so `ensure` re-asserts the registration as usual.
+        return remember(found.url, undefined);
+      }
     }
     try {
       const found = await storage.head(conventional);
       if (found.kind !== "container") throw new Error("The templates location is not a container");
       if (found.links.get("type")?.some((link) => link.target === TEMPLATE_CLASS))
-        return remember(found.url);
+        return remember(found.url, lookup.degraded);
       if (storage.protocol === "solid") untyped = found.url;
     } catch (error) {
       if (!missing(error)) throw error;
@@ -193,12 +178,19 @@ export function createTemplateStore(options: {
     if (storage.protocol === "lws") {
       for await (const entry of storage.listAll(storage.root)) {
         if (entry.kind === "container" && entry.types.includes(TEMPLATE_CLASS))
-          return remember(entry.url);
+          return remember(entry.url, lookup.degraded);
       }
     }
     // Solid drops the creation type link (LWS keeps it, and names there are only hints), so a collection created while registration failed or
     // was unavailable has no marker: the conventional folder is adopted once verified.
-    if (untyped) return adopt(untyped);
+    if (untyped) {
+      if (create) return adopt(untyped, lookup.degraded);
+      // Read paths never fail on an unrelated (for example shared) folder named `templates/`:
+      // an unverified one is simply not used, and only a save reports it (sst-ygci).
+      return (await options.ensurePrivateAccess(untyped, { created: false }))
+        ? remember(untyped, lookup.degraded)
+        : undefined;
+    }
     if (!create) return undefined;
     try {
       createdUrl = (
@@ -208,14 +200,14 @@ export function createTemplateStore(options: {
           links: [{ rel: "type", target: TEMPLATE_CLASS }],
         })
       ).url;
-      return remember(createdUrl);
+      return remember(createdUrl, lookup.degraded);
     } catch (error) {
       if (error instanceof StorageError && error.code === "conflict") {
         const found = await storage.head(conventional);
         if (found.kind === "container") {
           if (found.links.get("type")?.some((link) => link.target === TEMPLATE_CLASS))
-            return remember(found.url);
-          if (storage.protocol === "solid") return adopt(found.url);
+            return remember(found.url, lookup.degraded);
+          if (storage.protocol === "solid") return adopt(found.url, lookup.degraded);
         }
       }
       throw error;
@@ -399,15 +391,25 @@ export function createTemplateStore(options: {
               !new URL(url).hash &&
               (await storage.parentOf(url)) === source,
             read: async (url) => {
+              // Bounded: an oversized image is skipped (its reference is kept), never buffered.
+              const tooLarge = (error: unknown) =>
+                error instanceof StorageError && error.code === "payload-too-large";
               let image: Awaited<ReturnType<StorageClient["read"]>>;
               try {
-                image = await storage.read(url);
+                image = await storage.read(url, { maxBytes: MAX_TEMPLATE_IMAGE_BYTES });
               } catch (error) {
-                if (missing(error)) return undefined;
+                if (missing(error) || tooLarge(error)) return undefined;
+                throw error;
+              }
+              let bytes: Uint8Array;
+              try {
+                bytes = await image.bytes();
+              } catch (error) {
+                if (tooLarge(error)) return undefined;
                 throw error;
               }
               return {
-                data: (await image.bytes()).buffer as ArrayBuffer,
+                data: new Uint8Array(bytes).buffer,
                 contentType: image.contentType ?? "application/octet-stream",
               };
             },

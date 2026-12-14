@@ -30,11 +30,12 @@ export const REVALIDATE_HEADERS = { 'cache-control': 'no-cache' } as const;
  *
  * @param fetchImpl - authenticated transport; omit for unauthenticated global fetch.
  */
-export function freshRdf(url: string, fetchImpl?: typeof fetch): ReturnType<typeof fetchRdf> {
-  return fetchRdf(
-    url,
-    fetchImpl ? { fetch: fetchImpl, headers: REVALIDATE_HEADERS } : { headers: REVALIDATE_HEADERS },
-  );
+export function freshRdf(
+  url: string,
+  fetchImpl?: typeof fetch,
+  signal?: AbortSignal,
+): ReturnType<typeof fetchRdf> {
+  return fetchRdf(url, { fetch: fetchImpl, headers: REVALIDATE_HEADERS, signal });
 }
 
 /** Serialise an in-memory dataset to Turtle (promisified `n3.Writer`). */
@@ -118,7 +119,7 @@ export async function ensureContainer(
     },
     body: '',
   };
-  const res = fetchImpl ? await fetchImpl(url, init) : await fetch(url, init);
+  const res = await (fetchImpl ?? fetch)(url, init);
   // Created (2xx); already present (412 under If-None-Match:*); or a server that
   // disallows PUT-on-container (405) / reports a conflict (409) — all mean "the
   // container is/▸will be there". A genuine auth/other failure surfaces on the
@@ -147,7 +148,7 @@ export async function readResource(
  */
 export async function deleteResource(url: string, fetchImpl?: typeof fetch): Promise<void> {
   const init: RequestInit = { method: 'DELETE' };
-  const res = fetchImpl ? await fetchImpl(url, init) : await fetch(url, init);
+  const res = await (fetchImpl ?? fetch)(url, init);
   if (res.ok || res.status === 404 || res.status === 410) return;
   throw new ResourceDeleteError(url, res.status);
 }

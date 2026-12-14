@@ -5,4 +5,5 @@ export { DEFAULT_GROUP_GAP_MS, groupMessages } from "./grouping";
 export { parseInline } from "./inline";
 export { parseAutolink } from "./links";
 export { parseMessageText } from "./markdown";
+export { personLabel } from "./person";
 export type { BlockNode, ChatMessage, InlineNode, MessageGroup, TextOptions } from "./types";

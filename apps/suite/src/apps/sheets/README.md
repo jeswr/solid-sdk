@@ -34,7 +34,9 @@ credentials or embedded controls are allowed. Links open in a new tab with
 `noopener,noreferrer`, including links to other suite documents. Unsafe link targets on
 insert/update are refused; pasted rich text and stored snapshots with unsafe links become
 plain cell text before rendering. A cell containing any unsafe rich-text link is flattened
-as a unit, keeping its visible label. Workbook snapshots retain safe links through normal
+as a unit, keeping its visible label. A co-editor's unsafe link from the collaboration log
+is flattened the same way on this screen; reconcile compares the log with that flattened
+cell, so it is not rewritten on every remote change. Workbook snapshots retain safe links through normal
 save, reload and copy. CSV exports use link URL text instead of its label when the link
 covers the whole cell; a cell that mixes linked and unlinked text exports its visible text
 followed by the URLs in parentheses. CSV imports never
@@ -55,10 +57,14 @@ or mixed-policy RDF blocks sharing changes even when an own WAC-looking ACL alre
 Every policy read is checked regardless of filename, and changed ACL discovery endpoints block writes.
 
 Shared links open a direct child of another pod's `sheets/` folder on the signed-in
-storage's origin. The owner pod must sit at the same path depth as the reader's pod, and no
-segment of it may be named `sheets`. This assumes every pod on the server sits at the same
-depth; on a server that mixes depths the check can both admit a non-workbook path and refuse a
-real workbook, and the server's access control still decides what the grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
+storage's origin, where no segment of the owner pod's path is named `sheets`. On first open
+Sheets asks the owner pod, with one anonymous, redirect-refusing HEAD, whether it is a storage
+root (`Link: <http://www.w3.org/ns/pim/space#Storage>; rel="type"`). A storage is accepted at
+any depth; a container with other types is refused. Without a typed answer (a private or
+untyped pod root, or a failed request) the owner pod must sit at the reader's pod depth, which
+on a server that mixes depths can still admit a non-workbook path or refuse a real workbook.
+The answer is kept for the session's service and reused by the log, history and grants. The
+server's access control still decides what a grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
 a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names
 `index.ttl` and `workbook.json`. The click grants the session those two addresses and
 reopens the workbook view-only. Switching accounts requires fresh consent. If the
@@ -205,11 +211,29 @@ IDs. Later loads use Yjs for cells and row/column structure. A viewer with an em
 or one refused (401/403) when listing the log, renders the snapshot and never seeds or
 appends updates.
 
+A writer that opens a log with 100 or more readable members besides the seed compacts it in
+the background: it writes the doc's full state as one new member (at most 16 MiB), then deletes
+the members it read, four at a time and stopping at the first refused DELETE. Live syncs wait
+only for the merged member, not for the deletes, so a long log does not delay the first sync
+after open. The canonical `seed` stays, members it could not read or decode are never
+folded, a log with pending structs is left alone, and viewers never compact. Closing the
+writer right after open waits for the compaction rather than skipping it, and the writer
+records the merged member as already read, so its next sync does not download it. A client
+that listed the log before a compaction and finds a member gone when reading re-reads the log
+once, picking up the merged member that was written before any delete. Skips and refusals are
+classified on y-solid's typed `SolidStoreError` and `CorruptUpdateError`, never on message
+text.
+
 Saves record only a pod-confirmed `collaboration.stateVector` (base64) and each sheet's row/column IDs in
 `workbook.json`. The IDs locate snapshot coordinates when the vector is behind the log,
 allowing chart sources and comment anchors to follow the missing structural edits.
 CSV and JSON-LD projections continue to come from the merged engine snapshot.
 The snapshot and other metadata retain their existing If-Match/412 conflict flow.
+"Load their version" never loads the other snapshot into a grid bound to the log: it
+remounts the grid, so the old collaboration flushes and a new one reads the whole log
+before mounting on their snapshot. Their sheet list, charts and other snapshot-only state
+replace yours; cells show the merged log, which already holds your sent cell edits
+(Yjs has no per-client revert). Only a grid without a log loads the snapshot in place.
 
 Remote changes run as `fromCollab` Univer mutations, through the same chart/comment
 structural pipeline, without adding undo entries or echoing updates. Local collaborative
@@ -220,6 +244,13 @@ undo attached to the original rows after remote insertions and prevents undo of 
 replaced edit from consuming an earlier command. Sheet-list and other snapshot operations
 retain their native history. Chart and comment undo checkpoints also retain stable row/column
 IDs and resolve them against the current merged structure. CSV import retains its existing replacement behavior.
+
+A log retires when `workbook.json` names another instance or is gone. Appends reuse a
+positive currency check for two seconds, then the check repeats, also at teardown. Deletion
+removes `workbook.json` first, so other tabs retire from its first request. A tab whose
+appends raced a deletion (the server recreates the containers around a PUT) deletes those
+appends and then any empty log, `collab/` and workbook containers; a container that still
+holds anything else is left. A replaced workbook's log is never cleaned up this way.
 
 Scoped pod notifications, window focus, reconnection and a 30-second poll while visible
 call `sync()`. View-only grids receive and render updates without writing the log or snapshot.
@@ -278,6 +309,18 @@ is unchanged: charts are **not exported to XLSX**, and imported Excel charts are
 Version history (SHT-13) stores immutable copies of `workbook.json` under the workbook's
 `versions/` container, with JSON sidecars for creation time, claimed author WebID and an
 optional name. It inherits workbook sharing without adding RDF fields or child ACLs.
+Before every capture of an owned workbook (`lib/versions/access.ts`, pr564 F4), the app reads
+the access documents of `workbook.json`, `versions/` and, when one of those inherits, the
+workbook folder, and proves with `@jeswr/pod-access` (`readWac`/`readAcp`, `assertNotWider`)
+that neither `versions/` nor the copies created in it reach anyone but the owner that the
+workbook itself does not. A wider folder refuses with a message saying so; anything the check
+cannot establish (no or several ACL links, a document outside the workbook folder, unreadable
+or unrepresentable rules, ESS ACP modes, workbook ACP denials, an inheritance source above the
+workbook folder) refuses as unverified. Automatic captures then skip, as for any other capture
+failure; naming the current version and restoring (which captures first) show the message.
+A refusal stands for automatic captures for two minutes per open workbook, so saves on a pod
+where the check cannot be established do not repeat its requests each time; explicit captures
+always check again.
 The first accepted save after opening preserves the previous stored snapshot; later saves
 capture at most once per 30 minutes. Failed saves retain their safety snapshot for retry.
 Automatic capture failures allow the save to continue and retry capture on the next save;
@@ -294,7 +337,9 @@ keeps them.
 
 File > Version history opens a side panel (a dialog on phones) with independent read-only engine previews.
 Viewers can browse and copy into a new spreadsheet. Editors can name current or earlier
-versions and restore after confirmation. Restore flushes pending edits, captures the current
+versions, restore after confirmation, and delete a version (named ones are never cleaned
+up) after confirmation: its sidecar first against the listed ETag, so a rename elsewhere
+refuses the delete, then its snapshot against a fresh strong ETag. Restore flushes pending edits, captures the current
 stored workbook even inside the automatic interval, and uses the normal ETag-guarded save
 queue and conflict reload path, including comment anchors and charts. A failed restore safety
 snapshot aborts the workbook write. Public shared history uses the same anonymous, redirect-refusing

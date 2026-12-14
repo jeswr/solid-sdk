@@ -24,11 +24,12 @@ type MockNotesContext = {
   openShare: ReturnType<typeof vi.fn>;
   create: ReturnType<typeof vi.fn>;
   attempt: (work: () => Promise<unknown>) => void;
+  offlineChanges: { queue: ReturnType<typeof vi.fn> };
 };
 const mocks = vi.hoisted(() => ({
   context: {} as MockNotesContext,
   realCapture: false,
-  toast: { error: vi.fn(), dismiss: vi.fn() },
+  toast: { error: vi.fn(), dismiss: vi.fn(), success: vi.fn() },
 }));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/notes",
@@ -163,6 +164,7 @@ beforeEach(() => {
     openShare: vi.fn(),
     create: vi.fn(async () => saved("New")),
     attempt: (work: () => Promise<unknown>) => void work(),
+    offlineChanges: { queue: vi.fn() },
   };
 });
 
@@ -395,18 +397,106 @@ it.each([
     expect(mocks.context.colour).toHaveBeenCalledWith(saved(title).url, test.value);
 });
 
-it("disables unqueueable pod writes offline with a reason while allowing local pin changes", async () => {
+it("keeps moves and labels made offline on the device, allows local pins and blocks deleting forever", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   await mount(render());
   await click(checkbox("Alpha"));
-  expect(button("Archive", toolbar()).disabled).toBe(true);
+  expect(button("Archive", toolbar()).disabled).toBe(false);
   expect(document.querySelector(".notes-selection-heading")?.textContent).toContain(
-    "cannot be queued",
+    "Deleting forever needs a connection",
   );
   await key(document.body, "e");
   expect(mocks.context.move).not.toHaveBeenCalled();
-  await click(button("Unpin", toolbar()));
-  expect(mocks.context.pin).toHaveBeenCalledWith(saved("Alpha").url);
+  expect(mocks.context.offlineChanges.queue).toHaveBeenCalledWith([saved("Alpha")], {
+    type: "archive",
+  });
+  expect(mocks.toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Saved on this device/));
+  await click(checkbox("Beta"));
+  await click(button("Labels", toolbar()));
+  await fill("Label name", "Trip");
+  await click(button("Add label"));
+  expect(mocks.context.mutations.save).not.toHaveBeenCalled();
+  expect(mocks.context.offlineChanges.queue).toHaveBeenLastCalledWith([saved("Beta")], {
+    type: "addLabel",
+    label: "Trip",
+  });
+  await click(button("Pin", toolbar()));
+  expect(mocks.context.pin).toHaveBeenCalledWith(saved("Beta").url);
+});
+
+it("keeps a card's move made offline on the device instead of writing it", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await mount(render());
+  const card = document.querySelector(`[data-note-url="${saved("Beta").url}"]`) as HTMLElement;
+  await click(button("Archive note", card));
+  expect(mocks.context.move).not.toHaveBeenCalled();
+  expect(mocks.context.offlineChanges.queue).toHaveBeenCalledWith([saved("Beta")], {
+    type: "archive",
+  });
+  expect(mocks.toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Saved on this device/));
+  await click(button("Edit note labels", card));
+  await fill("New label", "Trip");
+  await click(
+    button("Add label", document.querySelector('[aria-label="Note labels"]') as HTMLElement),
+  );
+  expect(mocks.context.offlineChanges.queue).toHaveBeenLastCalledWith(
+    [saved("Beta")],
+    [{ type: "addLabel", label: "Trip" }],
+  );
+  const tag = [
+    ...document.querySelectorAll<HTMLButtonElement>('[aria-label="Note labels"] button'),
+  ].find((element) => /Remove Work/i.test(element.getAttribute("aria-label") ?? ""));
+  expect(tag, "remove Work").toBeDefined();
+  await click(tag as HTMLButtonElement);
+  expect(mocks.context.offlineChanges.queue).toHaveBeenLastCalledWith(
+    [saved("Beta")],
+    [{ type: "removeLabel", label: "Work" }],
+  );
+  expect(mocks.context.mutations.save).not.toHaveBeenCalled();
+});
+
+it("queues a card's offline label change as one change, and reports it when storage refuses", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  mocks.context.offlineChanges.queue.mockImplementation(() => {
+    throw new Error("full");
+  });
+  const refused = vi.fn();
+  mocks.context.attempt = (work: () => Promise<unknown>) => void work().catch(refused);
+  await mount(render());
+  const card = document.querySelector(`[data-note-url="${saved("Beta").url}"]`) as HTMLElement;
+  await click(button("Edit note labels", card));
+  await fill("New label", "Trip");
+  await click(
+    button("Add label", document.querySelector('[aria-label="Note labels"]') as HTMLElement),
+  );
+  expect(mocks.context.offlineChanges.queue).toHaveBeenCalledOnce();
+  expect(mocks.context.offlineChanges.queue).toHaveBeenCalledWith(
+    [saved("Beta")],
+    [{ type: "addLabel", label: "Trip" }],
+  );
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  expect(refused).toHaveBeenCalledWith(new Error("full"));
+});
+
+it("reports notes whose offline change this device couldn't keep, and never deletes forever offline", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  mocks.context.offlineChanges.queue.mockImplementation(() => {
+    throw new Error("full");
+  });
+  const ui = await mount(render());
+  await click(checkbox("Alpha"));
+  await click(button("Move to trash", toolbar()));
+  expect(mocks.toast.success).not.toHaveBeenCalled();
+  expect(mocks.toast.error).toHaveBeenCalledWith(
+    "1 of 1 notes couldn't be moved to trash",
+    expect.anything(),
+  );
+  mocks.context.notes = [saved("Old", "trashed")];
+  mocks.context.trashed = { data: mocks.context.notes };
+  await ui.unmount();
+  await mount(render("trashed"));
+  await click(checkbox("Old"));
+  expect(button("Delete forever", toolbar()).disabled).toBe(true);
 });
 
 it("navigates, opens, selects, pins and archives using the shared shortcut registry", async () => {

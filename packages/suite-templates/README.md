@@ -38,8 +38,10 @@ is no index entry: the collection is located by convention, created if needed, a
 Network, timeout, 5xx, 401, rate-limit and unknown errors are transient: they propagate, and
 nothing is created or registered. `forbidden`, `invalid-response` and `not-rdf` are a degraded
 lookup, which may have missed an existing registration (the lookup reads the public index too,
-and fails as a whole). The store then still uses or creates the conventional collection so work
-can be saved, but registers nothing, so no second collection is indexed from an incomplete view.
+and fails as a whole). The store then reads the private index (and LWS search) alone, through
+`findTolerant` from `@jeswr/pod-type-index`: a collection registered there is used as in a clean
+session. Otherwise it still uses or creates the conventional collection so work can be saved,
+but registers nothing, so no second collection is indexed from an incomplete view.
 On the first save it sets `registration` to `{ state: "failed", reason: <lookup code> }` and
 calls `onRegistrationError(reason)` once, because anything saved in that session is in an
 unregistered folder. `retryRegistration()` registers only after a clean lookup that is empty
@@ -60,6 +62,11 @@ verifies an adopted collection and never rewrites its access. A refusal throws
 that are direct children of `from` (the source's own assets container) into collection
 siblings, deduplicating and relocating editor JSON URL attributes; other in-pod images are
 kept as references and never fetched, and missing or non-image resources are skipped.
+Only raster types in `TEMPLATE_IMAGE_TYPES` (PNG, JPEG, GIF, WebP, AVIF; never SVG) are copied,
+and each read is capped at `MAX_TEMPLATE_IMAGE_BYTES` (10 MiB); a larger or other image keeps
+its reference. Read paths (`list`, `read`, `container`) never throw for an untyped
+conventional `templates/` folder that is not owner-only (for example an unrelated shared
+folder): it is not used, and only `save` reports it with `TemplateAccessError`.
 `copyTemplateImages` also supports instantiation through a caller's image uploader with
 `outside: "refuse"`, which throws `TemplateImageError` before copying anything.
 `relocateAttributes` is shared with Docs copy/import. `templatePreview` bounds plain text

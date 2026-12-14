@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 # Solid Browser Extension
 
 A Manifest V3 browser extension that brings **Solid sign-in to the browser itself**. It
@@ -172,26 +173,30 @@ Approved class grants nest under `{origin, profileId, scope: {pods, classes}, cr
 Every request rechecks the parent and its class constraints. Revocation/expiry unregisters
 the origin's patch, clears page capabilities and denies captured functions on their next call.
 Legacy implicit grants require fresh consent. The trusted grants-manager worker seam is
-documented in [manifest permissions](docs/manifest-permissions.md); its side-panel UI is EXT-06.
+documented in [manifest permissions](docs/manifest-permissions.md). The side panel's
+**Sites with access** view (`src/sidepanel/grants-view.ts`) uses it to list each site with
+its bound account, show its access details, shorten its expiry, change its account and revoke it.
 
 The trusted `clientIdMode` setting is stored as `solid:client-id-mode` in
-`chrome.storage.local`. It accepts `document` or `dcr`, defaulting to `dcr` while Pages
-enablement is pending. `dcr` uses dynamic client registration without probing the hosted
-document. `document` uses the published URL and fails login if the document cannot be
-fetched or does not self-reference; it never silently registers a different client.
-Malformed settings fail closed. A page-declared Client ID Document keeps precedence in
-either mode, and page messages cannot set the mode.
+`chrome.storage.local`. It accepts `document` or `dcr` and defaults to `dcr`. `dcr` uses
+dynamic client registration without probing the hosted document. `document` uses the
+published URL and fails sign-in if the document cannot be fetched or does not
+self-reference; it never silently registers a different client. Malformed settings fail
+closed. A page-declared Client ID Document keeps precedence in either mode.
 
-`.github/workflows/pages.yml` renders and publishes only the public document and its logo
-on `main` (or manual dispatch from `main`). **Jesse must enable GitHub Pages with GitHub
-Actions as its source**; the workflow does not enable Pages. Once hosting is available,
-set the mode from an extension context's DevTools console:
+The setting is changed on the extension's **settings page** (`src/options/`, the manifest's
+`options_ui`). Open it with the **Settings** button at the foot of the popup or side panel,
+or from the extension's entry on `chrome://extensions`. Only that page can change the mode:
+the worker accepts `SOLID_SETTINGS_GET` and `SOLID_SETTINGS_SET_CLIENT_ID_MODE` only when
+Chrome attests the settings document itself as the sender, so a web page, a content script,
+another extension, and the popup, side panel and consent window are all refused. A change
+applies to the next sign-in; accounts that are already signed in keep the client identity
+they signed in with.
 
-```js
-await chrome.storage.local.set({ 'solid:client-id-mode': 'document' });
-```
-
-Use `dcr` in the same setting to retain dynamic registration during local development.
+`document` mode fails sign-in until the hosted Client ID Document is published at the URL
+above. No workflow in this repository publishes it yet (`.github/workflows/pages.yml` does
+not), and where it is hosted is a maintainer decision because the URL is the OAuth client
+identity. Until then keep the default, `dcr`.
 
 ## The pinned toolbar identity
 
@@ -200,7 +205,9 @@ The `chrome.action` icon is rendered (off-DOM, `OffscreenCanvas`) to the signed-
 badge. The **popup is the account UI**: `@jeswr/solid-elements`' `jeswr-account-menu` +
 `jeswr-theme-toggle`, a recent-accounts affordance, a pod shortcut, a "restoring" state, and
 a **first-run pin nudge** (extensions can't self-pin). Light/dark themes the popup chrome and
-the web components in lockstep via the app-shell OKLCH tokens.
+the web components in lockstep via the app-shell OKLCH tokens. A **Settings** button at the
+foot of the popup and the side panel opens the settings page (`chrome.runtime.openOptionsPage()`);
+it is available signed in or out.
 
 ### The side panel (persistent surface)
 
@@ -300,8 +307,18 @@ document.querySelector('#share-contacts').addEventListener('click', async () => 
   Candidate containers are sampled through the same private read capability: up to eight RDF
   direct members, newest `dcterms:modified` first, skipping non-RDF responses. Instances are
   checked directly. Positive `rdf:type` evidence for the requested class is required; every
-  focus node must validate against the exact discovered C3 shape. Without a shape, only the
-  type evidence is checked. The bounded built-in validator supports targetClass, property
+  focus node must validate against the exact discovered C3 shape. When the SAI rung supplies
+  no shape, the check uses the shape shipped in the extension for that class, if there is one:
+  a projection of the federation sector SHACL (`packages/solid-federation-vocab/sectors`),
+  currently for `media:PlaybackEvent` only (`health:Observation` is held back because Home's
+  manual form and the health diary write it without the sector MUSTs). The projection keeps only the
+  MUST constraints one sampled document can decide. It is regenerated with
+  `node scripts/generate-class-shapes.ts` into `src/background/core/class-shapes.generated.json`
+  and pinned by a drift test (`test/class-shapes.test.ts`), which also checks that each shape
+  compiles with no unsupported constraint. `test/class-shapes-writers.test.ts` runs the suite's
+  real writers of each shipped class through the check. All typed nodes of a sampled document
+  are judged together, so one node that breaks a MUST fails that whole member. A class with neither shape gets the type-only
+  check. The bounded built-in validator supports targetClass, property
   paths (one IRI or inverse IRI), class, datatype, nodeKind, minCount, maxCount, in and hasValue.
   Unsupported or malformed constraints make a sample incomplete. All passing samples mark
   a target `conforms`; a mix of passing and failing samples marks it `mixed`; complete samples
@@ -309,7 +326,8 @@ document.querySelector('#share-contacts').addEventListener('click', async () => 
   Deadline or budget exhaustion retains the original candidates as unchecked. No sampled
   bytes enter the replica, extension storage or page responses. `shape` is the check's SHACL
   shape IRI, or `null` for the type-only fallback. Provenance stays internal; persisted grants and
-  page-visible targets still contain only URLs and kinds. Consent grouping is a later task.
+  page-visible targets still contain only URLs and kinds. The consent window groups each
+  class's targets by the rung that found them (`src/consent/consent.ts`).
   An unknown/unreachable class resolves to an empty target set.
 
 Storage-wide apps can request the built-in class
@@ -348,14 +366,19 @@ changing an origin's profile clears its old pod/class scope before fresh consent
 ## Fill forms from your profile
 
 On a recognised contact or address form, click the small **Fill from pod** field button,
-activate it with Enter/Space, or right-click an editable field and choose **Fill from pod**.
+activate it with Enter/Space, or right-click a recognised field and choose **Fill from pod**.
 An extension-owned preview shows the requesting site, profile picker, and the exact values
 from your profile and linked address book. Check **Contact details** and/or **Address**, then
-choose **Fill**. **Remember for this site** preselects those categories on later visits;
-the preview still appears every time. Cancel, closing the preview or requesting tab, or
-navigating the tab to another origin writes nothing. Profile/address-book discovery has a
-30-second loading timeout; once open, the preview allows review until you decide, with only
-a 24-hour safety cap. Forms are never filled on page load or submitted by the extension.
+choose **Fill**. **Remember for this site** preselects those categories on later visits.
+Clear it and choose **Fill** to forget that site's preference for the selected account.
+The preview still appears every time. Cancelling or closing it leaves the form untouched.
+Each review has a unique nonce. Before saving or clearing a preference and before
+returning values, the worker uses the browser's document ID to ask the original
+content script to echo that nonce. A missing ID, a reload, a back/forward cache restore,
+navigation to a new document or a worker restart requires a fresh review. A URL change
+within the same document can keep the review open. Profile and address-book discovery
+has a 30-second loading timeout. Review has a 24-hour safety cap. The extension never
+fills on page load or submits a form.
 
 **Where the address comes from.** Contact details always come from your profile and linked
 address book. Address does too, unless a storage your profile declares holds a personal
@@ -419,16 +442,73 @@ The worker stores only `{origin, profileId, categories, createdAt, expiresAt?}` 
 Removing or signing out of a profile clears its form-fill grants and cancels pending fills.
 
 Only HTTPS pages (plus loopback HTTP for development) and frames with the top page's origin
-are eligible. Passwords, payment fields, one-time codes, `autocomplete=off`, hidden and
-uneditable controls are refused. The content script checks again before writing, preserves
-existing/user-entered values, and emits native input/change events. Values live only in the
+are eligible. The extension must also be able to inspect every intervening frame.
+Passwords, payment fields, one-time codes, `autocomplete=off`, hidden and
+uneditable controls are refused. Fields inside **open shadow roots** are detected, up to eight
+nested roots deep; a closed root is never entered. The content script re-checks every refusal
+rule at write time, so a field hidden or swapped while the preview was open is not
+written. It preserves existing/user-entered values and emits native input/change events.
+
+### Hidden fields
+
+The extension checks the layout of a field and its ancestors before offering or filling
+it. A field outside the current viewport can qualify if scrolling the page or its
+container can bring it into view. The checks in `src/content/formfill/visibility.ts`
+exclude fields with any of these conditions.
+
+- `hidden`, `inert`, `display: none`, `visibility: hidden` or skipped by `content-visibility`;
+- transparent: the product of `opacity` and `filter: opacity()` along its ancestors is
+  under 0.1, or a `filter` holds anything the rule cannot read as harmless (`url()`
+  included);
+- masked: any `mask`, `mask-image`, `-webkit-mask-image` or `-webkit-mask-box-image` other
+  than `none`;
+- turned away: `backface-visibility: hidden` together with any 3D transform (`transform`,
+  `rotate`, `scale`, `translate`);
+- too small: less than 8 by 8 pixels left showing, after `overflow`, `clip-path`, `clip`,
+  paint containment (`contain`, `content-visibility: auto`) and a zero-size `<svg>` have
+  cut it. A `clip-path` other than `inset()` is refused outright;
+- out of reach: placed where no scrolling brings it into view, counting a page or axis
+  that cannot be scrolled (`overflow: hidden` on the root or the body);
+- inside a same-origin frame that fails any of the above, at any depth.
+
+Only controls already found eligible before the gesture can be selected. A context menu
+selects fields once, when it opens. Moving focus cannot redirect the fill. The extension
+keeps the original controls and checks their field types, form ownership, document and
+shadow tree. A replacement with the same ID gets nothing. A field that drops out of
+an eligibility scan during review needs another review.
+
+After approval the extension checks the whole selection, then checks each field's
+visibility again immediately before setting its value. Changing one value can change
+another field's layout through CSS. A newly revealed field stays excluded, and a newly
+hidden field is skipped. The extension sends `input` and `change` events after all writes.
+
+**Visibility limits.** Browser layout checks cannot establish what a person actually
+saw. An opaque overlay, matching text and background colours or a strong blur can hide
+a field that passes these checks. Each document and its containing frame are checked
+separately. Partial clipping, scaling and opacity across frames can leave fewer visible
+pixels than those checks indicate. Style changes between observations can also escape
+detection, including changes that hide the field before every paint.
+
+A text input marked `autocomplete="country"` receives the ISO 3166-1 alpha-2 code (for
+example `GB`), as the HTML standard defines that token, or nothing when the stored country
+cannot be coded. `country-name` receives the name, and a `<select>` is matched against its
+options by code or name.
+`address-line3` requires a street stored on several lines. For `tel` the preview offers
+the whole number. A stated calling code such as `(+44)` also supplies `+44` for
+`tel-country-code`. The extension offers `tel-national` for a stored national number or
+the national part of a `+1` number. Eleven-digit UK numbers with area codes `0114` through
+`0118` keep their national formatting. A separate `011` prefix, other ambiguous `011`
+numbers and numbers beginning with `00` stay whole.
+Other well-formed tokens the stored data cannot supply exactly (for example
+`additional-name` or `tel-extension`) stay unfilled. Values live only in the
 worker/preview and the approved form controls; they are not cached in page storage.
 Public profile reads omit credentials; linked private address-book documents use the bound
 profile's authenticated fetch, restricted to its pod origins with redirects refused.
 
-The E2E fixture is [`test-site/address-form.html`](test-site/address-form.html); the local pod
-seed includes a private address record. `e2e/tests/formfill.spec.ts` covers approval, denial,
-and cross-origin iframe refusal.
+The [address](test-site/address-form.html) and [telephone](test-site/phone-form.html)
+fixtures use private records from the seeded local pods. The browser tests cover
+approval, denial, account selection, open and closed shadow roots, navigation during
+review, field replacement, scrolling and frame visibility.
 
 ## Build & load the unpacked extension
 
@@ -442,7 +522,7 @@ Then in Chrome:
 1. Open `chrome://extensions`, toggle **Developer mode** (top-right).
 2. **Load unpacked** → select `apps/extension/dist/`.
 3. Pin it (puzzle-piece icon → pin) — the popup is the account menu.
-4. Click the icon, enter your WebID / Pod URL, sign in.
+4. Click the icon, enter your account ID and sign in.
 
 ## Develop & test
 
@@ -455,13 +535,28 @@ pnpm run build         # webpack bundle to dist/
 pnpm run test:e2e      # build + Playwright against a LOCAL Community Solid Server
 ```
 
-The unit suite stubs `fetch` / `chrome.*` and needs no server. The Playwright e2e suite
+The unit suite stubs `fetch` / `chrome.*` and needs no server. Its coverage gate
+(`vitest.config.ts`) is per file and includes every module under `src/background/core`, plus
+`src/shared/body-codec.ts`, `src/content/formfill` and `src/shared/formfill-values.ts`: each
+must reach 100%, apart from seven files whose one unreachable branch is named beside its
+measured threshold. A new core module is gated without a config change. The Playwright e2e suite
 boots a **local** Community Solid Server (`e2e/setup`) and a local test site — **never** the
 live deploy — and drives the real extension in headless Chromium. CI uses Node.js 24 and
 runs the gate before the local-server e2e suite. See [e2e/README.md](e2e/README.md) for
 setup and runner troubleshooting. The profile-switcher scenario uses two
 seeded CSS accounts, keyboard controls, axe WCAG checks and screenshots of both surfaces
-in light/dark themes.
+in light/dark themes. `surfaces-a11y.spec.ts` runs axe with colour contrast and reflow checks
+on the popup and side panel sign-in forms, profile switcher and consent window at 375, 768
+and 1280 pixels in both themes.
+
+The five store-listing screenshots in `docs/store-listing/screenshots/` come from
+`e2e/tests/screenshots.spec.ts`, which uses the two seeded demo accounts and is skipped in a
+normal run. To regenerate them after a UI change:
+
+```bash
+pnpm run build
+CAPTURE_STORE_SCREENSHOTS=1 pnpm exec playwright test --config e2e/playwright.config.ts screenshots.spec.ts
+```
 
 ## License
 

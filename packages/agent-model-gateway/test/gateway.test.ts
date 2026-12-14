@@ -197,6 +197,17 @@ describe("construction and transport boundaries", () => {
     expect(r.calls[0]?.retries).toBe(1);
     expect(s.requests).toHaveLength(2);
   });
+  it.each([
+    400, 503,
+  ])("releases every failed HTTP %i response, including the last", async (status) => {
+    const cancel = vi.fn();
+    const failed = () => new Response(new ReadableStream({ cancel }), { status });
+    const s = setup({ maxRetries: 1 }, [failed(), failed()]);
+    const error = await failure(s.gateway.reader.extract(message, schema));
+    const attempts = status === 400 ? 1 : 2;
+    expect(error.calls[0]?.retries).toBe(attempts - 1);
+    expect(cancel).toHaveBeenCalledTimes(attempts);
+  });
   it("handles a retry response with no body", async () => {
     const s = setup({ maxRetries: 1 }, [new Response(null, { status: 503 }), response()]);
     expect((await s.gateway.reader.extract(message, schema)).calls[0]?.retries).toBe(1);

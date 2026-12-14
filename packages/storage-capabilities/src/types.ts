@@ -66,8 +66,11 @@ export interface Features {
     channels: ("websocket" | "sse" | "webhook" | "legacy-ws")[];
     endpoint?: string;
   }>;
-  /** A CRDT sync service (Yjs) is advertised. */
-  realtimeCollab: Feature<{ endpoint?: string; protocols: string[] }>;
+  /**
+   * A CRDT sync service (Yjs) is advertised. `roomTemplate` is that service's validated
+   * `ssd:roomTemplate` (a URI template with `{room}`), when it advertises a usable one.
+   */
+  realtimeCollab: Feature<{ endpoint?: string; protocols: string[]; roomTemplate?: string }>;
   /** Server-side SPARQL over the pod with access control. */
   serverSearch: Feature<{ endpoint?: string }>;
   /** Server-managed type index / type search (LWS) or client type index (Solid). */

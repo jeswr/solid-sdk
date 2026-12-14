@@ -192,10 +192,11 @@ export function createDesktopAuthSession(options: DesktopAuthSessionOptions): Au
               return;
             }
             try {
-              onIgnored?.(reason);
+              void Promise.resolve(onIgnored?.(reason)).catch(() => undefined);
             } catch {
               // A failing log hook must not affect the sign-in.
             }
+            if (settled) return;
           }
         };
 

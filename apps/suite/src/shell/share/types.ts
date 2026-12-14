@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import type { SharingGeneralAccess, SharingGrantRestrictions } from "@jeswr/suite-ui";
 
 export type ShareRole = "viewer" | "commenter" | "editor" | "manager";
@@ -64,6 +65,7 @@ export type ShareErrorCode =
   | "unsupported"
   | "members-sync"
   | "images-unavailable"
+  | "dependents-unavailable"
   | "would-grant";
 export class ShareError extends Error {
   constructor(public readonly code: ShareErrorCode) {
@@ -73,6 +75,8 @@ export class ShareError extends Error {
         network: "Can't reach your storage. Try again.",
         "members-sync": "Access was saved, but the project's member list wasn't updated.",
         "images-unavailable": "Image access couldn't be checked. Try again before granting access.",
+        "dependents-unavailable":
+          "Linked file access couldn't be checked. Try again before granting access.",
         "would-grant": "Sharing changed. This would grant access. Review sharing and try again.",
         conflict: "Sharing changed somewhere else. Review the updated access and try again.",
         unsupported: "Not available on this storage",

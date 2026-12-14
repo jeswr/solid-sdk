@@ -97,7 +97,11 @@ it("maps chip routes using the caller's encoder and preserves external and unsaf
   );
   for (const kind of ["person", "link", "place"] as const)
     expect(chipHref({ ...ref, kind }, encode)).toBe(ref.iri);
-  expect(chipHref({ ...ref, iri: "bad" }, encode)).toBe("bad");
+  expect(chipHref({ ...ref, iri: "bad" }, encode)).toBe("#");
+  for (const iri of ["javascript:alert(1)", "https://user:pw@pod.example/x", "/relative"]) {
+    expect(chipHref({ ...ref, kind: "link", iri }, encode)).toBe("#");
+    expect(chipHref({ ...ref, kind: "person", iri }, encode)).toBe("#");
+  }
   expect(chipHref({ ...ref, kind: "link", app: "docs" }, encode)).toContain("/docs/d/");
   expect(chipHref({ ...ref, app: "unknown" }, encode)).toContain("/docs/d/");
 });

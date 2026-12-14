@@ -15,6 +15,7 @@ import { checkOwnerOnly } from "../owner-only.js";
 import { readWac } from "../systems/wac.js";
 import { setGrants } from "./client.js";
 import { dropInertAcp, retainWacPrincipals } from "./rdf.js";
+import { isSealed } from "./seal.js";
 
 const root = "https://pod.example/";
 const folder = `${root}journal/`;
@@ -356,6 +357,15 @@ describe("ownOnly on WAC produces an owner-only document", () => {
     const policy = readWac((await r.storage.readRdf(acl)).dataset, folder, acl, "css", true);
     for (const grant of policy.grants)
       expect(grant.who).toEqual([[{ kind: "agent", webId: owner }]]);
+  });
+  it("keeps the owner's seal when a removed rule lives on the access document itself (sst-1385)", async () => {
+    const r = await seal(
+      `${ownerRule}<> a acl:Authorization; acl:accessTo <${folder}>; acl:default <${folder}>; acl:agent <${bob}>; acl:mode acl:Read; <https://jeswr.org/ns/pod-access#sealedBy> <${owner}>.\n`,
+    );
+    expect(r.result.failed).toEqual([]);
+    expect(r.verdict).toEqual({ private: true });
+    expect(r.body()).not.toContain(bob);
+    expect(await isSealed(folder, { fetch: r.fetch, root, webId: owner })).toBe(true);
   });
 });
 
