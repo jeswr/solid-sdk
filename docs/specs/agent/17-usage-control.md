@@ -7,6 +7,12 @@
 
 Draft 0.5, 13 November 2026. Layer 5 of the paper's seven gaps.
 
+Revised 15 December 2026 after the review of 12 December 2026: UC-8 binds a domain
+profile's default; UC-4a and UC-4b separate the evaluation of terms from the choice of
+outcome; UC-7a says how a duty is shown to be discharged; UC-11 names the domain scheme a
+configuration fixes; `odrl-rules` states its interchange subset. The draft number is
+unchanged because the published profile versions are pinned to it.
+
 **Question: what may be done with the data, and who enforces it?**
 
 ## What this layer decides
@@ -48,7 +54,10 @@ accountability layer's question.
   days" or "tell me if you pass this on", and how discharge is evidenced.
 - **UC-8. Default terms.** The terms a receiver applies when data that needs terms arrives
   with none (CORE-IN-11). The default MUST be at least as strict as "use for the purpose of
-  this exchange only, do not pass on".
+  this exchange only, do not pass on". The same floor binds the default a domain profile
+  sets (CORE-E-3). A domain default MAY be stricter. It MUST NOT permit `share`, storage
+  beyond the end of the interaction, or a purpose broader than `current-interaction`.
+  Terms that permit more apply only to an item that carries them (UC-2).
 - **UC-9. Conflict.** What happens when the supplier's terms and the receiver's own rules
   disagree. The stricter prevails; if the receiver cannot work under the stricter, it does
   not admit the data.

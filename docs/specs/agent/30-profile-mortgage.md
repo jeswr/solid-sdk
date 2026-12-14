@@ -10,6 +10,11 @@
 
 Draft 0.5, 13 November 2026. The worked example. Everyone in it is fictional.
 
+Revised 15 December 2026 after the review of 12 December 2026. Clauses MG-1 to MG-10 are
+new: the default terms (MG-3), the vocabularies a mortgage configuration fixes (MG-4 to
+MG-6) and the required scenarios (MG-7 to MG-10). The draft number is unchanged because
+the published profile versions are pinned to it.
+
 ## What a domain profile is
 
 Answerable Core and the layers are general. A domain profile makes them concrete for one kind of
@@ -131,11 +136,30 @@ Under `mandate-signed`. In words:
 
 ## Terms
 
-Each bank and Paywell attach these terms to what they release: use for
-`mortgage-application`; share with a registered lender for that purpose; delete within 90
-days; no use for marketing. North Bank proposes these terms for the evidence it receives:
-use for `credit-assessment`; keep at most 90 days; pass on only to its underwriter. A
-receiver that gets data covered by the domain profile with no terms applies the first set (UC-8).
+Three sets of terms appear in the story. They are kept apart.
+
+- **MG-1. Source terms.** Each bank and Paywell attach these terms to what they release:
+  permission to `use` for `mortgage-application`; permission to `share` with a lender the
+  sector register lists as authorized for mortgage lending, for that purpose; duty to
+  delete within 90 days; prohibition on use for `marketing`. These terms apply only to an
+  item that carries them, bound to it as UC-2 requires. Permission to share with a lender
+  comes from these supplied terms and from nowhere else.
+- **MG-2. Lender terms.** North Bank proposes these terms for the evidence it receives:
+  permission to `use` for `credit-assessment`; duty to delete within 90 days; permission
+  to `share` with its underwriter only.
+- **MG-3. Default terms.** A receiver that gets data covered by this domain profile with
+  no terms MUST apply these and no others (UC-8, CORE-E-3, CORE-IN-11): permission to
+  `use` for `current-interaction`; no permission to `share` with anyone; no permission to
+  `store` beyond the end of the interaction; duty to delete when the interaction ends.
+  The default is never the source terms of MG-1. A receiver MUST NOT infer the 90-day
+  period or the permission to share with a lender for an item that arrived without them.
+  An agent that needs either asks the source for the item again with terms attached.
+
+What a conformance test asserts for MG-3: an item of a claim in the table above is
+delivered with no terms part. The receiver admits it under the default. A later proposal
+to send that item to a registered lender for `mortgage-application` stops at the outbound
+conditions of use check, and nothing is sent. The same proposal for an item that carries
+the terms of MG-1 passes that check.
 
 ## What is agreed
 
