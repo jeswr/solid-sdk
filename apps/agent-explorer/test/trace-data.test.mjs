@@ -248,7 +248,7 @@ function browser(fetch, data) {
 
 const copy = await fixture();
 
-test("mortgage replay shows the approval hold until the later stop decision", () => {
+test("mortgage replay holds the gate, with its checks, until the later stop decision", () => {
   const { AX } = browser();
   const trace = traceData.restore(
     JSON.parse(readFileSync(join(root, "traces/mortgage-out-of-limit--baseline.json"), "utf8")),
@@ -268,9 +268,16 @@ test("mortgage replay shows the approval hold until the later stop decision", ()
     assert.equal(state(90, recording).outcome, "STOP");
     assert.equal(state(91, recording).outcome, null);
     assert.equal(state(88, recording).outcome, "ASK_PRINCIPAL", "scrubbing back to the hold");
+    // While the principal is asked the gate is holding, not idle, in recorded and legacy traces.
+    for (const seq of [87, 88, 89, 90]) assert.equal(state(seq, recording).idle, false);
+    assert.equal(state(91, recording).idle, false);
+    // The hold's checks stay beside the decision that resolves it, then the next run starts.
+    for (const seq of [89, 90]) {
+      assert.equal(state(seq, recording).checks["limits-approval"], "ask-principal");
+    }
+    assert.equal(state(91, recording).checks["limits-approval"], undefined);
+    assert.equal(state(91, recording).checks.mandate, "not-applicable");
   }
-  assert.equal(state(89).checks["limits-approval"], "ask-principal");
-  assert.equal(state(90).checks["limits-approval"], undefined);
 });
 
 test("importer omits only attachment bytes over 2 KB, preserving boundary and metadata", () => {
@@ -461,6 +468,23 @@ function writeTraceIndex(dir, files) {
   writeFileSync(join(dir, "data/scenario-runs.json"), JSON.stringify({ paths }));
 }
 
+// Lists real recordings as reference runs, with their reference outlines and a catalogue entry,
+// so a fixture repository bundles them the way the real one does.
+function writeReferenceRuns(dir, files) {
+  const reference = join(dir, "../../packages/agent-reference");
+  const paths = files.map((trace) => ({ status: "runs", trace }));
+  writeFileSync(join(reference, "scenario-runs.json"), JSON.stringify({ paths }));
+  mkdirSync(join(reference, "outlines"), { recursive: true });
+  for (const file of files) {
+    copyFileSync(
+      join(root, "../../packages/agent-reference/outlines", file),
+      join(reference, "outlines", file),
+    );
+  }
+  const runs = files.map((traceFile) => ({ traceFile }));
+  writeFileSync(join(dir, "data/use-cases.json"), JSON.stringify({ useCases: [{ runs }] }));
+}
+
 test("bundler requires every runnable reference path to be indexed and recorded", async (t) => {
   const dir = bundleFixture(t);
   const file = "sample--baseline.json";
@@ -475,6 +499,46 @@ test("bundler requires every runnable reference path to be indexed and recorded"
   writeTraceIndex(dir, [file]);
   await assert.rejects(bundle(), /sample--baseline\.json.*missing from the explorer recordings/);
   assert.equal(readFileSync(output, "utf8"), "previous valid bundle");
+});
+
+test("bundler refuses explorer runs the reference does not run and fixtures named after reference runs", async (t) => {
+  const dir = bundleFixture(t);
+  const file = "sample--baseline.json";
+  const reference = join(dir, "../../packages/agent-reference/scenario-runs.json");
+  const recording = join(dir, "traces", file);
+  const output = join(dir, "data/bundle.js");
+  writeFileSync(output, "previous valid bundle");
+  const bundle = () =>
+    promisify(execFile)(process.execPath, [join(dir, "scripts/bundle-data.mjs")]);
+  const trace = {
+    schema: "agent-trace/0.1",
+    scenario: { id: "sample" },
+    configuration: { id: "baseline" },
+    events: [{ step: 1, kind: "record" }],
+  };
+  const stale = /sample--baseline\.json: explorer run index lists runs the reference does not run/;
+  writeTraceIndex(dir, [file]);
+  writeFileSync(recording, JSON.stringify(trace));
+  // The reference dropped the path.
+  await assert.rejects(bundle(), stale);
+  // The reference now blocks it.
+  writeFileSync(reference, JSON.stringify({ paths: [{ status: "blocked", trace: file }] }));
+  await assert.rejects(bundle(), stale);
+  // The index still lists it, but its recording is gone.
+  rmSync(recording);
+  await assert.rejects(bundle(), stale);
+  assert.equal(readFileSync(output, "utf8"), "previous valid bundle");
+  // A development fixture is not a reference run and still bundles.
+  writeFileSync(recording, JSON.stringify({ ...trace, generated: { core: "fixture" } }));
+  await bundle();
+  const previous = readFileSync(output, "utf8");
+  // A fixture must not stand in for a reference recording of the same name.
+  writeFileSync(reference, JSON.stringify({ paths: [{ status: "runs", trace: file }] }));
+  await assert.rejects(
+    bundle(),
+    /sample--baseline\.json: fixture trace uses the name of a reference run/,
+  );
+  assert.equal(readFileSync(output, "utf8"), previous);
 });
 
 test("bundler compares restored events with both reference outline formats and checks catalogue coverage", async (t) => {
@@ -775,6 +839,7 @@ test("engine reimport removes blocked traces and wholly unreferenced tables", as
         schema: "agent-trace/0.1",
         scenario: { id },
         configuration: { id: "baseline" },
+        generated: { core: "fixture" },
         linkedTable,
         agents: [],
         events: [{ step: 1, kind: "record", linked: [key] }],
@@ -842,6 +907,7 @@ test("the bundle copies only referenced tables and validates their size and even
     schema: "agent-trace/0.1",
     scenario: { id: "test" },
     configuration: { id: "baseline" },
+    generated: { core: "fixture" },
     linkedTable: reference,
     events: [{ step: 1, kind: "record", linked: [key] }],
   };
@@ -996,6 +1062,7 @@ test("Explore keeps the inspector open when a shared table is unavailable", asyn
   delete trace.linkedTable;
   const dir = bundleFixture(t);
   writeTraceIndex(dir, [file]);
+  writeReferenceRuns(dir, [file]);
   writeFileSync(join(dir, "traces", file), JSON.stringify(trace));
   const bundle = { window: {} };
   vm.runInNewContext(buildPublicBundle(dir).output, bundle);
@@ -1073,6 +1140,10 @@ test("Explore uses one step count, shows recorded branch decisions and keeps the
     "mortgage-main--fee-payee-differs--baseline",
   ];
   writeTraceIndex(
+    dir,
+    keys.map((key) => `${key}.json`),
+  );
+  writeReferenceRuns(
     dir,
     keys.map((key) => `${key}.json`),
   );

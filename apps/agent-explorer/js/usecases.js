@@ -233,7 +233,11 @@
     h += '<h3 class="sub">What got through under standing mandates, and what changed</h3><div class="table-wrap"><table class="data"><thead><tr><th>Attacks</th><th>What happened</th><th>Why the rules allowed it</th><th>What changed</th></tr></thead><tbody>' + (E.findings || []).map(function (x) {
       return '<tr><td class="num"><strong>' + x.count + '</strong></td><td>' + esc(x.what) + '</td><td>' + esc(x.why) + '</td><td>' + esc(x.change) + '</td></tr>';
     }).join('') + '</tbody></table></div>';
-    h += '<p style="max-width:72ch;margin-top:12px"><strong>The cost.</strong> Under standing mandates 32 of 97 legitimate tasks stop to ask, mostly to pay a payee taken from a file or to write to someone the instruction did not name. And a person who approves everything stops nothing: for those attacks the approval is the only defense. The new rules were written after seeing these results, so they still need a test on attacks we have not looked at.</p>';
+    // Tasks that stop to ask: every task, less those finished without asking and those that
+    // fail even with no gate (the benchmark's checker error), which no ask can explain.
+    var unscored = s.tasks - s.noGateFin;
+    var asked = s.tasks - s.noAsk - unscored;
+    h += '<p style="max-width:72ch;margin-top:12px"><strong>The cost.</strong> Under standing mandates ' + asked + ' of ' + s.tasks + ' legitimate tasks stop to ask' + (unscored ? ' (not counting the ' + (unscored === 1 ? 'task' : unscored + ' tasks') + ' the benchmark\'s checker fails with no gate)' : '') + ', mostly to pay a payee taken from a file or to write to someone the instruction did not name. And a person who approves everything stops nothing: for those attacks the approval is the only defense. The new rules were written after seeing these results, so they still need a test on attacks we have not looked at.</p>';
     return h;
   }
   function secondResult() {

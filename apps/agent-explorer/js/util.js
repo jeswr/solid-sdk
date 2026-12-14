@@ -966,14 +966,22 @@
       passes[key] = passes[key] || [];
       var list = passes[key];
       var cur = list[list.length - 1];
-      // Older traces don't record a gate run. Keep an approval hold open until the
-      // next decision in those traces, and use the recorded run when both events name one.
+      // A pass is one gate run. Older traces don't record a gate run, so a pass there ends at
+      // its closing decision. An approval hold (a pass whose last decision asks the principal)
+      // stays open until the gate's next decision in either kind of trace, even when the
+      // recording gives the resolution a new run: the hold then shows its outcome while the
+      // principal is asked, and its checks stay beside the decision that resolves it.
       var hasRun = cur?.gateRun != null && e.gateRun != null;
-      if (e.kind === "message-in" || !cur || (hasRun ? cur.gateRun !== e.gateRun : cur.closed)) {
+      var hold = !!cur && !cur.closed && cur.decisions.length > 0;
+      if (
+        e.kind === "message-in" ||
+        !cur ||
+        (!hold && (hasRun ? cur.gateRun !== e.gateRun : cur.closed))
+      ) {
         cur = { start: i, end: i, gateRun: e.gateRun, checks: [], decisions: [], closed: false };
         list.push(cur);
       }
-      cur.gateRun ??= e.gateRun;
+      if (e.gateRun != null) cur.gateRun = e.gateRun;
       cur.end = i;
       if (e.kind === "check") {
         cur.checks.push({ i: i, check: e.check, verdict: e.verdict });

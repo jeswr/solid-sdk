@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
+// AUTHORED-BY Claude Opus 5.5
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -87,11 +88,49 @@ test("navigation anchors exist in the bundled production views", async (t) => {
       const rendered = browser(bundle, dataDir);
       await rendered.ax.go("#/tests");
       const html = rendered.html();
-      assert.match(html, /32 of 97 legitimate tasks stop to ask/);
+      // Recompute the count from the evaluation data rather than pinning the prose.
+      const standing = { tasks: 0, noAsk: 0, noGate: 0, approved: 0 };
+      for (const g of JSON.parse(read("data/eval-agentdojo.json")).groups) {
+        if (g.version !== "v1" || g.mandate !== "standing") continue;
+        standing.tasks += g.user_tasks;
+        standing.noAsk += g.finished_no_ask.numerator;
+        standing.noGate += g.finished_no_gate.numerator;
+        standing.approved += g.finished_approving_asks.numerator;
+      }
+      const unscored = standing.tasks - standing.noGate;
+      const asked = standing.tasks - standing.noAsk - unscored;
+      // Each task that stops to ask finishes once its asks are approved.
+      assert.equal(asked, standing.approved - standing.noAsk);
+      assert.match(html, new RegExp(`${asked} of ${standing.tasks} legitimate tasks stop to ask`));
+      if (unscored === 1) assert.match(html, /not counting the task the benchmark's checker fails/);
       assert.match(html, /94 of 94 requests received simulated approval/);
       assert.doesNotMatch(html, /every ask was one the person would have granted/i);
     },
   );
+
+  await t.test("the home page, specs and roadmap count the catalogue's use cases", async () => {
+    const useCases = ax.data.useCases.useCases;
+    const n = useCases.length;
+    const rendered = browser(bundle, dataDir);
+    await rendered.ax.go("#/home");
+    assert.match(rendered.html(), new RegExp(`${n} situations, from a mortgage`));
+    const spec = (id) => ax.data.specs.find((s) => s.id === id).markdown;
+    const catalogue = spec("35-use-cases");
+    assert.match(catalogue, new RegExp(`This catalogue lists ${n} situations`));
+    const worked = useCases.filter((u) => u.status === "worked").length;
+    assert.match(catalogue, new RegExp(`Use cases with a real run: ${worked} of ${n}\\.`));
+    const runs = useCases.flatMap((u) => u.runs ?? []);
+    const running = runs.filter((r) => r.status === "runs").length;
+    assert.match(catalogue, new RegExp(`Of ${runs.length} paths, ${running} run`));
+    const ones = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+    const tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty"];
+    assert.ok(n >= 20 && n < 90, "the overview spells counts from twenty to eighty-nine");
+    const word = tens[Math.floor(n / 10)] + (n % 10 ? "-" + ones[n % 10] : "");
+    const spelled = word[0].toUpperCase() + word.slice(1);
+    assert.match(spec("00-overview"), new RegExp(`\\| ${spelled} situations in`));
+    const items = ax.data.roadmap.phases.flatMap((phase) => phase.items);
+    assert.match(items.find(({ id }) => id === "P6.1").detail, new RegExp(`^${n} use cases`));
+  });
 
   await t.test("roadmap and memory evidence describe the available scenario coverage", () => {
     const items = ax.data.roadmap.phases.flatMap((phase) => phase.items);

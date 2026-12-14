@@ -15,6 +15,7 @@ on:
       - apps/agent-chat/**
       - packages/agent-consent/**
       - packages/agent-model/**
+      - packages/agent-reference/**
       - docs/specs/agent/**
       - pnpm-lock.yaml
       - tsconfig.base.json

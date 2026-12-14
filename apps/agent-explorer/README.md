@@ -33,10 +33,14 @@ From this directory, refresh the recordings from the reference artifacts in the 
 python3 scripts/import-engine-runs.py ../../packages/agent-reference/traces ../../packages/agent-reference/scenario-runs.json
 ```
 
-The import refreshes the run manifest, catalogue and recordings. The bundler
-requires every runnable reference path in the explorer index, recordings and
-catalogue. It compares the restored events with the corresponding reference
-outline before writing a bundle.
+The import refreshes the run manifest, catalogue and recordings. It leaves the
+catalogue spec alone: run `python3 scripts/use-cases.src.py` to regenerate
+`docs/specs/agent/35-use-cases.md` as well. The bundler requires every runnable
+reference path in the explorer index, recordings and catalogue, and refuses an
+indexed path the reference no longer runs unless its recording is a development
+fixture. It compares the restored events with the corresponding reference
+outline before writing a bundle. The explorer's gate depends on
+`@jeswr/agent-reference`, so a reference change runs these checks before it merges.
 
 The explorer copy replaces attachment base64 `bytes` longer than 2 KB (2048 bytes)
 with `null` and `bytesOmitted: true`, retaining `digest`, `mediaType` and `byteLength`.

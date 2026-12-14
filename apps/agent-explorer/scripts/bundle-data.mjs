@@ -161,6 +161,7 @@ function requireReferenceRuns(files, location) {
 }
 requireReferenceRuns(indexedFiles, "run index");
 const verifiedFiles = new Set();
+const fixtureFiles = new Set();
 for (const file of readdirSync(join(root, "traces"))
   .filter((f) => f.endsWith(".json"))
   .sort()) {
@@ -185,7 +186,14 @@ for (const file of readdirSync(join(root, "traces"))
     throw new Error(`${key}: trace file is ${bytes} bytes; limit is ${MAX_TRACE_BYTES} bytes`);
   traceFiles.push({ name: key + ".json", text });
   const t = traceData.restore(packed);
-  if (referenceFiles.has(file) && t.generated?.core !== "fixture") {
+  if (t.generated?.core === "fixture") {
+    if (referenceFiles.has(file)) {
+      throw new Error(
+        `${file}: fixture trace uses the name of a reference run; replace it with the reference recording or rename the fixture`,
+      );
+    }
+    fixtureFiles.add(file);
+  } else if (referenceFiles.has(file)) {
     verifyReferenceOutline(file, t.events);
     verifiedFiles.add(file);
   }
@@ -245,6 +253,14 @@ for (const file of readdirSync(join(root, "traces"))
   traces.push(index);
 }
 requireReferenceRuns(verifiedFiles, "recordings");
+// And the other way: every runnable path in the explorer index is a reference run or a
+// development fixture, so a path the reference dropped or now blocks cannot ship stale.
+const staleFiles = indexedFiles.difference(referenceFiles).difference(fixtureFiles);
+if (staleFiles.size) {
+  throw new Error(
+    `${[...staleFiles].join(", ")}: explorer run index lists runs the reference does not run; reimport from packages/agent-reference`,
+  );
+}
 // Preserve the browser's baseline preference and outline comparison without fetching a
 // second trace when a configuration is opened (or any traces when the matrix is opened).
 function isBaseline(t) {
