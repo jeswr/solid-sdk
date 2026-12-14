@@ -11,8 +11,8 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Answerable Core
 
-Draft 0.8, 14 December 2026. Normative unless a section says otherwise. The changes
-since draft 0.7 are listed at the end.
+Draft 0.7, 2 December 2026, revised 14 December 2026. Normative unless a section says
+otherwise. The revisions are listed at the end.
 
 Answerable Core is the companion specification that ties the drafted specifications to
 existing standards, with "Core" used as in DID Core.
@@ -762,7 +762,10 @@ trace with the expected outline, check by check (its section 6). A match with th
 is not by itself evidence for this claim: an outline leaves out the outcomes, what the
 messages carried, the approval requests and the record.
 
-## Changes since draft 0.7
+## Revisions of 14 December 2026
+
+The draft number stays at 0.7 until the configurations that name this document
+(`dcterms:conformsTo`) are republished against the next draft.
 
 - CORE-E-14 is new. It says when a message or an action may be held for the agent's own
   principal or an approver, and that a hold is not an outcome.

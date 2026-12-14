@@ -2,8 +2,8 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 # Answerable Decision Semantics
 
-Draft 0.2, 14 December 2026. Optional. Normative for an implementation that claims it.
-The changes since draft 0.1 are listed at the end.
+Draft 0.1, 2 December 2026, revised 14 December 2026. Optional. Normative for an
+implementation that claims it. The revisions are listed at the end.
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
 acts, and what its record must show. It does not say how. This document defines one standard
@@ -142,7 +142,7 @@ the principal, or a designated approver, to approve that exact action.
 A gate run can also end in a **hold**: the evaluation is suspended while the agent's own
 principal, or a designated approver, decides. A hold is not a fourth outcome. Step-up
 authorization is the hold of an action, and Answerable Core already counts it among its
-outcomes. The hold of a message is new in this draft. The table lists every value the
+outcomes. The hold of a message is new in this revision. The table lists every value the
 `outcome` field of a `decision` event can take, by gate. It is version 0.2 of the outcome
 table. A value that the table does not list for a gate is a defect.
 
@@ -575,11 +575,14 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
 - A formal statement of each check as a function of its inputs, in the manner of the ODRL
   Formal Semantics, so that two engines can be compared check by check without a trace.
 
-## Changes since draft 0.1
+## Revisions of 14 December 2026
+
+The draft number stays at 0.1 until the configurations that name this document
+(`dcterms:conformsTo`) are republished against the next draft.
 
 - CORE-C-1a, CORE-C-1b and CORE-C-1c are new. They state the two stages of an outbound
   evaluation, that a check can give more than one verdict, and the ordering assertion for a
-  gate run. CORE-C-1 now points to them. The engine's behaviour did not change: draft 0.1
+  gate run. CORE-C-1 now points to them. The engine's behaviour did not change: the text
   described one disclosure verdict where the published outlines have had two.
 - The outcome table of section 5.1 is at version 0.2. It names the hold of a message
   (CORE-C-7, CORE-IN-19, CORE-IN-22) and the outbound stop and ask for more (CORE-OUT-15).
@@ -588,5 +591,5 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
   The SKOS definitions of the two verdicts and of the gate outcomes in the registry still
   say "inbound only" and "outbound only" and have to follow.
 - Section 6 defines conformance to this document as conformance to Answerable Core plus the
-  engine part (CF-7, CORE-C-1c and the outcome table). Draft 0.1 said that a match with the
+  engine part (CF-7, CORE-C-1c and the outcome table). The text said that a match with the
   outlines included Core conformance. It does not.
