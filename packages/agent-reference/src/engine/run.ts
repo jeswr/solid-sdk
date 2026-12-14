@@ -196,6 +196,7 @@ import {
   matrixWorld,
   preferredConfiguration,
 } from "./matrix.js";
+import { assertOutline, outlineDifference, readExpectedOutline } from "./outline.js";
 import { patch } from "./patch-fixture.js";
 import {
   type DomainProfile,
@@ -275,13 +276,6 @@ export function resolveTemplate(value: unknown, context: unknown): unknown {
   }
   return value;
 }
-function difference(expected: readonly OutlineEntry[], actual: readonly OutlineEntry[]) {
-  for (let i = 0; i < Math.max(expected.length, actual.length); i++)
-    if (!isDeepStrictEqual(expected[i], actual[i]))
-      return { index: i, expected: expected[i], actual: actual[i] };
-  return undefined;
-}
-
 function unsupported(
   profile: DomainProfile,
   scenario: Scenario,
@@ -579,6 +573,7 @@ export async function runScenario(
     configuration?: string;
     commit?: string;
     compare?: boolean;
+    expectedOutline?: typeof readExpectedOutline;
     reportExpectationFailures?: boolean;
     registry?: VerifierRegistry;
     testOnly?: boolean;
@@ -737,6 +732,15 @@ export async function runScenario(
       throw new Error(
         "The engine refuses test-double verifiers outside an explicit in-memory test run; no runs row or trace may be written.",
       );
+    const outlineLabel = `${scenario.id}/${path.id} (${alternative?.id ?? "baseline"})`;
+    const expectedOutline =
+      options.compare === false
+        ? path.outline
+        : options.expectedOutline
+          ? options.expectedOutline(scenario.id, path.id, alternative?.id ?? "baseline")
+          : alternative
+            ? readExpectedOutline(scenario.id, path.id, alternative.id)
+            : path.outline;
     for (const check of world.stress) exercisedStress.add(check);
     const judgedAgentId = "judgedAgent" in path ? path.judgedAgent : undefined;
     const judgedParty = judgedAgentId
@@ -858,11 +862,13 @@ export async function runScenario(
     }
     if (expectationProblem && !options.reportExpectationFailures)
       throw new Error(`${scenario.id}/${path.id}: ${expectationProblem}`);
-    const diff = difference(path.outline, outlineOf(trace));
-    if (diff && options.compare !== false && !alternative)
-      throw new Error(
-        `${scenario.id}/${path.id}: outline differs at ${diff.index}: ${JSON.stringify(diff)}`,
-      );
+    const outline = outlineOf(trace);
+    if (options.compare !== false) assertOutline(outlineLabel, expectedOutline, outline);
+    // The default selection keeps an inline expectation in the scenario file as well; when the
+    // committed outline file is the reference, both must still agree with the run.
+    if (options.compare !== false && options.expectedOutline && !alternative)
+      assertOutline(`${outlineLabel} (scenario)`, path.outline, outline);
+    const diff = expectedOutline?.length ? outlineDifference(expectedOutline, outline) : undefined;
     const firstDifference =
       path.kind === "main"
         ? (withheldDecision ??
@@ -947,7 +953,7 @@ export async function runScenario(
         (!!expected &&
           (comparisonOutcome(actual?.outcome) !== comparisonOutcome(expected.outcome) ||
             actual?.reason !== expected.reason)),
-      matches: !diff,
+      matches: !!expectedOutline?.length && !diff,
       ...(diff ? { difference: diff } : {}),
     });
   }

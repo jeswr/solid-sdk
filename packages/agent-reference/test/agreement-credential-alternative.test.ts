@@ -88,7 +88,9 @@ it("stops an authentic carrier with unapproved private credential fields before 
       };
     });
   try {
-    const main = (await runScenario(profile, scenario, { configuration: entry.id }))[0];
+    const main = (
+      await runScenario(profile, scenario, { configuration: entry.id, compare: false })
+    )[0];
     expect(main?.trace?.events).toContainEqual(
       expect.objectContaining({
         agent: "valuer-agent",
@@ -139,7 +141,9 @@ it("the payment provider independently rechecks the native credential before a l
       return original.call(this, message, offer, trust, at);
     });
   try {
-    const main = (await runScenario(profile, scenario, { configuration: entry.id }))[0];
+    const main = (
+      await runScenario(profile, scenario, { configuration: entry.id, compare: false })
+    )[0];
     expect(acceptances).toBe(3);
     expect(
       main?.trace?.events.some(

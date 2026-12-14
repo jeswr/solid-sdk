@@ -92,9 +92,10 @@ The browser map substitutes loaders that report the archives are unavailable.
 `traces/<scenario>--<configuration>.json` (plus `traces/index.json`); the Turbo `test` task
 runs it first. Scenario configurations run in parallel child processes, one per core
 (`--jobs=<n>` sets the count; `--jobs=1` and `--record-outlines` run in one process), and
-results are written in the same order as a sequential run. Expected outlines are committed in `outlines/`; a test fails when a
-run departs from them. After an intended change, use `pnpm run scenarios --record-outlines`
-and review the diff. The five maintained mortgage outlines retain their original array format.
+results are written in the same order as a sequential run. The CLI checks each runnable
+default or alternative path against its committed expectation in `outlines/` before
+publishing the traces. A missing or empty expectation fails the run. The five maintained
+mortgage outlines retain their original array format.
 
 Traces carry outcomes, trust-resolution paths, labelled facts and declared stand-ins. New
 cases use the core reason registry; the public pilot extension-code union remains available
@@ -148,10 +149,14 @@ Data imports include the `.json` suffix, for example
 `./scenarios/*.json`, `./profiles/*.json`, `./schemas/*.json` and `./outlines/*.json`;
 code such as `@jeswr/agent-reference/scenarios/common` resolves to the built module.
 `runScenario()` runs the main path and each branch in a fresh synthetic world,
-using real runtimes, signatures and gates. It checks branch outcomes and outlines.
+using real runtimes, signatures and gates. Library runs use the inline expectations for
+the default selection and the committed outline files for alternatives. Callers can
+provide an `expectedOutline` reader, for example when running an alternative in a browser.
 `pnpm run scenarios` writes runnable traces and `scenario-runs.json`, which also
-names every blocked path and its reason. `--record-outlines` explicitly records
-new expectations for review; ordinary runs fail on drift.
+names every blocked path and its reason. After an intended behaviour change, explicitly
+record expectations with `pnpm run scenarios --record-outlines --scenario=<id> --configuration=<id>`
+and review the outline diff before committing it. Use `--configuration=baseline` to select
+the default path group.
 
 Scripts use literal JSON and whole-value references such as
 `{ "$ref": "steps.request.conversation" }`. They can start exchanges, route

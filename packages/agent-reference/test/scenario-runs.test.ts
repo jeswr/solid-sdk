@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { once } from "events";
 import {
@@ -47,6 +47,59 @@ function fixture() {
   writeFileSync(index, "[]");
   return { root, traces, manifest, index };
 }
+
+it("compares the selected alternative to its committed outline without rewriting expectations", () => {
+  const { root, manifest, traces } = fixture();
+  const id = "mortgage-withdrawn-mandate";
+  const configuration = "authenticity-data-integrity";
+  const source = join(import.meta.dirname, "..");
+  mkdirSync(join(root, "scripts"));
+  for (const file of [
+    "run-scenarios.mjs",
+    "publish-scenario-runs.mjs",
+    "recorded-joint.mjs",
+    "write-scenario-traces.mjs",
+  ])
+    copyFileSync(join(source, "scripts", file), join(root, "scripts", file));
+  for (const directory of ["dist", "profiles", "scenarios"])
+    symlinkSync(join(source, directory), join(root, directory), "dir");
+  mkdirSync(join(root, "outlines"));
+  const name = `${id}--${configuration}.json`;
+  const outline = join(root, "outlines", name);
+  const invoke = () =>
+    spawnSync(
+      process.execPath,
+      [
+        join(root, "scripts/run-scenarios.mjs"),
+        `--scenario=${id}`,
+        `--configuration=${configuration}`,
+        "--no-linked",
+      ],
+      { encoding: "utf8" },
+    );
+  const assertFailure = (reason: string) => {
+    const run = invoke();
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain(reason);
+    expect(read(manifest)).toEqual({ paths: [] });
+    expect(existsSync(join(traces, name))).toBe(false);
+  };
+  assertFailure("missing or empty expected outline");
+  writeFileSync(outline, "[]");
+  assertFailure("missing or empty expected outline");
+  expect(readFileSync(outline, "utf8")).toBe("[]");
+  const expected = read(join(source, "outlines", name));
+  const wrong = [{ ...expected.entries[0], reason: "malformed" }, ...expected.entries.slice(1)];
+  writeFileSync(outline, JSON.stringify(wrong));
+  assertFailure("outline differs at 0");
+  expect(read(outline)).toEqual(wrong);
+  const reviewed = JSON.stringify(expected);
+  writeFileSync(outline, reviewed);
+  const run = invoke();
+  expect(run.status, run.stderr).toBe(0);
+  expect(readFileSync(outline, "utf8")).toBe(reviewed);
+  expect(existsSync(join(traces, name))).toBe(true);
+}, 30_000);
 
 it("waits for the corpus lock before generating trace files or replacing the index", async () => {
   const { root, traces, manifest, index } = fixture();

@@ -21,6 +21,7 @@ import { availableAdapters } from "../dist/derive/adapters/index.js";
 import { SPARQ_AGGREGATE } from "../dist/derive/adapters/sparq-aggregate.js";
 import { ProofCache } from "../dist/derive/cache.js";
 import { loadCase } from "../dist/engine/load.js";
+import { assertOutline, readExpectedOutline } from "../dist/engine/outline.js";
 import { assertPublishable } from "../dist/engine/publication.js";
 import { runScenario } from "../dist/engine/run.js";
 import { outlineOf } from "../dist/trace/types.js";
@@ -52,6 +53,7 @@ const status = {
 const recordedPaths = readScenarioRuns(root);
 const index = [];
 const writers = [];
+const expectationWrites = new Map();
 using stages = new DisposableStack();
 let retained = 0;
 let executed = 0;
@@ -63,7 +65,6 @@ try {
   commit = (await promisify(execFile)("git", ["rev-parse", "HEAD"], { cwd: root })).stdout.trim();
 } catch {}
 mkdirSync(join(root, "traces"), { recursive: true });
-mkdirSync(join(root, "outlines"), { recursive: true });
 const configurationsOf = (scenario) =>
   selectedConfiguration === "baseline"
     ? [undefined]
@@ -71,6 +72,8 @@ const configurationsOf = (scenario) =>
       ? [selectedConfiguration]
       : [undefined, ...scenario.configurations.map((entry) => entry.id)];
 const runOptions = { commit, linked, compare: !record, reportExpectationFailures: true };
+const expectedOutline = (id, path, configuration) =>
+  readExpectedOutline(id, path, configuration, (file) => readFileSync(join(root, file), "utf8"));
 const files = readdirSync(join(root, "scenarios"))
   .filter((f) => f.endsWith(".json"))
   .sort()
@@ -161,7 +164,13 @@ const proofCache = new ProofCache(join(root, "proofs"));
 async function pathsOf(job, profile, scenario) {
   const { id, configuration } = queue[job];
   if (!workers) {
-    return runScenario(profile, scenario, { ...runOptions, configuration, registry, proofCache });
+    return runScenario(profile, scenario, {
+      ...runOptions,
+      configuration,
+      registry,
+      proofCache,
+      expectedOutline,
+    });
   }
   submit();
   const message = await results[job].promise;
@@ -216,6 +225,11 @@ try {
         const saved = recordedJoint(root, recordedPaths, id, path.path);
         status.paths.push(saved);
         const trace = JSON.parse(readFileSync(join(root, "traces", saved.trace), "utf8"));
+        assertOutline(
+          `${id}/${path.path} (${suffix}, recorded)`,
+          expectedOutline(id, path.path, suffix),
+          outlineOf(trace),
+        );
         index.push({
           file: saved.trace,
           scenario: trace.scenario,
@@ -270,20 +284,21 @@ try {
       });
       if (!path.trace) continue;
       executed++;
-      const outline = outlineOf(path.trace);
-      if (record && !path.configuration) {
-        if (path.pathKind === "main") scenario.expect = outline;
-        else scenario.branches.find((b) => b.id === path.path).outline = outline;
+      if (record) {
+        const outline = outlineOf(path.trace);
+        assertOutline(`${id}/${path.path} (${suffix}, recording)`, outline, outline);
+        if (!path.configuration) {
+          if (path.pathKind === "main") scenario.expect = outline;
+          else scenario.branches.find((b) => b.id === path.path).outline = outline;
+        }
+        const outlinePath = join(root, "outlines", `${stem}--${suffix}.json`);
+        const legacyArray =
+          existsSync(outlinePath) && Array.isArray(JSON.parse(readFileSync(outlinePath, "utf8")));
+        expectationWrites.set(
+          outlinePath,
+          `${JSON.stringify(legacyArray ? outline : { "x-authored-by": authoredBy, schema: "agent-outline/0.1", entries: outline }, null, 2)}\n`,
+        );
       }
-      const outlinePath = join(root, "outlines", `${stem}--${suffix}.json`);
-      let legacyArray = false;
-      try {
-        legacyArray = Array.isArray(JSON.parse(readFileSync(outlinePath, "utf8")));
-      } catch {}
-      writeFileSync(
-        outlinePath,
-        `${JSON.stringify(legacyArray ? outline : { "x-authored-by": authoredBy, schema: "agent-outline/0.1", entries: outline }, null, 2)}\n`,
-      );
       index.push({
         file: `${stem}--${suffix}.json`,
         scenario: path.trace.scenario,
@@ -297,12 +312,19 @@ try {
       original.expect = scenario.expect;
       for (const branch of original.branches)
         branch.outline = scenario.branches.find((b) => b.id === branch.id).outline;
-      writeFileSync(join(root, "scenarios", file), `${JSON.stringify(original, null, 2)}\n`);
+      expectationWrites.set(
+        join(root, "scenarios", file),
+        `${JSON.stringify(original, null, 2)}\n`,
+      );
     }
   }
 } finally {
   finished = true;
   for (const child of children) child.kill();
+}
+if (record) {
+  mkdirSync(join(root, "outlines"), { recursive: true });
+  for (const [file, contents] of expectationWrites) writeFileSync(file, contents);
 }
 const paths = publishScenarioRuns(root, status, index, {
   scenario: selected,

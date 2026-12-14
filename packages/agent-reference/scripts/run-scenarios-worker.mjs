@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { readFileSync } from "fs";
 // AUTHORED-BY Claude Opus 5.5
 // A child process for scripts/run-scenarios.mjs: runs one scenario configuration per
 // request and sends the paths back. Each child has its own adapter registry and proof
@@ -10,6 +12,7 @@ import { fileURLToPath } from "url";
 import { availableAdapters } from "../dist/derive/adapters/index.js";
 import { ProofCache } from "../dist/derive/cache.js";
 import { loadCase } from "../dist/engine/load.js";
+import { readExpectedOutline } from "../dist/engine/outline.js";
 import { runScenario } from "../dist/engine/run.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -22,6 +25,10 @@ process.on("message", async ({ job, scenario: id, configuration, options }) => {
     const paths = await runScenario(profile, scenario, {
       ...options,
       configuration,
+      expectedOutline: (scenario, path, configuration) =>
+        readExpectedOutline(scenario, path, configuration, (file) =>
+          readFileSync(join(root, file), "utf8"),
+        ),
       registry,
       proofCache: new ProofCache(join(root, "proofs")),
     });
