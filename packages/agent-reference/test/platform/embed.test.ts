@@ -77,6 +77,8 @@ it("serves exactly the bundled contexts, ontology, shapes and mortgage profile",
   const { packageFile, packageText } = await import("../../src/platform/browser.js");
   const expected = [
     "profiles/mortgage.json",
+    // Stored records map reason codes through the published registry (SF-9).
+    "vocab/answerable-registries.ttl",
     "vocab/answerable.ttl",
     "vocab/answerable.shacl.ttl",
     ...readdirSync(new URL("vocab/context/", root))
