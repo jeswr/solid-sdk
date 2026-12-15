@@ -67,8 +67,10 @@ async function run(
     : [];
   scenario.stopAfter = stopAfter;
   change?.(scenario);
+  // The fixture trims branches and steps, so no reviewed outline applies.
   const paths = await runScenario(profile, scenario, {
     configuration: mode,
+    compare: false,
     testOnly: true,
     beforeSolidStep,
   });
