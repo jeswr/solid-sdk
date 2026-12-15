@@ -200,7 +200,7 @@
    "id": "after",
    "name": "What happens after the data has gone",
    "problem": "Terms say what the receiver may do. Nothing outside the receiver can see whether it does.",
-   "response": "The receiver accepts the terms under its signature. A duty such as deletion is answered with a signed receipt, which is the receiver's word that it deleted and not proof that no copy remains (UC-7a). An agent built to this design stops its own onward transfers.",
+   "response": "The receiver accepts the terms under its signature. A duty such as deletion is recorded by the receiver when it is done. Where the terms carry a duty to inform, or the supplier asks, the receiver also sends a signed receipt, which is its word that it deleted and not proof that no copy remains (UC-7a). An agent built to this design stops its own onward transfers.",
    "limit": "A receiver that ignores its own gate is caught afterwards, if at all.",
    "examples": [
     "onward-leak",
@@ -566,7 +566,7 @@
     },
     {
      "what": "The offer is outside Sam's limits",
-     "outcome": "ask-principal",
+     "outcome": "stop",
      "reason": "limit-exceeded"
     }
    ],
