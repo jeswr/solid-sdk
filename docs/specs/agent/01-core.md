@@ -211,7 +211,8 @@ treats them.
   the rule, the threshold, the period and the currency, who issued the inputs, and how the
   derivation is assured (DER-7).
 - **CORE-M-10.** A message sent by an agent MUST say that it was sent by an automated agent,
-  and for whom, in the signed header and in any copy meant for a person to read.
+  and for whom, in the signed header and in any copy meant for a person to read. A public
+  request is the exception: it has no signed header and names no one (CORE-M-13).
 - **CORE-M-11.** A prose `deliver` (UNS-13a) MUST name the admitted peer message it answers in
   `inReplyTo` and identify the outstanding request and its basis in the body. The message and
   request MUST belong to the same conversation as the delivery. An answered request can receive
@@ -272,7 +273,16 @@ on.
   answer anything it does not offer to everyone. The questions of source, terms and
   fitness do not arise, and neither does representation (CORE-E-8). The answer is a
   verifiable message with a proof, meant for anyone. A message without a proof that does
-  not meet this clause is refused with `unsigned-not-allowed`.
+  not meet this clause is refused. The reason follows one order of precedence, and the
+  first that applies is given. A message that cannot be read, or whose header lacks a
+  field of CORE-M-2 or CORE-M-3, fails as any message does, with the code for that
+  failure. A message that is not eligible, because the configuration does not list its
+  kind or because it names or carries what CORE-M-13 forbids, is refused with
+  `unsigned-not-allowed`. An eligible request outside its time window is refused with
+  `expired`. One meant for another agent is refused with the code for that. One that
+  reuses an identifier with different content is refused with `replay-conflict`. A
+  conformance test asserts `expired` for a public request that is late and otherwise
+  eligible, and `unsigned-not-allowed` for a late request of a kind that is not listed.
 - **CORE-E-2.** Content that is not admitted has no effect. An agent MUST NOT keep it as a
   fact, rely on it, pass it on, or act on it as a request. An action that depends on a claim
   that was not admitted MUST NOT be taken. One statement in a message can fail while others
@@ -405,17 +415,23 @@ missing.
 What the agent then does is the **outcome**. For a message it is one of **admit**, **ask for
 more** or **refuse**. For an action it is one of **go**, **step-up authorization** or
 **stop**. Step-up authorization means the action is held until an approval that meets
-CORE-E-7 arrives.
+CORE-E-7 arrives. It is the outcome of the evaluation that asks, and it is never the last
+outcome for the action: the action ends in go or in stop (CORE-E-14).
 
 - **CORE-E-14. Holds.** An agent MAY hold a message, as it may hold an action, while its
   own principal or an approver decides. It MAY do so only where a profile or a rule in
-  force says that person decides. A hold is not an outcome. A held message is not admitted
+  force says that person decides. The hold of an action is the outcome step-up
+  authorization. The hold of a message is not an outcome: a message has no outcome until
+  its evaluation ends in admit, ask for more or refuse. A held message is not admitted
   and has no effect (CORE-E-2), and a held action is not taken. The question put to the
   person is built as CORE-E-7 requires of an approval request, and it counts as one. The
   record MUST show the hold, the question, who was asked and the answer. After a yes,
   everything CORE-E-1 or CORE-E-4 requires is established again before the message is
-  admitted or the action is taken. After a no, or when no answer arrives in the time
-  allowed, the message is refused or the action is stopped. An action that is not taken
+  admitted or the action is taken. That includes the time window of a held message, judged when the
+  answer arrives. After a no, or when no answer arrives in the time
+  allowed, the message is refused or the action is stopped. So the outcomes recorded for
+  a held action are step-up authorization and then go or stop, in that order, and the
+  outcome recorded for a held message is the one its evaluation ends in after the answer. An action that is not taken
   because another party could supply what it lacks is stopped. The agent MAY then ask that
   party, and the request is a new action.
 
@@ -461,7 +477,8 @@ what an agent keeps and how the reference engine keeps it. It is not normative.
 The record is what an auditor reads. It shows each question the agent took up and how it
 came out, not the machinery that decided it. A question that was not decided has an entry
 like any other. An agent that runs the checks of Answerable Decision
-Semantics writes one entry per check, and that meets CORE-R-1.
+Semantics writes one entry for each verdict a check gives, and that meets CORE-R-1. A
+check that gives several verdicts in one evaluation has several entries.
 
 - **CORE-R-1.** The agent MUST write one entry for every question it takes up about a
   message or an action (section 5), whether the result is established, not established or
@@ -692,12 +709,19 @@ renamed. A code listed in two groups is one concept with two broader groups.
 
 One code is defined by this revision and is not yet in the table or in the published
 registry: `unsigned-public-request`, in the Pass group, with the IRI
-`https://w3id.org/jeswr/awp#result/unsigned-public-request`. It means that a message with
+`https://answerableagents.org/ns/reason-codes/unsigned-public-request` (MW-1a). It means that a message with
 no proof was accepted as a public request under CORE-E-1a: its form, time window, audience
 and identifier were checked, and nothing was established about its sender or about
-alteration on the way. It joins the table when the registry file and the message context
-publish it. Until then an implementation that records `intact` for a public request does
-not meet CORE-E-1a.
+alteration on the way. The published registry, message context version 1 and `public-read/0.1` are fixed and are
+not edited. The code joins the table in the next version of the registry, with the next
+version of the message context that defines it (CORE-X-2a) and a public read
+configuration, `public-read/0.2`, that pins both. The requirement of CORE-E-1a to record
+this code binds under a configuration that pins a registry and a context that define it.
+Under `public-read/0.1` no code the pinned context defines says what CORE-E-1a requires,
+so no implementation can meet that part of CORE-E-1a under that version. An
+implementation there records the code its pinned context gives, and its claim says that
+the recording rule of CORE-E-1a is not met (CF-10). The rest of CORE-E-1a applies under
+every version.
 
 A question that is established carries a code from the Pass group, so that every entry in
 the record has a reason code (CORE-R-2). The codes in the last group are the only ones a
