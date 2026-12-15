@@ -177,6 +177,10 @@ What version 0.1 fixes:
 - **Expiry, withdrawal and change.** As under `signed-offer-acceptance`, with the
   credential in place of the pair of messages.
 
+A configuration MUST NOT select `agreement-credential/0.1`, and no claim of conformance
+may name it, while the choices below are open. They are to be declared or fixed in a later
+version. They are not added to version 0.1, which stays as published (CORE-L-15).
+
 What version 0.1 leaves open, so that it is not yet complete (CORE-L-1):
 
 - Which party publishes the status the entry points to, the form of the signed status
@@ -308,18 +312,25 @@ What version 0.1 fixes about the lifting:
   a whole number equal to the amount in the requirements. The comparison is made on whole
   numbers. There is no rounding: an agreed amount with more than `d` decimal places, a
   different currency, or any difference is `amount-differs` (CM-11).
-- **The asset is not taken from a message.** The network, the token and `d` come from
-  the configuration. A requirement that names another network or token is not a request
-  for what was agreed (`no-agreement`).
+- **The asset is not taken from a message.** The network, the token and `d` are fixed
+  before the exchange and outside it. A requirement that names another network or token
+  is not a request for what was agreed (`no-agreement`).
 
 What version 0.1 leaves open, so that it is not yet complete (CORE-L-1, CORE-L-6):
 
 - The asset: the network, the token contract, the currency the token stands for and its
-  number of decimal places. The reference implementation reads these from host settings.
-  They are not parameters in the description of this profile yet, so two agents that name
-  the same configuration can disagree on them. `x402-onchain` fixes one asset for this
-  reason.
+  number of decimal places. Version 0.1 does not take these from the configuration: its
+  description declares no parameter for them, so a configuration has nothing to fix. The
+  reference implementation reads them from host settings and accepts one network only,
+  `eip155:84532`. Two agents that name the same configuration can therefore disagree on
+  them. `x402-onchain` fixes one asset for this reason.
 - Which facilitators are accepted, and the form of the facilitator's signed statement.
+
+A configuration MUST NOT select `x402/0.1`, and no claim of conformance may name it,
+because a version with an open choice and no declared parameter is not complete
+(CORE-L-6). The open choices are to be declared in a later version, each as a parameter
+with its allowed values under `ans:leavesOpen`, once the protocol questions above are
+settled. They are not added to version 0.1, which stays as published (CORE-L-15).
 
 #### `x402-onchain`
 
