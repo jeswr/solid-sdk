@@ -47,8 +47,10 @@ whoever built or operated it. The record is what shows which case applies.
   deleted. A profile answers them with a record policy that has these fields, and an
   agent publishes its policy in its description (CORE-L-9):
   - *Readers.* Each class of reader and the entries it may read.
-  - *Period.* A duration, counted for each entry from the close of the conversation the
-    entry belongs to. A profile sets the least an agent may state.
+  - *Period.* A duration, counted for each entry from a start the profile fixes for
+    every kind of entry, including an entry that belongs to no conversation and an
+    entry of a conversation that never closes. A profile sets the least an agent may
+    state.
   - *After deletion.* What an entry still holds once the data it concerns is deleted.
   - *End of period.* What happens to an entry when its period ends.
 
@@ -106,25 +108,53 @@ The policy AC-4a asks for is this, for every agent under `local-ledger`.
   other party to an exchange may read a witnessed range it is shown, as the next section
   says, and nothing more. A forum reads what a claim files under `regulator-claim`. No
   one else reads the record.
-- **Period.** An agent states one period in its description. It MUST be long enough to
-  cover, for every entry, the later of two times: the end of each agreement the entry
-  concerns, and the end of the time the domain profile allows for bringing a claim about
-  the exchange. When the domain profile states no such time, the first of the two is the
-  least period, and the agent's description says that no time for claims was given. An
-  agent MAY state a longer period.
-- **After deletion.** An entry holds no content, only the digests, the check, the verdict,
-  the reason code, the clause and the references listed above. So an entry is unchanged
-  when the data it concerns is deleted, and the chain still verifies. The deletion is
-  itself an entry (UC-7a). A reference that names a person stays for the period, because
-  without it the entry cannot answer a claim.
-- **End of period.** Entries are removed in whole segments from the oldest end. The agent
-  keeps the chain digest of the last entry removed, so that what remains still verifies
-  from that point as a range does from its anchor.
+- **Period.** An agent states one period in its description, as a duration of at least
+  30 days. An agent MAY state a longer one. The period of an entry is counted from the
+  entry's start, and the entry's period ends at the latest of the times below that
+  apply to it.
+  - *Start.* For an entry of a conversation, the time the conversation closed. A
+    conversation with no closing entry is taken as closed at the time of its last
+    entry, once the agent's stated period has passed with no further entry in it. For
+    an entry that belongs to no conversation, such as an activation entry, a stop or a
+    withdrawal, the time of the entry itself.
+  - *Claims.* The end of the time the domain profile allows for bringing a claim about
+    the exchange. When the domain profile states none, this term does not apply, and
+    the agent's description says that no time for claims was given.
+  - *Agreements.* An entry that concerns an agreement is held while that agreement is
+    in effect or pending, and its period starts no earlier than the agreement's end
+    (CM-7).
+  - *Open claims.* An entry in a range filed with a forum is held until the forum closes
+    the claim.
+
+  With no agreement and no time for claims, the entry's period is the agent's stated
+  duration from its start, which is why that duration has a least value. An activation
+  entry is also held for as long as any entry that names its statement is held.
+- **After deletion.** Deleting data removes application content and nothing else. An
+  entry never held application content: it holds the fields CORE-R-2 requires (the time,
+  the message or action by identifier and digest, the check, the verdict, the reason
+  code, the clause applied and the configuration in force), the references listed
+  above, the digest of the statement in force and the digest of the entry before it.
+  All of these stay. One kind of entry holds a signed document in full: an activation
+  entry holds its signed statement (AC-15), and it keeps it, because the statement is
+  about the agent and not about a subject of data. So an entry is unchanged when the
+  data it concerns is deleted, and the chain still verifies. The deletion is itself an
+  entry (UC-7a). A reference that names a person stays for the period, because without
+  it the entry cannot answer a claim.
+- **End of period.** Entries are removed in whole segments from the oldest end. A
+  segment may be removed only when the period of every entry in it has ended and none
+  is held. For the oldest entry that remains, the agent keeps what a verifier of a
+  range needs in place of an anchor receipt: the sequence number and chain digest of
+  the last entry removed, the digest of the statement in force at that point, the
+  activation entry that brought that statement into force, and each witness receipt it
+  holds that names a point in what was removed and that a remaining range relies on.
+  What remains is then verified from that point as a range is from its anchor.
 
 What a conformance test asserts: after an item is deleted under a duty, the entry for the
 decision that admitted it is byte for byte what it was, the chain verifies, and a later
-entry records the deletion; and an agent's description states a period no shorter than
-the least this profile allows.
+entry records the deletion; an agent's description states a period no shorter than
+the least this profile allows; an entry held by an agreement in effect or by an open
+claim is still present after the stated duration has passed; and after a segment is
+removed, the remaining entries verify from the kept point with the kept statement digest.
 
 #### Showing part of a record
 
@@ -265,7 +295,13 @@ with `record-unavailable` and the action waits.
 The record policy is the baseline's, with two differences. The principal is a reader
 through the pod as well as through the agent, and grants any further reader there. The
 copy in the pod is the principal's: the operator's period governs the operator's copy
-only, and the operator MUST NOT remove or rewrite entries in the pod at any time.
+only, and the operator MUST NOT remove or rewrite entries in the pod at any time. The
+copy in the pod has a policy of its own, and the principal sets it. Its period is no
+shorter than the period `local-ledger` gives each entry, and the holds for agreements
+and open claims apply to it. The agent's description states it beside the operator's.
+After it ends the principal MAY remove whole segments from the oldest end, keeping what
+the end-of-period rule of `local-ledger` keeps. With no period set by the principal,
+nothing in the pod is removed.
 
 ### `regulator-claim`
 
