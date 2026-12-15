@@ -53,7 +53,7 @@ There are four active parts and four stores.
 | Policies | The mandate, including its limits, other rules set by the principal, and the domain profiles in force | The principal, through the gate |
 | Memory | Admitted facts, each with its source, terms, age and method | The inbound gate only |
 | Trust anchor store | The principal's own list, including pinned keys, the roots they accept, and lookup answers kept until they expire | The principal. The inbound gate writes lookup answers |
-| Record | One entry per check, outcome, approval and action | Both gates. Append-only |
+| Record | One entry per verdict, outcome, approval and action | Both gates. Append-only |
 
 The core is a black box on purpose. Nothing in the design depends on how it works or on its
 being right. That is what lets the same design hold a small scripted program today and a

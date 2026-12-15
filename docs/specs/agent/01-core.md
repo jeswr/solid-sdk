@@ -824,9 +824,15 @@ The draft number stays at 0.7 until the configurations that name this document
 (`dcterms:conformsTo`) are republished against the next draft.
 
 - CORE-E-14 is new. It says when a message or an action may be held for the agent's own
-  principal or an approver, and that a hold is not an outcome.
+  principal or an approver. The hold of an action is the outcome step-up authorization,
+  which is never the last outcome for the action. The hold of a message is not an outcome.
 - CORE-M-13 and CORE-E-1a are new. They state the contract for a public request, the one
   message that travels without a proof, and give its result the code
-  `unsigned-public-request`. CORE-E-5 points to them.
+  `unsigned-public-request`. CORE-E-5 points to them. The code has an IRI in the
+  `https://answerableagents.org/ns/reason-codes` scheme and binds from the configuration
+  version that pins it. CORE-E-1a gives the order of precedence among the codes for a
+  public request that is refused.
+- An agent that runs the checks of Answerable Decision Semantics writes one record entry
+  for each verdict, not one for each check.
 - Section 11 no longer says that a match with an expected outline shows conformance to this
   document.
