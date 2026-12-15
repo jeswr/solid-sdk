@@ -35,6 +35,20 @@ const compact = process.argv.includes("--compact");
 const record = process.argv.includes("--record-outlines");
 const rerecord = process.argv.includes("--rerecord-joint");
 const selected = process.argv.find((arg) => arg.startsWith("--scenario="))?.slice(11);
+// AUTHORED-BY Claude Opus 5.5 (PR 885 review): a path whose proof adapter
+// (sparq-zk-result, sparq-zk-query, sparq-aggregate) is not installed comes out blocked and
+// is never compared. When its outline is committed, or the committed manifest says it runs,
+// the run fails, so a reviewed expectation is never skipped in silence. Environments that
+// cannot install the adapters (the CI shards: scripts/install-sparq.mjs needs tarballs that
+// are not in the repository) opt in with --allow-blocked-adapters or
+// AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS=1; every path that skips is then printed.
+const allowBlockedAdapters =
+  process.argv.includes("--allow-blocked-adapters") ||
+  process.env.AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS === "1";
+if (allowBlockedAdapters && !record)
+  console.warn(
+    "!! --allow-blocked-adapters is in effect: a reviewed path blocked by a missing proof adapter is skipped, not compared.",
+  );
 if (rerecord && (!record || !selected))
   throw new Error("--rerecord-joint requires a targeted --scenario and --record-outlines");
 const requestedConfiguration = process.argv
@@ -52,6 +66,7 @@ const status = {
 };
 const recordedPaths = readScenarioRuns(root);
 const index = [];
+const unverified = [];
 const writers = [];
 const expectationWrites = new Map();
 using stages = new DisposableStack();
@@ -239,6 +254,26 @@ try {
         retained++;
         continue;
       }
+      if (path.blocked && !record) {
+        const outlineFile = `outlines/${stem}--${suffix}.json`;
+        const committed = recordedPaths.find(
+          (row) =>
+            row.scenario === id &&
+            row.path === path.path &&
+            (row.configuration ?? "baseline") === suffix,
+        );
+        const reviewed = [
+          ...(existsSync(join(root, outlineFile)) ? [`${outlineFile} is committed`] : []),
+          ...(committed?.status === "runs" ? ["scenario-runs.json records it as runs"] : []),
+        ];
+        if (reviewed.length)
+          unverified.push({
+            label: `${id}/${path.path} (${suffix})`,
+            missingAdapter: path.missingAdapter,
+            reviewed: reviewed.join(" and "),
+            blocked: path.blocked,
+          });
+      }
       const authoredBy = rerecord ? authorship : "Codex GPT-6";
       const traceBytes = path.trace
         ? writer.write(`${stem}--${suffix}.json`, { "x-authored-by": authoredBy, ...path.trace })
@@ -321,6 +356,37 @@ try {
 } finally {
   finished = true;
   for (const child of children) child.kill();
+}
+if (unverified.length) {
+  const tolerated = allowBlockedAdapters ? unverified.filter((entry) => entry.missingAdapter) : [];
+  const failed = unverified.filter((entry) => !tolerated.includes(entry));
+  if (tolerated.length) {
+    const rule = "!".repeat(78);
+    console.warn(
+      [
+        rule,
+        `!! --allow-blocked-adapters: ${tolerated.length} reviewed path(s) NOT compared with their outlines`,
+        "!! because a proof adapter is not installed (node scripts/install-sparq.mjs <tarball>):",
+        ...tolerated.map(
+          (entry) => `!!   ${entry.label}: needs ${entry.missingAdapter}; ${entry.reviewed}`,
+        ),
+        rule,
+      ].join("\n"),
+    );
+  }
+  if (failed.length)
+    throw new Error(
+      [
+        `${failed.length} path(s) with a reviewed expectation came out blocked and were not compared:`,
+        ...failed.map(
+          (entry) =>
+            `  ${entry.label}: ${entry.missingAdapter ? `the ${entry.missingAdapter.replace(/\/[^/]*$/, "")} adapter package (${entry.missingAdapter}) is not installed` : entry.blocked}; ${entry.reviewed}`,
+        ),
+        failed.some((entry) => entry.missingAdapter)
+          ? "Install the adapters with node scripts/install-sparq.mjs <tarball>, or, where they cannot be installed, pass --allow-blocked-adapters (or AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS=1) to skip those paths loudly."
+          : "If the path is meant to be blocked now, remove its outline and re-record with --record-outlines.",
+      ].join("\n"),
+    );
 }
 if (record) {
   mkdirSync(join(root, "outlines"), { recursive: true });
