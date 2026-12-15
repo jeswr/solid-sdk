@@ -48,10 +48,16 @@ trust framework layer covers the third, and a domain profile states the fourth.
   states a stricter rule, these hold. For an action with lasting effect, a status answer
   is fresh only when it was made at or after the time the checker began to decide that
   action: for a receiver, the time it received the message; for an agent's own gate, the
-  time the action was proposed. An earlier answer MUST NOT be used for it (CORE-S-2). For
+  time the action was proposed. An earlier answer MUST NOT be used for it (CORE-S-2). It
+  is also used only while it is valid: the action MUST be decided before the time the
+  answer states it expires. When an action is held, for an approval or for any other
+  reason, the status MUST be fetched again when the action resumes, and the answer used
+  is one made at or after the time it resumed. For
   anything else, an answer MAY be used again until the earliest of the time it states it
-  expires, the end of the mandate, and the end of the conversation it was fetched in. An
-  answer that states no expiry is used for one decision. A status that cannot be fetched
+  expires, the end of the mandate, and the end of the conversation it was fetched in.
+  Every status answer MUST be verified and MUST state when it expires (CORE-K-2). An
+  answer that states no expiry, or whose expiry has passed, is not used for any
+  decision: it gives `indeterminate` (`lookup-failed`). A status that cannot be fetched
   or verified when a fresh answer is needed gives `indeterminate` (`lookup-failed`),
   never a pass. A status of withdrawn gives a failure with `mandate-withdrawn`, and so
   does a status of suspended for as long as it lasts.
@@ -115,7 +121,7 @@ withdrawal, which the agent's own gate obeys at once (CORE-OUT-10) and which is 
 where the mandate says status can be checked. The mandate names that place. A status
 answer is a statement the principal has signed, verified with the key that the mandate's
 own signature verifies with. It names the mandate by digest, says whether the mandate is
-withdrawn, and states the time it was made. A withdrawn mandate does not come back: the
+withdrawn, and states the time it was made and the time it expires. A withdrawn mandate does not come back: the
 principal signs a new one. A receiver checks status before any action with lasting
 effect, and AU-7a says how fresh the answer must be. A mandate that names no place to
 check status cannot be shown to be in force: for an action with lasting effect the check

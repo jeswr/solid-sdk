@@ -107,7 +107,8 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   takes effect only on a new `accept`.
 - An agreement ends in one of four ways, and in no other (CM-7). It ends at the time or on
   the condition its own terms state. It ends when it is replaced, from the moment the
-  offeror admits the `accept` of the replacement. It ends early by agreement: a `propose`
+  offeror admits the `accept` of the replacement, and each side learns of that moment as
+  the next item says. It ends early by agreement: a `propose`
   that names the agreement and whose terms state that nothing further is due under it,
   taking effect on its `accept`. It is void under the crossing rule above. This version
   defines no message by which one party ends an agreement alone. A right to do so that the
@@ -120,6 +121,22 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   void, at the time of that step (CORE-S-2). The answer is never cached across steps. A
   step under an agreement that is not in effect stops with `no-agreement`, or with
   `expired` when its time has passed.
+- A replacement or an early end is **pending** for the acceptor from the time its gate
+  lets the `accept` go until it holds the offeror's verified `receipt` for that `accept`.
+  The acceptor's record states pending, with the digest of the `accept`. The offeror is
+  never pending: its record changes when it admits the `accept`, and it sends the
+  `receipt`. While pending, the acceptor MUST NOT perform a step under the old agreement
+  or under the new one, and MUST NOT take an action with lasting effect that rests on
+  either: such a step waits. On a verified `receipt` that names the digest of the
+  `accept`, the acceptor records the old agreement as replaced or ended and the new one
+  as in effect, from the time the receipt states. With no receipt, the acceptor sends
+  the same `accept` again, unchanged and under the same identifier, and the offeror MUST
+  answer a repeated `accept` with the same `receipt`. A verified `receipt` resolves the
+  state whenever it arrives, also after the offer's validity has ended, because it shows
+  the offeror admitted the `accept` in time. This version defines no other message that
+  resolves it. Until a receipt arrives the state stays pending, nothing is performed
+  under either agreement, and the acceptor's gate tells its principal. The two parties
+  MAY leave the state by a new `propose` and `accept` that names both agreements.
 - Every later message under the agreement names it by digest.
 
 **Example.** North Bank sends an offer: a loan of 380,000 at 4.6 percent fixed for five
