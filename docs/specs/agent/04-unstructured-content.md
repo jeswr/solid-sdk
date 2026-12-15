@@ -86,21 +86,37 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   stays in the scheme as the narrower case in which the party that states the claim is the
   party the claim is about. Methods are compared exactly (RL-9), so a domain profile that
   accepts a person's reading lists `self-reported`, and one does not stand for the other.
-  Version 0.1 of the scheme does not list `self-reported`. Until version 0.2 is published
-  and a configuration fixes it, the term is in use without a definition in the scheme. That
-  is a known gap: the domain profiles of the reference implementation already list it.
+  Which term a reading carries depends on the configuration. Version 0.1 of the scheme and
+  the `precedence-rules` profile that `baseline/0.1` selects have a closed list without
+  `self-reported`, and methods are compared exactly. Under such a configuration a
+  person's reading carries `reported-by-subject` when the person is the party the claim
+  is about. Any other reading by a person has no method the profile accepts: it is
+  recorded with its author and is not relied on (`method-not-accepted`). The requirement
+  to use `self-reported` binds only under a configuration that selects version 0.2 of
+  the scheme and a reliance profile whose list includes it. No published configuration
+  does yet. The domain profiles of the reference implementation already list
+  `self-reported`, which under `baseline/0.1` is a defect in those profiles.
 - **UNS-4. A reading is relied on only where a domain profile says so.** A domain profile
   lists the methods it accepts for each kind of claim (RL-2). `model-output` is accepted
   only where the domain profile lists it. A domain profile SHOULD NOT list it for any
   claim on which an action that binds the principal, pays, or discloses personal data depends.
 - **UNS-5. Ask for the claim.** When an action needs a claim in structured form and it arrived
-  only as unstructured content, the agent asks for more with `structured-form-required` and
-  names the kind of claim. Under Answerable Decision Semantics this is the support part of
-  the outbound mandate check giving `ask-more` (CORE-OUT-15) when a proposed action needs
-  the claim, and the reliance check giving `ask-more` (CORE-IN-21) when the operation of a
-  received message needs it. The agent SHOULD ask the content's
-  source, not its sender, when they differ: the merchant for the receipt, not the customer
-  for a better photograph.
+  only as unstructured content, the agent does not act on the content and says what is
+  missing with `structured-form-required`, naming the kind of claim. There are two
+  things an agent can then do, and they are different.
+  1. *The reply to the sender.* When the operation of a received message needs the
+     claim, the inbound outcome is ask for more and the reply is a `challenge` to the
+     sender of that message. Under Answerable Decision Semantics this is CORE-IN-21 with
+     its reading: curability is decided first, and the reason is
+     `structured-form-required` only where the content came from a source accepted for
+     the kind and no source rule gives `source-not-authoritative` instead.
+  2. *A request to the source.* When a proposed action needs the claim, the outbound
+     gate stops the action and names the kind of claim and the party to ask
+     (CORE-OUT-15, branch 4). Asking that party is a new action. It is sent only if the
+     mandate covers it and it passes the outbound checks itself (CORE-OUT-12).
+  Where the content's source and its sender differ, the agent SHOULD make the request of
+  item 2 to the source: the merchant for the receipt, not the customer
+  for a better photograph. That request does not take the place of the reply of item 1.
 - **UNS-6. Keep the original.** The record keeps the digest of the unstructured content next
   to every reading of it and every decision that used the reading, so that a person or a
   forum can compare them later.

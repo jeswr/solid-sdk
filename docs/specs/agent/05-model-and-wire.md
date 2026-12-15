@@ -114,7 +114,8 @@ tool may fold it out of sight.
   and are never binary floating point. A value from a closed list maps to a named
   individual.
 - **MW-9. The context is carried, never implied.** A document on the wire MUST carry its
-  `@context`, by identifier, inside what is signed. A tool that shows a message to a
+  `@context`, by identifier, inside what is signed. A public request (CORE-M-13) is not
+  signed and carries its `@context` in the document itself. A tool that shows a message to a
   developer SHOULD fold the context away and show it on request. Nothing on the wire may
   rely on a context supplied by a header, a media type or an earlier message.
 
@@ -141,6 +142,11 @@ passed. When a document would fail at more than one stage, the reader reports th
 of the earliest stage in the table, and only that one. A reader MAY be built to notice a
 later failure sooner, but it reports as if it had gone stage by stage. A document read
 from the agent's own core (MW-14) has no proof yet, so stages 5 and 7 do not apply to it.
+A public request (CORE-M-13) has no proof either. For it, stages 5 and 7 are replaced by
+the checks of CORE-E-1a, in the order of precedence that clause gives, and stage 6 depends
+on stage 4 alone. Every other stage applies unchanged: the limits, the pinned contexts,
+the defined names and the shape of the root for its kind. A document with no proof that
+is not a public request fails at stage 5 or 7 with `unsigned-not-allowed`.
 
 - **MW-10. Pinned contexts only.** The reader accepts a fixed list of contexts: this
   design's, Verifiable Credentials 2.0, Data Integrity, and the ODRL terms it uses. Each
@@ -188,8 +194,14 @@ agent needs to know which is in use.
   to show the content of a message to a person.
 - **MW-18. One digest per profile, for structured documents.** Within a conversation, every
   digest of a structured document uses the canonical form of the conversation's
-  authenticity profile. A structured document is one of those the paragraph above lists: a
-  message, a statement, a mandate, an offer, terms, an entry in the record. An approval is
+  authenticity profile. A structured document is any object that is carried or stored as a JSON-LD node under a
+  pinned context. Those are: a message, a statement, a mandate, an offer, terms, an entry
+  in the record, a grant of either kind (DA-11, DA-12), a consent (DA-14), a joint
+  question and its parts (DA-9), a rule, a derivation record, a pointer and a receipt.
+  The list is by type, and a type a later profile defines as such a node belongs to it.
+  The term that carries a digest fixes its domain: where the term's value identifies an
+  object of one of these types, the digest is over the canonical form, and MW-18a
+  applies to every other digest. An approval is
   bound to the digest, in that form, of the exact message that would be sent (CORE-OUT-7).
 - **MW-18a. Digests of content that is not a structured document.** The digest of an
   attachment, of a text or binary content part (UNS-1) or of any other payload that is not
@@ -204,7 +216,7 @@ agent needs to know which is in use.
   |---|---|---|
   | The text `A` as a content part | `41` | `sha-256:559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd` |
   | An empty content part | none | `sha-256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-  | The JSON string `"A"` as a structured document under `jws` (JCS) | `22 41 22` | `sha-256:798640599597df7a8daa32b1132f07850a68b5e71bd295650399a38074f52804` |
+  | For contrast, the canonical form under `jws` (JCS) of the JSON string `"A"`. A bare string is not a structured document. The row only shows that a canonical form differs from the octets of the text | `22 41 22` | `sha-256:798640599597df7a8daa32b1132f07850a68b5e71bd295650399a38074f52804` |
 
   The first and third rows differ, which is the point: the same letter has two digests,
   and the term says which is meant.

@@ -55,7 +55,9 @@ signed statements.
 
 Lookups against public services use the public read configuration, `public-read/0.1`: the
 same profiles, with identity `anonymous` for the asker, data access `by-query`, and no
-mandate, because the request is made on no one's behalf (CORE-IN-9).
+mandate, because the request is made on no one's behalf (CORE-IN-9). A query under this
+configuration is a public catalogue query: it needs no grant and names no reader, and the
+service answers it only from what its description offers to everyone (DA-18).
 
 - **BL-14. Public requests under `public-read/0.1`.** The public read configuration lists
   two kinds of request that may travel without a proof: `describe` and `invoke`. A request
@@ -66,6 +68,13 @@ mandate, because the request is made on no one's behalf (CORE-IN-9).
   that it has pinned or found through the register chain, as under the baseline. The
   baseline configuration lists no
   kind: under `baseline/0.1` every message carries a proof.
+  Two things about `public-read/0.1` are known gaps, and a claim under it says so
+  (CF-10). The registry and the message context it pins do not define
+  `unsigned-public-request`, so the recording rule of CORE-E-1a cannot be met under this
+  version. The code is to be pinned by `public-read/0.2`, and `public-read/0.1` is not
+  edited (Answerable Core, section 9). And the `direct-http` binding of the reference
+  implementation rejects every message without a proof, so it does not yet carry a
+  public request.
 
 - **BL-1.** An implementation that claims to support the baseline MUST implement every profile
   in the table and the public read configuration, and MUST pass the conformance scenarios
@@ -90,8 +99,8 @@ Stated plainly, so that nobody adopts it expecting more.
 - **No privacy beyond need-to-know.** Data is copied to the receiver. A whole signed
   statement is shown or none of it, unless its source will sign a narrower answer. The
   whole mandate is shown.
-- **No unlinkability.** A party is named by a long-lived key, and receivers can compare
-  notes.
+- **No unlinkability.** A party is named by a long-lived web address, and its key by a
+  thumbprint that does not change while the key is in use. Receivers can compare notes.
 - **No enforcement inside the receiver.** Terms are known and each honest agent enforces
   them; a dishonest receiver is dealt with after the fact.
 - **No forum.** Each side holds evidence. Where to take it is left to the law that applies.
