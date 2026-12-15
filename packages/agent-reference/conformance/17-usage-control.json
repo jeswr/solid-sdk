@@ -46,16 +46,16 @@
       "tests": ["test/terms-rulings.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Added 15 December 2026. evaluateItemTerms returns a verdict with missing-context or unsupported-term and chooses no outcome, and the inbound gate records that reason against the claim; no test asserts that the specific reason is never replaced by terms-not-acceptable."
+      "note": "Added 15 December 2026. evaluateItemTerms (src/gates/quality.ts) chooses no outcome and returns indeterminate-policy when the engine cannot decide. The inbound gate does not always keep the specific reason: for the terms of a request it records indeterminate-policy as unsupported-term, and for a reference whose terms it does not accept it refuses with terms-not-acceptable whatever the evaluation gave (src/gates/inbound.ts). No test asserts that the specific reason is kept."
     },
     {
       "id": "UC-4b",
       "status": "partly",
       "code": ["src/gates/inbound.ts"],
-      "tests": [],
+      "tests": ["test/terms-rulings.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Added 15 December 2026. The inbound gate asks for more when a failed claim is curable (CORE-IN-20), but no test or trace shows a delivery with an unstated purpose answered by a challenge carrying missing-context, and unsupported terms on a message are refused in src/gates/inbound.ts."
+      "note": "Added 15 December 2026. The inbound gate refuses a request whose terms the principal does not accept with terms-not-acceptable; test/terms-rulings.test.ts (the wearable-data case) asserts that refusal and that nothing is invoked. Not met: unsupported and undecided terms are refused and not challenged, no test or trace shows a delivery with an unstated purpose answered by a challenge carrying missing-context, and no code maps a private reason to a public code. The ask for more of CORE-IN-20 concerns trust and reliance failures and is not evidence for this clause."
     },
     {
       "id": "UC-5",
