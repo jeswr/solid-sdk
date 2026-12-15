@@ -284,11 +284,11 @@ Two things are agreed in the story, and they are kept apart.
 in principle.
 
 - **MG-7. What `mortgage-main` shows at step 13.** North Bank sends a `propose` that
-  carries an offer marked binding: a loan of 380,000 at 4.6 percent fixed for five years,
-  a fee of 995, valid for 14 days. The inbound gate admits it. The outbound mandate check
+  carries an offer marked binding: a loan of 380,000 US dollars at 4.6 percent fixed for
+  five years, a fee of 995 US dollars, valid for 14 days. The inbound gate admits it. The outbound mandate check
   compares the offer with the product record admitted at step 3 and with the three limits
-  of the mandate (loan at most 400,000, rate at most 5.5 percent, fees at most 1,500), and
-  passes. The gate asks Sam, showing the amount, the rate, the term, the fee and the
+  of the mandate (loan at most 400,000 US dollars, rate at most 5.5 percent, fees at most
+  1,500 US dollars), and passes. The gate asks Sam, showing the amount, the rate, the term, the fee and the
   lender's name as established by lookup. Sam approves at `user-verified`, and the
   approval names the digest of the exact `accept` and the terms digest in it.
   The agent sends `accept` naming that digest, and North Bank answers with a `receipt`.
