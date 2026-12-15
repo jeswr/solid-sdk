@@ -704,8 +704,10 @@ export function createDaemon(o: DaemonOptions): Daemon {
       }
     };
     const requireHealthyMaintenance = () => {
+      // A seal failure is the specific cause; report it ahead of a generic maintenance failure.
+      if (sealFailure !== undefined) throw sealFailure;
       if (maintenanceFailure) throw maintenanceFailure.error;
-      if (fault) throw sealFailure ?? new Error("Authority reconciliation failed");
+      if (fault) throw new Error("Authority reconciliation failed");
     };
     const maintain = async () => {
       invalidate("control");

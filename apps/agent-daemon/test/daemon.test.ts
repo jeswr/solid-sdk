@@ -3149,6 +3149,35 @@ it("seals a moved audit head at heartbeat and shutdown, retrying if another writ
   expect(anchor).toHaveBeenCalledTimes(3);
 });
 
+it("reports a seal failure ahead of a later generic reconciliation failure", async () => {
+  vi.useFakeTimers({ now: AT });
+  const h = harness();
+  const at = new Date(AT).toISOString();
+  h.ledger.append({ type: "control", agent: AGENT_ID, owner: OWNER, id: "urn:control:seal" }, at);
+  const port = testRecordPort(AGENT_ID, OWNER);
+  let fail!: (error: Error) => void;
+  const anchor = vi.fn(
+    () =>
+      new Promise<never>((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const daemon = createDaemon({
+    ...h.options,
+    accounts: [],
+    gate: { ...h.options.gate, head: port.head, anchor, release: vi.fn() },
+  });
+  const failed = expect(daemon.once()).rejects.toThrow("Seal unavailable");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(anchor).toHaveBeenCalledOnce();
+  // While the seal is pending, a maintenance pass fails with the generic reconciliation error.
+  h.executor.onApprovalChange.mockRejectedValueOnce(new Error("fixture"));
+  await vi.advanceTimersByTimeAsync(30_000);
+  fail(new Error("Seal unavailable"));
+  await vi.advanceTimersByTimeAsync(0);
+  await failed;
+});
+
 it.each([
   "local append",
   "mirror",

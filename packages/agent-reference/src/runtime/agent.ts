@@ -7090,8 +7090,17 @@ export class AgentRuntime {
           const text = id && name(id);
           return text && text !== id && text !== "the unlabelled resource" ? text : fallback;
         };
-        const partyLabel = label(party, "this sender");
+        // The party and purpose are the unknown sender's own claims, so the question says so
+        // and names the key by a short fingerprint the principal can compare out of band: the
+        // tail of an RFC 7638 thumbprint, or of a digest of any other key id (never a raw id).
+        const partyLabel = label(party, "");
         const purposeLabel = label(hold.purpose, "this request");
+        const fingerprint = /^[A-Za-z0-9_-]{8,}$/.test(hold.kid)
+          ? hold.kid.slice(-8)
+          : digestOf(hold.kid).slice(-8);
+        const claimant = partyLabel
+          ? `A sender who claims to act for ${partyLabel}`
+          : "A sender who names no party you know";
         this.options.gates.sink?.emit({
           part: "principal",
           kind: "ask-principal",
@@ -7100,7 +7109,7 @@ export class AgentRuntime {
           rule: { id: "urn:awp:rule:recipient-trust", text: trustRule },
           chat: {
             who: "agent",
-            text: `Trust the key presented for ${partyLabel} until ${hold.expiresAt} for ${purposeLabel}?`,
+            text: `${claimant} presented a new key (…${fingerprint}). Trust it for ${purposeLabel} until ${hold.expiresAt}?`,
           },
           caption:
             "The gate built this trust question. The sender's self-description establishes no role or authority.",

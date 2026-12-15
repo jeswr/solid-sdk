@@ -99,6 +99,12 @@ it("an unknown sender is held outside core memory, and refusal cannot admit it",
   expect(question?.chat?.text).toContain("Alex, a fictional flatmate");
   expect(question?.chat?.text).toContain("Flat share");
   expect(question?.chat?.text).not.toMatch(/urn:|sha-256:/);
+  // The party is the unknown sender's own claim: the question says so and names the key by a
+  // short fingerprint (the tail of its RFC 7638 thumbprint), never by the party's label alone.
+  expect(question?.chat?.text).toBe(
+    "A sender who claims to act for Alex, a fictional flatmate presented a new key (…RmWrfBKY). Trust it for Flat share until 2026-11-13T15:00:00.000Z?",
+  );
+  expect(question?.chat?.text).not.toMatch(/key presented for Alex/);
   expect(held.at(-1)).toMatchObject({ outcome: "refuse", reason: "source-unknown" });
   expect(
     held.filter(
