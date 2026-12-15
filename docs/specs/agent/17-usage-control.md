@@ -10,8 +10,9 @@ Draft 0.5, 13 November 2026. Layer 5 of the paper's seven gaps.
 Revised 15 December 2026 after the review of 12 December 2026: UC-8 binds a domain
 profile's default; UC-4a and UC-4b separate the evaluation of terms from the choice of
 outcome; UC-7a says how a duty is shown to be discharged; UC-11 names the domain scheme a
-configuration fixes; `odrl-rules` states its interchange subset. The draft number is
-unchanged because the published profile versions are pinned to it.
+configuration fixes; `odrl-rules` states its interchange subset. The changes to
+`odrl-rules` are version 0.2 of that profile. Version 0.1 is unchanged: it is the text at
+the revision its registry entry pins, and it stays selectable as published (CORE-L-15).
 
 **Question: what may be done with the data, and who enforces it?**
 
@@ -51,24 +52,39 @@ accountability layer's question.
   `missing-context` when a fact the evaluation needs was not stated, such as the purpose;
   `unsupported-term` when the terms use an action, a constraint, a duty or a purpose the
   receiver does not implement or the configuration does not list (UC-1, SM-3, SM-8);
-  `indeterminate-policy` when the terms can be read and still give no answer. The
+  `indeterminate-policy` when the terms can be read and still give no answer. When more
+  than one applies, the reason is the first in this order: `unsupported-term`, then
+  `missing-context`, then `indeterminate-policy`. A purpose that was stated but is not in
+  a vocabulary version the configuration lists is `unsupported-term`, never
+  `missing-context`. A term the receiver cannot read is `unsupported-term` whether it is
+  an action, a constraint or a duty. A duty the receiver can read and cannot keep is not
+  a case of not decided: it is the second case of UC-4b. A matching prohibition that can
+  be read gives prohibited whatever else in the terms cannot be read. The
   evaluation never chooses what the gate does next, and a profile MUST NOT attach a fixed
   outcome to a result of evaluation. The specific reason MUST be kept in the verdict and
   in the record. It MUST NOT be replaced by a more general one.
 - **UC-4b. The gate chooses the outcome.** The gate reads the result under the rules of
   Answerable Core and, where claimed, Answerable Decision Semantics. Inbound, for a
   message that is intact:
-  - Prohibited, or a prohibition or duty the receiver has established it cannot keep,
-    gives the verdict `fail` with `terms-not-acceptable` (CORE-IN-10). The receiver MAY
-    ask for different terms where the commitments profile lets terms be proposed again.
-    Otherwise it refuses.
-  - Not decided gives the verdict `indeterminate` with the reason UC-4a kept. The outcome
-    is ask for more when the sender could cure it with something more: a stated purpose,
+  - Prohibited, or a prohibition or duty the receiver understands and has established it
+    cannot keep, gives the verdict `fail` with `terms-not-acceptable` (CORE-IN-10). The
+    sender can cure this only by offering different terms. Where the commitments profile
+    in force lets terms be proposed again and the limit on rounds is not reached, the
+    receiver MUST ask for more, naming the term it cannot accept. Otherwise it refuses.
+  - Not decided gives the verdict `indeterminate` with the reason UC-4a kept. The
+    failure is curable when the sender could supply something more: a stated purpose,
     the terms written again in supported terms, or terms under a vocabulary version the
-    configuration lists. The receiver names what it would accept (CORE-E-9, CORE-C-3).
-    The outcome is refuse when nothing the sender could supply would cure it, or when the
-    limit on rounds is reached. The reason sent is the one kept, not
-    `terms-not-acceptable`.
+    configuration lists. For a curable failure the receiver MUST ask for more, with a
+    `challenge` that names what it would accept (CORE-E-9, CORE-C-3). It refuses only
+    when nothing the sender could supply would cure it, or when the limit on rounds is
+    reached. The verdict is never changed to `terms-not-acceptable`.
+  - *What is sent.* The specific reason is the receiver's private finding, and it is
+    always kept in the record (UC-4a). The reason code sent to the other party is that
+    same code, except where Answerable Core or the data access profile limits what a
+    refusal may reveal (CORE-X-1, DA-13). There the receiver sends the public code that
+    profile gives and keeps the specific one in the record, and the record entry names
+    both. `rule-not-accepted` is the registry's code for a rejected derivation rule and
+    MUST NOT be sent for a failure of terms.
 
   Outbound, not decided gives `ask-principal` when the mandate lets the principal or a
   designated approver decide such cases, and stop otherwise (CORE-C-3). Prohibited gives
@@ -124,7 +140,10 @@ accountability layer's question.
     of every broader action the receiver knows, not only the nearest. When the receiver
     cannot establish all the broader actions of an action it does not know, it cannot
     establish what the prohibition covers: the result is not decided, never permitted. A
-    duty the receiver cannot read is a duty it cannot keep: the terms are not acceptable.
+    duty the receiver cannot read is a term it does not implement: the result is not
+    decided with `unsupported-term`, and the sender can cure it by writing the duty in
+    supported terms (UC-4a, UC-4b). Only a duty the receiver can read and has
+    established it cannot keep makes the terms not acceptable.
     An action with no known broader action is `unsupported-term` (UC-1).
 - **UC-11. Purposes are a taxonomy.** Purposes form a SKOS concept scheme. A domain profile
   adds its purposes in a scheme of its own, each `skos:broader` a purpose in the common
@@ -141,8 +160,10 @@ accountability layer's question.
   - A permission that names a purpose the receiver does not know covers nothing. A
     prohibition that names one is read as covering every broader purpose the receiver
     knows. When the receiver cannot establish all the broader purposes of a purpose, its
-    own or one the terms name, the result is not decided (`missing-context`), never
-    permitted.
+    own or one the terms name, the result is not decided, never permitted. The reason is
+    `unsupported-term` when the purpose is not in a vocabulary version the configuration
+    lists (SM-8), and `missing-context` only when the purpose is listed and a broader
+    purpose it names could not be fetched or was not stated.
 
 ## Which checks draw on it
 
@@ -160,6 +181,15 @@ to this recipient for this purpose.
 | `solid-access-control` | Solid access control | Sketch | Web Access Control or Access Control Policy; Linked Web Storage access grants | Community draft | `https://answerableagents.org/ns/profile/usage-control/solid-access-control` |
 
 ### `odrl-rules`
+
+This section is version 0.2 of the profile. It differs from version 0.1, the text its
+registry entry pins, in three ways: an inbound result of not decided is no longer a fixed
+refusal with `terms-not-acceptable` (UC-4a, UC-4b); the interchange subset is closed and
+stated; and unsupported terms are reported and never ignored. Version 0.1 is not changed
+by this text (CORE-L-15). A configuration that selects version 0.1, as `baseline/0.1`
+does, keeps the behaviour of the pinned text, which does not meet UC-4a. A configuration
+takes this section by selecting version 0.2. Version 0.2 has no description in the
+registry on 15 December 2026, so it cannot yet be selected.
 
 Terms are ODRL policies. The supported subset is small on purpose:
 
@@ -182,11 +212,17 @@ this profile adds nothing to it. In particular an inbound result of not decided 
 refusal with `terms-not-acceptable`: where the sender can supply what is missing, the
 receiver asks for more with the reason the evaluation gave.
 
-What a conformance test asserts: a `deliver` whose terms constrain the purpose, received
-for a request that stated none, is answered with a `challenge` that carries
-`missing-context` and names the purpose as what is needed. The same delivery with a duty
-the receiver has established it cannot keep is answered with a `refuse` that carries
-`terms-not-acceptable`.
+What a conformance test asserts, in four fixtures. A `deliver` whose terms constrain the
+purpose, received for a request that stated none, is answered with a `challenge` that
+carries `missing-context` and names the purpose as what is needed. A `deliver` whose terms
+carry a duty written with a term outside the subset is answered with a `challenge` that
+carries `unsupported-term` and names the duty. A `deliver` with a duty to delete within
+one day, to a receiver whose description states that it keeps admitted items for at least
+seven days, under a commitments profile that lets terms be proposed again, is answered
+with a `challenge` that carries `terms-not-acceptable` and names the duty. The same
+delivery when the limit on rounds is already reached is answered with a `refuse` that
+carries `terms-not-acceptable`: that is the fixture for refusal, and its condition is that
+no further round is allowed.
 
 The names in the table are this profile's. On the wire a policy carries the ODRL action.
 The scheme `https://answerableagents.org/ns/uses` holds the mapping (UC-10):
@@ -214,13 +250,45 @@ same way.
   constraint in one of two forms: `odrl:dateTime` with `odrl:lteq` and an
   `xsd:dateTime`, or `odrl:elapsedTime` with `odrl:lteq` and an `xsd:duration` in whole
   days, counted from the time the receiver admitted the item. "Delete within 90 days" is
-  the second form with `P90D`. A receiver MUST evaluate both forms.
-- A count is `odrl:count` with `odrl:lteq` or `odrl:gteq` and a whole number.
-- A purpose or a recipient is `odrl:purpose` or `odrl:recipient` with `odrl:eq`,
-  `odrl:neq`, `odrl:isAnyOf` or `odrl:isNoneOf` and one or more IRIs.
-- The operators are those eight: `odrl:eq`, `odrl:neq`, `odrl:isAnyOf`, `odrl:isNoneOf`,
-  `odrl:lt`, `odrl:lteq`, `odrl:gt` and `odrl:gteq`. Any other operator, any other left
-  operand, and any datatype not named here is outside the subset (`unsupported-term`).
+  the second form with `P90D`. A receiver MUST evaluate both forms. A holder that passes
+  an item on MUST state each time limit to the next receiver in the first form, as the
+  instant its own limit ends or an earlier one. It MUST NOT pass on the second form,
+  which would start the period again (CORE-E-6).
+- A count is `odrl:count` with an `xsd:integer` that is not negative.
+- A purpose or a recipient is `odrl:purpose` or `odrl:recipient` with one or more IRIs.
+- A rule has at most one constraint for each left operand, and a constraint has exactly
+  one left operand, one operator and one right operand. `odrl:isAnyOf` and
+  `odrl:isNoneOf` take one or more IRIs. Every other operator takes one value.
+- These are the only combinations in the subset:
+
+  | Left operand | Operators | Right operand |
+  |---|---|---|
+  | `odrl:purpose`, `odrl:recipient` | `odrl:eq`, `odrl:neq`, `odrl:isAnyOf`, `odrl:isNoneOf` | IRI |
+  | `odrl:dateTime` | `odrl:lt`, `odrl:lteq`, `odrl:gt`, `odrl:gteq` | `xsd:dateTime` with a time zone |
+  | `odrl:elapsedTime` | `odrl:lt`, `odrl:lteq` | `xsd:duration` in whole days |
+  | `odrl:count` | `odrl:lt`, `odrl:lteq`, `odrl:gt`, `odrl:gteq`, `odrl:eq` | `xsd:integer`, not negative |
+
+  Any other operator, left operand, pairing or datatype is outside the subset
+  (`unsupported-term`).
+- The subset has no term for the rule a permission to `derive` names or for the terms
+  its output carries, and none is minted here. Version 0.2 leaves both open. In this
+  version they are carried by the consent or grant that holds the policy, as the derived
+  data specification and the data access profile define it (DER-22, DA-14), and the
+  ODRL policy itself carries only the action, the purpose, the count and the times. A
+  policy that states either inside ODRL is outside the subset.
+
+Expected results for representative fixtures, each evaluated at 1 December 2026, 12:00
+UTC, for an item admitted on 13 November 2026, 12:00 UTC:
+
+| Terms | Proposed use | Result |
+|---|---|---|
+| Permission to `store`, `odrl:elapsedTime` `odrl:lteq` `P90D` | Storing | Permitted |
+| Permission to `store`, `odrl:dateTime` `odrl:lt` `2026-11-30T00:00:00Z` | Storing | Not decided, `indeterminate-policy` |
+| Permission to `aggregate`, `odrl:count` `odrl:gteq` `10` | Aggregating over 9 subjects | Not decided, `indeterminate-policy` |
+| Permission to `aggregate`, `odrl:count` `odrl:gteq` `10` | Aggregating over 10 subjects | Permitted |
+| Permission to `use`, `odrl:purpose` `odrl:isAnyOf` two IRIs | Use for a purpose narrower than the second | Permitted |
+| Permission to `use`, `odrl:count` `odrl:lteq` `"3"^^xsd:decimal` | Any | Not decided, `unsupported-term` |
+| Permission to `store`, `odrl:elapsedTime` `odrl:gteq` `P1D` | Any | Not decided, `unsupported-term` |
 
 An agent that implements `odrl-rules` evaluates every element in the first table, in
 permissions, prohibitions and duties alike. An agent that evaluates fewer does not
@@ -230,22 +298,24 @@ again within what the description lists (UC-4b). It MUST NOT ignore such a term 
 as a narrower one.
 
 What a conformance test asserts: one fixture for each action, each constraint and each
-duty in the first table, in each form listed here, is evaluated to permitted or
-prohibited, never to not decided. The reference implementation does not pass this test
+duty in the first table, in each form listed here, is evaluated without
+`unsupported-term`, and each fixture in the table above gives the result shown. The
+reference implementation does not pass this test
 on 15 December 2026: its evaluator for terms on an item reads `use`, `read` and `share`,
 the purpose, recipient and date-and-time constraints, and the duty to delete in the
 elapsed-time form only.
 
 `derive` and `aggregate` are how a source lets less-restricted answers be made from its
-data (DER-22). A permission to `derive` names a rule or a class of rule, and MAY state the
-terms the output carries. A permission to `aggregate` MAY carry a count constraint: the
+data (DER-22). A permission to `derive` is given for a rule or a class of rule, and the
+terms the output carries MAY be stated with it. Both are stated beside the policy and not
+in it, as the subset above says. A permission to `aggregate` MAY carry a count constraint: the
 smallest number of subjects or inputs the result must cover. Without such a permission, a
 derived statement carries the terms of every input.
 
 A subject's consent to a subject-scoped query (DA-14) is a permission to `derive`: the
 subject is the assigner, the reader the assignee, the holder's records about the subject
-the target, with the rule, the purpose, a count and an expiry as constraints, and the
-terms the output carries stated in it.
+the target, with the purpose, a count and an expiry as constraints. The rule and the terms
+the output carries are stated in the consent that holds the policy (DA-14).
 
 Purposes are terms from the vocabulary named by the shared meaning profile. A purpose is
 matched as written or through a stated narrower-than relation; it is never matched by
@@ -291,7 +361,11 @@ as an input to the decision, marked as a model's opinion. Sketch only.
 
 ### `human-approval`
 
-As `odrl-rules`, and every use the rules leave not decided goes to a person. The approval
+As `odrl-rules`, and a use the rules leave not decided goes to a person in one case only:
+the decision is outbound, and the mandate lets the principal or a designated approver
+decide such a case (UC-4b, CORE-C-3). An outbound case the mandate does not open to a
+person stops. An inbound result of not decided is never sent to a person by this profile.
+It is handled as UC-4b says, by asking the sender for more or refusing. The approval
 is bound to the exact action: its digest, the recipient, the purpose and an expiry. An
 approval for one action does not carry over to another that looks similar. The request the
 person sees is built by the gate from the action itself (CORE-OUT-7).
