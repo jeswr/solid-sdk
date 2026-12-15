@@ -1,0 +1,18 @@
+// AUTHORED-BY Claude Opus 5.5
+// The explorer's tests bundle the corpus and compare it with the reference's committed
+// manifest and outlines (scripts/bundle-data.mjs). agent-reference's build hash leaves those
+// files out, so without these inputs a reference-only change could replay a cached pass here
+// and the drift would surface only at the next deploy (PR #882 review).
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/agent-reference/scenario-runs.json",
+        "$TURBO_ROOT$/packages/agent-reference/outlines/**"
+      ]
+    }
+  }
+}
