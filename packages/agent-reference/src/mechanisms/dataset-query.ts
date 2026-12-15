@@ -1491,8 +1491,8 @@ export class LocalDatasetHolder {
         claimType: kind,
         method: "recorded-by-authority",
         asOf: g.type === "SubjectQueryGrant" ? (statement.asOf ?? at) : at,
-        period: null,
-        currency: null,
+        period: g.type === "SubjectQueryGrant" ? (statement.period ?? null) : null,
+        currency: g.type === "SubjectQueryGrant" ? (statement.currency ?? null) : null,
         validUntil: null,
       }));
       derivation.chain = [];

@@ -152,6 +152,7 @@ it.each([
             source: "https://paywell.example/#org",
             value: 90000,
             method: "derived",
+            period: { start: "2025-11", end: "2026-10" },
             terms: expect.objectContaining({ id: "urn:terms:mortgage:annual-income" }),
           }),
         }),
@@ -164,6 +165,9 @@ it.each([
       expect(JSON.parse(view?.jsonld ?? "{}")["@graph"]).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ name: "assurance", value: "by-source" }),
+          expect.objectContaining({ name: "currency", value: "USD" }),
+          expect.objectContaining({ name: "start", value: "2025-11" }),
+          expect.objectContaining({ name: "end", value: "2026-10" }),
           expect.objectContaining({
             name: "rule",
             value: { id: "urn:rule:mortgage:income-annual" },

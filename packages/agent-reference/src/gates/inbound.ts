@@ -284,7 +284,12 @@ export const claimSchema = z
     method: z.string().max(64).optional(),
     asOf: z.string().max(64).optional(),
     issuedAt: z.string().max(64).optional(),
-    period: z.object({ start: z.string().max(16), end: z.string().max(16) }).optional(),
+    period: z
+      .object({
+        start: z.union([z.string().max(16), z.string().max(64).refine(isIsoInstant)]),
+        end: z.union([z.string().max(16), z.string().max(64).refine(isIsoInstant)]),
+      })
+      .optional(),
     terms: z.unknown().optional(),
     validUntil: z.string().max(64).optional(),
   })
