@@ -173,6 +173,15 @@
       "note": "A distinct holder-signed grant and subject-signed consent authorize a closed by-source rule."
     },
     {
+      "id": "DA-18",
+      "status": "partly",
+      "code": ["src/suites/public-read.ts", "src/gates/inbound.ts"],
+      "tests": ["test/anonymous.test.ts"],
+      "traces": ["mortgage-main--identity-anonymous.json"],
+      "reasons": [],
+      "note": "The engine answers a public invoke with no grant and no named reader, but no code or test ties the answer to a dataset and rule list that the signed description offers to everyone, or checks that the dataset holds nothing about a natural person."
+    },
+    {
       "id": "DA-13",
       "status": "met",
       "code": [
@@ -235,7 +244,7 @@
       "tests": ["test/solid-by-reference.test.ts", "test/references.test.ts"],
       "traces": ["mortgage-main--data-access-by-reference-solid.json"],
       "reasons": [],
-      "note": "The by-reference run records the inbound evaluation of the pod read and the receipt exchange as an added segment, but no added event records an outbound evaluation of the grant apart from the pointer message, and no test asserts the three evaluations by name."
+      "note": "The by-reference run records the inbound evaluation of the pod read and the receipt exchange as an added segment, but no added event records an outbound evaluation of the grant apart from the pointer message or of the request to the pod, the record-only added segment is not marked as a non-message segment, and no test asserts the added gate runs by name."
     }
   ]
 }

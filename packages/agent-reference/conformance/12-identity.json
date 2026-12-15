@@ -92,12 +92,12 @@
     },
     {
       "id": "ID-8",
-      "status": "document-only",
+      "status": "partly",
       "code": ["src/suites/public-read.ts", "src/gates/inbound.ts"],
       "tests": ["test/anonymous.test.ts"],
       "traces": ["mortgage-main--identity-anonymous.json"],
       "reasons": [],
-      "note": "The anonymous profile states what an unnamed request may carry and what a receiver may conclude; the engine refuses an unsigned request that names anyone, and no test covers the use of carriage addresses."
+      "note": "The anonymous profile states what an unnamed request may carry and what a receiver may conclude; the engine refuses an unsigned request that names a requester, and no test covers the prohibition on taking a requester's identity from the carriage."
     }
   ]
 }

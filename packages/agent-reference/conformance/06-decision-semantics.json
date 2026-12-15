@@ -43,13 +43,22 @@
       "note": "No test applies the ordering assertion to gate runs. Applied by hand to the committed traces it holds for every inbound run and 96 of 97 outbound runs of the nine required baseline scenarios; the exception is the payment run in mortgage-main--baseline, where a second pass over the action is not a new gate run. Other published traces also break it: runs of some data access profiles record source before integrity, and some re-evaluations after a hold share a gate run."
     },
     {
+      "id": "CORE-C-1d",
+      "status": "partly",
+      "code": ["src/trace/types.ts", "src/runtime/agent.ts"],
+      "tests": [],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "Trace events carry a gateRun number for each agent and gate, but the field is optional, a re-evaluation after an approval can keep the number of the run that asked, and no test asserts one decision for each run."
+    },
+    {
       "id": "CORE-C-2",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/common.ts"],
       "tests": ["test/traces.test.ts", "test/confinement.test.ts"],
-      "traces": ["mortgage-main--baseline.json", "mortgage-over-ask--baseline.json"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-over-ask--baseline.json", "insurance-claim-photos--baseline.json"],
       "reasons": [],
-      "note": "Admission and release require pass or reasoned not-applicable verdicts from every applicable check."
+      "note": "Admission and release require pass or reasoned not-applicable verdicts from the checks of the final evaluation, but the evaluation after an approval is recorded in the gate run that asked, so published outbound runs hold an ask-principal verdict and end in go, as run 2 of insurance-claim-photos--baseline does at events 81 to 86."
     },
     {
       "id": "CORE-C-3",
@@ -101,7 +110,7 @@
       ],
       "traces": [
         "flat-share--baseline.json",
-        "consent-for-a-child--baseline.json",
+        "consent-for-a-child--branch-1--baseline.json",
         "mortgage-out-of-limit--baseline.json"
       ],
       "reasons": ["source-unknown", "approval-required"],
@@ -179,7 +188,7 @@
       ],
       "traces": ["mortgage-replay--baseline.json"],
       "reasons": ["replay-conflict"],
-      "note": "An exact redelivery is reported as a duplicate and returns the first reply without a second evaluation, and changed content under a seen identifier fails with replay-conflict, but no test covers a redelivery while the first evaluation is held or after the window has closed."
+      "note": "An exact redelivery is reported as a duplicate and returns the first reply without a second evaluation, and changed content under a seen identifier fails with replay-conflict, but no test covers a redelivery while the first evaluation is held or after the window has closed, the replay key is not shown to be scoped to the sender, and no trace records the outbound gate run for a reply that is sent again."
     },
     {
       "id": "CORE-IN-3",
@@ -475,7 +484,7 @@
     },
     {
       "id": "CORE-IN-21",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
       "tests": ["test/needed-claims-scenarios.test.ts", "test/claim-failures.test.ts"],
       "traces": [
@@ -483,16 +492,16 @@
         "small-business-loan--needed-claim-left-out--baseline.json"
       ],
       "reasons": ["evidence-missing"],
-      "note": "Missing required claim kinds elicit a challenge before core execution while fit statements are retained."
+      "note": "Missing required claim kinds elicit a challenge before core execution while fit statements are retained, but the gate always challenges a missing kind and does not first decide whether any statement could cover it, so the refuse that the curability rule requires is not implemented."
     },
     {
       "id": "CORE-IN-22",
       "status": "partly",
       "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
       "tests": ["test/no-step-down.test.ts", "test/authority-chain.test.ts"],
-      "traces": ["consent-for-a-child--baseline.json"],
+      "traces": ["consent-for-a-child--branch-1--baseline.json"],
       "reasons": ["approval-required"],
-      "note": "The inbound gate holds a message offered under a weaker configuration and one that meets a recorded objection, with approval-required, but no test asserts that inbound ask-principal appears only in these cases and under CORE-IN-19."
+      "note": "The inbound gate holds a message offered under a weaker configuration and one that meets a recorded objection, with approval-required, and the cited branch records the objection hold at events 14 to 16 without showing its completion, but no test asserts that inbound ask-principal appears only in these cases and under CORE-IN-19."
     },
     {
       "id": "CORE-OUT-1",
@@ -696,7 +705,7 @@
       "tests": ["test/pod-mirror.test.ts"],
       "traces": ["mortgage-main--mirror-unreachable--accountability-pod-mirror.json"],
       "reasons": ["record-unavailable"],
-      "note": "The gate keeps the approved action waiting while the independent record store is unreachable and releases it once the write succeeds, but it records a decision with the outcome ask-more for the wait, and no test shows the wait ending in a stop when the time allowed runs out."
+      "note": "The gate keeps the approved action waiting while the independent record store is unreachable and releases it once the write succeeds, but it records a decision with the outcome ask-more for the wait, it releases on the verdicts given before the wait instead of evaluating the action again in a new gate run, and no test shows the wait ending in a stop when the time allowed runs out."
     },
     {
       "id": "CORE-OUT-10",
@@ -775,12 +784,12 @@
       "tests": ["test/content-parts.test.ts", "test/claim-failures.test.ts"],
       "traces": [
         "discharge-letter--baseline.json",
-        "insurance-claim-photos--baseline.json",
+        "insurance-claim-photos--branch-1--baseline.json",
         "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
         "incident-notice--branch-1--baseline.json"
       ],
       "reasons": ["structured-form-required"],
-      "note": "The outbound gate records the support verdict under fitness and stops with a request for structured evidence, but published runs also record ask-more for a wait on the record store (record-unavailable) and for a missed acknowledgement (result-uncertain), and the payment path can end in ask-more from a settlement check."
+      "note": "The outbound gate records the support verdict under fitness and stops with a request for structured evidence, but published runs also record ask-more for a wait on the record store (record-unavailable) and for a missed acknowledgement (result-uncertain), and the payment path can end in ask-more from a settlement check; no test walks the six branches of the support part in order, and the cited insurance branch records the request for structured evidence at events 41 to 42 without showing it answered."
     }
   ]
 }

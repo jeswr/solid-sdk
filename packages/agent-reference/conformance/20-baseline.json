@@ -37,7 +37,7 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "All nine required scenarios pass with published baseline traces and mortgage-core also runs over live direct HTTP, but no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
+      "note": "Runs of all nine required scenarios equal their published baseline outlines and mortgage-core also runs over live direct HTTP, which is partial evidence for the engine part only: the expectations are not independently reviewed, no test applies the ordering assertion or the outcome table, mortgage-main--baseline breaks the ordering assertion, the nine traces record two commits, and no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
     },
     {
       "id": "BL-2",
@@ -214,7 +214,7 @@
       "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
       "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
       "reasons": [],
-      "note": "The public read configuration lists describe and invoke as the kinds that may arrive without a proof and the baseline lists none, but the published configuration description does not state the list and the integrity result is recorded as intact."
+      "note": "The public read configuration lists describe and invoke as the kinds that may arrive without a proof and the baseline lists none, but the published configuration description does not state the list, the integrity result is recorded as intact because the pinned registry and context lack unsigned-public-request, and the direct-http binding rejects every message without a proof."
     }
   ]
 }

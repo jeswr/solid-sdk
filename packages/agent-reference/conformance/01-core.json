@@ -312,7 +312,7 @@
     },
     {
       "id": "CORE-E-1a",
-      "status": "not-met",
+      "status": "partly",
       "code": [
         "src/gates/inbound.ts",
         "src/profile/configurations.ts",
@@ -321,7 +321,7 @@
       "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
       "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
       "reasons": [],
-      "note": "The inbound gate admits a public request after the form, window, audience and replay checks, but it records the result as intact and cites the rule for signed messages; the code unsigned-public-request is not yet in the registry, the message context or the engine."
+      "note": "The inbound gate admits a public request after the form, window, audience and replay checks, but it records the result as intact and cites the rule for signed messages; the code unsigned-public-request is not in the registry or the message context that public-read/0.1 pins, so the recording rule cannot be met under that version, and no test asserts the order of precedence among unsigned-not-allowed, expired and replay-conflict."
     },
     {
       "id": "CORE-E-2",
