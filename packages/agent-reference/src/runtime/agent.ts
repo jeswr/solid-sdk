@@ -157,6 +157,7 @@ import {
   alternativeInstalled,
   type ContextItem,
   contentScopesOf,
+  defaultName,
   factProvenance,
   type GateContext,
   GateMemory,
@@ -7083,6 +7084,14 @@ export class AgentRuntime {
           "The runtime holds the message without showing it to the core.",
           "source-unknown",
         );
+        const name = this.options.gates.name ?? defaultName;
+        // The principal sees display labels, never a raw identifier or a placeholder.
+        const label = (id: string, fallback: string) => {
+          const text = id && name(id);
+          return text && text !== id && text !== "the unlabelled resource" ? text : fallback;
+        };
+        const partyLabel = label(party, "this sender");
+        const purposeLabel = label(hold.purpose, "this request");
         this.options.gates.sink?.emit({
           part: "principal",
           kind: "ask-principal",
@@ -7091,7 +7100,7 @@ export class AgentRuntime {
           rule: { id: "urn:awp:rule:recipient-trust", text: trustRule },
           chat: {
             who: "agent",
-            text: `Add key fingerprint ${hold.kid} for ${party}, purpose ${hold.purpose}, until ${hold.expiresAt}? Arrived through ${hold.binding}. Sender claims actor ${msg.from.actor ?? "none"}, party ${party}. Request digest ${hold.digest}.`,
+            text: `Trust the key presented for ${partyLabel} until ${hold.expiresAt} for ${purposeLabel}?`,
           },
           caption:
             "The gate built this trust question. The sender's self-description establishes no role or authority.",

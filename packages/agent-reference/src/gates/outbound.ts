@@ -575,7 +575,7 @@ export class OutboundGate {
       kind: "check",
       check,
       verdict,
-      ...checkRefs(this.deps.gate, check),
+      ...checkRefs(this.deps.gate, check, extra.rule?.id),
       ...extra,
       caption,
     });

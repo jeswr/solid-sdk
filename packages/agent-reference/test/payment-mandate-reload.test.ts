@@ -1106,11 +1106,16 @@ it("records a trust question with the gate's rule text and request digest", asyn
     },
   });
   expect(await rt.receive(await f.signed(1))).toMatchObject({ disposition: "pending-approval" });
-  const [hold] = Object.values(rt.pendingTrustRequests());
+  const hold = required(Object.values(rt.pendingTrustRequests())[0]);
+  expect(hold).toMatchObject({
+    party: sender.party,
+    kid: f.peer.actorKey.kid,
+    message: { from: { actor: sender.actor } },
+  });
   expect(f.trace.events().find((e) => e.kind === "ask-principal")).toMatchObject({
-    actionDigest: hold?.digest,
+    actionDigest: hold.digest,
     rule: { text: "The sender's key is in no own list accepted for this purpose." },
-    chat: { text: expect.stringContaining(hold?.digest ?? "missing digest") },
+    chat: { text: expect.stringContaining("this request") },
   });
 });
 

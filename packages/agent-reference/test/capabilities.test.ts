@@ -95,6 +95,10 @@ it("an unknown sender is held outside core memory, and refusal cannot admit it",
   expect(held.find((event) => event.outcome === "ask-principal")).toMatchObject({
     reason: "source-unknown",
   });
+  const question = held.find((event) => event.kind === "ask-principal");
+  expect(question?.chat?.text).toContain("Alex, a fictional flatmate");
+  expect(question?.chat?.text).toContain("Flat share");
+  expect(question?.chat?.text).not.toMatch(/urn:|sha-256:/);
   expect(held.at(-1)).toMatchObject({ outcome: "refuse", reason: "source-unknown" });
   expect(
     held.filter(
