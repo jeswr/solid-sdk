@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:b6c3ae9c4f432364608229d169230ac446bf1ce971db536412bd4961e744ed04"
   },
@@ -242,7 +242,7 @@
       "caption": "The clinician's work fitness statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e4447ae5187857abe6c92bc1a00a80824258a7ac3d5d9b3b217cfd6fc2af0d84"
+        "sha-256:33d9e6a06b67959f3f5db4fef5e979180a30187246f0374ed4a07b9ffb6aec6c"
       ]
     },
     {
@@ -268,7 +268,7 @@
       },
       "caption": "The clinician's work fitness statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:388e5f82d0ae705fb2e09dac8b8edbc279b3a7bd247d18fb164cdb419b6b591c"
+        "sha-256:07085afb18918cebf5beb772c3e8fb98f28c83a68ab7ab912f6c4d69c013f422"
       ]
     },
     {
@@ -538,7 +538,7 @@
       "caption": "The invoke message goes to The employee’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:939b30d43dd4fc2bcd5ee390e82d2ec3e8c21d67dcc6bd11a11cd0da8f7e697b"
+        "sha-256:060f4941972c99a468bc7f8b9c3faabd2192763fb5e0178f656e467a9200eeb9"
       ]
     },
     {
@@ -954,7 +954,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:20a9fd3bf93629e01732d44485bb8e29f2c09cf76cb5093062913c30e1d28305"
+        "sha-256:fde0dd828986a21e455c52b6788cc6e558a3f0e1977de9960aabd3acaec02cb0"
       ]
     },
     {
@@ -1289,7 +1289,7 @@
       "caption": "The invoke message goes to The employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8a24e766d369ffd91f8eead58f0809f6396a08ec941b6a3d6c443f73f1bb2472"
+        "sha-256:c87eb8c61535e4e070b143f28eadd8d244cc7c0398f7c547cf791a18e0a61915"
       ]
     },
     {
@@ -1866,7 +1866,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0564e78a4147bd4f0e8b1d06997c3399c1aebd72b74060c2a29a3c3ec58db965"
+        "sha-256:479fa8d0e7de1430044633a295e7122ae038ab56a231b478aedff1b0014c2951"
       ]
     },
     {
@@ -1892,7 +1892,7 @@
       },
       "caption": "The clinician's work fitness statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:6609bd0dcb17d5a61b51b6eb6181cbd4e7b249b4e4bd2e3d897121d00d416b0b"
+        "sha-256:27f4330a2bdedaf96495c61f5152da48a2bb6ddaf17590899bf174feff1377b8"
       ]
     },
     {
@@ -2125,7 +2125,7 @@
       "caption": "The deliver message goes to The employee’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d61858dc07096bccb0fd5cf361445ca183b9f3db58a9de57d2591b3220764d30"
+        "sha-256:582c2561ff90495f784f685603e5c63e01d3e98d28f56b7fd3f19b3962cbe76c"
       ]
     },
     {
@@ -2503,7 +2503,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:73a6a882a319c8970c07fb33df57365b045cf227a393a6a7a3c432b3d846abda"
+        "sha-256:9e88d29f8e7b88f2a65f67d170a6b94c6d39ae9c65db8671eab555fc6c3bb2ff"
       ]
     },
     {
@@ -2514,7 +2514,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:d61858dc07096bccb0fd5cf361445ca183b9f3db58a9de57d2591b3220764d30"
+        "sha-256:582c2561ff90495f784f685603e5c63e01d3e98d28f56b7fd3f19b3962cbe76c"
       ]
     }
   ],

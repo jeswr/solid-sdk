@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "3ea647f71129752da0179ea4aa653cc897624f26",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:67623ed136760a207fe51ba6a7f373648e7a7786d66438413314efdf6bc0cac2"
   },
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b1c0af3b4b18181e23359ab96783d79673f18a95013602afcc2c901116c4f255"
+        "sha-256:3c9142e146871f70420f5b6ec2b7e2f37b2b2a426bc000121fb0c24b071b3323"
       ]
     },
     {
@@ -907,7 +907,7 @@
       "caption": "The message is refused (bounds-exceeded: too many evidence items); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7c054088a0a6946881f4e76efa963f095508b0cc77e6916e4dd81b4ca2c7f9d6"
+        "sha-256:40c12b6a4d05cbd3e0507946f70b61bbea6dfc957327194140beaadfb929dd03"
       ]
     }
   ],

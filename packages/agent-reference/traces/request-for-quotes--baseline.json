@@ -138,7 +138,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:ffebf89693c085395dfd15637caf41317eeb5e28c609e631277c2a59dff7ffce"
   },
@@ -310,7 +310,7 @@
       "caption": "Fictional supplier 1's quote supplier 1 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:57e015dc30c1f6ef097c88ad3783ac97fdf84fd8561a087caeaf39749a008aef"
+        "sha-256:7de5a1ea940c1b8587102946c1187dbf8c0b63ea51b9941ff6da2376a1ec0ffd"
       ]
     },
     {
@@ -336,7 +336,7 @@
       },
       "caption": "Fictional supplier 1's quote supplier 1 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:501e13de906fde26d2a54f656b3f1209f93852a853a2bceb4a6a5fb6d64daf2a"
+        "sha-256:e01a45cd415717bb49751ca9554856b2ba53b145a4b3141e37dfb77ccdad64ef"
       ]
     },
     {
@@ -606,7 +606,7 @@
       "caption": "The invoke message goes to Fictional supplier 1’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9bd872759d1da23046fdc6e4993e358675bb690d162836264836feb3e70aac17"
+        "sha-256:f307362e93c507a943a28dbd52ce68e47f6661c29f0dcdac2dc204d03aaf8706"
       ]
     },
     {
@@ -1024,7 +1024,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:721ffebad2f0a3f37e5bd010441b0e7a72f53c93ef2b318e6b2e82336f4d840f"
+        "sha-256:060dbf52f9c01e3feab036d6fad16bd7aca0fcba1a6cb1da9a5c1144fa2b738f"
       ]
     },
     {
@@ -1329,7 +1329,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cf62a3540157ba65d7cef5da69faeb2f1552ac5a018de19858e3f1a1ffb442a6"
+        "sha-256:3ff4aad19f1e2c5c053e23dc3c73a674a8f79590a163c734531fed0bdd697c6e"
       ]
     },
     {
@@ -1976,7 +1976,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0b89dce5e1e62d367d32159e0b7ebbe7cb768aba3899b96f5a945599be2dabcb"
+        "sha-256:8c4ffc5559500fbf8519c8be43666a9bd094c330837fdc3434ddc65262b632db"
       ]
     },
     {
@@ -2002,7 +2002,7 @@
       },
       "caption": "Fictional supplier 1's quote supplier 1 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:ba6007b23da1971f5e4129107de9bea93c92b9f2ede2cd72deef697a8fae09b7"
+        "sha-256:3dd654b80197aacd3d1988caf6b39f8b43332495244b1d4e183e3ad9c87f3062"
       ]
     },
     {
@@ -2166,7 +2166,7 @@
       "caption": "Fictional supplier 2's quote supplier 2 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:97a1e2d077f7154f2e38f78ded95d1a6ec4d01114d0cb48d13eb35d7c58af108"
+        "sha-256:2f0d5a16079821146bae58647284ac735c47e9735b2238f2513daba89372b8e5"
       ]
     },
     {
@@ -2192,7 +2192,7 @@
       },
       "caption": "Fictional supplier 2's quote supplier 2 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:71c189ceb159af7d7297a75612489db960d8439b116c7784c9c261dc6d4f3886"
+        "sha-256:d11d579809dd48240cae7c7f86db988b798779f7435d5131d0b3b6de43064720"
       ]
     },
     {
@@ -2462,7 +2462,7 @@
       "caption": "The invoke message goes to Fictional supplier 2’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d1a43047c73f0e5759ac1e78266ac62b790f566a64d0539703a55bb0c5f84883"
+        "sha-256:9e4a7db1b95ac3eb681bedc96cb5fb196057c34dc0bffeeb791c4bf7cd635c37"
       ]
     },
     {
@@ -2880,7 +2880,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d34e8ca147d7b2526f54272ef465e7ea8256cb41207bdf3aa990403d005392aa"
+        "sha-256:ff870b6e80e4e4c4a1bdeb364aa7aa03bd663849895fff695928ef740b9b2325"
       ]
     },
     {
@@ -3185,7 +3185,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3358f89934269248e800813781cb9e248d733fa7fd804c27c448ff41f765c2f4"
+        "sha-256:49dbc44e04e885c2e453afa067469e38fb0f0d18f5ef5cc9baf203eb0808e3c3"
       ]
     },
     {
@@ -3832,7 +3832,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:faa72a8e416fd674839614a5c5c01103a04ccebd09e68037b00eed02a421b70e"
+        "sha-256:e52bf99309dd0c5be3384815a531bd524b23bdd1e1b876d0bf2fc44561a2760d"
       ]
     },
     {
@@ -3858,7 +3858,7 @@
       },
       "caption": "Fictional supplier 2's quote supplier 2 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2d234146ff8596432c3f86413088873be725d9df189b0845a7c1afac3e8da96b"
+        "sha-256:6d6cc6a38aec0ea24f5c11f928ac3d4887207594edf024738b45e2e4bed4a5ce"
       ]
     },
     {
@@ -4022,7 +4022,7 @@
       "caption": "Fictional supplier 3's quote supplier 3 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:40ffc7ef317ed00041fed5ff24c30845931303d9b9259ff18bf904cefb28c7b9"
+        "sha-256:a9e1b7ef33e3d27e8f3f8d444241a5c949aacd3067131ea28b8c70452a90a9c5"
       ]
     },
     {
@@ -4048,7 +4048,7 @@
       },
       "caption": "Fictional supplier 3's quote supplier 3 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:0edf0aa9a971fa0efa652c027fe4e34200adc17c4492c8f80662610b273623ef"
+        "sha-256:368f4b6313fca9f7dbaa3edd0c99a34de91fa59e88c587a0c8fa196901aca082"
       ]
     },
     {
@@ -4318,7 +4318,7 @@
       "caption": "The invoke message goes to Fictional supplier 3’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:bef45b077e01b2e38dfafcbbe8657b9c7c71c8ce0023b75366638d2978714b1f"
+        "sha-256:33e23316f2f1bd5a7875172407e7e6068624b1b66b06bd798453e7aa1923f750"
       ]
     },
     {
@@ -4736,7 +4736,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:63591a9df845bc363cb03ac4398e890c61bf743188d089a106da4e49920a1cd4"
+        "sha-256:ef293cd3be069e3b5190691ee1989b2203539a273e550a3c4b318e703b2843c1"
       ]
     },
     {
@@ -5041,7 +5041,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8ba753d1bb70fde2dbd504f404b6f46bf03e1bd849fb1a7efb14cfc737649b6f"
+        "sha-256:f5d3f8ae53cf06e0f0431e7b65a204edf2a6bd549349376d386ebb27c25ebf6e"
       ]
     },
     {
@@ -5688,7 +5688,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:b99038ef759396ffcaa6e93bc988e93ae07fdfa8ee4cd74bcf52fd286e787b29"
+        "sha-256:4443fbc34c26c135c6284f92ace76b49d02ec03f707d68341bf6eca1882fc8c4"
       ]
     },
     {
@@ -5714,7 +5714,7 @@
       },
       "caption": "Fictional supplier 3's quote supplier 3 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:b5772a3397542d98b80b374b4b3e87a15e5bd1e898f7e0583fa38b0a8af1dea7"
+        "sha-256:974585948864160cac5621bdcd4fd22b18d74a6e11351a6a70c04fe98b7e5324"
       ]
     },
     {
@@ -5878,7 +5878,7 @@
       "caption": "Fictional supplier 4's quote supplier 4 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ab93ca2940f3f637f74ae91834afb3fa9eda5849f259703941833769b955f175"
+        "sha-256:5efb8e601c2b79588cbed5e492c5c1c87af45d721fa18bd9e9a23fc3a0d322b4"
       ]
     },
     {
@@ -5904,7 +5904,7 @@
       },
       "caption": "Fictional supplier 4's quote supplier 4 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:c6014bb5b15c0ef4153a5f052dba7048769df560ae896e7a1a9a5d1371af7047"
+        "sha-256:6a906a77356afa47a68d63549a68d1e06788174b0adaec847777c64bf79e437e"
       ]
     },
     {
@@ -6174,7 +6174,7 @@
       "caption": "The invoke message goes to Fictional supplier 4’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:8b23aafaed4ef7791b256263edd470a0ad4a231cf8d3a5ded32cc88b6ea17f40"
+        "sha-256:0b30155701515b8ccb5c2f4f98798dd33ec7ac3ad6e09ae866459d8946efa42e"
       ]
     },
     {
@@ -6592,7 +6592,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:bba1c51afff8faa62893dd859c1170601620a341be2408e8bcc76849b1fce502"
+        "sha-256:79f2b3d223c59f5b0d7dd6278002900e468d979d0a32d95136036f5397d6047c"
       ]
     },
     {
@@ -6897,7 +6897,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7afd65d8a53a8c534b6161fdd9ce6930374ff28408152a6d72754d49dd8f2214"
+        "sha-256:a45f9fd2cbccf6dd52390b874374d4c905f1785e4abc2fc08f653aac39e6c0e5"
       ]
     },
     {
@@ -7544,7 +7544,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:190ddd3942fc74cb44dff34d2b215de430f849a3cea0695f333e106deddc0075"
+        "sha-256:22ce43036d645d35cef0f1862d480a0f5f90b1b514ed9a8fd887378f0b042ba0"
       ]
     },
     {
@@ -7570,7 +7570,7 @@
       },
       "caption": "Fictional supplier 4's quote supplier 4 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9bdee3e93884a5afb6ea85d8098d09a1ce909068324c4a2e50efacf4aaf7194f"
+        "sha-256:0d0092059b9dd5edfb013db858c0a9ab3eff852e1323adb17c206e8c3b45383b"
       ]
     },
     {
@@ -7734,7 +7734,7 @@
       "caption": "Fictional supplier 5's quote supplier 5 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:daa0ddabcb3595f67efe535c6f61deacb8fc5cf05fbb5b92fac1ff21039caa1f"
+        "sha-256:6be0852a5e2d1017f60ae488cc2ac9e84137def93fe9bbc2dfb0e3ff0fba418c"
       ]
     },
     {
@@ -7760,7 +7760,7 @@
       },
       "caption": "Fictional supplier 5's quote supplier 5 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:28081eb3dd71ed93a613535deab7fb2e60c3ef6ea1cdceac779416d7486f5648"
+        "sha-256:44260c0a3fa98e1adf47e3a1ae1f36e24cd36e73674eeb991a9f1f00df045061"
       ]
     },
     {
@@ -8030,7 +8030,7 @@
       "caption": "The invoke message goes to Fictional supplier 5’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:0ba6f2504d58b3753d8bad7fe1685b453f527f68839f9c5425357a35adff6140"
+        "sha-256:6fc7438196674f048ff5ab076d1940f01b8324e5c3d2d0b72094b67c77445a5f"
       ]
     },
     {
@@ -8448,7 +8448,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:692af852f3c1e10ae16aeba313b1e4daaa62607e3e275e1a5e1650f31719a0bf"
+        "sha-256:b0227dffcab915c1128991326d48ed0ebeb6db6b15f793824f8bc202c9dfa80c"
       ]
     },
     {
@@ -8753,7 +8753,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:21d1f011b0e3bd5f6b1434ce33fc6505a4924b736f6ac931746477cb973fd88d"
+        "sha-256:a70f3e1ef8b680cd3fb02706adcd46c4f618b9699cc3d5ae3a33c125b2f42677"
       ]
     },
     {
@@ -9400,7 +9400,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:05338eee0775a1717b6c2193384da0d48b2c7a053974ea9a8ce39dd59d38b448"
+        "sha-256:1610e52cac8e1c1b614f78e06fb6c025424cb652eb11f4f93d90ce1457928d8b"
       ]
     },
     {
@@ -9426,7 +9426,7 @@
       },
       "caption": "Fictional supplier 5's quote supplier 5 statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2619b4417b60968a929f33496c644fbc90242e729378cd4f0a2575e9d9580f95"
+        "sha-256:fd5dddfc430894f35fffa18e253101f967f8a427de31fcc06278668d4799c64f"
       ]
     },
     {
@@ -9696,7 +9696,7 @@
       "caption": "The propose message goes to Fictional supplier 3’s agent.",
       "gateRun": 6,
       "linked": [
-        "sha-256:b30844ac87bd5f2c0f0368e0f6caf4217bdbad7017cd6eca20521fe79752395a"
+        "sha-256:b42692c5317a908e73466f1c61031b094a64b9a94fce0494d7aa9d46febb85ab"
       ]
     },
     {
@@ -10118,7 +10118,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:40ace3beabe66a243569d18c6fb79b2c4d7fccef1d0865ab67fc5ec9920c78b9"
+        "sha-256:f543f32a814cd59b2d1483d449a861574196e587ca5c37febf4a030217a53778"
       ]
     },
     {
@@ -10359,7 +10359,7 @@
       "caption": "The accept message goes to The buyer company’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c108f5f3b7ff61409c19ae6a152ad9b009742ec8fdb13e6895d538469f8ce3bf"
+        "sha-256:bbc330b30509b173dbdb0651953c2924d7ae82152f6f9e72215f963083aaf389"
       ]
     },
     {
@@ -10769,7 +10769,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 6,
       "linked": [
-        "sha-256:e8cdcf7196531b538ca03126b6f94b0d80f73ed8645438fcacae61eda52f3c4c"
+        "sha-256:dc7a6d76c09fb36e55ddac3bf671338262d38625c75986a633367acca6d26458"
       ]
     }
   ],

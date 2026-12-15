@@ -66,7 +66,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:0c0db530b824b107f1c15f0454d0a86c5b74b648d6f291d2a23334408d74024a"
   },
@@ -242,7 +242,7 @@
       "caption": "The finance department's salary team total statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3c6210c18a1c9876a848d0ab48a5fa03c11836c9ec739fd18883428963dcf010"
+        "sha-256:85692e65ce92123fce15a485e3a9f5b5d78f8dc70c1093065f9ab92425a9ae54"
       ]
     },
     {
@@ -268,7 +268,7 @@
       },
       "caption": "The finance department's salary team total statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a14e5d3c2daae790896839cbfff8cc277e32d212e37ddd1c0aff8506d8a6b3e6"
+        "sha-256:d4ae7a48ad445773602fb7fed147184728227c37837460ed7fae621a16d86761"
       ]
     },
     {
@@ -538,7 +538,7 @@
       "caption": "The invoke message goes to The finance department’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:54b4105fce6af4325963a93605ef7e61f8e25cff8f1a403601188fc3d0482923"
+        "sha-256:2447ef8c2a49bdc9d82c615e7461b287273e3023c14febde0048d45bceb539bf"
       ]
     },
     {
@@ -954,7 +954,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2aa480636ce714f21880ffe4012b9f32014204ab6c4da7c0c118a382ad925252"
+        "sha-256:94064df632f035ee9c4ea9ff2839601147720c5d51b3d37b7ecb02fb810c9742"
       ]
     },
     {
@@ -1289,7 +1289,7 @@
       "caption": "The invoke message goes to The people team’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:91587dcc2c0b72a6c66649f0d043ee1890fe8d60cec935a4fb4f3849a183d320"
+        "sha-256:701e6690865595456539bc4cbe061dfe8b73aeb5c57ac70c4354b3c4d5e06bc1"
       ]
     },
     {
@@ -1864,7 +1864,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e4298f02cb70ac49a1e129836b2c5abee8de6c916aca6e2fba11c7b250f8598e"
+        "sha-256:2772147a6f1132680001a983e8afc1bb58cba04dcb2d1735040bdfb7a373db4f"
       ]
     },
     {
@@ -1890,7 +1890,7 @@
       },
       "caption": "The finance department's salary team total statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:24cecf9a7b61bd90b27dda11b11112c4e5732e9c99a062ffef41d15f5e3ef3a4"
+        "sha-256:6ab1aae2f6b4f52813df78b7c0b7acf0f6938c3cc9a861f026f170b2d075c378"
       ]
     },
     {
@@ -2123,7 +2123,7 @@
       "caption": "The deliver message goes to The finance department’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9cd658e2ac110697ef8128b6f295641d39d25e9a7c53a98f901ecfdfda8836ac"
+        "sha-256:bae8080c79988f4b046acdd37d9df95a3b144074e83bf35af49ffb5f13187075"
       ]
     },
     {
@@ -2501,7 +2501,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:267c68d3093deebd200358e2cdf0ddbf6dfb3dc6c72cef67971405b651b453bc"
+        "sha-256:cf67497fae00bb2f2f355ad941b75f4d2f78e3b849f697353e2a7cefce6ec5e8"
       ]
     },
     {
@@ -2512,7 +2512,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:9cd658e2ac110697ef8128b6f295641d39d25e9a7c53a98f901ecfdfda8836ac"
+        "sha-256:bae8080c79988f4b046acdd37d9df95a3b144074e83bf35af49ffb5f13187075"
       ]
     }
   ],

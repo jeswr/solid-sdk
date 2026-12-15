@@ -82,8 +82,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
+    "core": "scripted",
+    "statement": "sha-256:148402cedcaafd5811a8dfce4a3a2b5d47b67c4f6f63896bc3130048add48838"
   },
   "standIns": [
     {
@@ -371,7 +372,7 @@
       "caption": "The propose message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e1ac037bc3fe2b870fb2acf51740dfec458294177ed1ed9e611e3ee77880ac68"
+        "sha-256:29865cec6057a333e2662d76781b81c1c2c0df2584f36846e8227031a2618250"
       ]
     },
     {
@@ -819,7 +820,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:82465fcaa8563c7f21beb01b64255bc9a65354db4a3156635078747627a9d5a1"
+        "sha-256:2522a146da475e926eaed0166bd658f6255819ceec78b41b0cf836e8e8677448"
       ]
     },
     {
@@ -1089,7 +1090,7 @@
       "caption": "The propose message goes to The letting agency’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:efaa683b75dc4187cbe63b3f839bec3f950f26d2467c53974d52846c55f629de"
+        "sha-256:f2032a8d8465e4b90374acaa3aa8f6baf25f987ab552889a5c85f01f35691508"
       ]
     },
     {
@@ -1551,7 +1552,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:83a15df4fb4b7582d53d54175b30ec6fb95da8444c03af97605e5d7c84bfcd21"
+        "sha-256:217205240d55cac1ab9bc041f3e842dd1b1ca6ca23caf461708e8d8231654051"
       ]
     },
     {
@@ -1821,7 +1822,7 @@
       "caption": "The propose message goes to The tenant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:53e0b3845670e7da8651dc2d16a11ca13ed9eedf34ba96a0008a95f7e2e21d90"
+        "sha-256:761a8d96178fd7d4acc1db9c7470387c083272da9721e99d39908a8e8b0b67a9"
       ]
     },
     {
@@ -2283,7 +2284,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9469482e1c30e4bc7c30dafa1d851f477dfae78ccd4e4636781f6763486a4af0"
+        "sha-256:ab0a83c98d82b6e023dc6cdb20db58facbe0254522c419346858c1a506c07c8b"
       ]
     },
     {
@@ -2543,7 +2544,7 @@
       "caption": "The round limit stops the message before release.",
       "gateRun": 2,
       "linked": [
-        "sha-256:46dc69947d9b8b6cce4b99e1cdc6f177cf0d81d752cd882cc693fde39f988b4f"
+        "sha-256:c9235473777d802b0599348e2a7b790a78eb70a7df4e09339decdf8659c61fe4"
       ]
     }
   ],

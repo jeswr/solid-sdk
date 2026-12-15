@@ -408,7 +408,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:869d06b26b91eebc1f0372347fe3c38f5e9ecbad7b920eaf885989ca9e0a25fa"
   },
@@ -580,7 +580,7 @@
       "caption": "The fictional address register's contact address statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b7a9d01e8670478e538d0d92e30d780438b1695f3d824701c402bffbebd2fd34"
+        "sha-256:d688a6a355595b157c6542113a5208a204b8536262149c622c32173287eb4a2c"
       ]
     },
     {
@@ -606,7 +606,7 @@
       },
       "caption": "The fictional address register's contact address statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:387a08809c41193e6d94adc2c4f100e25bc21151db0fdb2c2d76e12811b42ea7"
+        "sha-256:99b32908c7435ffefc2dcf468099a499a5f84f4541e342b04c2e9d924406e18e"
       ]
     },
     {
@@ -648,7 +648,7 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The person's mandate covers this action.",
+      "caption": "The person's mandate covers this action, with approval.",
       "gateRun": 1
     },
     {
@@ -815,7 +815,7 @@
       "caption": "The gate holds the action and asks The person.",
       "gateRun": 1,
       "linked": [
-        "sha-256:eda3ce3e304437f6ea5d68e8635f59f4bd9542a65a26f0937232c2db3423ac72"
+        "sha-256:8d09fdc6469f46244be99516f781ad24535a17118b8091fa84b2be2006a8f093"
       ]
     },
     {

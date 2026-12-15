@@ -66,7 +66,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:de428cab39b7acf5284b6537caac9b0561c90a3aabab1f1ffdc5d5ff4fb79c56"
   },
@@ -242,7 +242,7 @@
       "caption": "The subscription service's subscription control statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5132e466c43d1fb73695ce55dc6c657c939627f37aa79fde54085035a066acd3"
+        "sha-256:840fb850516f5d737d7bd3874bd7d0c01451cd30cb511eaa8c1463779b970e3f"
       ]
     },
     {
@@ -268,7 +268,7 @@
       },
       "caption": "The subscription service's subscription control statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:f4bc5f43ede33c30cebe9d6ba3390be11888f6e90dad276fedbb95e482433737"
+        "sha-256:da55477b15ecc6fececc056fda057ebb5d5d3ae149964372b847ac1bd5523942"
       ]
     },
     {
@@ -538,7 +538,7 @@
       "caption": "The invoke message goes to The subscriber’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:32f48b6defe72735c5cd25339a0a374ee5ae090ce9c8d2b798603c9a009e6c57"
+        "sha-256:286c31e2133a56bd35d3e28bda22241cd8f87f85e65241d3623776f2b2c39f88"
       ]
     },
     {
@@ -956,7 +956,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f8fecc3f7a43afb27b3fb11a23fb3ceebfc777d17aa850419009184ce85c7b88"
+        "sha-256:92443a9d74a8b90a22146088d0fb901c6e9104aa5614a29f36aecf2bb38a82e4"
       ]
     },
     {
@@ -1291,7 +1291,7 @@
       "caption": "The invoke message goes to The subscription service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:85c820988f61c6506ff15c3634f9f487b672a82bbac5adfe0a1899036227daab"
+        "sha-256:d30cd08aa16bf893c051947e6522d6889d276c6df4014ab8d957f88d1daf7cc5"
       ]
     },
     {
@@ -1866,7 +1866,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f7611e1cd2cbc77f8b04afbd5130fcea2f11546a2967d8a2a668cf3b00f752a3"
+        "sha-256:02b342e1950fc7163468957ceea6b0cfe6bb1ee5aae19b6bd104bd97ab74028b"
       ]
     },
     {
@@ -1892,7 +1892,7 @@
       },
       "caption": "The subscription service's subscription control statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:222c060715d074d800ac3b8a11cbffd274b87b09e76c8986d327fde1494b5cd7"
+        "sha-256:6dda0157b022d4508954ebaa78d13aebcc58e8e1ffdbc0650fae586549df6435"
       ]
     },
     {
@@ -2132,7 +2132,7 @@
       "caption": "The action goes: take the next step in Cancelling a subscription with The subscription service.",
       "gateRun": 2,
       "linked": [
-        "sha-256:894b90c8d02e370475c4d6ec2d818b71c3bc5df0015abbfdaa58ab557d42745b"
+        "sha-256:c7d6bbf60fac6624e66c4d40b731bdc570f8b9fe6dfe1b378bde289d72110a41"
       ]
     }
   ],

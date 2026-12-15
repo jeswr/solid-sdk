@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6.2 Sol (Brief 60-36d)",
+  "x-authored-by": "Codex GPT-6",
   "schema": "agent-trace/0.1",
   "useCase": "mortgage-in-principle",
   "path": {
@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "0b3c17c1b767428113aba3b6d9806e407a2784b1",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:81e34bf97fb85af4cd583e9d4d3f228aa38ee55e09e68795940244a1c2336919"
   },
@@ -321,7 +321,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5cffbb6da78e425a335a1d445ebb1cc43b42ed1c442b9beab11352fa09c30c21"
+        "sha-256:0abd100a7ef5dfdae37231e9b977ab2f79f68c3a2090b215d1a562c2a57b0dc9"
       ]
     },
     {
@@ -646,7 +646,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a98f12684100323c0430889013451414961b0ccdfb24534fe0a0c725a85f8f09"
+        "sha-256:443f872ad22e1eef765d4c74982ca53248ffa30630cb5627298018ad62bae213"
       ]
     },
     {
@@ -858,7 +858,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:69e31adcb08286f6f72b91bf52d2bfbf8b1b084de9652895e30b3bbce10e065d"
+        "sha-256:a50870dd940ca913828dd8cdeee8b05d3ea04840325acf0d4296d0a364dc25b3"
       ]
     },
     {
@@ -2003,7 +2003,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:138d15c9e71f09d2b35626f359fc017a39a27a2e7b55890ec416195d17124502"
+        "sha-256:a7ea1c3661204721389f20cf05d1e767ce54bf74516a2a731030e8f2b9551734"
       ]
     },
     {
@@ -2294,7 +2294,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3c815821a1f0273d6ad93f4197f45a7d5f9799035be8ea5b2a196fcc83a3acd3"
+        "sha-256:f2a2c40ae02d97d5ccde388fb3dc396d9134f22902228d6371575e5f83829d4c"
       ]
     },
     {
@@ -2634,7 +2634,7 @@
         }
       ],
       "linked": [
-        "sha-256:1de78b89dd947cd62348e531da970eb68e1cf5f37cd152a2b2ab690cfc1192e5"
+        "sha-256:75d5db22213466559f146c9bd7eb4ff6630516c15a1ad463d070e5ba0b30ae20"
       ]
     },
     {
@@ -2866,7 +2866,7 @@
       "caption": "The unsupported message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:86b05ddfc53108b0b7f81d44ab71f7055870b20786147347978ca73bd4f9dffa"
+        "sha-256:bedd1716ec9f5b9dd3aff8b8d86202342d9144984a35ec358d89a93749b172ca"
       ]
     },
     {

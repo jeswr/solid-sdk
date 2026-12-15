@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6.2 Sol (Brief 60-36d)",
+  "x-authored-by": "Codex GPT-6",
   "schema": "agent-trace/0.1",
   "useCase": "mortgage-in-principle",
   "path": "main",
@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "0b3c17c1b767428113aba3b6d9806e407a2784b1",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:c67617dd4e70b749ee20e4eb73f687fce61dc20bf13451da73c38d7218bead99"
   },
@@ -368,7 +368,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:57ada2bdaca910a5c610a55a3bf2d3033c3e33c3ab3bb82f2973350ace478fb1"
+        "sha-256:379e885983d98dc0fdab3e42f56b3b39b5f5584292c329dfae1486eaf644baea"
       ]
     },
     {
@@ -811,7 +811,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5a6c972a6c5b22e3fb32d7a6dbfc123ba789135f5fbd629be7bebfc74ce7d726"
+        "sha-256:28b16d8097a589291552b690897f154db4fce9f08d4089bce198c150e8afb636"
       ]
     },
     {

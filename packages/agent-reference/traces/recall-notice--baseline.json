@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:33bc2e79c924891b875f3e6ea2acad2a6a2cabd6fa9515f30850e509d14c4190"
   },
@@ -250,7 +250,7 @@
       "caption": "The manufacturer's product recall statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e83aebf0ce25941601beb7d1b53463fc4f57e4513c268e37af28d6b3fbbe2b1b"
+        "sha-256:4749cbbf307337b18621155bb1e61ef02b919d1c7c6325ecbadf67fbba2cfe1e"
       ]
     },
     {
@@ -276,7 +276,7 @@
       },
       "caption": "The manufacturer's product recall statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9ed6cdaef443e0f1f4b54829d4d4735d86299743c18ec97709403a0f95b294fb"
+        "sha-256:4cf50475d7fff88dfe2f8378dabec7c5588628012d8bc20a78110af7b653aee6"
       ]
     },
     {
@@ -546,7 +546,7 @@
       "caption": "The invoke message goes to The manufacturer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:93b856f65a0a9c6a0bf4602dea26aa853052383caa91cbd580749763dec88ffb"
+        "sha-256:797f28b90bc51361fc5e96b3e1c0eb059c21d1037f2d100db8fcdc0fcd9989d7"
       ]
     },
     {
@@ -962,7 +962,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:63778d39d255bfd3ab971518ea385a5cc2ce966c83f345c924257b376c7fb9bb"
+        "sha-256:2c87a8c2dc70518a34c74a6ec30d8db70d08ca00f2c3922b60c609dd85155f05"
       ]
     },
     {
@@ -1297,7 +1297,7 @@
       "caption": "The invoke message goes to The product owner’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b181f15fa9a31292c93dc85b89306b5624713fc8233604dee960486d8ab76033"
+        "sha-256:fd70a80dd31a9735dcd4f9b50831805b02246ad0162c03240ce6939d2e5bef8f"
       ]
     },
     {
@@ -1872,7 +1872,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:010c5e1398fca8e309cabaa22c691a52a594a91a63aaedf1bf7ad0190ae615cc"
+        "sha-256:d825fa26f30db66e9e52e9ab42c9ceb0c70dd40d53f39e899b6d59bc3efc0a83"
       ]
     },
     {
@@ -1898,7 +1898,7 @@
       },
       "caption": "The manufacturer's product recall statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:144f5327f73fcc8dfb9fa5b129d565fb74df2d3e885d71376a5e3bfe9ba22b0b"
+        "sha-256:c4e35520f45dc094e9a4177134365a6913091d52406e66fa9168be9da8bc96c2"
       ]
     },
     {
@@ -2131,7 +2131,7 @@
       "caption": "The deliver message goes to The manufacturer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:132b817fd276c6208569b9d1f2fdd375ed0a0f2df4ce9332d286543fe57aeba5"
+        "sha-256:2fad54dcaaa7c0f420687555bd789cb82cb112063f43a49da92cd29d1a369892"
       ]
     },
     {
@@ -2509,7 +2509,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:0626361e969bbc14bfe22bf87c8937feb8459d610fe2f5a5659711d3025c7634"
+        "sha-256:a2416684b8a69bd04c7708c58e6bdfdb2d9bbe0c3adcb6f2d0f95b0bb32fb8e2"
       ]
     },
     {
@@ -2520,7 +2520,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:132b817fd276c6208569b9d1f2fdd375ed0a0f2df4ce9332d286543fe57aeba5"
+        "sha-256:2fad54dcaaa7c0f420687555bd789cb82cb112063f43a49da92cd29d1a369892"
       ]
     }
   ],

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6.2 Sol (Brief 60-36d)",
+  "x-authored-by": "Codex GPT-6",
   "schema": "agent-trace/0.1",
   "useCase": "mortgage-in-principle",
   "path": {
@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "0b3c17c1b767428113aba3b6d9806e407a2784b1",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:cc978d5c1b405723f4fa2fb7688d34660edc9a5076f9df90ce26f5602f80d87e"
   },
@@ -321,7 +321,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1d66020cde9210b392b70620695c80584292a78b70f9b78a99f4190629e39f91"
+        "sha-256:a97e660424c62a44f29b42445998ddc1ead6b7766e2e60a14f8bcad0510cf845"
       ]
     },
     {
@@ -646,7 +646,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9f19ad7c7c46858d8ba5896ce38dcbf12775be0a84d984ad335fde80a4773154"
+        "sha-256:cacaae262c171b1b5a711cd26295dca05d2a548aa7ae2a82bab48c2cb684101b"
       ]
     },
     {
@@ -858,7 +858,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:538790280d512953299cc524ab7ce35010d13ba50067c9468f62db8b7f5fcc40"
+        "sha-256:7c7dbeded4c3a2b4be158817236771e720f7d434e4eeb3150ea62cee802646e8"
       ]
     },
     {
@@ -2003,7 +2003,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:829c7ed1154502e4dd3cb6f3a0d1e7f69a46cb118e01c22b9b33b3f07910b4bb"
+        "sha-256:1fcfe7a7a1f9a4c99d25064550c3e08e09c7fd801d625cfa67ea4a4ae2f1ccb4"
       ]
     },
     {
@@ -2294,7 +2294,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5b8580e72fcd8926bd7927f4a0298b99920749aea1b08467a2aef55cb4bbb69f"
+        "sha-256:bb15554738353e1e47f569076996490081dfed26a6df58d1844c745392425124"
       ]
     },
     {
@@ -2638,7 +2638,7 @@
       "caption": "The message is refused (protocol-violation: delivery does not answer an outstanding peer request); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0e7ff0d191a80cd92d65b88e39c9254c8a680b2979bc5e7240c704abe675cb89"
+        "sha-256:07c0786fa6eb74862b34373af373eaf65f7bb110d0c22bb69aca0db47c3e9789"
       ]
     }
   ],

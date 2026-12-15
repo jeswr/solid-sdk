@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:7313e24a404898380867af68f92ffd8118ddbce7a75ddd8361a7aa3a87ceaa51"
   },
@@ -245,7 +245,7 @@
       "caption": "The clinician's health diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6fb3951614a513937db55c9231209031f0058ab3d79c06b09f78613fc29f8551"
+        "sha-256:86350d5c13274548426d0081227bc6e9b937580370505865cc82c283386f387d"
       ]
     },
     {
@@ -271,7 +271,7 @@
       },
       "caption": "The clinician's health diagnosis statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:f77aa175cd68f0d1b49a9a161bdf348a4f8055cd460dfee210b128171fe212b2"
+        "sha-256:18065e5a87036effb386d8679dd8cca4ce2b7a608df4518811da5a279a711d96"
       ]
     },
     {
@@ -541,7 +541,7 @@
       "caption": "The invoke message goes to The employee’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d7781051bde2ca3c7f79801272a6aaca60cb66eaecc3da6507b594821cf8980c"
+        "sha-256:fdc13b72319e4f424445afd3ac3feafa6188c0e49d9f3a784d5236bbd8691a27"
       ]
     },
     {
@@ -957,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a7910f637b217fca4a84d33a80aeaa9dfc524d7b3fa302e3db63ad3585381f75"
+        "sha-256:98a7fdcc2102919d7e381228eb7c9453cbee8f031f67703444523f1b4a88a5fb"
       ]
     },
     {
@@ -1188,7 +1188,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:465be7f5b1fd4789432da4bd7699f316462399d521c9b540f887f84659be002a"
+        "sha-256:14b56509b200b6568dc46001ceeec082d659555024028d32bef1734acc1740d2"
       ]
     }
   ],

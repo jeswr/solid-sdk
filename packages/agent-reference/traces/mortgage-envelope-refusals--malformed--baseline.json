@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "3ea647f71129752da0179ea4aa653cc897624f26",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:fb6b8810aee937782da4e8f295365c9c9df58dc28cb0ff465b2c462ff24e282f"
   },
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b52b717fd3394e7c753a5aaa55c2d6d50922f0851b029acf40363dc4ed5ee8ff"
+        "sha-256:0d746df4f7a5e5d61e9280c1b8cf897929ae01c8f93f415853145d28c23fd33a"
       ]
     },
     {
@@ -558,12 +558,12 @@
       "kind": "decision",
       "verdict": "fail",
       "outcome": "refuse",
-      "messageId": "sha-256:044417815927eeaac54146cda3c00bfe22d630844bbb045e94ba22052aaa918d",
+      "messageId": "urn:awp:message:sha-256:712348ef2b3beb0951777e28a06edf591f68b74bb916223948ecd0b7de9cc5f4",
       "reason": "malformed",
       "caption": "The message is refused (malformed: invalid-rdf-document); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d8ed1cae22553d4641032c384a8b32a46f48d929db9e31e526d4d11494f0ffe4"
+        "sha-256:fbaaa1048a289ab529175efae6333a3f91abd138bd18865a16dca6c8921b12b0"
       ]
     }
   ],

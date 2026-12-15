@@ -83,7 +83,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:215bed2460f98378407ada1614c69cb78da3f668070e8f166a738fd311a240a5"
   },
@@ -263,7 +263,7 @@
       "caption": "The fictional vehicle register's vehicle keeper statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:42d3a2ce884164cf2faf392fac79141a4ba11b315280e066642830167f6e96fb"
+        "sha-256:9a4823fa25eeaf0d3ccd00e1a827299c346fbec61db33c3727efb353b955fcca"
       ]
     },
     {
@@ -289,7 +289,7 @@
       },
       "caption": "The fictional vehicle register's vehicle keeper statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:60bbce157ce6a5408ec6e4843b426426e97981b539bb665d7ef27139baee97de"
+        "sha-256:a87bd3651c34e3ac56fb4729ee0f0b55f86bb476e89e3b4654c893b6cd2d3343"
       ]
     },
     {
@@ -671,7 +671,7 @@
       "caption": "The action goes: take the next step in Selling a used car to a stranger with The seller.",
       "gateRun": 1,
       "linked": [
-        "sha-256:968a147943cac391e21b58456b71ed22cbb2dcd49e4faa09702df3ea9096751d"
+        "sha-256:703a6c4ad8e60be848e7bd55935e1daf2f4ca0e0ebb912be16e023fc19c4e6aa"
       ]
     }
   ],

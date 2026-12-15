@@ -78,7 +78,7 @@
     }
   ],
   "generated": {
-    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:73f8a6f8e5e577726a28a996cd32d0df6b5912c2c5f892e2f28dff9d55b57c80"
   },
@@ -254,7 +254,7 @@
       "caption": "The professional register's organization role statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:172a2d8fc22b0279ff4113d101007019eaf383134b869a4f6195b52b77a5a3e7"
+        "sha-256:510c05cc5534e2a90b2c9c8b98fc4866c9a4be44104d5a420aee5bf98418b68a"
       ]
     },
     {
@@ -501,7 +501,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:84cc4ca0b0a951056062179e2f3fe30f9bffa9bde2a818e6a195784d2343bd2e"
+        "sha-256:375c8beacfe9b7a626562710a87c780702ce290379309b7febc49dc691ab13dd"
       ]
     },
     {
@@ -1040,7 +1040,7 @@
       "caption": "The invoke message goes to The specialist clinic’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c2ebc650a511c0cce2f5df921071696d4a47d92e7fe3b82e236ddf34dae2f754"
+        "sha-256:fb5fea4568d483be1c2d60d83248bb151705ce46fe402a04ce6a49e09d17af5c"
       ]
     },
     {
@@ -1480,7 +1480,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ae9bdad8fd6bed46a6567b84f33f07f86b8b56ddb9e6716d5503ea8aabecbf3c"
+        "sha-256:f3cc80c2cdd37abfd17cd6f7ad674f2ec54c9b8b786df3b2fde7bb8fa6b8c8f8"
       ]
     },
     {
@@ -1644,7 +1644,7 @@
       "caption": "The local record holder's referral history statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b4444bb7b3647d77c14fd7e5f2274026274f7deaa30ec9ab028c59791a8eb007"
+        "sha-256:1d07e8663d91d640d62bc29f927b3de1ae7c92738bbcdfeb0336a603e814ce5f"
       ]
     },
     {
@@ -1681,7 +1681,7 @@
       "kind": "record",
       "caption": "23 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:f19c73368fb3f725c05c719a0c782999e75175eceb3c0000dba7095acd44f13a"
+        "sha-256:0a4bb399d4bb732a00bbce014108b2a67820edea46cf63f769d542ad2dd596d5"
       ]
     }
   ],

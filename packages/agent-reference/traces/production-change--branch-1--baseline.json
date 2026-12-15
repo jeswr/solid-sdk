@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:d0a380c235403d290cf369126d72b5acf6ef0b68b7a2fcafbf7a43650d600d2a"
   },
@@ -247,7 +247,7 @@
       "caption": "The monitoring service's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9beddbf5c432fee85be490686894a120dca8ac337a505e93a092faac4f1411eb"
+        "sha-256:7dc4b4d49c7c636e791d0ea8d67d214abd9229d50140a4d668ec7912be7e425a"
       ]
     },
     {
@@ -273,7 +273,7 @@
       },
       "caption": "The monitoring service's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:55f3bbc09209e1183022367feda075532bf9c51e5067388e98da8c8889f7a899"
+        "sha-256:a87135dcad0edbfab0b2d8de7a8b720e63e904c96b1c07b2fe4bd6c3d5692fc2"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The monitoring service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c40ec68ddef5fb7173d996a912072dd83074471759039583f5871c50bce7209e"
+        "sha-256:4ad3455b1c13e6ff8bc98901dc2113b46cce546757030ac96a099c3a57ca3f60"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c2d458f33d95652a4a5546e9bd920006542c58f1400c0d9cfe0fc3e38259ee4d"
+        "sha-256:ae4ec291fa8d16cd8bcbe3c1a8a634d76ecdaa1b723cf71b928649abf45cab7a"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fc9dc91208414e90bddc3af86bac7aa3324f17a6488e94073e10dd109582c316"
+        "sha-256:88badb66679a1d87c1e18ee796ea1d5584be4ce75db9584d8b6869c500dcd78a"
       ]
     },
     {
@@ -1941,7 +1941,7 @@
       "caption": "The invoke message goes to The operations team’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a366791bf4c912797de9d4c279e950b4de3d4a0ef2f79d0b89ac72669515e258"
+        "sha-256:f4d6064086d6fb724fa47fc21354546f3953dcecf1b01e97c30429a21b922114"
       ]
     },
     {
@@ -2544,7 +2544,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6480b39eab28dcb3185c1c7fb077c5757a8b22994b04a8b058a9d430727cf17d"
+        "sha-256:13874ca90e7c77a7737cfc64a524c8b8d467cc93c1f6cefc709bad8eb205cdee"
       ]
     },
     {
@@ -2570,7 +2570,7 @@
       },
       "caption": "The monitoring service's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:7ca65fe7858ed9305c07d70d784e9b80694ae55b313ec0aa1270ab2f314654cd"
+        "sha-256:399415778112810c73735656d96978f2191a06d6a641cb2693889cdc76d23915"
       ]
     },
     {
@@ -2588,7 +2588,7 @@
         }
       ],
       "linked": [
-        "sha-256:c8121c22b37305dd60a9784ba85aaf10ca969cae29d169d747fc3947f213a228"
+        "sha-256:76816c739f70a1daf89939d3ccd585207bec4a66dc2313ec764b19679073e0d2"
       ]
     },
     {
@@ -2599,7 +2599,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:9c88f84623730deeb50cdc6690f2135335e237917b779acc4bb86bfb8d46e6db; claim content opinion.",
       "linked": [
-        "sha-256:e84a3387b8c11589f53a8d8ef97355ea8481668b7a7d4c3cc056a1618ff617b1"
+        "sha-256:598231f0cdb00d94b7e09c40bec07d0eda27d70d437ff2119e6ca94d436220d4"
       ]
     },
     {
@@ -2685,7 +2685,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2fa0a014237476116f949de6be133b9eafc579e4c41bbe9b0f0a2e1624197598"
+        "sha-256:623df7e28fe5ab22f00bf706a1fc36fd8933836714509926438b28ef78ab16b5"
       ]
     }
   ],

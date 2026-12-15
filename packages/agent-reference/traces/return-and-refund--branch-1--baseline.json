@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:2f037929bc5cc65da72e086494f3730c89351303ce4f470bfa2a8687c5d21376"
   },
@@ -250,7 +250,7 @@
       "caption": "The merchant's merchant receipt statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:28111a8b7801b092809c0789306471e301e0e6ee95da77fc7c0c5885a35c5246"
+        "sha-256:80e80cf80b28b4c9dd39acb966ad424ef92c600e0e9c848c7b9b430961497278"
       ]
     },
     {
@@ -276,7 +276,7 @@
       },
       "caption": "The merchant's merchant receipt statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:34e96c4dbe819ac8dae7b186c081a54a4b19ebda836edbede5232d05af4779e5"
+        "sha-256:6a5f34018fa6b3a1bdc645191c6f17a00d9a36215325611403127ac1a091fda6"
       ]
     },
     {
@@ -440,7 +440,7 @@
       "caption": "The customer's unstructured content statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1823d39b40358807054f8823e846506654cc4ca35e6c1c8a8496443ba2575bd2"
+        "sha-256:c394bc1301e5a322ce81fcce451dd4fcbad05ca36eb87f11b42b8cdfee0e3b90"
       ]
     },
     {
@@ -466,7 +466,7 @@
       },
       "caption": "The customer's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2e3ada4dc572ef6a16a87ab0d05dc9032fa7c4a3996bc42408a5c889fcec6aff"
+        "sha-256:01a4b24952ca0ad0a4e2e4bb4dbf97d81ea3e9e4a37ae89b58a041f41802edc6"
       ]
     },
     {
@@ -736,7 +736,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1dae6cada138d886a528d8240cbddfd70e95a1b3c35ab59fbb63a9ae15c70456"
+        "sha-256:a71a5109191e322fcaf24643efc4cd7552975984b2b42469fb726b514b5fee45"
       ]
     },
     {
@@ -1152,7 +1152,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:5ba810d16a5574d603507f507813320e8dc2c145c05c4fdaebee2b73bc932219"
+        "sha-256:6d75d97a8a0f57390ce496e0f36df38af282c81180b7b1b12d301119be7df5f1"
       ]
     },
     {
@@ -1712,7 +1712,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:27fd45f0c68b9643f4c09835d441230b9287a2ab0907dbfce826423a2ba44efe"
+        "sha-256:b1590dbb16ce0be44490ec0d130a36e1dabebda5563d3550d68833de7a064de1"
       ]
     },
     {
@@ -2388,7 +2388,7 @@
       "caption": "The invoke message goes to The merchant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:013ec28155be3d27f8e369a2bacdd53ce9b039c82b9bdb150bff23f84ac80f32"
+        "sha-256:a03ec1aadfd5e70bfa419789fca69539ec73092736c6ec2d3dcdbf44a1c1b649"
       ]
     },
     {
@@ -3347,7 +3347,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7dc4e0c25ce8b7217baeba212af12a7cd079f5cda01b76d7d638f42fdd5d6dd3"
+        "sha-256:78ea326090589a500c5e42b2bfaf8aba6c35ccf666fd4bff0292dd16a1ed5d12"
       ]
     },
     {
@@ -3373,7 +3373,7 @@
       },
       "caption": "The merchant's merchant receipt statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d9f21c254e741aafbfee6642e7d53c3ec4974d00fb1b9fc8ae7904b09c44440e"
+        "sha-256:26ff8cfa6c2f0f0f465761f7cd275c91d8568ac9fef968c8b7ecc92a60fed9f6"
       ]
     },
     {
@@ -3399,7 +3399,7 @@
       },
       "caption": "The customer's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:4d9f52ba5522c499e1248774162ca6ec7ef959a7a603285d5b13d3ac8414dda0"
+        "sha-256:69c2d9b6c8540853f1ba444e6f8673427e14a735406e48bc6fc15012655dfca2"
       ]
     },
     {
@@ -3417,7 +3417,7 @@
         }
       ],
       "linked": [
-        "sha-256:53dfaf8921bcb8284602d171dce461ce9453d58ed0c4bc6107c0dc1eb219f6c5"
+        "sha-256:3fe57fe43a102f11fddf6cee1a4d069612d3138389dd884e4aa065fef36b66ca"
       ]
     },
     {
@@ -3491,7 +3491,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 2,
       "linked": [
-        "sha-256:201494b74b72714da76f005b439f212e679310885f071c08fd561f1c635d8407"
+        "sha-256:82cafec83290b2a65cd24654f1a9c14e3fa831a2c80914eae8210d9be6db369c"
       ]
     }
   ],

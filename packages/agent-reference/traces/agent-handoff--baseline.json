@@ -74,7 +74,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:0296940a492cb0e8fe8b51f82572b0faddddf801494a48fb4970e94eb86b659f"
   },
@@ -246,7 +246,7 @@
       "caption": "A taxpayer's delivery address statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:222641dc7e4f878872c0fce52b06817acf0cd39f64054d5358b4f577c9dd71ac"
+        "sha-256:1e65e44baf070eeb058fdb497663ef78ea7d19ebb8d3cc7d963adb27bdf7263e"
       ]
     },
     {
@@ -272,7 +272,7 @@
       },
       "caption": "A taxpayer's delivery address statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d41afee9878a77b005dd5b554fdb23f51802bfdcf06959a2f7bd544218827ee3"
+        "sha-256:3e6ab72a0329cd44ad8d4806672eea902a91642492c2314a7e98ae8ebe85de86"
       ]
     },
     {
@@ -607,7 +607,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9fa6fab601673a208c6d136e503dbb339f16c8719fb2bc208d9bcb768da98d49"
+        "sha-256:86ca4cb9dec4466701c833380a84b48fabcb7d94146fe5572e9fbf2c27269680"
       ]
     },
     {
@@ -1248,7 +1248,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:95ebe990a1b1499a64560576368a37a10b8ec82d0da5f87f107b20054e200336"
+        "sha-256:97254f08eb0b68531c2342f23d26a0a49d65acffec3b8c726c27ee7483328740"
       ]
     },
     {
@@ -1274,7 +1274,7 @@
       },
       "caption": "A taxpayer's delivery address statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:5cac7d018b27998dad79ed976c930354398e813d6aa99cef3d5402f709c4a651"
+        "sha-256:98518af9887b47c9cf0b6af8718db3598e41a5a7c10e8e98880910d6841faeb8"
       ]
     }
   ],

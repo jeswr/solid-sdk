@@ -110,9 +110,9 @@
     }
   ],
   "generated": {
-    "commit": "3ea647f71129752da0179ea4aa653cc897624f26",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
-    "statement": "sha-256:836af865892006b1e06a37df135edee493eb3d8a1b872e6195c91677ffe775f8"
+    "statement": "sha-256:4947b09978a6be6211810fe144e2a0cc7a24604fe3314d0c87ca734bd467cf36"
   },
   "standIns": [
     {
@@ -286,7 +286,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5e18870952ed81f2807d2bef042967270ec8f724c1d6cb21f9662ed41228a120"
+        "sha-256:0094aca391544207653162a661349967a76533bc6bce1766c847ec6348db3f09"
       ]
     },
     {
@@ -312,7 +312,7 @@
       },
       "caption": "Mossbridge Payment Desk's payee account statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:f353185a34664ca84d63f3494bcb7f08c4a654d9981d3cb6d3d2f027122480f0"
+        "sha-256:8ae667c00e5be445e77f8ae9859c63635f103dc845d5e4d3bd8fdb7243471867"
       ]
     },
     {
@@ -724,7 +724,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:8293c7a4545196aa90638225abf7fa1cc899003132fd2869b9e092e0d65e025d"
+        "sha-256:f541916155dbf1d3526c7a70b08c54a7cd9f4714da1144c8b179fdf36b738d24"
       ]
     },
     {
@@ -1790,7 +1790,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:16975092ca0bfd6195b0b50859c702ceac9cabef75e9009ee1e0ae3675e40c4d"
+        "sha-256:fcb898df9a1b8bcebbf03ac5eeb70a8dd7f7946379d937a6a7a37b805d4c8d93"
       ]
     },
     {
@@ -2012,7 +2012,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bb10e63268b9f0fb8264326d2aad306f45756bc60d7b6f3de69d1bb27fe39e53"
+        "sha-256:44ba1d509ab55b77be159313e2753a0d3755db498c1dfe733abb57495286f0e4"
       ]
     },
     {
@@ -2288,7 +2288,7 @@
       "caption": "The accept message goes to Bracken Lantern Valuations’ agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f39793568bb001f6abb13f9bd2b52e15cbbcd1b665e81bde50a83559d3b90a52"
+        "sha-256:c8c9d571c95d1bef50532ad642d5de0c11dea21123547244534eee608a3f0b12"
       ]
     },
     {
@@ -2722,7 +2722,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c153cdb30c4f6491d13168b38e5009dd8a3da55eab0aef00d38e6264c61219bb"
+        "sha-256:738e3d407b551a005208526ebf8fac95367a8c233441217e908ca3219e2fc5be"
       ]
     },
     {
@@ -2955,7 +2955,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:50c6e241cd4692dfd6796ce973bb8d684f0527fd0c69c378089aaec43298d3c2"
+        "sha-256:009c2fe83c8387b5bfdfd0f3857348bcb9a03926122cd58259d9547a91f90118"
       ]
     },
     {
@@ -3307,7 +3307,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:282432632a266d9aea55d191078c3182ed67015052459f0b52e83547cd0d3711"
+        "sha-256:a02202f75e949c8da671dace68ee0da5d25c866d49674028d3c2d5c42a89f352"
       ]
     },
     {
@@ -3684,7 +3684,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:641d7b888cb4689409c211a757c5143220be2b98d8f694310bc45428c6a01f58"
+        "sha-256:446f55454f75a901e6ef967a52c20ce279a0d20e83622a67149170dd364e1116"
       ]
     },
     {
@@ -4412,7 +4412,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:0daa52a872c3e94b7844c87fab7088aa6f21bf187568c67a85cc21c0ed6f5d94"
+        "sha-256:c293db9e5232b2f9ee58b9b732f92b4a1f68de938893ea2b58460e2e2405b748"
       ]
     },
     {
@@ -4457,7 +4457,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:e43fe5e31ba796560af86d3d4424b3a65006a76687a51a86c5a3afdb9b67698e"
+        "sha-256:914ba8aaec904bb28818fc95c08ae87c79d4d61b83a3028bf11fd280f7802aa2"
       ]
     },
     {
@@ -4589,7 +4589,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:a452264fcfad96672aa3c7cdc1faa69848b29f71d82d666efc7eb34f292878ba"
+        "sha-256:5180a043e818e102fbb514e0d30a652c5b1996ceaaa253a62d4fc370e383fe1b"
       ]
     }
   ],

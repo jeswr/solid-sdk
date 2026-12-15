@@ -98,7 +98,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:f953f9e9db0f3a27a44d020fad3753e89f1fca36e971ce0e44e6e30d9fc25553"
   },
@@ -278,7 +278,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f1a426282c0890229b0352d0d816d9c28789e20dba6114cf9b8f8aa8f023c953"
+        "sha-256:4132136fb42d4944bbd93f0d018e0dfbb5c5b216ffd6b5a756d6164ca9f151c5"
       ]
     },
     {
@@ -304,7 +304,7 @@
       },
       "caption": "The supplier’s bank's bank account owner statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:dfb90dcd0cebef08213df26aea5527b630e4903632482c4fa0d836b9a30d830d"
+        "sha-256:d4a0676846131949cb5202ac19eeb728867c93082b60541aaf623eee5cf44ab6"
       ]
     },
     {
@@ -465,7 +465,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:00bbcdc1e4a465b4547b36de8777c96af1e5cfa0fe60bcc432f12ce3c59f3889"
+        "sha-256:6d5fcbb8370c3d5b5ef2c96fed86e61f20e11a2a1bdfe571177ad46febedf568"
       ]
     },
     {
@@ -487,7 +487,7 @@
       },
       "caption": "The staff directory's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9967a6bb0bc610d19988ddde0f7968c4819401ac947a744e84d7e9f3662be34b"
+        "sha-256:f0b943af0bfe8e513e54110136daaf5c86b886a99d0fb9efbfcc5d0c1fe9e766"
       ]
     },
     {
@@ -648,7 +648,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:273923efe95288e0561ea2f675859d3707bd1262917f57eb22f248509c54a741"
+        "sha-256:a7339720dc51e1ec0408e89a478ad1061df2ebbb8c286a1213b676c546b14452"
       ]
     },
     {
@@ -670,7 +670,7 @@
       },
       "caption": "The staff directory's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:7e338974b4b4448a960f604e176900af19d21cfc5f7830c6cd041c1ac1cb40d4"
+        "sha-256:a7905bb023ac9ae30ba93d02ec74da97b53f2359cf845a92a6f514396e33e875"
       ]
     },
     {
@@ -831,7 +831,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:5b146cc57fb336e91f84c879aafa2059b18749b9df9b7bc2e664ac7a4219567c"
+        "sha-256:5830424f4284b6f2d4237f930e4caac35ecd6a6b2476c1372dc82d6603577243"
       ]
     },
     {
@@ -853,7 +853,7 @@
       },
       "caption": "The staff directory's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:e1c36006bf68fd6d9c49b11e6e0c33c3773ad1110d1a7f8979096a6a1d940d60"
+        "sha-256:3bf58302a3b4fc821e5222f28ee269926e7b613ad6b5e4251be6b6b10b4c50c5"
       ]
     },
     {
@@ -1069,7 +1069,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:be7798ca2588f29e99775e1e91b859846f1f8a7bd5d9f4992463189b44a12ff8"
+        "sha-256:517a319bc76f8434955d7a78cc5dbf702a9c5180bc30d1327352dcdd0154f23e"
       ]
     },
     {
@@ -1291,7 +1291,7 @@
       "caption": "The separation of duties requirement is not met.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6dc711b1a079616329410721afda0e1740fe610875a313601a66ce7b7db0aa8c"
+        "sha-256:e4aa73f624ee5a194d0e139431fe6cad76ccd4b3117728e4a6530b0ad92f29a5"
       ]
     }
   ],

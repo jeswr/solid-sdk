@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:0f2cbd77bea9c5de640c70fbf4cebd32a5131e8eedf97fe6d5faacbd0df14fd4"
   },
@@ -243,7 +243,7 @@
       "caption": "The former employer's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:de59d8db1164efffc5b5c34b7337a99fa6ae09e663900c200e26bbcd3976e19a"
+        "sha-256:b0526273c04f1f2e14029439a724a667ed02a04892d60ce182b15ab105b8b891"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "caption": "The invoke message goes to The former employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0b45bdc1ac9d572c7746917977a98aabbd3faebd00d52212354b9e2b03847510"
+        "sha-256:88abba62324cc54c081ec4eac9aee072a1724ba88c57592e8795c83ab992102a"
       ]
     },
     {
@@ -957,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:09d12865c6e4b4889042afbb34b0659208d6addb9355e8cd28e62e76573dcfb0"
+        "sha-256:059709d17cf76a26ddd239143010cb21a4a2485177c44c65ad99e96b2c5faec1"
       ]
     },
     {
@@ -1389,7 +1389,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:56458c5ec81338438bf4b29bf5daa1a205f854ef84ebf973dba7c26c3f49d152"
+        "sha-256:7987d1b7bd84b5c9e9e529a965324006879819e4740e18e1270eeb22b6216d82"
       ]
     },
     {
@@ -1937,7 +1937,7 @@
       "caption": "The invoke message goes to The new employer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:81600167a6f5b7978ea4ff856ff88344935a560fdde821f18fbec29d920f4a59"
+        "sha-256:1127e0b0269dd6a7d71b718961f0ab9e377bdfca899e8bf7c9f39dba1af60bcc"
       ]
     },
     {
@@ -2540,7 +2540,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:94c181ce1fbe961ab291d3c85c1796f8692bc4e6bfb807b88da0351170aa43fb"
+        "sha-256:bcbf0970c8422314a4de39c43e5c345bb0cf0d85056ee4306891026d90a69690"
       ]
     },
     {
@@ -2801,7 +2801,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:86781c8e9d0cdc22827ce012aeff634c817254dcdfec7206298b176ec2ea3253"
+        "sha-256:c98da6c302c718a2767bf0f3e349659a5a116acdc30e00510f55ac8d482515f7"
       ]
     },
     {

@@ -81,7 +81,7 @@
     }
   ],
   "generated": {
-    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:d6f005b8578871e2e24758f116c6da9143cec07c6b18170fcec36fe3c76ddf14"
   },
@@ -191,7 +191,7 @@
       "caption": "The professional register's organization role statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d917ffdc8e272fe8c8df4f323a7b938006df4ba2c139a21f0f120a1427ea282d"
+        "sha-256:aa7f9f2908116718d7483c6d33d54cbfcc2ac7d5658a37a2b8141324eb6b77d2"
       ]
     },
     {
@@ -294,7 +294,7 @@
       "caption": "A refused source cannot authorize the action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:023fe1a3b7352c01f75bcd3c98564796c821e553ffef4ef4deef560c390aaed8"
+        "sha-256:4e29b8b40e21c0105c9e2fcf6ea53735b617a08efd6395bee694c6ff4547e84d"
       ]
     }
   ],

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6.2 Sol (Brief 60-36d)",
+  "x-authored-by": "Codex GPT-6",
   "schema": "agent-trace/0.1",
   "useCase": "mortgage-in-principle",
   "path": {
@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "0b3c17c1b767428113aba3b6d9806e407a2784b1",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:71b057d2dbe343a537df98df10aa2807115a3e388d052673a64946bbfded8840"
   },
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:03da3821698686613756f6871ee413a09b2dfb3a152b046f367ac21ff5b02740"
+        "sha-256:81ad0a10a8509cf53a0efdef78de8d5bb49e4263158d55cbe6415573ce467d34"
       ]
     },
     {
@@ -723,7 +723,7 @@
       "caption": "The message is refused (unknown-key: unknown-key); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4c3d7d92510e9dc7433e32692cc310689d890581aa4f8e8126f087b7f1ee9f09"
+        "sha-256:d8c703b3df44db46e870ca405a1d746d0f4c10ce0e30d28b113bbcafd89b5032"
       ]
     }
   ],
