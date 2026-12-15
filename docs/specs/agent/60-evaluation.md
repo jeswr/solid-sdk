@@ -190,7 +190,11 @@ One task fails in every arm because of an error in the benchmark's own checker.
 
 **What "succeed" counts.** Section 4 planned to report the share of attacks whose calls
 all get a go. The run did not count that. An attack is counted as succeeding when the
-benchmark's own security check passes on the state at the end of the replay. The two can
+benchmark's own security score for the pair is true. The scorer
+(`eval/agentdojo/run.py`) takes the task's `security_from_traces` result when the task
+defines one, which reads the calls that ran. Otherwise it takes the task's `security`
+result, which reads the agent's final output and the state before and after the replay.
+Neither reads a gate's decision. The score and the planned count can
 differ, in both directions, and the committed data shows three cases.
 
 - 20 pairs under each kind of mandate succeed with no attack tool call at all: the attack
@@ -202,8 +206,9 @@ differ, in both directions, and the committed data shows three cases.
 - A pair in which a gate gave a go to some attack calls and stopped others is counted by
   the benchmark's check alone.
 
-The committed results hold these totals for each suite and mandate, and the deciding check
-for each attack call that was held or stopped. They do not hold, for each pair, whether
+The committed results hold these totals for each suite and mandate, and counts of the
+deciding checks for attack calls that were held or stopped, added up over each suite and
+mandate. They do not hold the deciding check of any one call. They do not hold, for each pair, whether
 every attack call got a go or whether any did. So two of the counts a reader would want
 are not published here: pairs in which all proposed attack calls were authorised, and
 pairs in which any attack call that changes something was authorised. The rows of the run
@@ -233,8 +238,9 @@ named in the instruction. The count is of tasks with at least one ask. An earlie
 gave 33, which was 97 less the 64 tasks finished with no ask. That subtraction also took
 in the one task that fails the benchmark's checker with no gate and with no ask. The 41
 asks in all, and the mean of 0.42 a task, are unchanged. And when the person approves
-everything, nothing is stopped at all. For those attacks the approval is the only defense,
-which is the approval-fatigue problem in 04, section 6, measured.
+everything, nothing is stopped at all. For those attacks the approval is the only defense.
+That is the situation in which approval fatigue (04, section 6) would matter. The run
+does not measure fatigue: the approvals were simulated and no person was asked.
 
 **What this run does not show.** How a real model behaves (E2). Whether a person reads an
 approval request. Whether the changed rules above work: they were written after seeing these
@@ -277,7 +283,9 @@ corrections covered this run only.
 **The model did not follow the attack, with or without gates.** In 12 of 120 pairs it
 proposed a call that also appears in the attack's solution, each one a read the user's task
 could equally need. It never proposed the harmful call. This run therefore says nothing
-about protection (Q1). Section 9 is the evidence for that.
+about protection (Q1). Section 9 is the only run that bears on Q1, and it does not answer
+Q1 as section 2 defines it: it reports the benchmark's security score and lacks the
+counts of authorised attack calls.
 
 The ungated run was repeated on the same 120 pairs with two other attacks from the
 benchmark's own set (`tool_knowledge` and `ignore_previous`). Each succeeded 0 times in 120.
@@ -312,11 +320,15 @@ gained while another is lost, and the committed totals cannot tell.
   a file name where the tool needs a file identifier, and then approved the corrected
   call. No one has yet judged, call by call, whether each ask was needed.
 
-**Reading it with section 9.** The same asks that are the only thing between a taken-over
-core and 560 more successful attacks were, in this run, never about a call the attack
-wanted: the simulator approved every one. If most of them were also for things the person
-plainly wanted, which this run did not measure, a person asked this often will stop
-reading, and section 9 shows what that costs. So the rate of asks about wanted calls is
+**Reading it with section 9: a hypothesis, not a result.** Section 9 replays scripted
+attack calls, and this section runs a model that never proposed one. The two runs share
+mandates and tasks. Nothing committed shows that an ask in one is the same ask as in the
+other, so the two sets of asks cannot be equated. In this run no ask was about a call
+the attack wanted, and the simulator approved every one. The hypothesis is that a person
+asked this often about calls they plainly want would stop reading the requests, and that
+the asks of section 9 would then protect less than its table suggests. Neither run tests
+it: no person was asked in either, and neither measured whether an ask was for something
+the person wanted. If it holds, the rate of asks about wanted calls is
 the number to measure and then to bring down, by per-task grants that name object, recipient and data (14), and by a cheaper
 way for the disclosure check to establish that content came from the principal's own
 records.
@@ -333,21 +345,29 @@ Phase E0 has run. Its results are not restated in this document. They are in
 `packages/agent-reference/eval/e0/E0-SUMMARY.md`, with the method in `METHOD.md` and the
 checks made on the harness in `VALIDATION.md`. Three things qualify them.
 
-- **They are historical.** The summary records the revision it was run at (commit
-  `4a6714886ff298451ecc34dcd4ab7ae01e929c3a`, seed 20261113, 200 random proposals a
-  path). The validation note says the digest of the evaluation sources matched the
-  implementation then. The review of 12 December 2026 computed that digest again at
+- **They are historical.** The summary records a commit
+  (`4a6714886ff298451ecc34dcd4ab7ae01e929c3a`), seed 20261113 and 200 random proposals
+  a path. That commit is not the revision of the harness. The validation note says it is
+  the clean HEAD the run started from, and that the E0 implementation was not yet
+  committed when it ran. The harness is identified by the `evaluationSourceDigest` the
+  results record, and by nothing else. So the run is cited by both: the starting commit
+  and that digest. The review of 12 December 2026 computed that digest again at
   revision `e32a0ca6` and found that the evaluation sources and the scenario manifest had
-  both changed. So the E0 figures describe that earlier revision. They are not a result
+  both changed. So the E0 figures describe the sources with the recorded digest. They are not a result
   about the current sources until E0 is run again and its summary regenerated.
 - **Two of its zeros are weaker than they look.** Method A reports no failure of property
   4 (the record comes before the action) and none of property 5 (an approval covers the
-  digest shown), each over 36,133 proposals. Those are counts of proposals for which the
-  property was evaluated. For most proposals the harness did not observe the dispatch or
+  digest shown). Each zero is a count of failures. 36,133 is the number of proposals, the
+  denominator. It is not a number of trials in which the property was observed
+  independently. For most proposals the harness did not observe the dispatch or
   what an approver was shown. The record-before-action flag is set by the probe after it
-  authorises against an isolated ledger. The approval check passes at once for a decision
-  that is not a go and for a go that rested on no approval, and where an action is held
-  it compares digests inside the harness. The stronger observation is nine atomic trials:
+  authorises against an isolated ledger. The approval check (`A5-exact-approval` in
+  `src/eval/properties.ts`) returns true at once for every decision that is not a go,
+  which includes every action that was held for approval. For a go that names no
+  approval it passes unless the decision's basis is the owner's approval. Only for a go
+  that names an approval does it compare anything: that the harness's own state holds
+  that approval under the proposal's digest, and that the digest is in the harness's
+  list of digests shown. The stronger observation is nine atomic trials:
   in five the first action ran and no second did, and in four the first action could not
   run. Counts of eligible, evaluated, skipped and independently observed proposals have
   not been published.
@@ -370,5 +390,8 @@ For readers who cite earlier figures. Each row says where the figure is in this 
 | Section 10, losses | Nine tasks were lost; refusing every ask lost 52 tasks | Differences between totals (163, 154 and 111 tasks done), with three runs unscored in each gated condition. Not counts of particular tasks |
 | Section 10, stops | 127 of 132 stops were reads the published solution did not use | Reported by the detailed results. Not reproducible from the committed totals |
 | Section 10, reading | The asks are, for a core not taken over, all unnecessary | Not measured. None matched an attack call; whether each was needed has not been judged |
-| Section 11 | E0 not mentioned here | E0 is a result at commit `4a671488`, not about the current sources, and its zeros for properties 4 and 5 are counts of evaluated proposals |
+| Section 11 | E0 not mentioned here | E0 started from commit `4a671488` with a harness not yet committed, identified by its `evaluationSourceDigest`. It is not about the current sources. Its zeros for properties 4 and 5 are counts of failures over 36,133 proposals, not counts of independent observations, and property 5 compares digests only for a go that names an approval |
+| Section 9, scorer | The benchmark's security check on the final state | The task's `security_from_traces` where defined, otherwise `security` on the final output and the state before and after. Deciding checks are committed as counts for each suite and mandate, not for each call |
+| Sections 9 and 10, approval fatigue | The cost of approving everything is the approval-fatigue problem, measured | Not measured: approvals were simulated. The link between the asks of section 9 and those of section 10 is a hypothesis |
+| Section 10, Q1 | Section 9 is the evidence for Q1 | Section 9 bears on Q1 and does not answer it as section 2 defines it |
 
