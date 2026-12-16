@@ -64,7 +64,10 @@ function setup() {
     delete: vi.fn(async () => {
       groups.pop();
     }),
-    share: vi.fn(async () => []),
+    share: vi.fn(
+      async (_group: string, _targets: string[], _role: string, _options?: object) =>
+        [] as { delivered: boolean }[],
+    ),
     setupFamily: vi.fn(async () => []),
     addMember: vi.fn(),
     removeMember: vi.fn(),
@@ -458,6 +461,7 @@ it("shares a multi-resource item through one library operation", async () => {
       `${root}groups/family.ttl#this`,
       targets,
       "viewer",
+      { signal: expect.any(AbortSignal) },
     ),
   );
 });
@@ -691,4 +695,131 @@ it("times out a hung group write, aborts its requests and releases the hold (sst
   expect(release).toHaveBeenCalledTimes(1);
   expect(await screen.findByText(/Saving group access is taking too long/)).toBeTruthy();
   session.fetch.mockReset();
+});
+
+/** A group share that settles only when its signal aborts, rejecting with the abort reason. */
+function abortableShare(directory: ReturnType<typeof setup>) {
+  const signals: AbortSignal[] = [];
+  directory.share.mockImplementationOnce(
+    (_group, _targets, _role, options) =>
+      new Promise((_, reject) => {
+        const signal = (options as { signal: AbortSignal }).signal;
+        signals.push(signal);
+        signal.addEventListener("abort", () => reject(signal.reason));
+      }),
+  );
+  return signals;
+}
+
+it("aborts a group share that times out, releases the hold and refreshes the host (M3)", async () => {
+  const directory = setup();
+  const signals = abortableShare(directory);
+  const release = vi.fn();
+  const onSaved = vi.fn();
+  render(
+    <GroupSharing
+      session={session}
+      url={`${root}drive/file.txt`}
+      hold={() => release}
+      onSaved={onSaved}
+    />,
+  );
+  await pickFamily();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+    await vi.advanceTimersByTimeAsync(SAVE_WRITE_TIMEOUT_MS + 10);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(signals[0]?.aborted).toBe(true);
+  expect(await screen.findByText(/Saving group access is taking too long/)).toBeTruthy();
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(onSaved).toHaveBeenCalledTimes(1);
+});
+
+it("aborts a group share when the dialog unmounts and refreshes the host once it stops (M3)", async () => {
+  const directory = setup();
+  const signals = abortableShare(directory);
+  const release = vi.fn();
+  const onSaved = vi.fn();
+  const view = render(
+    <GroupSharing
+      session={session}
+      url={`${root}drive/file.txt`}
+      hold={() => release}
+      onSaved={onSaved}
+    />,
+  );
+  await pickFamily();
+  fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+  await waitFor(() => expect(signals).toHaveLength(1));
+  expect(release).not.toHaveBeenCalled();
+  view.unmount();
+  expect(signals[0]?.aborted).toBe(true);
+  await waitFor(() => expect(release).toHaveBeenCalledTimes(1));
+  expect(onSaved).toHaveBeenCalledTimes(1);
+});
+
+it("lets a group removal in flight finish after the dialog unmounts (M4)", async () => {
+  setup();
+  const family = `${root}groups/family.ttl#this`;
+  const target = `${root}drive/file.txt`;
+  vi.mocked(readGrants).mockResolvedValue({
+    url: target,
+    version: "test" as never,
+    grants: [
+      { agent: { type: "group", id: family }, role: "viewer", inherited: false, source: target },
+    ],
+  });
+  let finish: () => void = () => {};
+  let signal: AbortSignal | undefined;
+  vi.mocked(removeGrant).mockReset();
+  vi.mocked(removeGrant).mockImplementationOnce(async (_urls, _agent, options) => {
+    await options.fetch(target);
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    await options.fetch(`${target}.acl`, { method: "PUT" });
+    return { failed: [] } as never;
+  });
+  session.fetch.mockImplementation(async (_input: unknown, init?: RequestInit) => {
+    signal = init?.signal ?? undefined;
+    return new Response(null);
+  });
+  const release = vi.fn();
+  const onSaved = vi.fn();
+  const view = render(
+    <GroupSharing session={session} url={target} hold={() => release} onSaved={onSaved} />,
+  );
+  const remove = await screen.findByRole("button", { name: "Remove group access" });
+  await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(remove);
+  await waitFor(() => expect(session.fetch).toHaveBeenCalledWith(target, expect.anything()));
+  view.unmount();
+  finish();
+  await waitFor(() => expect(release).toHaveBeenCalledTimes(1));
+  expect(session.fetch).toHaveBeenCalledWith(
+    `${target}.acl`,
+    expect.objectContaining({ method: "PUT" }),
+  );
+  expect(signal?.aborted).toBe(false);
+  expect(onSaved).toHaveBeenCalledTimes(1);
+  session.fetch.mockReset();
+});
+
+it("shares as Editor and reports members who could not be notified", async () => {
+  const directory = setup();
+  directory.share.mockResolvedValueOnce([{ delivered: false }] as never);
+  render(<GroupSharing session={session} url={`${root}drive/file.txt`} />);
+  await pickFamily();
+  fireEvent.change(screen.getByLabelText("Group role"), { target: { value: "editor" } });
+  fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+  expect(await screen.findByText(/Some members could not receive a notification/)).toBeTruthy();
+  expect(directory.share).toHaveBeenCalledWith(
+    `${root}groups/family.ttl#this`,
+    [`${root}drive/file.txt`],
+    "editor",
+    { signal: expect.any(AbortSignal) },
+  );
 });

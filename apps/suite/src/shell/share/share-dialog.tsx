@@ -42,6 +42,7 @@ import {
   generalAccessOptions,
   grantExpires,
   shareRoleOptions,
+  shareRoleRank,
   shareSubtitle,
 } from "../lib/share-options";
 import { useDisplayPreferences } from "../settings/display";
@@ -230,8 +231,10 @@ function SharingContent({
   const [copied, setCopied] = useState(false);
   const alive = useRef(true);
   const generation = useRef(0);
-  // Aborted when this content unmounts (the dialog closed or switched account): writes in flight
-  // are told to stop, and each keeps its hold until it settles or times out.
+  // Aborted when this content unmounts (the dialog closed or switched account): widening writes in
+  // flight are told to stop, and each keeps its hold until it settles or times out. Narrowing
+  // writes (a removal, a lower role, general access made restricted) run on under the timeout
+  // alone, so closing never leaves access in place that the person asked to remove.
   const closing = useRef(new AbortController());
   useEffect(() => {
     const controller = new AbortController();
@@ -337,6 +340,8 @@ function SharingContent({
     success?: (loaded: SharingState) => void,
     /** For writes that change several grants: whether any of them landed before a failure. */
     partial?: () => boolean,
+    /** A write that only removes access: closing the dialog does not cancel it. */
+    narrowing = false,
   ) {
     if (
       guard.busy() ||
@@ -357,7 +362,12 @@ function SharingContent({
     let wrote = false;
     let unknown = false;
     try {
-      await bounded(write, SAVE_WRITE_TIMEOUT_MS, "Sharing write", closing.current.signal);
+      await bounded(
+        write,
+        SAVE_WRITE_TIMEOUT_MS,
+        "Sharing write",
+        narrowing ? undefined : closing.current.signal,
+      );
       wrote = true;
       const loaded = await reloadWithin(adapter, url);
       if (!active()) return;
@@ -434,6 +444,8 @@ function SharingContent({
           }),
         );
       },
+      undefined,
+      true,
     );
   }
   async function add() {
@@ -726,11 +738,16 @@ function SharingContent({
                             roles.includes(next) &&
                             sharingGrantPolicy(current.current).allowsPerson(latest?.role, next)
                           )
-                            void act(person.webId, (signal) =>
-                              adapter.setPerson(url, person.webId, next, {
-                                ...(person.expires ? { expires: person.expires } : {}),
-                                signal,
-                              }),
+                            void act(
+                              person.webId,
+                              (signal) =>
+                                adapter.setPerson(url, person.webId, next, {
+                                  ...(person.expires ? { expires: person.expires } : {}),
+                                  signal,
+                                }),
+                              undefined,
+                              undefined,
+                              shareRoleRank[next] < shareRoleRank[person.role],
                             );
                         }}
                         {...(person.inherited ? {} : { onRemove: () => remove(person) })}
@@ -770,15 +787,20 @@ function SharingContent({
                     mode: option.value,
                   })
                 )
-                  void act("general", (signal) =>
-                    adapter.setGeneral(
-                      url,
-                      {
-                        mode: option.value,
-                        ...(option.value === "restricted" ? {} : { role: "viewer" as const }),
-                      },
-                      { signal },
-                    ),
+                  void act(
+                    "general",
+                    (signal) =>
+                      adapter.setGeneral(
+                        url,
+                        {
+                          mode: option.value,
+                          ...(option.value === "restricted" ? {} : { role: "viewer" as const }),
+                        },
+                        { signal },
+                      ),
+                    undefined,
+                    undefined,
+                    option.value === "restricted",
                   );
               }}
             >
@@ -829,8 +851,13 @@ function SharingContent({
                       role: next,
                     })
                   )
-                    void act("general", (signal) =>
-                      adapter.setGeneral(url, { ...state.general, role: next }, { signal }),
+                    void act(
+                      "general",
+                      (signal) =>
+                        adapter.setGeneral(url, { ...state.general, role: next }, { signal }),
+                      undefined,
+                      undefined,
+                      shareRoleRank[next] < shareRoleRank[state.general.role ?? "viewer"],
                     );
                 }}
               />

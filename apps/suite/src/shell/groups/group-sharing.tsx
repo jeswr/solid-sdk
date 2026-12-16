@@ -39,8 +39,9 @@ export function GroupSharing({
   const [message, setMessage] = useState("");
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
-  // Unmounting (the dialog closed) asks a write in flight to stop; its hold lasts until it
-  // settles or times out, since the write may still land.
+  // Unmounting (the dialog closed) asks a share in flight to stop; its hold lasts until it
+  // settles or times out, since the write may still land. A removal only narrows access, so it
+  // runs on under the timeout alone.
   const closing = useRef(new AbortController());
   useEffect(() => {
     const controller = new AbortController();
@@ -93,22 +94,27 @@ export function GroupSharing({
     setSaving(true);
     setMessage("");
     const release = hold?.();
+    const cancel = remove ? undefined : closing.current.signal;
     try {
       await bounded(
         (signal) => write(signal, remove),
         SAVE_WRITE_TIMEOUT_MS,
         "Group sharing write",
-        closing.current.signal,
+        cancel,
       );
       setSelected([]);
       setQuery("");
       onSaved?.();
     } catch (error) {
+      const unknown = error instanceof ShareTimeoutError;
       setMessage(
-        error instanceof ShareTimeoutError
+        unknown
           ? "Saving group access is taking too long. Review Permissions before retrying."
           : `Group access couldn't be fully saved. Review Permissions before retrying. ${error instanceof Error ? error.message : "Try again."}`,
       );
+      // A share the dialog stopped (timeout or close) may have landed in part: the host
+      // refreshes as for a save. Every request it makes carries the aborted signal, so it stops.
+      if (unknown || cancel?.aborted) onSaved?.();
     } finally {
       release?.();
       setSaving(false);
@@ -142,7 +148,7 @@ export function GroupSharing({
     } else
       for (const group of selected) {
         signal.throwIfAborted();
-        const results = await directory.share(group.webId, targets, role);
+        const results = await directory.share(group.webId, targets, role, { signal });
         if (results.some((result) => !result.delivered)) {
           const message = "Access saved. Some members could not receive a notification.";
           setMessage(message);
