@@ -131,6 +131,9 @@ test("share with an auditor grants view access on the four audit containers, and
   await expect(dialog).toContainText(
     "An auditor you add here can read your agent's activity records, its permissions, the proposals it prepared and your approvals.",
   );
+  await expect(dialog).toContainText(
+    "This includes the full text of every message your agent proposed and who each was for, and every approval and denial you gave, including ones made after you share.",
+  );
   await expect(dialog).toContainText("Removing an auditor removes all of this access.");
   await expect(dialog).not.toContainText(/WebID|ODRL|RDF/);
   const bounds = await dialog.boundingBox();

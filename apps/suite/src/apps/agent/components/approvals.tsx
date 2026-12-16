@@ -19,7 +19,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { approvalExplanation, approvalKind, previewParts } from "../lib/approval-details";
+import {
+  approvalExplanation,
+  approvalKind,
+  approvedLabel,
+  previewParts,
+} from "../lib/approval-details";
 import type { Row } from "../lib/client";
 import { collection, isComplete, metadataOf } from "../lib/collections";
 import { saveTabState, tabState } from "../lib/device-state";
@@ -322,7 +327,7 @@ function DecisionState({ row }: { row: PendingApproval }) {
     <div>
       {row.state === "approved" && (
         <>
-          <p>Approved — the agent will send within a minute</p>
+          <p>{approvedLabel(row.proposal.intent.action)}</p>
           <AgentControl stopped={false} link />
         </>
       )}

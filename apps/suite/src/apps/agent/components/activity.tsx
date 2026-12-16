@@ -478,6 +478,10 @@ function AuditorShare({ onClose }: { onClose: () => void }) {
             can't act for your agent. They check the records with the audit tool, signed in with
             their own account.
           </p>
+          <p>
+            This includes the full text of every message your agent proposed and who each was for,
+            and every approval and denial you gave, including ones made after you share.
+          </p>
           <p>Removing an auditor removes all of this access. Only share with someone you trust.</p>
         </div>
       }
