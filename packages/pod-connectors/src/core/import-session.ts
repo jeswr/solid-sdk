@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 
 import { serialize } from "@jeswr/rdf-serialize";
-import type { DatasetCore, Quad } from "@rdfjs/types";
+import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { canonicalizeJeswrDataset } from "./canonical-vocab.js";
 import {
@@ -38,58 +38,6 @@ import type {
 import { safeIri, VOCAB_PREFIXES } from "./vocab.js";
 
 const RUNS = "_provenance.ttl";
-/** Run bookkeeping a write replaces on every subject; not part of an item's description. */
-const RUN_PREDICATES = new Set([
-  `${PROV}wasGeneratedBy`,
-  `${PROV}wasDerivedFrom`,
-  `${PROV}wasAttributedTo`,
-]);
-/** Most quads compared when deciding whether a stored subject came back unchanged. */
-const MAX_DESCRIPTION_QUADS = 10_000;
-
-/**
- * The quads describing `subject`: its own (minus run bookkeeping) and those of the blank nodes
- * it reaches. Undefined past {@link MAX_DESCRIPTION_QUADS}, so the caller falls back to marking.
- */
-function description(dataset: DatasetCore, subject: string): Quad[] | undefined {
-  const quads: Quad[] = [];
-  const seen = new Set<string>();
-  const queue: Quad["subject"][] = [DataFactory.namedNode(subject)];
-  for (let term = queue.shift(); term; term = queue.shift()) {
-    for (const quad of dataset.match(term, null, null)) {
-      if (term.termType === "NamedNode" && RUN_PREDICATES.has(quad.predicate.value)) continue;
-      if (quads.push(quad) > MAX_DESCRIPTION_QUADS) return undefined;
-      if (quad.object.termType === "BlankNode" && !seen.has(quad.object.value)) {
-        seen.add(quad.object.value);
-        queue.push(quad.object);
-      }
-    }
-  }
-  return quads;
-}
-
-/**
- * Whether a run re-emits a stored live subject exactly as stored: same description, blank node
- * labels included, and no attribution in the stored document. Such a subject was carried
- * forward whether or not its adapter declared it in `carriedForward`, so a demo run must not
- * mark it. A blank node relabelled on the way through compares unequal and is marked, which
- * is the conservative direction: demo data is never shown unmarked.
- */
-function unchangedLiveSubject(
-  previous: DatasetCore | undefined,
-  incoming: DatasetCore,
-  subject: string,
-): boolean {
-  if (!previous || new Provenance(subject, previous, DataFactory).attributedTo.size) return false;
-  const before = description(previous, subject);
-  const after = description(incoming, subject);
-  return (
-    !!before?.length &&
-    !!after &&
-    before.length === after.length &&
-    after.every((quad) => previous.has(quad))
-  );
-}
 /** Connector containers with a run in progress in this process. */
 const active = new Set<string>();
 /** Run provenance is a bounded summary; documents retain every item origin. */
@@ -300,12 +248,10 @@ export function createImportSession(
       document.derivedFrom.add(origin);
       item.generatedBy.clear();
       item.generatedBy.add(activityUrl);
-      if (
-        attribution &&
-        subject !== url &&
-        !carried.has(subject) &&
-        !unchangedLiveSubject(previous?.dataset, incoming, subject)
-      ) {
+      // Only a declared carriedForward subject escapes the mark: an unattributed stored
+      // subject re-emitted unchanged may itself be demo data written before the marker
+      // existed, and the pod records no evidence that it is live.
+      if (attribution && subject !== url && !carried.has(subject)) {
         item.attributedTo.add(attribution.iri);
         marked = true;
       }

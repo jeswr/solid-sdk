@@ -184,11 +184,12 @@ retains read preconditions for subsequent writes; explicit write conditions over
 
 Demo imports automatically attribute newly written connector subjects to `DEMO_CONNECTOR`
 from `@jeswr/suite-vocab` (`suite:demo-connector`, labelled **Demo data**). Carried-forward
-subjects and unseen subjects retained by a merge keep their existing attribution. A stored
-subject with no attribution that a demo run re-emits exactly as stored (same description,
-blank node labels included) is treated as carried forward even when the adapter did not list
-it in `NormalisedDoc.carriedForward`; a changed description, or one whose blank nodes were
-relabelled, is marked. Live writes
+subjects and unseen subjects retained by a merge keep their existing attribution. Only
+subjects the adapter lists in `NormalisedDoc.carriedForward` count as carried forward: a demo
+run marks any other subject it writes, even a stored unattributed one re-emitted exactly as
+stored, because the pod holds no evidence that such a subject is live (it may be demo data
+written before the marker existed). Adapters that copy live subjects through a demo run must
+declare them. Live writes
 add no demo marker; replacing a demo description with live data removes its marker. The agent
 name is added only to documents where this run marks a subject. Hosts may override `demoAgent`
 with an absolute HTTPS IRI without credentials and a nonblank label; invalid values fail before
