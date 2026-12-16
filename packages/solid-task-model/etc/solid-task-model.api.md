@@ -4,8 +4,14 @@
 
 ```ts
 
+import type { BlankNode } from '@rdfjs/types';
+import type { DataFactory } from '@rdfjs/types';
 import type { DatasetCore } from '@rdfjs/types';
+import type { EntityWrapper } from '@jeswr/model-runtime';
+import type { NamedNode } from '@rdfjs/types';
+import type { ParseOptions } from '@jeswr/model-runtime';
 import { Store } from 'n3';
+import type { Term } from '@rdfjs/types';
 import { TermWrapper } from '@rdfjs/wrapper';
 
 // @public
@@ -46,7 +52,7 @@ export function buildPeopleIndex(bookSubjectIri: string, entries: {
 // @public
 export function buildPerson(personDocUrl: string, data: ContactData): Store;
 
-// @public
+// @public (undocumented)
 export function buildTask(resourceUrl: string, data: TaskData): Store;
 
 // @public
@@ -57,6 +63,14 @@ export function canTransition(workflow: WorkflowDef, from: StatusSlug, to: Statu
 
 // @public
 export class Contact extends TermWrapper {
+    addAddress(address: ContactAddress): void;
+    get addressEntries(): {
+        node: BlankNode | NamedNode;
+        address: ContactAddress;
+    }[];
+    get addresses(): ContactAddress[];
+    get birthday(): string | undefined;
+    set birthday(value: string | undefined);
     get created(): Date | undefined;
     set created(value: Date | undefined);
     get emails(): string[];
@@ -72,6 +86,10 @@ export class Contact extends TermWrapper {
     get organization(): string | undefined;
     set organization(value: string | undefined);
     get phones(): string[];
+    get photo(): string | undefined;
+    set photo(value: string | undefined);
+    removeAddress(node: Term): void;
+    setAddresses(addresses: readonly ContactAddress[]): void;
     setEmails(emails: string[]): void;
     setPhones(phones: string[]): void;
     setWebId(webId: string | undefined): void;
@@ -79,6 +97,22 @@ export class Contact extends TermWrapper {
     get uid(): string | undefined;
     set uid(value: string | undefined);
     get webId(): string | undefined;
+}
+
+// @public
+export interface ContactAddress {
+    // (undocumented)
+    country?: string;
+    // (undocumented)
+    kind?: "home" | "work";
+    // (undocumented)
+    locality?: string;
+    // (undocumented)
+    postalCode?: string;
+    // (undocumented)
+    region?: string;
+    // (undocumented)
+    street?: string;
 }
 
 // @public
@@ -101,6 +135,8 @@ export class ContactBook extends TermWrapper {
 
 // @public
 export interface ContactData {
+    addresses?: ContactAddress[];
+    birthday?: string;
     created?: Date;
     emails?: string[];
     inAddressBook?: string;
@@ -108,6 +144,7 @@ export interface ContactData {
     note?: string;
     organization?: string;
     phones?: string[];
+    photo?: string;
     webId?: string;
 }
 
@@ -150,7 +187,7 @@ export const DEFAULT_WORKFLOW: WorkflowDef;
 // @public
 export function groupSubject(groupDocUrl: string): string;
 
-// @public
+// @public (undocumented)
 export function isAssignedTo(assignee: string | undefined, webId: string): boolean;
 
 // @public
@@ -174,10 +211,10 @@ export function parsePerson(personDocUrl: string, dataset: DatasetCore): Contact
 // @public
 export function parsePersonTtl(personDocUrl: string, body: string, contentType?: string | null): Promise<ContactData | undefined>;
 
-// @public
+// @public (undocumented)
 export function parseTask(resourceUrl: string, dataset: DatasetCore): TaskData | undefined;
 
-// @public
+// @public (undocumented)
 export function parseTaskTtl(url: string, body: string, contentType?: string | null): Promise<TaskData | undefined>;
 
 // @public
@@ -202,7 +239,7 @@ export const PREFIXES: {
     readonly vcard: "http://www.w3.org/2006/vcard/ns#";
 };
 
-// @public
+// @public (undocumented)
 export const PRIORITIES: readonly TaskPriority[];
 
 // @public
@@ -253,13 +290,13 @@ export function serializePeopleIndex(bookSubjectIri: string, entries: {
 // @public
 export function serializePerson(personDocUrl: string, data: ContactData): Promise<string>;
 
-// @public
+// @public (undocumented)
 export function serializeTask(resourceUrl: string, data: TaskData): Promise<string>;
 
 // @public
 export function serializeTracker(docUrl: string, data: TrackerData): Promise<string>;
 
-// @public
+// @public (undocumented)
 export function sortTasks(tasks: readonly TaskData[]): TaskData[];
 
 // @public (undocumented)
@@ -271,49 +308,23 @@ export function statusState(workflow: WorkflowDef, slug: StatusSlug): "open" | "
 // @public
 export function storeToTurtle(store: Store): Promise<string>;
 
+// Warning: (ae-forgotten-export) The symbol "Wrapper" needs to be exported by the entry point index.d.ts
+//
 // @public
-export class Task extends TermWrapper {
-    get assignee(): string | undefined;
-    set assignee(value: string | undefined);
-    get blockedBy(): Set<string>;
-    get clonedFrom(): string | undefined;
-    set clonedFrom(value: string | undefined);
+export class Task extends Wrapper {
     // (undocumented)
-    get created(): Date | undefined;
-    set created(value: Date | undefined);
-    // (undocumented)
-    get creator(): string | undefined;
-    set creator(value: string | undefined);
     get description(): string | undefined;
     set description(value: string | undefined);
-    get dueDate(): Date | undefined;
-    set dueDate(value: Date | undefined);
-    get duplicateOf(): string | undefined;
-    set duplicateOf(value: string | undefined);
-    get endedAt(): Date | undefined;
-    set endedAt(value: Date | undefined);
-    get id(): string;
-    get isOpen(): boolean;
-    get isTask(): boolean;
-    mark(): this;
     // (undocumented)
-    get modified(): Date | undefined;
-    set modified(value: Date | undefined);
-    get parent(): string | undefined;
-    set parent(value: string | undefined);
+    get isOpen(): boolean;
+    // (undocumented)
+    get isTask(): boolean;
+    // (undocumented)
     get priority(): TaskPriority | undefined;
     set priority(value: TaskPriority | undefined);
-    get project(): string | undefined;
-    set project(value: string | undefined);
-    get rank(): number | undefined;
-    set rank(value: number | undefined);
-    get relatesTo(): Set<string>;
+    // (undocumented)
     get state(): TaskState;
     set state(value: TaskState);
-    // (undocumented)
-    get title(): string | undefined;
-    set title(value: string | undefined);
-    get types(): Set<string>;
 }
 
 // @public
@@ -346,7 +357,7 @@ export type TaskPriority = "high" | "medium" | "low";
 // @public
 export type TaskState = "open" | "closed";
 
-// @public
+// @public (undocumented)
 export function taskSubject(resourceUrl: string): string;
 
 // @public
@@ -393,6 +404,9 @@ export const vcard: (local: string) => string;
 export const VCARD_ADDRESS_BOOK: string;
 
 // @public
+export const VCARD_BDAY: string;
+
+// @public
 export const VCARD_CELL: string;
 
 // @public
@@ -409,6 +423,9 @@ export const VCARD_HAS_EMAIL: string;
 
 // @public
 export const VCARD_HAS_MEMBER: string;
+
+// @public
+export const VCARD_HAS_PHOTO: string;
 
 // @public
 export const VCARD_HAS_TELEPHONE: string;
