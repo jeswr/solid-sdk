@@ -161,6 +161,22 @@ it.each([
   expect(() => assertCspHashes(result)).not.toThrow();
 });
 
+it("checks default-src for unsafe keywords and requires exactly one script-src", () => {
+  const result = addCsp(html);
+  expect(() => assertCspHashes(result)).not.toThrow();
+  expect(() =>
+    assertCspHashes(result.replace("default-src 'none'", "Default-Src 'Unsafe-Inline'")),
+  ).toThrow("Unsafe script keyword in default-src");
+  const script = /script-src [^;]+; /.exec(result)?.[0] ?? "";
+  expect(script).not.toBe("");
+  expect(() => assertCspHashes(result.replace(script, ""))).toThrow("exactly one script-src");
+  expect(() => assertCspHashes(result.replace(script, `${script}${script}`))).toThrow(
+    "exactly one script-src",
+  );
+  // script-src-elem and script-src-attr are separate directives, not a second script-src.
+  expect(result).toContain("script-src-attr 'none'");
+});
+
 it("keeps 'wasm-unsafe-eval' tied to the sparq_wasm_bg module", () => {
   for (const path of [
     "/www/_next/static/media/sparq_wasm_bg.1b2c.wasm",
