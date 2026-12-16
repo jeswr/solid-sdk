@@ -81,6 +81,7 @@ Open http://localhost:3200 and sign in with the printed WebID.
 npm run typecheck   # tsc --noEmit
 npm test            # Vitest — data layer unit/integration (src/lib)
 npm run test:e2e    # Playwright — golden path against a real local CSS (popup login)
+npm run test:css    # Vitest — WebSocketChannel2023 live board + LDN inbox against an in-memory local CSS
 npm run build       # next build
 ```
 
