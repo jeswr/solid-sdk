@@ -12,6 +12,9 @@ export interface RedactionMigrationOptions extends Pick<CaptureOptions, "home" |
   /** Receives a fixed, content-free warning when the archive is not fully repaired;
    * defaults to one line on stderr. */
   warn?: (message: string) => void;
+  /** With `--verbose`, receives one JSON line per counted resource, `{"issue","url"}`
+   * (sst-44ba); defaults to stderr. The URL names the owner's own pod resource. */
+  detail?: (line: string) => void;
 }
 
 /** Never carries a URL, an ID or remote text. */
@@ -23,8 +26,16 @@ export const REDACTION_INCOMPLETE_MESSAGE =
 export const REDACTION_UNVERIFIED_MESSAGE =
   "redact-archive: a conversation has too many messages with one timestamp to be checked in full. Review it by hand; it is reported as failed on every run.";
 
+// AUTHORED-BY Claude Opus 5.5
+/** Printed when `notOwnerOnly` is above 0 (sst-44ba). Not a failure: those resources were
+ * still redacted, so the exit status stays about redaction alone. */
+export const REDACTION_NOT_OWNER_ONLY_MESSAGE =
+  "redact-archive: some chats are readable by more than the owner (counted in notOwnerOnly). They were redacted anyway; review their access. Run with --verbose to list them.";
+
+const FLAGS = ["--dry-run", "--verbose"];
+
 /**
- * Owner-run `solid-capture redact-archive [--dry-run]` (sst-5ax.39): re-redact titles and
+ * Owner-run `solid-capture redact-archive [--dry-run] [--verbose]` (sst-5ax.39): re-redact titles and
  * messages stored before every chat save path redacted, and remove the duplicates that
  * replays left beside them. Uses the same MCP configuration and DPoP transport as imports.
  * Returns 1 on any failure, including a run that left a chat unchecked or unfixed
@@ -39,11 +50,14 @@ export async function runRedactionMigration(
     const [command, ...flags] = args;
     if (
       command !== "redact-archive" ||
-      flags.some((flag) => flag !== "--dry-run") ||
-      flags.length > 1
+      flags.some((flag) => !FLAGS.includes(flag)) ||
+      new Set(flags).size !== flags.length
     )
       throw new Error("Invalid redaction arguments");
-    const dryRun = flags.length === 1;
+    const dryRun = flags.includes("--dry-run");
+    const detail = flags.includes("--verbose")
+      ? (options.detail ?? ((line) => process.stderr.write(`${line}\n`)))
+      : undefined;
     const home = options.home ?? homedir();
     const config = await loadCliConfig(options.env ?? process.env, home);
     // A dry run only reads; a real run needs the writable configuration imports use.
@@ -63,12 +77,17 @@ export async function runRedactionMigration(
     const writer = new ChatWriter(
       createChatPodPort({ ...config, fetch: await createCliFetch(config, transport) }),
     );
-    const report = await writer.migrateRedaction({ dryRun });
+    const report = await writer.migrateRedaction({
+      dryRun,
+      // JSON escapes any control character a listed URL could carry.
+      ...(detail ? { onIssue: ({ issue, url }) => detail(JSON.stringify({ issue, url })) } : {}),
+    });
     (options.report ?? ((value) => process.stdout.write(`${JSON.stringify(value)}\n`)))(report);
+    const warn = options.warn ?? ((text) => process.stderr.write(`${text}\n`));
+    if ((report.notOwnerOnly ?? 0) > 0) warn(REDACTION_NOT_OWNER_ONLY_MESSAGE);
     // The counts are printed either way. A conflict left its resource unredacted, so it is
     // a failure just like an unreadable one: a script must not read exit 0 as a clean archive.
     if (report.failed === 0 && report.conflicts === 0) return 0;
-    const warn = options.warn ?? ((text) => process.stderr.write(`${text}\n`));
     warn(REDACTION_INCOMPLETE_MESSAGE);
     if (report.unverified > 0) warn(REDACTION_UNVERIFIED_MESSAGE);
     return 1;

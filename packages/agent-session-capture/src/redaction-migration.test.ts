@@ -10,6 +10,7 @@ import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   REDACTION_INCOMPLETE_MESSAGE,
+  REDACTION_NOT_OWNER_ONLY_MESSAGE,
   REDACTION_UNVERIFIED_MESSAGE,
   runRedactionMigration,
 } from "./redaction-migration.js";
@@ -88,6 +89,8 @@ describe("solid-capture redact-archive (sst-5ax.39)", () => {
       ["redact"],
       ["redact-archive", "--force"],
       ["redact-archive", "--dry-run", "--dry-run"],
+      ["redact-archive", "--verbose", "--verbose"],
+      ["redact-archive", "--verbose=1"],
     ])
       expect(await run(args)).toBe(1);
     expect(transport.requests).toEqual([]);
@@ -156,6 +159,79 @@ describe("solid-capture redact-archive (sst-5ax.39)", () => {
     migrate.mockResolvedValueOnce(base);
     expect(await exec()).toBe(0);
     expect(warnings).toHaveLength(4);
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("lists each counted resource with --verbose and warns on notOwnerOnly without failing (sst-44ba)", async () => {
+    const warnings: string[] = [];
+    const details: string[] = [];
+    const clean = {
+      dryRun: true,
+      conversations: 1,
+      titles: 0,
+      messagesRewritten: 0,
+      messagesReplaced: 0,
+      conflicts: 0,
+      failed: 0,
+      unverified: 0,
+    };
+    const chat = `${env.SOLID_MCP_POD_ROOT}private/chats/claude/thread-1/`;
+    const migrate = vi
+      .spyOn(ChatWriter.prototype, "migrateRedaction")
+      .mockImplementation(async (options) => {
+        options?.onIssue?.({ url: chat, issue: "not-owner-only" });
+        options?.onIssue?.({ url: `${chat}m-1.ttl\n`, issue: "invalid" });
+        return { ...clean, notOwnerOnly: 1 };
+      });
+    const exec = (args: string[]) =>
+      runRedactionMigration(args, {
+        home,
+        env,
+        fetch: transport.fetch,
+        report: (report) => reports.push(report),
+        warn: (message) => warnings.push(message),
+        detail: (line) => details.push(line),
+      });
+    // Access is reported, but the chats were redacted: exit 0 (the status is about redaction).
+    expect(await exec(["redact-archive", "--verbose", "--dry-run"])).toBe(0);
+    expect(migrate).toHaveBeenLastCalledWith({ dryRun: true, onIssue: expect.any(Function) });
+    expect(details).toEqual([
+      JSON.stringify({ issue: "not-owner-only", url: chat }),
+      // A control character in a listed URL stays escaped on its line.
+      `{"issue":"invalid","url":"${chat}m-1.ttl\\n"}`,
+    ]);
+    expect(warnings).toEqual([REDACTION_NOT_OWNER_ONLY_MESSAGE]);
+    expect(REDACTION_NOT_OWNER_ONLY_MESSAGE).toContain("--verbose");
+    // Without --verbose no issue sink is passed and nothing is listed.
+    expect(await exec(["redact-archive"])).toBe(0);
+    expect(migrate).toHaveBeenLastCalledWith({ dryRun: false });
+    expect(details).toHaveLength(2);
+    // A clean report prints no access warning.
+    migrate.mockResolvedValueOnce(clean);
+    expect(await exec(["redact-archive"])).toBe(0);
+    expect(warnings).toHaveLength(2);
+  });
+
+  it("writes --verbose details to stderr by default", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    vi.spyOn(ChatWriter.prototype, "migrateRedaction").mockImplementation(async (options) => {
+      options?.onIssue?.({ url: "https://pod.example/alice/x", issue: "unreadable" });
+      return {
+        dryRun: true,
+        conversations: 1,
+        titles: 0,
+        messagesRewritten: 0,
+        messagesReplaced: 0,
+        conflicts: 0,
+        failed: 1,
+        unverified: 0,
+      };
+    });
+    expect(await run(["redact-archive", "--dry-run", "--verbose"])).toBe(1);
+    expect(stderr).toHaveBeenCalledWith(
+      `${JSON.stringify({ issue: "unreadable", url: "https://pod.example/alice/x" })}\n`,
+    );
+    expect(stderr).toHaveBeenCalledWith(`${REDACTION_INCOMPLETE_MESSAGE}\n`);
   });
 
   it("writes the incomplete-archive warning to stderr by default, without content", async () => {

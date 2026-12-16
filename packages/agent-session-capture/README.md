@@ -142,6 +142,7 @@ The library accepts an `AbortSignal` to cancel file reads and requests.
 ```sh
 solid-capture redact-archive --dry-run   # count what would change; read-only config is enough
 solid-capture redact-archive             # fix it; needs the writable owner configuration
+solid-capture redact-archive --verbose   # also list each counted resource on stderr
 ```
 
 Runs `ChatWriter.migrateRedaction` over every conversation in the pod's chat archive with
@@ -161,6 +162,13 @@ interop README states what the repair does and does not guarantee, including equ
 timestamps and replay IDs. A chat with more than 64 messages sharing one timestamp cannot be
 proven repaired: it is counted in `failed` and `unverified` on every run, and a second line
 asks you to review it by hand.
+
+`--verbose` (with or without `--dry-run`) prints one JSON line per counted resource on stderr,
+`{"issue":"…","url":"…"}`, naming the owner's own chat resource and the cause (`unreadable`,
+`invalid`, `missing-etag`, `not-owner-only`, …), never chat text (sst-44ba). When the report
+has `notOwnerOnly` above 0, a fixed stderr line says some chats are readable by more than the
+owner. That alone does not change the exit status: those resources were still redacted, and
+the status reports only whether the archive is fully redacted.
 
 ## Content and opt-out
 
