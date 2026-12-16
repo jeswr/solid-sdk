@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 import type { Photo } from "@jeswr/solid-photos";
 import {
@@ -12,7 +13,7 @@ import {
   normaliseExif,
 } from "@jeswr/solid-photos";
 import { parse } from "exifr";
-import { readVideoMetadata, stripVideoLocation } from "./mp4.js";
+import { type MovieReading, readMovie } from "./mp4.js";
 
 /** exifr is configured to retain numeric orientation and EXIF wall-clock dates. */
 export function mapExif(tags: Record<string, unknown>): ExifMetadata {
@@ -80,6 +81,11 @@ export interface ImageEncoder {
   thumbnail(original: Blob, plan: ThumbnailPlan): Promise<Blob>;
   /** Remove all location metadata, preserving pixels, orientation and media type. */
   stripLocation(original: Blob): Promise<Blob>;
+  /**
+   * Optional: `readMovie` for an MP4/MOV, run elsewhere (the browser runs it in a worker, so a
+   * long file never blocks the page: sst-38c8). Without it the file is read on this thread.
+   */
+  readMovie?(original: Blob, strip: boolean): Promise<MovieReading>;
 }
 
 /** Long edge at most 320px; never upscale, preserve aspect ratio after rotation. */
@@ -150,9 +156,13 @@ export async function preparePhoto(
   if (!extension) throw new TypeError("Unsupported photo or video media type");
   const created = isoDate(now);
   const video = input.original.type.startsWith("video/");
-  const movieBytes =
-    video && input.original.type !== "video/webm" ? await input.original.arrayBuffer() : undefined;
-  const movie = movieBytes ? readVideoMetadata(movieBytes) : {};
+  const reading =
+    video && input.original.type !== "video/webm"
+      ? await (encoder.readMovie ?? readMovie)(input.original, input.stripLocation)
+      : undefined;
+  if (reading && input.stripLocation && !reading.stripped)
+    throw new TypeError("Encoder returned no stripped video");
+  const movie = reading?.metadata ?? {};
   const read: ExifMetadata = video ? {} : await readExif(await input.original.arrayBuffer());
   if (movie.created) read.dateTimeOriginal = movie.created;
   if (movie.location) read.location = movie.location;
@@ -176,9 +186,7 @@ export async function preparePhoto(
   exif.pixelWidth = dimensions.width;
   exif.pixelHeight = dimensions.height;
   const original = input.stripLocation
-    ? movieBytes
-      ? new Blob([stripVideoLocation(movieBytes)], { type: input.original.type })
-      : await encoder.stripLocation(input.original)
+    ? (reading?.stripped ?? (await encoder.stripLocation(input.original)))
     : input.original;
   if (input.stripLocation) delete exif.location;
   const thumbnail = await encoder.thumbnail(original, plan);

@@ -1,12 +1,12 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 
-import { createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
+import { checkPresetAccess, createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
 import { ensurePrivateContainerAccess, verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import type { PodSession } from "@/lib/session/pod-session";
-import type { ConfirmPrivateWrite, VerifyDestination } from "../model";
+import type { ConfirmPrivateWrite, VerifyDestination, VerifyNewDocument } from "../model";
 
 /** One storage client per session; a failed discovery is forgotten so the next call retries. */
 function sessionStorage(session: PodSession): () => Promise<StorageClient> {
@@ -40,6 +40,30 @@ export function destinationGuard(session: PodSession): VerifyDestination {
       const storage = await open();
       const created = options?.created === true;
       return (await ensurePrivateContainerAccess(session, container, { created, storage })).private;
+    } catch {
+      return false;
+    }
+  };
+}
+
+/**
+ * The before-write check of a document that does not exist yet, bound to one session: an access
+ * document a server already holds for it (a pre-set ACL or ACR, which would govern it the moment
+ * it is written) must be absent or owner-only (sst-88cf). It is judged in the same ACP dialect as
+ * the container check. The demo pod has no access documents of its own (its isolated backend is
+ * checked by the container guard), so it always passes. Any uncertainty is a refusal.
+ */
+export function presetGuard(session: PodSession): VerifyNewDocument {
+  const open = sessionStorage(session);
+  return async (url) => {
+    if (session.mode === "demo") return true;
+    try {
+      return await checkPresetAccess({
+        storage: await open(),
+        url,
+        ownerWebId: session.webId,
+        acpDialect: "css",
+      });
     } catch {
       return false;
     }

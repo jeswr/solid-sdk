@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { createRequire } from "node:module";
-import { afterEach, expect, it, vi } from "vitest";
+import { formatBytes } from "@jeswr/suite-ui";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LibraryPhoto } from "../src/apps/photos/lib/data/library";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -14,7 +16,9 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 const { VideoPlayer } = await import("../src/apps/photos/components/video-player");
-const { usePhotoUrl } = await import("../src/apps/photos/components/photo-image");
+const { usePhotoUrl, VIDEO_PLAYBACK_LIMIT } = await import(
+  "../src/apps/photos/components/photo-image"
+);
 const { PhotoGrid } = await import("../src/apps/photos/components/photo-grid");
 const { StorageScreen } = await import("../src/apps/photos/components/storage");
 const { AlbumsScreen } = await import("../src/apps/photos/components/collections");
@@ -179,4 +183,60 @@ it("keeps image MIME validation for photos and video MIME validation for the pla
   const video = await mount(h(VideoPlayer, { photo }));
   expect(getByRole(video.host, "button", { name: "Retry" })).toBeTruthy();
   expect(video.host.querySelector("video")).toBeNull();
+});
+
+describe("the playback limit for large videos (sst-cs81 F5)", () => {
+  /** A response whose body reports `sizes` chunks without allocating them. */
+  function large(sizes: number[], headers: Record<string, string>) {
+    const cancel = vi.fn(async () => {});
+    let next = 0;
+    const reader = {
+      read: async () =>
+        next < sizes.length
+          ? { done: false, value: { byteLength: sizes[next++] } }
+          : { done: true, value: undefined },
+      cancel,
+    };
+    const response = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "video/mp4", ...headers }),
+      body: { getReader: () => reader },
+    } as unknown as Response;
+    return { response, cancel };
+  }
+  async function override(response: Response) {
+    const context = await setup();
+    const real = context.fetch.getMockImplementation() as typeof globalThis.fetch;
+    context.fetch.mockImplementation(async (input, init) =>
+      String(input) === photo.contentUrl && !init?.method ? response : real(input, init),
+    );
+    return { ...context, real };
+  }
+  it("does not read a video whose declared size is over the limit until asked", async () => {
+    const { response } = large([], { "content-length": String(VIDEO_PLAYBACK_LIMIT + 1) });
+    const { fetch, real } = await override(response);
+    const view = await mount(h(VideoPlayer, { photo }));
+    expect(view.host.querySelector("video")).toBeNull();
+    expect(view.host.textContent).toContain(
+      `This video is over ${formatBytes(VIDEO_PLAYBACK_LIMIT)}`,
+    );
+    expect(view.host.querySelector(".pho-file-size")?.textContent).toBe(
+      formatBytes(VIDEO_PLAYBACK_LIMIT + 1),
+    );
+    fetch.mockImplementation(real);
+    await click(getByRole(view.host, "button", { name: "Load it anyway" }));
+    expect(view.host.querySelector("video")?.src).toBe("blob:video/mp4");
+  });
+  it("cancels a body that grows past the limit without a declared size", async () => {
+    const { response, cancel } = large([VIDEO_PLAYBACK_LIMIT, 1], {});
+    await override(response);
+    const view = await mount(h(VideoPlayer, { photo }));
+    expect(cancel).toHaveBeenCalled();
+    expect(view.host.querySelector("video")).toBeNull();
+    expect(view.host.querySelector(".pho-file-size")?.textContent).toBe(
+      `Over ${formatBytes(VIDEO_PLAYBACK_LIMIT)}`,
+    );
+    expect(getByRole(view.host, "button", { name: "Load it anyway" })).toBeTruthy();
+  });
 });
