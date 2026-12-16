@@ -84,8 +84,8 @@ the native artifact checker rejects an exported `api/` directory.
 
 Recordings upload individually to `POST /api/feedback/audio` as soon as they stop, with
 one automatic retry (except during a storage cooldown) and a visible saving state. The server
-validates the MIME and magic bytes,
-creates a Git blob in the private feedback repo, and returns `{ submissionId, sha, size, ext, sig }`.
+validates the MIME, the magic bytes and the container header (WebM EBML header, first Ogg
+page, MP4 box layout; codec data is not decoded), creates a Git blob in the private feedback repo, and returns `{ submissionId, sha, size, ext, sig }`.
 The client creates a random submission UUID when the interview starts and sends it as the
 `submissionId` query parameter on every audio upload.
 The signature contains the expiry as `expiry.hmac`; HMAC-SHA256 authenticates
