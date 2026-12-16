@@ -798,7 +798,10 @@ context cannot be identified, so every generic read and `search` refuse with the
 until it can.
 When the owner's profile itself cannot be read, there is no private Type Index to consult
 (`context_read` and search seeding cannot reach one either) and nothing is withheld beyond the
-reserved `agent/context/` path. `search` runs this first, on its own resource budget and
+reserved `agent/context/` path. This is deliberate for now: refusing every generic read
+whenever the profile is unreadable would fail closed, but would also block every unrelated read
+during a profile outage. Which way it should go is an open maintainer decision (bead sst-e70b);
+the current behaviour stays until it is made. `search` runs this first, on its own resource budget and
 deadline; when the budget runs out first, the search returns no hits. A completed discovery is
 reused by the same pod source (one server session) for `CONTEXT_DISCOVERY_TTL_MS` (10 s); any
 write or delete through this server, or a context registration, discards it at once, and a
