@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { expect, test } from "@playwright/test";
+import { loadedRecords, readAccounts } from "../../src/apps/agent/lib/readers";
 import { daemonDouble } from "./daemon-double";
 import { agentScreenshot, openAgent, setupAgentKey } from "./helpers";
 
@@ -61,4 +63,32 @@ test("archive signs one Archive control outside control/ and holds after reload"
   expect(archives).toHaveLength(1);
   expect(archives[0]?.url).toMatch(/-Archive-[0-9a-f-]+\.trig$/);
   await agentScreenshot(page, info, "inbox-archived");
+});
+test("each readable provider gets its own tab, and turning Read off removes it", async ({
+  page,
+}, info) => {
+  await openAgent(page, "inbox/gmail");
+  const daemon = daemonDouble(page);
+  const accounts = loadedRecords(await readAccounts(daemon.client));
+  const matrix = accounts.find((row) => row.provider === "matrix");
+  if (!matrix) throw new Error("Missing seeded Matrix account");
+  const readable = { ...matrix.restrictions, read: true };
+  await daemon.write({ ...matrix, restrictions: readable });
+  await daemon.write({
+    ...matrix,
+    id: `${daemon.client.paths.accounts}telegram.ttl`,
+    provider: "telegram",
+    channel: "telegram",
+    label: "Telegram",
+    restrictions: readable,
+  });
+  await page.reload();
+  const tabs = page.getByRole("navigation", { name: "Message channels" }).getByRole("link");
+  await expect(tabs).toHaveText(["Gmail", "Microsoft Mail", "Matrix", "Telegram"]);
+  await expect(tabs.filter({ hasText: /^Messages$/ })).toHaveCount(0);
+  await agentScreenshot(page, info, "inbox-provider-tabs");
+  await daemon.write({ ...matrix, restrictions: { ...matrix.restrictions, read: false } });
+  await page.reload();
+  await expect(tabs).toHaveText(["Gmail", "Microsoft Mail", "Telegram"]);
+  await expect(tabs.filter({ hasText: "Matrix" })).toHaveCount(0);
 });

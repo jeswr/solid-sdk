@@ -322,7 +322,7 @@ function DecisionState({ row }: { row: PendingApproval }) {
     <div>
       {row.state === "approved" && (
         <>
-          <p>Approved (waiting for agent)</p>
+          <p>Approved — the agent will send within a minute</p>
           <AgentControl stopped={false} link />
         </>
       )}

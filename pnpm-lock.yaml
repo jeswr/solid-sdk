@@ -2824,6 +2824,9 @@ importers:
       '@biomejs/biome':
         specifier: ^2.5.1
         version: 2.5.3
+      '@jeswr/agent-executor':
+        specifier: workspace:*
+        version: link:../../packages/agent-executor
       '@playwright/test':
         specifier: 1.61.1
         version: 1.61.1
