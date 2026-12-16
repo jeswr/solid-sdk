@@ -61,8 +61,13 @@ storage's origin, where no segment of the owner pod's path is named `sheets`. On
 Sheets asks the owner pod, with one anonymous, redirect-refusing HEAD, whether it is a storage
 root (`Link: <http://www.w3.org/ns/pim/space#Storage>; rel="type"`). A storage is accepted at
 any depth; a container with other types is refused. Without a typed answer (a private or
-untyped pod root, or a failed request) the owner pod must sit at the reader's pod depth, which
-on a server that mixes depths can still admit a non-workbook path or refuse a real workbook.
+untyped pod root, or a failed request) Sheets asks each container between the origin root and
+the owner pod the same way: storages never overlap, so an ancestor that is a storage means the
+"owner pod" is only a folder inside a pod, and the link is refused (`/` itself is not asked,
+since some servers mark it as a storage above their per-user pods). With no answer there
+either, the owner pod must sit at the reader's pod depth, which on a server that mixes depths
+and keeps every pod root private can still admit a non-workbook path or refuse a real workbook
+(sst-57a3).
 The answer is kept for the session's service and reused by the log, history and grants. The
 server's access control still decides what a grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
 a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names

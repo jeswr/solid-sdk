@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { WorkbookLinkError } from "../src/apps/sheets/lib/contract";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
-import { linkTypes } from "../src/apps/sheets/lib/workbook/layout";
+import { linkTypes, ownerStorageVerdict } from "../src/apps/sheets/lib/workbook/layout";
 import { harness, snapshot } from "./sheets-workbook-helpers";
 
 const RECIPIENT = "https://pod.example/bob/";
@@ -236,8 +236,9 @@ describe("shared workbook credential boundary", () => {
     } else {
       await expect(reader.openShared(link)).rejects.toBeInstanceOf(WorkbookLinkError);
       await expect(reader.grantShared?.(link)).rejects.toBeInstanceOf(WorkbookLinkError);
-      // The owner pod answers 403 here, so the depth rule decides; nothing else is fetched.
-      expect(fetch.mock.calls.length).toBeLessThanOrEqual(1);
+      // The owner pod (and its ancestors below the origin root) answer 403 here, so the depth
+      // rule decides; nothing but discovery is fetched.
+      expect(fetch.mock.calls.length).toBeLessThanOrEqual(2);
       expect(
         (fetch.mock.calls as unknown as [string, RequestInit][]).every(([url, init]) =>
           discovery(url, init),
@@ -391,6 +392,55 @@ describe("shared workbook owner discovery (sst-57a3)", () => {
     const opening = service.openShared(link);
     if (accepted) await expect(opening).rejects.toMatchObject({ name: "PrivateWorkbookError" });
     else await expect(opening).rejects.toBeInstanceOf(WorkbookLinkError);
+  });
+
+  it("refuses a same-depth folder inside a pod whose private root's parent is a storage", async () => {
+    const link = "https://pod.example/bob/private/sheets/a/";
+    const publicFetch = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input) === "https://pod.example/bob/" && init?.method === "HEAD")
+        return new Response(null, { status: 200, headers: { link: `<${Storage}>; rel="type"` } });
+      return new Response(null, { status: 401 });
+    });
+    const { options } = await harness();
+    const service = createWorkbookService({
+      ...options,
+      podRoot: "https://pod.example/users/alice/",
+      fetch: publicFetch,
+      publicFetch,
+    });
+    await expect(service.openShared(link)).rejects.toBeInstanceOf(WorkbookLinkError);
+    expect(publicFetch.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ["https://pod.example/bob/private/", "HEAD"],
+      ["https://pod.example/bob/", "HEAD"],
+    ]);
+  });
+
+  it("asks every ancestor below the origin root, never the origin root itself", async () => {
+    const asked: string[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+      asked.push(String(input));
+      return new Response(null, {
+        status: 200,
+        headers: { link: `<${Container}>; rel="type"` },
+      });
+    });
+    // The owner gives no typed answer; its ancestors are untyped-storage containers.
+    fetch.mockImplementationOnce(async (input) => {
+      asked.push(String(input));
+      return new Response(null, { status: 404 });
+    });
+    await expect(ownerStorageVerdict("https://pod.example/a/b/c/", fetch)).resolves.toBe(undefined);
+    expect(asked).toEqual([
+      "https://pod.example/a/b/c/",
+      "https://pod.example/a/b/",
+      "https://pod.example/a/",
+    ]);
+    await expect(
+      ownerStorageVerdict(
+        "https://pod.example/",
+        vi.fn(async () => new Response(null, { status: 404 })),
+      ),
+    ).resolves.toBe(undefined);
   });
 
   it("reads rel=type targets from a Link header", () => {

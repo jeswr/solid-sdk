@@ -27,10 +27,10 @@ import {
   assertSharedWorkbook,
   assertWorkbook,
   directChild,
+  ownerStorageVerdict,
   sharedWorkbookFiles,
   sharedWorkbookParts,
   slug,
-  storageVerdict,
 } from "./layout";
 import type { ProjectedSheet } from "./projection";
 import { registration } from "./registration";
@@ -255,7 +255,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     if (!storageRoots.has(owner))
       storageRoots.set(
         owner,
-        await storageVerdict(owner, (input, init) =>
+        await ownerStorageVerdict(owner, (input, init) =>
           publicFetch(input, { ...init, credentials: "omit" }),
         ),
       );
