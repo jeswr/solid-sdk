@@ -44,3 +44,37 @@ it("uses labelled headers from the slash menu and the Insert table action", () =
   action?.run();
   expect(headers(toolbar)).toEqual(["Column 1", "Column 2", "Column 3"]);
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("returns false and labels nothing when no table was inserted inside an existing table (review L6)", async () => {
+  const { Extension } = await import("@tiptap/react");
+  const content =
+    "<table><tr><th><p></p></th><th><p></p></th></tr><tr><td><p>a</p></td><td><p>b</p></td></tr></table>";
+  for (const inserted of [true, false]) {
+    // insertTable that inserts nothing: one reports success anyway, one reports failure.
+    const noop = Extension.create({
+      name: `noopTable${inserted}`,
+      priority: 0,
+      addCommands: () => ({ insertTable: () => () => inserted }),
+    });
+    const e = new Editor({ extensions: [...baseExtensions(fetch), noop], content });
+    editors.push(e);
+    e.commands.setTextSelection(4);
+    expect(insertLabelledTable(e.chain().focus())).toBe(false);
+    expect(headers(e)).toEqual(["", ""]);
+  }
+  // Outside any table, an insert that changes nothing finds no table either.
+  const noop = Extension.create({
+    name: "noopTableOutside",
+    priority: 0,
+    addCommands: () => ({ insertTable: () => () => true }),
+  });
+  const outside = new Editor({ extensions: [...baseExtensions(fetch), noop], content: "<p>x</p>" });
+  editors.push(outside);
+  expect(insertLabelledTable(outside.chain().focus())).toBe(false);
+  // A real insert inside an existing table nests a new, labelled table and keeps the old one.
+  const nested = editor(content);
+  nested.commands.setTextSelection(4);
+  expect(insertLabelledTable(nested.chain().focus())).toBe(true);
+  expect(headers(nested)).toContain("Column 1");
+});

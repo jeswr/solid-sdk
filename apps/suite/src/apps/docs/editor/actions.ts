@@ -47,17 +47,33 @@ export interface EditorAction {
 /**
  * Insert a 3 x 3 table whose header cells read "Column 1" to "Column 3", with the first label
  * selected so typing replaces it. An empty header cell is an accessibility error (axe
- * empty-table-header) that a reader may never fill in (sst-5afc).
+ * empty-table-header) that a reader may never fill in (sst-5afc). Returns false, and labels
+ * nothing, when no table was inserted: an existing table around the selection keeps its
+ * cells (review L6).
  */
 export function insertLabelledTable(chain: ChainedCommands) {
   return chain
-    .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
-    .command(({ tr }) => {
+    .command(({ tr, commands }) => {
+      const before = tr.steps.length;
+      const existing: number[] = [];
+      tr.doc.descendants((node, position) => {
+        if (node.type.name === "table") existing.push(position);
+      });
+      if (!commands.insertTable({ rows: 3, cols: 3, withHeaderRow: true })) return false;
+      const mapping = tr.mapping.slice(before);
+      const kept = new Set(
+        existing.flatMap((position) => {
+          const mapped = mapping.mapResult(position, 1);
+          return mapped.deleted ? [] : [mapped.pos];
+        }),
+      );
       const { $from } = tr.selection;
       for (let depth = $from.depth; depth > 0; depth--) {
         const table = $from.node(depth);
         if (table.type.name !== "table") continue;
         const start = $from.before(depth);
+        // The nearest table is one that was already there: nothing was inserted.
+        if (kept.has(start)) return false;
         const labels: [number, string][] = [];
         // table open, row open, then each cell: cell open and paragraph open precede its text.
         table.firstChild?.forEach((cell, offset, index) => {
@@ -71,7 +87,7 @@ export function insertLabelledTable(chain: ChainedCommands) {
           tr.setSelection(TextSelection.create(tr.doc, first[0], first[0] + first[1].length));
         return true;
       }
-      return true;
+      return false;
     })
     .run();
 }
