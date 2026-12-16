@@ -18,7 +18,7 @@ const rtlLetter =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 
 /**
- * Neutralise a substituted string value. Embedded bidi controls are always stripped. The value
+ * Neutralise a substituted value (a number arrives as its string). Embedded bidi controls are always stripped. The value
  * is wrapped in FSI...PDI when it could otherwise reorder its surroundings: it held bidi
  * controls, it contains a right-to-left character (in every locale, Arabic included), or the
  * locale is right-to-left and the value has a letter or a digit (a Latin host, a phone number
@@ -187,7 +187,8 @@ export function compileMessage(source: string): CompiledMessage {
             );
           }
           if (node.kind === "argument")
-            return typeof value === "string" ? isolateValue(value, locale) : String(value);
+            // A number is a value too: "-5" or "2.5" beside right-to-left text can reorder.
+            return isolateValue(String(value), locale);
           let key = String(value);
           if (node.kind === "plural") {
             key = `=${value}`;

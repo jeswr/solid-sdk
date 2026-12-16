@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 import {
   Dialog,
   DialogContent,
@@ -17,6 +18,7 @@ const frameShortcuts: RegisteredShortcut[] = [
   { id: "frame.details", keys: "]", label: "Toggle details pane", group: "Global" },
 ];
 export function ShortcutsTable({ hasSidebar = true }: { hasSidebar?: boolean } = {}) {
+  const t = useT();
   const shortcuts = useRegisteredShortcuts();
   const [query, setQuery] = useState("");
   const id = useId();
@@ -33,15 +35,15 @@ export function ShortcutsTable({ hasSidebar = true }: { hasSidebar?: boolean } =
   const groups = [...new Set(rows.map((row) => row.group))];
   return (
     <div className="grid gap-4">
-      <Label htmlFor={id}>Find a shortcut</Label>
+      <Label htmlFor={id}>{t("shortcuts.find")}</Label>
       <Input id={id} value={query} onChange={(event) => setQuery(event.target.value)} />
       {groups.map((group) => (
         <table key={group} className="w-full text-left text-sm">
           <caption className="py-2 text-left font-semibold">{group}</caption>
           <thead className="sr-only">
             <tr>
-              <th scope="col">Action</th>
-              <th scope="col">Keys</th>
+              <th scope="col">{t("shortcuts.action")}</th>
+              <th scope="col">{t("shortcuts.keys")}</th>
             </tr>
           </thead>
           <tbody>
@@ -60,12 +62,13 @@ export function ShortcutsTable({ hasSidebar = true }: { hasSidebar?: boolean } =
           </tbody>
         </table>
       ))}
-      {!rows.length && <p role="status">No matching shortcuts</p>}
+      {!rows.length && <p role="status">{t("shortcuts.empty")}</p>}
     </div>
   );
 }
 /** WCAG 2.1.4 character key shortcuts: a persistent way to turn them off. */
 export function CharacterKeysToggle() {
+  const t = useT();
   const { characterKeys, setCharacterKeys } = useShortcutSettings();
   return (
     <label className="flex items-center gap-2 text-sm">
@@ -74,7 +77,7 @@ export function CharacterKeysToggle() {
         checked={characterKeys}
         onChange={(event) => setCharacterKeys(event.target.checked)}
       />
-      Use single-key shortcuts (such as / and g then d)
+      {t("shortcuts.characterKeys")}
     </label>
   );
 }
@@ -93,6 +96,7 @@ export function ShortcutHelpSheet({
   returnFocusTo?: HTMLElement | null;
   hasSidebar?: boolean;
 }) {
+  const t = useT();
   const returnFocus = useRef<HTMLElement | null>(null);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -107,10 +111,8 @@ export function ShortcutHelpSheet({
           (target?.isConnected ? target : document.getElementById("main-content"))?.focus();
         }}
       >
-        <DialogTitle>Keyboard shortcuts</DialogTitle>
-        <DialogDescription>
-          Shortcuts pause while you type. Command shortcuts work everywhere.
-        </DialogDescription>
+        <DialogTitle>{t("shortcuts.title")}</DialogTitle>
+        <DialogDescription>{t("shortcuts.description")}</DialogDescription>
         <CharacterKeysToggle />
         <ShortcutsTable hasSidebar={hasSidebar} />
       </DialogContent>
