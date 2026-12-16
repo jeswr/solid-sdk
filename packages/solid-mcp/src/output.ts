@@ -532,9 +532,27 @@ export const POLICY_MISSING =
   "Personal data policy missing: private/pkg/mcp-policy.ttl does not exist and this call cannot create it. Call memory_remember once on a writable server (readOnly:false) to create the default policy";
 export const CHAT_ACP_UNSUPPORTED =
   "Chat protection unavailable: ACP pods are not supported for chats yet";
+// AUTHORED-BY Claude Opus 5.5
+/** chat_save refused by solid-chat-interop's typed ChatRepairPendingError (sst-7427).
+ * Fixed strings: the reason and the owner's next step, never a URL or chat text. */
+export const CHAT_REPAIR_REQUIRED =
+  "Chat repair pending (CHAT_REPAIR_PENDING, reason repair-required): this conversation has an unfinished archive redaction repair, so chat_save writes nothing. The pod owner runs `solid-capture redact-archive` (ChatWriter.migrateRedaction()) to finish it, then retries chat_save.";
+export const CHAT_RESET_REQUIRED =
+  "Chat repair pending (CHAT_REPAIR_PENDING, reason reset-required): this conversation's archive redaction repair is stale and cannot finish, so chat_save writes nothing. Only the pod owner can reset it: review the state and its strong ETag with ChatWriter.inspectRedactionRecovery(provider, conversationId), reset with resetRedactionRecovery(provider, conversationId, { ifMatch: etag }) (audited in the conversation's _redaction.ttl), run `solid-capture redact-archive`, then retry chat_save. A reset gives up the previous redaction context; see the solid-chat-interop README, \"Resetting a stale repair\".";
+
+/** Map solid-chat-interop's ChatRepairPendingError by its stable code and reason
+ * (not instanceof: a second package instance must map the same way). */
+function chatRepairPendingMessage(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const { code, reason } = error as { code?: unknown; reason?: unknown };
+  if (code !== "CHAT_REPAIR_PENDING") return undefined;
+  return reason === "reset-required" ? CHAT_RESET_REQUIRED : CHAT_REPAIR_REQUIRED;
+}
 
 /** Public diagnostics are fixed strings: backend errors may contain rejected values. */
 export function podOutputError(error: unknown): Error {
+  const repair = chatRepairPendingMessage(error);
+  if (repair) return new Error(repair);
   const message = error instanceof Error ? error.message : String(error);
   if ([CLIENT_IRI_REQUIRED, POLICY_MISSING, CHAT_ACP_UNSUPPORTED].includes(message))
     return new Error(message);

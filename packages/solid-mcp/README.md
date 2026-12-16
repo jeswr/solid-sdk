@@ -602,6 +602,14 @@ fails with `Chat protection unavailable: ACP pods are not supported for chats ye
   before content.
   Messages are `{id?, role, text, createdAt}`. Providers: `claude`, `chatgpt`, `codex`.
   Roles: `system`, `user`, `assistant`, `tool`; dates require an explicit timezone.
+  While the conversation has an unfinished archive redaction repair, `chat_save` writes
+  nothing and fails with a fixed `CHAT_REPAIR_PENDING` message naming the typed reason
+  (sst-7427). `repair-required`: the owner runs `solid-capture redact-archive`
+  (`ChatWriter.migrateRedaction()`), then retries. `reset-required`: the repair is stale;
+  only the owner can review it with `inspectRedactionRecovery()` and give it up with the
+  audited `resetRedactionRecovery(provider, conversationId, { ifMatch })`, then run the
+  repair and retry (see [Resetting a stale repair](../solid-chat-interop/README.md#resetting-a-stale-repair)).
+  MCP exposes no reset tool: a model cannot reset a repair. The message carries no URL or text.
 - `chat_list({provider?, account?, since?, cursor?, limit?})` returns `{conversations, nextCursor?}`.
   Summaries include URL, provider, conversation ID, title and latest message time
   (`updatedAt`, absent for empty conversations). URL order and an exclusive cursor
@@ -790,7 +798,10 @@ context cannot be identified, so every generic read and `search` refuse with the
 until it can.
 When the owner's profile itself cannot be read, there is no private Type Index to consult
 (`context_read` and search seeding cannot reach one either) and nothing is withheld beyond the
-reserved `agent/context/` path. `search` runs this first, on its own resource budget and
+reserved `agent/context/` path. This is deliberate for now: refusing every generic read
+whenever the profile is unreadable would fail closed, but would also block every unrelated read
+during a profile outage. Which way it should go is an open maintainer decision (bead sst-e70b);
+the current behaviour stays until it is made. `search` runs this first, on its own resource budget and
 deadline; when the budget runs out first, the search returns no hits. A completed discovery is
 reused by the same pod source (one server session) for `CONTEXT_DISCOVERY_TTL_MS` (10 s); any
 write or delete through this server, or a context registration, discards it at once, and a
