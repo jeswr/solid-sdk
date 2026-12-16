@@ -35,7 +35,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   the same Retry and Discard; each also keeps a copy in the legacy localStorage envelope until
   it is sent or discarded, so it survives Chat unmounting or a reload. A row for a room outside
   the user's storage keeps no copy (it says it wasn't saved for offline sending), and the import
-  skips a copy whose row this tab is already sending directly. Legacy localStorage queues are imported once (including failed
+  skips a copy whose row this tab is already sending directly. With Web Locks each copy also names
+  the tab that wrote it, which holds a lock named after itself while open: neither the import nor
+  another tab without IndexedDB takes a copy whose tab is still open, so it is not sent twice; a
+  copy whose tab closed is taken by the next mount (sst-5c53). Legacy localStorage queues are imported once (including failed
   status); a rejected entry is skipped, and every processed per-room key, including empty,
   invalid or non-array ones, is removed. Successful and timeline-acknowledged entries are pruned
   from IndexedDB. Signing out keeps an account's unsent text on this device (queued messages,

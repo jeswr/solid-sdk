@@ -48,6 +48,46 @@ export function formerChatOutboxNamespace(storageUrl: string): string | undefine
  * write a row back after the discard read past it (review r8 L3).
  */
 export const chatMigrateLock = (webId: string) => `solid-suite:chat-migrate:${webId}`;
+/** This tab's mark on the localStorage copies of rows it sends directly (sst-5c53). */
+const TAB = crypto.randomUUID();
+const DIRECT_LOCK = "solid-suite:chat-direct:";
+/** Whether this tab holds (or has asked for) its direct-send lock. */
+let holdingDirectLock = false;
+const webLocks = () =>
+  typeof navigator !== "undefined" && typeof navigator.locks?.query === "function"
+    ? navigator.locks
+    : undefined;
+/**
+ * Hold a Web Lock named after this tab for as long as the tab lives, so another tab can tell that
+ * the tab which wrote a copy may still be sending it. False without Web Locks: copies then carry
+ * no mark and any tab may import them, as before.
+ */
+function holdDirectLock(): boolean {
+  const locks = webLocks();
+  if (!locks) return false;
+  if (!holdingDirectLock) {
+    holdingDirectLock = true;
+    locks
+      .request(`${DIRECT_LOCK}${TAB}`, () => new Promise<never>(() => {}))
+      .catch(() => {
+        holdingDirectLock = false;
+      });
+  }
+  return true;
+}
+/** Other tabs that are open and may be sending rows directly; empty when that is unknown. */
+async function liveDirectTabs(): Promise<Set<string>> {
+  const tabs = new Set<string>();
+  try {
+    const { held = [] } = (await webLocks()?.query()) ?? {};
+    for (const { name } of held)
+      if (name?.startsWith(DIRECT_LOCK) && name !== `${DIRECT_LOCK}${TAB}`)
+        tabs.add(name.slice(DIRECT_LOCK.length));
+  } catch {
+    /* Unknown: every copy is treated as abandoned, as without Web Locks. */
+  }
+  return tabs;
+}
 function hashNamespace(storageUrl: string): string {
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
@@ -383,11 +423,20 @@ export class ChatOutbox {
       initialStatus: item.status === "failed" ? "failed" : "waiting",
     });
   }
-  /** The valid legacy entries of one room's localStorage envelope; corrupt ones are skipped. */
-  private legacyEntries(local: ChatLocalState, room: string) {
+  /**
+   * The valid legacy entries of one room's localStorage envelope; corrupt ones are skipped.
+   * `others` are open tabs that send rows directly: a copy one of them wrote is theirs to send
+   * and to drop, so it is returned under `theirs` and never imported or sent here (sst-5c53).
+   */
+  private legacyEntries(local: ChatLocalState, room: string, others = new Set<string>()) {
     const stored = local.read("outbox", room);
     const entries: { value: { localId: string; status: string }; item: Outgoing }[] = [];
+    const theirs: unknown[] = [];
     for (const value of Array.isArray(stored) ? stored : []) {
+      if (typeof value?.tab === "string" && others.has(value.tab)) {
+        theirs.push(value);
+        continue;
+      }
       try {
         const item = this.decode(
           new TextEncoder().encode(
@@ -408,7 +457,7 @@ export class ChatOutbox {
         // Corrupt: dropped, and must not block the rest or hydration.
       }
     }
-    return entries;
+    return { entries, theirs };
   }
   /**
    * Keep a copy of a row that is sent directly (no usable queue, or a failed enqueue) in the
@@ -428,6 +477,8 @@ export class ChatOutbox {
       draft: item.draft,
       status: "sending",
       ...(item.inReplyTo !== undefined ? { inReplyTo: item.inReplyTo } : {}),
+      // Another tab leaves the copy alone while this tab is open (sst-5c53).
+      ...(holdDirectLock() ? { tab: TAB } : {}),
     };
     if (local.write("outbox", item.room, [...rest, value])) this.legacy.add(item.id);
   }
@@ -441,18 +492,26 @@ export class ChatOutbox {
    * Without a durable queue (no IndexedDB), legacy localStorage entries are still shown and sent
    * from memory; each leaves localStorage only once delivered or discarded.
    */
-  private holdLegacy() {
+  private holdLegacy(): Promise<void> | undefined {
     const local = new ChatLocalState(this.client.webId);
-    for (const room of local.pendingRooms())
-      for (const { item } of this.legacyEntries(local, room)) this.hold(item);
+    const hold = (others?: Set<string>) => {
+      for (const room of local.pendingRooms())
+        for (const { item } of this.legacyEntries(local, room, others).entries) this.hold(item);
+    };
+    // Without Web Locks no copy carries a live mark: hold everything at once, as before.
+    if (!webLocks()) return void hold();
+    return liveDirectTabs().then(hold);
   }
   /** One-time import only: localStorage no longer participates in live queue state. */
   private async migrate(connection: ChatOutboxConnection) {
     const local = new ChatLocalState(this.client.webId);
     const run = async () => {
+      const others = await liveDirectTabs();
       for (const room of local.pendingRooms()) {
-        const kept: unknown[] = [];
-        for (const { value, item } of this.legacyEntries(local, room)) {
+        const { entries, theirs } = this.legacyEntries(local, room, others);
+        // Copies another open tab may still be sending directly stay for that tab (sst-5c53).
+        const kept: unknown[] = [...theirs];
+        for (const { value, item } of entries) {
           // This tab already sends the row directly (it was sent before the queue connected):
           // importing its copy would send it twice. The copy stays until that send settles.
           if (this.local.has(item.id)) {
@@ -657,8 +716,7 @@ export class ChatOutbox {
       // No IndexedDB (blocked site data, some embedded webviews): deliver directly.
       this.connection = undefined;
       this.closed = false;
-      this.holdLegacy();
-      this.ready = Promise.resolve();
+      this.ready = Promise.resolve(this.holdLegacy());
       return close;
     }
     if (connection.outbox.webId !== this.client.webId) {
@@ -728,9 +786,10 @@ export class ChatOutbox {
         // IndexedDB exists but cannot open: keep Chat usable by sending directly.
         if (this.connection !== connection) return;
         disconnect();
-        this.holdLegacy();
+        const held = this.holdLegacy();
         for (const entry of this.entries) this.local.add(entry.id);
         this.update(this.entries.map((entry) => ({ ...entry, queueId: undefined })));
+        return held;
       },
     );
     void this.ready.then(() => this.flush());
