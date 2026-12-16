@@ -98,16 +98,18 @@ function cli(args: string[]) {
   });
 }
 
+type PortFetch = NonNullable<Parameters<typeof createChatPodPort>[0]["fetch"]>;
+
 /** A chat saved before redaction: a message holding a token, stored as an older writer did. */
 async function seedLegacyChat(): Promise<string> {
   const podRoot = `${origin}/alice/`;
-  const fetch = (input: RequestInfo | URL, init?: RequestInit) => handle(new Request(input, init));
+  const send = (input: RequestInfo | URL, init?: RequestInit) => handle(new Request(input, init));
   const writer = new ChatWriter(
     createChatPodPort({
       podRoot,
       webId: `${podRoot}profile/card#me`,
       readOnly: false,
-      fetch: fetch as typeof globalThis.fetch,
+      fetch: send as PortFetch,
     }),
   );
   const saved = await writer.save({
