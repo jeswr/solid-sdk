@@ -431,7 +431,8 @@
     "jsonld-streaming-parser": "^5.0.0",
     "n3": "^2.0.3",
     "postal-mime": "4.1.4",
-    "@jeswr/solid-environment": "workspace:*"
+    "@jeswr/solid-environment": "workspace:*",
+    "@jeswr/solid-mail": "workspace:*"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",

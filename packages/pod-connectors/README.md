@@ -735,7 +735,8 @@ whose `PodWriter` has no `writeBinary` make the call fail with `IntegrationSyncE
 
 `@jeswr/pod-connectors/mail` is the source of truth for the framework-free MAI-01
 layout (`pathId`, `SYSTEM_FOLDERS`, account/message/eml/thread/folder/attachment slugs),
-standard mail IRIs (`constants.ts`), the capped linear `htmlToText`/`htmlToTextResult` scanner,
+standard mail IRIs (`constants.ts`, a re-export of `@jeswr/solid-mail/vocab`, the single
+vocabulary source, plus the connector's `MAIL_*` names), the capped linear `htmlToText`/`htmlToTextResult` scanner,
 and MIME address-group flattening (`mailtos`). The suite
 Mail model consumes these primitives while retaining its URL validation, typed RDF
 wrappers, store, operations, importer and Type Index handling. The older standalone
