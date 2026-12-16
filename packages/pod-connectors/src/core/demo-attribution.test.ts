@@ -66,6 +66,8 @@ function setup() {
     ids: string[],
     writeMode?: NormalisedDoc["writeMode"],
     carried: string[] = [],
+    declare = true,
+    edit?: (dataset: Store) => void,
   ) {
     return runImport({
       adapter: {
@@ -76,15 +78,20 @@ function setup() {
           for (const id of carried)
             for (const quad of stored?.match(DataFactory.namedNode(subject(id))) ?? [])
               dataset.add(quad);
+          // Carried subjects bring the blank nodes they describe with them.
+          if (carried.length)
+            for (const quad of stored ?? [])
+              if (quad.subject.termType === "BlankNode") dataset.add(quad);
           for (const id of ids)
             new MusicRecording(subject(id), dataset, DataFactory).mark().name = id;
+          edit?.(dataset);
           await ctx.write({
             slug: "items.ttl",
             category: "media",
             forClass: CLASSES.MusicRecording,
             dataset,
             writeMode,
-            carriedForward: carried.map(subject),
+            ...(declare ? { carriedForward: carried.map(subject) } : {}),
           });
           return {};
         },
@@ -193,6 +200,83 @@ describe("demo attribution", () => {
     expect(marked("demo")).toBe(true);
   });
 
+  // int8 587-F6: marking must not depend on the adapter declaring carriedForward.
+  it.each([
+    "replace",
+    "merge",
+  ] as const)("does not mark an undeclared live subject re-emitted unchanged (%s)", async (writeMode) => {
+    const { run, marked, item, pod, url } = setup();
+    await run("live", ["live"]);
+    await run("demo", ["demo"], writeMode, ["live"], false);
+    expect(item("live").name).toBe("live");
+    expect(marked("live")).toBe(false);
+    expect(marked("demo")).toBe(true);
+    // A second demo run keeps the live subject unmarked and the demo subject marked.
+    await run("demo", ["demo"], writeMode, ["live"], false);
+    expect(marked("live")).toBe(false);
+    expect(marked("demo")).toBe(true);
+    expect(pod.dataset(url).match(DataFactory.namedNode(DEMO_CONNECTOR.iri)).size).toBe(1);
+  });
+
+  it("compares blank-node descriptions when deciding a live subject came back unchanged", async () => {
+    const { run, marked, item } = setup();
+    const { blankNode, literal, namedNode, quad } = DataFactory;
+    await run("live", ["live"], undefined, [], true, (dataset) => {
+      // Two links to one blank node, which holds a nested description.
+      const node = blankNode();
+      for (const predicate of ["https://schema.org/byArtist", "https://schema.org/creator"])
+        dataset.add(quad(namedNode(item("live").value), namedNode(predicate), node));
+      dataset.add(quad(node, namedNode("https://schema.org/name"), literal("Artist")));
+    });
+    await run("demo", ["demo"], "replace", ["live"], false);
+    expect(marked("live")).toBe(false);
+    expect(marked("demo")).toBe(true);
+    // Dropping the nested description changes the subject: the demo run marks it.
+    await run("demo", ["demo"], "replace", ["live"], false, (dataset) => {
+      for (const stale of dataset.match(
+        null,
+        namedNode("https://schema.org/name"),
+        literal("Artist"),
+      ))
+        dataset.delete(stale);
+    });
+    expect(marked("live")).toBe(true);
+  });
+
+  it("marks an undeclared live subject whose description is too large to compare", async () => {
+    const { run, marked, item } = setup();
+    const { literal, namedNode, quad } = DataFactory;
+    await run("live", ["live"], undefined, [], true, (dataset) => {
+      for (let index = 0; index <= 10_000; index++)
+        dataset.add(
+          quad(
+            namedNode(item("live").value),
+            namedNode("https://schema.org/keywords"),
+            literal(`k${index}`),
+          ),
+        );
+    });
+    await run("demo", [], "replace", ["live"], false);
+    expect(marked("live")).toBe(true);
+  });
+
+  it("marks a live subject a demo run changes, even when re-emitted undeclared", async () => {
+    const { run, marked, item } = setup();
+    await run("live", ["live"]);
+    await run("demo", [], "replace", ["live"], false, (dataset) => {
+      new MusicRecording(`${item("live").value}`, dataset, DataFactory).name = "demo edit";
+    });
+    expect(marked("live")).toBe(true);
+  });
+
+  it("keeps marking a previously marked subject re-emitted unchanged", async () => {
+    const { run, marked } = setup();
+    await run("demo", ["demo"]);
+    expect(marked("demo")).toBe(true);
+    await run("demo", [], "replace", ["demo"], false);
+    expect(marked("demo")).toBe(true);
+  });
+
   it("marks only new demo items when merging after live data", async () => {
     const { run, marked, item } = setup();
     await run("live", ["live"]);
@@ -274,6 +358,9 @@ describe("demo attribution", () => {
     { iri: "https://source.example/<agent>", label: "Sample" },
     { iri: "https://user@source.example/agent", label: "Sample" },
     { iri: "https://:password@source.example/agent", label: "Sample" },
+    // Admitted by the pattern but not a WHATWG URL: the typed refusal, never a TypeError.
+    { iri: "https://[x", label: "Sample" },
+    { iri: "https://source.example:99999/agent", label: "Sample" },
     { iri: "https://source.example/agent", label: "" },
     { iri: "https://source.example/agent", label: "  " },
     { iri: "https://source.example/agent", label: undefined as unknown as string },

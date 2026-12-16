@@ -145,7 +145,9 @@ export interface NormalisedDoc {
   /**
    * Absolute IRIs of subjects copied unchanged from the stored document rather than imported
    * by this run (for example playlists a partial grant cannot see). They are written but
-   * excluded from the run's item counts.
+   * excluded from the run's item counts. Declare them: a demo run also leaves unmarked any
+   * stored unattributed subject re-emitted exactly as stored, but only a declared subject is
+   * excluded from counts, and a re-emitted subject whose blank nodes were relabelled is marked.
    */
   readonly carriedForward?: readonly string[];
 }
