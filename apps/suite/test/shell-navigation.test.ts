@@ -76,7 +76,7 @@ it.each([
   route.pathname = "/mail/archive";
   await view.render(tree(app));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  // The drawer's state is never saved, so a reload on the new page can't reopen it (#620 F4).
+  // The drawer's state is never saved, so a reload on the new page can't reopen it (PR 620 F4).
   expect([undefined, null]).toContain(
     JSON.parse(localStorage.getItem("suite.shell.v1") ?? "{}").sidebarOpen,
   );
@@ -87,7 +87,7 @@ it.each([
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 });
 
-it("keeps a saved desktop preference when the narrow drawer opens and closes (#620 F4)", async () => {
+it("keeps a saved desktop preference when the narrow drawer opens and closes (PR 620 F4)", async () => {
   localStorage.setItem("suite.shell.v1", JSON.stringify({ sidebarOpen: true }));
   const view = await mount(tree());
   // A saved desktop "open" never opens the modal drawer on a narrow load.
@@ -101,7 +101,7 @@ it("keeps a saved desktop preference when the narrow drawer opens and closes (#6
   expect(JSON.parse(localStorage.getItem("suite.shell.v1") ?? "{}").sidebarOpen).toBe(true);
 });
 
-it("closes the narrow drawer on query-only navigation from a link or form inside it (#620 F3)", async () => {
+it("closes the narrow drawer on query-only navigation from a link or form inside it (PR 620 F3)", async () => {
   const view = await mount(
     h(
       AccountsContext,

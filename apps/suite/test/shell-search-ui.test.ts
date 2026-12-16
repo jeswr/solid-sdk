@@ -327,7 +327,7 @@ it("resolves scopes, evaluates guards, unregisters, suppresses editable targets 
   expect(document.activeElement).toBe(trigger);
 });
 
-it("lists only the app binding when it shadows a global key (#620 F8)", () => {
+it("lists only the app binding when it shadows a global key (PR 620 F8)", () => {
   function Bindings() {
     useShortcut({
       id: "search",

@@ -494,7 +494,7 @@ it("returns focus to Chat's sole details toggle after closing the narrow sheet",
   await vi.waitFor(() => expect(document.activeElement).toBe(toggle));
 });
 
-it("drops Chat's details toggle once the room view is left (#620 F5)", async () => {
+it("drops Chat's details toggle once the room view is left (PR 620 F5)", async () => {
   const client = setup();
   const room = await client.createRoom({ name: "Left behind", members: [] });
   const view = await mount(shell(h(ChatApp, { children: h(RoomView, { url: room.url }) })));
@@ -505,7 +505,7 @@ it("drops Chat's details toggle once the room view is left (#620 F5)", async () 
   );
 });
 
-it("keeps Drive's AppSession states: preview sentence, sign-in link under the shell, no Retry (#620 F16)", async () => {
+it("keeps Drive's AppSession states: preview sentence, sign-in link under the shell, no Retry (PR 620 F16)", async () => {
   setup();
   mocks.podStatus = "signed-out";
   const drive = () =>
