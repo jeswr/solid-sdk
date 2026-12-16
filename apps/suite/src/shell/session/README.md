@@ -53,7 +53,12 @@ Lifecycle:
   there, and tries its removal again. Where `localStorage` is blocked the removal is best
   effort, as before. A pointer pod-auth cannot restore (offline, say) keeps its record until a
   start that restores it; the list is capped at 32.
-- `signOut(account)` removes that account's scope (revocation, credentials, key) only.
+- `signOut(account)` removes that account's scope (revocation, credentials, key) only. An
+  account that is not live here (another tab signed it in, or it did not restore) is restored
+  alone with `restore(webId)` and removed; one that still cannot restore is ended with
+  `forget(webId)`, which revokes and purges its remembered scope and drops its pointer
+  (sst-cf30). A manager without these falls back to `restoreAll()` and `remove`, and a pointer
+  it cannot restore keeps its record.
 - Expiry is per account: `onExpired(accountId)` reports the account whose grant pod-auth
   dropped, or whose own storage answered its credentials with 401. The reauthentication dialog
   signs in again with that account's WebID, never a provider hint, so it cannot land in a

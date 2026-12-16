@@ -973,15 +973,34 @@ export class SolidBackend implements SessionBackend {
     // a refused unlock ends here: the grant stays stored, still gated, instead of being dropped
     // while the issuer keeps it alive.
     if (!(await this.#unlockToSignOut(account.webId))) return lockedSignOut;
-    // Not live here (another tab signed it in, or this tab's restore failed): restore the
-    // remembered sessions once so its credentials can be revoked and purged, then remove it.
-    // A pointer pod-auth still cannot restore keeps its record; the account manager has no
-    // way to forget it without a live session.
+    // Not live here (another tab signed it in, or this tab's restore failed): restore it so its
+    // credentials can be revoked and purged, then remove it. pod-auth's single-account restore
+    // leaves every other core alone (sst-cf30); a manager without it restores them all once.
     if (!(await remove())) {
-      await manager.restoreAll().catch(() => []);
-      // That restore asked to unlock this grant and was refused: keep it, as above.
-      if (this.#locked.has(account.webId)) return lockedSignOut;
-      await remove();
+      const before = this.#failures(webId);
+      const restore = manager.restore?.bind(manager);
+      if (restore) await restore(webId).catch(() => null);
+      else await manager.restoreAll().catch(() => []);
+      // That restore asked to unlock this grant and was refused: keep it, as above. Counting
+      // refusals as well catches one whose record a concurrent read already cleared.
+      if (this.#locked.has(webId) || this.#failures(webId).refused > before.refused)
+        return lockedSignOut;
+      if (!(await remove()) && manager.forget) {
+        // Still not restorable (offline, a dead grant): forget revokes and purges the remembered
+        // scope without a live session, then drops its pointer, so a later start cannot bring
+        // the signed-out account back. Without `forget` the pointer keeps its record.
+        const forget = manager.forget.bind(manager);
+        try {
+          await forget(webId);
+          this.#locked.delete(webId);
+        } catch (error) {
+          if (!(error instanceof UnknownAccountError)) throw error;
+        } finally {
+          const after = this.#failures(webId);
+          refused ||= after.refused > before.refused;
+          unreadable ||= after.failed > before.failed;
+        }
+      }
     }
     // The restore above cannot bring the account back: its epoch advanced first.
     if (refused) return refusedSignOut;
