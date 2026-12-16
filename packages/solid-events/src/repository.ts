@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -145,6 +146,18 @@ function publicationMessage(withdrawn: boolean, restored: boolean): string {
   if (withdrawn)
     return "Couldn't publish the invitation. Sharing was withdrawn. Reload to check if the invitation is still marked published.";
   return `Couldn't publish the invitation, and couldn't confirm that sharing was withdrawn.${restored ? "" : " It also couldn't be set back to a private draft."} Check its sharing settings.`;
+}
+/** An edit that would close replies was not saved, but replies were already closed: narrowing
+ * runs before the conditional write so it can never lag behind a committed cancellation. The
+ * stored invitation is unchanged; if it should still accept replies, `reshare` reopens them. */
+export class RepliesClosedError extends Error {
+  constructor(cause: unknown) {
+    super(
+      "Couldn't save your change, so the invitation wasn't updated, but it has stopped accepting replies. Reload to see the latest version; if it should still accept replies, share it again.",
+      { cause },
+    );
+    this.name = "RepliesClosedError";
+  }
 }
 export interface EventsRepositoryOptions {
   fetch: typeof globalThis.fetch;
@@ -706,14 +719,23 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       );
       // Narrowing is safe before the commit: close replies, and withdraw any public guest-list
       // Read an earlier version granted on a link invitation.
-      if (data.eventStatus !== EVENT_STATUS.scheduled && existing.publication === "published")
-        await closeReplies(storage, existing.url, owner, acpDialect);
+      const closing =
+        data.eventStatus !== EVENT_STATUS.scheduled && existing.publication === "published";
+      if (closing) await closeReplies(storage, existing.url, owner, acpDialect);
       if (existing.publication === "published" && existing.visibility === "link")
         await withdrawReplyRead(storage, existing.url, data, acpDialect);
-      const published = await storage.write(existing.url, body, {
-        contentType: "text/turtle",
-        ifMatch: existing.etag,
-      });
+      let published: Awaited<ReturnType<StorageClient["write"]>>;
+      try {
+        published = await storage.write(existing.url, body, {
+          contentType: "text/turtle",
+          ifMatch: existing.etag,
+        });
+      } catch (cause) {
+        // Replies were closed for an edit that was not saved (e.g. another writer won the
+        // race). That fails safe, but tell the organiser how to reopen them (sst-9j7g).
+        if (closing) throw new RepliesClosedError(cause);
+        throw cause;
+      }
       // A reshare that read the scheduled state before this write may have re-granted reply
       // Append after the first close and finished before the write. Close again now that the
       // new status is committed (a reshare that reads after the write revokes by itself).

@@ -11,6 +11,7 @@ import {
   guestListAvailable,
   type Invitation,
   PublicationError,
+  RepliesClosedError,
 } from "../src/index.js";
 import { eventData, harness, OWNER, ROOT } from "./harness.js";
 
@@ -359,6 +360,49 @@ it("a cancelling update closes replies again after its write, so an overlapping 
   expect(publicModes(await aclPolicy(storage, replies))).toEqual([]);
   // The invitation itself stays readable by link holders.
   expect(new Set(publicModes(await aclPolicy(storage, published.url)))).toEqual(new Set(["read"]));
+});
+// sst-9j7g: narrowing precedes the conditional write. A lost race leaves replies closed while the
+// stored invitation is still scheduled; the error says so, and an explicit reshare reopens them.
+it("reports replies closed by a cancelling edit that lost a race, and reshare reopens them", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "lost");
+  const replies = new URL("rsvps/", published.url).href;
+  const write = storage.write.bind(storage);
+  const conflict = new StorageError("precondition-failed", {
+    url: published.url,
+    method: "PUT",
+    status: 412,
+  });
+  storage.write = async (url, ...rest) => {
+    if (url === published.url) throw conflict;
+    return write(url, ...rest);
+  };
+  const failure = await repository
+    .update(published, { ...published, eventStatus: EVENT_STATUS.cancelled })
+    .catch((error: unknown) => error);
+  storage.write = write;
+  expect(failure).toBeInstanceOf(RepliesClosedError);
+  expect((failure as Error).cause).toBe(conflict);
+  expect((failure as Error).message).toContain("share it again");
+  expect(publicModes(await aclPolicy(storage, replies))).toEqual([]);
+  const [stored] = await repository.list();
+  expect(stored?.eventStatus).toBe(EVENT_STATUS.scheduled);
+  await repository.reshare(stored as Invitation);
+  expect(publicModes(await aclPolicy(storage, replies))).toEqual(["append"]);
+});
+it("passes through a failed write that narrowed nothing", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "plain");
+  const write = storage.write.bind(storage);
+  const failure = new Error("offline");
+  storage.write = async (url, ...rest) => {
+    if (url === published.url) throw failure;
+    return write(url, ...rest);
+  };
+  await expect(repository.update(published, { ...published, name: "Renamed" })).rejects.toBe(
+    failure,
+  );
+  storage.write = write;
 });
 it("does not touch reply access again when an edit keeps a published invitation scheduled", async () => {
   const { repository, storage } = harness();

@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 "use client";
-import { createEventsRepository, PublicationError } from "@jeswr/solid-events";
+import { createEventsRepository, PublicationError, RepliesClosedError } from "@jeswr/solid-events";
 import { Button, toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -38,7 +38,7 @@ export function EventsProvider({
         }),
         (error) =>
           toast.error(
-            error instanceof PublicationError
+            error instanceof PublicationError || error instanceof RepliesClosedError
               ? error.message
               : "Couldn't save your invitation. Please reconnect or refresh and try again.",
           ),
