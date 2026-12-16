@@ -416,7 +416,7 @@ it("over the storage quota, still saves the replay state and this device's unsen
   const offline = new TasksOffline({ ...f.offlineOptions, storage: storageArea });
   const record = () => JSON.parse(values.get(cacheKey) ?? "null");
   const remote = `${storage}tasks/remote.ttl`;
-  const body = await serialize(createTask(remote, { title: "Big".repeat(2000) }));
+  const body = await serialize(createTask(remote, { title: "Big".repeat(2000), state: "open" }));
   f.pod.seed(remote, body);
   await offline.fetch(remote);
   expect(Object.keys(record().documents)).toEqual([remote]);
