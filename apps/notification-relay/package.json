@@ -1,5 +1,5 @@
 {
-  "$comment": "AUTHORED-BY Codex GPT-6.1-Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)",
+  "$comment": "AUTHORED-BY Codex GPT-6.1-Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY GPT-6.3-Astra (OpenAI Codex); AUTHORED-BY Claude Opus 5.5",
   "name": "@jeswr/app-notification-relay",
   "version": "0.1.0",
   "private": true,
@@ -14,7 +14,8 @@
     "typecheck": "pnpm -w exec tsc -p apps/notification-relay/tsconfig.json --noEmit && pnpm -w exec tsc -p apps/notification-relay/tsconfig.test.json",
     "lint": "pnpm -w exec biome check apps/notification-relay",
     "test": "pnpm run test:unit",
-    "test:unit": "pnpm -w exec vitest run --root apps/notification-relay",
+    "test:unit": "pnpm -w exec vitest run --root apps/notification-relay && pnpm run test:redis-routes",
+    "test:redis-routes": "RELAY_TEST_STORE=redis pnpm -w exec vitest run --root apps/notification-relay --coverage.enabled=false src/push-routes.test.ts src/push-inbox.test.ts src/device-proof.test.ts src/push-validation.test.ts",
     "test:e2e": "pnpm -w exec vitest run --root apps/notification-relay --config test/e2e/vitest.config.ts",
     "test:redis-live": "RELAY_REQUIRE_LIVE_REDIS=1 pnpm -w exec vitest run --root apps/notification-relay --coverage.enabled=false src/redis-live.test.ts",
     "start": "node dist/src/server.js"

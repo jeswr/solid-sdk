@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { connect, type Socket } from "node:net";
@@ -93,6 +94,8 @@ export async function startRedis() {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   return {
+    /** The server's Unix socket, for clients the suite does not build itself. */
+    path,
     /** A new connection: each relay process holds its own. */
     async connect(): Promise<RedisCommands> {
       const connection = await client(path);

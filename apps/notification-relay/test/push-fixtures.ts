@@ -5,8 +5,10 @@ import { exportJWK, generateKeyPair, type JWTHeaderParameters, SignJWT } from "j
 import { vi } from "vitest";
 import { sha256 } from "../src/device-proof.js";
 import type { PushSink } from "../src/push-payload.js";
+import { RedisRelayStore } from "../src/redis-store.js";
 import { createRelay } from "../src/relay.js";
-import { InMemoryRelayStore } from "../src/store.js";
+import { InMemoryRelayStore, type RelayStore } from "../src/store.js";
+import { createFakeRedis } from "./fake-redis.js";
 import { epoch } from "./fixtures.js";
 import { mobileClientId, publicUrl, resourceFixture, webid } from "./resource-fixtures.js";
 
@@ -29,7 +31,12 @@ export async function phone() {
 export async function pushFixture(overrides: Partial<Parameters<typeof createRelay>[0]> = {}) {
   let clock = epoch;
   const now = () => clock;
-  const store = new InMemoryRelayStore(now);
+  // RELAY_TEST_STORE=redis reruns the route suites on the sharded Redis store (fake server on
+  // the same clock), so every route callback is exercised against lazily loaded records.
+  const store: RelayStore =
+    process.env.RELAY_TEST_STORE === "redis"
+      ? new RedisRelayStore(createFakeRedis(now).redis)
+      : new InMemoryRelayStore(now);
   const resource = await resourceFixture(store);
   const owner = await phone();
   const send = vi.fn<PushSink["send"]>(async () => {});

@@ -6,6 +6,7 @@ description: Maintain relay ID-token and Solid-OIDC authentication, route polici
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 Read the repository charter and SDK core ADR-005 before changing protocol behavior.
 The app has no runtime pod-package dependencies. `jose` verifies JWTs; `fetch-rdf`
@@ -35,18 +36,26 @@ with `WWW-Authenticate: DPoP`; validation/size failures return 400/413.
 proofs for 120 seconds plus the inclusive-boundary millisecond. Share one store between
 relay instances. `transaction` callbacks are pure, synchronous and rerunnable, using isolated
 snapshots; exceptions roll back. `RedisRelayStore` (redis-store.ts) reserves with one
-SET NX PX and commits a versioned snapshot with a Lua compare-and-set, rerunning the callback
-on conflict; never add a get-then-set path, and keep every Redis failure a rejection.
-`RELAY_REDIS_URL` selects it through an injected client (store-config.ts) and must never fall
-back to memory. The store enforces a per-command deadline (5 s default,
+SET NX PX. Push state is sharded (one JSON record per installation/registration, two hashes
+plus a versions hash under the `{push}` hash tag): the callback runs on lazily loaded maps that
+throw an internal signal on an unloaded id (point read) or whole-map use (whole read), and is
+rerun after each load; the Lua commit checks every record read and every whole-read version,
+then writes only changed records. Never add a get-then-set path, and keep every Redis failure
+a rejection. Callbacks must not replace `state.installations`/`registrations` (the draft is
+frozen) and must not depend on catching errors thrown by map operations.
+`RELAY_REDIS_URL` selects it (store-config.ts) and must never fall back to memory; both
+shipped entry points pass `ioredisConnector()` (redis-client.ts: options built field by field
+from the URL, no query options, TLS for rediss, outage logs carry a fixed message and at most
+an error code, never the URL or error text). `RELAY_REDIS_PREFIX` separates deployments.
+The store enforces a per-command deadline (5 s default,
 `RELAY_REDIS_COMMAND_TIMEOUT_MS`); keep it a rejection. A rejected SET or commit may still have
 been applied (lost reply), so every transaction callback must stay correct on a state that
-already holds its own write. Neither shipped entry point supplies a Redis client, so Redis is
-unusable from them until a client dependency is added; do not describe it as deployable.
-The whole-snapshot design is for small deployments (review measured about 17 MB and 93 ms of
-blocked CPU per transaction at 10,000 installations); see README before raising limits.
+already holds its own write. Keep the webhook path (push-inbox.ts) to point reads: it treats
+an expired registration as absent and never sweeps. Push routes and the minute sweep still
+read both collections whole (about 180 ms at 10,000 installations); see README before
+raising limits.
 Any store change must pass test/store-contract.ts for both backends; keep
-test/fake-redis.ts line-for-line with the Lua script. Deletion, moves, expiry and last-registration
+test/fake-redis.ts step-for-step with the Lua script, and run `test:redis-routes`. Deletion, moves, expiry and last-registration
 installation cleanup are atomic. Limits: four registrations/installation, sixteen topics,
 thirty days from last PUT. A minute sweep and request-time pruning handle expiry.
 
