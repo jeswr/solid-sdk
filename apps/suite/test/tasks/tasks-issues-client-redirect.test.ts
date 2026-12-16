@@ -23,7 +23,10 @@ const { SuiteRedirect } = await import("../../../issues/src/components/suite-red
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Issues browser redirect before sign-in", () => {
-  it.each(["1", ""])("redirects the root with its exact query in export=%s", async (mode) => {
+  it.each([
+    "1",
+    "",
+  ])("redirects the root forwarding only its tracker in export=%s", async (mode) => {
     vi.stubEnv("APP_STATIC_EXPORT", mode);
     vi.stubEnv("SUITE_ORIGIN", "https://suite.example/");
     vi.resetModules();

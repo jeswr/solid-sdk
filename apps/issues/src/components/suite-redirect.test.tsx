@@ -40,6 +40,21 @@ describe("SuiteRedirect (int10 581-F6)", () => {
     );
   });
 
+  it("drops a hash that is not a plain anchor (dec16 L5)", () => {
+    const replace = stubLocation(`?${new URLSearchParams({ tracker: ALICE })}`, "#/issues?view=1");
+    render(<SuiteRedirect>app</SuiteRedirect>);
+    expect(replace).toHaveBeenCalledWith(
+      `${SUITE}/tasks/issues?${new URLSearchParams({ tracker: ALICE })}`,
+    );
+  });
+
+  it("keeps a router-style fragment callback with this app (dec16 L5)", () => {
+    const replace = stubLocation("", "#/cb?code=abc&state=x");
+    const { container } = render(<SuiteRedirect>app</SuiteRedirect>);
+    expect(replace).not.toHaveBeenCalled();
+    expect(container.textContent).toBe("app");
+  });
+
   it("prefers an explicit tracker parameter", () => {
     localStorage.setItem("solid-issues:project:x", JSON.stringify({ trackerUrl: BOB }));
     const replace = stubLocation(`?${new URLSearchParams({ tracker: ALICE })}`);

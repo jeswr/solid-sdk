@@ -4,7 +4,7 @@
 
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useSyncExternalStore } from "react";
-import { isOidcCallback } from "../lib/oidc-callback";
+import { forwardableHash, isOidcCallback } from "../lib/oidc-callback";
 
 /** The per-account key prefix under which this app remembers the open tracker. */
 const PROJECT_KEY = "solid-issues:project:";
@@ -39,8 +39,8 @@ const serverSnapshot = () => null;
  * Sends the old app's root to the suite's Issues view, on every deploy (static exports and
  * server builds alike). The server build no longer redirects in `next.config.ts`: a server
  * redirect cannot read the tracker this origin remembered or the hash, and Next appends the whole
- * incoming query to it (sst-0dnv 581-F6, sst-qff9). Only `tracker` and a non-callback hash are
- * forwarded. Runs outside the login gate.
+ * incoming query to it (sst-0dnv 581-F6, sst-qff9). Only `tracker` and a plain anchor hash
+ * (`forwardableHash`) are forwarded. Runs outside the login gate.
  */
 export function SuiteRedirect({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -60,7 +60,7 @@ export function SuiteRedirect({ children }: { children: ReactNode }) {
     }
     const tracker = new URLSearchParams(location.search).get("tracker") ?? stored;
     const query = tracker ? `?${new URLSearchParams({ tracker })}` : "";
-    location.replace(`${suite}/tasks/issues${query}${location.hash}`);
+    location.replace(`${suite}/tasks/issues${query}${forwardableHash(location.hash)}`);
   }, [go, suite]);
   return redirect && callback !== true ? null : children;
 }

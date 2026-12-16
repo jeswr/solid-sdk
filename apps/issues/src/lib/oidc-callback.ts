@@ -14,11 +14,29 @@ export const OIDC_CALLBACK_KEYS = [
   "session_state",
   "id_token",
   "access_token",
+  "token",
+  "refresh_token",
+  "error_description",
+  "code_verifier",
 ] as const;
 
-/** True when the query or the fragment carries any authorization-response parameter. */
+/**
+ * True when the query or the fragment carries any authorization-response parameter. A
+ * router-style fragment (`#/cb?code=…`) is checked after its `?` too.
+ */
 export function isOidcCallback(search: string, hash: string): boolean {
-  const query = new URLSearchParams(search);
-  const fragment = new URLSearchParams(hash.replace(/^#/, ""));
-  return OIDC_CALLBACK_KEYS.some((key) => query.has(key) || fragment.has(key));
+  const fragment = hash.replace(/^#/, "");
+  const query = fragment.indexOf("?");
+  const sources = [search, fragment, ...(query === -1 ? [] : [fragment.slice(query + 1)])].map(
+    (part) => new URLSearchParams(part),
+  );
+  return OIDC_CALLBACK_KEYS.some((key) => sources.some((params) => params.has(key)));
+}
+
+/**
+ * The fragment to forward to the suite: only a plain anchor such as `#issue-4`. Anything else
+ * (parameters, router paths, long values) is dropped, so no response or token can travel on.
+ */
+export function forwardableHash(hash: string): string {
+  return /^#[A-Za-z0-9._~-]{1,128}$/.test(hash) ? hash : "";
 }
