@@ -1156,35 +1156,41 @@ describe("revoking a folder approval whose rules were copied into items inside i
     ]);
   });
 
-  it("marks the approval revoked when a copy can't be removed, names it, and the check finishes it (sst-56ff)", async () => {
+  it("keeps the approval active when a copy can't be removed, names it, and a retry finishes it", async () => {
     const memory = withItem(copied(Run, `${FOLDER}.acl`));
     const entry = await active(memory);
     memory.fail("PUT", `${Run}.acl`, 500);
-    const outcome = await revokeHistoryGrant(entry, options(memory));
-    expect(outcome).toMatchObject({ removed: [FOLDER, FILE], unfinished: [Run, FOLDER] });
+    const error = await revokeHistoryGrant(entry, options(memory)).catch((caught) => caught);
+    expect(error).toBeInstanceOf(HistoryRevokeError);
+    expect((error as HistoryRevokeError).removed).toEqual([FOLDER, FILE]);
+    expect((error as HistoryRevokeError).failed.map(({ url }) => url)).toEqual([Run]);
     expect(await agentsOn(memory, Run)).toContain(BOB);
+    expect(memory.writes()).not.toContain(GRANT);
+    // The approval is still active in History, so revoking again finishes the copies.
+    const [retry] = (await readAccessHistory(memory.fetch, ROOT))
+      .filter(isActiveGrant)
+      .filter((other) => other.receipt === RECEIPT);
+    const outcome = await revokeHistoryGrant(retry as ActiveHistoryEntry, options(memory));
+    expect(outcome).toMatchObject({ copiesRemoved: [Run], unfinished: [] });
+    expect(await agentsOn(memory, Run)).not.toContain(BOB);
     expect(await terms(memory, GRANT, "https://jeswr.org/ns/accm#revokedAt")).toEqual([
       NOW.toISOString(),
     ]);
-    // The revoked approval offers "Check for leftover access", which finishes the walk.
-    const [revoked] = (await readAccessHistory(memory.fetch, ROOT)).filter(
-      (other) => other.receipt === RECEIPT,
-    );
-    const check = await checkRevokedFolders(revoked as HistoryEntry, {
-      ...options(memory),
-      ownerOnly: async () => true,
-    });
-    expect(check).toMatchObject({ partial: false, removed: [Run] });
-    expect(await agentsOn(memory, Run)).not.toContain(BOB);
   });
 
-  it("shows a folder that can't be checked all the way down as unfinished, not as a failure (sst-56ff)", async () => {
+  it("fails a folder that can't be checked all the way down, after cleaning up what it reached", async () => {
     const memory = withItem(copied(Run, `${FOLDER}.acl`), "<run.ttl>, <https://elsewhere.test/x>");
-    const outcome = await revokeHistoryGrant(await active(memory), options(memory));
-    expect(outcome).toMatchObject({ copiesRemoved: [Run], unfinished: [FOLDER] });
-    // What could be reached was still cleaned up.
+    const error = await revokeHistoryGrant(await active(memory), options(memory)).catch(
+      (caught) => caught,
+    );
+    expect(error).toBeInstanceOf(HistoryRevokeError);
+    const failures = (error as HistoryRevokeError).failed;
+    expect(failures.map(({ url }) => url)).toContain(FOLDER);
+    for (const { error: cause } of failures)
+      expect(cause).toBeInstanceOf(IncompleteFolderCheckError);
+    // What could be reached was still cleaned up; the approval stays active.
     expect(await agentsOn(memory, Run)).not.toContain(BOB);
-    expect(memory.writes()).toContain(GRANT);
+    expect(memory.writes()).not.toContain(GRANT);
   });
 
   it("resumes a walk a limit stopped until it is done (sst-56ff)", async () => {
@@ -1276,6 +1282,39 @@ describe("revoking a folder approval whose rules were copied into items inside i
     expect(await agentsOn(memory, Run)).toContain(BOB);
   });
 
+  it("compares another approval's folder folded, as the folder checks do (L1)", async () => {
+    const memory = withItem(copied(Run, `${FOLDER}.acl`));
+    const Grant2 = `${RECORDS}grant-2.ttl`;
+    const Receipt2 = `${RECORDS}receipt-3.ttl`;
+    memory.put(
+      RECORDS,
+      `${PREFIXES} <> a ldp:Container; ldp:contains <grant-1.ttl>, <receipt-1.ttl>, <grant-2.ttl>, <receipt-3.ttl>.`,
+    );
+    // The folder approval names the folder percent-encoded; the item approval names run.ttl.
+    memory.put(GRANT, grantBody([FOLDER.replace("activity", "%61ctivity")]));
+    memory.put(
+      Grant2,
+      `${PREFIXES} <${Grant2}> a odrl:Agreement; odrl:assigner <${OWNER}>; odrl:assignee <${BOB}>;
+        odrl:permission [ a odrl:Permission; odrl:action odrl:read; odrl:target <${Run}>; odrl:assignee <${BOB}> ];
+        accm:grantId "2"; dct:created "2026-11-02T09:00:00Z"^^xsd:dateTime.`,
+    );
+    memory.put(
+      Receipt2,
+      `${PREFIXES} <${Receipt2}> a dpv:ConsentRecord; dpv:hasDataSubject <${OWNER}>;
+        dpv:hasRecipient <${BOB}>; dpv:hasConsentStatus dpv:ConsentGiven; dpv:hasPurpose dpv:ServiceProvision;
+        accm:grantRef <${Grant2}>; dct:created "2026-11-02T09:00:00Z"^^xsd:dateTime.`,
+    );
+    const item = (await readAccessHistory(memory.fetch, ROOT))
+      .filter(isActiveGrant)
+      .find((entry) => entry.grant.url === Grant2);
+    if (!item) throw new Error("Expected the item approval");
+    expect(await revokeHistoryGrant(item, options(memory))).toMatchObject({
+      removed: [],
+      keptForOther: [Run],
+    });
+    expect(await agentsOn(memory, Run)).toContain(BOB);
+  });
+
   it("reports a folder whose copies can't be looked for at all", async () => {
     const memory = withItem(copied(Run, `${FOLDER}.acl`));
     const entry = await active(memory);
@@ -1298,7 +1337,7 @@ describe("revoking a folder approval whose rules were copied into items inside i
     expect(memory.writes()).not.toContain(GRANT);
   });
 
-  it("shows an unreadable folder listing as unfinished and still marks the approval revoked", async () => {
+  it("fails on an unreadable folder listing and keeps the approval active", async () => {
     const memory = withItem(copied(Run, `${FOLDER}.acl`));
     const entry = await active(memory);
     // Once the folder's own rule is removed, its listing can't be read any more.
@@ -1311,8 +1350,48 @@ describe("revoking a folder approval whose rules were copied into items inside i
       if (String(input) === `${FOLDER}.acl` && init.method === "PUT") cleared = true;
       return response;
     });
-    const outcome = await revokeHistoryGrant(entry, options(memory));
-    expect(outcome.unfinished).toEqual([FOLDER]);
-    expect(memory.writes()).toContain(GRANT);
+    const error = await revokeHistoryGrant(entry, options(memory)).catch((caught) => caught);
+    expect(error).toBeInstanceOf(HistoryRevokeError);
+    expect((error as HistoryRevokeError).failed).toEqual([
+      { url: FOLDER, error: expect.any(IncompleteFolderCheckError) },
+    ]);
+    expect(memory.writes()).not.toContain(GRANT);
+  });
+
+  it("fails a walk that ends partial after an earlier batch's failure, naming the folder once", async () => {
+    const memory = withItem(copied(Run, `${FOLDER}.acl`));
+    const next = { folder: FOLDER, agent: BOB, pending: [], sources: [] };
+    const base = { model: "wac" as const, removed: [], remaining: [], incomplete: false };
+    const walk = vi
+      .spyOn(roles, "removeCopiedGrants")
+      .mockResolvedValueOnce({
+        ...base,
+        failed: [{ url: Run, error: new Error("boom") }],
+        unchecked: [`${FOLDER}sub/`],
+        status: "more",
+        next: { ...next, partial: true },
+      })
+      .mockResolvedValueOnce({ ...base, failed: [], unchecked: [], status: "partial" });
+    try {
+      const error = await revokeHistoryGrant(await active(memory), options(memory)).catch(
+        (caught) => caught,
+      );
+      expect(walk).toHaveBeenCalledTimes(2);
+      expect((error as HistoryRevokeError).failed.map(({ url }) => url)).toEqual([
+        Run,
+        `${FOLDER}sub/`,
+      ]);
+      expect(memory.writes()).not.toContain(GRANT);
+      // A walk that ends partial with nothing named still fails, naming the folder.
+      walk.mockResolvedValueOnce({ ...base, failed: [], unchecked: [], status: "partial" });
+      const bare = await revokeHistoryGrant(await active(memory), options(memory)).catch(
+        (caught) => caught,
+      );
+      expect((bare as HistoryRevokeError).failed).toEqual([
+        { url: FOLDER, error: expect.any(IncompleteFolderCheckError) },
+      ]);
+    } finally {
+      walk.mockRestore();
+    }
   });
 });

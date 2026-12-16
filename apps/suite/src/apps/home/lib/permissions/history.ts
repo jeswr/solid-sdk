@@ -309,11 +309,10 @@ export interface RevokeOutcome {
    */
   endedForOther: readonly string[];
   /**
-   * Places inside a shared folder where copies of this approval's access may be left: the look
-   * inside the folder ended without reaching or changing them (a listing that couldn't be read in
-   * full, or a copy that couldn't be removed). Folders whose listing wasn't read in full are named
-   * themselves. The approval counts as revoked; "Check for leftover access" or Permissions
-   * finishes these.
+   * Shared folders whose look inside was still going when the batch limit
+   * (`MAX_COPY_BATCHES`) stopped it, so copies of this approval's access may be left further in.
+   * The approval counts as revoked; "Check for leftover access" or Permissions finishes these. A
+   * copy that couldn't be removed, or a listing that couldn't be read, fails the revoke instead.
    */
   unfinished: readonly string[];
   /**
@@ -495,9 +494,10 @@ async function holdsDirectAccess(
  * copies of that role kept in the access documents of items inside it (a WAC folder's rules are
  * copied into an item when the item is first shared on its own). Access the recipient holds
  * inside a folder in their own right is left and returned as `stillHeld`. A walk a limit stops is
- * resumed; one that ends without reaching or changing everything inside is reported as
- * `unfinished` (finished later by `checkRevokedFolders` or in Permissions), while a look inside
- * that could not start at all counts as a failure. A folder holding a place another active approval
+ * resumed; one still going after `MAX_COPY_BATCHES` calls is reported as `unfinished` (finished
+ * later by `checkRevokedFolders` or in Permissions). A copy that was found and could not be
+ * removed, a part of the folder that could not be checked, and a look inside that could not
+ * start at all are failures, so the approval stays active. A folder holding a place another active approval
  * gives the recipient is not looked inside (`insideOther`), and a place inside a folder another
  * approval shares is kept or ended like a place that approval names. Only once every place
  * succeeded are the grant and receipt marked. A partial failure (some place unreadable or not removable) leaves the grant active so
@@ -555,8 +555,12 @@ export async function revokeHistoryGrant(
       // A folder approval also covers the items inside it (sst-ce28): on WAC, sharing an item on
       // its own copies the folder's rules into it, so removing the item's role would take the
       // folder approval's access to it as well.
+      // Compared folded, as `insideOther` and checkRevokedFolders compare places.
       const others = otherRoles
-        .filter(([place]) => place === url || (place.endsWith("/") && url.startsWith(place)))
+        .filter(([place]) => {
+          const [other, own] = [folded(place), folded(url)];
+          return other === own || (other.endsWith("/") && own.startsWith(other));
+        })
         .map(([, role]) => ROLE_RANK[role]);
       if (others.length) {
         if (Math.max(...others) >= ROLE_RANK[current.targetRoles[url] as "viewer" | "editor"]) {
@@ -627,9 +631,11 @@ export async function revokeHistoryGrant(
         insideOther.push(url);
         continue;
       }
+      const before = failed.length;
       try {
-        // A limit stops a walk with `more`: go on from where it stopped (sst-56ff). A walk that
-        // ends `partial` is shown as it ended; what it left is finished from History or Permissions.
+        // A limit stops a walk with `more`: go on from where it stopped (sst-56ff). A copy found
+        // and not removed, or a part of the folder that couldn't be checked, fails the revoke
+        // (fail closed): the approval stays active, so History keeps offering to finish it.
         let cursor: RemoveCopiedGrantsCursor | undefined;
         for (let batch = 0; ; batch++) {
           const result = await removeCopiedGrants(
@@ -645,11 +651,22 @@ export async function revokeHistoryGrant(
           );
           copiesRemoved.push(...result.removed);
           stillHeld.push(...result.remaining);
-          leftInside.push(...result.failed.map((failure) => failure.url), ...result.unchecked);
+          failed.push(
+            ...result.failed.map((failure) =>
+              failure.url === url
+                ? { url, error: new IncompleteFolderCheckError(failure.error) }
+                : failure,
+            ),
+            ...result.unchecked
+              .filter((folder) => !result.failed.some((failure) => failure.url === folder))
+              .map((folder) => ({ url: folder, error: new IncompleteFolderCheckError() })),
+          );
           if (result.status !== "more" || !result.next) {
-            if (result.status !== "done") leftInside.push(url);
+            if (result.status !== "done" && failed.length === before)
+              failed.push({ url, error: new IncompleteFolderCheckError() });
             break;
           }
+          // Only a walk still making progress when the batch limit stops it is left unfinished.
           if (batch + 1 >= MAX_COPY_BATCHES) {
             leftInside.push(url);
             break;
