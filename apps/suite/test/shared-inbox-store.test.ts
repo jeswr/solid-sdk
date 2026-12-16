@@ -1,0 +1,149 @@
+// AUTHORED-BY Claude Opus 5.5
+// 504-F8: one inbox read per session, superseded reads aborted, change events filtered.
+import type { SharedInboxRead } from "@jeswr/suite-sdk/shared";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { PodSession } from "../src/lib/session/pod-session";
+
+const read = vi.hoisted(() => vi.fn());
+vi.mock("@jeswr/suite-sdk/shared", async (original) => ({
+  ...(await original<object>()),
+  readSharedInbox: read,
+}));
+
+import { INBOX_REFRESH_MS, sharedInboxStore } from "../src/lib/shared/inbox-store";
+
+const ROOT = "https://alice.example/";
+const INBOX = `${ROOT}inbox/`;
+const ok: SharedInboxRead = {
+  status: "ok",
+  inbox: INBOX,
+  notifications: [],
+  truncated: false,
+  limit: 100,
+};
+let emit: (url: string) => void;
+const detach = vi.fn();
+function makeSession(extra: Partial<PodSession> = {}): PodSession {
+  return {
+    mode: "demo",
+    webId: `${ROOT}profile/card#me`,
+    displayName: "Alice",
+    storageUrl: ROOT,
+    fetch: vi.fn(async () => new Response(null)),
+    subscribe: (listener: (url: string) => void) => {
+      emit = listener;
+      return detach;
+    },
+    reset: async () => {},
+    ...extra,
+  } as PodSession;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  read.mockReset().mockResolvedValue(ok);
+  detach.mockReset();
+});
+afterEach(() => vi.useRealTimers());
+
+it("reads once per session for every listener and reuses a recent read", async () => {
+  const session = makeSession();
+  const store = sharedInboxStore(session);
+  expect(sharedInboxStore(session)).toBe(store);
+  const first = vi.fn();
+  const stop = store.subscribe(first);
+  const stopSecond = store.subscribe(vi.fn());
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(store.getSnapshot()).toEqual(ok);
+  expect(first).toHaveBeenCalledTimes(1);
+  // Requests shares the settled read.
+  expect(await store.current()).toEqual(ok);
+  stop();
+  expect(detach).not.toHaveBeenCalled();
+  stopSecond();
+  expect(detach).toHaveBeenCalledTimes(1);
+  // A remount within the minute reuses the read; after it, reads again.
+  store.subscribe(vi.fn())();
+  expect(read).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(INBOX_REFRESH_MS);
+  store.subscribe(vi.fn());
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(2);
+  // A stale snapshot: current() reads again, and a read in flight is shared.
+  vi.advanceTimersByTime(INBOX_REFRESH_MS);
+  const [a, b] = [store.current(), store.current()];
+  expect(await a).toBe(await b);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("aborts a superseded read and never publishes it, and reports failures as network", async () => {
+  const publicFetch = vi.fn<typeof fetch>();
+  const session = makeSession({ mode: "solid", publicFetch } as Partial<PodSession>);
+  const store = sharedInboxStore(session);
+  let signal!: AbortSignal;
+  let finish!: (value: SharedInboxRead) => void;
+  read.mockImplementationOnce((options: { signal: AbortSignal }) => {
+    signal = options.signal;
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
+  const listener = vi.fn();
+  store.subscribe(listener);
+  const stale = read.mock.calls[0]?.[0];
+  expect(stale.publicFetch).toBeTypeOf("function");
+  read.mockRejectedValueOnce(new Error("offline"));
+  const next = store.refresh();
+  expect(signal.aborted).toBe(true);
+  expect(await next).toEqual({ status: "failed", reason: "network" });
+  finish(ok);
+  await vi.runAllTimersAsync();
+  expect(store.getSnapshot()).toEqual({ status: "failed", reason: "network" });
+  expect(listener).toHaveBeenCalledTimes(1);
+  // The transports carry the read's signal and refuse once it is aborted.
+  const live = read.mock.calls[1]?.[0];
+  await live.fetch(`${ROOT}profile/card`, {});
+  expect(session.fetch).toHaveBeenCalledWith(`${ROOT}profile/card`, { signal: live.signal });
+  const own = new AbortController();
+  await live.publicFetch("https://id.example/", { signal: own.signal });
+  const forwarded = publicFetch.mock.calls[0]?.[1];
+  own.abort();
+  expect(forwarded?.signal?.aborted).toBe(true);
+  expect(() => stale.fetch(`${ROOT}x`)).toThrow();
+});
+
+it("reloads for inbox and profile changes, throttles container revalidations, ignores the rest", async () => {
+  const session = makeSession();
+  const store = sharedInboxStore(session);
+  store.subscribe(vi.fn());
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(1);
+  for (const url of [`${ROOT}docs/a.ttl`, `${ROOT}docs/`, "https://other.example/"]) emit(url);
+  // A focus revalidation of the storage root within the minute is ignored too.
+  emit(ROOT);
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(1);
+  // Inbox changes are debounced into one read.
+  emit(`${INBOX}1.ttl`);
+  emit(INBOX);
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(2);
+  emit(`${ROOT}profile/card`);
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(3);
+  vi.advanceTimersByTime(INBOX_REFRESH_MS);
+  emit(ROOT);
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(4);
+  // With no inbox known, a storage revalidation is the only container event that counts.
+  read.mockResolvedValue({ status: "none" });
+  await store.refresh();
+  vi.advanceTimersByTime(INBOX_REFRESH_MS);
+  emit(`${INBOX}2.ttl`);
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(5);
+  emit(ROOT);
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(6);
+});

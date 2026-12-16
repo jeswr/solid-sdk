@@ -100,8 +100,8 @@ function newestFirst(items: readonly DomainItem[]): DomainItem[] {
  * Applies the per-refresh record budget after every domain has been scanned, so it never
  * depends on which request answered first. Documents share it fairly: the largest equal
  * allowance that fits, with the remainder going to documents in URL order. A document
- * keeps its newest records. Returns the cut documents (their previous cards are not
- * evidence of deletion) alongside the kept items.
+ * keeps its newest records, never more than the per-document cap (cards kept from an
+ * earlier read can join a fresh read's). Returns the cut documents alongside the kept items.
  */
 export function capRecords(
   items: readonly DomainItem[],
@@ -114,9 +114,17 @@ export function capRecords(
     if (item.dataType?.id === "files") rest.push(item);
     else byDocument.set(item.url, [...(byDocument.get(item.url) ?? []), item]);
   }
+  const out = new Map(limited);
+  for (const [url, group] of byDocument) {
+    if (group.length <= MAX_RECORDS_PER_DOCUMENT) continue;
+    byDocument.set(url, newestFirst(group).slice(0, MAX_RECORDS_PER_DOCUMENT));
+    out.set(url, {
+      shown: MAX_RECORDS_PER_DOCUMENT,
+      total: out.get(url)?.total ?? group.length,
+    });
+  }
   const urls = [...byDocument.keys()].sort();
   const total = [...byDocument.values()].reduce((sum, group) => sum + group.length, 0);
-  const out = new Map(limited);
   const cut = new Set<string>();
   if (total <= budget)
     return { items: [...rest, ...byDocument.values()].flat(), limited: out, cut };
@@ -163,9 +171,12 @@ export function resourceUrl(value: string): string {
   return (httpUrl(value)?.href ?? value).split("#")[0] as string;
 }
 
+/** Either stamp marks a record (provenance labels treat them alike); their objects are scaffolding. */
+const RECORD_PROVENANCE = [`${NS.PROV}wasGeneratedBy`, `${NS.PROV}wasAttributedTo`];
+
 /**
  * The records a document's cards show, in order: named local records stamped with
- * provenance by a connector, then the document's own primary record unless it is one of
+ * provenance (`prov:wasGeneratedBy` or `prov:wasAttributedTo`), then the document's own primary record unless it is one of
  * those or connector scaffolding (a provenance activity). Blank-node collections keep
  * primary-subject discovery. Deletion protection uses the same list, so a card's delete
  * never removes a sibling card's record.
@@ -179,9 +190,11 @@ export function documentRecords(
   const records: { node: ReturnType<typeof subjectOf>; classification: Classification }[] = [];
   const imported = new Set<string>();
   const scaffolding = new Set<string>();
-  const generatedBy = DataFactory.namedNode(`${NS.PROV}wasGeneratedBy`);
   const profile = webId !== undefined && url === resourceUrl(webId);
-  for (const { subject, object } of dataset.match(null, generatedBy)) {
+  const stamps = RECORD_PROVENANCE.flatMap((predicate) => [
+    ...dataset.match(null, DataFactory.namedNode(predicate)),
+  ]);
+  for (const { subject, object } of stamps) {
     scaffolding.add(object.value);
     // One past the limit lets the caller report truncation.
     if (records.length > limit) break;

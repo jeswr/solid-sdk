@@ -110,16 +110,21 @@ export const SHARED_CLOCK_SKEW_MS = 5 * 60_000;
  * Whether the actor and the resource can be placed in one pod. Different origins never can.
  * On the signed-in user's own host the user's storage depth gives the pod layout, so a
  * path-based multi-pod host compares pod roots, not origins. Elsewhere the layout is unknown
- * and the origin is the only boundary available without I/O.
+ * without I/O; a WebID in the usual `<pod>/profile/card` document still names its pod root
+ * (`/mallory/profile/card` is not the pod of `/victim/file`), and any other WebID falls back to
+ * the origin.
  */
 function sameApparentPod(actor: string, object: string, storageUrl?: string): boolean {
   if (!isSharedItemUrl(actor)) return false;
   const agent = new URL(actor);
   if (agent.origin !== new URL(object).origin) return false;
-  if (!storageUrl || !isSharedItemUrl(storageUrl) || new URL(storageUrl).origin !== agent.origin)
-    return true;
-  const depth = new URL(storageUrl).pathname.split("/").filter(Boolean).length;
   const segments = agent.pathname.split("/");
+  if (!storageUrl || !isSharedItemUrl(storageUrl) || new URL(storageUrl).origin !== agent.origin)
+    return (
+      segments.at(-2) !== "profile" ||
+      isWithinPodScope(new URL(`${segments.slice(0, -2).join("/")}/`, agent).href, object)
+    );
+  const depth = new URL(storageUrl).pathname.split("/").filter(Boolean).length;
   // The WebID document must sit inside a container at the storage depth.
   if (segments.length <= depth + 1) return false;
   return isWithinPodScope(
@@ -231,8 +236,17 @@ export async function shareNotificationUrls(
 export type SharedInboxFailure = "network" | "forbidden" | "lws-no-ldn" | "outside-storage";
 
 export type SharedInboxRead =
-  /** `truncated`: the inbox holds more than `limit` documents; these are the newest of those read. */
-  | { status: "ok"; notifications: InboxNotification[]; truncated: boolean; limit: number }
+  /**
+   * `truncated`: the inbox holds more than `limit` documents; these are the newest of those read.
+   * `inbox` is the container read, so callers can match change events and other readers to it.
+   */
+  | {
+      status: "ok";
+      inbox: string;
+      notifications: InboxNotification[];
+      truncated: boolean;
+      limit: number;
+    }
   /** A readable profile that names no (single) inbox, or an inbox that does not exist. */
   | { status: "none" }
   | { status: "failed"; reason: SharedInboxFailure };
@@ -336,6 +350,7 @@ export async function readSharedInbox(options: ReadSharedInboxOptions): Promise<
     if (!containerRdf) return { status: "failed", reason: "network" };
     return {
       status: "ok",
+      inbox,
       notifications: notifications.slice(0, limit),
       truncated: members.size > limit,
       limit,

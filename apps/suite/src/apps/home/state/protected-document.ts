@@ -41,7 +41,7 @@ const WELL_KNOWN = [
 
 /**
  * Whole-document deletion is never offered for a document that holds another card's record, or
- * another imported record (one a connector stamped with `prov:wasGeneratedBy`) whether or not
+ * another imported record (one stamped with `prov:wasGeneratedBy` or `prov:wasAttributedTo`) whether or not
  * Home has a card for its type, or for account infrastructure. Not covered: an unstamped sibling
  * of a type Home doesn't recognise, and records whose IRI lies outside the document. The WebID
  * profile backs both the Identity and Contact details cards: their fields are
@@ -75,6 +75,7 @@ export function protectedDocument(item: DomainItem, storage: string, webId?: str
       // An imported record of a type Home shows no card for is still a record: it has no card
       // of its own to be deleted from, so this card's delete must not take it along.
       (quad.predicate.value === `${NS.PROV}wasGeneratedBy` ||
+        quad.predicate.value === `${NS.PROV}wasAttributedTo` ||
         (quad.predicate.value === `${NS.RDF}type` &&
           classifySubject(subjectOf(item.dataset, quad.subject), webId).dataType))
     )

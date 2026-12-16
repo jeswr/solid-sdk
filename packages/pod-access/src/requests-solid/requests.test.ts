@@ -25,6 +25,7 @@ import {
   MAX_MEMBERS,
   MAX_NOTIFICATION_BYTES,
   RequestConflictError,
+  requestsInbox,
   UnsupportedAccessModelError,
 } from "./index.js";
 import { turtle, values } from "./rdf.js";
@@ -88,6 +89,18 @@ describe("bounded untrusted inbox", () => {
     expect(await listRequests({ ...options(pod), inbox: INBOX })).toHaveLength(1);
     await expect(
       listRequests({ ...options(pod), inbox: "https://evil.example/" }),
+    ).rejects.toThrow();
+  });
+
+  it("reports the inbox a listing resolves, so callers can pass it back", async () => {
+    const pod = buildPod();
+    expect(await requestsInbox(options(pod))).toBe(INBOX);
+    expect(await requestsInbox({ ...options(pod), inbox: `${POD}other/` })).toBe(`${POD}other/`);
+    expect(await requestsInbox({ ...options(pod), profile: new Store() })).toBeUndefined();
+    pod.delete(`${POD}profile/card`);
+    expect(await requestsInbox(options(pod))).toBeUndefined();
+    await expect(
+      requestsInbox({ ...options(pod), inbox: "https://evil.example/" }),
     ).rejects.toThrow();
   });
 

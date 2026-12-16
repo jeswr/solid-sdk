@@ -196,6 +196,18 @@ uses the shared pod-connectors adapter. See that package's README for input caps
 metric coverage and unsupported scores. Imports keep the connector container layout;
 the Health app's current fixed storage root and metric catalogue are unchanged.
 
+## Home cards
+
+Home shows one card per record in a document. A record is a named subject local to the
+document that carries `prov:wasGeneratedBy` or `prov:wasAttributedTo` and has a type Home
+classifies; the document's primary subject (`#it`, `#this`, else the subject with the most
+statements) is added beside them unless it is a provenance activity or agent. A hand-made
+document holding several records with no provenance shows only its primary subject's card,
+and Home offers no Delete for it, because deleting the document would remove the other
+records. Each document shows at most 200 records (the newest), and one refresh at most 1,000,
+shared fairly across documents; cards kept from a document that could not be read take their
+share like fresh ones.
+
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 ## Groups and family (sst-581h)
 
