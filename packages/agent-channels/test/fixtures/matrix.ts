@@ -5,7 +5,11 @@ import type { guardedFetch } from "@jeswr/guarded-fetch";
 export { createGuardedFetch } from "@jeswr/guarded-fetch";
 
 import { vi } from "vitest";
-import { createMatrixReader } from "../../src/matrix.js";
+import {
+  createMatrixReader,
+  type MatrixOutgoingRequest,
+  type MatrixOutgoingType,
+} from "../../src/matrix.js";
 import { RecordingTokenProvider } from "../../src/testing.js";
 import { account } from "./signed.js";
 
@@ -69,6 +73,8 @@ export function reader(replies: unknown[], overrides: Record<string, unknown> = 
       type: "m.room.message",
       content: { msgtype: "m.text", body: "decrypted fixture" },
     })),
+    outgoing: vi.fn(async (): Promise<readonly MatrixOutgoingRequest[]> => []),
+    markSent: vi.fn(async (_id: string, _type: MatrixOutgoingType, _response: string) => {}),
   };
   const config = {
     account,

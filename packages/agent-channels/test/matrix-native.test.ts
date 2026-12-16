@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare builtins
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { readdirSync } from "fs";
 import { dirname } from "path";
 import { fileURLToPath } from "url";
@@ -41,7 +42,13 @@ it.skipIf(!nativeAvailable)(
         ),
       );
       const encrypted = { ...event(), type: "m.room.encrypted", content };
-      const fake = fixtureTransport([direct, sync([encrypted])]);
+      // After receiveSync the reader drives the machine's own key upload and self-query.
+      const fake = fixtureTransport([
+        direct,
+        sync([encrypted]),
+        { one_time_key_counts: { signed_curve25519: 50 } },
+        { device_keys: {}, failures: {} },
+      ]);
       const crypto = await createMatrixCrypto(machine);
       const binding = createMatrixReader({
         account,
@@ -56,7 +63,12 @@ it.skipIf(!nativeAvailable)(
       expect(
         binding.ingest.parse(page.items[0] as NonNullable<(typeof page.items)[0]>),
       ).toMatchObject({ channel: "matrix", textBody: "Synthetic encrypted fixture" });
-      expect(fake.requests).toHaveLength(2);
+      expect(fake.requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+        "GET /_matrix/client/v3/user/%40owner%3Aexample.org/account_data/m.direct",
+        "GET /_matrix/client/v3/sync",
+        "POST /_matrix/client/v3/keys/upload",
+        "POST /_matrix/client/v3/keys/query",
+      ]);
     } finally {
       machine.close();
     }

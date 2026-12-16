@@ -61,23 +61,25 @@ export function matrixRest(homeserver: string, options?: OriginFetchOptions) {
     account: AccountRef,
     tokens: Pick<TokenProvider, Access>,
     access: Access,
-    body?: string,
+    /** A string body is a PUT; key upkeep passes `{ method: "POST", body }`. */
+    payload?: string | { readonly method: "POST" | "PUT"; readonly body: string },
     beforeRequest?: () => Promise<void>,
     assertAuthority?: () => void,
   ) => {
+    const request = typeof payload === "string" ? { method: "PUT", body: payload } : payload;
     const ref = Object.freeze({ id: accountId(account) });
     const grant = await tokens[access](ref);
     assertGrant(grant, access);
     await beforeRequest?.();
     return scoped(`${homeserver}/_matrix/client/v3${path}`, {
       beforeDispatch: assertAuthority,
-      method: body === undefined ? "GET" : "PUT",
+      method: request === undefined ? "GET" : request.method,
       redirect: "manual",
       headers: {
         authorization: `Bearer ${grant.accessToken}`,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...(request === undefined ? {} : { "content-type": "application/json" }),
       },
-      ...(body === undefined ? {} : { body }),
+      ...(request === undefined ? {} : { body: request.body }),
     });
   };
 }

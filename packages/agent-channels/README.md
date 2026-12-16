@@ -551,7 +551,8 @@ malformed acknowledgements remain uncertain. There is no lookup or `finalAbsence
 Dry-run invokes no outbox callback, approval, credential provider or transport.
 
 `./matrix` exports `createMatrixReader`, `createMatrixCrypto`, `parseMatrixMessage`,
-`matrixOrigins` and `MatrixRoomError` (A-027 / sst-dpn). The reader pins `account`,
+`matrixOrigins`, `MatrixRoomError` and the `MatrixCrypto`, `MatrixOutgoingRequest` and
+`MatrixOutgoingType` types (A-027 / sst-dpn). The reader pins `account`,
 `homeserver` (an HTTPS origin) and `userId`. Its runtime origins are derived from that
 trusted configuration; there is no homeserver discovery or redirect following.
 Credentials come exclusively from `TokenProvider.read` (the matching device provider
@@ -592,12 +593,29 @@ acknowledging applied to-device messages so queued keys can continue arriving on
 The host initializes the Rust SDK's `OlmMachine` with the provisioned device identity
 and private persistent crypto-store path, then supplies `await createMatrixCrypto(machine)`.
 The adapter applies sync to-device events, device lists, key counts and fallback-key
-metadata before decrypting timelines. It performs no key upload, to-device send or other
-network I/O. The host owns machine shutdown and serialization of that device's sync loop.
-The SDK's native library must be provisioned separately: repository policy disables its
-postinstall downloader. Unit tests always use fakes; the additional real Rust session
-test runs when that native library is present and explicitly skips otherwise. It uses
-only a synthetic, in-memory session and no provider or real credentials.
+metadata before decrypting timelines. It does no network I/O of its own. Its `outgoing()`
+returns the machine's pending key-upkeep requests, restricted to keys upload, keys query,
+keys claim and to-device (`MatrixOutgoingRequest`, types `keys-upload`, `keys-query`,
+`keys-claim`, `to-device`); signature uploads, room-message requests and key backups are
+withheld. `markSent(id, type, response)` reports the homeserver's JSON response back.
+After every `receiveSync` (the main sync and the crypto-only sync that retries a blocked
+decrypt), the reader sends up to 64 of those requests in order through the pinned
+homeserver with the read grant: `POST /keys/upload`, `POST /keys/query`,
+`POST /keys/claim` and `PUT /sendToDevice/{eventType}/{txnId}`. No other endpoint is
+reachable from this path. A request with another type, an invalid ID, transaction ID or
+event type, or a body that is not a bounded JSON object refuses before any credential is
+requested. A failed request or a non-JSON response fails the poll without advancing the
+cursor and leaves that request unmarked, so the machine offers it again next poll.
+The host owns machine shutdown and serialization of that device's sync loop; a reader
+and a sender sharing one machine should not run concurrently.
+The SDK's native library must be provisioned separately: repository policy
+(`ignore-scripts=true`) disables its postinstall downloader. Unit tests always use fakes.
+Two real Rust session suites run when that native library is present and skip otherwise,
+saying so in the suite name: `test/matrix-native.test.ts` (one machine) and
+`test/matrix-crypto-session.test.ts`, where two in-memory machines exchange keys through
+a fake homeserver driven by the reader's upkeep requests, share a Megolm room key, and
+the reader decrypts and parses the message; the same ciphertext presented for another
+room fails. They use synthetic identities and no provider or real credentials.
 
 Inbound text uses `matrix-chat-to-pod`'s `matrixEventToCanonical` before becoming a
 BridgeMessage. It keeps the room as thread key, plain text and ciphertext raw digest;

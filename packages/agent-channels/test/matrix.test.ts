@@ -429,6 +429,8 @@ it("receives delayed keys while preserving pending ciphertext and replaying late
       if (!keyAvailable) throw new Error("key has not arrived");
       return { ...value, type: "m.room.message", content: { msgtype: "m.text", body: "unlocked" } };
     },
+    outgoing: async () => [],
+    markSent: async () => {},
   };
   const r = reader(
     [

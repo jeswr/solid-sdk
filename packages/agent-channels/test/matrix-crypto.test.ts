@@ -57,3 +57,39 @@ it("surfaces crypto failures instead of returning undecrypted or unbounded conte
   machine.receiveSyncChanges.mockRejectedValue(new Error("synthetic SDK failure"));
   await expect(crypto.receiveSync({})).rejects.toThrow("SDK failure");
 });
+it("returns only the four allowlisted upkeep requests and reports responses by type", async () => {
+  const machine = {
+    receiveSyncChanges: vi.fn(),
+    decryptRoomEvent: vi.fn(),
+    outgoingRequests: vi.fn(async () => [
+      { id: "u", type: 0, body: "{}" },
+      { id: "q", type: 1, body: "{}" },
+      { id: "c", type: 2, body: "{}" },
+      { id: "t", type: 3, body: "{}", eventType: "m.room.encrypted", txnId: "tx" },
+      { id: "s", type: 4, body: "{}" },
+      { id: "m", type: 5, body: "{}", eventType: "m.room.message", txnId: "tx", roomId },
+      { id: "b", type: 6, body: "{}" },
+    ]),
+    markRequestAsSent: vi.fn(async () => true),
+  };
+  const crypto = await createMatrixCrypto(
+    machine as unknown as Parameters<typeof createMatrixCrypto>[0],
+  );
+  expect(await crypto.outgoing()).toEqual([
+    { id: "u", type: "keys-upload", body: "{}" },
+    { id: "q", type: "keys-query", body: "{}" },
+    { id: "c", type: "keys-claim", body: "{}" },
+    { id: "t", type: "to-device", body: "{}", eventType: "m.room.encrypted", txnId: "tx" },
+  ]);
+  await crypto.markSent("t", "to-device", "{}");
+  await crypto.markSent("u", "keys-upload", '{"one_time_key_counts":{}}');
+  expect(machine.markRequestAsSent.mock.calls).toEqual([
+    ["t", 3, "{}"],
+    ["u", 0, '{"one_time_key_counts":{}}'],
+  ]);
+  await expect(crypto.markSent("s", "signature-upload" as "keys-upload", "{}")).rejects.toThrow(
+    "allowlisted",
+  );
+  await expect(crypto.markSent("u", "keys-upload", "not json")).rejects.toThrow("JSON");
+  expect(machine.markRequestAsSent).toHaveBeenCalledTimes(2);
+});

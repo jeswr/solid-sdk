@@ -14,6 +14,7 @@ import {
   type MatrixBridgeChannel,
 } from "./matrix/bridge.js";
 import type { MatrixCrypto } from "./matrix/crypto.js";
+import { flushOutgoing, type MatrixOutgoingRequest, sendOutgoing } from "./matrix/keys.js";
 import {
   identifier,
   json,
@@ -32,7 +33,12 @@ export {
   detectMatrixBridge,
   type MatrixBridgeChannel,
 } from "./matrix/bridge.js";
-export { createMatrixCrypto, type MatrixCrypto } from "./matrix/crypto.js";
+export {
+  createMatrixCrypto,
+  type MatrixCrypto,
+  type MatrixOutgoingRequest,
+  type MatrixOutgoingType,
+} from "./matrix/crypto.js";
 export { matrixOrigins } from "./matrix/shared.js";
 
 export interface MatrixReaderOptions {
@@ -209,6 +215,9 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
   const crypto = options.crypto;
   const acceptGap = options.acceptGap;
   const rest = matrixRest(homeserver, options.transport);
+  // Key upload/query/claim and to-device requests go out under the read grant's device.
+  const upkeep = (request: MatrixOutgoingRequest) =>
+    sendOutgoing(rest, request, account, tokens, "read");
   /**
    * Recover the events a limited incremental timeline omitted: `/messages` backwards from
    * the timeline's `prev_batch` to the previous sync token, following `end` until the chunk
@@ -325,6 +334,7 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
           // the previous checkpoint with fresh m.direct data instead of losing its timeline.
           for (const room of rooms) if (!requestedRooms.has(room)) throw new MatrixRoomError(room);
           await crypto.receiveSync(sync);
+          await flushOutgoing(crypto, upkeep);
           const pending: Record<string, unknown>[] = [];
           const bridges: Record<string, MatrixBridgeChannel> = Object.create(null);
           const roomUpdates = record(sync.rooms ?? {});
@@ -447,6 +457,7 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
                 );
                 const since = syncToken(sync.next_batch);
                 await crypto.receiveSync(sync);
+                await flushOutgoing(crypto, upkeep);
                 cryptoProgress = { deliverySince: state.since, since };
                 native = JSON.stringify(await crypto.decrypt(event, event.room_id as string));
               } catch {
