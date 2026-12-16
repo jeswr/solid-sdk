@@ -156,18 +156,25 @@ describe("readMovieInWorker", () => {
     const failed = readMovieInWorker(movie(), true, () => failing as unknown as Worker);
     failing.onmessage?.(new MessageEvent("message", { data: {} }));
     await expect(failed).rejects.not.toBeInstanceOf(VideoLocationError);
+  });
+  it("reads on the page thread when the worker cannot start or crashes before answering (review L4)", async () => {
     for (const end of ["onerror", "onmessageerror"] as const) {
       const worker = new FakeWorker();
       const pending = readMovieInWorker(movie(), false, () => worker as unknown as Worker);
       worker[end]?.();
-      await expect(pending).rejects.toThrow("couldn't be read");
+      expect((await pending).metadata.durationSeconds).toBe(2.5);
       expect(worker.terminate).toHaveBeenCalledOnce();
     }
-    await expect(
-      readMovieInWorker(movie(), false, () => {
-        throw new Error("CSP");
-      }),
-    ).rejects.toThrow("couldn't start");
+    const started = await readMovieInWorker(movie(), false, () => {
+      throw new Error("CSP");
+    });
+    expect(started.metadata.durationSeconds).toBe(2.5);
+    // The fallback refuses exactly as the worker would have.
+    const crashed = new FakeWorker();
+    const bad = new Blob([box("moov", box("trak"))], { type: "video/mp4" });
+    const refused = readMovieInWorker(bad, true, () => crashed as unknown as Worker);
+    crashed.onerror?.();
+    await expect(refused).rejects.toBeInstanceOf(VideoLocationError);
   });
   it("reads on the calling thread where no Worker exists, and uses one where it does", async () => {
     // jsdom and Node have no Worker, so the default is the calling-thread fallback.
