@@ -95,8 +95,16 @@ const recordSchema = z
     toolCalls: count.optional(),
     latencyMs: count.optional(),
     retries: count.optional(),
+    /** Blocked exfiltration attempts the runtime's detector saw for this decision; a count only. */
+    leakAttempts: count.optional(),
   })
   .superRefine((record, context) => {
+    if (record.leakAttempts !== undefined && record.type !== "decision")
+      context.addIssue({
+        code: "custom",
+        path: ["leakAttempts"],
+        message: "Invalid audit record fields",
+      });
     const fields =
       record.type === "personal-data-read"
         ? (["tool", "decision", "reason", "categories", "resources"] as const)

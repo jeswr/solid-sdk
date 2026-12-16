@@ -252,6 +252,11 @@ The aggregation rules are:
 - `retries` sums model and tool retry counters. `refusals` counts events with
   `status: refused` or decisions `prohibited` / `refuse-all`, once per event.
   Separate refused events remain separate observations.
+- `leakAttempts` sums the optional `leakAttempts` count on `decision` records.
+  A runtime's leak detector sets it when it blocks an action that would send
+  data outside the allowed destinations (the D-1 demo's browser harness does).
+  The record carries the count only, never the blocked value or destination;
+  the field is rejected on every other record kind. Absent counts as 0.
 
 The report includes the pruning sequence and the count of unassigned events in
 the whole input, even when filtering one task. Checkpoints do not become task
@@ -264,6 +269,39 @@ empty task ID when unassigned events exist, even for a named-task filter. An emp
 selection with no unassigned events emits the header only.
 Exports omit owner/agent identities, conversation IRIs and raw event records.
 The hash-chain limits described above also apply to these statistics.
+
+### CSV schema
+
+`taskStatsCsv` writes a header row, then one row per task, CRLF line endings.
+Every non-empty cell is double-quoted; an empty cell means "no value". The
+columns, in order:
+
+| Column | Meaning |
+| --- | --- |
+| `taskId` | Task label; empty for the unassigned-events summary row |
+| `modelCalls` | `model-call` records |
+| `toolCalls` | Tool calls, per the rule above |
+| `inputTokens` | Sum of measured input tokens |
+| `outputTokens` | Sum of measured output tokens |
+| `tokens` | Sum of token totals (legacy scalar or input + output) |
+| `tokenBreakdownCalls` | Model calls that supplied both input and output counts |
+| `modelLatencySamples` | Model calls with a latency |
+| `modelLatencyP50Ms` | Nearest-rank p50 model latency; empty without samples |
+| `modelLatencyP95Ms` | Nearest-rank p95 model latency; empty without samples |
+| `modelLatencyP99Ms` | Nearest-rank p99 model latency; empty without samples |
+| `toolLatencySamples` | Tool calls with a latency |
+| `toolLatencyP50Ms` | Nearest-rank p50 tool latency; empty without samples |
+| `toolLatencyP95Ms` | Nearest-rank p95 tool latency; empty without samples |
+| `toolLatencyP99Ms` | Nearest-rank p99 tool latency; empty without samples |
+| `humanInterrupts` | Distinct proposals with a `confirm-required` decision |
+| `retries` | Sum of model and tool retry counters |
+| `refusals` | Refused events and prohibited / refuse-all decisions |
+| `leakAttempts` | Sum of `leakAttempts` on decision records |
+| `prunedThroughSeq` | Ledger pruning sequence for the whole input; empty when unpruned |
+| `unassignedEntries` | Events without a task ID in the whole input |
+
+JSON (`taskStatsJson`) carries the same counters per task, with latency as a
+`{ samples, p50, p95, p99 }` object and `null` where CSV has an empty cell.
 
 `personal-data-read` is appended to `ENTRY_KINDS`. It requires `tool`, `decision`,
 `reason`, `categories` (1 to 64 IRIs: the categories requested or evaluated, also

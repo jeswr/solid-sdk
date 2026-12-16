@@ -42,7 +42,7 @@ function fixture() {
   append("d2", "decision", { decision: "confirm-required", proposal: "urn:event:proposal" });
   append("d3", "decision", { decision: "confirm-required" });
   append("approval", "approval-seen");
-  append("deny", "decision", { decision: "prohibited", status: "refused" });
+  append("deny", "decision", { decision: "prohibited", status: "refused", leakAttempts: 2 });
   append("halt", "decision", { decision: "refuse-all" });
   append("transmission", "transmission", { status: "refused" });
   ledger.append({ type: "ingest", id: "urn:legacy", agent: base.agent, owner: base.owner }, AT);
@@ -69,6 +69,7 @@ it("aggregates tasks in stable order without double-counting gateway tool summar
       humanInterrupts: 2,
       retries: 4,
       refusals: 4,
+      leakAttempts: 2,
     },
     {
       taskId: "task-b",
@@ -83,6 +84,8 @@ it("aggregates tasks in stable order without double-counting gateway tool summar
       humanInterrupts: 0,
       retries: 0,
       refusals: 0,
+      // task-b has no leakAttempts field anywhere: absent counts as 0.
+      leakAttempts: 0,
     },
   ]);
   expect(before).toEqual(ledger.entries());
@@ -150,6 +153,19 @@ it("exports golden CSV and lossless JSON without prompts, identities or record r
   expect(taskStatsCsv(aggregateTaskStats([])).split("\r\n")).toHaveLength(2);
   const escaped = { ...report, tasks: [{ ...required(report.tasks[0]), taskId: 'a,"b' }] };
   expect(taskStatsCsv(escaped)).toContain('"a,""b"');
+});
+
+it("accepts leakAttempts only as a non-negative count on decision records", () => {
+  const ledger = new MemoryLedger();
+  const decision = { ...base, type: "decision", id: "urn:leak", decision: "prohibited" } as const;
+  expect(() => ledger.append({ ...decision, leakAttempts: 0 }, AT)).not.toThrow();
+  for (const record of [
+    { ...decision, id: "urn:leak:negative", leakAttempts: -1 },
+    { ...decision, id: "urn:leak:fraction", leakAttempts: 0.5 },
+    { ...base, type: "model-call", id: "urn:leak:model", leakAttempts: 1 },
+    { ...base, type: "tool-call", id: "urn:leak:tool", leakAttempts: 1 },
+  ] as const)
+    expect(() => ledger.append(record as AuditRecord, AT)).toThrow();
 });
 
 it("computes nearest-rank p50, p95 and p99 from only observed call latencies", () => {
