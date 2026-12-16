@@ -404,14 +404,14 @@ have grown since. `migrateRedaction()` is an owner-run repair (bead sst-5ax.39):
 const report = await chats.migrateRedaction({ dryRun: true }); // counts only, no writes
 await chats.migrateRedaction();
 // { conversations, titles, messagesRewritten, messagesReplaced, conflicts, failed, unverified }
-// plus messagesMerged and notOwnerOnly when either is above 0
+// plus messagesMerged, notOwnerOnly and tieRedacted when above 0
 await chats.migrateRedaction({ onIssue: ({ url, issue }) => console.error(issue, url) });
 ```
 
 `onIssue` is called once for every count added to `failed`, with the resource's URL and a
 cause (`unreadable`, `invalid`, `missing-etag`, `request-failed`, `copy-mismatch`,
-`unverified`, `unconverged`), and once for each resource not proven owner-only
-(`not-owner-only`), so the owner can find what to fix. URLs hold only the provider and IDs;
+`unverified`, `unconverged`), once for each resource not proven owner-only
+(`not-owner-only`), and once for each field counted in `tieRedacted` (`tie-redacted`), so the owner can find what to fix. URLs hold only the provider and IDs;
 the report itself stays content-free. `conversations` counts every conversation container
 found, including those that then failed.
 
@@ -439,6 +439,10 @@ What the repair guarantees, and what it does not:
   all messages that is everything but the title. A key split over two tied messages
   redacts both, and everything after them as well. Over-redaction is the price; a surviving fragment is not,
   within the detectors' own limits (adjacent pairs and PEM continuation, see above).
+  `tieRedacted` counts the fields a fresh plan redacts beyond what redacting the conversation
+  in its stored order would, and `onIssue` names each as `tie-redacted` (sst-0ruv N3). Both
+  are reported on a dry run, so the owner can review the reach before the real run. A
+  resumed plan does not count them again.
   A run of more than 64 messages, or two neighbouring runs with more than 4096 ordered pairs
   between them, is too large for that and is NEVER blanket-redacted: each member is redacted
   as it would be alone, each against its stored neighbours, and a PEM block is followed in

@@ -358,6 +358,42 @@ describe("archive repair follow-ups (sst-y39x, sst-0ruv)", () => {
     }
   });
 
+  // AUTHORED-BY Claude Opus 5.5
+  it("counts and names fields over-redacted because of a timestamp tie (sst-0ruv N3)", async () => {
+    const pod = new AuditPod();
+    const Day3 = "2026-10-26T12:00:00.000Z";
+    const [first, opener, later] = (await seed(pod, "Plain title", [
+      { id: "a", role: "user", text: "Thanks, an unrelated question", createdAt: DAY1 },
+      {
+        id: "b",
+        role: "assistant",
+        text: "PEM files start with -----BEGIN RSA PRIVATE KEY-----",
+        createdAt: DAY1,
+      },
+      { id: "c", role: "user", text: "And a later follow-up", createdAt: Day3 },
+    ])) as [string, string, string];
+    // Stored order (a, b, c) covers b from its BEGIN and all of c. Tied, "a" could follow
+    // "b", so it is covered too: that one field is the over-redaction to report.
+    for (const dryRun of [true, false]) {
+      const { report, issues } = await run(pod, { dryRun });
+      expect(report).toMatchObject({ tieRedacted: 1, failed: 0, messagesRewritten: 3 });
+      expect(issues).toEqual([{ url: first, issue: "tie-redacted" }]);
+    }
+    expect(pod.text(first)).not.toContain("unrelated");
+    expect(pod.text(opener)).toContain("PEM files start with");
+    expect(pod.text(later)).not.toContain("follow-up");
+    expect((await run(pod)).report).not.toHaveProperty("tieRedacted");
+    // Without a tie, cross-field redaction is never counted.
+    const plain = new AuditPod();
+    await seed(plain, `Deploy with ${TOKEN}`, [
+      { id: "m1", role: "user", text: `Use ${TOKEN} now`, createdAt: DAY1 },
+      { id: "m2", role: "assistant", text: `Saved ${TOKEN} later`, createdAt: DAY2 },
+    ]);
+    const result = await run(plain);
+    expect(result.report).toMatchObject({ messagesRewritten: 2, failed: 0 });
+    expect(result.report).not.toHaveProperty("tieRedacted");
+  });
+
   it("counts two legacy messages that differ only in a secret as merged (F8)", async () => {
     const pod = new AuditPod();
     const urls = await seed(pod, "Plain title", [

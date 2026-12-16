@@ -26,7 +26,7 @@ import { ConversationProvenanceDoc } from "./conversation-provenance.js";
 import { entities } from "./generated/model.js";
 import { safeHttpIri } from "./iri.js";
 import { storeToTurtle } from "./reconcile.js";
-import { redactConversation, redactSecrets } from "./redact.js";
+import { redactConversation, redactSecretFields, redactSecrets } from "./redact.js";
 import { PROV_ACTIVITY, PROV_AGENT, RDF_TYPE } from "./vocab.js";
 
 /** Structural subset of DESIGN §3 PodPort; implementations enforce pod scope. */
@@ -117,13 +117,16 @@ export type ChatRedactionIssue =
   /** A recovery plan could not be verified, started, resumed or completed. */
   | "unconverged"
   /** Effective access is not proven owner-only (counted in `notOwnerOnly`, not `failed`). */
-  | "not-owner-only";
+  | "not-owner-only"
+  /** The repair redacts more of this field than a save in stored order would, because it
+   * shares a timestamp with neighbours (counted in `tieRedacted`, not `failed`; sst-0ruv N3). */
+  | "tie-redacted";
 export interface ChatRedactionOptions {
   /** Count what would change without writing or deleting anything. */
   dryRun?: boolean;
   /**
    * Called once for each count added to `failed` (and for each resource not proven
-   * owner-only) with the resource's URL and the cause, so the owner can find it. The URL
+   * owner-only, and each field counted in `tieRedacted`) with the resource's URL and the cause, so the owner can find it. The URL
    * holds only the provider and IDs; never forward it beyond the owner.
    */
   onIssue?: (issue: { url: string; issue: ChatRedactionIssue }) => void;
@@ -158,6 +161,13 @@ export interface ChatRedactionReport {
    * unredacted text; the repair does not change access. Present only when the port can
    * verify access and the count is above 0 (sst-3aca). */
   notOwnerOnly?: number;
+  /** Fields the repair redacts beyond what redacting the conversation in its stored order
+   * would: the deliberate over-redaction of messages sharing a timestamp, which are redacted
+   * as if stored in any order (a tied message with an unterminated PEM BEGIN covers every
+   * other tied message and every later one; see the README). Review them, with `onIssue`,
+   * before a real run: redaction cannot be undone. Also reported on a dry run. Present only
+   * when above 0 (sst-0ruv N3). */
+  tieRedacted?: number;
 }
 
 export function chatPortStatus(error: unknown): number | undefined {
@@ -742,6 +752,24 @@ export class ChatWriter {
         }
       }
       if (refused) continue;
+      // AUTHORED-BY Claude Opus 5.5
+      // Surface what the any-ordering treatment of ties redacts beyond the stored order
+      // (sst-0ruv N3), before any write and on a dry run.
+      // A resumed plan's stored text is already partly redacted, so only a fresh plan counts.
+      if (
+        (recovery === undefined || recovery.value === IDLE) &&
+        fields.some((f, i) => i > 1 && f.createdAt === fields[i - 1]?.createdAt)
+      ) {
+        const ordered = redactSecretFields(fields.map((f) => f.text));
+        for (const i of plan.changes) {
+          if (plan.targets[i]?.text === ordered[i]) continue;
+          report.tieRedacted = (report.tieRedacted ?? 0) + 1;
+          options.onIssue?.({
+            url: stored[i - 1]?.resource ?? metadata.metadataUrl,
+            issue: "tie-redacted",
+          });
+        }
+      }
       if (plan.unverified) {
         report.unverified++;
         failed(candidate.url, "unverified");
