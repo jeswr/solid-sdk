@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 
 import { sharedAccountKey } from "@jeswr/suite-sdk/shared";
 import { type ReactNode, useSyncExternalStore } from "react";

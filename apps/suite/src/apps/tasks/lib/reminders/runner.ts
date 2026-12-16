@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Fable 5.2
 import { formatDue } from "../format/due";
 import type { StoredTask } from "../model/store";
 import type { TaskView } from "../views/types";
