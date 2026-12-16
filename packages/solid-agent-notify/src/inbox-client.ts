@@ -143,7 +143,8 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
       }
       // New children first, so unreadable ones cannot spend the budget on every listing, but a
       // tenth of it is kept for retries, so a flood of new children cannot starve them either.
-      const retries = Math.min(failed.length, Math.ceil(maxItems / 10));
+      // The reserve never takes the whole budget, so unreadable children cannot block new ones.
+      const retries = Math.min(failed.length, Math.ceil(maxItems / 10), maxItems - 1);
       const newReads = Math.min(fresh.length, maxItems - retries);
       members = [...fresh.slice(0, newReads), ...failed.slice(0, maxItems - newReads)];
       // A failed child not retried in this listing is still unread.

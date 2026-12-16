@@ -642,6 +642,28 @@ test("remember reports truncated while children that failed to read wait for bud
   expect(fourth.truncated).toBe(false);
 });
 
+// AUTHORED-BY Claude Opus 5.5
+test("remember with maxItems 1 reads new children before retrying an unreadable one (D1)", async () => {
+  let members = [`${inbox}bad`];
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return listing(members);
+    if (url === `${inbox}bad`) return new Response("no", { status: 500 });
+    return note(String(url).slice(inbox.length));
+  });
+  const reader = createInboxReader({ fetch, maxItems: 1, remember: true });
+  expect(await reader.list(inbox)).toEqual([]);
+  members = [`${inbox}bad`, `${inbox}a`];
+  fetch.mockClear();
+  const page = await reader.listPage(inbox);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}a`]);
+  expect(page.notifications.map((item) => item.url)).toEqual([`${inbox}a`]);
+  expect(page.truncated).toBe(true);
+  fetch.mockClear();
+  // With nothing new, the unreadable child is retried.
+  await reader.listPage(inbox);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}bad`]);
+});
+
 test("remember forgets unlisted children, keeps non-activities and isolates inboxes", async () => {
   const other = "https://8.8.4.4/other/";
   let members = [`${inbox}a`, `${inbox}rdf`];
