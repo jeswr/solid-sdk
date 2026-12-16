@@ -148,10 +148,13 @@ The boxes that used to stay opaque are now read too (sst-vp5y, round 4):
   more tags than its table holds, or with a tag outside it refuses.
 - `esds` is trimmed after its ES descriptor; the bodies of descriptors other than the decoder
   configuration (0x04) and sync layer (0x06), and the ES descriptor's URL string, are zero-filled.
+- `sdtp` keeps its FullBox header and one flags byte per sample (the count `stsz`/`stz2`
+  gives); bytes after them are zero-filled. A shorter one is kept as it is.
+- The `gmhd`/`tmcd` timecode media information keeps its `tcmi` header and fixed text style
+  fields; the display font name and anything after it are zero-filled (an empty name). Any
+  other content is zero-filled whole.
 
-Still kept whole: `sdtp` (one flags byte per sample), the `gmhd`/`tmcd` timecode media
-information (its `tcmi` holds a display font name), the brand list of `ftyp`/`styp`, 12 bytes of
-`hdlr`, the 4-byte vendor field of visual entries, and the decoder configuration descriptor
+Still kept whole: the brand list of `ftyp`/`styp`, 12 bytes of `hdlr`, the 4-byte vendor field of visual entries, and the decoder configuration descriptor
 inside `esds` beyond its object type (a second one refuses).
 
 The codec bitstreams of retained audio/video samples are not inspected: embedded metadata such
