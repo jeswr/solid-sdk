@@ -111,6 +111,8 @@ export const GROUP_TARGET =
   "Groups can't be given access to your whole pod, your settings or the groups folder. Choose a specific item.";
 /** Delivery receipts kept in the private settings: the newest, oldest dropped first. */
 export const NOTICE_LIMIT = 2000;
+/** The private settings document is read with this byte cap (C-24); larger settings fail closed. */
+export const SETTINGS_MAX_BYTES = 4 * 1024 * 1024;
 /** Unverified documents read for the owner's preview, per folder. */
 export const PREVIEW_LIMIT = 500;
 export const SETTINGS_UNSAFE = "Group settings must be owner-only before they can be used";
@@ -450,7 +452,7 @@ export class GroupDirectory {
     let etag: string | null = null;
     try {
       if (kind === "settings") {
-        const read = await this.session.storage.read(url);
+        const read = await this.session.storage.read(url, { maxBytes: SETTINGS_MAX_BYTES });
         etag = read.etag;
         const data = parseSettings(await read.text());
         return {
@@ -605,7 +607,9 @@ export class GroupDirectory {
   }
   private async settings(): Promise<{ data: Settings; etag: string | null }> {
     try {
-      const read = await this.session.storage.read(this.settingsUrl);
+      const read = await this.session.storage.read(this.settingsUrl, {
+        maxBytes: SETTINGS_MAX_BYTES,
+      });
       const data = parseSettings(await read.text());
       // Trust needs the folder sealed (verified empty when it was secured) and owner-only, and
       // the document inheriting it: who could create, replace or delete it, and who wrote it.

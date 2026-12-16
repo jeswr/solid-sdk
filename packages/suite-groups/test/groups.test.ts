@@ -29,6 +29,7 @@ import {
   SECURING_BLOCKED,
   SECURING_INTERRUPTED,
   SECURING_RACE,
+  SETTINGS_MAX_BYTES,
   SETTINGS_UNSAFE,
   SETTINGS_UNVERIFIED,
   serializeGroup,
@@ -445,6 +446,23 @@ describe("group storage and membership", () => {
 });
 
 describe("sharing, invitations and Family", () => {
+  // C-24 (sst-bbsh): settings are read with a byte cap and an oversized document fails closed.
+  it("refuses settings larger than the read cap", async () => {
+    const { directory, storage } = make();
+    const group = await directory.create("Family", [bob]);
+    await directory.setFamily(group.id);
+    const url = `${root}settings/group-sharing/state.json`;
+    const read = vi.spyOn(storage, "read");
+    await directory.list();
+    expect(read).toHaveBeenCalledWith(url, { maxBytes: SETTINGS_MAX_BYTES });
+    const current = await storage.read(url);
+    await storage.write(
+      url,
+      JSON.stringify({ notices: [], spaces: {}, pad: "x".repeat(SETTINGS_MAX_BYTES) }),
+      { contentType: "application/json", ifMatch: current.etag as string },
+    );
+    await expect(directory.list()).rejects.toMatchObject({ code: "payload-too-large" });
+  });
   it.each([
     "viewer",
     "editor",
