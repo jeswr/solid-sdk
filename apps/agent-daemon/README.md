@@ -705,6 +705,40 @@ finished on the pod after its approval expired, and whose local `approved` recor
 not written, asks the owner again; the daemon does not read memory to detect it. Memory outcomes never fence outbound effects: failed and
 quarantined records are logged as a count, without record content.
 
+#### The owner's `/remember` command
+
+`createRememberCommand({ memory, ownerWebId })` returns `handle(turn)`, the DESIGN §7
+path by which an owner's typed `/remember <fact>` becomes a pending `remember`
+proposal. `turn` is `{ url, author, text }`: the conversation turn's resource URL, the
+writer the host verified (never a value read from the turn's own content) and its
+text. `handle`:
+
+- returns `undefined` unless `author` is exactly `ownerWebId` and `text` starts with
+  `/remember` followed by whitespace or the end of the text (no leading space;
+  `/rememberance` is not the command);
+- rejects, writing nothing, when nothing but whitespace follows the command;
+- otherwise calls `memory.proposeRemember` with a `preference` fact
+  (`propertyID: "note"`, the trimmed text after the command), category
+  `pd:Preference` (the default recall scope) and origin
+  `{ kind: "owner-conversation", source: turn.url, quote: <the same text> }`, so the
+  nanopublication is `pkg:SelfReportedExplicit`. The proposal is staged in
+  `memory/pending/` and queued through `createAgentMemory`'s `queueApproval`; it is
+  promoted only by the settlement above;
+- returns the first proposal for a repeated turn URL, including a concurrent one,
+  and rejects the same URL with different text. A proposal that failed is forgotten,
+  so the host can retry the turn. The record lives in the process and keeps the most
+  recent `maxTurns` URLs (default 1024): across a restart the host must not hand the
+  same turn over again (keep a checkpoint, as ingest does).
+
+Only the host calls `handle`, with turns it read from the owner's conversation. Model
+output, tool arguments and inbound messages must never reach it.
+
+The daemon does not read the owner's conversation yet, so nothing calls `handle` in
+production: the host that adds conversation ingestion wires it. No production host
+constructs `createAgentMemory` either, so the one-time `importCommunicationRules` call
+(idempotent, restart- and concurrency-safe in `@jeswr/agent-memory`) also waits for
+that host.
+
 ## Stop and resume
 
 The settings button and status menu write an owner-signed Halt to `agent/control/`.

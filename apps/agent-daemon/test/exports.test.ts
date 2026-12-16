@@ -54,6 +54,7 @@ it.each(entries)("resolves implemented %s exports", (subpath, target) => {
           "createLocalState",
           "createProcessLease",
           "createRememberApprovals",
+          "createRememberCommand",
           "createRuntimeMemory",
           "initGate",
           "installLaunchd",
