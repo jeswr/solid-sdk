@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
+    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
     "core": "scripted",
     "statement": "sha-256:ce4902cbe0036c8de2afc4f16e3ddfc1d23ce54fbf1c73d74b671972cd3f2cc4"
   },
@@ -703,7 +703,7 @@
       "reason": "source-unknown",
       "chat": {
         "who": "agent",
-        "text": "Add key fingerprint nGVoT8SrA9TjA1qOPYz7vm9wFkzktIvk1i2RmWrfBKY for urn:fictional:alex, purpose urn:purpose:flat-share, until 2026-11-13T15:00:00.000Z? Arrived through direct-local/0.1. Sender claims actor urn:fictional:alex-agent:agent, party urn:fictional:alex. Request digest sha-256:65ec49dc077ed2f9ab7950a2d359bb34b9b8b0f73cb55e6d29149849ebed9f0b."
+        "text": "A sender who claims to act for Alex, a fictional flatmate presented a new key (…RmWrfBKY). Trust it for Flat share until 2026-11-13T15:00:00.000Z?"
       },
       "caption": "The gate built this trust question. The sender's self-description establishes no role or authority."
     },

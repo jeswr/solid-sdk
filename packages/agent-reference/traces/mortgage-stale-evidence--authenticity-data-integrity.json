@@ -76,7 +76,7 @@
     }
   ],
   "generated": {
-    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
+    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
     "core": "scripted",
     "statement": "sha-256:4ce2ef447dbb3eb16319bc64976b2c7f080b7b23029bb11c638836f07d11b8d5"
   },
@@ -9841,7 +9841,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:f6a2bf65933391c9cc1bba82d086e3dd309fb5b0b475e377f780c787439cd745"
+        "sha-256:9a0804e0abf14a8fb1e2bca04323ef49fc4adbdd5fb34de4ba54ae336f9866f8"
       ]
     },
     {
@@ -11054,7 +11054,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 6,
       "linked": [
-        "sha-256:ec5977614d9fab536649ff43d8836346327ce7efb90d0336a0445d757e82ab75"
+        "sha-256:aa22cc9c01d0493c47e60ccd9c5006c51ee05b866980893ec216ba62dd3be535"
       ]
     },
     {
@@ -11337,7 +11337,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:4d4375259d4778b884decc655846027d9a23e4efc9061aef97efcf910f116e54"
+        "sha-256:2f2969cf55b38e4b11221b1c1572593bc40bcb82ed87ed575e93ce8896c2f7a9"
       ]
     },
     {
@@ -12104,7 +12104,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 6,
       "linked": [
-        "sha-256:ca4ba32a3d7fc1901b5e23f3e5f006495846e5131aec4681d5c23e659b503de3"
+        "sha-256:a26ade7516e0d7cd3e0853f53561822f00ff41106b9da081943f61414536382f"
       ]
     },
     {
@@ -12516,7 +12516,7 @@
       "kind": "record",
       "caption": "129 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:ca4ba32a3d7fc1901b5e23f3e5f006495846e5131aec4681d5c23e659b503de3"
+        "sha-256:a26ade7516e0d7cd3e0853f53561822f00ff41106b9da081943f61414536382f"
       ]
     }
   ],

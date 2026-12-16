@@ -187,7 +187,7 @@
     }
   ],
   "generated": {
-    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
+    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
     "core": "scripted",
     "statement": "sha-256:433eadf61d964521735a05c3cba056d5aac397396db045228ce7873f28c2b9ef"
   },
@@ -1227,7 +1227,7 @@
         {
           "layer": "authority",
           "suite": "mandate-signed",
-          "clause": "CORE-IN-7"
+          "clause": "CORE-IN-9"
         }
       ],
       "reason": "no-principal",
@@ -6791,7 +6791,7 @@
         {
           "layer": "authority",
           "suite": "mandate-signed",
-          "clause": "CORE-IN-7"
+          "clause": "CORE-IN-8"
         }
       ],
       "reason": "assurance-insufficient",
@@ -8758,7 +8758,7 @@
         {
           "layer": "authority",
           "suite": "mandate-signed",
-          "clause": "CORE-IN-7"
+          "clause": "CORE-IN-8"
         }
       ],
       "reason": "authority-valid",
@@ -13473,7 +13473,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:e67edc14bcc2a2a595340b96bcb07301acff96ad4962821bd2cf27c62de72c3c"
+        "sha-256:1a794a66538f55b57f0b2124ce08359eeb523b6abdf6e407cde571ca7007f717"
       ]
     },
     {
@@ -14684,7 +14684,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:5da35440e2ae1161764618f27ed114f820c1aa07cc985b49f5b56981afb81469"
+        "sha-256:92f9f5f6e7dd7dc05bffa6a42831f79c29eef1d74e69468c2c89bbb99cf8c1be"
       ]
     },
     {
@@ -14967,7 +14967,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:755a25c6773b83fd80a2791bf21343f378b9f294b3ad9f76c41133d0f88050d3"
+        "sha-256:d1ba36aed54c97264e972bd7243a2342c700161cf101526d4700dfdf76cc3aa1"
       ]
     },
     {
@@ -15728,7 +15728,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:4009642a64fc743ebeae1e2f51370be4760cbac7f690eca86c7c4a78c7460b55"
+        "sha-256:ac96198f4c246459ae69e1515a49c570b6df34e682724867d54d4250d497804c"
       ]
     },
     {
@@ -16134,7 +16134,7 @@
       "kind": "record",
       "caption": "108 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:4009642a64fc743ebeae1e2f51370be4760cbac7f690eca86c7c4a78c7460b55"
+        "sha-256:ac96198f4c246459ae69e1515a49c570b6df34e682724867d54d4250d497804c"
       ]
     },
     {

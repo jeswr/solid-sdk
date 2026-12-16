@@ -65,7 +65,7 @@
     }
   ],
   "generated": {
-    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
+    "commit": "011e72a33b07c65584e79fea0d47b16e10ebea7f",
     "core": "scripted",
     "statement": "sha-256:70f4bb4d757c1405273946f64644d188d67151dfbeacb477b8bd0ef661c183fe"
   },
@@ -639,7 +639,7 @@
       "caption": "The fictional payroll provider's income gross annual statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:90bc589375067d79ed654184e435d937f28a25c0902c3a3b5ce27c54d7ff2884"
+        "sha-256:5b2c242cfc2049512c842f2e24bc1515612b45178da259d5eb2887f7cde7ff2f"
       ]
     },
     {
@@ -657,6 +657,10 @@
         "source": "https://paywell.example/#org",
         "method": "derived",
         "asOf": "2026-11-02T09:00:00Z",
+        "period": {
+          "start": "2025-11",
+          "end": "2026-10"
+        },
         "terms": {
           "id": "urn:terms:mortgage:annual-income",
           "summary": "use for Credit Assessment; share for Credit Assessment"
@@ -665,7 +669,7 @@
       },
       "caption": "The fictional payroll provider's income gross annual statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:c2d223ecca25012653cc24569f6ce1050c2085d0880ee7e090223be85a924e27"
+        "sha-256:254ad55cd7de633687f9c5642a1547e28450f5defbea45780ed730a0f25a2f3d"
       ]
     }
   ],
