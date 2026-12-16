@@ -104,7 +104,16 @@ export function createPushApi(options: {
     }
   }
   const inbox = (id: string, secret: string) => `${publicOrigin}/inbox/${id}/${secret}`;
-  const receive = createPushInbox({ ...options, transaction });
+  // The webhook hot path touches one registration and its installation, so with a sharded
+  // store it moves two records. It does not sweep: the inbox treats an expired registration
+  // as absent, and the minute sweep and every push route remove it.
+  const receive = createPushInbox({
+    ...options,
+    transaction: (operation) => {
+      const at = now();
+      return store.transaction((state) => operation(state, at));
+    },
+  });
 
   return {
     async invalidate(invalidation: PushInvalidation): Promise<void> {
