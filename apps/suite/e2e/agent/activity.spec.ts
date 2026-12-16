@@ -230,6 +230,11 @@ test("shared verifier displays and checks current tool-call records", async ({ p
     head.etag as string,
   );
   await expect(page.locator('.agent-timeline-row[data-seq="13"]')).toContainText("Tool used");
-  await page.getByRole("button", { name: "Check records", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Records check out" })).toBeVisible();
+  // The record and the index change in two writes; each reload invalidates an earlier verdict.
+  await expect(async () => {
+    await page.getByRole("button", { name: "Check records", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Records check out" })).toBeVisible({
+      timeout: 1000,
+    });
+  }).toPass();
 });
