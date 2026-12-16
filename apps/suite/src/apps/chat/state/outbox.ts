@@ -75,12 +75,17 @@ function holdDirectLock(): boolean {
   }
   return true;
 }
-/** Other tabs that are open and may be sending rows directly; empty when that is unknown. */
+/** A stored copy's local id; undefined for a corrupt value. */
+const localIdOf = (value: unknown) => (value as { localId?: unknown } | null | undefined)?.localId;
+/**
+ * Other tabs that are open and may be sending rows directly; empty when that is unknown. A lock
+ * still pending counts too: holdDirectLock marks copies as soon as it requests the lock.
+ */
 async function liveDirectTabs(): Promise<Set<string>> {
   const tabs = new Set<string>();
   try {
-    const { held = [] } = (await webLocks()?.query()) ?? {};
-    for (const { name } of held)
+    const { held = [], pending = [] } = (await webLocks()?.query()) ?? {};
+    for (const { name } of [...held, ...pending])
       if (name?.startsWith(DIRECT_LOCK) && name !== `${DIRECT_LOCK}${TAB}`)
         tabs.add(name.slice(DIRECT_LOCK.length));
   } catch {
@@ -508,6 +513,8 @@ export class ChatOutbox {
     const run = async () => {
       const others = await liveDirectTabs();
       for (const room of local.pendingRooms()) {
+        const snapshot = local.read("outbox", room);
+        const before = new Set((Array.isArray(snapshot) ? snapshot : []).map(localIdOf));
         const { entries, theirs } = this.legacyEntries(local, room, others);
         // Copies another open tab may still be sending directly stay for that tab (sst-5c53).
         const kept: unknown[] = [...theirs];
@@ -529,8 +536,16 @@ export class ChatOutbox {
             this.hold(item);
           }
         }
-        // Processed, including invalid envelopes and non-array values: never re-read.
-        if (kept.length) local.write("outbox", room, kept);
+        // Processed, including invalid envelopes and non-array values: never re-read. Written
+        // from a fresh read, not the snapshot: during the awaits above another tab (or this one)
+        // may have removed a copy it sent, which must not come back, or added one, which must
+        // not be lost. Copies that were already stored stay only if this pass kept them.
+        const keep = new Set(kept.map(localIdOf));
+        const now = local.read("outbox", room);
+        const result = (Array.isArray(now) ? now : []).filter(
+          (value) => keep.has(localIdOf(value)) || !before.has(localIdOf(value)),
+        );
+        if (result.length) local.write("outbox", room, result);
         else local.removeOutbox(room);
       }
       await this.adopt(connection);

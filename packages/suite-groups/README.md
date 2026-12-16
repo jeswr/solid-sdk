@@ -97,7 +97,9 @@ refused, and nothing it holds is trusted until the owner decides.
   previewed, readable and inherits. `verifyFolder(folder, "keep", documents, versions)` takes the
   `documents` the owner was shown and each preview's `etag` (`versions`, keyed by URL), and keeps
   nothing (`UNVERIFIED_CHANGED`) unless the folder's documents are still exactly that list, at
-  most `PREVIEW_LIMIT`, each at its previewed version (a version that is unknown never matches). It re-checks that the folder is
+  most `PREVIEW_LIMIT`, each at its previewed version (a version that is unknown never matches).
+  The listing and each document are re-read with `revalidate` so the HTTP cache cannot repeat a
+  previewed version, and a weak ETag is refused (`UNVERIFIED_UNVERSIONED`). It re-checks that the folder is
   safe and not `planted` (`SECURING_INTERRUPTED`) and that every document inherits its ACL (one
   with its own ACL is refused, never kept) and is readable (`UNVERIFIED_UNREADABLE`), then seals
   without deleting; `verifyFolder(folder, "discard")` deletes what the folder holds, then seals.

@@ -35,6 +35,7 @@ import {
   serializeGroup,
   UNVERIFIED_CHANGED,
   UNVERIFIED_UNREADABLE,
+  UNVERIFIED_UNVERSIONED,
   type UnverifiedFolder,
 } from "../src/index.js";
 
@@ -1354,7 +1355,13 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
     await expect(directory.list()).rejects.toThrow(SETTINGS_UNVERIFIED);
     await expect(directory.setFamily(group.id)).rejects.toThrow(SETTINGS_UNVERIFIED);
     expect((await storage.read(`${folder}state.json`)).contentType).toBe("application/json");
+    const read = vi.spyOn(storage, "read");
     await keep(directory, "settings");
+    // The keep pass re-reads the settings past the HTTP cache (M1).
+    expect(read).toHaveBeenCalledWith(
+      `${folder}state.json`,
+      expect.objectContaining({ revalidate: true }),
+    );
     expect((await directory.list())[0]?.family).toBe(true);
   });
   it("refuses settings with their own access document, which a planter could have sealed", async () => {
@@ -1527,6 +1534,39 @@ describe("folders changed outside the suite are kept or removed by the owner (re
     // Order does not matter; the same documents are kept.
     await directory.verifyFolder("groups", "keep", [...shown].reverse(), fresh);
     expect(sealed.has(groups)).toBe(true);
+  });
+  it("re-reads and re-lists past the HTTP cache, and refuses weak versions, when keeping", async () => {
+    const { directory, storage } = await twoGroups();
+    sealed.delete(groups);
+    const [found] = await directory.unverified();
+    const shown = found?.documents ?? [];
+    const versions = versionsOf(found);
+    const current = vi.mocked(storage.readRdf).getMockImplementation();
+    if (!current) throw new Error("readRdf is not wrapped");
+    let weak = true;
+    vi.mocked(storage.readRdf).mockImplementation(async (url, options) => {
+      const result = await current(url, options);
+      return weak && options?.revalidate ? { ...result, etag: `W/${result.etag}` } : result;
+    });
+    const listAll = storage.listAll.bind(storage);
+    const lists = vi
+      .spyOn(storage, "listAll")
+      .mockImplementation((url, options) => listAll(url, options));
+    // A weak ETag can't bind the bytes the owner saw, even when it matches.
+    await expect(
+      directory.verifyFolder("groups", "keep", shown, {
+        ...versions,
+        [shown[0] as string]: `W/${versions[shown[0] as string]}`,
+      }),
+    ).rejects.toThrow(UNVERIFIED_UNVERSIONED);
+    expect(sealed.has(groups)).toBe(false);
+    weak = false;
+    await directory.verifyFolder("groups", "keep", shown, versions);
+    expect(sealed.has(groups)).toBe(true);
+    for (const document of shown)
+      expect(storage.readRdf).toHaveBeenCalledWith(document, { revalidate: true });
+    expect(lists).toHaveBeenCalledWith(groups, { revalidate: true });
+    expect(lists.mock.calls.every(([, options]) => options?.revalidate === true)).toBe(true);
   });
   it("removes the documents when the owner says so", async () => {
     const { directory, storage, family } = await twoGroups();
