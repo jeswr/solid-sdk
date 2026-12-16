@@ -5,7 +5,8 @@
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
 import {
-  checkOwnerOnly,
+  checkAudienceWithin,
+  checkOwnerOnlyAuto,
   createOwnerOnlyDestinationChecks,
   createOwnerOnlyDestinationVerifier,
 } from "@jeswr/pod-access";
@@ -32,33 +33,44 @@ export class CopyToDocsPrivacyError extends Error {
     super(
       left
         ? "The copy in Docs couldn't be confirmed as private and couldn't be removed. Open it in Docs and check who can see it."
-        : "Docs can't be confirmed as private, so this note wasn't copied. Make your Docs folder private (only you) and try again.",
+        : "Docs can't be confirmed as private, or as shared with nobody this note isn't shared with, so this note wasn't copied. Make your Docs folder private (only you) and try again.",
     );
     this.name = "CopyToDocsPrivacyError";
   }
 }
 
-/** The two privacy dependencies, built on the shared owner-only verifier and checker. */
+/**
+ * The privacy dependencies, built on the shared owner-only verifier and checker and the
+ * audience comparison. Every check detects the access model and ACP dialect per document
+ * (`acpDialect: "detect"`): anything undecided refuses. Before a missing document is written,
+ * an access document already set up for it must be owner-only too (`checkPresetAccess`).
+ */
 export function createNoteDocsPrivacy(options: {
   podRoot: string;
   webId: string;
   openStorage: () => StorageClient | Promise<StorageClient>;
-}): Pick<Dependencies, "destinationIsOwnerOnly" | "noteTreatedAsPrivate" | "confirmPrivateWrite"> {
+}): Pick<
+  Dependencies,
+  "destinationIsOwnerOnly" | "noteTreatedAsPrivate" | "confirmPrivateWrite" | "audienceWithin"
+> {
   const { podRoot, webId, openStorage } = options;
-  const checks = createOwnerOnlyDestinationChecks({ podRoot, ownerWebId: webId, openStorage });
+  const destination = {
+    podRoot,
+    ownerWebId: webId,
+    openStorage,
+    acpDialect: "detect",
+    checkPresetAccess: true,
+  } as const;
+  const checks = createOwnerOnlyDestinationChecks(destination);
   return {
     confirmPrivateWrite: (url, etag) =>
       checks.confirmPrivateWrite(url, etag === undefined ? {} : { etag }),
-    destinationIsOwnerOnly: createOwnerOnlyDestinationVerifier({
-      podRoot,
-      ownerWebId: webId,
-      openStorage,
-    }),
-    // Only a note proven public-readable (every reason a non-owner grant, one a public read)
-    // may go to a Docs destination that is not owner-only. pod-access cannot compare two
-    // audiences, so a note shared with specific people still needs an owner-only destination.
+    destinationIsOwnerOnly: createOwnerOnlyDestinationVerifier(destination),
+    // A note proven public-readable (every reason a non-owner grant, one a public read) may go
+    // to any Docs destination that is not owner-only; one shared with specific people only to a
+    // destination whose audience is within its own (`audienceWithin`).
     noteTreatedAsPrivate: async (url) => {
-      const result = await checkOwnerOnly({
+      const result = await checkOwnerOnlyAuto({
         storage: await openStorage(),
         url,
         ownerWebId: webId,
@@ -71,6 +83,16 @@ export function createNoteDocsPrivacy(options: {
         )
       );
     },
+    audienceWithin: async (source, target) =>
+      (
+        await checkAudienceWithin({
+          storage: await openStorage(),
+          source,
+          destination: target,
+          ownerWebId: webId,
+          acpDialect: "detect",
+        })
+      ).within,
   };
 }
 
@@ -102,9 +124,15 @@ interface Dependencies {
   confirmPrivateWrite: (url: string, etag?: string) => Promise<boolean>;
   /**
    * False only when the shared verifier proves the note is public-readable; unverifiable, owner-only
-   * and shared-with-specific-people all mean true (audiences cannot be compared).
+   * and shared-with-specific-people all mean true.
    */
   noteTreatedAsPrivate: (url: string) => Promise<boolean>;
+  /**
+   * True only when everyone `destination`'s access lets in (other than the owner) is proven to
+   * hold at least the same modes on `source` (pod-access `checkAudienceWithin`); unverifiable,
+   * wider and undecided all mean false.
+   */
+  audienceWithin: (source: string, destination: string) => Promise<boolean>;
 }
 interface Upload {
   id: string;
@@ -500,13 +528,29 @@ export function createNoteDocsConverter() {
     // The note's own images travel with it, and each has its own policy: a public note may
     // still embed an owner-only image. All of them must be public before a copy may go to a
     // Docs destination that is not owner-only (E2).
+    const sources = [note.url, ...noteMediaImages(note.body, podRoot)];
     const contentIsPublic = async () => {
-      for (const url of [note.url, ...noteMediaImages(note.body, podRoot)])
+      for (const url of sources)
         if (await noteTreatedAsPrivate(url).catch(() => true)) return false;
       return true;
     };
     let isPublic: boolean | undefined;
-    const requireOwnerOnly = async (url: string) => {
+    /**
+     * A note shared with specific people may go where nobody new can read it (sst-37f3): every
+     * `targets` audience is proven within the note's and within each embedded image's. Anything
+     * unverifiable is a refusal.
+     */
+    const withinAudience = async (targets: string[]) => {
+      for (const target of targets)
+        for (const source of sources)
+          if (!(await dependencies.audienceWithin(source, target).catch(() => false))) return false;
+      return true;
+    };
+    /**
+     * `url`: the document to write. `targets`: what decides who could read it there (the
+     * document itself once it exists, else its folder), for the audience comparison.
+     */
+    const requireOwnerOnly = async (url: string, targets: string[]) => {
       let destination = false;
       try {
         destination = await destinationIsOwnerOnly(url);
@@ -515,7 +559,8 @@ export function createNoteDocsConverter() {
       }
       if (destination) return;
       isPublic ??= await contentIsPublic();
-      if (!isPublic) throw new CopyToDocsPrivacyError();
+      if (isPublic || (await withinAudience(targets))) return;
+      throw new CopyToDocsPrivacyError();
     };
     const { uploads } = conversion;
     /**
@@ -546,6 +591,9 @@ export function createNoteDocsConverter() {
         if (!(await confirmPrivateWrite(url, etag).catch(() => false))) {
           isPublic ??= await contentIsPublic();
           if (isPublic) return;
+          // Not owner-only at this version: still fine when this file and its folder let in
+          // nobody the note and its images do not (a read-time comparison, sst-yavk).
+          if (await withinAudience([url, new URL(".", url).href])) continue;
           delete conversion.document;
           try {
             await removeUnconfirmed(document);
@@ -569,7 +617,7 @@ export function createNoteDocsConverter() {
       }
       record(conversion);
       // The verifier takes a prospective document URL, not a container: probe a child.
-      await requireOwnerOnly(`${assets}${crypto.randomUUID()}`);
+      await requireOwnerOnly(`${assets}${crypto.randomUUID()}`, [assets]);
       const body = await copyNoteImages(note.body, podRoot, async (source) => {
         const uploadKey = JSON.stringify([assets, source]);
         let upload = uploads.get(uploadKey);
@@ -602,7 +650,7 @@ export function createNoteDocsConverter() {
     if (conversion.document && (conversion.title !== note.title || conversion.body !== note.body)) {
       const document = conversion.document;
       // The stored document may have its own policy: verify it before any content write.
-      await requireOwnerOnly(document.url);
+      await requireOwnerOnly(document.url, [document.url, new URL(".", document.url).href]);
       const dataset = buildDocument(document.url, {
         ...document.data,
         ...input,
@@ -634,7 +682,8 @@ export function createNoteDocsConverter() {
     }
     if (!conversion.document) {
       // Check the Docs folder itself before reserving anything under it.
-      await requireOwnerOnly(`${new URL(DOCS_SLUG, podRoot).href}${crypto.randomUUID()}.ttl`);
+      const docsFolder = new URL(DOCS_SLUG, podRoot).href;
+      await requireOwnerOnly(`${docsFolder}${crypto.randomUUID()}.ttl`, [docsFolder]);
       const resumed = conversion.preparation?.reservation;
       // A reservation removed meanwhile (swept by another session) is not resumed: start afresh.
       if (

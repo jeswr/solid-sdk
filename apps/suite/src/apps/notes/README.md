@@ -101,20 +101,27 @@ The editor's single More note actions menu holds Version history, Copy to Docs a
 Docs (trashed and view-only notes keep a menu with only Version history).
 
 Copy and Move to Docs check the destination with `@jeswr/pod-access` before writing anything:
-the Docs folder and the new document's assets folder must verify as owner-only. A private note
-is refused (with a message, nothing written, no ACL changed) when Docs is shared, public or
-cannot be verified; only a note proven public-readable, whose embedded Notes images are each
-proven public-readable too, may go to a looser Docs. Source images are read through a 20 MB
-streaming cap. In the demo pod, which has no storage description,
-the check cannot be established and the copy is refused.
+the Docs folder and the new document's assets folder must verify as owner-only. Every check
+detects the access model and ACP dialect from each access document (`acpDialect: "detect"`;
+anything undecided refuses), and an access document already set up for the new document must
+be owner-only too (`checkPresetAccess`). A Docs that is not owner-only is still accepted in two
+cases: the note and each of its embedded Notes images is proven public-readable, or (for a note
+shared with specific people) everyone the Docs folder lets in already holds the same modes on
+the note and on each embedded image (`checkAudienceWithin`, which reads both audiences
+conservatively; groups match by IRI only). Otherwise the copy is refused with a message,
+nothing written and no ACL changed. Source images are read through a 20 MB streaming cap. In
+the demo pod, which has no storage description, the check cannot be established and the copy
+is refused.
 
 After the write, unless the note and its images are proven public, the new document and each
 image the copy created are confirmed owner-only again at the ETag written
-(`confirmPrivateWrite`). If that fails, the document is removed with its images and folders and
-the copy is refused; a Move keeps the note. The document is removed only with If-Match on the
-strong ETag its own write returned: a fresh HEAD could name someone else's later write, so
-without that ETag nothing is deleted and the copy is reported as not removed. If the document
-cannot be removed, the message says so and links to it.
+(`confirmPrivateWrite`), or else, for each such file, the file and its folder are confirmed to
+let in nobody the note and its images do not (a read-time comparison, not bound to the ETag).
+If that fails, the document is removed with its images and folders and the copy is refused; a
+Move keeps the note. The document is removed only with If-Match on the strong ETag its own
+write returned: a fresh HEAD could name someone else's later write, so without that ETag
+nothing is deleted and the copy is reported as not removed. If the document cannot be removed,
+the message says so and links to it.
 
 A copy that fails or is abandoned removes what it reserved in Docs. So that a reload, a closed
 tab or a lost response cannot orphan it, each unfinished copy keeps a record in this browser's

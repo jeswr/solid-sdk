@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocsStore } from "../src/apps/docs/lib/model/store";
 import {
   CopyToDocsPrivacyError,
@@ -50,6 +50,9 @@ async function fixture() {
     trash: vi.fn(async () => {}),
     destinationIsOwnerOnly: vi.fn<(url: string) => Promise<boolean>>(async () => true),
     noteTreatedAsPrivate: vi.fn<(url: string) => Promise<boolean>>(async () => true),
+    audienceWithin: vi.fn<(source: string, destination: string) => Promise<boolean>>(
+      async () => false,
+    ),
     confirmPrivateWrite: vi.fn<(url: string, etag?: string) => Promise<boolean>>(async () => true),
   };
   const convert = createNoteDocsConverter();
@@ -903,4 +906,79 @@ it.each([
   expect(error.left).toBe(`${ROOT}docs/birds.ttl`);
   expect(documentDeletes(f)).toEqual([]);
   expect(f.documents()).toHaveLength(1);
+});
+
+// sst-37f3: a note shared with specific people goes where nobody new can read it.
+describe("audience comparison for shared notes (sst-37f3)", () => {
+  const writes = (f: Awaited<ReturnType<typeof fixture>>) =>
+    f.http.mock.calls.filter(([, init]) => ["PUT", "POST", "PATCH"].includes(init?.method ?? ""));
+
+  it("copies into a Docs folder within the audience of the note and every embedded image", async () => {
+    const f = await fixture();
+    f.dependencies.destinationIsOwnerOnly.mockResolvedValue(false);
+    f.dependencies.confirmPrivateWrite.mockResolvedValue(false);
+    f.dependencies.audienceWithin.mockResolvedValue(true);
+    const document = await f.convert(note, "move", f.dependencies);
+    expect(f.documents().map(([url]) => url)).toEqual([document.url]);
+    expect(f.dependencies.trash).toHaveBeenCalledTimes(1);
+    const calls = f.dependencies.audienceWithin.mock.calls;
+    // Before the write: the Docs folder, then the new assets folder, against each source.
+    expect(calls.slice(0, 3)).toEqual([
+      [note.url, `${ROOT}docs/`],
+      [SOURCE, `${ROOT}docs/`],
+      [SECOND, `${ROOT}docs/`],
+    ]);
+    expect(calls[3]).toEqual([note.url, `${ROOT}docs/birds/assets/`]);
+    // After the write: each written file and its folder.
+    expect(calls).toContainEqual([SECOND, document.url]);
+    expect(calls).toContainEqual([SECOND, `${ROOT}docs/`]);
+    for (const [image] of f.images()) {
+      expect(calls).toContainEqual([note.url, image]);
+      expect(calls).toContainEqual([note.url, new URL(".", image).href]);
+    }
+  });
+
+  it.each([
+    ["one image is shared more narrowly", async (source: string) => source !== SECOND],
+    ["the comparison cannot be made", async () => Promise.reject(new Error("undecided"))],
+  ])("refuses, writing nothing, when %s", async (_name, verdict) => {
+    const f = await fixture();
+    f.dependencies.destinationIsOwnerOnly.mockResolvedValue(false);
+    f.dependencies.audienceWithin.mockImplementation(verdict);
+    await expect(f.convert(note, "move", f.dependencies)).rejects.toBeInstanceOf(
+      CopyToDocsPrivacyError,
+    );
+    expect(writes(f)).toEqual([]);
+    expect(f.dependencies.trash).not.toHaveBeenCalled();
+  });
+
+  it("removes the copy when a written file's folder turns out wider after the write", async () => {
+    const f = await fixture();
+    f.dependencies.confirmPrivateWrite.mockResolvedValue(false);
+    f.dependencies.audienceWithin.mockImplementation(
+      async (_source, target) => target !== `${ROOT}docs/`,
+    );
+    const error = await f.convert(note, "move", f.dependencies).catch((e) => e);
+    expect(error).toBeInstanceOf(CopyToDocsPrivacyError);
+    expect(f.documents()).toEqual([]);
+    expect(f.images()).toEqual([]);
+    expect(f.dependencies.trash).not.toHaveBeenCalled();
+  });
+
+  it("updates a stored document only while it and its folder stay within the audience", async () => {
+    const f = await fixture();
+    f.dependencies.destinationIsOwnerOnly.mockResolvedValue(false);
+    f.dependencies.audienceWithin.mockResolvedValue(true);
+    // The move's trash fails after the document is published: the retry updates it.
+    f.dependencies.trash.mockRejectedValueOnce(new Error("Trash failed"));
+    await expect(f.convert(note, "move", f.dependencies)).rejects.toThrow("Trash failed");
+    const edited = { ...note, body: `${note.body}<p>More</p>` };
+    f.dependencies.audienceWithin.mockClear();
+    const document = await f.convert(edited, "move", f.dependencies);
+    expect(document.data.body).toContain("More");
+    expect(f.dependencies.audienceWithin.mock.calls.slice(0, 2)).toEqual([
+      [note.url, document.url],
+      [SOURCE, document.url],
+    ]);
+  });
 });
