@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
+// AUTHORED-BY Claude Opus 5.5
 /**
  * The symptom-log acceptance: two-tap logging with a stubbed fetch, and the
  * EMERGENCY RAIL — a breathing/anaphylaxis chip goes straight to emergency
@@ -37,6 +38,10 @@ describe("SymptomQuickLog", () => {
     // Emergency guidance is shown…
     expect(screen.getByRole("alert")).toHaveTextContent(/medical emergency/i);
     expect(screen.getByText(/999/)).toBeInTheDocument();
+    // The shared health-insights copy, with each emergency number callable.
+    for (const number of ["999", "112", "911"])
+      expect(screen.getByRole("link", { name: number })).toHaveAttribute("href", `tel:${number}`);
+    expect(screen.getByText(/adrenaline auto-injector/)).toBeInTheDocument();
     // …and it explicitly refuses to "correlate" it.
     expect(screen.getByText(/will not analyse or .*correlate/i)).toBeInTheDocument();
     // No normal log flow (no severity slider / log button, nothing written).
