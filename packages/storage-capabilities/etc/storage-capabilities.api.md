@@ -186,7 +186,7 @@ export interface ProbeResult {
     readonly acceptPatch?: readonly string[];
     readonly acceptPost?: readonly string[];
     readonly aclLink?: string;
-    readonly aclLinkType?: "acr" | "acl" | "unverified";
+    readonly aclLinkType?: "acr" | "acl" | "unverified" | "ambiguous";
     readonly acpLink?: string;
     readonly allow?: readonly string[];
     readonly evidence: readonly ProbeEvidence[];

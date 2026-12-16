@@ -168,16 +168,20 @@ describe("probe: rel=acl classification", () => {
     ["a 500", { status: 500 }],
     ["a redirect", { status: 302, headers: { location: "https://elsewhere.example/" } }],
     ["a transport failure", new TypeError("offline")],
-  ] as const)("fails closed when the target gives %s", async (_label, reply) => {
+  ] as const)("an unverified target (%s) keeps the rel=acl WAC reading", async (_label, reply) => {
+    // The classification only adds certainty: a target that cannot be checked (an ACL a WAC
+    // server does not serve to HEAD, or one that does not exist yet) never proves ACP, so the
+    // rel="acl" link keeps the WAC reading it had before the classification existed.
     const { fetch } = server({
       [`OPTIONS ${ROOT}`]: { status: 204, headers: { link: `<.acl>; rel="acl"` } },
       [`HEAD ${ROOT}.acl`]: reply,
     });
     const result = await probe(ROOT, fetch);
     expect(result.aclLinkType).toBe("unverified");
-    expect(deriveFeatures(solidRoot(), result).accessControl).toMatchObject({
-      state: "unknown",
-      detail: { model: "none" },
+    expect(deriveFeatures(solidRoot(), result).accessControl).toEqual({
+      state: "available",
+      evidence: "header:Link",
+      detail: { model: "wac" },
     });
   });
 
@@ -219,8 +223,77 @@ describe("probe: rel=acl classification", () => {
       },
     });
     const result = await probe(ROOT, fetch);
-    expect(result).toMatchObject({ aclLink: `${ROOT}.acl`, aclLinkType: "unverified" });
+    expect(result).toMatchObject({ aclLink: `${ROOT}.acl`, aclLinkType: "ambiguous" });
     expect(calls).toEqual([`OPTIONS ${ROOT}`]);
+    expect(deriveFeatures(solidRoot(), result).accessControl).toEqual({
+      state: "unknown",
+      evidence: "header:Link",
+      detail: { model: "none" },
+    });
+  });
+
+  test("HEAD only adds access-control links to the OPTIONS observation", async () => {
+    const { fetch, calls } = server({
+      [`OPTIONS ${ROOT}`]: {
+        status: 204,
+        headers: { "accept-patch": "text/n3", "wac-allow": 'user="read",public=""' },
+      },
+      [`HEAD ${ROOT}`]: {
+        status: 200,
+        headers: {
+          link: `<.acl>; rel="acl"`,
+          "accept-patch": "application/sparql-update",
+          allow: "GET, HEAD",
+        },
+      },
+      [`HEAD ${ROOT}.acl`]: { status: 200 },
+    });
+    const result = await probe(ROOT, fetch);
+    expect(calls).toEqual([`OPTIONS ${ROOT}`, `HEAD ${ROOT}`, `HEAD ${ROOT}.acl`]);
+    expect(result).toMatchObject({
+      acceptPatch: ["text/n3"],
+      wacAllow: { user: ["read"], public: [] },
+      aclLink: `${ROOT}.acl`,
+      aclLinkType: "acl",
+    });
+    expect(result.allow).toBeUndefined();
+    expect(result.evidence.map(({ header }) => header.toLowerCase()).sort()).toEqual([
+      "accept-patch",
+      "link",
+      "wac-allow",
+    ]);
+  });
+
+  test("ambiguous HEAD rel=acl links add nothing, so OPTIONS WAC-Allow still decides WAC", async () => {
+    const { fetch, calls } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204, headers: { "wac-allow": 'user="read",public=""' } },
+      [`HEAD ${ROOT}`]: { status: 200, headers: { link: `<.acl>; rel="acl", <.acr>; rel="acl"` } },
+    });
+    const result = await probe(ROOT, fetch);
+    expect(calls).toEqual([`OPTIONS ${ROOT}`, `HEAD ${ROOT}`]);
+    expect(result.aclLink).toBeUndefined();
+    expect(result.aclLinkType).toBeUndefined();
+    expect(deriveFeatures(solidRoot(), result).accessControl).toEqual({
+      state: "available",
+      evidence: "header:WAC-Allow",
+      detail: { model: "wac" },
+    });
+  });
+
+  test("a HEAD acp:accessControl link is adopted even beside ambiguous rel=acl links", async () => {
+    const { fetch, calls } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204 },
+      [`HEAD ${ROOT}`]: {
+        status: 200,
+        headers: {
+          link: `<.acl>; rel="acl", <.acl2>; rel="acl", <.acr>; rel="${ACP.accessControl}"`,
+        },
+      },
+    });
+    const result = await probe(ROOT, fetch);
+    expect(calls).toEqual([`OPTIONS ${ROOT}`, `HEAD ${ROOT}`]);
+    expect(result).toMatchObject({ acpLink: `${ROOT}.acr`, aclLinkType: "ambiguous" });
+    expect(deriveFeatures(solidRoot(), result).accessControl.detail.model).toBe("acp");
   });
 
   test("an acp:accessControl link needs no classification request", async () => {

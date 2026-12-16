@@ -60,10 +60,12 @@ async function classifyAclTarget(
 }
 
 /**
- * Probe a Solid root with OPTIONS, falling back to HEAD if OPTIONS is unsupported, its transport
- * fails, or it carries no access-control link (CSS 7.2 sends Link headers on HEAD/GET only).
- * Reads permission headers even on a denied HEAD response. A `rel="acl"` link without an ACP
- * `acp:accessControl` link is classified by requesting its target (see `aclLinkType`).
+ * Probe a Solid root with OPTIONS, falling back to HEAD if OPTIONS is unsupported or its
+ * transport fails. When a successful OPTIONS carries no access-control link (CSS 7.2 sends Link
+ * headers on HEAD/GET only), a HEAD's unambiguous `rel="acl"` / `acp:accessControl` links (and
+ * their Link evidence) are added to the OPTIONS observation; nothing else from HEAD replaces it.
+ * Reads permission headers even on a denied HEAD response. A single `rel="acl"` link without an
+ * ACP `acp:accessControl` link is classified by requesting its target (see `aclLinkType`).
  * LWS descriptions are authoritative; callers must only invoke this for Solid.
  */
 export async function probe(
@@ -86,7 +88,24 @@ export async function probe(
     if (!hasAccessLink(result)) {
       try {
         const head = await observe(url, await request(url, transport, { method: "HEAD" }), now);
-        if (hasAccessLink(head)) result = head;
+        // HEAD may only add certainty: the OPTIONS observation stands, and only HEAD's
+        // access-control links (with their Link evidence) join it. Several distinct rel="acl"
+        // targets without an acp:accessControl link add nothing.
+        if (
+          head.acpLink !== undefined ||
+          (head.aclLink !== undefined && head.aclLinkType !== "ambiguous")
+        ) {
+          result = {
+            ...result,
+            ...(head.aclLink !== undefined && { aclLink: head.aclLink }),
+            ...(head.aclLinkType !== undefined && { aclLinkType: head.aclLinkType }),
+            ...(head.acpLink !== undefined && { acpLink: head.acpLink }),
+            evidence: [
+              ...result.evidence,
+              ...head.evidence.filter((entry) => entry.header.toLowerCase() === "link"),
+            ],
+          };
+        }
       } catch (error) {
         // The OPTIONS observation stands; only an abort ends the probe.
         if (options.signal?.aborted) throw error;
