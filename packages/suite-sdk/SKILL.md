@@ -129,6 +129,8 @@ are consumed once, including dismissal or failure. `appinstalled` and display-mo
 clear deferred prompts. Render install controls only in Settings; installed apps hide them.
 `createInstallPromptStore()` provides isolated stores for tests or independent roots;
 `useInstallPrompt(store)` accepts one. No listeners or browser globals are used during SSR.
+Render `INSTALL_PROMPT_BOOT_SCRIPT` (`./pwa-boot`, importable from a server layout) inline in the document head to hold a prompt that fires
+before hydration; `start` takes it over (a CSP must hash the script).
 
 ## Accounts (`SDK-APP-02`)
 
