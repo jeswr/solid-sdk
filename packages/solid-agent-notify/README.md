@@ -108,12 +108,12 @@ Listing byte overflow retains complete Turtle/N-Triples statements and returns `
 preserve RDF/JS identity; missing/unknown types and repeated malformed publication dates do
 not hide otherwise readable notifications.
 
-`onTruncated(listed, read)` is an optional reader-level callback, called once per `list` or
+`onTruncated(listed, read, cut)` is an optional reader-level callback, called once per `list` or
 `listPage` whose listing was truncated: either the container holds more eligible direct children
 (read sidecars excluded) than `maxItems` (it is not called when the count equals `maxItems`), or
 the listing exceeded its byte budget, in which case `listed` counts only the children parsed
-before the cut (`0, 0` when nothing could be parsed). Either way the unread remainder can be
-reported. It belongs to the reader, not to a call:
+before the cut (`0, 0` when nothing could be parsed). `cut` is `"items"` or `"bytes"`
+accordingly. Either way the unread remainder can be reported. It belongs to the reader, not to a call:
 overlapping `list` calls on one reader cannot be told apart, so run them one at a time when the
 flag matters. A callback that throws fails that `list` or `listPage`.
 
@@ -121,9 +121,11 @@ flag matters. A callback that throws fails that `list` or `listPage`.
 notification, "not a notification" or "unreadable". A later `list`/`listPage` returns remembered
 children without a request and spends `maxItems` on children it has not read yet, in listing
 order, so an inbox with more children than `maxItems` is read one page per listing and a poster
-cannot hide later children permanently by flooding the first ones (`truncated` and
-`onTruncated(listed, read)` then count only children never read). Unreadable children are
-retried only with budget left over after every new child. Children that leave the listing are
+cannot hide later children permanently by flooding the first ones, up to the listing's byte
+budget: children past a `"bytes"` cut are never listed, so no number of listings reaches them
+(`truncated` and `onTruncated` then count children never read, and unreadable children not yet
+retried). Unreadable children are retried with a tenth of `maxItems` (rounded up) plus any budget
+new children leave over, so neither they nor a flood of new children can starve the other. Children that leave the listing are
 forgotten. Children are treated as immutable, as LDN receivers create them once; use a new
 reader (as on every session change) to read everything again.
 

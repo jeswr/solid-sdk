@@ -26,10 +26,11 @@ export interface InboxReaderOptions extends ClientTransportOptions {
   maxItems?: number;
   /**
    * Called when a listing was truncated, so some children were not read: it holds more eligible
-   * children than `maxItems`, or the listing exceeded its byte budget (then `listed` counts only
-   * the children parsed before the cut).
+   * children than `maxItems` (`cut` is `"items"`), or the listing exceeded its byte budget (`cut`
+   * is `"bytes"`, and `listed` counts only the children parsed before the cut). Children past a
+   * byte cut are never listed, so `remember` cannot reach them on later listings either.
    */
-  onTruncated?: (listed: number, read: number) => void;
+  onTruncated?: (listed: number, read: number, cut: "items" | "bytes") => void;
   /** Preserve readable documents with no identifiable activity subject. */
   includeUnknownActivities?: boolean;
   /**
@@ -37,8 +38,9 @@ export interface InboxReaderOptions extends ClientTransportOptions {
    * children it has not read yet. `maxItems` then bounds new fetches per listing, and an inbox
    * with more unread children than that is read a page at a time over successive listings, in
    * listing order. Remembered children are returned without a request (LDN receivers create
-   * them once). A child that could not be read is retried only with budget left over after
-   * every new child. Children no longer listed are forgotten.
+   * them once). A child that could not be read is retried with a tenth of the budget (rounded
+   * up) plus whatever new children leave over, and still counts as unread (so `truncated` is set)
+   * until it is retried. Children no longer listed are forgotten.
    */
   remember?: boolean;
 }
@@ -114,7 +116,7 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
         error instanceof RdfFetchError &&
         ((error.status === undefined && error.contentType !== undefined) || error.status === 404)
       ) {
-        if (budget.truncated) options.onTruncated?.(0, 0);
+        if (budget.truncated) options.onTruncated?.(0, 0, "bytes");
         return { notifications: [], members: [], truncated: budget.truncated };
       }
       throw error;
@@ -139,13 +141,21 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
         else if (known === FAILED) failed.push(member);
         else if (known) items.push({ ...known });
       }
-      // New children first, so unreadable ones cannot spend the budget on every listing.
-      members = [...fresh, ...failed].slice(0, maxItems);
-      unread = Math.max(0, fresh.length - maxItems);
+      // New children first, so unreadable ones cannot spend the budget on every listing, but a
+      // tenth of it is kept for retries, so a flood of new children cannot starve them either.
+      const retries = Math.min(failed.length, Math.ceil(maxItems / 10));
+      const newReads = Math.min(fresh.length, maxItems - retries);
+      members = [...fresh.slice(0, newReads), ...failed.slice(0, maxItems - newReads)];
+      // A failed child not retried in this listing is still unread.
+      unread = fresh.length + failed.length - members.length;
     }
     // A byte-budget cut also leaves unread children, though `listed` is then only a lower bound.
     if (budget.truncated || unread > 0)
-      options.onTruncated?.(eligible.length, eligible.length - unread);
+      options.onTruncated?.(
+        eligible.length,
+        eligible.length - unread,
+        budget.truncated ? "bytes" : "items",
+      );
     let next = 0;
     await Promise.all(
       Array.from({ length: Math.min(6, members.length) }, async () => {
