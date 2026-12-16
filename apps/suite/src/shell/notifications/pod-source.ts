@@ -4,7 +4,7 @@ import {
   createInboxReader,
   type InboxNotification,
   notificationKind,
-  readInvitations,
+  projectInbox,
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
@@ -105,7 +105,7 @@ export function createPodNotificationSource({
     async list(requestSignal) {
       const signal = AbortSignal.any([lifetime.signal, requestSignal]);
       signal.throwIfAborted();
-      return readInvitations({
+      return projectInbox({
         reader,
         webId,
         signal,

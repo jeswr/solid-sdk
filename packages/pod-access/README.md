@@ -627,12 +627,12 @@ summary starting `Shared with you as `), `assignment` (Announce with target), `m
 (Create with target), `invitation` (Offer), or `other`. Share summaries take precedence
 when an Announce also has a target. React consumers use `useInbox()` from suite-sdk.
 
-`readInvitations<T>({ reader, webId, kind?, normalise, exclude?, limit?, signal? })` shares
+`projectInbox<T>({ reader, webId, kind?, normalise, limit?, signal? })` shares
 inbox discovery, kind filtering, projection and newest-first de-duplication. `normalise(item)`
 returns `{ key, value }`, where the key identifies the offered resource; null, empty keys and
-validation exceptions discard malformed items. `exclude` contains accepted resource keys.
-Omitting `kind` makes it a generic inbox projection, as the shell's mixed tray uses it; the
-name and the "Invalid invitation limit" error reflect its first consumer. A `normalise` that
+validation exceptions discard malformed items, and a normaliser drops resources the caller has
+already accepted. Omitting `kind` projects every notification kind, as the shell's mixed tray
+does; Chat passes `kind: "invitation"`. A `normalise` that
 throws drops that item by design, programming errors included, so keep projections small and
 tested. The reader's ordering decides duplicate winners. `limit` defaults to 50 and must be a
 non-negative safe integer; zero performs no I/O. Missing inboxes return empty. With this

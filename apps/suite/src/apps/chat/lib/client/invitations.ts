@@ -7,7 +7,7 @@ import { readContainerMembers } from "@jeswr/ldp-container";
 import {
   createNotify,
   type InboxReader,
-  readInvitations as readInboxInvitations,
+  projectInbox,
   roomInvitation,
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
@@ -195,7 +195,7 @@ export async function readInvitations({
   const joined = new Set((await loadRooms(withAbortSignal(joinedFetch, signal), storage)).rooms);
   // Claims are kept per room and sender, so a forged newer Offer cannot displace another
   // sender's Offer for the same room, before membership is checked or in what is shown.
-  const items = await readInboxInvitations({
+  const items = await projectInbox({
     reader,
     webId,
     signal,

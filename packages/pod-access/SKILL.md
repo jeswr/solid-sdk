@@ -202,7 +202,7 @@ only, any port. Never propagate a development-discovered cache entry into a stri
 
 `notificationKind(n)`: Announce share summaries, then Announce targets, Create targets and Offer map
 to share/assignment/mention/invitation; all else is other. Keep wrapper/builder coverage 100%.
-`readInvitations` (inbox projection, de-duplication, capping) and `withAbortSignal` (request
+`projectInbox` (inbox projection, de-duplication, capping) and `withAbortSignal` (request
 deadline plus caller lifetime; use it rather than copying transport wrappers) are specified in the
 README. With `createInboxReader`, discovery failures read as no inbox (empty); listing 404 is empty;
 listing 401/403, 5xx and network failures reject. Fence every await; reuse the reader.
