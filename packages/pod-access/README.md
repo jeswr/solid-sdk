@@ -1691,6 +1691,10 @@ sees "The server's root access rules are unreadable at https://host/" and approv
 The client cannot prove that server-wide policies exclude other readers or controllers, so it
 refuses even when Alice's own ACR is private. An own private ACR cannot cancel inherited public access. Shared roles discovery keeps its
 existing default of skipping ancestors without access links; strict discovery is specific to this proof.
+These ancestor reads (HEAD and GET only) go through the caller's session fetch, so the owner's
+credentials reach same-origin resources above a path-based `storage` root; every other request in
+the approval pipeline stays inside `storage`. A session fetch confined to `storage` makes ACP
+approval and preview refuse rather than skip those ancestors.
 
 A missing own ACR follows the WAC sealing protocol: check emptiness, create an owner-only ACR
 with the unverified mark using `If-None-Match: *`, then re-read privacy and emptiness before minting
