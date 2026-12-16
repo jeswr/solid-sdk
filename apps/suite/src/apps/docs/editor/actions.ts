@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex
 
-import type { Editor } from "@tiptap/react";
+import { TextSelection } from "@tiptap/pm/state";
+import type { ChainedCommands, Editor } from "@tiptap/react";
 import {
   AlignCenter,
   AlignJustify,
@@ -43,6 +44,37 @@ export interface EditorAction {
   opensControl?: boolean;
   run: () => void;
 }
+/**
+ * Insert a 3 x 3 table whose header cells read "Column 1" to "Column 3", with the first label
+ * selected so typing replaces it. An empty header cell is an accessibility error (axe
+ * empty-table-header) that a reader may never fill in (sst-5afc).
+ */
+export function insertLabelledTable(chain: ChainedCommands) {
+  return chain
+    .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+    .command(({ tr }) => {
+      const { $from } = tr.selection;
+      for (let depth = $from.depth; depth > 0; depth--) {
+        const table = $from.node(depth);
+        if (table.type.name !== "table") continue;
+        const start = $from.before(depth);
+        const labels: [number, string][] = [];
+        // table open, row open, then each cell: cell open and paragraph open precede its text.
+        table.firstChild?.forEach((cell, offset, index) => {
+          if (cell.type.name === "tableHeader" && cell.textContent === "")
+            labels.push([start + 2 + offset + 2, `Column ${index + 1}`]);
+        });
+        // Last cell first, so earlier positions stay valid.
+        for (const [position, label] of [...labels].reverse()) tr.insertText(label, position);
+        const first = labels[0];
+        if (first)
+          tr.setSelection(TextSelection.create(tr.doc, first[0], first[0] + first[1].length));
+        return true;
+      }
+      return true;
+    })
+    .run();
+}
 export function runSlash(editor: Editor, item: SlashItem, image: () => void) {
   const c = editor.chain().focus();
   switch (item) {
@@ -71,7 +103,7 @@ export function runSlash(editor: Editor, item: SlashItem, image: () => void) {
       c.toggleCodeBlock().run();
       break;
     case "Table":
-      c.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+      insertLabelledTable(c);
       break;
     case "Image":
       image();
@@ -143,9 +175,7 @@ export function editorActions(
     ),
     control("Link", Link, "Mod+K", open.link, e.isActive("link")),
     control("Insert image", ImagePlus, "", open.image),
-    action("Insert table", Table2, "", () =>
-      e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
-    ),
+    action("Insert table", Table2, "", () => insertLabelledTable(e.chain().focus())),
     action(
       "Bulleted list",
       List,

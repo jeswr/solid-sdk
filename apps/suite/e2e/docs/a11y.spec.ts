@@ -310,10 +310,10 @@ test("DOC-11 keyboard selection formatting, slash table, reload and print layout
   await expect(page.getByRole("option", { name: "Table", exact: true })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(body.locator("table tr")).toHaveCount(3);
-  await expect(body.locator("table th")).toHaveCount(3);
-  // The new table starts in its first header cell; Tab moves to the next cell. Name every
-  // column, as a header row without text is itself an accessibility failure (axe
-  // empty-table-header) in the author's content.
+  // Header cells start labelled "Column 1" to "Column 3" (an empty header is an axe
+  // empty-table-header failure, sst-5afc), with the first label selected; Tab selects the next
+  // cell's label, so typing renames each column.
+  await expect(body.locator("table th")).toHaveText(["Column 1", "Column 2", "Column 3"]);
   await page.keyboard.type("Task");
   await page.keyboard.press("Tab");
   await page.keyboard.type("Owner");
