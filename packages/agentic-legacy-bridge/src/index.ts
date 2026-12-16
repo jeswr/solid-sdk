@@ -229,6 +229,16 @@ export {
 } from "./upgrade-state.js";
 // --- vocabulary ---
 export * as vocab from "./vocab.js";
+// --- sst-ild.12 phase 1: dual-read of the agentic namespace (legacy w3id + canonical) ---
+export {
+  AGENTIC,
+  CANONICAL_AGENTIC_NS,
+  canonicalAgenticIri,
+  LEGACY_AGENTIC_NS,
+  legacyAgenticIri,
+  writeSpellingAgenticIri,
+} from "./vocab.js";
+export { normalizeAgenticDataset } from "./vocab-compat.js";
 // --- M2.4: the inbound-webhook service (also the `./webhook` subexport) ---
 export * as webhook from "./webhook/index.js";
 // --- channels: whatsapp business cloud (M2.2) ---

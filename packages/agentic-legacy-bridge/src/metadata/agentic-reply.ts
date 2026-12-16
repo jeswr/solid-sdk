@@ -32,7 +32,9 @@ import { asUrn, safeHttpIri } from "../safe-iri.js";
 import {
   A2A_PROTOCOL_HASH,
   AGENTIC_IN_REPLY_TO,
+  CANONICAL_AGENTIC_NS,
   DCT_CONFORMS_TO,
+  LEGACY_AGENTIC_NS,
   PROV_WAS_ATTRIBUTED_TO,
   RDF_TYPE,
   SCHEMA_ACCEPT_ACTION,
@@ -42,6 +44,31 @@ import {
 } from "../vocab.js";
 import { isAgenticReplyNode, mapEventNode } from "./jsonld.js";
 import { AMBIGUOUS_TZ_NOTE, firstProp, parseWhen, prop, whenDatatype } from "./values.js";
+
+/** Keys `inReplyTo` may appear under, in precedence order (sst-ild.12 dual-read). */
+const IN_REPLY_TO_KEYS = [
+  "inReplyTo",
+  "agentic:inReplyTo",
+  `${LEGACY_AGENTIC_NS}inReplyTo`,
+  `${CANONICAL_AGENTIC_NS}inReplyTo`,
+] as const;
+
+/**
+ * Read the reply linkage under any of {@link IN_REPLY_TO_KEYS}, as this package's tight urn
+ * shape. When the canonical full-IRI key is present beside another spelling with a different
+ * value, the block is ambiguous and no linkage is read (fail closed, never by key order).
+ */
+function readInReplyTo(subject: unknown): string | undefined {
+  const canonical = prop(subject, `${CANONICAL_AGENTIC_NS}inReplyTo`);
+  if (canonical !== undefined) {
+    const others = IN_REPLY_TO_KEYS.slice(0, -1)
+      .map((key) => prop(subject, key))
+      .filter((v) => v !== undefined);
+    const key = JSON.stringify(canonical);
+    if (others.some((v) => JSON.stringify(v) !== key)) return undefined;
+  }
+  return asUrn(firstProp(subject, IN_REPLY_TO_KEYS));
+}
 
 /** Caps (fail-closed). */
 const MAX_REPLY_BLOCKS = 4;
@@ -115,7 +142,10 @@ export type AgenticReplyVerifier = (
 
 /** A pattern conformance declared by a reply block (Rule 3 — the handler-cache key). */
 export interface PatternConformance {
-  /** The pattern's stable IRI (`https://w3id.org/jeswr/agentic/patterns/…`). */
+  /**
+   * The pattern's stable IRI, as declared. Not tied to one namespace base: a pattern under a new
+   * IRI is a new document with a new hash (see `KNOWN_PATTERNS` in `patterns.ts`).
+   */
   readonly iri: string;
   /** The declared `sha256:` content-address of the pattern document, when present. */
   readonly protocolHash?: string;
@@ -217,9 +247,10 @@ function mapReplyBlock(
   }
 
   // --- the reply linkage (this package's own tight urn shape only) ---
-  const inReplyTo = asUrn(
-    firstProp(subject, ["inReplyTo", "agentic:inReplyTo", AGENTIC_IN_REPLY_TO]),
-  );
+  // Either agentic spelling of the full IRI is read (sst-ild.12); the emitted predicate stays the
+  // write spelling. A canonical full-IRI key whose value differs from another spelling's is an
+  // alias conflict: the linkage is dropped rather than resolved by key order (fail closed).
+  const inReplyTo = readInReplyTo(subject);
   if (inReplyTo !== undefined) {
     push(AGENTIC_IN_REPLY_TO, { kind: "iri", value: inReplyTo });
   }
