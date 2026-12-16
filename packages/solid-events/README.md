@@ -98,8 +98,14 @@ Visibility and the guest-list setting are fixed after creation. Saved drafts can
 confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
 invitation (`cache: "no-store"`, organiser-only, ETag must match), it revokes the audience's grants and
 confirms they are gone, then writes the invitation back as a private draft, which can be published
-again. It throws `UnshareError` (`sharingWithdrawn` false: nothing was written; true: access is
-withdrawn but the draft state could not be written, so `reshare` restores sharing if wanted).
+again. After the draft write it withdraws access once more, so a `reshare` that read the published
+state before that write cannot leave a shared draft. It throws `UnshareError` (`sharingWithdrawn`
+false: a check before the withdrawal refused, or the withdrawal could not be confirmed, and nothing
+was written, unless `drafted` is true: the draft was written but the second withdrawal could not be
+confirmed; true: access is withdrawn but the draft state could not be written, so `reshare` restores
+sharing if wanted). A cancelling or postponing edit whose write fails after it closed replies
+throws `RepliesClosedError`, only when the invitation was scheduled; its message says the edit was
+not saved only for a 412, and otherwise that it may not have been.
 Cancellation and postponement revoke guest Append grants before writing the new status;
 separate guest Read grants and the organiser's access remain. Reopening replies is deferred.
 Publishing is a multi-resource operation and commits state before it widens access: the `published`
