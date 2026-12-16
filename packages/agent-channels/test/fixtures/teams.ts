@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5 (sst-688 watermark cursor)
 import { createGraphTeamsReader } from "../../src/graph-teams.js";
 import { RecordingTokenProvider } from "../../src/testing.js";
 import { fixtureTransport } from "./graph.js";
@@ -46,5 +47,20 @@ export const cursor = (extra: Record<string, unknown> = {}) =>
     jobs: [`${base}${path}`],
     pending: [],
     pages: 2,
+    ...extra,
+  });
+export const chatKey = `teams:chat:${encodeURIComponent(chat)}`;
+export const channelKey = "teams:channel:team:channel";
+export const channelPath = "/teams/team/channels/channel/messages";
+export const mark = "2026-10-26T12:00:00.000Z";
+/** A current-format cursor (with watermarks); `cursor()` above is the pre-watermark format. */
+export const watermarked = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    account: account.id,
+    jobs: [`${base}${path}`],
+    pending: [],
+    pages: 2,
+    seen: { [chatKey]: mark },
+    scan: {},
     ...extra,
   });

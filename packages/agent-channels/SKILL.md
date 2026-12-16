@@ -21,7 +21,8 @@ keyed handle hashes. See the README for the supported row and dispatch contracts
 
 A-025 implements `./graph-teams` (`createGraphTeamsReader`, `ORIGINS`) and the
 executor-only `./graph-teams/send` (`createGraphTeamsSend`). Ingest uses Graph-only
-bounded collection paging with resumable, account-scoped pending messages; channel
+bounded collection paging with resumable, account-scoped pending messages and
+per-conversation `lastModifiedDateTime` watermarks (commit only once drained; see README); channel
 403s degrade the RDF descriptor without disabling chats. Use a reader per tenant/account.
 Share HTML projection and envelope codecs. `teams-card/0.1` carries the envelope
 in Adaptive Card `data.envelope`, with matching visible text, an escaped HTML body
