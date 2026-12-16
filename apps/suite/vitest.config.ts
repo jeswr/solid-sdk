@@ -162,6 +162,7 @@ export default defineConfig({
         "src/apps/notes/components/{share-note,shared-note}.tsx",
         "src/components/open-with-account.tsx",
         "src/components/native-offline-notice.tsx",
+        "src/shell/settings/native-unlock.tsx",
         "src/apps/notes/lib/organise/**/*.ts",
         "src/apps/notes/lib/convert/**/*.ts",
         "src/apps/notes/lib/keep/**/*.ts",

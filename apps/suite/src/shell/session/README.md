@@ -103,8 +103,9 @@ gated behind Face ID, a fingerprint or the passcode when the device supports use
 the native unlock preference is on (default off). The preference lives in the native plugin, not
 in `localStorage`, and native code gates every write while it is on, so a page script cannot
 downgrade it; turning it off asks the device owner to confirm (sst-72th). `nativeUnlock()` and
-`setNativeUnlock(enabled)` are the backend's API for a Settings toggle (none ships yet); a change
-re-gates the tokens held in memory at once.
+`setNativeUnlock(enabled)` are the backend's API for the toggle under Settings > Account >
+Account security, which the accounts context offers as `nativeUnlock` and which shows only in the
+native app (sst-e090); a change re-gates the tokens held in memory at once.
 
 Signing out of an account whose grant stayed locked asks to unlock it first, because pod-auth
 purges a grant it cannot read without revoking it at the issuer. A refused unlock keeps the

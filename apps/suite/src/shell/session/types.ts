@@ -70,6 +70,21 @@ export interface SessionBackend {
    * this backend holds.
    */
   onExpired(cb: (accountId?: string) => void): () => void;
+  /**
+   * Whether this device gates sign-ins behind Face ID, a fingerprint or the passcode (MOB-P4
+   * S12, sst-72th); undefined where the backend has no native secure store.
+   */
+  nativeUnlock?(): Promise<boolean | undefined>;
+  /** Change that preference; turning it off asks the device owner to confirm. */
+  setNativeUnlock?(enabled: boolean): Promise<void>;
+}
+
+/** The native unlock preference as Settings sees it (sst-e090). */
+export interface NativeUnlockControl {
+  /** The stored preference, or undefined outside the native app. */
+  get(): Promise<boolean | undefined>;
+  /** Rejects, changing nothing, when the device owner refuses to confirm. */
+  set(enabled: boolean): Promise<void>;
 }
 /** English text for logs and errors; the sign-in page translates by code (`signin.errors`). */
 const signInMessages = en.signin.errors;

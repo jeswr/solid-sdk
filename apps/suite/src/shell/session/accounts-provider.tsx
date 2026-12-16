@@ -44,6 +44,7 @@ import { ExtensionBackend } from "./extension-backend";
 import { beforeSignOut } from "./sign-out-cleanup";
 import { SolidBackend } from "./solid-backend";
 import {
+  type NativeUnlockControl,
   type SessionBackend,
   type SessionResourceGrant,
   type SessionStatus,
@@ -238,6 +239,21 @@ export interface AccountsContextValue {
   fetch: typeof fetch;
   /** Present when the active account can open resources shared from other storages. */
   grantResource?(url: string): Promise<SessionResourceGrant>;
+  /** The native unlock preference (sst-e090); absent when no backend keeps one. */
+  nativeUnlock?: NativeUnlockControl;
+}
+
+/** The first backend that keeps a native unlock preference, as Settings' control. */
+function nativeUnlockOf(backends: readonly SessionBackend[]): NativeUnlockControl | undefined {
+  const backend = backends.find((each) => each.nativeUnlock && each.setNativeUnlock);
+  return (
+    backend && {
+      get: async () => await backend.nativeUnlock?.(),
+      set: async (enabled) => {
+        await backend.setNativeUnlock?.(enabled);
+      },
+    }
+  );
 }
 
 export function AccountsProvider({
@@ -250,6 +266,7 @@ export function AccountsProvider({
   const [backends] = useState<readonly SessionBackend[]>(
     () => supplied ?? [new DemoBackend(), new SolidBackend(), new ExtensionBackend()],
   );
+  const [nativeUnlock] = useState(() => nativeUnlockOf(backends));
   const [state, setState] = useState<AccountsState>(emptyAccounts);
   const [status, setStatus] = useState<SessionStatus>("loading");
   const current = useRef(state);
@@ -695,6 +712,7 @@ export function AccountsProvider({
         signInDemo,
         signInWith,
         backendKinds: backends.map((backend) => backend.kind),
+        ...(nativeUnlock ? { nativeUnlock } : {}),
         add: signIn,
         // Not a generation change: a sign-in still in progress completes and is recorded.
         switchTo: (id) => {

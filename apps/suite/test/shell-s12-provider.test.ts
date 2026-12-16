@@ -38,13 +38,14 @@ const remembered = {
   name: "Alice",
   webId: alice.webId,
   issuer: alice.issuer,
-  storageUrl: alice.storages[0],
+  storageUrl: "https://pod.example/alice/",
 };
 
 /** SuiteSecureStore over memory, unlock on; `refuse` answers the next reads with a refusal. */
 function secureStore() {
   const items = new Map<string, { value: string; version: number }>();
   const refusals: string[] = [];
+  const preference = { enabled: true };
   const plugin: SecureStorePlugin = {
     takeMigrationNotice: async () => ({ signInAgain: false }),
     status: async () => ({ available: true, userPresence: true, hardwareBacked: true }),
@@ -63,8 +64,11 @@ function secureStore() {
     },
     clear: async () => ({}),
     cancel: async () => ({}),
-    unlockPreference: async () => ({ enabled: true }),
-    setUnlockPreference: async ({ enabled }) => ({ enabled }),
+    unlockPreference: async () => ({ enabled: preference.enabled }),
+    setUnlockPreference: vi.fn(async ({ enabled }: { enabled: boolean }) => {
+      preference.enabled = enabled;
+      return { enabled };
+    }),
   };
   return {
     plugin,
@@ -78,31 +82,30 @@ function secureStore() {
 function backendOver(store: ReturnType<typeof secureStore>) {
   let config!: PodAuthOptions;
   const held = new Map<string, Identity>();
+  const add = vi.fn<AccountManager["add"]>(async () => {
+    throw new Error("S12: no new login over a stored grant");
+  });
+  const restoreAll = vi.fn<AccountManager["restoreAll"]>(async () => {
+    const token = await config.refreshTokens?.get(grant).catch(() => null);
+    if (token) held.set(alice.webId, alice);
+    return [...held.values()];
+  });
   const manager = {
     accounts: () => [...held.values()],
     active: () => [...held.values()].at(-1) ?? null,
     switchTo: async () => {},
-    add: vi.fn<AccountManager["add"]>(async () => {
-      throw new Error("S12: no new login over a stored grant");
-    }),
+    add,
     remove: async (webId: string) => {
       if (!held.delete(webId)) throw new UnknownAccountError(webId);
     },
-    restoreAll: vi.fn<AccountManager["restoreAll"]>(async () => {
-      const token = await config.refreshTokens?.get(grant).catch(() => null);
-      if (token) held.set(alice.webId, alice);
-      return [...held.values()];
-    }),
+    restoreAll,
     fetchFor: () => async () => new Response(null, { status: 204 }),
     fetch: vi.fn<typeof fetch>(),
     nonInteractiveFetch: vi.fn<typeof fetch>(),
     authFor: vi.fn(),
     on: () => () => {},
     dispose: vi.fn(),
-  } as unknown as AccountManager & {
-    add: typeof manager.add;
-    restoreAll: typeof manager.restoreAll;
-  };
+  } as unknown as AccountManager;
   const backend = new SolidBackend({
     isNativeApp: () => true,
     loadSecureStorePlugin: async () => store.plugin,
@@ -114,7 +117,7 @@ function backendOver(store: ReturnType<typeof secureStore>) {
     resolveTarget: async (input) => ({ kind: "webid", webId: input }),
     publicFetch: async () => new Response(null, { status: 404 }),
   });
-  return { backend, manager, tokens: () => config.refreshTokens };
+  return { backend, manager: { add, restoreAll }, tokens: () => config.refreshTokens };
 }
 
 let accounts: ReturnType<typeof useAccounts>;
@@ -141,7 +144,9 @@ it("a refused unlock at start-up leaves the account expired; reauth asks again a
   const { backend, manager } = backendOver(store);
   store.refuse("cancelled");
   const view = await mount(h(AccountsProvider, { backends: [backend], children: h(Probe) }));
-  await act(async () => {});
+  // The start-up restore loads the secure store lazily before it reads the grant.
+  for (let turn = 0; turn < 50 && accounts.status === "loading"; turn++)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
   expect(accounts.status).toBe("expired");
   expect(accounts.active?.id).toBe(remembered.id);
   // "Sign in again" retries the restore, whose unlock is refused once more: cancelled.
@@ -163,5 +168,32 @@ it("a refused unlock at start-up leaves the account expired; reauth asks again a
   expect(accounts.active?.webId).toBe(alice.webId);
   expect(manager.add).not.toHaveBeenCalled();
   expect(store.items.size).toBe(1);
+  await view.unmount();
+});
+
+it("hands Settings the native unlock preference of the Solid backend (sst-e090)", async () => {
+  const store = secureStore();
+  const { backend } = backendOver(store);
+  const view = await mount(h(AccountsProvider, { backends: [backend], children: h(Probe) }));
+  const control = accounts.nativeUnlock;
+  if (!control) throw new Error("Expected the native unlock control");
+  await expect(control.get()).resolves.toBe(true);
+  await control.set(false);
+  expect(store.plugin.setUnlockPreference).toHaveBeenCalledWith({ enabled: false });
+  await expect(control.get()).resolves.toBe(false);
+  await view.unmount();
+});
+
+it("offers no native unlock control when no backend keeps the preference", async () => {
+  const web = {
+    kind: "solid" as const,
+    restore: async () => null,
+    signIn: async () => remembered,
+    signOut: async () => undefined,
+    fetchFor: () => fetch,
+    onExpired: () => () => {},
+  };
+  const view = await mount(h(AccountsProvider, { backends: [web], children: h(Probe) }));
+  expect(accounts.nativeUnlock).toBeUndefined();
   await view.unmount();
 });
