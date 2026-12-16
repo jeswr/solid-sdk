@@ -269,7 +269,7 @@ it.each(
     structuredPayload: false,
     endToEndEncrypted: false,
     sendSupported: true,
-    description: expect.stringContaining("unencrypted rooms only"),
+    description: expect.stringContaining("Megolm-encrypted when the sender has a crypto adapter"),
     credentialState: "connected",
     rateLimit: { perRecipient: 0, perDay: 0 },
   });

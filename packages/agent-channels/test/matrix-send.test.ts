@@ -358,6 +358,8 @@ it("verifies decrypted lookup content and refuses undecryptable encrypted copies
     decrypt: vi.fn(),
     outgoing: vi.fn(async () => []),
     markSent: vi.fn(),
+    shareRoomKey: vi.fn(),
+    encrypt: vi.fn(),
   };
   const s = sender([{ ...event("$sent"), type: "m.room.encrypted" }], { crypto });
   const wire = await render(s);

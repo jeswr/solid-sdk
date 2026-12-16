@@ -9,7 +9,7 @@ export type MatrixBridgeChannel = "signal" | "whatsapp";
 export const MATRIX_BRIDGE_STATE = Object.freeze(["m.bridge", "uk.half-shot.bridge"]);
 /** Honest send scope for the Matrix descriptors; kept in step with `./matrix/send`. */
 export const MATRIX_SEND_SCOPE =
-  "Sends reach unencrypted rooms only; rooms with m.room.encryption refuse sends.";
+  "Sends to rooms with m.room.encryption are Megolm-encrypted when the sender has a crypto adapter and refused without one; other rooms get plaintext m.room.message.";
 
 export function bridgeChannel(value: unknown): MatrixBridgeChannel {
   if (value !== "signal" && value !== "whatsapp")

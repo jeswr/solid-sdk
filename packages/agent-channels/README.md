@@ -641,15 +641,37 @@ halt/limits and owner approval bound to this exact wire/account in that callback
 capability metadata is never authorization. Validity is checked again after credential
 and approval awaits. Dry-run obtains no credentials and makes no requests.
 
-This task's explicit `PUT /rooms/{id}/send/m.room.message/{proposalId}` path sends
-plaintext content only. A bounded `GET /rooms/{id}/state` using the executor-supplied
-send grant must confirm
-the absence of `m.room.encryption`; encrypted, unreadable or unknown room state
-refuses, so the binding never downgrades an encrypted room. Outbound E2EE key
-distribution is outside this binding's current
-send path, so its capability descriptor advertises `endToEndEncrypted: false`.
-Both the native and the bridge descriptors carry a `description` stating that sends
-reach unencrypted rooms only.
+Before sending, a bounded `GET /rooms/{id}/state` using the executor-supplied send
+grant reads the room. Unreadable or malformed state refuses. A room without
+`m.room.encryption` gets the reviewed content as plaintext
+`PUT /rooms/{id}/send/m.room.message/{proposalId}`, exactly as before.
+
+A room with `m.room.encryption` (any state key) is never sent plaintext. Without a
+`crypto` adapter it refuses. With one, the algorithm must be `m.megolm.v1.aes-sha2`,
+the sender must be a joined member, and the room may have at most 512 joined members,
+all valid user IDs; otherwise it refuses before any key request. The binding then calls
+`crypto.shareRoomKey(roomId, joinedMembers, send)`, which tracks the members, sends the
+key query, claims one-time keys for missing Olm sessions and sends the Megolm room key
+to their devices (`POST /keys/upload|query|claim`, `PUT /sendToDevice/...`, the same
+allowlist as the reader, under `io.tokens.send`, with validity and `io.assertAuthority()`
+checked before each request; none carries message content). It then encrypts the
+reviewed content with `crypto.encrypt(roomId, "m.room.message", content)` and sends
+`PUT /rooms/{id}/send/m.room.encrypted/{proposalId}`, the same transaction ID. Only a
+Megolm envelope may leave: the result must have algorithm `m.megolm.v1.aes-sha2`, a
+base64 `ciphertext` and no keys beyond `algorithm`, `ciphertext`, `sender_key`,
+`device_id` and `session_id`, or the send refuses. `verifyApproval` and expiry are
+checked before that final request, as for plaintext. The approved wire stays the
+plaintext content, so review, digest and validation are unchanged. Failures in key
+sharing or encryption happen before dispatch (`SendNotDispatchedError`); a retry
+re-encrypts under the same transaction ID, which the homeserver deduplicates.
+`createMatrixCrypto(machine, { roomKeySharing })` chooses which member devices receive
+room keys: `all-devices` (default; reaches devices without cross-signing, such as bridge
+bots) or `identity-based` (only devices their owner signed, per MSC4153). The descriptors
+keep `endToEndEncrypted: false`, since a room may be unencrypted, and their `description`
+says encrypted rooms are Megolm-encrypted when the sender has a crypto adapter and
+refused without one. The real-session suite sends through `createMatrixSend` into an
+encrypted room, the recipient's reader decrypts and parses it, and lookup decrypts the
+sender's own event.
 Transmit never requests `options.tokens.read` or a construction-time send grant;
 both preflight and the send request use only `io.tokens.send`. Lookup remains read-only.
 The provider's transaction ID supplies idempotency; this binding never
@@ -698,7 +720,8 @@ Validation re-derives both copies. The pre-send state check must match the pinne
 bridge; native Matrix carriage to a room that becomes bridged is refused. Dry-run,
 signature, freshness, current mandate/approval, credential separation and lookup
 rules remain required. Matrix acceptance/lookup confirms only the Matrix event,
-not remote Signal/WhatsApp delivery. Encrypted portal sends remain unsupported.
+not remote Signal/WhatsApp delivery. Encrypted portals (mautrix `encryption.require`)
+receive the footer-only content Megolm-encrypted, as for native encrypted rooms.
 
 See the [hosted bridge device-linking runbook](docs/hosted-matrix-bridges.md) for A-028
 setup and revocation. Tests use sanitized event-shape fixtures and fake transports;

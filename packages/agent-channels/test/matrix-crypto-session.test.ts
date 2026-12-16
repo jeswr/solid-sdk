@@ -4,11 +4,13 @@
 // decrypts through createMatrixCrypto and parseMatrixMessage. Synthetic identities only.
 import { afterAll, describe, expect, it } from "vitest";
 import { createMatrixCrypto } from "../src/matrix/crypto.js";
+import { createMatrixSend } from "../src/matrix/send.js";
 import { createMatrixReader, parseMatrixMessage } from "../src/matrix.js";
+import { MATRIX_CONTENT } from "../src/profiles.js";
 import { RecordingTokenProvider } from "../src/testing.js";
 import { homeserver } from "./fixtures/matrix.js";
 import { fakeHomeserver } from "./fixtures/matrix-homeserver.js";
-import { account, limits } from "./fixtures/signed.js";
+import { account, at, limits, message, signed, verifyMessage } from "./fixtures/signed.js";
 
 // `.npmrc` sets ignore-scripts=true, so the SDK's postinstall never downloads its native
 // library: this suite runs only where the operator provisioned it, and skips otherwise.
@@ -118,6 +120,84 @@ describe.skipIf(sdk === undefined)(
         expect(path).toMatch(
           /^(\/user\/[^/]+\/account_data\/m\.direct|\/sync|\/keys\/(upload|query|claim)|\/sendToDevice\/.+)$/,
         );
+    });
+
+    it("sends an approved message into an encrypted room that only the recipient's device can read", async () => {
+      const { OlmMachine, UserId, DeviceId } = sdk as NonNullable<typeof sdk>;
+      const server = fakeHomeserver({ [ROOM]: { members: [ALICE, BOB], encrypted: true } });
+      const alice = await OlmMachine.initialize(new UserId(ALICE), new DeviceId("ALICEDEV2"));
+      const bob = await OlmMachine.initialize(new UserId(BOB), new DeviceId("BOBDEV2"));
+      machines.push(alice, bob);
+      const reader = createMatrixReader({
+        account,
+        homeserver,
+        userId: BOB,
+        tokens: new RecordingTokenProvider(),
+        crypto: await createMatrixCrypto(bob),
+        transport: server.transport(BOB, "BOBDEV2"),
+      });
+      const first = await reader.ingest.list(account, undefined, limits);
+
+      const sent: string[] = [];
+      const aliceTokens = new RecordingTokenProvider();
+      const send = createMatrixSend({
+        account,
+        homeserver,
+        userId: ALICE,
+        recipients: new Map([[message.to?.actor as string, ROOM]]),
+        tokens: aliceTokens,
+        transport: server.transport(ALICE, "ALICEDEV2"),
+        verify: verifyMessage,
+        verifyApproval: async () => true,
+        eventIdFor: async () => sent[0],
+        crypto: await createMatrixCrypto(alice),
+        now: () => at,
+      });
+      const proposal = signed();
+      const wire = await send.render(proposal, MATRIX_CONTENT);
+      const content = JSON.parse(wire.bytes).content;
+      const result = await send.transmit(wire, {
+        assertAuthority: () => {},
+        account,
+        tokens: { send: aliceTokens.send.bind(aliceTokens) },
+        dryRun: false,
+      });
+      expect(result).toMatchObject({ outcome: "accepted" });
+      sent.push((result as { providerRef: string }).providerRef);
+
+      const fromAlice = server.requests.filter((r) => r.user === ALICE);
+      expect(
+        fromAlice.map(
+          (r) =>
+            `${r.method} ${r.path.replace(/\/(sendToDevice\/[^/]+|send\/[^/]+)\/[^/]+$/, "/$1/*")}`,
+        ),
+      ).toEqual([
+        `GET /rooms/${encodeURIComponent(ROOM)}/state`,
+        "POST /keys/upload",
+        "POST /keys/query",
+        "POST /keys/claim",
+        "PUT /sendToDevice/m.room.encrypted/*",
+        `PUT /rooms/${encodeURIComponent(ROOM)}/send/m.room.encrypted/*`,
+      ]);
+      for (const request of fromAlice) {
+        expect(request.body).not.toContain("Automated message");
+        expect(request.body).not.toContain("org.jeswr.agent.envelope");
+        expect(request.body).not.toContain(proposal.compactJws.slice(0, 64));
+      }
+      expect(fromAlice.at(-1)?.path).toBe(
+        `/rooms/${encodeURIComponent(ROOM)}/send/m.room.encrypted/${encodeURIComponent(message.id)}`,
+      );
+      expect(aliceTokens.calls.every((call) => call.access === "send")).toBe(true);
+
+      const second = await reader.ingest.list(account, first.next, limits);
+      expect(second.items).toHaveLength(1);
+      const parsed = reader.ingest.parse(second.items[0] as NonNullable<(typeof second.items)[0]>);
+      expect(parsed.textBody).toBe(content.body);
+      expect(parsed.jsonLdBlocks).toHaveLength(1);
+      expect(parsed.sender).toEqual({ handle: ALICE });
+
+      // Lookup decrypts Alice's own event and compares it with the reviewed plaintext.
+      expect(await send.lookup?.(wire)).toEqual({ outcome: "found", providerRef: sent[0] });
     });
   },
 );
