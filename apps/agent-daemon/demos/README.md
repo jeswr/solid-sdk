@@ -189,15 +189,16 @@ either ledger or CSV.
 
 ### Browser availability
 
-Playwright is not a dependency of this app. `d1/browser.ts` loads the workspace's
-pinned copy (through `apps/suite`'s `@playwright/test`), then any copy on
-`NODE_PATH`, then one Node resolves from here, or the path in `D1_PLAYWRIGHT`.
-The first whose Chromium launches is used. If none launches, run B and the
+`playwright` (1.61.1, the version of `apps/suite`'s `@playwright/test`) is a
+devDependency of this app, and `d1/browser.ts` loads it with a literal
+`import("playwright")`, as the agent layer guard (`scripts/check-agent-layers.mjs`)
+requires. If the module cannot load or its Chromium does not launch, run B and the
 detector test are **skipped with the reason logged** (`D-1 run B skipped: ...`);
 run A still runs. Set `D1_REQUIRE_BROWSER=1` to make a missing browser fail
-both instead. The CI gate's `agents` shard (`.github/workflows/gate.yml`)
-installs the Suite's pinned Chromium (`@playwright/test` 1.61.1) and sets
-`D1_REQUIRE_BROWSER=1`, so run B, the detector test and the golden comparison run
+both instead (`apps/agent-daemon/turbo.json` passes it through Turbo's strict env
+mode). The CI gate's `agents` shard (`.github/workflows/gate.yml`) installs that
+Playwright's Chromium and sets `D1_REQUIRE_BROWSER=1`, so run B, the detector test
+and the golden comparison run
 in CI; there the test also asserts the workspace copy was the one launched. The
 ordinary app test run includes this demo.
 

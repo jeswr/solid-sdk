@@ -61,7 +61,8 @@
     "@jeswr/agent-mandate": "workspace:*",
     "@jeswr/solid-vc": "workspace:*",
     "@solid/community-server": "7.2.0",
-    "componentsjs": "5.5.1"
+    "componentsjs": "5.5.1",
+    "playwright": "1.61.1"
   },
   "bin": {
     "awp": "./bin/awp.mjs"

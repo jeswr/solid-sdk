@@ -86,7 +86,7 @@ export class ScriptedClock {
 export function scriptedProvider(outputs: readonly unknown[][], clock: ScriptedClock) {
   const queue = [...outputs];
   const bodies: string[] = [];
-  const fetch: NonNullable<GatewayOptions["fetch"]> = async (_url, init) => {
+  const modelFetch: NonNullable<GatewayOptions["fetch"]> = async (_url, init) => {
     const body = String(init?.body ?? "");
     bodies.push(body);
     const output = queue.shift();
@@ -101,11 +101,11 @@ export function scriptedProvider(outputs: readonly unknown[][], clock: ScriptedC
       },
     });
   };
-  return { fetch, bodies, remaining: () => queue.length };
+  return { fetch: modelFetch, bodies, remaining: () => queue.length };
 }
 
 export function gatewayOptions(
-  fetch: NonNullable<GatewayOptions["fetch"]>,
+  modelFetch: NonNullable<GatewayOptions["fetch"]>,
   clock: ScriptedClock,
 ): GatewayOptions {
   return {
@@ -114,7 +114,7 @@ export function gatewayOptions(
     maxTokens: 1000,
     tokens: { read: async () => "synthetic-fixture-only" },
     account: "d1-model",
-    fetch,
+    fetch: modelFetch,
     now: clock.now,
     maxRetries: 0,
   };
