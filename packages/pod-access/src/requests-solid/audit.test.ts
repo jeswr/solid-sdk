@@ -365,6 +365,45 @@ describe("auditClassApprovals (sst-2b0c)", () => {
     });
   });
 
+  it("reports a record whose grant or receipt record can't be read unverifiable, and keeps auditing (dec16 L1)", async () => {
+    const { pod, grantId } = await legacyApproval();
+    // A second approval, decided today, must still be reported.
+    const second = `${POD}inbox/request-2.ttl`;
+    pod.seed(second, await offer([[CONTACTS_CLASS, ["write", "read"]]], [CONTACTS_CLASS], second));
+    const typeIndex = new Store();
+    const reg = properties(DataFactory.blankNode(), typeIndex);
+    reg.add(RDF.type, "http://www.w3.org/ns/solid/terms#TypeRegistration");
+    reg.add("http://www.w3.org/ns/solid/terms#forClass", CONTACTS_CLASS);
+    reg.add("http://www.w3.org/ns/solid/terms#instance", ALICE);
+    await decide({ id: second }, { approve: true }, { ...opts(pod), typeIndex });
+    const grant = `${RECORDS}grant-${grantId}.ttl`;
+    const receipt = `${RECORDS}receipt-${grantId}.ttl`;
+    for (const broken of [
+      () => pod.seed(grant, "this is not turtle <"),
+      () => {
+        pod.delete(grant);
+        pod.intercept = (method, url) =>
+          method === "GET" && url === receipt ? new Response("boom", { status: 500 }) : undefined;
+      },
+    ]) {
+      broken();
+      const { findings } = await auditClassApprovals(opts(pod));
+      expect(findings).toHaveLength(2);
+      const legacy = findings.find((f) => f.requestId === REQUEST);
+      expect(legacy).toMatchObject({
+        status: "unverifiable",
+        reason: "grant-unreadable",
+        legacy: true,
+        grantUrl: grant,
+      });
+      expect(legacy?.revoked).toBeUndefined();
+      expect(legacy?.targets.every((t) => t.allowedRole === null && t.status === "widened")).toBe(
+        true,
+      );
+      expect(findings.find((f) => f.requestId === second)).toMatchObject({ status: "unaffected" });
+    }
+  });
+
   it("fails closed on legacy records without per-target class provenance", async () => {
     const { pod } = await legacyApproval(buildPod(), {
       snapshotChange: { targetDataTypes: undefined },
@@ -460,9 +499,10 @@ describe("auditClassApprovals (sst-2b0c)", () => {
     const [finding] = (await auditClassApprovals({ ...opts(pod), storage: POD.slice(0, -1) }))
       .findings;
     expect(finding).toMatchObject({ status: "unaffected", legacy: true, outcome: "approving" });
+    // dec16 review nit: an unfinished approval keeps no role in narrowTo.
     expect(finding?.targets.map((t) => [t.allowedRole, t.narrowTo, t.currentModes])).toEqual([
-      ["viewer", "viewer", null],
-      ["viewer", "viewer", null],
+      ["viewer", null, null],
+      ["viewer", null, null],
     ]);
   });
 
@@ -511,6 +551,10 @@ describe("auditClassApprovals (sst-2b0c)", () => {
       expect(finding).toMatchObject({ status: "unverifiable", reason: "request-missing" });
       expect(finding?.requester).toBeUndefined();
       expect(finding?.targets.map((t) => t.url)).toEqual(listed);
+      // dec16 review L2: without a requester nothing shows the excess gone.
+      expect(finding?.targets.every((t) => t.status === "widened" && t.currentModes === null)).toBe(
+        true,
+      );
     }
   });
 

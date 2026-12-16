@@ -1422,9 +1422,11 @@ projection, so `legacy: true` means it was pinned under the old rule. Each targe
 `grantedRole`, the `allowedRole` its classes' own rules give (null for none), the
 `excessModes`, the requester's `currentModes` from the roles layer, and `status`:
 `widened` (excess still held, or current access unreadable), `narrowed` (excess no longer
-held) or `unaffected`. `narrowTo` proposes the narrowest direct role that keeps every other
-verified, unrevoked approval for the same requester on that URL (null: none needed); it
-does not consider shares made outside access requests. A record that does not validate,
+held) or `unaffected`; a record that names no requester leaves every target `widened` with
+`currentModes: null`. `narrowTo` proposes the narrowest direct role that keeps every other
+verified, unrevoked, completed (`approved`, not `approving`) approval for the same requester
+on that URL (null: none needed); it does not consider shares made outside access requests,
+and still counts an approval whose access the owner removed outside History. A record that does not validate,
 whose request is gone, unreadable or changed, or a legacy record without per-target class
 provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Records
 keep the granted modes, their classes and the decision time, but not what each class asked (nor
@@ -1432,7 +1434,8 @@ which projection produced it), so the old-or-current match and `allowedRole` res
 as it reads at audit time. The audit therefore trusts a request only while nobody but the owner
 holds Write, Append or Control on it, or Write or Control on its container (which could delete and
 recreate it); otherwise, or when that access cannot be read, the record is `unverifiable` with
-`reason: 'request-writable'`. A request the owner rewrote is still trusted. Grant
+`reason: 'request-writable'`. A request the owner rewrote is still trusted. A grant or receipt
+record that cannot be read makes only its own approval `unverifiable` (`grant-unreadable`). Grant
 and receipt records marked revoked are reported (`revoked: true`) and add nothing to
 `narrowTo`. The audit changes no access. Applying a narrowing (with `removeGrant` and
 `addGrant` from `./roles`) is an owner decision the audit leaves to the app.
