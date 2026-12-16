@@ -216,8 +216,9 @@ does not constrain a linked item. See federation-codegen's ordered admission tab
 - Every actual alias migration runs on a private store before the explicit write. On
   `MigrationError` the live dataset is unchanged. The alias-free shortcut applies when
   the field has no predicate aliases (or mark has no type aliases) and no other owner
-  in any migration-context manifest has aliases. Fresh builds may also skip redundant
-  migration for an isolated, bounded scalar entity that can only have canonical data.
+  in any migration-context manifest has aliases. A default-factory build (flat or
+  composite) skips a field's or mark's migration when its partial store has none of the
+  request's alias predicates/types on the subject: that migration is a provable no-op.
   Keep the field guards, alias collision checks and final validation.
 - On live edits, check the current data on every call. A scalar field audit may use
   a subject copy only after ruling out other focuses, data-graph subclass edges and

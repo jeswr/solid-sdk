@@ -332,11 +332,15 @@ bounded `sh:alternativePath` lists. Vocabulary alignment annotations never grant
 
 ### Write costs and limits
 
-For a fresh, isolated flat entity with one type, scalar fields and the default factory,
-`build` can use just its result store. The partial graph has one subject, only canonical
-writes, no subclass edges and a bounded number of values. The runtime checks for alias
-collisions as it builds and still validates the completed graph. Collections, overlapping
-owners and additional migration manifests fall outside this shortcut.
+`build` (flat and composite) with the default factory writes into a fresh store that holds
+only the canonical terms it has written. Before each field and type write it probes that
+partial store for the request's alias predicates (or alias types) on the subject, the
+exact condition under which a migration would change anything. Without one, the
+migration is a no-op whose audit could only fail on its read budget, so it is skipped:
+a large set, many composite nodes or other alias owners in the manifest no longer make a
+fresh build throw `MigrationError`. A field whose alias equals a predicate written earlier
+in the same build, an unsafe alias in a mutated manifest, and any custom factory keep the
+full checked migration. Field guards and the final write-constraint validation always run.
 
 On a live scalar edit, the runtime checks the current graph on every write. When the
 edited subject is the only possible focus and the worst-case audit fits the budget, it
