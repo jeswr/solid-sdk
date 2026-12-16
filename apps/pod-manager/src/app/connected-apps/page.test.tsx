@@ -18,7 +18,9 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), error: vi.fn(
 const backend = { grant: vi.fn(), revokeGrants: vi.fn(), restoreGrants: vi.fn() };
 const reload = vi.fn();
 const getFreshModel = vi.fn<() => Promise<ConnectedAppsModel>>();
-const podFetch = async () => Response.json({ client_name: "Tracker" });
+const podFetch = vi.fn<typeof fetch>();
+// Identity documents are read with the credential-free public fetch, never the session's.
+const publicFetch = vi.hoisted(() => vi.fn<typeof fetch>());
 const ctx: PermissionsContext = {
   ownerWebId: podRoot + "profile/card#me",
   podRoot,
@@ -48,6 +50,7 @@ const state = () => ({
 vi.mock("next/navigation", () => ({ useSearchParams: () => params, useRouter: () => router }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("@/components/session-provider", () => ({ useSession: () => ({ podFetch }) }));
+vi.mock("@/lib/source-fetch", () => ({ publicFetch, sourceFetch: publicFetch }));
 vi.mock("@/components/use-permissions", () => ({
   useConnectedApps: () => state(),
   useConnectedApp: () => state(),
@@ -67,6 +70,8 @@ beforeEach(() => {
   error = undefined;
   getFreshModel.mockResolvedValue({ ctx, apps: [tracker(fresh)] });
   backend.restoreGrants.mockResolvedValue(undefined);
+  publicFetch.mockImplementation(async () => Response.json({ client_name: "Tracker" }));
+  podFetch.mockImplementation(async () => Response.json({ client_name: "Tracker" }));
 });
 afterEach(async () => {
   await act(() => root.unmount());
@@ -214,4 +219,18 @@ it("does not count a previously selected category that lost its last location on
   await act(() => root.render(<GrantPage />));
   expect(button("Allow selected").disabled).toBe(true);
   expect(toast.success).not.toHaveBeenCalled();
+});
+
+it("reads the client= identity without the session credential, even inside the user's pod", async () => {
+  // sst-qafo: a link can name an address inside the user's own pod as the client.
+  const inPod = podRoot + "private/clientid.jsonld";
+  params.set("client", inPod);
+  try {
+    await act(() => root.render(<GrantPage />));
+    expect(publicFetch).toHaveBeenCalledWith(inPod, expect.anything());
+    expect(podFetch).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Tracker");
+  } finally {
+    params.set("client", agentId);
+  }
 });
