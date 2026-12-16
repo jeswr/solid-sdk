@@ -21,6 +21,7 @@ const account: SuiteAccount = {
 };
 const mine = [
   `publish:editor:1:${JSON.stringify([account.webId, "solid:https://alice.example/", "p"])}`,
+  `publish:outdated:1:${JSON.stringify([account.webId, "solid:https://alice.example/"])}`,
   `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}`,
   `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}:window:1`,
   `events:reply:${account.webId}:https://host.example/events/e/index.ttl`,
@@ -29,6 +30,7 @@ const theirs = [
   `publish:editor:1:${JSON.stringify([account.webId, "demo:https://alice.example/", "p"])}`,
   `publish:editor:1:${JSON.stringify(["https://bob.example/#me", "solid:https://alice.example/", "p"])}`,
   "publish:editor:1:not json",
+  `publish:outdated:1:${JSON.stringify([account.webId, "demo:https://alice.example/"])}`,
   `solid-slides:drafts:solid:${account.webId}:${account.storageUrl}x`,
   `solid-slides:drafts:demo:${account.webId}:${account.storageUrl}`,
   "events:reply:anonymous:https://host.example/events/e/index.ttl",
