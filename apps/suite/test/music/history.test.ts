@@ -194,7 +194,7 @@ describe("playback model", () => {
   it("writes integer milliseconds and rejects invalid edits before mutation", async () => {
     const dataset = new Store();
     const event = new PlaybackEvent(`${base}#play`, dataset).stampType();
-    for (const value of [0, 1, 213_000, 1e21, Number.MAX_VALUE]) {
+    for (const value of [0, 1, 213_000, 1e21, 1e63]) {
       event.msPlayed = value;
       const literal = event.objects(`${M}msPlayed`)[0];
       expect(literal?.datatype.value).toBe(`${NS.XSD}integer`);
@@ -203,7 +203,8 @@ describe("playback model", () => {
       expect(new PlaybackEvent(event.value, parsed).msPlayed).toBe(value);
     }
     const before = [...dataset];
-    for (const value of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    // The generated exact xsd:integer mapping caps a lexical at 64 characters.
+    for (const value of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 1e64, Number.MAX_VALUE]) {
       expect(() => {
         event.msPlayed = value;
       }).toThrow(InvalidMusicError);
