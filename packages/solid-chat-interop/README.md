@@ -406,6 +406,7 @@ await chats.migrateRedaction();
 // { conversations, titles, messagesRewritten, messagesReplaced, conflicts, failed, unverified }
 // plus messagesMerged, notOwnerOnly and tieRedacted when above 0
 await chats.migrateRedaction({ onIssue: ({ url, issue }) => console.error(issue, url) });
+await chats.migrateRedaction({ onProgress: ({ conversation, of }) => console.error(conversation, of) });
 ```
 
 `onIssue` is called once for every count added to `failed`, with the resource's URL and a

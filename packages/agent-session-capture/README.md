@@ -169,7 +169,8 @@ When `tieRedacted` is above 0, a line says some messages sharing a timestamp are
 beyond their stored order (sst-0ruv N3); `--dry-run --verbose` lists them as `tie-redacted`
 before anything is written. It does not change the exit status.
 
-`--verbose` (with or without `--dry-run`) prints one JSON line per counted resource on stderr,
+`--verbose` (with or without `--dry-run`) prints a progress line `{"conversation":n,"of":total}`
+before each conversation (sst-0ruv N4) and one JSON line per counted resource on stderr,
 `{"issue":"…","url":"…"}`, naming the owner's own chat resource and the cause (`unreadable`,
 `invalid`, `missing-etag`, `not-owner-only`, …), never chat text (sst-44ba). When the report
 has `notOwnerOnly` above 0, a fixed stderr line says some chats are readable by more than the

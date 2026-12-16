@@ -180,6 +180,7 @@ describe("solid-capture redact-archive (sst-5ax.39)", () => {
     const migrate = vi
       .spyOn(ChatWriter.prototype, "migrateRedaction")
       .mockImplementation(async (options) => {
+        options?.onProgress?.({ conversation: 1, of: 1 });
         options?.onIssue?.({ url: chat, issue: "not-owner-only" });
         options?.onIssue?.({ url: `${chat}m-1.ttl\n`, issue: "invalid" });
         return { ...clean, notOwnerOnly: 1 };
@@ -195,8 +196,13 @@ describe("solid-capture redact-archive (sst-5ax.39)", () => {
       });
     // Access is reported, but the chats were redacted: exit 0 (the status is about redaction).
     expect(await exec(["redact-archive", "--verbose", "--dry-run"])).toBe(0);
-    expect(migrate).toHaveBeenLastCalledWith({ dryRun: true, onIssue: expect.any(Function) });
+    expect(migrate).toHaveBeenLastCalledWith({
+      dryRun: true,
+      onIssue: expect.any(Function),
+      onProgress: expect.any(Function),
+    });
     expect(details).toEqual([
+      JSON.stringify({ conversation: 1, of: 1 }),
       JSON.stringify({ issue: "not-owner-only", url: chat }),
       // A control character in a listed URL stays escaped on its line.
       `{"issue":"invalid","url":"${chat}m-1.ttl\\n"}`,
@@ -206,7 +212,7 @@ describe("solid-capture redact-archive (sst-5ax.39)", () => {
     // Without --verbose no issue sink is passed and nothing is listed.
     expect(await exec(["redact-archive"])).toBe(0);
     expect(migrate).toHaveBeenLastCalledWith({ dryRun: false });
-    expect(details).toHaveLength(2);
+    expect(details).toHaveLength(3);
     // A clean report prints no access warning.
     migrate.mockResolvedValueOnce(clean);
     expect(await exec(["redact-archive"])).toBe(0);

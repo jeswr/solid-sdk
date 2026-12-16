@@ -130,6 +130,9 @@ export interface ChatRedactionOptions {
    * holds only the provider and IDs; never forward it beyond the owner.
    */
   onIssue?: (issue: { url: string; issue: ChatRedactionIssue }) => void;
+  /** Called before each conversation is checked, with its 1-based position and the number
+   * found, so a long run shows progress (sst-0ruv N4). Content-free. */
+  onProgress?: (progress: { conversation: number; of: number }) => void;
 }
 /** Counts from {@link ChatWriter.migrateRedaction}; with `dryRun`, what would change. */
 export interface ChatRedactionReport {
@@ -717,8 +720,10 @@ export class ChatWriter {
       report.failed++;
       options.onIssue?.({ url, issue });
     };
-    for (const candidate of await this.conversationCandidates(CHAT_PROVIDERS)) {
+    const candidates = await this.conversationCandidates(CHAT_PROVIDERS);
+    for (const candidate of candidates) {
       report.conversations++;
+      options.onProgress?.({ conversation: report.conversations, of: candidates.length });
       const loaded = await this.loadConversation(candidate, failed);
       if (loaded === undefined) continue;
       const { stored, metadata, listed, fields, scope } = loaded;

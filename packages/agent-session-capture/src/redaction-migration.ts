@@ -86,7 +86,13 @@ export async function runRedactionMigration(
     const report = await writer.migrateRedaction({
       dryRun,
       // JSON escapes any control character a listed URL could carry.
-      ...(detail ? { onIssue: ({ issue, url }) => detail(JSON.stringify({ issue, url })) } : {}),
+      ...(detail
+        ? {
+            onIssue: ({ issue, url }) => detail(JSON.stringify({ issue, url })),
+            // One line before each conversation shows where a slow run is (sst-0ruv N4).
+            onProgress: (progress) => detail(JSON.stringify(progress)),
+          }
+        : {}),
     });
     (options.report ?? ((value) => process.stdout.write(`${JSON.stringify(value)}\n`)))(report);
     const warn = options.warn ?? ((text) => process.stderr.write(`${text}\n`));

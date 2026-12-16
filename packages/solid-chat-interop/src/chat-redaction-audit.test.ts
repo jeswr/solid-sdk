@@ -394,6 +394,21 @@ describe("archive repair follow-ups (sst-y39x, sst-0ruv)", () => {
     expect(result.report).not.toHaveProperty("tieRedacted");
   });
 
+  // AUTHORED-BY Claude Opus 5.5
+  it("reports progress before each conversation (sst-0ruv N4)", async () => {
+    const pod = new AuditPod();
+    await seed(pod, "Plain title", [
+      { id: "m1", role: "user", text: `Use ${TOKEN} now`, createdAt: DAY1 },
+    ]);
+    const progress: unknown[] = [];
+    const report = await new ChatWriter(pod).migrateRedaction({
+      dryRun: true,
+      onProgress: (p) => progress.push(p),
+    });
+    expect(report.conversations).toBe(1);
+    expect(progress).toEqual([{ conversation: 1, of: 1 }]);
+  });
+
   it("counts two legacy messages that differ only in a secret as merged (F8)", async () => {
     const pod = new AuditPod();
     const urls = await seed(pod, "Plain title", [
