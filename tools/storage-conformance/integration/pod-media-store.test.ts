@@ -307,8 +307,9 @@ function ok<T>(result: { ok: true; value: T } | { ok: false; error: unknown }): 
 
 /**
  * The same storage, but told (as `pod-access` asks callers to be told, like `acpDialect`) that this
- * deployment uses WAC. CSS 7.2.0 advertises no access-control model, so with discovered
- * capabilities alone `checkOwnerOnly` answers "unsupported-model".
+ * deployment uses WAC. Discovery now also finds WAC on CSS 7.2.0 (the probe's HEAD classifies the
+ * root's rel="acl" target, sst-2c9b; asserted by the first test); the remaining tests keep
+ * stating the model explicitly so they do not depend on discovery.
  */
 function informed(client: typeof storage): typeof storage {
   const features = {
@@ -366,19 +367,19 @@ describe("pod-media-store against a real Community Solid Server", () => {
     await running?.stop();
   }, 60_000);
 
-  it("with only discovered capabilities the real owner-only check cannot tell, so ensureLibrary creates nothing", async () => {
-    const strict = ok(await openStore({ exposure: ownerOnlyVia(storage) }));
-    expect(ok(await strict.checkExposure())).toBe("unknown");
-    const before = log.filter((x) => x.method !== "GET" && x.method !== "HEAD").length;
-    const status = ok(await strict.ensureLibrary());
-    expect(status).toEqual({
-      url: null,
-      created: false,
-      exposure: "unknown",
-      probed: running.root,
+  it("with only discovered capabilities the real owner-only check finds the root private", async () => {
+    // CSS 7.2.0 OPTIONS carries no Link header; the capability probe's HEAD finds the root's
+    // rel="acl" and its target answers without the ACP ACR type, so discovery reports WAC
+    // positively (sst-2c9b) and checkOwnerOnly can decide on discovered capabilities alone.
+    expect(features.accessControl).toEqual({
+      state: "available",
+      evidence: "header:Link",
+      detail: { model: "wac" },
     });
-    // Nothing was created on the way (no PUT/POST/PATCH/DELETE reached the server), and the
-    // Type Index has no entry yet.
+    const strict = ok(await openStore({ exposure: ownerOnlyVia(storage) }));
+    const before = log.filter((x) => x.method !== "GET" && x.method !== "HEAD").length;
+    expect(ok(await strict.checkExposure())).toBe("private");
+    // The check only reads: no PUT/POST/PATCH/DELETE reached the server, and no library exists.
     expect(log.filter((x) => x.method !== "GET" && x.method !== "HEAD").length).toBe(before);
     expect(strict.library).toBeNull();
     facts.discoveredAccessControl = features.accessControl.state;
