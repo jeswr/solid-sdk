@@ -205,7 +205,17 @@ export function createDaemon(o: DaemonOptions): Daemon {
   )
     throw new Error("Invalid ingest bounds");
   const identity = { owner: o.ownerWebId, agent: o.agentWebId };
-  const append = async (record: AuditRecord) => {
+  /** Audit and gate failures: they end the session even where other errors are contained. */
+  const fatalErrors = new WeakSet<object>();
+  const fatal = (error: unknown) => {
+    if (typeof error === "object" && error !== null) fatalErrors.add(error);
+    return error;
+  };
+  const append = (record: AuditRecord) =>
+    appendAudit(record).catch((error) => {
+      throw fatal(error);
+    });
+  const appendAudit = async (record: AuditRecord) => {
     const evidence = { ...record, ...identity };
     const existing = o.audit
       .entries()
@@ -436,9 +446,14 @@ export function createDaemon(o: DaemonOptions): Daemon {
         gateRelease = release;
       } catch (error) {
         // Surface a failed audit even if a projector converts it to a typed refusal.
-        await signed;
-        await audited;
-        if (!(error instanceof ProposalRefusedError)) throw error;
+        try {
+          await signed;
+          await audited;
+        } catch (failure) {
+          throw fatal(failure);
+        }
+        // Gate release, its audit and the projection that signs stay fatal.
+        if (!(error instanceof ProposalRefusedError)) throw fatal(error);
         refused.push({ id: proposal.id, reason: error.reason });
         continue;
       } finally {
@@ -811,6 +826,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
           append,
           now,
           ...(o.log && { log: o.log }),
+          fatal: (error) => typeof error === "object" && error !== null && fatalErrors.has(error),
         });
       if (signal) {
         try {
@@ -826,13 +842,17 @@ export function createDaemon(o: DaemonOptions): Daemon {
             subscription.on("change", (change) => {
               if (o.workspace.within(change.object, "approvals/")) invalidate("approval");
               if (o.workspace.within(change.object, "control/")) invalidate("control");
-              if (o.workspace.within(change.object, "conversations/")) wake();
+              if (o.workspace.within(change.object, "conversations/")) {
+                conversations?.invalidate(change.object);
+                wake();
+              }
             }),
           );
           disposers.push(
             subscription.on("resync", () => {
               invalidate("control");
               invalidate("approval");
+              conversations?.invalidate();
               wake();
             }),
           );

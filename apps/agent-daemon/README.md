@@ -713,7 +713,10 @@ The suite's conversation view writes owner turns as numbered, immutable resource
 offers `proposer.converse` (as `createGateway` does), the daemon answers them in its main
 loop, after the account passes and before the outbox runs, under the same lease and gate
 ordering as channel ingest. The notification subscription includes `conversations/`; a
-change there ends the loop's pause, so a notified turn does not wait for the 30-second poll.
+change notified there ends the loop's pause. Solid container notifications cover membership
+only, so a new conversation wakes the loop at once, but a follow-up turn in an existing
+conversation changes `conversations/<id>/`, not `conversations/`, and is picked up by the
+next poll (at most 30 seconds) unless the server reports it.
 
 - **Which turns.** Only turns stored at their own URL in their own conversation inside the
   owner-only workspace, attributed to the owner WebID in the `owner` role, are answered.
@@ -726,20 +729,39 @@ change there ends the loop's pause, so a notified turn does not wait for the 30-
   which has the Proposer's tools (`pod_read`, `pod_search`, `memory_recall`, `propose`) plus
   a `reply` tool. Its proposals take exactly the channel path: gate release, projection,
   preview and terms checks, refusal decisions, publication under `proposals/` and audit.
-  An `ingest` audit record names the owner turn's digest and the conversation.
+  An `ingest` audit record names the owner turn's digest and the conversation, by digest
+  (`urn:sha256:…` of its URL) as channel threads are, so a shared audit trail does not
+  reveal conversation ids.
 - **Reply.** One agent turn per owner turn, written at the next free number with
   `refersToProposal` listing the published (not refused) proposals. A model failure writes
   no turn and no cached result; its call counters are audited, and the turn is retried at
-  most three times per session.
+  most three times per session. Once those attempts are spent, a `conversation` audit
+  record (`status: not-sent`, `reason: retry-budget-exhausted`) records the give-up.
+- **Failure isolation.** A failure in one conversation (a pod read, a publication
+  invariant, a malformed name) is logged, counted against that turn's three attempts (or,
+  before a turn is known, the conversation listing's) and does not stop the pass or the
+  outbox that follows it. Audit and gate failures (gate release, its audit record, the
+  projection that signs) still end the session.
+- **Polling cost.** The result cache is checked before any context turn is read. A
+  conversation with nothing left to do is remembered with its newest turn number and its
+  container's modified time: while the listing shows the same time (trusted only when it
+  was at least 2 seconds old when seen), it is skipped without a request, for up to five
+  minutes; otherwise its turns are listed, and read only if a new one appeared. A change
+  notification or resync stops trusting the remembered time. At most 32 conversations are
+  listed per pass, never-seen ones first, then changed ones, newest first.
 - **Idempotency.** The reply is cached with the proposal result (`ProposalResults`, keyed
   by the owner turn's URL and digest) before any proposal, audit record or turn escapes, and
   marked written afterwards, so a crash replays without a second model call. A 412 on the
-  numbered name re-lists the conversation, as the suite's `appendOwnerTurn` does. If a newer
+  numbered name re-lists the conversation, as the suite's `appendOwnerTurn` does.
+  `/remember` passes the same key to `proposeRemember` as its idempotency key, so a crash
+  between staging and caching the result finds the staged memory on replay instead of
+  staging a second one. If a newer
   owner turn appeared meanwhile, the stale reply is not written (its proposals stay in the
   approvals queue) and the newer turn is answered on the next pass with the older one as
   context.
 - **Halt.** Nothing is answered while the executor reports `stopped`, and the status is
-  checked again right before each turn is written.
+  checked again after the model returns (before any proposal is released) and right before
+  each turn is written.
 - **Commands.** `/remember <text>` makes no model call: it stages a `preference` fact
   (`pd:Preference`, origin `owner-conversation` quoting the turn) through
   `DaemonOptions.conversationMemory.proposeRemember`, whose `queueApproval` should be the

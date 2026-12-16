@@ -355,7 +355,17 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
           !categories.includes(`${PD}Health`)
         )
           throw new TypeError("Clinical memories require pd:Health");
-        const batchId = randomUUID();
+        const key = input.idempotencyKey;
+        if (key !== undefined && (typeof key !== "string" || key.length < 1 || key.length > 256))
+          throw new TypeError("Invalid memory idempotency key");
+        const batchId =
+          key === undefined
+            ? randomUUID()
+            : pkgId("agent-memory", "remember", ownerWebId, agentId, key).slice(9);
+        const filename = `${pkgId("agent-memory", ownerWebId, batchId).slice(9)}.trig`;
+        // A replayed key returns what it staged (re-queuing a still-pending approval).
+        const previous = key === undefined ? undefined : await existing(filename);
+        if (previous) return previous;
         return stage(
           {
             batch_id: batchId,
@@ -373,7 +383,7 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
               },
             ],
           },
-          `${pkgId("agent-memory", ownerWebId, batchId).slice(9)}.trig`,
+          filename,
         );
       });
     },

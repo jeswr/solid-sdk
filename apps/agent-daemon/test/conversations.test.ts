@@ -1,6 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
-import { MemoryLedger } from "@jeswr/agent-audit";
+import { type AuditRecord, MemoryLedger } from "@jeswr/agent-audit";
 import {
   composeApprovalPreview,
   type OutboxEntry,
@@ -12,6 +12,7 @@ import {
   type ConversationTurn,
   canonicalJson,
   digestBytes,
+  digestOf,
   recordFromTurtle,
   recordToTurtle,
 } from "@jeswr/agent-model";
@@ -32,8 +33,13 @@ import { harness as memoryHarness } from "../../../packages/agent-memory/test/he
 import {
   CONTEXT_TEXT_LIMIT,
   CONTEXT_TURNS,
+  type ConversationWatcherOptions,
+  createConversationWatcher,
   MAX_ATTEMPTS,
+  MAX_CONVERSATIONS_PER_PASS,
+  MODIFIED_MARGIN_MS,
   parseCommand,
+  RECHECK_MS,
   REPLIES,
 } from "../src/conversations.js";
 import { createDaemon } from "../src/daemon.js";
@@ -49,6 +55,9 @@ const OWNER = `${ROOT}profile/card#me`;
 const AGENT_ID = `${ROOT}profile/agent#me`;
 const AT = Date.parse("2026-11-01T12:00:00.000Z");
 const CONVERSATION = `${ROOT}agent/conversations/c1/`;
+const OTHER = `${ROOT}agent/conversations/c2/`;
+/** The audit trail names a conversation by digest, as it does channel threads. */
+const hashed = (conversation: string) => `urn:sha256:${digestOf({ conversation }).slice(8)}`;
 const sendProposal = {
   ...exampleRecords["action-proposal"],
   id: "urn:proposal:chat",
@@ -204,11 +213,16 @@ function harness() {
     now: () => AT,
   };
   /** Write a turn exactly as the suite's appendOwnerTurn does: Turtle at `<n>.ttl`, If-None-Match. */
-  async function turn(n: number, text: string, changes: Partial<ConversationTurn> = {}) {
+  async function turn(
+    n: number,
+    text: string,
+    changes: Partial<ConversationTurn> = {},
+    conversation = CONVERSATION,
+  ) {
     const record: ConversationTurn = {
       type: "conversation-turn",
-      id: `${CONVERSATION}${n}.ttl`,
-      conversation: CONVERSATION,
+      id: `${conversation}${n}.ttl`,
+      conversation,
       attributedTo: OWNER,
       role: "owner",
       text,
@@ -216,14 +230,14 @@ function harness() {
       refersToProposal: [],
       ...changes,
     };
-    await createAt(pod.storage, `${CONVERSATION}${n}.ttl`, await recordToTurtle(record), {
+    await createAt(pod.storage, `${conversation}${n}.ttl`, await recordToTurtle(record), {
       contentType: "text/turtle",
     });
     return record;
   }
-  async function turns() {
+  async function turns(conversation = CONVERSATION) {
     const all: ConversationTurn[] = [];
-    for (const { url } of await workspace.turns(CONVERSATION)) {
+    for (const { url } of await workspace.turns(conversation)) {
       const read = await pod.storage.read(url);
       const record = await recordFromTurtle(await read.text(), url).catch(() => undefined);
       if (record?.type === "conversation-turn") all.push(record);
@@ -250,6 +264,27 @@ function harness() {
     records,
     daemon: () => createDaemon(options),
   };
+}
+/** The watcher on its own, for several passes in one process with a controllable clock. */
+function watcher(h: ReturnType<typeof harness>, changes: Partial<ConversationWatcherOptions> = {}) {
+  const options = {
+    workspace: h.workspace,
+    ownerWebId: OWNER,
+    agentWebId: AGENT_ID,
+    converse: h.converse,
+    proposerContext: { ...h.options.proposerContext, memoryRecall: vi.fn(async () => []) },
+    results: h.state.proposalResults,
+    running: async () => (await h.executor.status()) !== "stopped",
+    publish: vi.fn(async (_key: string, result: ProposalResult) => result),
+    recordCalls: vi.fn(async () => undefined),
+    append: vi.fn(async (record: AuditRecord) => {
+      await h.ledger.append(record, new Date(AT).toISOString());
+    }),
+    now: () => AT,
+    log: vi.fn(),
+    ...changes,
+  } satisfies ConversationWatcherOptions;
+  return { ...createConversationWatcher(options), options };
 }
 afterEach(() => {
   vi.restoreAllMocks();
@@ -327,7 +362,7 @@ it("answers the newest owner turn with an agent turn in the suite's shape, oldes
   expect(h.release).toHaveBeenCalledOnce();
   expect((await h.pod.storage.read(proposalId)).status).toBe(200);
   expect(h.records("proposal").map((e) => e.record.id)).toEqual([proposalId]);
-  expect(h.records("ingest").map((e) => e.record.conversation)).toEqual([CONVERSATION]);
+  expect(h.records("ingest").map((e) => e.record.conversation)).toEqual([hashed(CONVERSATION)]);
   expect(h.records("model-call").map((e) => e.record.id)).toEqual(["urn:model-call:one"]);
   // Answered: later passes neither call the model nor write again.
   await h.daemon().once();
@@ -433,16 +468,23 @@ it("writes nothing when the model fails, audits its counters and stops retrying"
   controller.abort();
   await running;
   expect(h.converse).toHaveBeenCalledTimes(MAX_ATTEMPTS);
-  // A non-gateway error is not swallowed.
-  h.converse.mockRejectedValueOnce(new Error("bug"));
-  await expect(h.daemon().once()).rejects.toThrow("bug");
+  // The give-up is visible in the audit trail; no turn says anything.
+  expect(h.records("conversation").map((e) => e.record)).toEqual([
+    expect.objectContaining({
+      status: "not-sent",
+      reason: "retry-budget-exhausted",
+      conversation: hashed(CONVERSATION),
+    }),
+  ]);
+  expect(await h.turns()).toHaveLength(1);
 });
 
 it("replays after a crash without a second model call or a second turn", async () => {
   const h = harness();
   await h.turn(0, "Hello");
   const append = vi.spyOn(h.workspace, "appendTurn").mockRejectedValueOnce(new Error("crash"));
-  await expect(h.daemon().once()).rejects.toThrow("crash");
+  // The failure is contained to the conversation; the next session replays it.
+  await h.daemon().once();
   expect(await h.turns()).toHaveLength(1);
   append.mockRestore();
   await h.daemon().once();
@@ -457,7 +499,7 @@ it("replays after a crash without a second model call or a second turn", async (
       if (result.reply?.state === "written") throw new Error("crash");
       return real(key, result);
     });
-  await expect(h.daemon().once()).rejects.toThrow("crash");
+  await h.daemon().once();
   put.mockRestore();
   await h.daemon().once();
   expect(h.converse).toHaveBeenCalledTimes(2);
@@ -602,4 +644,273 @@ it("leaves conversations alone when the gateway cannot converse", async () => {
   await createDaemon({ ...h.options, gateway: { ...h.options.gateway, proposer } }).once();
   expect(list).not.toHaveBeenCalled();
   expect(await h.turns()).toHaveLength(1);
+});
+
+it("contains a poisoned conversation: the others are answered and the outbox still runs", async () => {
+  const h = harness();
+  await h.turn(0, "Poisoned", {}, OTHER);
+  await h.turn(0, "Healthy");
+  const read = h.workspace.turn.bind(h.workspace);
+  vi.spyOn(h.workspace, "turn").mockImplementation(async (url) => {
+    if (url.startsWith(OTHER)) throw new Error("Pod read failed");
+    return read(url);
+  });
+  const log = vi.fn();
+  await createDaemon({ ...h.options, log }).once();
+  expect(log).toHaveBeenCalledWith("Conversation pass failed; left for the next pass");
+  expect((await h.turns()).map((t) => t.role)).toEqual(["owner", "agent"]);
+  expect(await h.turns(OTHER)).toHaveLength(1);
+  expect(h.executor.runOutboxOnce).toHaveBeenCalledOnce();
+  // A publication invariant (here a proposal conflict) is contained in the same way.
+  vi.mocked(h.workspace.turn).mockRestore();
+  vi.spyOn(h.workspace, "proposal").mockRejectedValueOnce(new Error("Proposal conflict"));
+  h.converse.mockResolvedValueOnce({
+    reply: "Drafted.",
+    proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:p" }],
+    calls: [call("p")],
+  });
+  await h.daemon().once();
+  expect(h.executor.runOutboxOnce).toHaveBeenCalledTimes(2);
+  expect(await h.turns(OTHER)).toHaveLength(1);
+  // The next session replays the cached result: no second model call.
+  await h.daemon().once();
+  expect((await h.turns(OTHER)).map((t) => t.text)).toEqual(["Poisoned", "Drafted."]);
+  expect(h.converse).toHaveBeenCalledTimes(2);
+});
+
+it("keeps audit and gate failures fatal", async () => {
+  const h = harness();
+  await h.turn(0, "Hello");
+  const append = vi
+    .spyOn(h.options.audit, "append")
+    .mockRejectedValueOnce(new Error("Audit write failed"));
+  await expect(h.daemon().once()).rejects.toThrow("Audit write failed");
+  expect(h.executor.runOutboxOnce).not.toHaveBeenCalled();
+  append.mockRestore();
+  h.release.mockRejectedValueOnce(new Error("Gate unavailable"));
+  h.converse.mockResolvedValueOnce({
+    reply: "Drafted.",
+    proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:g" }],
+    calls: [call("g")],
+  });
+  await expect(h.daemon().once()).rejects.toThrow("Gate unavailable");
+  expect(h.executor.runOutboxOnce).not.toHaveBeenCalled();
+  // Nothing was lost: the cached result is published on the next session.
+  await h.daemon().once();
+  expect(h.converse).toHaveBeenCalledOnce();
+  expect((await h.turns()).map((t) => t.text)).toEqual(["Hello", "Drafted."]);
+});
+
+it("counts contained failures against the turn's budget and audits the give-up once spent", async () => {
+  const h = harness();
+  h.converse.mockRejectedValue(new Error("bug"));
+  await h.turn(0, "Hello");
+  const w = watcher(h);
+  for (let i = 0; i < MAX_ATTEMPTS + 2; i++) await w.pass();
+  expect(h.converse).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  expect(w.options.log).toHaveBeenCalledWith("Conversation pass failed; left for the next pass");
+  expect(h.records("conversation")).toHaveLength(1);
+  expect(await h.turns()).toHaveLength(1);
+  // A failure before any turn is known counts against the conversation listing instead.
+  const listing = vi.spyOn(h.workspace, "turns").mockRejectedValue(new Error("Pod read failed"));
+  const v = watcher(h);
+  for (let i = 0; i < MAX_ATTEMPTS + 2; i++) await v.pass();
+  expect(listing).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  expect(h.records("conversation")).toHaveLength(1);
+});
+
+it("re-checks the halt after the model returns, before any proposal is released", async () => {
+  const h = harness();
+  await h.turn(0, "/propose a reply to Sam");
+  h.converse.mockImplementationOnce(async () => {
+    h.executor.status.mockResolvedValue("stopped");
+    return {
+      reply: "Drafted.",
+      proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:h" }],
+      calls: [call("h")],
+    };
+  });
+  await h.daemon().once();
+  expect(h.release).not.toHaveBeenCalled();
+  expect(h.records("proposal")).toEqual([]);
+  expect(await h.turns()).toHaveLength(1);
+  h.executor.status.mockResolvedValue("running");
+  await h.daemon().once();
+  expect(h.converse).toHaveBeenCalledOnce();
+  expect(h.release).toHaveBeenCalledOnce();
+  expect((await h.turns()).map((t) => t.text)).toEqual(["/propose a reply to Sam", "Drafted."]);
+});
+
+it("stages /remember once when a crash lands between staging and caching the result", async () => {
+  const h = harness();
+  const directory = await mkdtemp(join(tmpdir(), "s1-remember-"));
+  try {
+    let approvals = undefined as unknown as ReturnType<typeof createRememberApprovals>;
+    const memory = await memoryHarness({ queueApproval: (p) => approvals.queueApproval(p) });
+    approvals = createRememberApprovals({
+      directory,
+      ownerWebId: memory.options.ownerWebId,
+      approvals: { findVerified: async () => [] },
+      memory: memory.memory,
+    });
+    const options = { ...h.options, conversationMemory: memory.memory };
+    await h.turn(0, "/remember I prefer aisle seats");
+    const put = vi.spyOn(h.state.proposalResults, "put").mockRejectedValueOnce(new Error("crash"));
+    await createDaemon(options).once();
+    expect(await h.turns()).toHaveLength(1);
+    put.mockRestore();
+    await createDaemon(options).once();
+    expect(await approvals.pending()).toHaveLength(1);
+    let staged = 0;
+    for await (const entry of memory.storage.listAll(`${memory.options.container}pending/`))
+      if (entry.kind === "resource") staged++;
+    expect(staged).toBe(1);
+    expect((await h.turns()).map((t) => t.text)).toEqual([
+      "/remember I prefer aisle seats",
+      REPLIES.remembered,
+    ]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("reads no context for a turn that needs no model call, and none again once cached", async () => {
+  const h = harness();
+  for (let n = 0; n < 10; n++) await h.turn(n, `turn ${n}`, { role: n % 2 ? "agent" : "owner" });
+  await h.turn(10, "/stop");
+  const read = vi.spyOn(h.workspace, "turn");
+  await watcher(h).pass();
+  expect(read).toHaveBeenCalledOnce();
+  read.mockClear();
+  // A new process finds the cached result before reading any context.
+  await watcher(h).pass();
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("skips settled conversations whose container is unchanged, and lists them again when it changes", async () => {
+  const h = harness();
+  await h.turn(0, "Hello");
+  await h.turn(0, "Hi there", {}, OTHER);
+  // A clock well past the listing's modified times, so they are trusted.
+  let clock = Date.now() + 60_000;
+  const w = watcher(h, { now: () => clock });
+  await w.pass();
+  expect(h.converse).toHaveBeenCalledTimes(2);
+  // The agent's own replies changed both containers: one listing and one read each.
+  const list = vi.spyOn(h.workspace, "turns");
+  const read = vi.spyOn(h.workspace, "turn");
+  await w.pass();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(2);
+  list.mockClear();
+  read.mockClear();
+  // Unchanged: no request at all.
+  await w.pass();
+  expect(list).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  // A new owner turn changes the container's modified time.
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await h.turn(2, "One more thing");
+  clock = Date.now() + 60_000;
+  await w.pass();
+  // Listed to find the turn, and again before the reply is written.
+  expect(list.mock.calls).toEqual([[CONVERSATION], [CONVERSATION]]);
+  expect(h.converse).toHaveBeenCalledTimes(3);
+  await w.pass();
+  list.mockClear();
+  read.mockClear();
+  // A notification for one conversation forgets only that one; it is listed but not read.
+  w.invalidate(`${OTHER}0.ttl`);
+  await w.pass();
+  expect(list.mock.calls).toEqual([[OTHER]]);
+  expect(read).not.toHaveBeenCalled();
+  list.mockClear();
+  // After RECHECK_MS every conversation is listed again; a resync forgets them all.
+  clock += RECHECK_MS;
+  await w.pass();
+  expect(list).toHaveBeenCalledTimes(2);
+  list.mockClear();
+  w.invalidate();
+  await w.pass();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(read).not.toHaveBeenCalled();
+  expect(h.converse).toHaveBeenCalledTimes(3);
+});
+
+it("does not trust a modified time too recent to show the container unchanged", async () => {
+  const h = harness();
+  await h.turn(0, "Hello");
+  const at = (await h.workspace.conversations())[0]?.modified?.getTime() as number;
+  // Observed within the margin: the next pass lists the conversation again, but reads nothing.
+  const w = watcher(h, { now: () => at + MODIFIED_MARGIN_MS - 1 });
+  await w.pass();
+  await w.pass();
+  const list = vi.spyOn(h.workspace, "turns");
+  const read = vi.spyOn(h.workspace, "turn");
+  await w.pass();
+  expect(list).toHaveBeenCalledOnce();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("lists at most MAX_CONVERSATIONS_PER_PASS conversations per pass, changed ones first", async () => {
+  const h = harness();
+  const total = MAX_CONVERSATIONS_PER_PASS + 8;
+  for (let i = 0; i < total; i++)
+    await h.turn(0, `Hello ${i}`, {}, `${ROOT}agent/conversations/k${i}/`);
+  const w = watcher(h);
+  const list = vi.spyOn(h.workspace, "turns");
+  await w.pass();
+  expect(h.converse).toHaveBeenCalledTimes(MAX_CONVERSATIONS_PER_PASS);
+  expect(list).toHaveBeenCalledTimes(MAX_CONVERSATIONS_PER_PASS * 2);
+  await w.pass();
+  expect(h.converse).toHaveBeenCalledTimes(total);
+});
+
+it("writes no second reply when another writer answered first, and none after a late halt", async () => {
+  const h = harness();
+  await h.turn(0, "Hello");
+  h.converse.mockImplementationOnce(async () => {
+    // Another writer answers while the model runs.
+    await h.workspace.appendTurn({
+      type: "conversation-turn",
+      id: `${CONVERSATION}1.ttl`,
+      conversation: CONVERSATION,
+      attributedTo: AGENT_ID,
+      role: "agent",
+      text: "Answered elsewhere.",
+      createdAt: new Date(AT).toISOString(),
+      refersToProposal: [],
+    });
+    return { reply: "Mine.", proposals: [], calls: [] };
+  });
+  await watcher(h).pass();
+  expect((await h.turns()).map((t) => t.text)).toEqual(["Hello", "Answered elsewhere."]);
+  // A Halt that lands during publication stops the write.
+  await h.turn(2, "Again");
+  const w = watcher(h, {
+    publish: vi.fn(async (_key: string, result: ProposalResult) => {
+      h.executor.status.mockResolvedValue("stopped");
+      return result;
+    }),
+  });
+  await w.pass();
+  expect(await h.turns()).toHaveLength(3);
+});
+
+it("handles empty conversations and listings without modified times", async () => {
+  const h = harness();
+  await h.pod.storage.create(`${ROOT}agent/conversations/`, "", {
+    name: "empty",
+    kind: "container",
+  });
+  await h.turn(0, "Hello");
+  const list = h.workspace.conversations.bind(h.workspace);
+  vi.spyOn(h.workspace, "conversations").mockImplementation(async () =>
+    (await list()).map(({ url }) => ({ url, modified: null })),
+  );
+  const w = watcher(h);
+  await w.pass();
+  await w.pass();
+  expect(h.converse).toHaveBeenCalledOnce();
+  expect(await h.turns()).toHaveLength(2);
 });

@@ -320,12 +320,15 @@ export class PodWorkspace {
     }
   }
 
-  /** Exact child containers of conversations/, in listing order, at most `MAX_LISTED`. */
-  async conversations(): Promise<string[]> {
+  /**
+   * Exact child containers of conversations/, in listing order, at most `MAX_LISTED`, each with
+   * its modified time from the listing when the server gives one.
+   */
+  async conversations(): Promise<{ url: string; modified: Date | null }[]> {
     const parent = this.url("conversations/");
     return (await this.members(parent))
       .filter((entry) => entry.kind === "container")
-      .map((entry) => entry.url);
+      .map(({ url, modified }) => ({ url, modified }));
   }
   /** Numbered turn resources (`<n>.ttl`) of one conversation, ascending; others are ignored. */
   async turns(conversation: string): Promise<{ n: number; url: string }[]> {
