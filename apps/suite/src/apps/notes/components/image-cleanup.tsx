@@ -20,6 +20,7 @@ import {
   ImageCleanupBlockedError,
   type NoteImageCleanupPlan,
   type NoteImageCleanupResult,
+  outboxWaiting,
 } from "../lib/image-cleanup";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
@@ -44,7 +45,8 @@ export function ImageCleanup() {
   const outbox = useOutboxSession();
   const outboxRef = useRef(outbox);
   outboxRef.current = outbox;
-  const waiting = () => outboxRef.current?.outbox.pending() ?? [];
+  // Read only once the outbox has loaded; fails closed for a signed-in account without one.
+  const waiting = outboxWaiting(() => outboxRef.current, session.mode === "demo");
   const [phase, setPhase] = useState<Phase>({ kind: "scanning" });
   const request = useRef(0);
   // In-memory drafts of this tab, including any whose durable copy could not be written.

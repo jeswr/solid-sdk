@@ -10,6 +10,8 @@ import { serializeTurtle, writeRdf } from "../src/apps/docs/lib/model/rdf-io";
 import {
   ImageCleanupBlockedError,
   NoteImageCleanup,
+  OUTBOX_UNKNOWN,
+  outboxWaiting,
   planUnusedNoteImages,
   storedDraftTexts,
 } from "../src/apps/notes/lib/image-cleanup";
@@ -968,5 +970,43 @@ it("blocks while the shell outbox holds a write that may name an image, but not 
     kept: 1,
     failed: 0,
   });
+  expect(deletes(http)).toEqual([]);
+});
+
+// M3 (dec16 review): the outbox's list is empty until it has loaded from device storage.
+it("reads the shell outbox only once loaded, and fails closed when it cannot be read", async () => {
+  const write = { op: "write", url: `${POD}notes/a.ttl` };
+  expect(await outboxWaiting(() => null, true)()).toEqual([]);
+  await expect(outboxWaiting(() => undefined, false)()).rejects.toMatchObject({
+    name: "ImageCleanupBlockedError",
+    message: OUTBOX_UNKNOWN,
+  });
+  const failed = Promise.reject(new Error("IndexedDB unavailable"));
+  failed.catch(() => {});
+  const broken = outboxWaiting(() => ({ outbox: { ready: failed, pending: () => [] } }), false);
+  await expect(broken()).rejects.toBeInstanceOf(ImageCleanupBlockedError);
+  let hydrated = false;
+  let load: () => void = () => {};
+  const ready = new Promise<void>((resolve) => {
+    load = resolve;
+  });
+  const loading = outboxWaiting(
+    () => ({ outbox: { ready, pending: () => (hydrated ? [write] : []) } }),
+    false,
+  )();
+  hydrated = true;
+  load();
+  expect(await loading).toEqual([write]);
+
+  const { store, http } = await fixture();
+  await expect(store.imageCleanup.scan(undefined, broken)).rejects.toMatchObject({
+    name: "ImageCleanupBlockedError",
+    message: OUTBOX_UNKNOWN,
+  });
+  const plan = await store.imageCleanup.scan();
+  http.mockClear();
+  await expect(store.imageCleanup.delete(plan, () => true, undefined, broken)).rejects.toThrow(
+    OUTBOX_UNKNOWN,
+  );
   expect(deletes(http)).toEqual([]);
 });

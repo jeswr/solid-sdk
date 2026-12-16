@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   online: true,
   scan: vi.fn(),
   remove: vi.fn(),
-  outbox: null as null | { outbox: { pending: () => unknown[] } },
+  outbox: null as null | { outbox: { ready: Promise<void>; pending: () => unknown[] } },
 }));
 vi.mock("../src/shell/sync/outbox-session", () => ({ useOutboxSession: () => mocks.outbox }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => mocks.context }));
@@ -48,7 +48,7 @@ beforeEach(() => {
   mocks.scan.mockResolvedValue(plan);
   mocks.remove.mockResolvedValue({ deleted: 1, kept: 0, failed: 0 });
   mocks.context = {
-    session: { webId: "https://pod.example/profile/card#me" },
+    session: { webId: "https://pod.example/profile/card#me", mode: "demo" },
     labels: [],
     persistLabels: vi.fn(),
     store: { imageCleanup: { scan: mocks.scan, delete: mocks.remove } },
@@ -75,7 +75,7 @@ it("opens from maintenance actions, previews count and total size, then requires
     expect.any(Function),
   );
   // No shell outbox session (demo): nothing is waiting.
-  expect(mocks.remove.mock.calls[0]?.[3]()).toEqual([]);
+  expect(await mocks.remove.mock.calls[0]?.[3]()).toEqual([]);
   expect(text()).toContain("Deleted 1 image. Kept 0 images. Failed 0 images.");
   await click(button("Close"));
   await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
@@ -238,8 +238,20 @@ it("says why images added in the last day were kept, and surfaces the cause of a
 
 it("passes the shell outbox's waiting changes to the scan (sst-3nlb)", async () => {
   const item = { op: "write", url: "https://pod.example/notes/a.ttl" };
-  mocks.outbox = { outbox: { pending: () => [item] } };
+  mocks.outbox = { outbox: { ready: Promise.resolve(), pending: () => [item] } };
   await mount(h(NotesSidebar));
   await open();
-  expect(mocks.scan.mock.calls.at(-1)?.[1]()).toEqual([item]);
+  expect(await mocks.scan.mock.calls.at(-1)?.[1]()).toEqual([item]);
+});
+
+it("blocks a signed-in account whose outbox session has not opened (M3)", async () => {
+  mocks.context = {
+    ...mocks.context,
+    session: { webId: "https://pod.example/profile/card#me", mode: "solid" },
+  };
+  await mount(h(NotesSidebar));
+  await open();
+  await expect(mocks.scan.mock.calls.at(-1)?.[1]()).rejects.toMatchObject({
+    name: "ImageCleanupBlockedError",
+  });
 });

@@ -169,6 +169,40 @@ export interface WaitingWrite {
 /** Waiting changes are never readable here, so any that may hold text blocks clean-up. */
 const OUTBOX_WAITING =
   "Changes made offline are still waiting to be sent, so no images were offered for deletion. Try again once they are sent.";
+/** The list of waiting changes could not be read, so it cannot be shown to be empty. */
+export const OUTBOX_UNKNOWN =
+  "Changes saved on this device couldn't be checked, so no images were offered for deletion. Try again in a moment.";
+
+/** The waiting changes, as returned synchronously or once the outbox has loaded. */
+export type WaitingWrites = () => readonly WaitingWrite[] | Promise<readonly WaitingWrite[]>;
+
+/**
+ * The shell outbox's waiting changes, read only after the outbox has loaded them from device
+ * storage (`pending()` is empty until then). Fails closed: a load that failed, or a signed-in
+ * account with no outbox session yet, throws {@link ImageCleanupBlockedError}. Only the demo
+ * account, which never queues changes, has nothing waiting without an outbox.
+ */
+export function outboxWaiting(
+  source: () =>
+    | { outbox: { ready: Promise<unknown>; pending(): readonly WaitingWrite[] } }
+    | null
+    | undefined,
+  demo: boolean,
+): () => Promise<readonly WaitingWrite[]> {
+  return async () => {
+    const current = source();
+    if (!current) {
+      if (demo) return [];
+      throw new ImageCleanupBlockedError(OUTBOX_UNKNOWN);
+    }
+    try {
+      await current.outbox.ready;
+    } catch {
+      throw new ImageCleanupBlockedError(OUTBOX_UNKNOWN);
+    }
+    return current.outbox.pending();
+  };
+}
 
 // Listings are scoped to the normalized pod root, as are the history folders derived from them.
 const relative = (url: string, podRoot: string) => url.slice(podRoot.length);
@@ -352,8 +386,8 @@ export class NoteImageCleanup {
    * (sst-3nlb): its bytes cannot be read from here, so it protects every image. A waiting
    * delete, and a picture, video or sound file, names none.
    */
-  private waiting(writes: () => readonly WaitingWrite[]): boolean {
-    return writes().some(
+  private async waiting(writes: WaitingWrites): Promise<boolean> {
+    return (await writes()).some(
       (item) =>
         item.op !== "delete" &&
         item.url.startsWith(this.podRoot) &&
@@ -369,9 +403,9 @@ export class NoteImageCleanup {
 
   async scan(
     inUse: () => readonly string[] = () => [],
-    waiting: () => readonly WaitingWrite[] = () => [],
+    waiting: WaitingWrites = () => [],
   ): Promise<NoteImageCleanupPlan> {
-    if (this.waiting(waiting)) throw new ImageCleanupBlockedError(OUTBOX_WAITING);
+    if (await this.waiting(waiting)) throw new ImageCleanupBlockedError(OUTBOX_WAITING);
     const files = await this.files(notesMediaContainer(this.podRoot));
     const unused = await this.unused(files, inUse);
     const images: UnusedNoteImage[] = [];
@@ -411,7 +445,7 @@ export class NoteImageCleanup {
     plan: NoteImageCleanupPlan,
     isOnline: () => boolean = () => navigator.onLine,
     inUse: () => readonly string[] = () => [],
-    waiting: () => readonly WaitingWrite[] = () => [],
+    waiting: WaitingWrites = () => [],
   ): Promise<NoteImageCleanupResult> {
     // Check the whole supplied plan before any I/O, including forged/stale UI state.
     if (plan.images.some((image) => !mediaFile(image.url, this.podRoot)))
@@ -419,7 +453,7 @@ export class NoteImageCleanup {
     const result = { deleted: 0, kept: 0, failed: 0 };
     if (!plan.images.length) return result;
     if (!isOnline()) return { ...result, stopped: "offline" };
-    if (this.waiting(waiting)) throw new ImageCleanupBlockedError(OUTBOX_WAITING);
+    if (await this.waiting(waiting)) throw new ImageCleanupBlockedError(OUTBOX_WAITING);
     let unused: Set<string>;
     try {
       // One complete, fail-closed rescan immediately before the deletion batch.
@@ -451,7 +485,10 @@ export class NoteImageCleanup {
       try {
         // Immediately before each delete: unsaved drafts (any tab), changes waiting in the
         // shell outbox, and the image's age.
-        if (mentioned([...this.draftTexts(), ...inUse()], image.url) || this.waiting(waiting)) {
+        if (
+          mentioned([...this.draftTexts(), ...inUse()], image.url) ||
+          (await this.waiting(waiting))
+        ) {
           result.kept++;
           continue;
         }
