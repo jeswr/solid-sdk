@@ -227,12 +227,11 @@ function compileField(
     if (fieldConfig.decimal !== "exact") {
       throw new Error(`field ${name} config decimal must be "exact"`);
     }
-    if (
-      constraint.kind !== "literal" ||
-      constraint.datatype === undefined ||
-      (expandDatatype(constraint.datatype) !== `${XSD}decimal` &&
-        expandDatatype(constraint.datatype) !== `${XSD}integer`)
-    ) {
+    const exactDatatype =
+      constraint.kind === "literal" && constraint.datatype !== undefined
+        ? expandDatatype(constraint.datatype)
+        : undefined;
+    if (exactDatatype !== `${XSD}decimal` && exactDatatype !== `${XSD}integer`) {
       throw new Error(
         `field ${name} config decimal "exact" requires an xsd:decimal or xsd:integer literal`,
       );

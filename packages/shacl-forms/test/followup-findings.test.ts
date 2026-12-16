@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
