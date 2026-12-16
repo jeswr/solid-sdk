@@ -27,7 +27,7 @@ import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
 import { type Classification, classificationForClass } from "../model/domains";
 import type { RegisteredLocation } from "../model/type-index";
-import { aggregateHoldings } from "./aggregate";
+import { aggregateHoldings, unionModes } from "./aggregate";
 import type {
   GrantRecord,
   PermissionLine,
@@ -249,7 +249,8 @@ export class LwsExpiryChangeError extends Error {
 }
 
 function sameModes(grant: AccessGrant, resource: PermissionResource): boolean {
-  const modes = new Set(grant.modes.flatMap((mode) => MODES[mode] ?? []));
+  // Lines carry the union form (write implies append), so compare the grant's modes the same way.
+  const modes = new Set(unionModes(grant.modes.flatMap((mode) => MODES[mode] ?? [])));
   return modes.size === resource.modes.length && resource.modes.every((mode) => modes.has(mode));
 }
 

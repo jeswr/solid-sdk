@@ -264,6 +264,23 @@ describe("changing how long an LWS grant lasts", () => {
     expect((await access.grants(note))[0]?.expires).toBeUndefined();
   });
 
+  it("changes a write grant written without append (another client's modify-only grant)", async () => {
+    const context = await setup();
+    await context.access.share(context.note, { agent: BOB, modes: ["read", "write"] }, {});
+    const snapshot = await loadLwsPermissions({
+      storage: context.storage,
+      storageId: ID,
+      webId: OWNER,
+    });
+    const line = snapshot.rows.find((row) => row.id === BOB)?.lines[0];
+    if (!line) throw new Error("Expected Bob's line");
+    await changeLwsExpiry(line, LATER.toISOString(), { storage: context.storage, storageId: ID });
+    const after = await context.access.grants(context.note);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ agent: BOB, expires: LATER });
+    expect([...(after[0]?.modes ?? [])].sort()).toEqual(["read", "write"]);
+  });
+
   it("refuses a grant that changed since the list was read, a non-LWS line and a bad date", async () => {
     const { storage, access, note, line } = await shared();
     await expect(
