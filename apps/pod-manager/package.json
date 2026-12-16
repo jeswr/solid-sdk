@@ -20,6 +20,7 @@
     "@jeswr/pod-connectors": "workspace:*",
     "@jeswr/pod-notifications": "workspace:*",
     "@jeswr/reactive-authentication": "workspace:*",
+    "@jeswr/solid-task-model": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
     "@jeswr/suite-ui": "workspace:*",
     "@rdfjs/wrapper": "^0.34.0",
@@ -41,7 +42,6 @@
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",
     "@jeswr/app-session": "workspace:*",
-    "@jeswr/solid-task-model": "workspace:*",
     "@playwright/test": "^1.60.0",
     "@rdfjs/types": "^2.0.1",
     "@tailwindcss/postcss": "^4",
