@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-// AUTHORED-BY Codex GPT-6.1-Sol
 export const DOCS_SLUG = "docs/";
 export const LEGACY_DOCS_SLUG = "pod-docs/";
 

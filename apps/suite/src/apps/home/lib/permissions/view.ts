@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { decodeRef, encodeRef } from "../../../../lib/refs";
 import type { HomeCaps } from "./caps";
 import type { AgentRow, PermissionLine } from "./types";

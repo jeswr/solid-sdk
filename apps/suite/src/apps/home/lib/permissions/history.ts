@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 /**
  * The history of answered access requests, from the owner's records: the folder
  * `@jeswr/pod-access/requests-solid` seals (`settings/access-records/`) and writes one DPV consent

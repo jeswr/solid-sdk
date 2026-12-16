@@ -144,7 +144,7 @@ describe("F4: values are read once", () => {
     const result = validate(advisory, loop);
     expect(result.valid).toBe(false);
     expect(result.issues).toContainEqual(
-      expect.objectContaining({ key: "child.", message: "Expected an acyclic values object" }),
+      expect.objectContaining({ key: "child", message: "Expected an acyclic values object" }),
     );
     expect(() => build(advisory, SUBJECT, loop)).toThrow(TypeError);
   });

@@ -32,8 +32,10 @@ checks against the rest of the graph. Never hand-slice a graph before `compileFo
   Display text (`rdfs:label`, `sh:name`, `sh:description`, `sh:message`) may have one
   value per language; plain wins, then `en`, then the lowest tag. Keys cannot contain
   `.`, `[`, `]`; colliding keys are suffixed by `sh:order`, then predicate IRI.
-- A shape targeting a class the form writes on a node it does not validate (a foreign shape
-  or another of the form's own) is rejected (`competing class target`); slice it out first.
+- A shape targeting a class the form writes on its own root or nested node that the shape
+  does not validate (a foreign shape or another of the form's own) is rejected (`competing
+  class target`); slice it out first. The type a plain IRI field's `sh:class` writes on a
+  linked resource is not checked: shapes targeting it are outside form validation.
 - Date fields accept valid `Date`s, numeric fields numbers, boolean fields booleans.
   `maxCount: 1` parses as a scalar; all other cardinalities parse as arrays.
 - `validate().valid` ignores advisory issues; build throws on violations. Parse

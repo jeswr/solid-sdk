@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { type Capabilities, useCapabilities } from "@jeswr/suite-ui/sync";
 import {

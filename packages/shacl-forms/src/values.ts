@@ -207,7 +207,8 @@ function inspect(form: FormModel, values: unknown): ValidationResult {
   const walk = (model: FormModel, input: unknown, prefix: string): void => {
     if (!record(input)) {
       issues.push({
-        key: prefix || "$",
+        // A nested prefix ends with the separator; the issue is about the entry itself.
+        key: prefix ? prefix.slice(0, -1) : "$",
         path: model.shape,
         message: "Expected an acyclic values object",
         severity: "violation",

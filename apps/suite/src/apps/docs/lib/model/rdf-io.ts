@@ -10,6 +10,7 @@
  * `@jeswr/fetch-rdf` + `n3.Writer`, never a bespoke parser).
  */
 import { type FetchedRdf, fetchRdf } from "@jeswr/fetch-rdf";
+import { serializeTurtle } from "@jeswr/solid-docs";
 import type { DatasetCore } from "@rdfjs/types";
 import { ConcurrencyValidatorError, ResourceDeleteError, ResourceWriteError } from "./errors.js";
 
@@ -34,9 +35,7 @@ export function readRdf(url: string, fetchImpl: typeof fetch): Promise<FetchedRd
   return fetchRdf(url, { fetch: fetchImpl, headers: REVALIDATE_HEADERS });
 }
 
-export { serializeTurtle } from "@jeswr/solid-docs";
-
-import { serializeTurtle } from "@jeswr/solid-docs";
+export { serializeTurtle };
 
 /** Options for {@link writeRdf}. */
 export interface WriteOptions {

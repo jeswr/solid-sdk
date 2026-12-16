@@ -103,6 +103,19 @@ describe("nested forms", () => {
       child: { name: "Alice" },
     });
   });
+  it("reports a cyclic nested value at the entry's own key, without a trailing separator", () => {
+    const bare: Record<string, unknown> = {};
+    bare.child = bare;
+    const keys = validate(nested(), bare as never).issues.map((issue) => issue.key);
+    expect(keys).toContain("child");
+    expect(keys.every((key) => !key.endsWith("."))).toBe(true);
+    const listed: Record<string, unknown> = {};
+    listed.child = [listed];
+    const acyclic = validate(nested("sh:maxCount 2"), listed as never).issues.find(
+      (issue) => issue.message === "Expected an acyclic values object",
+    );
+    expect(acyclic?.key).toBe("child[0]");
+  });
   it("rejects cyclic JS values and avoids minting over caller IRI identities", () => {
     const model = nested();
     const cyclic: Record<string, unknown> = {};

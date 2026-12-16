@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
+// AUTHORED-BY Claude Fable 5.2
 export { EnvLoginScreen, type EnvLoginScreenProps, type LoginScreenEnv } from "./EnvLoginScreen.js";
 export {
   issuerChoiceProviders,
