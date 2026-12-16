@@ -1,0 +1,41 @@
+{
+  "_": "AUTHORED-BY Claude Opus 5.5. Shared by DeepLinkTest.java and real-suite-checks.ts (sst-gths): each link maps to the path loaded at the app origin, or null when refused.",
+  "appUrl": "https://localhost",
+  "cases": [
+    ["org.jeswr.suite.link://open/drive/my/", "/drive/my/"],
+    ["ORG.JESWR.SUITE.LINK://open/drive/my/", "/drive/my/"],
+    ["org.jeswr.suite.link://open", "/"],
+    ["org.jeswr.suite.link://open/", "/"],
+    [
+      "org.jeswr.suite.link://open/drive/p/aHR0cHM6Ly9wb2QuZXhhbXBsZS9h",
+      "/drive/p/aHR0cHM6Ly9wb2QuZXhhbXBsZS9h"
+    ],
+    ["org.jeswr.suite.link://open/tasks/l/work.2026/", "/tasks/l/work.2026/"],
+    ["org.jeswr.suite.link://open/chat/r/a%20b?x=1&y=/z?", "/chat/r/a%20b?x=1&y=/z?"],
+    ["org.jeswr.suite.link://open/drive/my/#frag", null],
+    ["org.jeswr.suite.link://evil.example/drive/my/", null],
+    ["org.jeswr.suite.link://user@open/drive/my/", null],
+    ["org.jeswr.suite.link://open:443/drive/my/", null],
+    ["org.jeswr.suite.link://open//evil.example/", null],
+    ["org.jeswr.suite.link://open/drive/../../x", null],
+    ["org.jeswr.suite.link://open/./drive", null],
+    ["org.jeswr.suite.link://open/%2e%2e/x", null],
+    ["org.jeswr.suite.link://open/a%2Fb", null],
+    ["org.jeswr.suite.link://open/a%5cb", null],
+    ["org.jeswr.suite.link://open/a%00b", null],
+    ["org.jeswr.suite.link://open/a%zzb", null],
+    ["org.jeswr.suite.link://open/a\\b", null],
+    ["org.jeswr.suite.link://open/a b", null],
+    ["org.jeswr.suite.link://open/café", null],
+    ["org.jeswr.suite.link://open/a\"b", null],
+    ["org.jeswr.suite.link://open/a?b=<x>", null],
+    ["org.jeswr.suite.link:/drive/my/", null],
+    ["org.jeswr.suite.link:drive", null],
+    ["org.jeswr.suite://open/drive/my/", null],
+    ["org.jeswr.suite:/oauth2redirect?code=x", null],
+    ["https://open/drive/my/", null],
+    ["javascript://open/%0aalert(1)", null],
+    ["suite-push:suite-generic", null],
+    ["", null]
+  ]
+}

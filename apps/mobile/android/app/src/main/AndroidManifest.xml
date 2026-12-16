@@ -34,6 +34,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- AUTHORED-BY Claude Opus 5.5: custom-scheme deep links (sst-gths). MainActivity.deepLink
+                 opens only a validated path at the app origin (DeepLink). Claimed HTTPS App Links
+                 (autoVerify) wait for the production domain (MOB-P5). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="org.jeswr.suite.link" android:host="open" />
+            </intent-filter>
+
         </activity>
 
         <!-- AUTHORED-BY Claude Opus 5.5: sign-in transaction (DESIGN D4) -->

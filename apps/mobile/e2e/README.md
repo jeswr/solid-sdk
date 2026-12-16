@@ -274,9 +274,10 @@ pnpm exec turbo run build --filter='@jeswr/app-suite^...'
 ANDROID_SERIAL=emulator-5554 node apps/mobile/e2e/android-real-suite.mjs
 ```
 
-The driver owns fourteen scenarios, each with bounded readiness/result waits and a report
+The driver owns seventeen scenarios, each with bounded readiness/result waits and a report
 entry. It runs 8 to 10 before sign-in, 11 and 14 after the Drive read, then 6, 7, 12 and 13.
 Scenarios 8 to 14 cover bundled mode, hostile local files and PDF handoff (P3 E4–E6, §6).
+Scenarios 15 to 17 cover intent deep links and notification taps (sst-gths).
 
 1. Start the existing **CSS 7.2.0** pin from `tools/storage-conformance`, isolated using the web
    suite's Components.js dependency-closure approach. Its in-memory backend listens on a private
@@ -388,6 +389,27 @@ Scenarios 8 to 14 cover bundled mode, hostile local files and PDF handoff (P3 E4
     grant. The driver restores the previous component settings in `finally` and verifies
     the handler list, even on a receipt timeout. A failed restore fails the run. If the
     driver is killed during this step, discard the AVD.
+15. **Warm VIEW deep link (sst-gths).** The shell's `MainActivity` has a custom-scheme filter
+    for `org.jeswr.suite.link://open/<path>` (claimed HTTPS App Links wait for the production
+    domain, MOB-P5). `DeepLink.java` opens only a validated path at the app's own origin; the
+    vectors in `test/vectors/deep-links.json` run in both `DeepLinkTest.java` and the driver's
+    mirror. From `/drive/my/` the driver sends four refused links whose host still matches the
+    filter (a `//` authority path, user info, an encoded dot segment, a fragment) and one to
+    another host, which must not resolve at all, then the Drive preview link through
+    `am start -W -a VIEW` (implicit, `BROWSABLE`). The preview must render the exact private body
+    and the path trail must show only the folder and the preview.
+16. **Notification taps (sst-gths).** The driver sends the intent the push service and the
+    renewal reminder put in their notifications (explicit `MainActivity`, `CLEAR_TOP |
+    SINGLE_TOP`, `suite-push:` data, routing extras) and reads the native launch slot through
+    the real `SuitePush.consumeLaunchRoute`. An unknown registration and the renewal tap must
+    both yield `/notifications`; a forged registration id or topic index must record nothing; the
+    WebView document must not reload. This build has no push relay, so the suite's own
+    `PushLaunch` stays inert and the slot is the driver's to read; the JavaScript routing is
+    covered by the suite's unit tests.
+17. **Cold VIEW deep link (sst-gths).** Force-stop the app and start it with the preview link:
+    `MainActivity.load` must start at that path at `https://localhost`. Whether the restored
+    account also read the body is recorded, not required. It runs last because it replaces the
+    app process.
 
 Each run creates a two-day localhost certificate and private key outside the repository. Node
 trusts that certificate through `NODE_EXTRA_CA_CERTS`. The debug APK temporarily includes that

@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 package org.jeswr.suite;
 
+import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -24,8 +25,12 @@ import java.io.InputStream;
  */
 public class MainActivity extends BridgeActivity {
 
+    /** A recreated activity keeps its WebView state; its original deep link was already opened. */
+    private boolean restored;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        restored = savedInstanceState != null;
         registerPlugin(SuiteAuthSessionPlugin.class);
         registerPlugin(SuitePushPlugin.class);
         registerPlugin(SuiteShareIntakePlugin.class);
@@ -97,7 +102,24 @@ public class MainActivity extends BridgeActivity {
             webView.removeJavascriptInterface(name);
         }
         webView.stopLoading();
-        webView.loadUrl(bridge.getAppUrl());
+        // A cold org.jeswr.suite.link deep link starts at its path; DeepLink keeps the app origin.
+        String start = restored ? null : deepLink(getIntent());
+        webView.loadUrl(start != null ? start : bridge.getAppUrl());
+    }
+
+    /** Warm deep links (singleTask): plugins see the intent first, then a valid link navigates. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (bridge == null || bridge.getWebView() == null) return;
+        String target = deepLink(intent);
+        if (target != null) bridge.getWebView().loadUrl(target);
+    }
+
+    /** The same-origin URL for a VIEW intent's deep link, or null (sst-gths). */
+    private String deepLink(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return null;
+        return DeepLink.target(intent.getData().toString(), NavigationPolicy.appUrl(bridge.getServerUrl(), bridge.getLocalUrl()));
     }
 
     /** The local server wraps streams only when it holds the proxy-injection fallback. */
