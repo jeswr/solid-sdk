@@ -1400,6 +1400,29 @@ URL is granted directly. The mixed-offer fix changes the decision key for in-fli
 approvals where a resource permission previously widened a declared class. Those
 approvals cannot resume under the narrower key. Existing grants are unchanged.
 
+**Auditing approvals made under the old rule.** Before that fix, a request that declared
+classes spread every rule on another target (an explicit document or an undeclared class)
+onto each declared class, so a Read-only class with a Write on a document was approved as
+Editor on every registered instance, and a class with no rule of its own still received
+the document's modes. `auditClassApprovals({ fetch, webId, storage, signal? })` finds these
+approvals. It only reads: it never seals the records folder, writes or notifies, and it
+rejects unless the records folder is owner-only as `decide()` requires. It returns
+`{ findings, truncated }`, one `ApprovalAuditFinding` per approving or approved decision
+record (at most `MAX_AUDIT_RECORDS`, 300; `truncated` when there are more). Each record is
+matched to its request by recomputing the record's address under the old and the current
+projection, so `legacy: true` means it was pinned under the old rule. Each target reports
+`grantedRole`, the `allowedRole` its classes' own rules give (null for none), the
+`excessModes`, the requester's `currentModes` from the roles layer, and `status`:
+`widened` (excess still held, or current access unreadable), `narrowed` (excess no longer
+held) or `unaffected`. `narrowTo` proposes the narrowest direct role that keeps every other
+verified, unrevoked approval for the same requester on that URL (null: none needed); it
+does not consider shares made outside access requests. A record that does not validate,
+whose request is gone, unreadable or changed, or a legacy record without per-target class
+provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Grant
+and receipt records marked revoked are reported (`revoked: true`) and add nothing to
+`narrowTo`. The audit changes no access. Applying a narrowing (with `removeGrant` and
+`addGrant` from `./roles`) is an owner decision the audit leaves to the app.
+
 A pending or Approving entry carries `recorded: RecordedChoices` (`{ dataTypes, grantedTypes,
 role?, expiresAt? }`) when the owner's own records already pin an approval of it, for example one
 another tab started and did not finish. `dataTypes` are the owner's chosen types, sorted (the
