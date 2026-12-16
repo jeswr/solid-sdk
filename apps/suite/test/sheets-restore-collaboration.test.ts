@@ -77,3 +77,44 @@ it("restoring over a non-empty log starts a fresh log seeded from the version, s
     h.calls.some((call) => call.method === "PUT" && call.url.includes(`/collab/${restored.id}/`)),
   ).toBe(true);
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("discards the superseded log after a restore, never the current one (sst-kk7a)", async () => {
+  const h = await harness();
+  const book = await h.service.create({ title: "Discard", snapshot: base });
+  const oldId = book.snapshot.id as string;
+  const first = (await h.service.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  edit(first, "Today");
+  await first.flush();
+  await first.destroy();
+  const oldLog = `${book.container}collab/${oldId}/`;
+  const head = async (url: string) => (await h.options.fetch(url, { method: "HEAD" })).status;
+  expect(await head(oldLog)).toBe(200);
+
+  // The current instance's log is refused, and so is an id that is not an instance id.
+  await h.service.discardLog?.(book.container, oldId);
+  await h.service.discardLog?.(book.container, "..");
+  expect(await head(oldLog)).toBe(200);
+
+  const restored = { ...book.snapshot, id: crypto.randomUUID() };
+  await h.service.save(book.container, restored, book.version, { force: true });
+  const reopened = (await h.service.collaborate?.(
+    book.container,
+    restored,
+    false,
+  )) as WorkbookCollaboration;
+  await h.service.discardLog?.(book.container, oldId);
+  expect(await head(oldLog)).toBe(404);
+  // The new log is untouched, and a second discard of a missing log is done.
+  expect(await head(`${book.container}collab/${restored.id}/`)).toBe(200);
+  await expect(h.service.discardLog?.(book.container, oldId)).resolves.toBeUndefined();
+  await reopened.destroy();
+  // Never outside this pod's Sheets folder.
+  await expect(
+    h.service.discardLog?.("https://pod.example/bob/sheets/x/", oldId),
+  ).rejects.toThrow();
+});

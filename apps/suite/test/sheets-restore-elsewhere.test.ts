@@ -655,3 +655,31 @@ it("locks a clean editor's grid while it reloads after a restore elsewhere (sst-
   expect(mocks.mount.mock.calls[1]?.[1].readOnly).toBe(false);
   await editor.unmount();
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("remounts a viewer's grid when Write arrives, so the log is opened writable (sst-bp7e F6)", async () => {
+  const pod = await setup();
+  const { book } = pod;
+  const open = vi.spyOn(pod.service, "open");
+  open.mockImplementationOnce(async (container) => ({
+    ...(await pod.service.open(container)),
+    readOnly: true,
+  }));
+  const collaborate = vi.spyOn(pod.service, "collaborate" as never) as unknown as ReturnType<
+    typeof vi.fn
+  >;
+  const editor = await mount(h(SheetEditor, { container: book.container }));
+  await act(async () => {
+    await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(1));
+  });
+  expect(collaborate.mock.calls.map((call) => call[2])).toEqual([true]);
+  // Write is restored on the mounted workbook: the grid remounts with a writable log.
+  await act(async () => {
+    pendingSaves.get(book.container)?.setReadOnly(false);
+  });
+  await act(async () => {
+    await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(2));
+  });
+  expect(collaborate.mock.calls.map((call) => call[2])).toEqual([true, false]);
+  await editor.unmount();
+});

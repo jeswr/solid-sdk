@@ -424,23 +424,35 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     }
   }
 
+  /** Deletes a container and everything in it, depth first; a missing container is done. */
+  async function descend(url: string): Promise<void> {
+    let children: Awaited<ReturnType<typeof storage.listContainer>>;
+    try {
+      children = await storage.listContainer(url);
+    } catch (error) {
+      if (hasStatus(error, 404)) return;
+      throw error;
+    }
+    for (const child of children) {
+      if (!directChild(url, child.id)) continue;
+      if (child.isContainer) await descend(child.id);
+      else await io.remove(child.id);
+    }
+    await io.remove(url);
+  }
+
+  async function discardLog(container: string, instanceId: string): Promise<void> {
+    container = checked(container);
+    if (!isInstanceId(instanceId)) return;
+    // Only a superseded log: workbook.json must name another instance. A log that is still
+    // current, or a workbook that cannot be read, keeps its log.
+    const current = await storage.loadSnapshot(container);
+    if (current.value.id === instanceId) return;
+    await descend(new URL(`collab/${encodeURIComponent(instanceId)}/`, container).href);
+  }
+
   async function remove(container: string): Promise<void> {
     container = checked(container);
-    async function descend(url: string): Promise<void> {
-      let children: Awaited<ReturnType<typeof storage.listContainer>>;
-      try {
-        children = await storage.listContainer(url);
-      } catch (error) {
-        if (hasStatus(error, 404)) return;
-        throw error;
-      }
-      for (const child of children) {
-        if (!directChild(url, child.id)) continue;
-        if (child.isContainer) await descend(child.id);
-        else await io.remove(child.id);
-      }
-      await io.remove(url);
-    }
     // Close this browser's publisher before deleting its log or durable mirror.
     await collaborations
       .get(container)
@@ -590,6 +602,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       },
     }),
     save,
+    discardLog,
     rename,
     async copy(container, title) {
       const { snapshot } = await open(container);

@@ -255,7 +255,18 @@ positive currency check for two seconds, then the check repeats, also at teardow
 removes `workbook.json` first, so other tabs retire from its first request. A tab whose
 appends raced a deletion (the server recreates the containers around a PUT) deletes those
 appends and then any empty log, `collab/` and workbook containers; a container that still
-holds anything else is left. A replaced workbook's log is never cleaned up this way.
+holds anything else is left. A replaced workbook's log is never cleaned up this way. After a
+restore publishes, the restoring tab deletes the superseded `collab/<oldId>/` log, best effort
+(`WorkbookService.discardLog`, sst-kk7a): nothing reads it again, and it would otherwise keep
+every earlier cell value readable by the sharing audience. It deletes only when
+`workbook.json` names another instance; other open clients check currency before touching
+their log, so they retire rather than fail. A failed delete leaves the log, as before. Who may
+read the current log and version history is a separate, open decision (sst-v9xh).
+
+A grid is bound to a collaboration built for the workbook's real access, never for a
+UI-only lock. If Write arrives while a viewer's grid is mounted, the grid remounts, so the
+writable open path (create-only seed, offline mirror) runs instead of unlocking a viewer's
+collaboration that skipped both (sst-bp7e F6).
 
 Scoped pod notifications, window focus, reconnection and a 30-second poll while visible
 call `sync()`. View-only grids receive and render updates without writing the log or snapshot.
