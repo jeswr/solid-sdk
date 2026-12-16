@@ -14,6 +14,17 @@ export function isLoopbackHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }
 
+/** `localhost`, `*.localhost` (RFC 6761) and mDNS `*.local` (RFC 6762), trailing dot ignored. */
+function isSpecialUseName(hostname: string): boolean {
+  const name = hostname.toLowerCase().replace(/\.$/, "");
+  return (
+    name === "localhost" ||
+    name.endsWith(".localhost") ||
+    name === "local" ||
+    name.endsWith(".local")
+  );
+}
+
 /** Caller-owned authenticated transport. Node hostname targets require explicit DNS pinning. */
 export interface ClientTransportOptions {
   fetch: typeof fetch;
@@ -128,6 +139,11 @@ export function clientFetch(
       (!host.includes(".") || host.split(".").some((label) => label === ""))
     ) {
       throw new NotifyTargetError("Expected a host with non-empty DNS labels");
+    }
+    // Special-use names are refused by name in every runtime. The guard's DNS branch classifies
+    // only resolved addresses, so a pinned Node resolver could otherwise admit them (615-F3).
+    if (!loopback && isSpecialUseName(host)) {
+      throw new NotifyTargetError("Special-use host names are not notification destinations");
     }
     const guarded = refuseRedirects(createGuardedFetch(policy));
     let response: Response;
