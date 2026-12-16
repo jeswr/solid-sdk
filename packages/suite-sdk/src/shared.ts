@@ -156,17 +156,21 @@ export interface InboxTransportOptions extends Pick<InboxReaderOptions, "fetch" 
 
 /**
  * Credentials only inside `storageUrl` (`podScopedFetch`, redirects refused); everything else,
- * such as a WebID document hosted elsewhere, is read without credentials, through `publicFetch`
- * when the session has one.
+ * such as a WebID document hosted elsewhere, is read without credentials, through `publicFetch`.
+ * Without a `publicFetch` (the demo pod sets none on purpose) nothing outside `storageUrl` is
+ * requested at all: such a read fails instead of reaching the network (int8 delta D7).
  */
 function confineTransport(transport: typeof fetch, options: InboxTransportOptions): typeof fetch {
   const own = podScopedFetch(transport, options.storageUrl);
   const publicFetch = options.publicFetch;
-  if (!publicFetch) return own;
-  return (input, init) =>
-    isOwnPodIri(new Request(input).url, options.storageUrl)
-      ? own(input, init)
-      : publicFetch(input, { ...init, credentials: "omit" });
+  return (input, init) => {
+    if (isOwnPodIri(new Request(input).url, options.storageUrl)) return own(input, init);
+    if (!publicFetch)
+      return Promise.reject(
+        new TypeError("No credential-free transport for a URL outside the storage"),
+      );
+    return publicFetch(input, { ...init, credentials: "omit" });
+  };
 }
 
 export interface ShareNotificationUrlsOptions extends InboxTransportOptions {
