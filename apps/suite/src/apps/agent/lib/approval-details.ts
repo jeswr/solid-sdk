@@ -28,6 +28,13 @@ export function approvalKind(action: string): string {
   );
 }
 
+/** What an approved proposal shows until the agent acts on it, in the queue and in chat alike. */
+export function approvedLabel(action: string): string {
+  return approvalKind(action) === "send"
+    ? "Approved — the agent will send within a minute"
+    : "Approved — the agent will act within a minute";
+}
+
 /** Split styling from the stored preview without reconstructing or trimming any text. */
 export function previewParts(preview: string) {
   const withoutFinalNewline = preview.replace(/\r?\n$/, "");

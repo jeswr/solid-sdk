@@ -6,6 +6,7 @@ import { Badge, Button, toast } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { approvedLabel } from "../lib/approval-details";
 import { collection } from "../lib/collections";
 import {
   appendOwnerTurn,
@@ -80,7 +81,11 @@ function ProposalCard({
       </dl>
       <pre>{proposal.renderedPreview}</pre>
       {forbidden && <p>Your permissions never allow this</p>}
-      <p role="status">{PROPOSAL_STATE_LABELS[state]}</p>
+      <p role="status">
+        {state === "approved"
+          ? approvedLabel(proposal.intent.action)
+          : PROPOSAL_STATE_LABELS[state]}
+      </p>
       <div className="agent-row">
         <Button
           disabled={busy || forbidden || !DECIDABLE_STATES.includes(state)}

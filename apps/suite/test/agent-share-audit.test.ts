@@ -169,18 +169,12 @@ describe("AuditSharingAdapter", () => {
     ]);
   });
 
-  it("rolls a failed grant back and says nothing was shared", async () => {
+  it("rolls a failed grant back, including the failed container, and says nothing was shared", async () => {
     const { inner, calls, fail, people } = fake({
       [mandates]: {
         people: [
           { webId: OWNER, role: "owner" },
           { webId: AUDITOR, role: "viewer" },
-        ],
-      },
-      [audit]: {
-        people: [
-          { webId: OWNER, role: "owner" },
-          { webId: AUDITOR, role: "editor" },
         ],
       },
     });
@@ -191,12 +185,88 @@ describe("AuditSharingAdapter", () => {
     expect(error).toBeInstanceOf(AuditShareError);
     expect(error).toMatchObject({
       code: "conflict",
-      message: "Couldn't share proposals, so nothing was shared. Try again.",
+      message: "Couldn't share proposals. Nothing was shared. Try again.",
     });
-    // Mandates already had view access; activity records get their earlier role back.
-    expect(calls.slice(3)).toEqual([`${audit} ${AUDITOR} editor`]);
-    expect(people.get(audit)?.get(AUDITOR)).toBe("editor");
+    // The failed container is cleared too, in case its write landed; mandates keep view access.
+    expect(calls.slice(3)).toEqual([
+      `${proposals} ${AUDITOR} null narrow`,
+      `${audit} ${AUDITOR} null narrow`,
+    ]);
+    expect(people.get(audit)?.has(AUDITOR)).toBe(false);
     expect(people.get(mandates)?.get(AUDITOR)).toBe("viewer");
+  });
+
+  it("never re-grants a wider role during rollback and says where access is now view only", async () => {
+    const { inner, calls, fail, people } = fake({
+      [audit]: {
+        people: [
+          { webId: OWNER, role: "owner" },
+          { webId: AUDITOR, role: "editor" },
+        ],
+      },
+      [proposals]: {
+        people: [
+          { webId: OWNER, role: "owner" },
+          { webId: AUDITOR, role: "commenter" },
+        ],
+      },
+    });
+    fail.set(`${approvals} viewer`, new ShareError("conflict"));
+    const adapter = new AuditSharingAdapter(targets, inner);
+    await adapter.load(audit, signal);
+    await expect(adapter.setPerson(audit, AUDITOR, "viewer")).rejects.toMatchObject({
+      code: "conflict",
+      message: `Couldn't share approvals. ${AUDITOR} now has view access only to activity records and proposals. Try again.`,
+    });
+    // Every rollback write is a narrow-only removal; nothing above view is ever written.
+    expect(calls.slice(4)).toEqual([
+      `${approvals} ${AUDITOR} null narrow`,
+      `${mandates} ${AUDITOR} null narrow`,
+    ]);
+    expect(calls.filter((call) => /(editor|commenter|manager|owner)$/.test(call))).toEqual([]);
+    expect(people.get(audit)?.get(AUDITOR)).toBe("viewer");
+    expect(people.get(proposals)?.get(AUDITOR)).toBe("viewer");
+  });
+
+  it("says when the failed container's access can't be confirmed", async () => {
+    const { inner, fail } = fake({
+      [mandates]: {
+        people: [
+          { webId: OWNER, role: "owner" },
+          { webId: AUDITOR, role: "editor" },
+        ],
+      },
+    });
+    fail.set(`${mandates} viewer`, new ShareError("network"));
+    fail.set(`${audit} null`, new ShareError("network"));
+    const adapter = new AuditSharingAdapter(targets, inner);
+    await adapter.load(audit, signal);
+    // A wider role where the write threw: it may or may not have been narrowed.
+    await expect(adapter.setPerson(audit, AUDITOR, "viewer")).rejects.toMatchObject({
+      code: "network",
+      message: `Couldn't share permissions. ${AUDITOR} can still read activity records. Couldn't confirm ${AUDITOR}'s access to permissions. Remove their access and try again.`,
+    });
+    const second = fake();
+    second.fail.set(`${proposals} viewer`, new Error("lost response"));
+    second.fail.set(`${proposals} null`, new Error("offline"));
+    await expect(
+      new AuditSharingAdapter(targets, second.inner).setPerson(audit, AUDITOR, "viewer"),
+    ).rejects.toMatchObject({
+      code: "network",
+      message: `Couldn't share proposals. Couldn't confirm ${AUDITOR}'s access to proposals. Remove their access and try again.`,
+    });
+  });
+
+  it("refuses to change or remove the owner's own access", async () => {
+    const { inner, calls } = fake();
+    const adapter = new AuditSharingAdapter(targets, inner);
+    await adapter.load(audit, signal);
+    for (const role of ["viewer", null] as const)
+      await expect(adapter.setPerson(audit, OWNER, role)).rejects.toMatchObject({
+        code: "forbidden",
+        message: `${OWNER} owns these records. Their access can't be changed here.`,
+      });
+    expect(calls).toEqual([]);
   });
 
   it("names what an auditor can still read when the rollback fails too", async () => {

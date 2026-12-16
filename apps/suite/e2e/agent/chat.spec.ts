@@ -59,7 +59,9 @@ test("inline proposal uses the signed P2 path and Change focuses the composer", 
   const setup = page.getByRole("dialog");
   await expect(setup).toContainText("Set up approvals on this device");
   await setup.getByRole("button", { name: "Set up this device", exact: true }).click();
-  await expect(page.getByText("Approved, waiting for the agent", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Approved — the agent will send within a minute", { exact: true }),
+  ).toBeVisible();
   const daemon = daemonDouble(page);
   const approvals = loadedRecords(
     await readApprovals(
@@ -87,9 +89,13 @@ test("inline proposal uses the signed P2 path and Change focuses the composer", 
   const queued = page
     .getByRole("listitem")
     .filter({ has: page.getByRole("link", { name: "Review Project catch-up", exact: true }) });
-  await expect(queued.getByText("Approved (waiting for agent)", { exact: true })).toBeVisible();
+  await expect(
+    queued.getByText("Approved — the agent will send within a minute", { exact: true }),
+  ).toBeVisible();
   await page.goto("/agent/approvals/send-reply");
-  await expect(page.getByText("Approved (waiting for agent)", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Approved — the agent will send within a minute", { exact: true }),
+  ).toBeVisible();
   await agentScreenshot(page, info, "chat-approved-queue");
 });
 const conversationRow = (page: Page, title: string) =>

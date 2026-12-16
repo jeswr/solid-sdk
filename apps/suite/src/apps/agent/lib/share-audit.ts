@@ -6,7 +6,8 @@
  * only ever gets view access (acl:Read on each container and its members), and removing an
  * auditor removes all four grants. A change that lands on some containers and not others is
  * reported by name, never shown as saved: a failed grant is rolled back, and a failed removal
- * names what the auditor can still read.
+ * names what the auditor can still read. Rollback only narrows: it never writes a role above
+ * view access, and the owner's own access is never changed here.
  */
 
 import {
@@ -161,6 +162,12 @@ export class AuditSharingAdapter implements SharingAdapter {
     this.assertUrl(url);
     if ((role !== null && role !== "viewer") || opts?.expires || opts?.purpose)
       throw new ShareError("unsupported");
+    // The owner's own access is never narrowed or removed from here.
+    if (this.targets.some((target) => this.roleAt(target, webId) === "owner"))
+      throw new AuditShareError(
+        "forbidden",
+        `${webId} owns these records. Their access can't be changed here.`,
+      );
     if (role === null) return this.revoke(webId);
     const before = new Map(this.targets.map((target) => [target, this.roleAt(target, webId)]));
     const done: AuditShareTarget[] = [];
@@ -169,27 +176,48 @@ export class AuditSharingAdapter implements SharingAdapter {
         await this.inner.setPerson(target.url, webId, "viewer", opts);
         done.push(target);
       } catch (error) {
-        // Roll back what was granted, newest first, so the auditor never keeps half the set.
-        const kept: AuditShareTarget[] = [];
-        for (const granted of done.toReversed()) {
-          const previous = before.get(granted);
-          try {
-            if (previous === undefined)
-              await this.inner.setPerson(granted.url, webId, null, { narrowOnly: true });
-            else if (previous !== "viewer" && previous !== "owner")
-              await this.inner.setPerson(granted.url, webId, previous);
-          } catch {
-            kept.unshift(granted);
-          }
-        }
-        throw new AuditShareError(
-          codeOf(error),
-          kept.length
-            ? `Couldn't share ${target.label}. ${webId} can still read ${list(kept)}. Remove their access and try again.`
-            : `Couldn't share ${target.label}, so nothing was shared. Try again.`,
-        );
+        throw new AuditShareError(codeOf(error), await this.rollback(webId, target, done, before));
       }
     }
+  }
+  /**
+   * Undo a part-way grant, newest first, including the container whose write threw (it may have
+   * landed with only the response lost). Rollback only ever narrows: a container the auditor had
+   * no access to before is cleared with a narrow-only removal; one where they had view access is
+   * left alone; one where they had a wider role is left at view access, never re-granted from a
+   * snapshot that may be stale. Returns a message that names every container not back where it
+   * was.
+   */
+  private async rollback(
+    webId: string,
+    failed: AuditShareTarget,
+    done: readonly AuditShareTarget[],
+    before: ReadonlyMap<AuditShareTarget, SharePerson["role"] | undefined>,
+  ): Promise<string> {
+    const kept: AuditShareTarget[] = [];
+    const narrowed: AuditShareTarget[] = [];
+    const unknown: AuditShareTarget[] = [];
+    for (const target of [...done, failed].toReversed()) {
+      const previous = before.get(target);
+      if (previous === undefined) {
+        try {
+          await this.inner.setPerson(target.url, webId, null, { narrowOnly: true });
+        } catch {
+          (target === failed ? unknown : kept).unshift(target);
+        }
+      } else if (previous !== "viewer") (target === failed ? unknown : narrowed).unshift(target);
+    }
+    const parts = [
+      `Couldn't share ${failed.label}.`,
+      ...(kept.length ? [`${webId} can still read ${list(kept)}.`] : []),
+      ...(narrowed.length ? [`${webId} now has view access only to ${list(narrowed)}.`] : []),
+      ...(unknown.length ? [`Couldn't confirm ${webId}'s access to ${list(unknown)}.`] : []),
+    ];
+    if (parts.length === 1) return `${parts[0]} Nothing was shared. Try again.`;
+    return [
+      ...parts,
+      kept.length || unknown.length ? "Remove their access and try again." : "Try again.",
+    ].join(" ");
   }
   private async revoke(webId: string) {
     const kept: AuditShareTarget[] = [];
