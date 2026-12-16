@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (L2 S1)
 import {
   type ActionProposal,
+  type ConversationTurn,
   canonicalJson,
   digestOf,
   fromRdf,
@@ -39,6 +41,11 @@ const MEMORY_CONTAINERS = ["memory/", "memory/pending/"];
 const DESCRIPTORS = "descriptors/";
 const AGENT_DESCRIPTOR = `${DESCRIPTORS}agent.ttl`;
 const HEARTBEAT = "control/heartbeat.ttl";
+/** Listing bounds for the conversation watcher (bytes per page, members kept). */
+const LISTING_BYTES = 1024 * 1024;
+const MAX_LISTED = 4096;
+/** The suite's numbered, immutable turn names (`appendOwnerTurn`). */
+const TURN_NAME = /^(0|[1-9]\d{0,14})\.ttl$/;
 class Node extends TermWrapper {
   iris(p: string) {
     return SetFrom.subjectPredicate(this, p, NamedNodeAs.string, NamedNodeFrom.string);
@@ -311,6 +318,85 @@ export class PodWorkspace {
         return;
       throw new Error("Proposal conflict");
     }
+  }
+
+  /** Exact child containers of conversations/, in listing order, at most `MAX_LISTED`. */
+  async conversations(): Promise<string[]> {
+    const parent = this.url("conversations/");
+    return (await this.members(parent))
+      .filter((entry) => entry.kind === "container")
+      .map((entry) => entry.url);
+  }
+  /** Numbered turn resources (`<n>.ttl`) of one conversation, ascending; others are ignored. */
+  async turns(conversation: string): Promise<{ n: number; url: string }[]> {
+    if (!this.isConversation(conversation)) throw new Error("Invalid conversation");
+    const turns: { n: number; url: string }[] = [];
+    for (const entry of await this.members(conversation)) {
+      const match =
+        entry.kind === "resource" && TURN_NAME.exec(entry.url.slice(conversation.length));
+      if (match) turns.push({ n: Number(match[1]), url: entry.url });
+    }
+    return turns.sort((a, b) => a.n - b.n);
+  }
+  /** A turn stored exactly at its own URL in its own conversation, or undefined. */
+  async turn(url: string): Promise<ConversationTurn | undefined> {
+    const conversation = url.slice(0, url.lastIndexOf("/") + 1);
+    if (!this.isConversation(conversation) || !TURN_NAME.test(url.slice(conversation.length)))
+      throw new Error("Invalid conversation turn");
+    let record: ReturnType<typeof fromRdf>;
+    try {
+      const current = await this.document(url);
+      if (current.missing) return undefined;
+      record = fromRdf(current.store, url);
+    } catch (error) {
+      // A malformed, oversized or non-RDF turn is ignored; an unreachable pod is not.
+      if (
+        error instanceof Error &&
+        ["Pod read failed", "Pod redirect refused"].includes(error.message)
+      )
+        throw error;
+      return undefined;
+    }
+    return record.type === "conversation-turn" &&
+      record.id === url &&
+      record.conversation === conversation
+      ? record
+      : undefined;
+  }
+  /** Reserve the turn's numbered name; false when another writer took it first (412). */
+  async appendTurn(turn: ConversationTurn): Promise<boolean> {
+    const conversation = turn.conversation;
+    if (
+      !this.isConversation(conversation) ||
+      !turn.id.startsWith(conversation) ||
+      !TURN_NAME.test(turn.id.slice(conversation.length))
+    )
+      throw new Error("Invalid conversation turn");
+    try {
+      await this.create(turn.id, await recordToTurtle(turn));
+      return true;
+    } catch (error) {
+      if (this.nameTaken(error)) return false;
+      throw this.failure("Pod write failed", error);
+    }
+  }
+  private isConversation(url: string): boolean {
+    return isExactChildUrl(this.url("conversations/"), url) && url.endsWith("/");
+  }
+  private async members(container: string) {
+    this.assertScope(container);
+    const members: Awaited<ReturnType<StorageClient["list"]>>["items"][number][] = [];
+    try {
+      for await (const entry of this.storage.listAll(container, { maxBytes: LISTING_BYTES })) {
+        if (!isExactChildUrl(container, entry.url)) continue;
+        members.push(entry);
+        if (members.length >= MAX_LISTED) break;
+      }
+    } catch (error) {
+      if (error instanceof StorageError && error.status === 404) return [];
+      throw this.failure("Pod read failed", error);
+    }
+    return members;
   }
 
   async triage(source: string, triage: { primary: string; urgency: string; confidence: number }) {

@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
+// AUTHORED-BY Claude Opus 5.5 (L2 S1)
 import type { AuditRecord, LedgerEntry } from "@jeswr/agent-audit";
 import type { Bounds, ChannelBinding, Cursor } from "@jeswr/agent-channels";
 import type {
@@ -11,6 +12,7 @@ import type {
   ProposalRelease,
   SendBinding,
 } from "@jeswr/agent-executor";
+import type { AgentMemory } from "@jeswr/agent-memory";
 import type { ActionProposal } from "@jeswr/agent-model";
 import type { Gateway, ModelCall, ProposerContext } from "@jeswr/agent-model-gateway";
 import type { AgentRuntimeOptions } from "@jeswr/agent-reference";
@@ -37,6 +39,18 @@ export interface ProposalResult {
   readonly proposals: readonly ActionProposal[];
   readonly calls: readonly ModelCall[];
   readonly refused?: readonly { id: string; reason: string }[];
+  /**
+   * The agent turn answering an owner conversation turn (conversations only). `pending` until
+   * the turn is written; `skipped` when it is never written (a newer owner turn superseded it,
+   * or the turn needs no answer).
+   */
+  readonly reply?: ConversationReply;
+}
+export interface ConversationReply {
+  readonly text: string;
+  readonly state: "pending" | "written" | "skipped";
+  /** The written agent turn. */
+  readonly turn?: string;
 }
 /** Private, durable results keyed by account, source URL and inbound content digest. */
 export interface ProposalResults {
@@ -79,6 +93,12 @@ export interface DaemonOptions {
       proceed(): Promise<boolean>;
     }): Promise<readonly { readonly status: string }[]>;
   };
+  /**
+   * Owner memory used to stage `/remember <text>` from an owner conversation turn as a pending
+   * remember proposal; its `queueApproval` is the host's approvals queue
+   * (createRememberApprovals). Without it `/remember` is answered as unavailable.
+   */
+  readonly conversationMemory?: Pick<AgentMemory, "proposeRemember">;
   /** Read trusted owner selections, never flags supplied by channel content. */
   readonly isFlagged: (account: string, thread: string) => Promise<boolean>;
   /**
