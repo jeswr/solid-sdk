@@ -401,6 +401,59 @@ describe("aggregatePollRsvps — organiser-side loop closure", () => {
     expect(own).toEqual([{ attendee: DAN, option: OPT_A, response: "yes" }]);
   });
 
+  it.each([
+    [
+      "a nested /pods/<x>/ layout",
+      "https://9.9.9.9/pods/dan/profile/card#me",
+      "https://9.9.9.9/pods/dan/schedule-responses/r.ttl",
+      "https://9.9.9.9/pods/mallory/schedule-responses/r.ttl",
+    ],
+    [
+      "an origin-per-pod layout",
+      "https://9.9.9.9/profile/card#me",
+      "https://9.9.9.9/schedule-responses/r.ttl",
+      "https://9.9.9.8/schedule-responses/r.ttl",
+    ],
+  ])("without readable storage, binds to the <pod>/profile/card container in %s (int10 615-F9)", async (_layout, actor, own, forged) => {
+    const requested: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requested.push(url);
+      if (url === own || url === forged) {
+        const ttl = rsvpTtl({ subject: url, object: POLL_URL, attendee: actor, option: OPT_A });
+        return new Response(ttl, { status: 200, headers: { "content-type": "text/turtle" } });
+      }
+      return new Response("nf", { status: 404 });
+    }) as unknown as typeof fetch;
+    const poll: Poll = { name: "p", options: [OPT_A], invitees: [], rsvps: [], organizer: CAROL };
+    expect(
+      await aggregatePollRsvps(poll, POLL_URL, [{ actor, object: POLL_URL, content: forged }], fetchImpl),
+    ).toEqual([]);
+    expect(requested).not.toContain(forged);
+    expect(
+      await aggregatePollRsvps(poll, POLL_URL, [{ actor, object: POLL_URL, content: own }], fetchImpl),
+    ).toEqual([{ attendee: actor, option: OPT_A, response: "yes" }]);
+  });
+
+  it.each([
+    "https://9.9.9.9/dan#me",
+    "https://9.9.9.9/pods/dan/card#me",
+    "https://9.9.9.9/profile#me",
+    "https://9.9.9.9//profile/card#me",
+  ])("fails closed without readable storage for a WebID outside the <pod>/profile/card layout: %s (int10 615-F9)", async (actor) => {
+    const content = "https://9.9.9.9/pods/dan/schedule-responses/r.ttl";
+    const requested: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      requested.push(String(input));
+      return new Response("nf", { status: 404 });
+    }) as unknown as typeof fetch;
+    const poll: Poll = { name: "p", options: [OPT_A], invitees: [], rsvps: [], organizer: CAROL };
+    expect(
+      await aggregatePollRsvps(poll, POLL_URL, [{ actor, object: POLL_URL, content }], fetchImpl),
+    ).toEqual([]);
+    expect(requested).not.toContain(content);
+  });
+
   it("requires advertised storage when the actor's profile lists one (int10 615-F9)", async () => {
     // Same origin as the WebID but outside the advertised storage: rejected.
     const ERIN = "https://9.9.9.9/profile/card#me";

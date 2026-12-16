@@ -44,6 +44,14 @@ On HTTP 415, the client retries once with `application/ld+json`, serialized from
 RDF dataset by the existing rdf-serialize dependency, retaining `@id: "#it"` so receivers can
 reference the activity relative to the stored notification URL; no remote contexts are emitted. A
 second 415 is returned with its status.
+Discovery follows at most three same-origin redirects of the WebID document (for example
+`/alice` to `/alice/profile/card`): each hop is a fresh request through the same guarded transport.
+Cross-origin hops, port or scheme changes and browser opaque redirects (which carry no `Location`)
+stay refused. Recipient inboxes must use port 443; a recipient whose inbox listens on another
+port cannot be notified (the guard's production port gate is deliberately not loosened for
+foreign hosts). When the sender passes `ownStorageRoots`, another agent's inbox inside them is
+refused as `invalid-target`, so a recipient's profile cannot make the sender write into its own
+pod; notifying oneself is unaffected.
 The session `webId` binds the actor; mismatches return `invalid-actor`. Non-HTTPS optional
 object/target links are omitted. Reasons are `no-inbox`, `forbidden` (inbox 401/403),
 `lws-no-ldn`, `invalid-target`, `profile-unreadable`, and `network`. HTTP failures retain `status`.
@@ -67,7 +75,13 @@ development build before opting in. Discovery caches isolate these policies.
 
 Known LWS recipients can be short-circuited with `recipientProtocol(webId) => 'lws'`; LWS profile
 media types also return `lws-no-ldn`. The sender's protocol never determines the recipient's.
-Use a fresh transport wrapper on account/session changes so caches cannot cross identities. The SDK wrapper and builders live in
+Use a fresh transport wrapper on account/session changes so caches cannot cross identities.
+The discovery cache is also partitioned by the session `webId` (always set on a notifier,
+optional on `createInboxReader`), and a reader over the bare global fetch with no `webId` keeps a
+private cache, because an auth library may patch the global fetch for whoever is signed in.
+`createInboxDiscovery(options)(webId)` returns the discovery outcome with its reason
+(`no-inbox`, `invalid-target`, `lws-no-ldn`, `profile-unreadable` with `status`, or `network`),
+so an app can show an unreadable profile as an error rather than as "no inbox". The SDK wrapper and builders live in
 `@jeswr/pod-access/notify`; the React hook lives in `@jeswr/suite-sdk`.
 
 ## Caller-fetch inbox reader

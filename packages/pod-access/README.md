@@ -568,6 +568,9 @@ with `AbortError` and stops new work. `onTruncated(listed, read)` is called once
 `listPage` whose container holds more eligible children than `maxItems`. `createNotifyFetch({ fetch, pinningFetch? })` exposes
 the same transport for notification-linked foreign resources. It also refuses a final response
 URL different from the requested document if a caller transport ignored manual redirects.
+`createInboxDiscovery({ fetch, webId?, ownStorageRoots? })(webId)` returns `{ inbox, reason?, status? }`
+so an app can tell an unreadable profile (`profile-unreadable`, `network`) from a missing inbox.
+Pass the session `webId` to readers: it partitions the shared ten-minute discovery cache by account.
 
 `createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })`
 discovers the owner's inbox, returning `null` if absent or outside the active storage roots
