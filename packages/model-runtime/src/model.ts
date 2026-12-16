@@ -1339,7 +1339,8 @@ function canLimitMigration(
  * actual partial store, so a field whose alias equals a predicate written earlier in the
  * same build, or an alias list changed after admission, still migrates. Builds with a
  * custom factory keep the full audit. Field guards and the final write-constraint
- * validation always run.
+ * validation always run. Live edits deliberately keep the audit (and its budget) even
+ * when it is a no-op: see the README's "Write costs and limits".
  */
 function freshMigrationNeeded(
   store: Store,
@@ -1354,6 +1355,31 @@ function freshMigrationNeeded(
   if (field)
     return !!field.aliasPredicates?.some((alias) => store.countQuads(iri, alias, null, null));
   return !!owner.aliasTypeIris?.some((alias) => store.countQuads(iri, RDF_TYPE, alias, null));
+}
+
+/**
+ * Whether a request-less (whole-store) canonicalisation can change `store`: only when some
+ * subject carries an alias predicate or alias type of a migration-context owner. Without
+ * one, `migrateAliases` touches nothing (it acts per subject on exactly those terms, and
+ * restores link classes only where it deletes an alias type), so the audit could only fail
+ * on its read budget. Unsafe aliases and a custom factory keep the full audit.
+ */
+function storeMigrationNeeded(
+  store: Store,
+  context: MigrationContext,
+  factory: DataFactory,
+): boolean {
+  if (factory !== N3DataFactory) return true;
+  for (const manifest of [context.manifest, ...context.checkAlso])
+    for (const entity of manifest.entities)
+      for (const node of isCompositeEntity(entity) ? entity.nodes : [entity]) {
+        const types = node.aliasTypeIris ?? [];
+        const predicates = node.fields.flatMap((f) => f.aliasPredicates ?? []);
+        if ([...types, ...predicates].some((alias) => !isSafeAbsoluteIri(alias))) return true;
+        if (types.some((alias) => store.countQuads(null, RDF_TYPE, alias, null))) return true;
+        if (predicates.some((alias) => store.countQuads(null, alias, null, null))) return true;
+      }
+  return false;
 }
 
 /** Commit only a checked migration; a failed check cannot change the live dataset. */
@@ -1733,7 +1759,9 @@ function assembleEntity(
         ...node.fields.flatMap((field) => field.aliasPredicates ?? []),
       ]);
     return serializeTurtle(
-      canonicalizeAliases(store, context, factory),
+      storeMigrationNeeded(store, context, factory)
+        ? canonicalizeAliases(store, context, factory)
+        : new Store([...store.match()]),
       manifest.prefixes,
       aliases,
     );

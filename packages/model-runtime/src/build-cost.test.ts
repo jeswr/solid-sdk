@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Claude Opus 5.5
 import { DataFactory, Parser, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -118,6 +119,71 @@ describe("fresh flat builds", () => {
     // A custom factory keeps the full audit and its budget.
     const custom = model(fields, true, { factory: { ...DataFactory } });
     expect(() => custom.build(ns, { tags, title: "after" })).toThrow(MigrationError);
+  });
+
+  // Review dec16-L5-pr896-A finding 3: serialisation canonicalises the whole store, and
+  // a store with no alias term anywhere has nothing to canonicalise.
+  it("serialises a large built store without a no-op whole-store audit", async () => {
+    const fields = [
+      { ...title, name: "tags", predicate: `${ns}tags`, aliasPredicates: [], collection: "set" },
+      title,
+    ] satisfies ManifestField[];
+    const entry = model(fields);
+    const tags = Array.from({ length: 5100 }, (_, i) => String(i));
+    const turtle = await entry.serialize(ns, { tags, title: "after" });
+    const parsed = new Store(new Parser({ baseIRI: ns }).parse(turtle));
+    expect(parsed.countQuads(ns, `${ns}tags`, null, null)).toBe(5100);
+    expect(entry.parse(ns, parsed)).toMatchObject({ title: "after" });
+    const built = entry.build(ns, { tags, title: "after" });
+    const size = built.size;
+    expect(await entry.storeToTurtle(built)).toBe(turtle);
+    expect(built.size).toBe(size);
+    // One alias term anywhere in the store brings back the full audit and its budget.
+    built.addQuad(
+      DataFactory.namedNode(`${ns}other`),
+      DataFactory.namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"),
+      DataFactory.namedNode(`${ns}Old`),
+    );
+    await expect(async () => entry.storeToTurtle(built)).rejects.toThrow(MigrationError);
+    const aliased = entry.build(ns, { tags, title: "after" });
+    aliased.addQuad(
+      DataFactory.namedNode(`${ns}other`),
+      DataFactory.namedNode(`${ns}legacy`),
+      DataFactory.literal("old"),
+    );
+    await expect(async () => entry.storeToTurtle(aliased)).rejects.toThrow(MigrationError);
+    // A custom factory keeps the full audit and its budget.
+    const custom = model(fields, true, { factory: { ...DataFactory } });
+    await expect(async () => custom.serialize(ns, { tags, title: "after" })).rejects.toThrow(
+      MigrationError,
+    );
+  });
+
+  it("serialises byte for byte as the full audit does when nothing needs migrating", async () => {
+    const fields = [
+      { ...title, name: "tags", predicate: `${ns}tags`, aliasPredicates: [], collection: "set" },
+      title,
+    ] satisfies ManifestField[];
+    const data = { tags: ["b", "a", "c"], title: "after" };
+    const custom = model(fields, true, { factory: { ...DataFactory } });
+    expect(await model(fields).serialize(ns, data)).toBe(await custom.serialize(ns, data));
+  });
+
+  it("still audits a live edit of a large built store (documented limit)", () => {
+    const fields = [
+      { ...title, name: "tags", predicate: `${ns}tags`, aliasPredicates: [], collection: "set" },
+      title,
+    ] satisfies ManifestField[];
+    const entry = model(fields);
+    const tags = Array.from({ length: 5100 }, (_, i) => String(i));
+    const store = entry.build(ns, { tags, title: "after" });
+    const before = [...store];
+    // Live edits keep the migration audit even when it is a no-op (write-cost.test.ts);
+    // a large typed dataset can exhaust its budget. The store is left unchanged.
+    expect(() => Object.assign(new entry.Wrapper(ns, store, DataFactory), { title: "x" })).toThrow(
+      MigrationError,
+    );
+    expect([...store]).toEqual(before);
   });
 
   it("builds a large composite document beside alias owners", () => {
