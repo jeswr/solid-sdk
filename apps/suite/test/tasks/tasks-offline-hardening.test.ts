@@ -398,3 +398,35 @@ it("a landed write is not reported failed when its cached listing cannot be upda
   f.connect(false);
   await expect(f.offline.fetch(folder)).rejects.toThrow("Not available offline");
 });
+
+it("over the storage quota, still saves the replay state and this device's unsent documents (int10 591-F12)", async () => {
+  const f = await setup();
+  const values = new Map<string, string>();
+  let limit = Number.POSITIVE_INFINITY;
+  const storageArea = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (value.length > limit) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      values.set(key, value);
+    },
+    removeItem: (key: string) => {
+      values.delete(key);
+    },
+  };
+  const offline = new TasksOffline({ ...f.offlineOptions, storage: storageArea });
+  const record = () => JSON.parse(values.get(cacheKey) ?? "null");
+  const remote = `${storage}tasks/remote.ttl`;
+  const body = await serialize(createTask(remote, { title: "Big".repeat(2000) }));
+  f.pod.seed(remote, body);
+  await offline.fetch(remote);
+  expect(Object.keys(record().documents)).toEqual([remote]);
+  // A full quota: the cached read no longer fits, the replay state still lands.
+  limit = 1000;
+  offline.confirm(`${storage}tasks/x.ttl`, '"tasks-offline-1"', '"7"');
+  expect(record().validators).toEqual({ [`${storage}tasks/x.ttl\u0000"tasks-offline-1"`]: '"7"' });
+  expect(record().documents).toEqual({});
+  // Nothing fits at all: the save is skipped without throwing.
+  limit = 0;
+  expect(() => offline.markApplied("entry-1")).not.toThrow();
+  expect(record().applied).toEqual([]);
+});
