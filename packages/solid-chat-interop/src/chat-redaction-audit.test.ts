@@ -409,6 +409,44 @@ describe("archive repair follow-ups (sst-y39x, sst-0ruv)", () => {
     expect(progress).toEqual([{ conversation: 1, of: 1 }]);
   });
 
+  // AUTHORED-BY Claude Opus 5.5
+  it("derives replay IDs from the canonical instant of a non-canonical stored timestamp (F13)", async () => {
+    const pod = new AuditPod();
+    const [legacy] = (await seed(pod, "Plain title", [
+      { role: "user", text: `Use ${TOKEN} now`, createdAt: DAY1 },
+    ])) as [string];
+    // Another writer stored the same instant in a different lexical form.
+    const local = "2026-10-24T13:00:00+01:00";
+    const dataset = await parseRdf(pod.text(legacy), "text/turtle", { baseIRI: legacy });
+    const published = [...dataset].find((q) => q.predicate.value.endsWith("#published"));
+    if (!published || published.object.termType !== "Literal") throw new Error("no published");
+    dataset.delete(published);
+    dataset.add(
+      DataFactory.quad(
+        published.subject,
+        published.predicate,
+        DataFactory.literal(local, published.object.datatype),
+      ),
+    );
+    pod.set(legacy, await storeToTurtle(dataset));
+    expect(pod.text(legacy)).toContain(local);
+    expect((await run(pod)).report).toMatchObject({ messagesReplaced: 1, failed: 0 });
+    const replay = `${CHAT}m-${await derivedId("user", "Use [REDACTED TOKEN] now", DAY1)}.ttl`;
+    expect(pod.resources.has(replay)).toBe(true);
+    expect(pod.resources.has(legacy)).toBe(false);
+    // A replay of the original, in either lexical form, adds no duplicate.
+    for (const createdAt of [local, DAY1]) {
+      const saved = await new ChatWriter(pod).save({
+        provider: "claude",
+        conversationId: "thread-1",
+        title: "Plain title",
+        channel: "mcp",
+        messages: [{ role: "user", text: `Use ${TOKEN} now`, createdAt }],
+      });
+      expect(saved).toMatchObject({ saved: 0, skipped: 1 });
+    }
+  });
+
   it("counts two legacy messages that differ only in a secret as merged (F8)", async () => {
     const pod = new AuditPod();
     const urls = await seed(pod, "Plain title", [
