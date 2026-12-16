@@ -440,8 +440,9 @@ What the repair guarantees, and what it does not:
   all messages that is everything but the title. A key split over two tied messages
   redacts both, and everything after them as well. Over-redaction is the price; a surviving fragment is not,
   within the detectors' own limits (adjacent pairs and PEM continuation, see above).
-  `tieRedacted` counts the fields a fresh plan redacts beyond what redacting the conversation
-  in its stored order would, and `onIssue` names each as `tie-redacted` (sst-0ruv N3). Both
+  `tieRedacted` counts the fields whose text in a fresh plan differs from redacting the
+  conversation in its stored order (mostly extra redaction, but a difference need not be),
+  and `onIssue` names each as `tie-redacted` (sst-0ruv N3). Both
   are reported on a dry run, so the owner can review the reach before the real run. A
   resumed plan does not count them again.
   A run of more than 64 messages, or two neighbouring runs with more than 4096 ordered pairs
