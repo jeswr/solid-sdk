@@ -516,9 +516,12 @@ async function actorStorages(webId: string, fetchImpl?: typeof fetch): Promise<s
 /**
  * True iff `content` legitimately belongs to `actor`. When the actor advertises
  * `pim:storage`, the content must be within one of those roots (this covers the
- * split-origin case). Without readable storage, the content must be in the pod the
- * WebID itself lives in: same origin, and on a path-based server (`/<pod>/profile/card`)
- * under `/<pod>/`, so a co-tenant on the same host cannot vote as the actor (int10 615-F9).
+ * split-origin case). Without readable storage, the only pod we infer is the one the
+ * conventional Solid profile layout names: a WebID document at `<pod>/profile/card`
+ * lives in `<pod>/`, so the content must be under that exact container. This holds for
+ * an origin-per-pod server (`/profile/card`), a path-based one (`/alice/profile/card`)
+ * and a nested one (`/pods/alice/profile/card`), so a co-tenant under the same prefix
+ * cannot vote as the actor. Any other WebID layout fails closed (int10 615-F9).
  */
 function contentBelongsToActor(
   content: string,
@@ -528,9 +531,14 @@ function contentBelongsToActor(
   if (storages.length > 0) return isInOwnPods(content, storages);
   if (!sameOrigin(content, actor)) return false;
   const actorUrl = new URL(actor);
-  const [pod, ...rest] = actorUrl.pathname.split("/").filter(Boolean);
-  if (!pod || rest.length === 0 || pod === "profile") return true;
-  return isWithinPod(content, `${actorUrl.origin}/${pod}/`);
+  const segments = actorUrl.pathname.split("/");
+  // ["", ...podPath, "profile", "card"]: the WebID document must be exactly <pod>/profile/card.
+  if (segments.length < 3 || segments.at(-2) !== "profile" || segments.at(-1) !== "card") {
+    return false;
+  }
+  const pod = segments.slice(0, -2).join("/");
+  if (segments.slice(1, -2).some((segment) => segment === "")) return false;
+  return isWithinPod(content, `${actorUrl.origin}${pod}/`);
 }
 
 /** An inbox Offer relevant to aggregation: its sender (actor), object, content. */
