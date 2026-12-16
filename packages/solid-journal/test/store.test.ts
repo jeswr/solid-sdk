@@ -436,3 +436,34 @@ it("refuses an untyped attachment even if cancelling its unread body fails", asy
   expect(cancel).toHaveBeenCalledOnce();
   expect(blob).not.toHaveBeenCalled();
 });
+// sst-6ih2 (C-7): a new photo is confirmed private after the write, and removed if it is not.
+it.each([
+  [true, 0],
+  [false, 1],
+])("confirms an attached photo is private after writing it (response ETag: %s)", async (tagged, left) => {
+  const { storage, store } = fixture();
+  await store.initialize();
+  const create = storage.create.bind(storage);
+  vi.spyOn(storage, "create").mockImplementationOnce(async (...args) => {
+    const made = await create(...args);
+    return tagged ? made : { ...made, etag: null, etagSource: "follow-up" };
+  });
+  vi.mocked(verifyJournalResource).mockRejectedValueOnce(new JournalPrivacyError("shared"));
+  await expect(store.attach(new Blob(["photo"], { type: "image/png" }))).rejects.toThrow("shared");
+  expect(verifyJournalResource).toHaveBeenCalledWith(
+    storage,
+    expect.stringMatching(/\.png$/),
+    owner,
+    undefined,
+  );
+  const listed = await storage.list(store.container);
+  expect(listed.items.filter((item) => item.url.endsWith(".png"))).toHaveLength(left);
+});
+it("keeps the original privacy failure when removing an unconfirmed photo fails", async () => {
+  const { storage, store } = fixture();
+  await store.initialize();
+  vi.spyOn(storage, "delete").mockRejectedValueOnce(new Error("offline"));
+  const failure = new JournalPrivacyError("shared");
+  vi.mocked(verifyJournalResource).mockRejectedValueOnce(failure);
+  await expect(store.attach(new Blob(["photo"], { type: "image/png" }))).rejects.toBe(failure);
+});

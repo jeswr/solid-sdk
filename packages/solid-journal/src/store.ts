@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.5
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -253,6 +254,14 @@ export function createJournalStore(
         contentType: file.type,
       });
       owned(result.url);
+      // Confirm the new photo is private after the write (C-7); remove it, unchanged, if not.
+      try {
+        await verifyJournalResource(storage, result.url, owner, acpDialect);
+      } catch (error) {
+        if (result.etagSource === "response" && result.etag)
+          await storage.delete(result.url, { ifMatch: result.etag }).catch(() => undefined);
+        throw error;
+      }
       return result.url;
     },
     async photo(url) {

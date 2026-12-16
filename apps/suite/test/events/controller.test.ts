@@ -38,6 +38,7 @@ function fixture() {
     notify: vi.fn(),
     registerInTypeIndex: vi.fn(),
     reshare: vi.fn(),
+    unshare: vi.fn(),
   };
   const failure = vi.fn();
   return { repository, failure, controller: new EventsController(repository, failure) };
@@ -280,4 +281,16 @@ it("reshares a supplied invitation before the initial list has returned (sst-9j7
   repository.reshare.mockResolvedValueOnce(event);
   await expect(controller.reshare(event)).resolves.toBe(true);
   expect(repository.reshare).toHaveBeenCalledWith(event);
+});
+it("stops sharing through the repository, queued like reshare (sst-4dzw)", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const draft = { ...event, publication: "draft" as const, etag: '"three"' };
+  repository.unshare.mockResolvedValueOnce(draft);
+  await expect(controller.unshare(event)).resolves.toBe(true);
+  expect(repository.unshare).toHaveBeenCalledWith(event);
+  const error = new Error("refused");
+  repository.unshare.mockRejectedValueOnce(error);
+  await expect(controller.unshare(event)).resolves.toBe(false);
+  expect(failure).toHaveBeenCalledWith(error);
 });

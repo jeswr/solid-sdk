@@ -296,3 +296,28 @@ it("offers the organiser a Share again action for a published invitation only (s
   );
   expect(button()).toBeUndefined();
 });
+it("offers the organiser Stop sharing for a published invitation only (sst-4dzw)", async () => {
+  const unshare = vi.fn().mockResolvedValue(true);
+  context.value = {
+    session: { mode: "solid", fetch: vi.fn(), webId: event.organizer },
+    controller: {
+      repository: { invitees: vi.fn().mockResolvedValue([]) },
+      reshare: vi.fn(),
+      unshare,
+    },
+  };
+  const view = await mount(h(OrganiserDetail, { event, onBack: vi.fn() }));
+  const button = () =>
+    [...view.host.querySelectorAll("button")].find((b) => b.textContent === "Stop sharing");
+  const stop = button();
+  if (!stop) throw new Error("Missing Stop sharing");
+  await click(stop);
+  expect(unshare).toHaveBeenCalledWith(event);
+  unshare.mockResolvedValueOnce(false);
+  await click(stop);
+  expect(unshare).toHaveBeenCalledTimes(2);
+  await view.render(
+    h(OrganiserDetail, { event: { ...event, publication: "draft" }, onBack: vi.fn() }),
+  );
+  expect(button()).toBeUndefined();
+});

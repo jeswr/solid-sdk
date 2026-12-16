@@ -111,11 +111,19 @@ const groupFolder = (overrides: Partial<UnverifiedFolder> = {}): UnverifiedFolde
     {
       url: `${root}groups/a.ttl`,
       inherits: true,
+      etag: '"v1"',
       kind: "group",
       name: "Family",
       members: ["https://bob.example/#me", "https://carol.example/#me"],
     },
-    { url: `${root}groups/b.ttl`, inherits: true, kind: "group", name: "Team", members: [] },
+    {
+      url: `${root}groups/b.ttl`,
+      inherits: true,
+      etag: '"v1"',
+      kind: "group",
+      name: "Team",
+      members: [],
+    },
   ],
   planted: false,
   keepable: true,
@@ -128,6 +136,7 @@ const settingsFolder = (overrides: Partial<UnverifiedFolder> = {}): UnverifiedFo
     {
       url: `${root}settings/group-sharing/state.json`,
       inherits: true,
+      etag: '"v1"',
       kind: "settings",
       family: `${root}groups/family.ttl#this`,
       spaces: [{ group: `${root}groups/family.ttl#this`, urls: [`${root}private/`] }],
@@ -185,7 +194,10 @@ it("shows each changed group and its members, and keeps them only after a confir
   fireEvent.click(within(notice).getByRole("button", { name: "Keep" }));
   fireEvent.click(within(notice).getByRole("button", { name: "Keep files" }));
   await waitFor(() =>
-    expect(directory.verifyFolder).toHaveBeenCalledWith("groups", "keep", groupFolder().documents),
+    expect(directory.verifyFolder).toHaveBeenCalledWith("groups", "keep", groupFolder().documents, {
+      [`${root}groups/a.ttl`]: '"v1"',
+      [`${root}groups/b.ttl`]: '"v1"',
+    }),
   );
   await waitFor(() =>
     expect(screen.queryByRole("region", { name: "Group files changed" })).toBeNull(),
@@ -253,9 +265,12 @@ it("warns that removing groups ends their shares, and shows the settings' Family
     }),
   );
   await waitFor(() =>
-    expect(directory.verifyFolder).toHaveBeenCalledWith("groups", "discard", [
-      `${root}groups/a.ttl`,
-    ]),
+    expect(directory.verifyFolder).toHaveBeenCalledWith(
+      "groups",
+      "discard",
+      [`${root}groups/a.ttl`],
+      expect.any(Object),
+    ),
   );
   expect(directory.verifyFolder).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Group files removed."));
@@ -266,8 +281,15 @@ it("offers only removal for planted or unkeepable files, and focuses a failure",
     groupFolder({
       documents: [`${root}groups/a.ttl`, `${root}groups/b.ttl`, `${root}groups/c.ttl`],
       contents: [
-        { url: `${root}groups/a.ttl`, inherits: true, kind: "unreadable" },
-        { url: `${root}groups/b.ttl`, inherits: false, kind: "group", name: "", members: [] },
+        { url: `${root}groups/a.ttl`, inherits: true, etag: '"v1"', kind: "unreadable" },
+        {
+          url: `${root}groups/b.ttl`,
+          inherits: false,
+          etag: '"v1"',
+          kind: "group",
+          name: "",
+          members: [],
+        },
       ],
       keepable: false,
     }),
@@ -276,6 +298,7 @@ it("offers only removal for planted or unkeepable files, and focuses a failure",
         {
           url: `${root}settings/group-sharing/state.json`,
           inherits: true,
+          etag: '"v1"',
           kind: "settings",
           family: `${root}groups/unknown.ttl#this`,
           spaces: [],
@@ -325,6 +348,7 @@ it("names the group each stored space is for, never calling another group's the 
         {
           url: `${root}settings/group-sharing/state.json`,
           inherits: true,
+          etag: '"v1"',
           kind: "settings",
           family,
           spaces: [
@@ -367,6 +391,7 @@ it("shows only the error when the decision succeeds but the refresh after it fai
     "settings",
     "discard",
     settingsFolder().documents,
+    expect.any(Object),
   );
   await waitFor(() => expect(document.activeElement).toBe(alert));
   expect(screen.queryByText("Group settings removed.")).toBeNull();
@@ -379,6 +404,7 @@ it("keeps settings that list no spaces, and has no Family group", async () => {
         {
           url: `${root}settings/group-sharing/state.json`,
           inherits: true,
+          etag: '"v1"',
           kind: "settings",
           family: null,
           spaces: [],
@@ -400,6 +426,7 @@ it("keeps settings that list no spaces, and has no Family group", async () => {
       "settings",
       "keep",
       settingsFolder().documents,
+      Object.fromEntries(settingsFolder().contents.map((c) => [c.url, '"v1"'])),
     ),
   );
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Group settings kept."));

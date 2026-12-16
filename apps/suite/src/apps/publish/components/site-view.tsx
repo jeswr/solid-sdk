@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 "use client";
 import {
@@ -162,7 +163,7 @@ export function SiteDialog({
           <DialogTitle>{site ? "Site settings" : "Create a site"}</DialogTitle>
           <DialogDescription>
             {site
-              ? "Settings apply to your published pages when saved."
+              ? "Saved settings reach your public site when you choose Update public site."
               : "Choose a name and a style. Your new site starts private."}
           </DialogDescription>
         </DialogHeader>
@@ -209,7 +210,8 @@ export function SiteView({
   pages: StoredPage[];
   openPage: (url: string) => void;
 }) {
-  const { workspace, repository } = usePublish();
+  const { workspace, repository, snapshot } = usePublish();
+  const outdated = snapshot.outdated.includes(site.url);
   const [settings, showSettings] = useState(false);
   const [filter, setFilter] = useState<"all" | "draft" | "published">("all");
   const navigationPages = pages.filter((page) => page.data.kind === "page");
@@ -271,6 +273,20 @@ export function SiteView({
         <div className="pub-published-banner">
           <span className="pub-status">Public site</span>
           <PublicLink url={new URL("index.html", repository.publicUrl(site)).href} />
+          {outdated && (
+            <p className="pub-muted pub-outdated" role="status">
+              Your saved settings or page order aren't on the public site yet.
+            </p>
+          )}
+          <RequiresOnline>
+            <Button
+              size="sm"
+              variant={outdated ? "default" : "outline"}
+              onClick={() => void workspace.updatePublic(site.url)}
+            >
+              Update public site
+            </Button>
+          </RequiresOnline>
         </div>
       ) : (
         <p className="pub-notice">

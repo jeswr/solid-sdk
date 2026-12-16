@@ -6,12 +6,16 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { SiteView } from "../src/apps/publish/components/site-view";
 
-const seam = vi.hoisted(() => ({ reorder: vi.fn() }));
+const seam = vi.hoisted(() => ({
+  reorder: vi.fn(),
+  updatePublic: vi.fn(),
+  outdated: [] as string[],
+}));
 vi.mock("../src/apps/publish/state/publish-context", () => ({
   usePublish: () => ({
-    workspace: { reorder: seam.reorder },
-    repository: {},
-    snapshot: { sites: [] },
+    workspace: { reorder: seam.reorder, updatePublic: seam.updatePublic },
+    repository: { publicUrl: () => "https://pod.example/public/sites/site/" },
+    snapshot: { sites: [], outdated: seam.outdated },
     session: { displayName: "Writer" },
   }),
 }));
@@ -66,6 +70,47 @@ it("moves only pages and disables the first/last page controls despite interleav
     await act(async () => button("Move Item 1 down")?.click());
     expect(seam.reorder).toHaveBeenCalledWith(site.url, [pages[3]?.url, pages[1]?.url]);
     expect(button("Move Item 0 up")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+// sst-1ngc: settings and order reach the public site only through an explicit update.
+it.each([
+  [false, null],
+  [true, "aren't on the public site yet"],
+])("offers Update public site on a public site (outdated: %s)", async (outdated, notice) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const at = new Date();
+  const site: StoredSite = {
+    url: "https://pod.example/publish/site/site.ttl",
+    etag: '"1"',
+    data: {
+      name: "Site",
+      description: "",
+      author: "Writer",
+      theme: "paper",
+      inLanguage: "en",
+      created: at,
+      modified: at,
+      publicUrl: "https://pod.example/public/sites/site/",
+    },
+  };
+  seam.outdated.splice(0, seam.outdated.length, ...(outdated ? [site.url] : []));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<SiteView site={site} pages={[]} openPage={() => {}} />));
+    const status = host.querySelector(".pub-outdated");
+    if (notice) expect(status?.textContent).toContain(notice);
+    else expect(status).toBeNull();
+    const update = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "Update public site",
+    );
+    await act(async () => update?.click());
+    expect(seam.updatePublic).toHaveBeenLastCalledWith(site.url);
   } finally {
     await act(async () => root.unmount());
     host.remove();

@@ -11,6 +11,8 @@ import {
   guestListAvailable,
   type Invitation,
   PublicationError,
+  RepliesClosedError,
+  UnshareError,
 } from "../src/index.js";
 import { eventData, harness, OWNER, ROOT } from "./harness.js";
 
@@ -360,6 +362,49 @@ it("a cancelling update closes replies again after its write, so an overlapping 
   // The invitation itself stays readable by link holders.
   expect(new Set(publicModes(await aclPolicy(storage, published.url)))).toEqual(new Set(["read"]));
 });
+// sst-9j7g: narrowing precedes the conditional write. A lost race leaves replies closed while the
+// stored invitation is still scheduled; the error says so, and an explicit reshare reopens them.
+it("reports replies closed by a cancelling edit that lost a race, and reshare reopens them", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "lost");
+  const replies = new URL("rsvps/", published.url).href;
+  const write = storage.write.bind(storage);
+  const conflict = new StorageError("precondition-failed", {
+    url: published.url,
+    method: "PUT",
+    status: 412,
+  });
+  storage.write = async (url, ...rest) => {
+    if (url === published.url) throw conflict;
+    return write(url, ...rest);
+  };
+  const failure = await repository
+    .update(published, { ...published, eventStatus: EVENT_STATUS.cancelled })
+    .catch((error: unknown) => error);
+  storage.write = write;
+  expect(failure).toBeInstanceOf(RepliesClosedError);
+  expect((failure as Error).cause).toBe(conflict);
+  expect((failure as Error).message).toContain("share it again");
+  expect(publicModes(await aclPolicy(storage, replies))).toEqual([]);
+  const [stored] = await repository.list();
+  expect(stored?.eventStatus).toBe(EVENT_STATUS.scheduled);
+  await repository.reshare(stored as Invitation);
+  expect(publicModes(await aclPolicy(storage, replies))).toEqual(["append"]);
+});
+it("passes through a failed write that narrowed nothing", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "plain");
+  const write = storage.write.bind(storage);
+  const failure = new Error("offline");
+  storage.write = async (url, ...rest) => {
+    if (url === published.url) throw failure;
+    return write(url, ...rest);
+  };
+  await expect(repository.update(published, { ...published, name: "Renamed" })).rejects.toBe(
+    failure,
+  );
+  storage.write = write;
+});
 it("does not touch reply access again when an edit keeps a published invitation scheduled", async () => {
   const { repository, storage } = harness();
   const published = await repository.create(eventData(), [], "steady");
@@ -686,4 +731,82 @@ it.each([
     publication: "published",
   });
   if (failure === "extra RDF") expect(entities.Event.parse(`${url}.other`, dataset)).toBeDefined();
+});
+
+// sst-4dzw: an organiser can stop sharing a published invitation after creation.
+it("stops sharing: withdraws the audience, records a private draft, and can publish again", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "unshare");
+  const replies = new URL("rsvps/", published.url).href;
+  expect(publicGrants(await aclPolicy(storage, published.url))).not.toEqual([]);
+  const draft = await repository.unshare(published);
+  expect(draft.publication).toBe("draft");
+  expect(await stateOf(storage, published.url)).toBe("draft");
+  expect(publicGrants(await aclPolicy(storage, published.url))).toEqual([]);
+  expect(publicModes(await aclPolicy(storage, replies))).toEqual([]);
+  const again = await repository.update(draft, { ...draft, publication: "published" });
+  expect(again.publication).toBe("published");
+  expect(publicModes(await aclPolicy(storage, replies))).toEqual(["append"]);
+});
+it("stops sharing only from the stored, published, organiser's invitation", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "guard");
+  const writes = writesTo(storage, "");
+  await expect(repository.unshare({ ...published, organizer: CLEO })).rejects.toThrow(
+    "Only the organiser",
+  );
+  await expect(repository.unshare({ ...published, etag: null })).rejects.toThrow(
+    "A version is required",
+  );
+  await expect(repository.unshare({ ...published, etag: '"stale"' })).rejects.toMatchObject({
+    code: "precondition-failed",
+  });
+  expect(writes).toEqual([]);
+  const draft = await repository.create({ ...eventData(), publication: "draft" }, [], "private");
+  await expect(repository.unshare(draft)).rejects.toThrow("isn't shared");
+});
+it("refuses to unshare an invitation whose stored organiser is someone else", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "owned");
+  const other = `${ROOT}someone#me`;
+  const written = await storage.write(
+    published.url,
+    await entities.Event.serialize(published.url, { ...published, organizer: other }),
+    { contentType: "text/turtle", ifMatch: published.etag as string },
+  );
+  await expect(repository.unshare({ ...published, etag: written.etag })).rejects.toThrow(
+    "Only the organiser",
+  );
+});
+it("reports an unconfirmed withdrawal without writing the invitation", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "stuck");
+  const writes = writesTo(storage, "/events/stuck/index.ttl");
+  const restore = breakAccessAt(storage, "stuck", true);
+  const failure = await repository.unshare(published).catch((error: unknown) => error);
+  restore();
+  expect(failure).toBeInstanceOf(UnshareError);
+  expect((failure as UnshareError).sharingWithdrawn).toBe(false);
+  expect(writes).toEqual([]);
+  expect(await stateOf(storage, published.url)).toBe("published");
+});
+it("says sharing was withdrawn when the draft state cannot be written, and Share again repairs it", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "racy");
+  const write = storage.write.bind(storage);
+  storage.write = async (url, ...rest) => {
+    if (url === published.url)
+      throw new StorageError("precondition-failed", { url, method: "PUT", status: 412 });
+    return write(url, ...rest);
+  };
+  const failure = await repository.unshare(published).catch((error: unknown) => error);
+  storage.write = write;
+  expect(failure).toBeInstanceOf(UnshareError);
+  expect((failure as UnshareError).sharingWithdrawn).toBe(true);
+  expect((failure as Error).message).toContain("nobody else can open");
+  expect(publicGrants(await aclPolicy(storage, published.url))).toEqual([]);
+  const [stored] = await repository.list();
+  expect(stored?.publication).toBe("published");
+  await repository.reshare(stored as Invitation);
+  expect(publicGrants(await aclPolicy(storage, published.url))).not.toEqual([]);
 });
