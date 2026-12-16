@@ -873,6 +873,7 @@ describe("mobile CI triggers (sst-fe8d)", () => {
       "apps/mobile/**",
       "packages/suite-native/**",
       "packages/pod-auth/**",
+      "apps/suite/package.json",
       "apps/suite/scripts/build-native.mjs",
       "apps/suite/scripts/stage-native.mjs",
       "apps/suite/scripts/check-native.mjs",
