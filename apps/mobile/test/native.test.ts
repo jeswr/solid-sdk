@@ -859,6 +859,51 @@ describe("mobile CI emulator guardrails", () => {
   });
 });
 
+// AUTHORED-BY Claude Opus 5.5
+describe("mobile CI triggers (sst-fe8d)", () => {
+  const paths = (workflow: string, event: string) =>
+    workflow
+      .match(new RegExp(`^ {2}${event}:\\n[\\s\\S]*?(?=^ {2}\\w)`, "m"))?.[0]
+      .match(/^ {6}- "([^"]+)"$/gm)
+      ?.map((line) => line.trim().slice(3, -1)) ?? [];
+
+  test("native export inputs start the real-suite emulator run on pull requests", () => {
+    const pr = paths(read("../../.github/workflows/mobile-real-suite.yml"), "pull_request");
+    for (const path of [
+      "apps/mobile/**",
+      "packages/suite-native/**",
+      "packages/pod-auth/**",
+      "apps/suite/scripts/build-native.mjs",
+      "apps/suite/scripts/stage-native.mjs",
+      "apps/suite/scripts/check-native.mjs",
+      "apps/suite/scripts/csp-hashes.mjs",
+      "apps/suite/src/lib/native/**",
+      ".github/workflows/mobile-real-suite.yml",
+    ])
+      expect(pr).toContain(path);
+    // Focused: an ordinary suite change waits for main or manual dispatch.
+    expect(pr).not.toContain("apps/suite/**");
+    expect(pr).not.toContain("pnpm-lock.yaml");
+  });
+
+  test("a csp-hashes change starts the mobile workflow and its native jobs", () => {
+    const workflow = read("../../.github/workflows/mobile.yml");
+    for (const event of ["pull_request", "push"])
+      expect(paths(workflow, event)).toContain("apps/suite/scripts/csp-hashes.mjs");
+    const scope = workflow.match(/^ {2}scope:\n[\s\S]*?(?=^ {2}android:)/m)?.[0] ?? "";
+    const runDiff = scope.slice(scope.lastIndexOf("git diff --quiet"));
+    expect(runDiff.slice(0, runDiff.indexOf("; then"))).toContain(
+      "apps/suite/scripts/csp-hashes.mjs",
+    );
+  });
+
+  test("runs the Android JVM unit tests through Gradle", () => {
+    const workflow = read("../../.github/workflows/mobile.yml");
+    const android = workflow.match(/^ {2}android:\n[\s\S]*?(?=^ {2}android-e2e:)/m)?.[0] ?? "";
+    expect(android).toMatch(/\.\/gradlew [^\n]*\btestDebugUnitTest\b/);
+  });
+});
+
 describe("mobile CI iOS fixture guardrails", () => {
   const workflow = read("../../.github/workflows/mobile.yml");
   const job = workflow.match(/^ {2}ios-e2e:\n[\s\S]*?(?=^ {2}[\w-]+:|$(?![\s\S]))/m)?.[0] ?? "";
@@ -918,8 +963,14 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(job).toContain("version >= (16,)");
     expect(job).toContain("['simctl', 'bootstatus', udid, '-b']");
     expect(job).toContain("timeout: 240000");
-    expect(job).toContain("timeout-minutes: 6");
+    expect(job).toContain("timeout-minutes: 9");
     expect(job.indexOf("bootstatus")).toBeLessThan(job.indexOf("run sync:ios"));
+    // sst-3090: Safari's first launch happens before the fixture test, and never fails the step.
+    const warm = job.indexOf("['simctl', 'launch', udid, 'com.apple.mobilesafari']");
+    expect(warm).toBeGreaterThan(job.indexOf("bootstatus"));
+    expect(warm).toBeLessThan(job.indexOf("run sync:ios"));
+    expect(job).toContain("['simctl', 'terminate', udid, 'com.apple.mobilesafari']");
+    expect(job).toContain("Safari warm-up skipped");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
     expect(job).toContain("TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}");
   });

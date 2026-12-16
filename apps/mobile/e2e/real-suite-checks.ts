@@ -167,7 +167,7 @@ export function checkShareSlices(
 }
 
 /** MOB-07 seven, MOB-P3c/MOB-07b six and the external PDF viewer. */
-export const REAL_SUITE_STEPS = 14;
+export const REAL_SUITE_STEPS = 17;
 
 export interface ShareObservation {
   path: string;
@@ -189,7 +189,7 @@ export function checkShare(observed: ShareObservation, expected: string): string
 // URLs in Android, WebView and Capacitor output. Queries and fragments can carry OAuth codes,
 // state or challenges, and userinfo can carry credentials: those parts are cut, the rest kept.
 const LOG_URL =
-  /\b(?:https?|wss?|org\.jeswr\.suite|content|file|intent|capacitor):\/\/?[^\s"'<>]*/gi;
+  /\b(?:https?|wss?|org\.jeswr\.suite(?:\.link)?|content|file|intent|capacitor):\/\/?[^\s"'<>]*/gi;
 const LOG_UUID = /[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/gi;
 const SENSITIVE_LINE =
   /(?:authorization|dpop|token|password|secret|cookie|code=|state=|@example\.com|eyJ[a-zA-Z0-9_-]*\.)/i;
@@ -232,4 +232,78 @@ export function reportStatus(steps: readonly { status: string }[]): "passed" | "
   return steps.length === REAL_SUITE_STEPS && steps.every((step) => step.status === "passed")
     ? "passed"
     : "failed";
+}
+
+// AUTHORED-BY Claude Opus 5.5
+/** DeepLink.SCHEME and DeepLink.HOST in the Android shell (sst-gths). */
+export const DEEP_LINK_PREFIX = "org.jeswr.suite.link://open";
+
+const PCHAR = "(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})";
+const DEEP_LINK = new RegExp(
+  `^org\\.jeswr\\.suite\\.link://open((?:/${PCHAR}*)*)(?:\\?((?:${PCHAR}|[/?])*))?$`,
+);
+
+/**
+ * Mirror of DeepLink.path: the path (and query) a deep link opens at the app origin, or null.
+ * Both run test/vectors/deep-links.json, so the driver's expectations match the shell.
+ */
+export function deepLinkPath(link: string): string | null {
+  if (!link || link.length > 2048 || /[^\x21-\x7e]|\\/.test(link)) return null;
+  // The scheme is case-insensitive; the "open" authority is compared exactly, as in Java.
+  const match = DEEP_LINK.exec(link.replace(/^[^:]*/, (scheme) => scheme.toLowerCase()));
+  if (!match) return null;
+  const path = match[1] || "/";
+  if (path.startsWith("//") || /%2f|%5c|%00|%2e/i.test(path)) return null;
+  if (path.split("/").some((segment) => segment === "." || segment === "..")) return null;
+  return match[2] === undefined ? path : `${path}?${match[2]}`;
+}
+
+/** An implicit VIEW intent for a deep link, resolved through MainActivity's intent filter. */
+export function viewIntent(link: string): string[] {
+  if (!/^org\.jeswr\.suite\.link:[\x21-\x7e]*$/.test(link))
+    throw new Error("Expected a printable org.jeswr.suite.link URI");
+  return [
+    "am",
+    "start",
+    "-W",
+    "-a",
+    "android.intent.action.VIEW",
+    "-c",
+    "android.intent.category.BROWSABLE",
+    "-d",
+    link,
+    "org.jeswr.suite",
+  ];
+}
+
+/**
+ * The intent a notification tap sends (SuitePushService.post, PushRenewalReminder): explicit
+ * MainActivity, CLEAR_TOP | SINGLE_TOP, a suite-push: data URI and the routing extras.
+ */
+export function pushTapIntent(
+  tap: { registration: string; topic: number } | { renewal: true },
+): string[] {
+  const extras =
+    "renewal" in tap
+      ? ["--ez", "suitePushRenewal", "true"]
+      : [
+          "--es",
+          "suitePushRegistration",
+          tap.registration,
+          "--ei",
+          "suitePushTopic",
+          String(tap.topic),
+        ];
+  return [
+    "am",
+    "start",
+    "-W",
+    "-n",
+    "org.jeswr.suite/.MainActivity",
+    "-f",
+    "0x24000000",
+    "-d",
+    "renewal" in tap ? "suite-push:renewal" : "suite-push:suite-generic",
+    ...extras,
+  ];
 }

@@ -9,6 +9,7 @@ import { CAPABILITIES } from "../e2e/checks.ts";
 import {
   attachmentFor,
   exportAttachments,
+  isLaunchTimeout,
   readAttachments,
   readDebugAttachments,
   runIOS,
@@ -240,11 +241,20 @@ describe("iOS host driver verdict and cleanup", () => {
   const destination = "platform=iOS Simulator,id=11111111-1111-1111-1111-111111111111";
   async function scenario({
     xcodeFails = false,
+    launchTimeouts = 0,
     vacuous = false,
     missing = false,
     cleanupFails = false,
     debug = false,
+  }: {
+    xcodeFails?: boolean;
+    launchTimeouts?: number;
+    vacuous?: boolean;
+    missing?: boolean;
+    cleanupFails?: boolean;
+    debug?: boolean;
   } = {}) {
+    let launches = 0;
     const close = vi.fn(async () => {
       if (cleanupFails) throw new Error("close failed");
       return [];
@@ -257,6 +267,12 @@ describe("iOS host driver verdict and cleanup", () => {
           "-only-testing:AppUITests/FixtureTests/testFixtureAndForeignNavigation",
         );
         expect(args).toContain("Debug");
+        if (launches++ < launchTimeouts)
+          throw Object.assign(new Error("Command failed: xcodebuild test"), {
+            stdout:
+              "FixtureTests.swift:125: error: -[AppUITests.FixtureTests testFixtureAndForeignNavigation] : Failed to launch org.jeswr.suite: Timed out attempting to launch app.",
+            stderr: "",
+          });
         if (xcodeFails) throw new Error("XCTest failed");
         return output("XCTest passed");
       }
@@ -302,6 +318,45 @@ describe("iOS host driver verdict and cleanup", () => {
     expect(run.mock.calls).toHaveLength(2);
     expect(report.status).toBe("failed");
     expect(report).toHaveProperty("error", expect.stringContaining("XCTest failed"));
+  });
+  // AUTHORED-BY Claude Opus 5.5
+  test("retries once, on a fresh result bundle, only after an app launch timeout (sst-3090)", async () => {
+    const once = await scenario({ launchTimeouts: 1 });
+    expect(once.report.status).toBe("passed");
+    expect(once.report).toHaveProperty("launchRetry", {
+      reason: "app launch timed out",
+      attempt: 1,
+    });
+    expect(once.report).not.toHaveProperty("xcodebuildError");
+    const builds = once.run.mock.calls.filter(([binary]) => binary === "xcodebuild");
+    expect(builds).toHaveLength(2);
+    const twice = await scenario({ launchTimeouts: 2 });
+    expect(twice.report.status).toBe("failed");
+    expect(twice.run.mock.calls.filter(([binary]) => binary === "xcodebuild")).toHaveLength(2);
+    expect(twice.report).toHaveProperty("xcodebuildError", expect.stringContaining("xcodebuild"));
+    // An ordinary test failure is a verdict and never reruns.
+    const failed = await scenario({ xcodeFails: true });
+    expect(failed.run.mock.calls.filter(([binary]) => binary === "xcodebuild")).toHaveLength(1);
+    expect(failed.report).not.toHaveProperty("launchRetry");
+  });
+  test("recognises only XCUITest's own launch timeout", () => {
+    expect(
+      isLaunchTimeout({
+        stdout: "error: Failed to activate org.jeswr.suite: Timed out attempting to launch app.",
+      }),
+    ).toBe(true);
+    expect(
+      isLaunchTimeout(
+        new Error("Failed to launch org.jeswr.suite: Timed out attempting to launch app."),
+      ),
+    ).toBe(true);
+    for (const other of [
+      new Error("XCTest failed"),
+      { stdout: "Failed to launch com.other.app: Timed out attempting to launch app." },
+      { stdout: "Timed out waiting for the fixture result" },
+      undefined,
+    ])
+      expect(isLaunchTimeout(other)).toBe(false);
   });
   test("reports the XCTest failure, not only the missing evidence it caused", async () => {
     const { report } = await scenario({ xcodeFails: true, missing: true, debug: true });

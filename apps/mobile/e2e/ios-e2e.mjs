@@ -166,6 +166,17 @@ export async function readAttachments(directory, names = attachmentNames) {
 const DIAGNOSTIC =
   /error:|\*\* (BUILD|TEST)|Test Case .* failed|XCTAssert|Failing tests|Testing failed|timed out/i;
 
+/**
+ * XCUITest's own launch or activation timeout (`Failed to launch <app>: Timed out attempting to
+ * launch app.`), seen when a freshly booted simulator is still busy. Only that message counts.
+ */
+export function isLaunchTimeout(error) {
+  const text = `${error?.stdout ?? ""}\n${error?.stderr ?? ""}\n${error ?? ""}`;
+  return /Failed to (?:launch|activate) org\.jeswr\.suite: Timed out attempting to launch app/.test(
+    text,
+  );
+}
+
 /** The CI log cannot rely on downloaded artifacts, so failures print the decisive xcodebuild lines. */
 export function xcodebuildDiagnostics(log, tail = 80) {
   const lines = log.split("\n");
@@ -248,39 +259,50 @@ export async function runIOS({
     const ports = fixturePorts(process.env.E2E_PORT, process.env.E2E_IFRAME_PORT);
     fixture = await startServer(ports);
     report.origins = { suite: fixture.suiteOrigin, foreign: fixture.foreignOrigin };
+    const xcodebuildArgs = [
+      "test",
+      "-project",
+      "App.xcodeproj",
+      "-scheme",
+      "App",
+      "-configuration",
+      "Debug",
+      "-sdk",
+      "iphonesimulator",
+      "-destination",
+      destination,
+      "-parallel-testing-enabled",
+      "NO",
+      "-only-testing:AppUITests/FixtureTests/testFixtureAndForeignNavigation",
+      "-resultBundlePath",
+      bundle,
+      "CODE_SIGNING_ALLOWED=NO",
+    ];
     let testError;
-    try {
-      const output = await run(
-        "xcodebuild",
-        [
-          "test",
-          "-project",
-          "App.xcodeproj",
-          "-scheme",
-          "App",
-          "-configuration",
-          "Debug",
-          "-sdk",
-          "iphonesimulator",
-          "-destination",
-          destination,
-          "-parallel-testing-enabled",
-          "NO",
-          "-only-testing:AppUITests/FixtureTests/testFixtureAndForeignNavigation",
-          "-resultBundlePath",
-          bundle,
-          "CODE_SIGNING_ALLOWED=NO",
-        ],
-        25 * 60 * 1000,
-      );
-      await writeFile(join(artifacts, "xcodebuild-ios.log"), `${output.stdout}\n${output.stderr}`);
-    } catch (error) {
-      testError = error;
-      report.xcodebuildError = String(error);
-      await writeFile(
-        join(artifacts, "xcodebuild-ios.log"),
-        `${error.stdout ?? ""}\n${error.stderr ?? ""}\n${error}`,
-      );
+    // A simulator that cannot launch or reactivate the app in time (Safari's first launch on a
+    // fresh simulator) is an infrastructure failure, not a verdict: run the test once more on a
+    // new result bundle. Any other failure, including a test assertion, is final (sst-3090).
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      testError = undefined;
+      delete report.xcodebuildError;
+      try {
+        const output = await run("xcodebuild", xcodebuildArgs, 25 * 60 * 1000);
+        await writeFile(
+          join(artifacts, "xcodebuild-ios.log"),
+          `${output.stdout}\n${output.stderr}`,
+        );
+      } catch (error) {
+        testError = error;
+        report.xcodebuildError = String(error);
+        await writeFile(
+          join(artifacts, "xcodebuild-ios.log"),
+          `${error.stdout ?? ""}\n${error.stderr ?? ""}\n${error}`,
+        );
+      }
+      if (!testError || attempt === 2 || !isLaunchTimeout(testError)) break;
+      report.launchRetry = { reason: "app launch timed out", attempt };
+      await rm(bundle, { recursive: true, force: true });
+      await rm(attachments, { recursive: true, force: true });
     }
     // Export even on a failed XCTest run so any available fixture evidence is preserved.
     let evidence;

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, test } from "vitest";
 import { addCsp } from "../../suite/scripts/csp-hashes.mjs";
@@ -21,6 +22,8 @@ import {
   type ProbeConfig,
   type ProbeResult,
   probeExpression,
+  SHARE_OUTCOME_TAG,
+  shareOutcomes,
 } from "../e2e/bundled-checks.ts";
 import { refusedStreamIntent, senderIntent } from "../e2e/real-suite-checks.ts";
 
@@ -494,6 +497,36 @@ describe("hostile shares (MOB-07b)", () => {
     expect(nativeShareName("a\u0000b\nc")).toBe("a_b_c");
     expect(nativeShareName(" ...")).toBe("shared-file");
     expect(nativeShareName("x".repeat(300))).toHaveLength(255);
+    // Java's \s and trim() see ASCII spaces only; the same vectors are in ShareStoreTest.java.
+    expect(nativeShareName(" . a b  ")).toBe("a b");
+    expect(nativeShareName("\u00a0name\u00a0")).toBe("\u00a0name\u00a0");
+    expect(nativeShareName(".\u2028x\ufeff")).toBe("\u2028x\ufeff");
+    expect(nativeShareName("\t.x\n")).toBe("_.x_");
+  });
+
+  test("counts the receiver's debug outcome lines by tag (sst-tp82 L6)", () => {
+    const log = [
+      "--------- beginning of main",
+      "12-16 10:00:00.000  1234  1250 I SuiteShareReceiver: share refused",
+      "I/SuiteShareReceiver( 1234): share refused\r",
+      "12-16 10:00:01.000  1234  1250 I SuiteShareReceiver: share stored",
+      "12-16 10:00:01.000  1234  1250 I OtherTag: share refused",
+      "12-16 10:00:01.000  1234  1250 I SuiteShareReceiver: share refused later",
+    ].join("\n");
+    expect(shareOutcomes(log)).toEqual({ refused: 2, stored: 1 });
+    expect(shareOutcomes("")).toEqual({ refused: 0, stored: 0 });
+    expect(SHARE_OUTCOME_TAG).toBe("SuiteShareReceiver");
+    const source = readFileSync(
+      new URL(
+        "../android/app/src/main/java/org/jeswr/suite/ShareReceiverActivity.java",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain(`OUTCOME_TAG = "${SHARE_OUTCOME_TAG}"`);
+    expect(source).toContain(
+      'if (BuildConfig.DEBUG) Log.i(OUTCOME_TAG, ok ? "share stored" : "share refused");',
+    );
   });
   const batch = "0123abcd-0000-4000-8000-0123456789ab";
   const staged = {

@@ -24,6 +24,8 @@ import {
   nativeFileUrl,
   OBSERVATION_MS,
   probeExpression,
+  SHARE_OUTCOME_TAG,
+  shareOutcomes,
 } from "./bundled-checks.ts";
 import { parseDevtoolsSockets, quoteAndroidShell } from "./checks.ts";
 import { androidViewerReceipt, checkPdfHandoff, PDF_NAME } from "./pdf-handoff.mjs";
@@ -32,8 +34,11 @@ import {
   checkPrivateRead,
   checkShare,
   checkShareSlices,
+  DEEP_LINK_PREFIX,
+  deepLinkPath,
   ORIGIN,
   PRIVATE_BODY,
+  pushTapIntent,
   redactLogcat,
   refusedStreamIntent,
   reportStatus,
@@ -42,6 +47,7 @@ import {
   senderIntent,
   sendIntent,
   serverExitLabel,
+  viewIntent,
 } from "./real-suite-checks.ts";
 
 const execute = promisify(execFile);
@@ -982,7 +988,14 @@ async function trustedRun(tlsDir) {
         sentinels[3],
       ),
     );
-    // The receiver copies on one thread, so this control lands after every refused request.
+    // The debug receiver logs one fixed outcome line per handled share (sendFromSender cleared the
+    // log first). Waiting for all four makes the check deterministic: no refused request is still
+    // in flight when the inbox is read, and a stored one fails here by count (sst-tp82 L6).
+    const outcomes = await poll("an outcome for every refused share", async () => {
+      const counted = shareOutcomes(await shell("logcat", "-d", "-s", `${SHARE_OUTCOME_TAG}:I`));
+      return counted.refused + counted.stored >= sentinels.length && counted;
+    });
+    assert.deepEqual(outcomes, { refused: sentinels.length, stored: 0 });
     const control = `MOB-07b control ${tag}`;
     await shell(...sendIntent(control));
     await poll("control share in the inbox", async () => {
@@ -991,8 +1004,6 @@ async function trustedRun(tlsDir) {
         Array.isArray(batches) && batches.some((b) => b.items?.some((i) => i.text === control))
       );
     });
-    // A late refused batch would show up within the same observation window.
-    await delay(OBSERVATION_MS);
     const failures = checkRefusedShares(await app.evaluate(PENDING), control, sentinels);
     report.refusedShares = { failures };
     await assertShare(control);
@@ -1002,6 +1013,143 @@ async function trustedRun(tlsDir) {
     return {
       refused: ["ungranted provider", "file://", "own provider", "other user"],
       control: true,
+    };
+  }
+  // AUTHORED-BY Claude Opus 5.5
+  const drivePreviewPath = () => `/drive/p/${Buffer.from(seed.resource).toString("base64url")}`;
+  /**
+   * sst-gths: a warm VIEW intent (implicit, through MainActivity's org.jeswr.suite.link filter)
+   * opens its path in the running WebView. Hostile links whose host still matches the filter are
+   * sent first and must open nothing; the control link follows through the same main-thread
+   * onNewIntent queue (`am start -W` returns once each is delivered), so once the control lands,
+   * the path trail since the reset may hold only the starting folder and the control. A link to another host must not
+   * resolve to the app at all.
+   */
+  async function warmDeepLinkScenario() {
+    const path = drivePreviewPath();
+    await navigate("/drive/my/");
+    await app.evaluate(`(sessionStorage.removeItem("__mob07bTrail"), true)`);
+    const hostile = [
+      "org.jeswr.suite.link://open//127.0.0.1:8443/",
+      "org.jeswr.suite.link://user@open/signin",
+      "org.jeswr.suite.link://open/drive/%2e%2e/signin",
+      "org.jeswr.suite.link://open/signin#x",
+    ];
+    for (const link of hostile) {
+      assert.equal(deepLinkPath(link), null);
+      await shell(...viewIntent(link));
+    }
+    await assert.rejects(shell(...viewIntent(`org.jeswr.suite.link://evil.example${path}`)));
+    const link = `${DEEP_LINK_PREFIX}${path}`;
+    assert.equal(deepLinkPath(link), path);
+    await shell(...viewIntent(link));
+    const observed = await poll(
+      "deep-linked Drive preview",
+      () =>
+        app.evaluate(`(() => {
+          const text = document.querySelector('.drv-preview-text')?.textContent;
+          return location.origin === 'https://localhost' && location.pathname === ${JSON.stringify(path)}
+            && text != null && { text, trail: sessionStorage.getItem("__mob07bTrail") };
+        })()`),
+      60000,
+    );
+    const trail = JSON.parse(observed.trail ?? "[]");
+    const failures = [
+      ...(observed.text === PRIVATE_BODY ? [] : ["Deep-linked preview body did not match"]),
+      // The folder page may record its own path again; any other path came from a refused link.
+      ...(trail.at(-1) === path &&
+      trail.every((entry) => entry === path || /^\/drive\/my\/?$/.test(entry))
+        ? []
+        : ["A refused deep link changed the page"]),
+    ];
+    report.warmDeepLink = { failures };
+    assert.deepEqual(failures, []);
+    return { refused: hostile.length + 1, opened: "/drive/p/<ref>", sameOrigin: true };
+  }
+  /**
+   * sst-gths: notification taps. The driver sends the intent SuitePushService and
+   * PushRenewalReminder put in their PendingIntents and reads the native launch slot through the
+   * real SuitePush bridge. This build has no push relay, so the suite's own PushLaunch never
+   * consumes the slot; consumePushDestination and the router are covered by the suite's tests.
+   */
+  async function pushTapScenario() {
+    const consume = `(async () => {
+      const push = window.Capacitor?.Plugins?.SuitePush ?? window.Capacitor?.registerPlugin?.("SuitePush");
+      const launch = (await push.consumeLaunchRoute()).launchRoute;
+      return launch == null ? null : { route: launch.route ?? null, registrationId: launch.registrationId ?? null };
+    })()`;
+    const notifications = { route: "/notifications", registrationId: null };
+    const before = await markDocument();
+    assert.equal(await app.evaluate(consume), null, "The launch slot starts empty");
+    const results = {};
+    // An unknown registration falls back to /notifications; the renewal reminder opens it too.
+    for (const [name, tap] of [
+      ["unregistered", { registration: "e2e_unregistered", topic: 3 }],
+      ["renewal", { renewal: true }],
+    ]) {
+      await shell(...pushTapIntent(tap));
+      results[name] = await poll(
+        `${name} push tap launch`,
+        async () => (await app.evaluate(consume)) ?? false,
+      );
+    }
+    // A forged registration id or topic records nothing: capture ran before `am start -W` returned.
+    for (const tap of [
+      { registration: "../notifications", topic: 3 },
+      { registration: "e2e_unregistered", topic: 99 },
+    ]) {
+      await shell(...pushTapIntent(tap));
+      results[`forged ${tap.topic}`] = await app.evaluate(consume);
+    }
+    const after = await app.evaluate(`window.__mob07bNav ?? null`);
+    const failures = [
+      ...(JSON.stringify(results.unregistered) === JSON.stringify(notifications)
+        ? []
+        : ["Unregistered tap did not fall back to /notifications"]),
+      ...(JSON.stringify(results.renewal) === JSON.stringify(notifications)
+        ? []
+        : ["Renewal tap did not open /notifications"]),
+      ...(results["forged 3"] === null && results["forged 99"] === null
+        ? []
+        : ["A forged push tap recorded a launch route"]),
+      ...(after === before.id ? [] : ["A push tap reloaded the WebView"]),
+    ];
+    report.pushTap = { failures };
+    assert.deepEqual(failures, []);
+    return { taps: 4, fallback: "/notifications", sameDocument: true };
+  }
+  /**
+   * sst-gths: a cold VIEW intent starts MainActivity at the deep-linked path (MainActivity.load).
+   * Last, because it replaces the app process; the WebView socket is reconnected on a fresh port.
+   */
+  async function coldDeepLinkScenario() {
+    const path = drivePreviewPath();
+    app?.close();
+    app = undefined;
+    await shell("am", "force-stop", APP);
+    await shell(...viewIntent(`${DEEP_LINK_PREFIX}${path}`));
+    const socket = await poll("deep-linked app WebView socket", async () => {
+      const pid = await shell("pidof", APP);
+      return parseDevtoolsSockets(await shell("cat", "/proc/net/unix"), pid)[0];
+    });
+    app = await connect(
+      9226,
+      socket,
+      (page) => page.type === "page" && page.url.startsWith("https://localhost/"),
+    );
+    const observed = await poll(
+      "cold deep-linked route",
+      () =>
+        app.evaluate(`(() => location.origin === 'https://localhost' && location.pathname === ${JSON.stringify(path)}
+          && document.readyState === 'complete' && !!document.querySelector('main')
+          && { body: document.querySelector('.drv-preview-text')?.textContent ?? null })()`),
+      60000,
+    );
+    // The account restored from the secure store should also read the body; recorded, not required.
+    return {
+      opened: "/drive/p/<ref>",
+      sameOrigin: true,
+      bodyMatches: observed.body === PRIVATE_BODY,
     };
   }
   /** MOB-P3c: a cold start with networking disabled reaches the sign-in card from the bundle. */
@@ -1323,6 +1471,9 @@ async function trustedRun(tlsDir) {
     await scenario("ACTION_SEND readable file reaches signed-in share screen", fileShareScenario);
     await scenario("Hostile staged share stays inert in the inbox", hostileShareScenario);
     await scenario("Hostile share sources are refused whole", refusedSharesScenario);
+    await scenario("Warm VIEW deep link opens only its validated path", warmDeepLinkScenario);
+    await scenario("Notification tap intents reach the native launch slot", pushTapScenario);
+    await scenario("Cold VIEW deep link starts at its path", coldDeepLinkScenario);
     report.status = reportStatus(report.steps);
   } catch {
     report.status = "failed";
