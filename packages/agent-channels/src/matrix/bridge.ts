@@ -7,6 +7,9 @@ import { record } from "./shared.js";
 
 export type MatrixBridgeChannel = "signal" | "whatsapp";
 export const MATRIX_BRIDGE_STATE = Object.freeze(["m.bridge", "uk.half-shot.bridge"]);
+/** Honest send scope for the Matrix descriptors; kept in step with `./matrix/send`. */
+export const MATRIX_SEND_SCOPE =
+  "Sends reach unencrypted rooms only; rooms with m.room.encryption refuse sends.";
 
 export function bridgeChannel(value: unknown): MatrixBridgeChannel {
   if (value !== "signal" && value !== "whatsapp")
@@ -47,6 +50,7 @@ export function describeMatrixBridge(
     channel,
     binding: "matrix",
     carriage: carriage.id,
+    description: `Signal/WhatsApp portal over the pinned Matrix device. ${MATRIX_SEND_SCOPE}`,
     structuredPayload: false,
     endToEndEncrypted: false,
     deliveryReceipts: false,

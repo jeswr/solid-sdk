@@ -565,8 +565,23 @@ checkpoint with a fresh filter, so a newly direct room cannot lose filtered-out 
 The opaque account/homeserver/user cursor buffers pending ciphertext until the caller's
 item and aggregate byte bounds are drained. It never advances past a failed decrypt or
 malformed/truncated DM timeline: `MatrixRoomError.roomId` identifies the failed room,
-and the caller must retain its previous cursor. A limited timeline requires explicit
-history recovery; this binding does not silently accept gaps or auto-backfill history.
+and the caller must retain its previous cursor.
+
+Limited timelines are never skipped silently. On the first sync (no cursor), a limited
+timeline is the baseline: the events it returned are delivered and earlier history is
+not fetched (the descriptor's `historyWindow` is `P0D`). On an incremental sync, a
+limited room is backfilled with `GET /rooms/{id}/messages?dir=b&from=<prev_batch>&to=<since>&limit=100`
+and the same event-type filter, following `end` until a chunk is empty or `end` is
+absent, using only the read grant on the pinned homeserver. `prev_batch` and `end` are
+validated as sync tokens. Backfill is bounded at 20 pages per room and by the 512-event
+pending cap (counting the sync timeline). Backfilled events are delivered first, in
+chronological order, deduplicated by `event_id`, and bridge state found in them applies
+in order after the room's state block. A page bound or cap overrun, a malformed token or
+chunk, or any `/messages` failure throws `MatrixRoomError` with `failure: "gap-too-large"`
+(inherited `reason: "bounds-exceeded"`) and the cursor is unchanged. The reader option
+`acceptGap(roomId)` lets an operator skip one room's gap explicitly: only a return value
+of exactly `true` skips it, the room's sync timeline is then delivered without the gap,
+and every other room is still refused. A throwing hook refuses.
 Joined and left DM timelines share these checks; a room delta without a timeline is empty.
 On decryption failure, the reader synchronizes crypto changes and retries once, retaining
 the pending ciphertext and delivery checkpoint. Any timelines returned during that crypto
@@ -615,6 +630,8 @@ the absence of `m.room.encryption`; encrypted, unreadable or unknown room state
 refuses, so the binding never downgrades an encrypted room. Outbound E2EE key
 distribution is outside this binding's current
 send path, so its capability descriptor advertises `endToEndEncrypted: false`.
+Both the native and the bridge descriptors carry a `description` stating that sends
+reach unencrypted rooms only.
 Transmit never requests `options.tokens.read` or a construction-time send grant;
 both preflight and the send request use only `io.tokens.send`. Lookup remains read-only.
 The provider's transaction ID supplies idempotency; this binding never

@@ -269,6 +269,7 @@ it.each(
     structuredPayload: false,
     endToEndEncrypted: false,
     sendSupported: true,
+    description: expect.stringContaining("unencrypted rooms only"),
     credentialState: "connected",
     rateLimit: { perRecipient: 0, perDay: 0 },
   });

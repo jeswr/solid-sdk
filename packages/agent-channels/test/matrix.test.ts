@@ -76,6 +76,7 @@ it("filters sync to m.direct rooms, bounds pages and commits the baseline only a
     carriage: "matrix-event/0.1",
     endToEndEncrypted: false,
     sendSupported: true,
+    description: expect.stringContaining("unencrypted rooms only"),
     rateLimit: { perRecipient: 0, perDay: 0 },
   });
   expect(r.binding.origins).toEqual(new Set([homeserver]));
