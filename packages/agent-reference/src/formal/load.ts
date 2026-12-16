@@ -1,0 +1,250 @@
+// AUTHORED-BY Codex GPT-6.3 Astra
+import { parseRdfSync } from "@jeswr/fetch-rdf";
+import type { Store } from "n3";
+
+const ns = "https://answerableagents.org/ns/";
+const ans = "https://answerableagents.org/ns#";
+const skos = "http://www.w3.org/2004/02/skos/core#";
+const type = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const partOf = "http://purl.org/dc/terms/isPartOf";
+const specPath = "../../docs/specs/agent/";
+export const documents = [
+  { file: "01-core.md", iri: `${ns}spec/core/0.7` },
+  { file: "06-decision-semantics.md", iri: `${ns}spec/decision-semantics/0.1` },
+] as const;
+export type ReadText = (packagePath: string) => string;
+
+export interface ProseClause {
+  document: string;
+  section: string;
+  id: string;
+  text: string;
+}
+export interface Clause extends ProseClause {
+  iri: string;
+  level: string;
+  status: "Formalised" | "PartlyFormalised" | "ProseOnly";
+  because?: string;
+  formalisedBy: string[];
+  carriedBy: string[];
+}
+export type Direction = "inbound" | "outbound";
+export interface Gate {
+  order: string[];
+  requiresPass?: string;
+  verdicts: string[];
+  outcomes: string[];
+}
+export interface Conditions {
+  curable?: boolean;
+  canApprove?: boolean;
+}
+export interface DecisionRule extends Conditions {
+  iri: string;
+  gate: string;
+  clause: string;
+  outcome: string;
+  precedence: number;
+  necessaryOnly: boolean;
+  atCheck?: string;
+  quantifier: "all" | "any";
+  verdicts: string[];
+}
+
+export function readProse(read: ReadText) {
+  return documents.map(({ file, iri }) => ({ iri, source: read(specPath + file) }));
+}
+export type Prose = ReturnType<typeof readProse>;
+
+/** Same numbered bullets as the conformance matrix, including suffixes and bold titles. */
+export function proseClauses(prose: Prose): ProseClause[] {
+  const clauses: ProseClause[] = [];
+  for (const { iri, source } of prose) {
+    let section = "";
+    for (const match of source.matchAll(
+      /^#{2,3} (.+)$|^- \*\*([A-Z][\w-]*-\d+[a-z]?)\.(.*(?:\n[ \t]+[^\n]*)*)/gm,
+    )) {
+      if (match[1]) section = match[1];
+      else if (match[2] && match[3])
+        clauses.push({
+          document: iri,
+          section,
+          id: match[2],
+          text: match[3].replace("**", "").trim(),
+        });
+    }
+  }
+  return clauses;
+}
+
+/** The shapes graph is separate. Old shape IRIs are evidence links, not validation targets. */
+export function loadGraph(read: ReadText) {
+  const formal = (name: string) => parseRdfSync(read(`${specPath}formal/answerable-${name}.ttl`));
+  const data = formal("clauses");
+  for (const name of ["answerable-registries", "answerable", "answerable-profiles"])
+    data.addQuads([...parseRdfSync(read(`vocab/${name}.ttl`))]);
+  data.addQuads([...formal("decision-semantics")]);
+  return { data, shapes: formal("formal.shacl") };
+}
+
+/** Resolve SKOS notations by full IRI and scheme, never by splitting a URL. */
+export function loadSemantics(read: ReadText) {
+  const { data, shapes } = loadGraph(read);
+  const lists = data.extractLists();
+  const values = (subject: string, predicate: string) =>
+    data.getObjects(subject, predicate, null).map((n) => n.value);
+  const subjects = (predicate: string, object: string) =>
+    data.getSubjects(predicate, object, null).map((n) => n.value);
+  const instances = (name: string) => subjects(type, ans + name);
+  const members = (scheme: string) => subjects(`${skos}inScheme`, ns + scheme);
+  function one(subject: string, predicate: string) {
+    const found = values(subject, predicate);
+    if (found.length !== 1) throw new Error(`Expected one ${predicate} on ${subject}`);
+    return found[0] as string;
+  }
+  function list(subject: string, property: string) {
+    const items = lists[one(subject, ans + property)];
+    if (!items) throw new Error(`Invalid list ${property} on ${subject}`);
+    return items.map((item) => item.value);
+  }
+  const optionalBoolean = (subject: string, name: string) => {
+    const flag = values(subject, ans + name)[0];
+    return flag === undefined ? undefined : flag === "true" || flag === "1";
+  };
+  const notation = (iri: string) => one(iri, `${skos}notation`);
+  const label = (iri: string) => one(iri, `${skos}prefLabel`);
+  const undefinedReferences = new Set<string>();
+  function code(iri: string, scheme: string) {
+    if (
+      !values(iri, `${skos}inScheme`).includes(ns + scheme) ||
+      !values(iri, `${skos}notation`).length
+    ) {
+      undefinedReferences.add(iri);
+      return iri;
+    }
+    return notation(iri);
+  }
+  const codes = (iri: string, prop: string, scheme: string) =>
+    values(iri, ans + prop).map((item) => code(item, scheme));
+  const gate = (name: Direction): Gate => {
+    const iri = `${ns}checks/${name}`;
+    return {
+      order: list(iri, "checkOrder").map((item) => code(item, "checks")),
+      requiresPass: codes(iri, "requiresPass", "checks")[0],
+      verdicts: codes(iri, "allowedVerdict", "verdicts"),
+      outcomes: codes(iri, "allowedOutcome", "outcomes"),
+    };
+  };
+  const gates = { inbound: gate("inbound"), outbound: gate("outbound") };
+  const checks = members("checks")
+    .filter((iri) => values(iri, `${skos}broader`).length)
+    .map((iri) => ({
+      id: notation(iri),
+      name: values(iri, `${ans}checkName`)[0] ?? label(iri),
+      question: values(iri, `${ans}question`)[0],
+      secondPartOf: codes(iri, "secondPartOf", "checks")[0],
+      settlement: values(iri, `${skos}broader`).includes(`${ns}checks/settlement`),
+    }));
+  const verdicts = members("verdicts").map((iri) => ({
+    id: notation(iri),
+    meaning: one(iri, `${skos}definition`),
+    result: code(one(iri, `${skos}broader`), "results"),
+    requiresGroup: values(iri, `${ans}requiresGroup`)[0],
+  }));
+  const outcomes = members("outcomes")
+    .filter((iri) => values(iri, `${skos}broader`).length)
+    .map((iri) => ({
+      id: notation(iri),
+      name: one(iri, `${ans}outcomeName`),
+      verdict: code(one(iri, `${ans}decisionVerdict`), "verdicts"),
+    }));
+  const rules: DecisionRule[] = instances("DecisionRule").map((iri) => {
+    const every = codes(iri, "allVerdicts", "verdicts");
+    return {
+      iri,
+      gate: code(one(iri, `${ans}gate`), "checks"),
+      clause: one(iri, `${ans}clause`),
+      outcome: code(one(iri, `${ans}outcome`), "outcomes"),
+      precedence: Number(one(iri, `${ans}precedence`)),
+      necessaryOnly: optionalBoolean(iri, "necessaryOnly") ?? false,
+      quantifier: every.length ? "all" : "any",
+      verdicts: every.length ? every : codes(iri, "anyVerdict", "verdicts"),
+      atCheck: codes(iri, "atCheck", "checks")[0],
+      curable: optionalBoolean(iri, "curable"),
+      canApprove: optionalBoolean(iri, "canApprove"),
+    };
+  });
+
+  const groupIris = subjects(`${skos}topConceptOf`, `${ns}reason-codes`);
+  const groups = groupIris.map((iri) => ({
+    iri,
+    name: label(iri),
+    codes: subjects(`${skos}broader`, iri)
+      .filter((item) => values(item, `${skos}inScheme`).includes(`${ns}reason-codes`))
+      .map(notation),
+  }));
+  const reasons = new Map(
+    [...members("reason-codes"), ...members("reason-codes/reference")]
+      .filter((iri) => !groupIris.includes(iri))
+      .map((iri) => {
+        const ancestors = new Set([iri]);
+        for (const parent of ancestors)
+          for (const broader of values(parent, `${skos}broader`)) ancestors.add(broader);
+        const applicability = new Set<string>();
+        for (const ancestor of ancestors) {
+          for (const check of codes(ancestor, "appliesToCheck", "checks")) applicability.add(check);
+          for (const direction of codes(ancestor, "appliesToGate", "checks"))
+            if (direction === "inbound" || direction === "outbound")
+              for (const check of gates[direction].order) applicability.add(check);
+        }
+        const context = values(iri, `${ans}contextReason`)[0];
+        return [
+          notation(iri),
+          {
+            iri,
+            groups: groupIris.filter((group) => ancestors.has(group)),
+            checks: [...applicability],
+            context: context ? code(context, "reason-codes") : notation(iri),
+          },
+        ] as const;
+      }),
+  );
+  const replaceable = new Set(codes(`${ns}rule/items`, "replaceableReason", "reason-codes"));
+  const clauses: Clause[] = instances("Clause").map((iri) => ({
+    iri,
+    id: one(iri, `${ans}clauseId`),
+    document: one(iri, partOf),
+    section: one(iri, `${ans}section`),
+    level: code(one(iri, `${ans}level`), "levels"),
+    text: one(iri, `${ans}text`),
+    status: one(iri, `${ans}formalisation`).slice(ans.length) as Clause["status"],
+    because: values(iri, `${ans}proseOnlyBecause`)[0],
+    formalisedBy: values(iri, `${ans}formalisedBy`),
+    carriedBy: values(iri, `${ans}carriedBy`),
+  }));
+  const definitions = new Set(data.getSubjects(null, null, null).map((term) => term.value));
+  for (const name of ["answerable", "answerable-profiles"]) {
+    const existing: Store = parseRdfSync(read(`vocab/${name}.shacl.ttl`));
+    for (const node of existing.getSubjects(type, "http://www.w3.org/ns/shacl#NodeShape", null))
+      definitions.add(node.value);
+  }
+  return {
+    data,
+    shapes,
+    clauses,
+    gates,
+    checks,
+    verdicts,
+    outcomes,
+    rules,
+    groups,
+    reasons,
+    replaceable,
+    definitions,
+    undefinedReferences,
+    requiresReason: optionalBoolean(`${ns}rule/reasons`, "requiresReason"),
+    itemOrder: list(`${ns}rule/items`, "orderedCases"),
+    coverageOrder: list(`${ns}rule/uncovered`, "orderedCases"),
+  };
+}
+export type Semantics = ReturnType<typeof loadSemantics>;

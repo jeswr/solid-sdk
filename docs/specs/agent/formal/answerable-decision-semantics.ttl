@@ -1,0 +1,241 @@
+# AUTHORED-BY Codex GPT-6.3 Astra
+# Overlay on answerable-registries.ttl, answerable.ttl and answerable-profiles.ttl.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix ns: <https://answerableagents.org/ns/> .
+@prefix level: <https://answerableagents.org/ns/level/> .
+@prefix gate: <https://answerableagents.org/ns/checks/> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix rule: <https://answerableagents.org/ns/rule/> .
+@prefix group: <https://answerableagents.org/ns/reason-codes/> .
+@prefix awp: <https://w3id.org/jeswr/awp#> .
+@prefix check: <https://w3id.org/jeswr/awp#check/> .
+@prefix v: <https://w3id.org/jeswr/awp#verdict/> .
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/> .
+@prefix r: <https://w3id.org/jeswr/awp#reason/> .
+@prefix ok: <https://w3id.org/jeswr/awp#result/> .
+@prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+# §3. Cardinalities are per evaluation, except the two record counts.
+ans:Evaluation ans:input ( ans:Subject ans:Policies ans:TrustState ans:AgentState awp:Configuration ) ;
+    ans:output ( ans:Verdicts ans:Outcome ans:RecordEntries ) ;
+    ans:deterministic true .
+ans:Subject ans:oneOf ( awp:Message awp:ActionIntent ) .
+ans:Policies ans:includes ( awp:OwnerMandate ans:PrincipalRules awp:Agreement ans:DomainProfile ) .
+ans:TrustState ans:includes ( ans:OwnList ans:AcceptedRoots ans:UnexpiredLookups ) .
+ans:AgentState ans:includes ( ans:Time ans:AdmittedContent ans:SeenIdentifiers ans:LimitCounts ) .
+ans:Verdicts ans:perCheck 1 ; ans:inExecutionOrder true ; ans:requires awp:reason ; ans:ruleWhenApplied true .
+ans:Outcome ans:perEvaluation 1 ; ans:dependsOn ans:Verdicts .
+ans:RecordEntries ans:perVerdict 1 ; ans:perOutcome 1 .
+
+# §4. Informative crosswalk. The verdict-to-result table is skos:broader in the registry.
+c:CORE-E-1 ans:carriedBy c:CORE-IN-1, c:CORE-IN-2, c:CORE-IN-3, c:CORE-IN-4, c:CORE-IN-5,
+    c:CORE-IN-6, c:CORE-IN-7, c:CORE-IN-8, c:CORE-IN-9, c:CORE-IN-10, c:CORE-IN-11,
+    c:CORE-IN-12, c:CORE-IN-13, c:CORE-IN-14, c:CORE-IN-15 .
+c:CORE-E-2 ans:carriedBy c:CORE-IN-3, c:CORE-IN-16, c:CORE-IN-17, c:CORE-IN-20 ; ans:externalClause "RL-8" .
+c:CORE-E-3 ans:carriedBy c:CORE-IN-11 .
+c:CORE-E-10 ans:carriedBy c:CORE-IN-21 .
+c:CORE-E-12 ans:carriedBy c:CORE-IN-18 .
+c:CORE-E-4 ans:carriedBy c:CORE-OUT-2, c:CORE-OUT-2a, c:CORE-OUT-3, c:CORE-OUT-4, c:CORE-OUT-5, c:CORE-OUT-9 .
+c:CORE-E-13 ans:carriedBy c:CORE-OUT-2a, c:CORE-OUT-14 .
+c:CORE-E-11 ans:carriedBy c:CORE-OUT-6, c:CORE-OUT-10 .
+c:CORE-E-5 ans:carriedBy c:CORE-OUT-1, c:CORE-OUT-2, c:CORE-OUT-12, c:CORE-OUT-13, c:CORE-IN-9 .
+c:CORE-E-6 ans:carriedBy c:CORE-OUT-5, c:CORE-OUT-11 ; ans:alsoCheck check:evidence .
+c:CORE-E-7 ans:carriedBy c:CORE-OUT-6, c:CORE-OUT-7, c:CORE-OUT-8 .
+c:CORE-E-8 ans:carriedBy c:CORE-C-2, c:CORE-C-3, c:CORE-C-4 .
+c:CORE-E-9 ans:carriedBy c:CORE-C-5, c:CORE-IN-3, c:CORE-IN-8, c:CORE-IN-20, c:CORE-IN-21 .
+
+# §5.1–5.3. The gate resources already exist as top concepts of ns:checks.
+gate:inbound a ans:Gate ;
+    ans:checkOrder ( check:integrity check:source check:authority check:terms check:fitness ) ;
+    ans:requiresPass check:integrity ;
+    ans:allowedVerdict v:pass, v:fail, v:ask-more, v:indeterminate, v:not-applicable ;
+    ans:allowedOutcome o:admit, o:ask-more, o:refuse .
+gate:outbound a ans:Gate ;
+    ans:checkOrder ( check:mandate check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ;
+    ans:allowedVerdict v:pass, v:fail, v:ask-principal, v:indeterminate, v:not-applicable ;
+    ans:allowedOutcome o:go, o:ask-principal, o:stop .
+
+# §5 table headings differ from the identifiers and short labels in the registry.
+check:integrity ans:checkName "Integrity" ; ans:phase ans:Verification ;
+    ans:question "Is the message intact, in its time window, not seen before, meant for me, and whose key signed it?" .
+check:source ans:checkName "Trust framework" ; ans:phase ans:Validation ;
+    ans:question "Do I accept this source for this kind of claim, for the task in hand?" .
+check:authority ans:checkName "Mandate" ; ans:phase ans:Validation ;
+    ans:question "Is the sending agent acting for who it says, and may that party deal with me in this context?" .
+check:terms ans:checkName "Conditions of use" ; ans:phase ans:Validation ;
+    ans:question "Can I keep the terms attached to this data, and are they compatible with what I need it for?" .
+check:fitness ans:checkName "Reliance" ; ans:phase ans:Validation ;
+    ans:question "Is this data good enough for the task: fresh enough, produced in an acceptable way, sure enough, and consistent with what I already hold?" .
+check:mandate ans:checkName "Mandate" ;
+    ans:question "Does the principal's mandate allow this action, for this purpose, with this party, and is it within the spending, rate and step limits?" .
+check:recipient ans:checkName "Recipient" ; ans:question "Is the other side who it claims to be, and accepted for this?" .
+check:disclosure ans:checkName "Disclosure" ; ans:question "Is this the least data that does the job?" .
+check:data-terms ans:checkName "Conditions of use" ;
+    ans:question "Do the terms on every item being sent allow this use and this recipient, and are the right terms attached for the receiver?" .
+check:limits-approval ans:secondPartOf check:mandate ; ans:checkName "Mandate (limits and approval)" .
+check:evidence ans:checkName "Accountability" ;
+    ans:question "Is everything the receiver will need to check attached, and is the decision written to the record?" .
+
+# CF-7 drops outcome. These annotations describe the reference gates' OUTCOME_VERDICT
+# projection. Direction remains a separate constraint, including for the two ask codes.
+o:admit ans:decisionVerdict v:pass ; ans:outcomeName "admit" .
+o:refuse ans:decisionVerdict v:fail ; ans:outcomeName "refuse" .
+o:go ans:decisionVerdict v:pass ; ans:outcomeName "go" .
+o:stop ans:decisionVerdict v:fail ; ans:outcomeName "stop" .
+o:ask-more ans:decisionVerdict v:ask-more ; ans:outcomeName "ask for more" .
+o:ask-principal ans:decisionVerdict v:ask-principal ; ans:outcomeName "step-up authorization" .
+
+# Each allVerdicts row accepts only the given set. Each anyVerdict row needs a
+# witness, optionally at one check. Larger precedence wins. No tie-break for mixed
+# verdicts. Curability is about the sender, canApprove about the mandate.
+rule:admit a ans:DecisionRule ; ans:gate gate:inbound ; ans:allVerdicts v:pass, v:not-applicable ;
+    ans:necessaryOnly true ; ans:outcome o:admit ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
+rule:go a ans:DecisionRule ; ans:gate gate:outbound ; ans:allVerdicts v:pass, v:not-applicable ;
+    ans:necessaryOnly true ; ans:outcome o:go ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
+rule:integrity a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:integrity ;
+    ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 2 ; ans:clause c:CORE-E-9 .
+rule:challenge a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:ask-more ;
+    ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-E-9 .
+rule:replace a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-E-9 .
+rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 1 ; ans:clause c:CORE-E-9 .
+rule:resolve a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
+rule:unresolved a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
+rule:stop a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:fail ;
+    ans:outcome o:stop ; ans:precedence 1 ; ans:clause c:CORE-E-4 .
+rule:step-up a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:ask-principal ;
+    ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-OUT-7 .
+rule:refer a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:indeterminate ;
+    ans:canApprove true ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
+rule:blocked a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:indeterminate ;
+    ans:canApprove false ; ans:outcome o:stop ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
+
+# §5.2. Keep item classification separate from message verdicts. Lists here
+# are in priority order, first match wins. A failed item is never admitted.
+rule:items ans:itemCheck check:source, check:fitness ;
+    ans:admitFailedItem false ; ans:keepPassingItem true ;
+    ans:replaceableReason r:source-unknown, r:source-not-authoritative, r:method-not-accepted,
+        r:stale-data, r:confidence-too-low, r:completeness-not-established,
+        r:superseded-by-better-source, r:representation-out-of-scope ;
+    ans:orderedCases ( rule:configured rule:needed-replaceable rule:uncovered rule:precondition rule:other-item ) ;
+    ans:coverageBy ans:AdmittedHere, ans:HeldFitSameTaskAndSubject, ans:ApprovedForThisAction ;
+    ans:reportAllUncovered true .
+rule:configured ans:cases rule:confidence, rule:corroboration, rule:meaning ;
+    ans:outcome o:ask-more ; ans:requiresNeededKind false .
+rule:confidence ans:whenAny ans:BelowFloor, ans:UnacceptedCalibration ; ans:replyReason r:confidence-too-low .
+rule:corroboration ans:whenAny ans:MissingCorroboration ; ans:claimKind "income.gross.monthly-series" ; ans:replyReason r:evidence-missing .
+rule:meaning ans:whenAny ans:UnacceptedRegistryMeaning ; ans:claimKind "income.gross.monthly-series" ; ans:replyReason r:unsupported-term .
+rule:needed-replaceable ans:requiresNeededKind true ; ans:requiresReplaceable true ;
+    ans:evenIfCovered true ; ans:copyFailureReason true ; ans:outcome o:ask-more .
+rule:uncovered ans:whenAny ans:MissingRequiredKind ; ans:outcome o:ask-more ;
+    ans:orderedCases ( rule:source-blocked rule:unstructured rule:absent ) .
+rule:source-blocked ans:whenAny ans:SourceRuleBlocks ; ans:replyReason r:source-not-authoritative .
+rule:unstructured ans:whenAny ans:OnlyUnstructuredFromAcceptedSource ; ans:replyReason r:structured-form-required .
+rule:absent ans:otherwise true ; ans:replyReason r:evidence-missing .
+rule:precondition ans:whenAny ans:FailedPrecondition ; ans:exampleCheck check:receipt ;
+    ans:copyFailureReason true ; ans:outcome o:refuse .
+rule:other-item ans:otherwise true ; ans:countsAsAbsent true ; ans:blocksByItself false .
+rule:dependent-action ans:whenAny ans:DependsOnUnadmittedClaim ; ans:except ans:ApprovedForThisAction ;
+    ans:outcome o:stop ; ans:copyFailureReason true ; ans:externalClause "RL-8" .
+rule:weak-approval ans:atCheck check:authority ; ans:whenAny ans:WeakerThanRequired ;
+    ans:givesVerdict v:ask-more ; ans:replyKind kind:challenge .
+rule:no-principal ans:atCheck check:authority ; ans:whenAny ans:OnNobodysBehalf ;
+    ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-principal .
+rule:unknown-term ans:atCheck check:terms ; ans:whenAny ans:UnrecognisedTerm ; ans:givesVerdict v:indeterminate .
+rule:default-terms ans:whenAny ans:RequiredTermsAbsent ; ans:orderedCases ( ans:DomainDefault rule:restricted ) .
+rule:restricted ans:purpose ans:CurrentInteractionOnly ; ans:onwardSharing false ; ans:deleteAtPurposeEnd true .
+rule:own-list ans:whenAny ans:UnregisteredSender ; ans:ifProfileAllows true ;
+    ans:holdFor ans:Principal ; ans:recordReason r:source-unknown ;
+    ans:questionFields ( ans:Key ans:ArrivalRoute ans:SenderDescription ) ;
+    ans:onYes ( ans:AddScopedExpiringEntry ans:RestartChecks ) ; ans:onNo o:refuse .
+
+# §5.3. These orders and closed cases constrain the inputs to individual checks.
+rule:mandate ans:atCheck check:mandate ; ans:whenAny ans:NotAllowed, ans:Prohibited ; ans:givesVerdict v:fail .
+rule:scope ans:grantFields ( ans:ActionKind ans:Object ans:Counterparty ans:Amount ans:Data ) ;
+    ans:explicitPermissionFor ans:Disclose, ans:MoveMoney, ans:Pay, ans:AcceptOffer, ans:MakeOffer, ans:Delete, ans:Delegate ;
+    ans:generalPermissionOnlyInternal true ; ans:prohibitionIncludesSubactions true ; ans:alsoAppliesToTerms true .
+rule:least ans:atCheck check:disclosure ; ans:preference ( ans:Derived ans:Original ) ;
+    ans:amongDerived ans:LeastToFewestParties .
+rule:limits ans:atCheck check:limits-approval ; ans:limits ans:Spend, ans:ActionRate, ans:StepsPerTask, ans:AskMoreLoops ;
+    ans:exceptionFields ( ans:Task ans:StepLimit ans:ActionLimit ans:ActionWindowDuration ) .
+rule:approval ans:approver ans:Principal, ans:NamedPerson, ans:NamedRoleHolder ;
+    ans:boundBy ans:ExactActionDigest ; ans:uses 1 ; ans:expires true ;
+    ans:requestFields ( ans:Action ans:RequiringRule ) .
+rule:record ans:atCheck check:evidence ; ans:order ( ans:RecordDecision ans:TakeAction ans:RecordResult ) ;
+    ans:onWriteFailure o:stop .
+rule:stopped ans:whenAny ans:PrincipalStopped ; ans:outcome o:stop ; ans:record true .
+rule:outgoing ans:mandatoryCheck check:recipient, check:disclosure, check:evidence ;
+    ans:onlyIfNoPrincipalData check:disclosure, check:data-terms .
+rule:contact ans:mandatoryCheck check:recipient, check:disclosure ; ans:unestablishedOnlyIfPublic true .
+
+# §6. This is the CF-7 comparison projection, independent of the stronger Core projection.
+rule:comparison ans:externalClause "CF-7" ;
+    ans:eventKinds ( "message-in" "message-out" "check" "decision" "ask-principal" ) ;
+    ans:fields ( "agent" "part" "kind" "check" "verdict" "reason" ) ; ans:inExecutionOrder true .
+
+# Core §9. Registry groups are not codes. These two restrictions are exhaustive.
+rule:reasons ans:registry ns:reason-codes ; ans:extensions group:reference ;
+    ans:requiresReason true ; ans:allowSilentSkip false ; ans:ruleWhenApplied true ;
+    ans:recordRefinement level:MAY .
+v:pass ans:requiresGroup group:pass .
+v:not-applicable ans:requiresGroup group:not-applicable .
+rule:context-v1 ans:context <https://w3id.org/jeswr/awp/context/v1> ;
+    ans:skipGroups true ; ans:excludeGroup group:pass, group:not-applicable ;
+    ans:nearestOnly true ; ans:chooseOneOnTie true ; ans:keepLocal true .
+# Identity for listed codes. These are all exceptions for the reference scheme.
+r:amount-differs ans:contextReason r:no-agreement .
+r:payee-differs ans:contextReason r:no-agreement .
+r:receipt-mismatch ans:contextReason r:evidence-invalid .
+rule:unknown-code ans:nearestOnly true ; ans:takeAllOnTie true ;
+    ans:excludeGroup group:pass, group:not-applicable ; ans:otherwiseReason r:unsupported-term .
+
+# Positive applicability, not a closed allow-list. Inherit through skos:broader.
+# Group associations use Core §9 and the questions above. Additional associations
+# use the clause evidence in conformance/06-decision-semantics.json.
+group:integrity ans:appliesToCheck check:integrity .
+group:trust-framework ans:appliesToCheck check:source, check:recipient .
+group:inbound-mandate ans:appliesToCheck check:authority .
+group:policy ans:appliesToCheck check:mandate, check:terms, check:data-terms .
+group:reliance ans:appliesToCheck check:fitness .
+group:disclosure ans:appliesToCheck check:disclosure .
+group:outbound-mandate ans:appliesToCheck check:limits-approval .
+group:accountability ans:appliesToCheck check:evidence .
+group:interaction ans:scope ans:Conversation .
+group:execution ans:scope ans:Effect .
+r:configuration-mismatch ans:appliesToCheck check:integrity .
+r:unsupported-term ans:appliesToCheck check:terms, check:fitness .
+r:round-limit ans:appliesToCheck check:limits-approval .
+r:mandate-invalid ans:appliesToCheck check:mandate .
+r:missing-context ans:appliesToCheck check:fitness .
+r:representation-out-of-scope ans:appliesToCheck check:source, check:fitness .
+r:source-unknown ans:appliesToCheck check:fitness .
+r:source-not-authoritative ans:appliesToCheck check:fitness .
+r:evidence-missing ans:appliesToCheck check:fitness .
+r:execution-failed ans:appliesToCheck check:evidence .
+r:result-uncertain ans:appliesToCheck check:evidence .
+r:amount-differs ans:appliesToCheck check:P2 .
+r:payee-differs ans:appliesToCheck check:P3 .
+r:receipt-mismatch ans:appliesToCheck check:receipt .
+ok:intact ans:appliesToCheck check:integrity .
+ok:source-accepted ans:appliesToCheck check:source .
+ok:authority-valid ans:appliesToCheck check:authority .
+ok:terms-acceptable ans:appliesToCheck check:terms .
+ok:fit-for-use ans:appliesToCheck check:fitness .
+ok:within-mandate ans:appliesToCheck check:mandate .
+ok:recipient-established ans:appliesToCheck check:recipient .
+ok:minimal-disclosure ans:appliesToCheck check:disclosure .
+ok:terms-allow ans:appliesToCheck check:data-terms .
+ok:within-limits ans:appliesToCheck check:limits-approval .
+ok:approval-given ans:appliesToCheck check:limits-approval .
+ok:evidence-complete ans:appliesToCheck check:evidence .
+ok:established-earlier ans:appliesToGate gate:inbound, gate:outbound .
+ok:no-action ans:appliesToCheck check:authority, check:mandate, check:limits-approval .
+ok:no-claims ans:appliesToCheck check:source, check:fitness .
+ok:no-principal ans:appliesToCheck check:authority .
+ok:no-data ans:appliesToCheck check:terms .
+ok:no-personal-data ans:appliesToCheck check:disclosure, check:data-terms .

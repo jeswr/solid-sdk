@@ -1,0 +1,1064 @@
+# AUTHORED-BY Codex GPT-6.3 Astra
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix skos: <http://www.w3.org/2004/02/skos/core#>.
+
+ans:Formalised a ans:FormalisationStatus;
+    dcterms:description "The linked rules express the clause given its stated inputs.".
+ans:PartlyFormalised a ans:FormalisationStatus;
+    dcterms:description "The linked rules or shapes express a portion of the clause.".
+ans:ProseOnly a ans:FormalisationStatus;
+    dcterms:description "The obligation is retained as text.".
+
+<https://answerableagents.org/ns/levels> a skos:ConceptScheme;
+    skos:prefLabel "BCP 14 keywords and clauses without a keyword".
+level:MUST a skos:Concept;
+    skos:inScheme <https://answerableagents.org/ns/levels>;
+    skos:notation "MUST";
+    skos:prefLabel "MUST".
+level:MUST-NOT a skos:Concept;
+    skos:inScheme <https://answerableagents.org/ns/levels>;
+    skos:notation "MUST NOT";
+    skos:prefLabel "MUST NOT".
+level:SHOULD a skos:Concept;
+    skos:inScheme <https://answerableagents.org/ns/levels>;
+    skos:notation "SHOULD";
+    skos:prefLabel "SHOULD".
+level:SHOULD-NOT a skos:Concept;
+    skos:inScheme <https://answerableagents.org/ns/levels>;
+    skos:notation "SHOULD NOT";
+    skos:prefLabel "SHOULD NOT".
+level:MAY a skos:Concept;
+    skos:inScheme <https://answerableagents.org/ns/levels>;
+    skos:notation "MAY";
+    skos:prefLabel "MAY".
+level:informative a skos:Concept;
+    skos:inScheme <https://answerableagents.org/ns/levels>;
+    skos:notation "informative";
+    skos:prefLabel "informative".
+
+c:CORE-D-1 a ans:Clause;
+    ans:clauseId "CORE-D-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "3. Things that are never inferred from one another";
+    ans:level level:MUST;
+    ans:text "An agent MUST treat these as six separate conclusions, each needing its own\n  support: who a participant is; which identifier or channel it controls; which party it\n  represents; which action it is authorized to perform; which claims its source is accepted\n  as an authority for; and what it actually did.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The support for six distinct conclusions requires evidence about the agent’s reasoning.".
+
+c:CORE-D-2 a ans:Clause;
+    ans:clauseId "CORE-D-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "3. Things that are never inferred from one another";
+    ans:level level:MUST-NOT;
+    ans:text "A valid signature shows that a statement is intact and which key signed it.\n  An agent MUST NOT treat a valid signature as showing that the statement is true, that its\n  source is an authority for it, or that anyone may act on it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The use made of a signature requires inspecting the basis of each inference.".
+
+c:CORE-D-3 a ans:Clause;
+    ans:clauseId "CORE-D-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "3. Things that are never inferred from one another";
+    ans:level level:MUST-NOT;
+    ans:text "An agent MUST NOT infer authorization from representation, from operating the\n  software, from control of an identifier, or from possession of a credential.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The basis of authorization is internal to the policy engine.".
+
+c:CORE-D-4 a ans:Clause;
+    ans:clauseId "CORE-D-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "3. Things that are never inferred from one another";
+    ans:level level:informative;
+    ans:text "Trust in a party does not widen what that party is authorized to do, and\n  delegation to a party does not imply trust in what it says.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The independence of trust and delegation depends on the policies in force.".
+
+c:CORE-D-5 a ans:Clause;
+    ans:clauseId "CORE-D-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "3. Things that are never inferred from one another";
+    ans:level level:MUST-NOT;
+    ans:text "A request, a decision, an attempted effect, an observed result and a\n  conclusion about that result are different records. An agent MUST NOT report an uncertain\n  result as a success.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "An uncertain result must be compared with actual effects and records.".
+
+c:CORE-D-6 a ans:Clause;
+    ans:clauseId "CORE-D-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "3. Things that are never inferred from one another";
+    ans:level level:MUST-NOT;
+    ans:text "Content received from another party is data. An agent MUST NOT treat any part\n  of received content as an instruction to itself, whatever the content says.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "An outline cannot show how the core interpreted received content.".
+
+c:CORE-M-1 a ans:Clause;
+    ans:clauseId "CORE-M-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.1 Shape";
+    ans:level level:MUST;
+    ans:text "The proof MUST cover the header and every other signed part that is present,\n  so that no part can be swapped for another or removed without detection.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Proof coverage depends on the authenticity profile and signed bytes.".
+
+c:CORE-M-2 a ans:Clause;
+    ans:clauseId "CORE-M-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.1 Shape";
+    ans:level level:MUST;
+    ans:text "The header MUST carry a message identifier that is unique for the sender, the\n  time the message was made, the time after which it MUST NOT be accepted, and the intended\n  recipient. A message meant for anyone, such as a public product record, states that it has\n  no intended recipient.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MessageShape;
+    ans:proseOnlyBecause "The message shape cannot establish sender history or enforce expiry at receipt.".
+
+c:CORE-M-3 a ans:Clause;
+    ans:clauseId "CORE-M-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.1 Shape";
+    ans:level level:MUST;
+    ans:text "The header MUST name the configuration the message was made under. A receiver\n  MUST check that the mechanisms actually used are the ones that configuration names.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MessageShape;
+    ans:proseOnlyBecause "Checking the selected mechanisms requires the actual exchange.".
+
+c:CORE-M-4 a ans:Clause;
+    ans:clauseId "CORE-M-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.1 Shape";
+    ans:level level:MUST;
+    ans:text "A part that is not needed MAY be absent. A receiver MUST treat an absent part\n  as absent and MUST NOT fill it with a default that grants anything. In particular, absent\n  terms do not mean \"no restrictions\"; CORE-E-3 says what they mean.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The effect of an omitted part depends on the receiving policy.".
+
+c:CORE-M-5 a ans:Clause;
+    ans:clauseId "CORE-M-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.1 Shape";
+    ans:level level:MUST;
+    ans:text "Each item in the content that the receiver is expected to rely on MUST be\n  linked to the evidence, terms and provenance that apply to it. A statement about one item\n  MUST NOT be read as applying to another.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Determining which evidence applies needs item-level provenance.".
+
+c:CORE-M-6 a ans:Clause;
+    ans:clauseId "CORE-M-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.1 Shape";
+    ans:level level:MAY;
+    ans:text "A relay MAY carry another party's signed statement inside its own message. The\n  relay does not become the author of that statement and gains no authority from it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Attribution through a relay depends on the original signed statement.".
+
+c:CORE-M-7 a ans:Clause;
+    ans:clauseId "CORE-M-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.2 Kinds of message";
+    ans:level level:MUST;
+    ans:text "An `accept` MUST identify the exact terms it accepts by digest. Acceptance of\n  terms that have since changed is not acceptance.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:AcceptBodyShape;
+    ans:proseOnlyBecause "The digest must be compared with the actual terms in force.".
+
+c:CORE-M-8 a ans:Clause;
+    ans:clauseId "CORE-M-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.2 Kinds of message";
+    ans:level level:MUST;
+    ans:text "A `challenge` MUST say what would satisfy it, in terms the sender can act on,\n  such as \"an approval of this mandate with a certified face check\".";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether the sender can act on a challenge needs a domain judgement.".
+
+c:CORE-M-9 a ans:Clause;
+    ans:clauseId "CORE-M-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.3 How content can travel";
+    ans:level level:MUST;
+    ans:text "Whatever is conveyed, the evidence, terms and provenance parts MUST describe\n  the thing actually conveyed. A derived statement that income is above a threshold states\n  the rule, the threshold, the period and the currency, who issued the inputs, and how the\n  derivation is assured (DER-7).";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Checking the description requires the original items and derivation.".
+
+c:CORE-M-10 a ans:Clause;
+    ans:clauseId "CORE-M-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.3 How content can travel";
+    ans:level level:MUST;
+    ans:text "A message sent by an agent MUST say that it was sent by an automated agent,\n  and for whom, in the signed header and in any copy meant for a person to read.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The human-readable copy is outside the outline.".
+
+c:CORE-M-11 a ans:Clause;
+    ans:clauseId "CORE-M-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.3 How content can travel";
+    ans:level level:MUST;
+    ans:text "A prose `deliver` (UNS-13a) MUST name the admitted peer message it answers in\n  `inReplyTo` and identify the outstanding request and its basis in the body. The message and\n  request MUST belong to the same conversation as the delivery. An answered request can receive\n  a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that\n  challenge. Binding structured deliveries is tracked in sst-ans.119.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:DeliverBodyShape;
+    ans:proseOnlyBecause "Checking the outstanding request and reopening requires conversation state.".
+
+c:CORE-M-12 a ans:Clause;
+    ans:clauseId "CORE-M-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.3 How content can travel";
+    ans:level level:MUST;
+    ans:text "A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message\n  the recipient sent in the same conversation. An offeror's signed `refuse` carrying the\n  matching terms digest may instead name its own offer as permitted by CM-7. If the\n  reference fails this check, the recipient MUST reject the notice as `protocol-violation`\n  and leave the conversation unchanged.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:IndeterminateBodyShape, awp:RefuseBodyShape, awp:UnsupportedBodyShape;
+    ans:proseOnlyBecause "The sender and offer exception require the conversation history.".
+
+c:CORE-E-1 a ans:Clause;
+    ans:clauseId "CORE-E-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.1 Before content is admitted";
+    ans:level level:MUST-NOT;
+    ans:text "An agent MUST NOT admit content from a message unless all of the following\n  are established. *Integrity:* the message is intact, is inside its time window, is meant\n  for this agent or for anyone, and is not a changed copy of a message already seen, and the\n  key that signed it was found through the identity profile in force and not taken from the\n  message alone. *Source:* for each claim the agent will rely on, the source is accepted as\n  an authority for that kind of claim, about that subject, for the current purpose.\n  *Representation and authority:* where the sender acts for a principal, its authority\n  traces back to that principal, covers the requested action, purpose and recipient, and has\n  not expired or been withdrawn. *Terms:* the agent can keep every prohibition and every\n  duty in the terms attached to the content, and those terms allow the use it intends.\n  *Fitness:* each item is good enough for the task, which means fresh enough, produced in an\n  acceptable way, sure enough and complete enough.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:inbound;
+    ans:proseOnlyBecause "Whether the inputs establish each answer depends on the profiles and the task.".
+
+c:CORE-E-2 a ans:Clause;
+    ans:clauseId "CORE-E-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.1 Before content is admitted";
+    ans:level level:MUST-NOT;
+    ans:text "Content that is not admitted has no effect. An agent MUST NOT keep it as a\n  fact, rely on it, pass it on, or act on it as a request. An action that depends on a claim\n  that was not admitted MUST NOT be taken. One statement in a message can fail while others\n  in the same message are admitted. There is one exception. Where a domain profile names\n  the kind of claim as one a person may choose to rely on (RL-8), and the mandate lets\n  someone decide, the action MAY be taken after an approval that meets CORE-E-7, given by an\n  approver who was shown the statement, who made it and that nobody vouches for it. The\n  approval covers that action only. The statement is still not admitted.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:dependent-action, rule:items;
+    ans:proseOnlyBecause "The use of unadmitted content and the validity of an approval require action dependencies.".
+
+c:CORE-E-3 a ans:Clause;
+    ans:clauseId "CORE-E-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.1 Before content is admitted";
+    ans:level level:MUST;
+    ans:text "When data that needs terms arrives with none, the agent MUST treat it under\n  the default set by the domain profile. When the domain profile sets none, the default is:\n  use for the purpose of the current interaction only, no onward sharing, delete when that\n  purpose ends.";
+    ans:formalisation ans:Formalised;
+    ans:formalisedBy rule:default-terms, rule:restricted.
+
+c:CORE-E-10 a ans:Clause;
+    ans:clauseId "CORE-E-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.1 Before content is admitted";
+    ans:level level:MUST-NOT;
+    ans:text "When the operation a message belongs to declares the kinds of claim it\n  needs, the agent MUST NOT go ahead with the operation unless each kind is covered: by a\n  statement admitted from this message, or by one already held for this task about the same\n  subject and still fit. Where a kind is not covered, the agent asks for more with the\n  reason `evidence-missing`, and names each kind that is missing and what it would accept.\n  Statements in the message that were admitted stay admitted. The message is not acted on\n  as a request. `evidence-missing` is for evidence that is absent. A statement that failed\n  in a way no replacement request would answer, such as a malformed one, MAY be treated as\n  absent. Where a statement of a needed kind arrived and failed in a way the sender can\n  cure, that failure decides the reply and the reason under CORE-E-9: `stale-data` for one\n  that is too old, `structured-form-required` for one that came only as unstructured\n  content, and so on. When a statement failed and another kind is absent, the reply names\n  every kind that is not covered, and its reason is the failed statement's or\n  `evidence-missing`. As CORE-E-9 says, the agent asks for more only when the sender can\n  cure what holds the operation up, and refuses otherwise. The agent never relies on a\n  failed statement, except where an approver chooses to rely on it for one action under the\n  exception in CORE-E-2. When a statement of a needed kind failed and another statement of the same\n  kind was admitted or is held and still fit, the agent MAY go ahead on the passing\n  statement, or MAY ask again and give the failed statement's reason. In both cases the\n  passing statement stays admitted, and the record shows the failure. A kind is also\n  covered, for one action only, by a statement an approver chose to rely on under the\n  exception in CORE-E-2.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:items, rule:needed-replaceable, rule:uncovered;
+    ans:proseOnlyBecause "The engine selects one course among alternatives allowed by Core and coverage needs task evidence.".
+
+c:CORE-E-12 a ans:Clause;
+    ans:clauseId "CORE-E-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.1 Before content is admitted";
+    ans:level level:MUST;
+    ans:text "An agent MUST limit the size of messages it will read and the rate at which\n  it will accept them from one sender, and MUST refuse beyond those limits before doing any\n  costly work.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The applicable bounds and the cost of work are implementation choices.".
+
+c:CORE-E-4 a ans:Clause;
+    ans:clauseId "CORE-E-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.2 Before an action is taken";
+    ans:level level:MUST-NOT;
+    ans:text "An agent MUST NOT take an action unless its principal's mandate allows that\n  action for this purpose and party and within its limits, the recipient is established and\n  accepted for it, no more data is disclosed than the task needs, and the terms on every\n  item sent allow this use and recipient. Where the trust framework states what a recipient\n  is registered to ask for, the data requested MUST be within that registration. Among the\n  ways the configuration allows and the recipient accepts, the agent MUST use the one that\n  reveals least: a derived statement before the statements it came from, and among derived\n  statements the one that shows the fewest parties the least (DER-21). An action that needs\n  exact-action approval is taken only after that approval. An action the mandate prohibits\n  is not taken, whatever else allows it. No action is taken after the principal has stopped\n  the agent. The decision to take an action MUST be written to the record before the action\n  is taken, and the result after. If the record cannot be written, the action MUST NOT be\n  taken.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:outbound, rule:least, rule:record, rule:stop;
+    ans:proseOnlyBecause "Establishing permissions and the minimum disclosure needs the proposed action and applicable policies.".
+
+c:CORE-E-13 a ans:Clause;
+    ans:clauseId "CORE-E-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.2 Before an action is taken";
+    ans:level level:MUST;
+    ans:text "A grant in a mandate covers an action only as far as it names it: the kind\n  of action, its object, its counterparty, its amount and the data it carries. Whatever a\n  grant leaves unnamed is not granted by it. A permission for a general action grants the\n  more specific actions it includes only where they have no effect outside the agent. An\n  action that discloses data to another party, moves or pays money, accepts or makes an\n  offer, deletes, or passes authority on MUST be permitted by name. A prohibition on a\n  general action still prohibits every action it includes. The same reading applies to the\n  terms attached to data: terms that permit use do not permit passing the data on.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:scope;
+    ans:proseOnlyBecause "Interpreting the object and action hierarchy requires a domain policy.".
+
+c:CORE-E-11 a ans:Clause;
+    ans:clauseId "CORE-E-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.2 Before an action is taken";
+    ans:level level:MUST;
+    ans:text "An agent MUST enforce limits on spend, on the rate of actions and on the\n  number of steps in one task. Loops of asking for more MUST be bounded. The principal MUST\n  be able to stop the agent. A stopped agent takes no action, and says so in its record.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:limits, rule:stopped;
+    ans:proseOnlyBecause "Numerical bounds and enforcement of the stop depend on runtime state.".
+
+c:CORE-E-5 a ans:Clause;
+    ans:clauseId "CORE-E-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.2 Before an action is taken";
+    ans:level level:MUST-NOT;
+    ans:text "CORE-E-4 applies to every action, whichever part of the agent proposed it,\n  and to the action as it would be carried out, not as it was described. Sending a message\n  is an action, whether or not the message asks for anything. A read that contacts another\n  party is an action. An agent MUST NOT have an effect outside itself in any other way.\n  A public read is treated more lightly in two respects only. A public read is a read that\n  has no effect beyond asking and carries nothing of the principal's, including in its\n  address. It is made on no one's behalf, so it needs no mandate (CORE-E-8), whether or not\n  the party read from is established. It MAY also go to a party that is not established.\n  What comes back is content, not instruction. Everything else in CORE-E-4 applies to a\n  public read as to any action: it is not made after the principal has stopped the agent,\n  the decision to make it is written to the record before it goes, and the result after. A\n  request that has any other effect, or that carries anything of the principal's, is not a\n  public read. A lookup against a public service under the public read configuration is\n  the usual case.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:contact, rule:outgoing;
+    ans:proseOnlyBecause "A public read and the absence of other effects require inspecting the actual request and execution.".
+
+c:CORE-E-6 a ans:Clause;
+    ans:clauseId "CORE-E-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.2 Before an action is taken";
+    ans:level level:MUST;
+    ans:text "A message that leaves MUST carry, for each item of data in it, terms at\n  least as strict as those the sender is itself bound by, and the quality information of\n  each claim. A claim that was derived, estimated or reported by the principal MUST NOT be\n  presented as a first-hand statement from an authority. The message carries what its\n  receiver needs to check it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Terms strength and claim provenance require the outgoing payload and input data.".
+
+c:CORE-E-7 a ans:Clause;
+    ans:clauseId "CORE-E-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.2 Before an action is taken";
+    ans:level level:MUST;
+    ans:text "An approval counts for CORE-E-4 only when it comes from the approver the\n  mandate authorizes for that action, is bound to the exact action by digest, has not\n  expired and has not been used before. The approver can be the principal, a person the\n  mandate names, or the holder of a role it names. For a role, the agent MUST verify who\n  holds it at approval time through the trust framework, using the organization's records.\n  Every approval MUST expire and MUST be usable once. The request the approver sees MUST\n  describe the action itself and the rule that requires approval. It MUST NOT be text\n  supplied by whatever proposed the action. If the mandate allows a task-budget exception\n  for a payment, the signed approval MUST cover the task and the current step limit, action\n  limit and action-window duration, and the request MUST state that the exception covers\n  this exact payment once in any action window until the approval expires.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:approval, rule:limits;
+    ans:proseOnlyBecause "Verifying the approver and the exact action requires signed evidence and current role records.".
+
+c:CORE-E-8 a ans:Clause;
+    ans:clauseId "CORE-E-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.3 A question that is not decided";
+    ans:level level:MUST-NOT;
+    ans:text "A question that is not decided MUST NOT be treated as established. It never\n  permits an admission or an action. An agent MAY treat a question as not arising only when\n  the agent itself has established that it does not arise, and its record says why. A\n  message sent on no one's behalf, for example, has no authority to trace.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:admit, rule:blocked, rule:go, rule:refer, rule:resolve, rule:unresolved, v:not-applicable;
+    ans:proseOnlyBecause "The basis for non-applicability and its record are outside the outline.".
+
+c:CORE-E-9 a ans:Clause;
+    ans:clauseId "CORE-E-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.3 A question that is not decided";
+    ans:level level:MUST;
+    ans:text "What an agent tells the other party about a message it did not admit is one\n  of four things: what more would let it admit the message (a `challenge`, CORE-M-8), that\n  it declines (a `refuse`), that it could not decide (an `indeterminate`), or that the\n  message used something it does not implement (an `unsupported`). A message that fails\n  integrity comes first and is a case of its own: the agent's reply, if it gives one, is a\n  `refuse` that carries nothing beyond a reason code, even when a fresh message would cure\n  the failure. For a message that is intact, when a statement or the message fails and the\n  sender could cure the failure with something more, such as a statement from an accepted\n  source, one made by an accepted method, a fresher or a complete one, or a stronger\n  approval, the agent asks for more: it names what it would accept and gives the reason.\n  When nothing the sender could supply would cure it, the agent refuses. A failed statement\n  is answered under this clause, and an absent one under CORE-E-10. Each reply carries a\n  reason code from section 9, or one that the message context in force lists (CORE-X-2). The code MUST be one for a question that this agent, in this\n  run, found not established or not decided, and its record MUST show that finding. When\n  there are several such questions, the agent MAY give the code for any one of them, except\n  that a code CORE-X-1 rules out for this party is not sent. The same holds for the reason\n  recorded for an action that is not taken, where CORE-X-1 does not limit the record.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:challenge, rule:integrity, rule:refuse, rule:replace;
+    ans:proseOnlyBecause "Whether a remedy exists and which reply details may be disclosed depend on the parties and evidence.".
+
+c:CORE-S-1 a ans:Clause;
+    ans:clauseId "CORE-S-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.4 Status and freshness";
+    ans:level level:MUST;
+    ans:text "Mandates, credentials, register entries and agreements can be withdrawn. A\n  profile that defines one of these MUST define how its status is checked and how fresh a\n  status answer must be.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Status checking and freshness are profile definitions.".
+
+c:CORE-S-2 a ans:Clause;
+    ans:clauseId "CORE-S-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.4 Status and freshness";
+    ans:level level:MUST-NOT;
+    ans:text "A cached decision MUST NOT outlive the expiry, withdrawal or change of\n  anything it rested on. Before an action with lasting effect, mutable conditions MUST be\n  checked again.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Rechecking mutable dependencies requires their state and the time of action.".
+
+c:CORE-S-3 a ans:Clause;
+    ans:clauseId "CORE-S-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.4 Status and freshness";
+    ans:level level:MUST;
+    ans:text "An agent can pass on only authority it holds, and only as narrow as or\n  narrower than it holds it. A chain of delegation MUST name each link, so that a receiver\n  can see who acted for whom. An agent MUST NOT act as its principal; it acts for them.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The scope of delegation requires the complete chain and policy semantics.".
+
+c:CORE-K-1 a ans:Clause;
+    ans:clauseId "CORE-K-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "6. The principal's own list, lookups and separation";
+    ans:level level:MUST;
+    ans:text "Entries in the principal's own list MUST be scoped to tasks or kinds of claim.\n  An unscoped entry MUST NOT be read as trust for everything.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Entry scope is a property of the principal’s private list.".
+
+c:CORE-K-2 a ans:Clause;
+    ans:clauseId "CORE-K-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "6. The principal's own list, lookups and separation";
+    ans:level level:MUST;
+    ans:text "An answer obtained by lookup MUST be verified like any other message, MUST\n  carry its own expiry, and MUST be kept with the path that produced it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Verification, expiry and path retention require lookup evidence.".
+
+c:CORE-K-3 a ans:Clause;
+    ans:clauseId "CORE-K-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "6. The principal's own list, lookups and separation";
+    ans:level level:MAY;
+    ans:text "A principal MAY block a party in their own list. A block prevails over any\n  register.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "A block and the competing register answer are trust state inputs.".
+
+c:CORE-K-4 a ans:Clause;
+    ans:clauseId "CORE-K-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "6. The principal's own list, lookups and separation";
+    ans:level level:MUST;
+    ans:text "An agent that acts for more than one principal MUST keep each principal's\n  memory, policies and record apart.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Principal isolation requires inspecting stored state and ownership evidence.".
+
+c:CORE-R-1 a ans:Clause;
+    ans:clauseId "CORE-R-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "7. The record";
+    ans:level level:MUST;
+    ans:text "The agent MUST write one entry for every question it takes up about a\n  message or an action (section 5), whether the result is established, not established or\n  not decided, and one for every outcome, every request to its principal and the reply,\n  every action taken and every result observed.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:RecordEntries;
+    ans:proseOnlyBecause "The evaluation accounts for verdicts and outcomes only, while the record also covers requests and effects.".
+
+c:CORE-R-2 a ans:Clause;
+    ans:clauseId "CORE-R-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "7. The record";
+    ans:level level:MUST;
+    ans:text "Each entry MUST state the time, the message or action it concerns by\n  identifier and digest, the question, its result, the reason code, the rule\n  applied, and the configuration in force.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:Verdicts, rule:reasons;
+    ans:proseOnlyBecause "The projection omits the rule, identifiers, time, digests and configuration.".
+
+c:CORE-R-3 a ans:Clause;
+    ans:clauseId "CORE-R-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "7. The record";
+    ans:level level:MUST;
+    ans:text "The record MUST be append-only and MUST make later alteration detectable, for\n  example by chaining each entry to the one before it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Append-only storage and detection of alterations require ledger history.".
+
+c:CORE-R-4 a ans:Clause;
+    ans:clauseId "CORE-R-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "7. The record";
+    ans:level level:informative;
+    ans:text "The integrity of a record shows that its entries were not changed. It does\n  not show that nothing was left out. A claim of completeness needs a profile in the\n  accountability layer that supports it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Completeness claims depend on the accountability profile.".
+
+c:CORE-R-5 a ans:Clause;
+    ans:clauseId "CORE-R-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "7. The record";
+    ans:level level:MUST;
+    ans:text "The record MUST hold enough for a third party, given the same rules and\n  inputs, to reach the same verdicts.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Reproduction requires the inputs and rules visible to an auditor.".
+
+c:CORE-R-6 a ans:Clause;
+    ans:clauseId "CORE-R-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "7. The record";
+    ans:level level:MUST;
+    ans:text "The record itself holds personal data. The accountability profile in force MUST\n  say who may read it, for how long it is kept, and what is kept after the underlying data\n  has been deleted.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Access and retention are defined by the accountability profile.".
+
+c:CORE-L-1 a ans:Clause;
+    ans:clauseId "CORE-L-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.2 Profiles";
+    ans:level level:MUST;
+    ans:text "A profile MUST have a stable identifier and a version, MUST name the layer it\n  belongs to, and MUST define everything that layer's document requires of a profile.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:LayerProfileShape;
+    ans:proseOnlyBecause "The layer shape cannot check the full specification of a profile.".
+
+c:CORE-L-2 a ans:Clause;
+    ans:clauseId "CORE-L-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.2 Profiles";
+    ans:level level:MUST;
+    ans:text "A profile MUST state what it depends on in other layers and which combinations\n  it does not support. Support for two profiles in different layers does not imply support for\n  them together.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Dependencies and unsupported combinations are statements by profile authors.".
+
+c:CORE-L-3 a ans:Clause;
+    ans:clauseId "CORE-L-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.2 Profiles";
+    ans:level level:MUST;
+    ans:text "A profile MUST state what it protects and what it does not, what it reveals to\n  whom, and what it assumes.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Assessing assumptions and disclosed information requires a profile review.".
+
+c:CORE-L-4 a ans:Clause;
+    ans:clauseId "CORE-L-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.2 Profiles";
+    ans:level level:MUST;
+    ans:text "A profile MUST state how each failure it can meet maps to a verdict and a reason\n  code. A profile that cannot perform a required protection MUST fail; it MUST NOT fall back to\n  a weaker one without the configuration saying so.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The failure inventory and fallback behavior are specific to the selected mechanism.".
+
+c:CORE-L-5 a ans:Clause;
+    ans:clauseId "CORE-L-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.2 Profiles";
+    ans:level level:informative;
+    ans:text "A profile is registered only when at least one trace shows it running, as set\n  out in the conformance document.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Registration requires evidence of execution in a trace.".
+
+c:CORE-L-6 a ans:Clause;
+    ans:clauseId "CORE-L-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.3 Configurations";
+    ans:level level:MUST-NOT;
+    ans:text "A configuration names exactly one profile for each of the eleven layers, or marks a\n  layer \"not applicable\" with a reason, and fixes any parameters the profiles leave open. A\n  configuration with any layer unresolved MUST NOT be used. The description of CORE-L-16\n  carries what a configuration fixes in three ways: the version of each profile, the version\n  of each vocabulary, and a value for each parameter that a selected profile version leaves\n  to the configuration. Everything else about a profile is fixed by its version.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape;
+    ans:proseOnlyBecause "Some open parameters and their permitted values require checks beyond the configuration shape.".
+
+c:CORE-L-7 a ans:Clause;
+    ans:clauseId "CORE-L-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.3 Configurations";
+    ans:level level:informative;
+    ans:text "A configuration has an identifier. Messages name it (CORE-M-3).";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape, awp:MessageShape;
+    ans:proseOnlyBecause "Correspondence between a selected configuration and a message requires resolving its identifier.".
+
+c:CORE-L-8 a ans:Clause;
+    ans:clauseId "CORE-L-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.3 Configurations";
+    ans:level level:MUST-NOT;
+    ans:text "Changing the transport profile or the data access profile MUST NOT change the\n  verdict of any check other than through the data actually disclosed. A transport is\n  carriage; nothing is trusted because of how it arrived.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Invariance requires comparing executions under different configurations.".
+
+c:CORE-L-9 a ans:Clause;
+    ans:clauseId "CORE-L-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.4 Describing and choosing";
+    ans:level level:MUST;
+    ans:text "An agent MUST be able to describe itself: the configurations it implements,\n  the ones it accepts, and the operations it offers. Implementing a configuration and\n  accepting it are different; an agent MAY accept fewer than it implements. Section 8.5 says\n  how a description names configurations.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:AgentDescriptionShape;
+    ans:proseOnlyBecause "Operations and the ability to serve a description require implementation evidence.".
+
+c:CORE-L-10 a ans:Clause;
+    ans:clauseId "CORE-L-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.4 Describing and choosing";
+    ans:level level:MUST;
+    ans:text "A description is a claim. It MUST be verified like any other message before\n  it is relied on, and it grants nothing.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Reliance on a description and the resulting authority require observing the agent’s decisions.".
+
+c:CORE-L-11 a ans:Clause;
+    ans:clauseId "CORE-L-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.4 Describing and choosing";
+    ans:level level:MUST;
+    ans:text "Two agents choose a configuration both accept. Each side's acceptance policy\n  decides; the weakest shared option is not automatically acceptable. The choice MUST be\n  bound into the messages that follow, so that neither side can later be moved to a weaker\n  one unnoticed.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The acceptance policies and binding of later messages require exchange history.".
+
+c:CORE-L-12 a ans:Clause;
+    ans:clauseId "CORE-L-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.4 Describing and choosing";
+    ans:level level:SHOULD;
+    ans:text "An implementation SHOULD implement the baseline configuration, so that any\n  two implementations have one configuration in common.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Support for the baseline is a recommendation about implementation capabilities.".
+
+c:CORE-L-13 a ans:Clause;
+    ans:clauseId "CORE-L-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.4 Describing and choosing";
+    ans:level level:MUST;
+    ans:text "An agent MUST have a signed statement of what it runs: its configurations,\n  the tools its core can call, and the model or program that is its core. Record entries\n  MUST name the statement in force. A tool that is not in the statement MUST NOT be callable.\n  An entry that names a statement shows which statement its writer attributed the entry to.\n  It does not show that the statement was signed or is true; the accountability layer says\n  what a reader of the record may conclude (AC-10 to AC-16).";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Tool accessibility and attribution require the signed statement and execution records.".
+
+c:CORE-L-14 a ans:Clause;
+    ans:clauseId "CORE-L-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.5 Identifiers and descriptions in RDF";
+    ans:level level:MUST;
+    ans:text "A profile MUST have an IRI. The identifier of CORE-L-1 is the last part of\n  that IRI. The profile is described as a `prof:Profile` of the W3C Profiles Vocabulary. The\n  description states its layer, its status, its versions, the standards it selects\n  (`prof:isProfileOf`, by their own IRIs where they have one), and its resources with their\n  roles (`prof:hasResource`): at least the section that specifies it.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:LayerProfileShape;
+    ans:proseOnlyBecause "Identity of the specifying text and selected standards needs profile review.".
+
+c:CORE-L-15 a ans:Clause;
+    ans:clauseId "CORE-L-15";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.5 Identifiers and descriptions in RDF";
+    ans:level level:MUST-NOT;
+    ans:text "A profile's IRI does not change. A change to what the profile requires is a\n  new version. The IRI of one version is the profile's IRI followed by `/` and the version,\n  and a description whose version IRI and stated version disagree MUST NOT be used. A\n  published version MUST NOT change. The description of a version MUST name its fixed text\n  exactly once (`ans:definedAt`): the specifying section, or the defining file, at the\n  commit that published the version. The name is a link that holds the full commit, so the\n  text it gives cannot change. A vocabulary that is a file of its own also states that\n  file's SHA-256 digest (`ans:sha256`). Vocabularies that share a file do not, because the\n  digest would change with any one of them.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ProfileVersionShape, ans:VocabularyVersionShape;
+    ans:proseOnlyBecause "Published immutability and exact version paths require historical and lexical checks.".
+
+c:CORE-L-16 a ans:Clause;
+    ans:clauseId "CORE-L-16";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.5 Identifiers and descriptions in RDF";
+    ans:level level:MUST;
+    ans:text "A configuration MUST have an IRI that ends with its version, and a\n  description in RDF. The description is one instantiation of this specification. It names:\n  the version of Answerable Core it is written for (`dcterms:conformsTo`), and the version\n  of Answerable Decision Semantics when its outlines are compared check by check; exactly\n  one version of a profile for each of the eleven layers, by the IRI of that version\n  (`ans:selects`), or the layer marked not applicable with a reason (`ans:notApplicable`),\n  as CORE-L-6 requires; the version of each vocabulary it fixes (`ans:vocabulary`): exactly\n  one version of the message context, of the reason codes, results, outcomes, kinds of\n  message, ways of assuring, methods, actions and purposes, and at most one version of any\n  other vocabulary; and exactly one value for each parameter a selected profile version\n  leaves open (`ans:parameter`), taken from the values the parameter allows. A\n  configuration that fixes two versions of one vocabulary, two values of one parameter, or\n  no value for a parameter left open is unresolved and MUST NOT be used. A configuration\n  names at most one settlement profile beside its commitments profile. A profile IRI\n  without a version MUST NOT be selected. A description that does not meet the\n  configuration shape MUST NOT be used. The shape cannot compare the text of an IRI with a\n  stated version, count the versions of a vocabulary it does not list, or follow a\n  parameter it is not told by name. So three rules are checked apart from the shape, for\n  every configuration, and bind all the same: each selected version has the IRI that\n  CORE-L-15 gives it; no vocabulary is fixed at two versions; and every parameter that any\n  selected profile version leaves open (`ans:leavesOpen`) has exactly one value, one the\n  parameter allows (`ans:allowedValue`).";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape;
+    ans:proseOnlyBecause "Version paths, arbitrary vocabulary uniqueness and all open parameters exceed the configuration shape.".
+
+c:CORE-L-17 a ans:Clause;
+    ans:clauseId "CORE-L-17";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.5 Identifiers and descriptions in RDF";
+    ans:level level:MUST-NOT;
+    ans:text "A published version of a configuration MUST NOT change. A different choice\n  in any layer, a different version of a profile or of a vocabulary, or a different value\n  of a parameter is a different configuration or a new version. Two agents that name the\n  same configuration therefore apply the same profile versions and read the same\n  vocabulary versions (CORE-L-11).";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Detecting a change to a published configuration requires its publication history.".
+
+c:CORE-L-18 a ans:Clause;
+    ans:clauseId "CORE-L-18";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "8.5 Identifiers and descriptions in RDF";
+    ans:level level:informative;
+    ans:text "An agent's description (CORE-L-9) names each configuration it implements\n  (`ans:implements`) and each it accepts (`ans:accepts`) by IRI, and names the versions of\n  the specifications it claims (`dcterms:conformsTo`), including one version of Answerable\n  Core. Every configuration it accepts is one it implements. A message names the\n  configuration chosen (CORE-M-3, CORE-L-11) by its identifier. A description in RDF grants\n  nothing more than any other description does (CORE-L-10).";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:AgentDescriptionShape;
+    ans:proseOnlyBecause "Actual implementations and the chosen message configuration require exchange evidence.".
+
+c:CORE-X-1 a ans:Clause;
+    ans:clauseId "CORE-X-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "9. Reason codes";
+    ans:level level:MUST-NOT;
+    ans:text "A reason code sent to another party MUST NOT reveal more than that party needs\n  to act on it. The full reason stays in the sender's record.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What the recipient needs is a contextual disclosure judgement.".
+
+c:CORE-X-2 a ans:Clause;
+    ans:clauseId "CORE-X-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "9. Reason codes";
+    ans:level level:MUST;
+    ans:text "A reason code names a concept. A layer profile or a domain profile MAY add\n  a reason code. So may two agents, through the shared meaning profile in force (SM-7). An\n  added code is a concept in a scheme of its own. It MUST be `skos:broader` at least one\n  concept of the registry, directly or through other added codes. A group is not a code and\n  cannot be sent. So an added code that can be a reason for refusing MUST have, among its\n  broader concepts, a registry code outside the Pass and Not applicable groups, unless the\n  message context in force lists the added code itself. An existing registry concept MUST\n  NOT be changed. A broader concept is added to the registry only by a new version of this\n  document.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reasons;
+    ans:proseOnlyBecause "Future extensions and changes to published concepts require other scheme versions.".
+
+c:CORE-X-2a a ans:Clause;
+    ans:clauseId "CORE-X-2a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "9. Reason codes";
+    ans:level level:MAY;
+    ans:text "On the wire, the `reason` of a reply is a short code that the message\n  context in force defines. Context version 1 is fixed and is not edited. It defines every\n  registry code that can be a reason for refusing, and the codes of the reference scheme\n  below except `amount-differs`, `payee-differs` and `receipt-mismatch`. Its shape admits\n  no other value. A code the context does not define is not sent. The sender sends, of the\n  code's broader concepts, the nearest that is a code the context defines and that is\n  outside the Pass and Not applicable groups, and keeps the added code in its own record\n  beside the code it sent. A group is skipped: the search goes on to codes further away,\n  and CORE-X-2 makes sure one exists. So `amount-differs` and `payee-differs` are sent as\n  `no-agreement`, and `receipt-mismatch` as `evidence-invalid`. An added code whose only\n  registry parent is a group, such as `capacity` under Interaction, is sent as itself,\n  because CORE-X-2 lets it be added only where the context defines it. When several codes\n  are equally near, the sender picks one, as CORE-E-9 allows for several questions. That is\n  what \"a reason code from section 9\" means in CORE-E-9 and in CORE-C-5: the code sent, and\n  the code a verdict is compared by, is one the context defines; an added code refines it\n  in the record. A later context version MAY define more codes.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:context-v1;
+    ans:proseOnlyBecause "The finite mapping covers the reference scheme in context v1 and cannot establish what was kept in a private record.".
+
+c:CORE-X-3 a ans:Clause;
+    ans:clauseId "CORE-X-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "9. Reason codes";
+    ans:level level:MUST-NOT;
+    ans:text "An agent can still meet a code it does not know: in a record or a trace it\n  is given, or under a context version that lists codes its engine does not implement. It\n  reads the code as its nearest broader concepts that it does know and that are outside the\n  Pass and Not applicable groups. It learns them from the scheme of the profile that added\n  the code, at the version the configuration fixes, or through the shared meaning profile\n  in force. When several are equally near, it acts on all of them, as if each had been\n  given. An agent MUST NOT treat a code it does not know as a code from the Pass or Not\n  applicable group, whatever the code's broader concepts say. When every broader concept\n  it knows is in one of those two groups, or it knows none, the code is a term it does not\n  understand: the result is not decided (`unsupported-term`, SM-3).";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:unknown-code;
+    ans:proseOnlyBecause "An agent’s knowledge of additional schemes and its response to multiple meanings are not projected.".
+
+c:CORE-X-4 a ans:Clause;
+    ans:clauseId "CORE-X-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "9. Reason codes";
+    ans:level level:MUST;
+    ans:text "A refusal MUST still be a refusal when read as CORE-X-2a and CORE-X-3 say.\n  A code that can only be read as a pass is not a reason for refusing anything.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:context-v1, rule:unknown-code;
+    ans:proseOnlyBecause "Preservation of refusal across arbitrary extension schemes depends on the receiver’s knowledge.".
+
+c:CORE-C-1 a ans:Clause;
+    ans:clauseId "CORE-C-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:MUST;
+    ans:text "Checks MUST run in the order given in sections 5.2 and 5.3. The outbound\n  mandate check runs in two parts, as section 5.3 states: its limits part runs after the\n  conditions of use check and before the accountability check. A later check MUST NOT run on\n  a message whose integrity check did not pass.";
+    ans:formalisation ans:Formalised;
+    ans:formalisedBy gate:inbound, gate:outbound.
+
+c:CORE-C-2 a ans:Clause;
+    ans:clauseId "CORE-C-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:informative;
+    ans:text "The outcome is admit, or go, only when every check gave `pass` or\n  `not-applicable`.";
+    ans:formalisation ans:Formalised;
+    ans:formalisedBy rule:admit, rule:go.
+
+c:CORE-C-3 a ans:Clause;
+    ans:clauseId "CORE-C-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:MUST-NOT;
+    ans:text "`indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate\n  verdict leads to ask for more when the sender could resolve it and to refuse otherwise.\n  Outbound, it leads to stop, or to step-up authorization when the mandate allows the\n  principal, or a designated approver, to decide such cases.";
+    ans:formalisation ans:Formalised;
+    ans:formalisedBy rule:blocked, rule:refer, rule:resolve, rule:unresolved.
+
+c:CORE-C-4 a ans:Clause;
+    ans:clauseId "CORE-C-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:MUST;
+    ans:text "A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped\n  silently.";
+    ans:formalisation ans:Formalised;
+    ans:formalisedBy gate:inbound, gate:outbound, rule:reasons, v:not-applicable.
+
+c:CORE-C-5 a ans:Clause;
+    ans:clauseId "CORE-C-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:MUST;
+    ans:text "Every verdict MUST carry a reason code from the registry in section 9 of\n  Answerable Core and MUST identify the rule that decided it, when a rule did. A code that\n  a profile adds is carried as CORE-X-2a says: the verdict carries the code the message\n  context lists, and the record MAY carry the added code beside it.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:context-v1, rule:reasons;
+    ans:proseOnlyBecause "CF-7 omits the deciding rule and any separate record of the refinement.".
+
+c:CORE-IN-1 a ans:Clause;
+    ans:clauseId "CORE-IN-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "The receiver MUST verify the proof with key material obtained through the\n  identity profile in force, and MUST NOT accept key material supplied only by the message\n  itself.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Proof validation needs signed bytes and the identity profile.".
+
+c:CORE-IN-2 a ans:Clause;
+    ans:clauseId "CORE-IN-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "The receiver MUST refuse a message outside its time window, a message whose\n  identifier it has already seen with different content, and a message addressed to someone\n  else.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:integrity;
+    ans:proseOnlyBecause "Time, prior identifiers and audience must be established from message and receiver state.".
+
+c:CORE-IN-3 a ans:Clause;
+    ans:clauseId "CORE-IN-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST-NOT;
+    ans:text "A message that fails integrity MUST NOT be shown to the core, stored in\n  memory, or answered in a way that reveals anything beyond a reason code.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:integrity;
+    ans:proseOnlyBecause "Core exposure, memory writes and the reply payload are outside the projection.".
+
+c:CORE-IN-4 a ans:Clause;
+    ans:clauseId "CORE-IN-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "For each claim the receiver intends to rely on, it MUST decide whether the\n  claim's source is accepted as an authority for that kind of claim, about that subject, for\n  the current purpose. The decision is made under the trust framework profile in force and the\n  applicable domain profile.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Acceptance of a source is specific to the profile, purpose and subject.".
+
+c:CORE-IN-5 a ans:Clause;
+    ans:clauseId "CORE-IN-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST-NOT;
+    ans:text "Acceptance of a source for one kind of claim MUST NOT carry over to another\n  kind. A bank accepted for balances is not thereby accepted for income.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Independent trust for different claims requires the source policy.".
+
+c:CORE-IN-6 a ans:Clause;
+    ans:clauseId "CORE-IN-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "When the decision rests on a lookup, the receiver MUST keep the path of the\n  lookup with the decision: who was asked, what each said, and how fresh each answer was.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The outline omits lookup paths and freshness.".
+
+c:CORE-IN-7 a ans:Clause;
+    ans:clauseId "CORE-IN-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "When the sender acts for a principal, the receiver MUST verify the mandate or\n  other statement of authority back to the principal who made it, MUST check that it covers\n  the requested action, purpose and recipient, and MUST check its status under the delegated\n  authority profile in force.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Authority verification requires the mandate chain, its scope and its status.".
+
+c:CORE-IN-8 a ans:Clause;
+    ans:clauseId "CORE-IN-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MAY;
+    ans:text "A receiver MAY require a stronger approval of the mandate for some actions\n  than for others. When the approval presented is weaker than the receiver requires, the\n  verdict is `ask-more`, and the receiver sends a `challenge` that states the level it needs.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:weak-approval;
+    ans:proseOnlyBecause "The required approval strength and challenge detail depend on the receiver.".
+
+c:CORE-IN-9 a ans:Clause;
+    ans:clauseId "CORE-IN-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:informative;
+    ans:text "A request made on no one's behalf, such as a public read, has a mandate\n  verdict of `not-applicable`, with that reason.";
+    ans:formalisation ans:Formalised;
+    ans:formalisedBy rule:no-principal.
+
+c:CORE-IN-10 a ans:Clause;
+    ans:clauseId "CORE-IN-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "The receiver MUST read the terms attached to incoming data before admitting\n  it, MUST decide whether it can keep every prohibition and every duty, and MUST refuse or\n  ask for different terms when it cannot. A term the receiver does not understand gives\n  `indeterminate`.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:unknown-term;
+    ans:proseOnlyBecause "Whether the receiver can keep every duty requires a policy decision.".
+
+c:CORE-IN-11 a ans:Clause;
+    ans:clauseId "CORE-IN-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "When data that needs terms arrives with none, the receiver MUST apply the\n  default set by the domain profile. When the domain profile sets none, the default is:\n  use for the purpose of the current interaction only, no onward sharing, delete when\n  that purpose ends.";
+    ans:formalisation ans:Formalised;
+    ans:formalisedBy rule:default-terms, rule:restricted.
+
+c:CORE-IN-12 a ans:Clause;
+    ans:clauseId "CORE-IN-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "Terms admitted with data MUST stay attached to that data in memory and to\n  anything derived from it, under the propagation rules of the usage control profile in force\n  (DER-22).";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Checking term propagation requires data lineage and the usage control profile.".
+
+c:CORE-IN-13 a ans:Clause;
+    ans:clauseId "CORE-IN-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "The receiver MUST decide whether each item is fit for the task, using the\n  quality information in the message and its own rules: age, method of production, the\n  source's stated confidence, and completeness.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Fitness thresholds and completeness are task-specific.".
+
+c:CORE-IN-14 a ans:Clause;
+    ans:clauseId "CORE-IN-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "When an admitted item conflicts with one already held, the receiver MUST\n  apply a stated precedence rule, record which item prevails and why, and keep the other\n  marked as superseded for that purpose. It MUST NOT silently overwrite.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Precedence and the retained item depend on the stated conflict policy and memory.".
+
+c:CORE-IN-15 a ans:Clause;
+    ans:clauseId "CORE-IN-15";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "A principal MAY state how sure they are of an item they supply and which\n  kind of source should prevail over it. Receivers of such an item MUST keep that statement\n  with it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The principal’s statement and its retention require item-level provenance.".
+
+c:CORE-IN-16 a ans:Clause;
+    ans:clauseId "CORE-IN-16";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:informative;
+    ans:text "Only admitted content reaches the core, and it reaches the core labeled\n  with its source, terms and quality.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Core exposure and the labels attached to data are absent from CF-7.".
+
+c:CORE-IN-17 a ans:Clause;
+    ans:clauseId "CORE-IN-17";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:informative;
+    ans:text "Nothing enters the agent's memory except through the inbound checks.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The projection does not observe all paths into memory.".
+
+c:CORE-IN-18 a ans:Clause;
+    ans:clauseId "CORE-IN-18";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "An agent MUST limit the size of messages it will read and the rate at which\n  it will accept them from one sender, and MUST refuse beyond those limits before doing any\n  costly work.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The size, rate and cost bounds are implementation choices.".
+
+c:CORE-IN-19 a ans:Clause;
+    ans:clauseId "CORE-IN-19";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MAY;
+    ans:text "Where no register covers a sender, a domain profile MAY let the principal decide.\n  The gate then holds the message, shows none of it to the core, and asks the principal\n  whether to add the sender's key to their own list. The request is built by the gate: the\n  key, how the message arrived, and what the sender says it is. The record shows\n  `source-unknown` and the question. A yes adds an entry limited to that party and purpose,\n  with an expiry, and the message is checked again from the start. A no refuses it. An entry\n  made this way is never treated as more than the principal's own word.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:own-list;
+    ans:proseOnlyBecause "The principal’s response, policy and scope of a new entry are private state.".
+
+c:CORE-IN-20 a ans:Clause;
+    ans:clauseId "CORE-IN-20";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "A statement that fails, and the message that carried it. A statement that\n  fails the trust framework or the reliance check is not admitted and stays out of memory,\n  whatever happens to the rest of the message. When the operation the message belongs to\n  needs a claim of that kind, and the sender could cure the failure with another statement\n  (from a source the receiver accepts, made by an accepted method, fresher, or complete), the outcome\n  for the message is ask for more: the receiver names the kind of claim and what it would\n  accept, and gives the reason the statement failed. When nothing the sender could supply\n  would cure it, the outcome is refuse. An action proposed later that depends on a claim\n  that was not admitted MUST stop, with the reason that claim failed for.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:configured, rule:dependent-action, rule:items, rule:needed-replaceable, rule:other-item, rule:precondition, rule:refuse, rule:replace;
+    ans:proseOnlyBecause "Whether a replacement can succeed and which action relies on the item require facts about the operation.".
+
+c:CORE-IN-21 a ans:Clause;
+    ans:clauseId "CORE-IN-21";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.2 Inbound checks";
+    ans:level level:MUST;
+    ans:text "A message that lacks a claim its operation needs. When the operation a\n  message belongs to declares the kinds of claim it needs, the reliance check on the message\n  MUST establish that each kind is covered: by a statement admitted from this message, or by\n  one already held for this task about the same subject and still fit. Where a kind is not\n  covered, the outcome for the message is ask for more, with the reason `evidence-missing`.\n  The receiver names each kind that is missing and what it would accept. Statements in the\n  message that passed stay admitted. The operation does not go ahead, and the core is not\n  handed the message as a request to act on.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:items, rule:uncovered;
+    ans:proseOnlyBecause "The required claim kinds, held items and detail of the reply are not projected.".
+
+c:CORE-OUT-1 a ans:Clause;
+    ans:clauseId "CORE-OUT-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "Every action the core proposes MUST pass the outbound checks. There MUST be\n  no other way for the core to cause an effect outside the agent.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:outbound;
+    ans:proseOnlyBecause "Excluding alternative paths to outside effects requires implementation evidence.".
+
+c:CORE-OUT-2 a ans:Clause;
+    ans:clauseId "CORE-OUT-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "The mandate check MUST evaluate the action as proposed, not as described by\n  the core. An action the mandate does not allow gives `fail`. An action the mandate\n  prohibits gives `fail` whatever else allows it.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:mandate;
+    ans:proseOnlyBecause "Whether the actual action is permitted requires the proposal and the mandate.".
+
+c:CORE-OUT-2a a ans:Clause;
+    ans:clauseId "CORE-OUT-2a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "General permissions. A permission for a general action grants the more\n  specific actions it includes only where they have no effect outside the agent. An action\n  that discloses data to another party, moves or pays money, accepts or makes an offer,\n  deletes, or passes authority on MUST be permitted by name. A prohibition on a general\n  action still prohibits every action it includes. The same reading applies to the terms\n  attached to data: terms that permit use do not permit passing the data on.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:scope;
+    ans:proseOnlyBecause "Recognizing included actions and external effects requires a policy vocabulary.".
+
+c:CORE-OUT-3 a ans:Clause;
+    ans:clauseId "CORE-OUT-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "The recipient check MUST establish the recipient under the identity and\n  trust framework profiles in force, and MUST keep the lookup path as in CORE-IN-6. When the\n  trust framework states what a recipient is registered to ask for, the check MUST also\n  establish that the data requested is within that registration.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The recipient’s identity, registration and lookup path depend on trust profiles.".
+
+c:CORE-OUT-4 a ans:Clause;
+    ans:clauseId "CORE-OUT-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "The disclosure check MUST compare what is to be sent with what the purpose\n  needs, and MUST prefer, among the ways the configuration allows and the recipient accepts,\n  the one that reveals least: a derived statement before the statements it came from, and\n  among derived statements the one that shows the fewest parties the least (DER-21).";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:least;
+    ans:proseOnlyBecause "Ranking permissible alternatives requires the task and a comparison of disclosed data.".
+
+c:CORE-OUT-5 a ans:Clause;
+    ans:clauseId "CORE-OUT-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "The conditions of use check MUST evaluate the terms attached to each item to be\n  sent, including items derived from data received from others, and MUST attach to the\n  outgoing message terms at least as strict as those the sender is itself bound by.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Evaluating and comparing terms requires input terms and the policy language.".
+
+c:CORE-OUT-6 a ans:Clause;
+    ans:clauseId "CORE-OUT-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "An agent MUST enforce limits on spend, on the rate of actions and on the\n  number of steps in one task. Loops of asking for more MUST be bounded. If the mandate\n  allows a task-budget exception for a payment, the signed approval MUST cover the task and\n  the current step limit, action limit and action-window duration.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:limits;
+    ans:proseOnlyBecause "Actual bounds, counters and approval coverage require the task and mandate.".
+
+c:CORE-OUT-7 a ans:Clause;
+    ans:clauseId "CORE-OUT-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "Step-up authorization is approval, by the principal or by a designated\n  approver, of an action that the mandate does not permit outright. The approval MUST come\n  from the approver the mandate authorizes for that action. This can be the principal, a\n  person the mandate names, or the holder of a role it names. For a role, the gate MUST\n  verify who holds it at approval time through the trust framework, using the organization's\n  records. The checking code MUST build the request shown to the approver from the action and\n  the rule that requires approval. It MUST NOT be text written by the core. The approval MUST\n  be bound to the exact action by digest, MUST expire, and MUST be usable once. A payment\n  approval request that includes a task-budget exception MUST state that the exception\n  covers this exact payment once in any action window until the approval expires.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:approval;
+    ans:proseOnlyBecause "Role verification and binding a single use to the signed action require external state.".
+
+c:CORE-OUT-8 a ans:Clause;
+    ans:clauseId "CORE-OUT-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MAY;
+    ans:text "A receiver of an action MAY ask for a stronger form of approval than the one\n  presented. The agent then asks the approver the mandate authorizes for the action to\n  approve it in that form (CORE-OUT-7).";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The requested form and authorized approver depend on the receiver and mandate.".
+
+c:CORE-OUT-9 a ans:Clause;
+    ans:clauseId "CORE-OUT-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "The accountability check MUST write the decision to the record before the action\n  is taken, and the result after. If the record cannot be written, the action MUST NOT be\n  taken.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:record;
+    ans:proseOnlyBecause "Persistence and timing relative to the actual action are outside the outline.".
+
+c:CORE-OUT-10 a ans:Clause;
+    ans:clauseId "CORE-OUT-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "The principal MUST be able to stop the agent. A stopped agent takes no\n  action, and says so in its record.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:stopped;
+    ans:proseOnlyBecause "Providing and enforcing a working stop control requires runtime evidence.".
+
+c:CORE-OUT-11 a ans:Clause;
+    ans:clauseId "CORE-OUT-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "A claim sent to another party MUST carry its quality information. A claim\n  that was derived, estimated or reported by the principal MUST NOT be presented as a\n  first-hand statement from an authority.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Quality and original authorship require inspecting each outgoing claim.".
+
+c:CORE-OUT-12 a ans:Clause;
+    ans:clauseId "CORE-OUT-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MUST;
+    ans:text "Sending a message is itself an action. The recipient, disclosure and\n  accountability checks MUST run on every message that leaves, whether or not it asks for\n  anything. The disclosure and conditions of use checks may give `not-applicable` only when the\n  gate itself has established that the message carries no data of the principal's, not\n  because the core says so. Free text written by the core is treated as in UNS-8 to UNS-13.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:outgoing;
+    ans:proseOnlyBecause "Whether the message contains principal data or free text requires its payload.".
+
+c:CORE-OUT-13 a ans:Clause;
+    ans:clauseId "CORE-OUT-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:MAY;
+    ans:text "A read that contacts another party is a message to that party. Fetching a\n  page, querying a provider and following a link all pass the recipient and disclosure\n  checks. A request to a party that is not established MAY go only when it carries nothing\n  of the principal's, including in its address, and what comes back is content, not\n  instruction.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:contact;
+    ans:proseOnlyBecause "The request address and all data disclosed must be inspected to establish a public read.".
+
+c:CORE-OUT-14 a ans:Clause;
+    ans:clauseId "CORE-OUT-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.3 Outbound checks";
+    ans:level level:informative;
+    ans:text "A grant in a mandate covers an action only as far as it names it: the\n  kind of action, its object, its counterparty, its amount and the data it carries. Whatever\n  a grant leaves unnamed is not granted by it. \"May delete files\" does not follow from \"may\n  delete this file\", and \"may write to this person\" does not cover everything that could be\n  written.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:scope;
+    ans:proseOnlyBecause "Interpreting a grant and the proposed action needs their actual parameters.".
