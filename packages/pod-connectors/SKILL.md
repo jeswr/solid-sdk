@@ -280,9 +280,9 @@ CON-14 adds the optional `PodWriter.writeBinary`/`remove` ports and `ctx.writeBi
 resources and source deletions. Keep binaries inside the connector container, never send RDF through it, default to
 create-only, and replace only under a strong ETag.
 
-CON-15 makes `@jeswr/pod-connectors/mail` the shared source for framework-free MAI-01 paths, vocabulary IRIs
-(`src/mail/constants.ts`), `htmlToText`/`htmlToTextResult`, and MIME address conversion (`mailtos`). Keep constants
-separate from typed wrappers and keep `./mail` imports free of `core/` and `node/` at module load; the writer
+CON-15 makes `./mail` the shared source for MAI-01 paths, IRIs (`src/mail/constants.ts` re-exports the one
+source, `@jeswr/solid-mail/vocab`), `htmlToText`/`htmlToTextResult` and `mailtos`. Keep constants separate
+from typed wrappers and keep `./mail` imports free of `core/` and `node/` at module load; the writer
 defers its existing provenance import to collision checks. Preserve `./mail` writer exports and `./mail/*`. The
 suite adapts relative slugs with its existing validation, including dot document IDs and loose attachment
 validation. The standalone pod-mail app shares only identical IRIs: never migrate its account-free percent-encoded

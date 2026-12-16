@@ -1,8 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 
-import * as shared from "@jeswr/pod-connectors/mail/constants";
+import * as vocab from "@jeswr/solid-mail/vocab";
 import { expect, it } from "vitest";
-import * as vocab from "../src/vocab.js";
+import * as shared from "./constants.js";
 
 it("keeps every app vocabulary export byte-identical to pod-connectors constants", () => {
   expect({ ...vocab }).toEqual({

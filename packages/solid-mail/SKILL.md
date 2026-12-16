@@ -23,9 +23,9 @@ skips a subject the generated wrapper refuses.
 SIOC Thread is an extra write type, never a read alias. Attachment wrapping adds
 no type; its subject is the binary IRI.
 
-Keep standard IRIs byte-identical to `pod-connectors/mail/constants`, especially
-`http://schema.org/`. The parity test imports only that sibling's plain constants;
-there is no runtime dependency on pod-connectors. No mail sector profile exists.
+`src/vocab.ts` is the single source of the pod-mail IRIs, especially
+`http://schema.org/`; `pod-connectors/mail/constants` re-exports it (sst-yfi.2) and
+its parity test lives there. Never add a dependency on pod-connectors. No mail sector profile exists.
 The shapes header records the narrower datatype/cardinality constraints.
 `src/iri.ts` applies the scheme policy on top of the generated accessors: address
 fields (`sender`, `to`, `cc`, `bcc`) admit `mailto:` and http(s) IRIs, every other
