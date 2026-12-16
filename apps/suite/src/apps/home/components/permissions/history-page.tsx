@@ -169,7 +169,12 @@ export function ActiveGrantRow({
     setError(undefined);
     try {
       const outcome = await onRevoke(entry);
-      toast.success(
+      // Leftovers stay on screen until dismissed: they need the owner to finish them.
+      const notify =
+        outcome.unfinished.length || outcome.insideOther.length
+          ? (text: string) => toast.warning(text, { duration: Infinity })
+          : (text: string) => toast.success(text);
+      notify(
         `Removed the access this approval gave ${name}. ${name} may still have access another way; check Permissions.${
           outcome.alreadyGone.length
             ? ` ${placesText(outcome.alreadyGone.length)} no longer exist, so there was nothing to remove there.`
@@ -185,6 +190,14 @@ export function ActiveGrantRow({
         }${
           outcome.endedForOther.length
             ? ` Another approval gave ${name} less access to ${placesText(outcome.endedForOther.length)}: ${placeList(outcome.endedForOther, storage)}. That access was removed too; share it again in Permissions if ${name} should keep it.`
+            : ""
+        }${
+          outcome.insideOther.length
+            ? ` Another approval still gives ${name} places inside ${placeList(outcome.insideOther, storage)}, so copies of this access in there were left. Check for leftover access once that approval is removed.`
+            : ""
+        }${
+          outcome.unfinished.length
+            ? ` Copies of this access may be left at ${placesText(outcome.unfinished.length)} inside: ${placeList(outcome.unfinished, storage)}. Check for leftover access in History, or remove what's left in Permissions.`
             : ""
         }`,
       );

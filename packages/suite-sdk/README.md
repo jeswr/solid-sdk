@@ -503,8 +503,11 @@ the candidates; every other URL is answered locally with 404, which the reader s
 Requests page uses it so share notifications, which `listRequests` reports as unreadable, are
 not counted as unreadable requests. An abort through the `signal` rejects (a transport's own timeout is a network failure), even one during discovery. Credentials stay
 inside `storageUrl` (`podScopedFetch`: session fetch, redirects refused); a profile outside it is
-read through `publicFetch` (or a credential-free global fetch), and an inbox outside it is never
-read.
+read through `publicFetch` only (without one, as on the demo pod, nothing outside `storageUrl` is
+requested and the read fails), and an inbox outside it is never read. `isPublicHttpsUrl` judges a
+name by its spelling and IP literal only: in a browser nothing checks what a public-looking name
+resolves to (DNS rebinding to a private address is not prevented), so treat that check as a
+filter on what is announced, not a network boundary.
 
 `readSharedInbox({ webId, storageUrl, fetch, publicFetch?, pinningFetch?, signal?, maxItems? })`
 is the Shared with me read, confined the same way. It returns `{ status: "ok", notifications,

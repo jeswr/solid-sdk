@@ -781,6 +781,24 @@ describe("reading the inbox Shared with me lists", () => {
     expect(session.mock.calls.some(([target]) => String(target) === pod.inbox)).toBe(true);
   });
 
+  it("never reaches the network for a WebID outside the storage when no public fetch is given (int8 D7)", async () => {
+    const pod = make("https://8.8.8.8/");
+    const network = vi.spyOn(globalThis, "fetch");
+    const session = vi.fn(pod.fetch);
+    try {
+      const result = await readSharedInbox({
+        webId: "https://8.8.4.4/profile/card#me",
+        storageUrl: pod.root,
+        fetch: session,
+      });
+      expect(result).toEqual({ status: "failed", reason: "network" });
+      expect(network).not.toHaveBeenCalled();
+      expect(session).not.toHaveBeenCalled();
+    } finally {
+      network.mockRestore();
+    }
+  });
+
   it("reads a WebID that is not a URL as unreadable, and a transport's own abort as a network failure", async () => {
     const pod = make("https://8.8.8.8/");
     const timedOut: typeof fetch = async () => {
