@@ -212,7 +212,8 @@ function Grid({
         collaborative && !stored.current
           ? await service.collaborate?.(container, latestSnapshot.current.snapshot, viewer)
           : undefined;
-      builtReadOnly.current = collaboration ? viewer : undefined;
+      // A superseded mount that resolves late must not overwrite the live mount's value.
+      if (live) builtReadOnly.current = collaboration ? viewer : undefined;
       // Write arrived while the viewer's collaboration was opening.
       if (live && viewer && collaboration && !access.current) {
         builtReadOnly.current = undefined;

@@ -443,6 +443,18 @@ describe("shared workbook owner discovery (sst-57a3)", () => {
     ).resolves.toBe(undefined);
   });
 
+  // AUTHORED-BY Claude Opus 5.5
+  it("refuses an owner path deeper than eight segments without asking anything (review L3)", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    const deep = `https://pod.example/${Array.from({ length: 9 }, (_, i) => `s${i}`).join("/")}/`;
+    await expect(ownerStorageVerdict(deep, fetch)).resolves.toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+    // Eight segments is still walked: the owner, then its seven ancestors below the origin.
+    const eight = `https://pod.example/${Array.from({ length: 8 }, (_, i) => `s${i}`).join("/")}/`;
+    await expect(ownerStorageVerdict(eight, fetch)).resolves.toBe(undefined);
+    expect(fetch).toHaveBeenCalledTimes(8);
+  });
+
   it("reads rel=type targets from a Link header", () => {
     expect(
       linkTypes(
