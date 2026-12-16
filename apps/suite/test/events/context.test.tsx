@@ -209,6 +209,25 @@ it("suppresses subscription refresh during saves, reports a failed write, and ch
     await value.controller.settled();
   });
   expect(failure).toHaveBeenLastCalledWith(closed.message);
+  const { UnshareError } = await import("@jeswr/solid-events");
+  const unshared = new UnshareError(true, new Error("412"));
+  vi.spyOn(value.controller.repository, "unshare").mockRejectedValueOnce(unshared);
+  await act(async () => {
+    await value.controller.unshare({
+      url: `${root}events/x/index.ttl`,
+      etag: '"1"',
+      name: "Shared",
+      startDate: new Date(),
+      organizer: session.webId,
+      eventStatus: EVENT_STATUS.scheduled,
+      visibility: "link",
+      guestListVisible: false,
+      publication: "published",
+      created: new Date(),
+      modified: new Date(),
+    });
+  });
+  expect(failure).toHaveBeenLastCalledWith(unshared.message);
   const liveSession: PodSession = {
     ...session,
     mode: "solid",

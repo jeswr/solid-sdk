@@ -94,7 +94,12 @@ The explicit `demo: true` adapter ignores any supplied client and requires the i
 non-enforcement header. It is never selected automatically for real storage and does not establish
 actual access enforcement.
 
-Sharing settings are fixed after creation. Saved drafts can be published after confirmation.
+Visibility and the guest-list setting are fixed after creation. Saved drafts can be published after
+confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
+invitation (`cache: "no-store"`, organiser-only, ETag must match), it revokes the audience's grants and
+confirms they are gone, then writes the invitation back as a private draft, which can be published
+again. It throws `UnshareError` (`sharingWithdrawn` false: nothing was written; true: access is
+withdrawn but the draft state could not be written, so `reshare` restores sharing if wanted).
 Cancellation and postponement revoke guest Append grants before writing the new status;
 separate guest Read grants and the organiser's access remain. Reopening replies is deferred.
 Publishing is a multi-resource operation and commits state before it widens access: the `published`
@@ -114,7 +119,8 @@ fails after widening, the grants are revoked and it throws a `PublicationError` 
 `operation: "reshare"`, `draftRestored: false` and its own message (no draft restore is attempted; the
 invitation is left as stored). An `update()` that cancels or postpones a published invitation closes
 replies before its write and again after it, so a reshare overlapping the edit cannot leave reply Append
-open on the new status. A failed creation may leave a recoverable private draft in the organiser's pod. It never grants a
+open on the new status. If that edit's write then fails, replies stay closed (it fails safe) and it
+throws `RepliesClosedError`, telling the organiser that `reshare` reopens them. A failed creation may leave a recoverable private draft in the organiser's pod. It never grants a
 wider audience.
 
 Documents are created at the location the server assigns: if a pod names a document differently from the

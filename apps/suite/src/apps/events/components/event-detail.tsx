@@ -56,6 +56,7 @@ export function InvitationDetail({
   invitees = [],
   onNotify,
   onReshare,
+  onUnshare,
 }: {
   event: Invitation;
   fetch: typeof globalThis.fetch;
@@ -68,6 +69,8 @@ export function InvitationDetail({
   onNotify?: (() => void) | undefined;
   /** Re-applies a published invitation's sharing, e.g. after a failed publication. */
   onReshare?: (() => void) | undefined;
+  /** Withdraws a published invitation's sharing; it becomes a private draft. */
+  onUnshare?: (() => void) | undefined;
 }) {
   const [replies, setReplies] = useState<Reply[]>([]);
   const [invalid, setInvalid] = useState(0);
@@ -286,6 +289,15 @@ export function InvitationDetail({
                     Share again
                   </Button>
                 )}
+                {onUnshare && (
+                  <Button
+                    variant="outline"
+                    onClick={onUnshare}
+                    title="Withdraw everyone else's access; the invitation becomes a private draft"
+                  >
+                    Stop sharing
+                  </Button>
+                )}
                 {event.eventStatus !== EVENT_STATUS.cancelled && (
                   <Button variant="destructive" onClick={onCancel}>
                     Cancel event
@@ -494,6 +506,15 @@ export function OrganiserDetail({ event, onBack }: { event: Invitation; onBack()
             ? () => {
                 void controller.reshare(event).then((shared) => {
                   if (shared) toast.success("Invitation shared again");
+                });
+              }
+            : undefined
+        }
+        onUnshare={
+          event.publication === "published"
+            ? () => {
+                void controller.unshare(event).then((done) => {
+                  if (done) toast.success("Invitation is now a private draft");
                 });
               }
             : undefined

@@ -159,6 +159,23 @@ export class RepliesClosedError extends Error {
     this.name = "RepliesClosedError";
   }
 }
+/** Stopping sharing withdrew the audience's access, but the invitation could not then be marked as
+ * a private draft (e.g. another writer changed it). Nobody else can open it; it may still say it
+ * is shared until it is reloaded. `sharingWithdrawn` is false when the withdrawal itself could not
+ * be confirmed; nothing was written then. */
+export class UnshareError extends Error {
+  readonly sharingWithdrawn: boolean;
+  constructor(sharingWithdrawn: boolean, cause: unknown) {
+    super(
+      sharingWithdrawn
+        ? "Sharing was withdrawn, so nobody else can open this invitation, but it couldn't be marked as a private draft. Reload to see its latest version."
+        : "Couldn't confirm that sharing was withdrawn. The invitation wasn't changed. Check its sharing settings and try again.",
+      { cause },
+    );
+    this.name = "UnshareError";
+    this.sharingWithdrawn = sharingWithdrawn;
+  }
+}
 export interface EventsRepositoryOptions {
   fetch: typeof globalThis.fetch;
   storageRoot: string;
@@ -794,6 +811,46 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         result = again;
       });
       return result as Invitation;
+    },
+    /** Stop sharing a published invitation after creation (sst-4dzw): withdraw the audience's
+     * access and confirm it is gone, then record the invitation as a private draft. Explicit and
+     * organiser-only, judged from the stored invitation. A draft can be published again later. */
+    async unshare(existing: Invitation): Promise<Invitation> {
+      existing = { ...existing };
+      assertWithinPodScope(base, existing.url);
+      if (existing.organizer !== owner)
+        throw new TypeError("Only the organiser can stop sharing this invitation");
+      if (!existing.etag) throw new Error("A version is required to stop sharing this invitation");
+      const { storage } = await getClient();
+      const fresh: typeof globalThis.fetch = (input, init) =>
+        fetch(input, { ...init, cache: "no-store" });
+      const stored = await readInvitation(fresh, existing.url);
+      if (stored.etag !== existing.etag)
+        throw new StorageError("precondition-failed", {
+          url: existing.url,
+          method: "PUT",
+          status: 412,
+        });
+      if (stored.organizer !== owner)
+        throw new TypeError("Only the organiser can stop sharing this invitation");
+      if (stored.publication !== "published") throw new Error("This invitation isn't shared");
+      const { url, etag, ...data } = stored;
+      const invitees = await readInvitees(url, storage);
+      await preflightAccess(storage, session, url, data, acpDialect);
+      // Narrow first: once access is confirmed withdrawn, a failed state write only leaves an
+      // invitation that says it is shared while nobody else can open it (Share again repairs it).
+      try {
+        await revokeAccess(storage, url, data, invitees, acpDialect);
+      } catch (cause) {
+        throw new UnshareError(false, cause);
+      }
+      const { body } = await prepareInvitation(url, { ...data, publication: "draft" });
+      try {
+        await storage.write(url, body, { contentType: "text/turtle", ifMatch: etag as string });
+      } catch (cause) {
+        throw new UnshareError(true, cause);
+      }
+      return readInvitation(fetch, url);
     },
     invitees: async (event: Invitation) => readInvitees(event.url, (await getClient()).storage),
     async notify(event: Invitation, webIds: readonly string[]) {
