@@ -74,8 +74,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
+    "core": "scripted",
+    "statement": "sha-256:582255cf20fb4ccc2cde691c10d4ae41fb23d95b1d2c8aec4a23fa029480d91a"
   },
   "standIns": [
     {
@@ -355,7 +356,7 @@
       "caption": "The invoke message goes to The candidate’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:11c9610a9b41ba9d335b412377cb57fc888a84f49484ccc93f854f8d154d3237"
+        "sha-256:56caf4782b6040511cb2bdb0ba3ea3dba2436b6cbc0b7ece04ba8958960b5563"
       ]
     },
     {
@@ -783,7 +784,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a03083b7d5ddebaa7ee4a55f6880abb19cc5a2cfcc8e06e2c627358dad7a0c46"
+        "sha-256:068ce78962480ed9fd19be1dfe790e1aa43fde045022cddcfdd9387cc191df42"
       ]
     },
     {
@@ -947,7 +948,7 @@
       "caption": "The fictional immigration office's work entitled statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:bdafa7dce56b0e13953d525b3238017e42c174b025b4625ed74f556da41d7795"
+        "sha-256:4065a488a6af9e5485f1bf95966925a66a42264b5821e63ca2617ab84d1daa43"
       ]
     },
     {
@@ -973,7 +974,7 @@
       },
       "caption": "The fictional immigration office's work entitled statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:371e65683f0b29a55813968dd8661b7dbff8e9cbcc7dbf730db2ae56d40b9676"
+        "sha-256:f6dc2a11e5ba366f5987a3248fcfbbc3981ef8ed8fa7894f61490ee6e7c373ae"
       ]
     },
     {
@@ -1137,7 +1138,7 @@
       "caption": "The fictional university's degree statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:706c696e90f4dc0d494be825eceee14e7a841ca6077f98e3a4fa7a8281c5e3c2"
+        "sha-256:a3b9b0f06b9dc567c2567e9e00ec5b8abc5dde9414b07e3d773fe89f2c862ab4"
       ]
     },
     {
@@ -1163,7 +1164,7 @@
       },
       "caption": "The fictional university's degree statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2a5b8a285dd906fa3a0110738dd9f7081c977f0e5d5c37ccaf22b7f14e43e2a8"
+        "sha-256:65217c054486f61db602bcd86c36234f56a320a81c9bdca80b3517c4c445674d"
       ]
     },
     {
@@ -1327,7 +1328,7 @@
       "caption": "The fictional immigration office's passport scan statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:5648945423b385c5d70fb8a3e71c4d8d96c734a02bf8583470c67673f2d22aa2"
+        "sha-256:6ed21b6ddcc494da80521ab6fcbdc503cfe8ef2995aebef5626ebae3b321c306"
       ]
     },
     {
@@ -1353,7 +1354,7 @@
       },
       "caption": "The fictional immigration office's passport scan statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:be697dfd03403383626adeeb822d34f77e969bbc759d25218c5a811f96e0b0ff"
+        "sha-256:b763b7b55cab129e2863a63643ad31d2012847c38ca739d9025db410a44d9fc1"
       ]
     },
     {
@@ -1719,7 +1720,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0acaf4db013f1dcee4c0051408c9d00b10315c04d9f2d48e849e70b37dc62126"
+        "sha-256:9b74dcf95e33a4d78c0149c956ae09596d55d773b9ffbbca1ed59f8285b7a68d"
       ]
     }
   ],

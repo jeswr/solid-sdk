@@ -60,7 +60,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:d8a6aef876a3afa87f87572b1280dddf4f7bef7056618b3ad0d4914758f2eeba"
   },
@@ -237,7 +237,7 @@
       "caption": "The patient's health allergy statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:40f374aadee5cb4f09bc6a37d9f460a35966632a2c8f4414e3002f0bd25690d2"
+        "sha-256:79eba280e5490a94f36bb99846acf721ad5b756ee6a8b7b4511f9ee3ab517b7d"
       ]
     },
     {
@@ -263,7 +263,7 @@
       },
       "caption": "The patient's health allergy statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9bd021460827b2f9db5617777da5440955107cd67f9cfa8cecfcd03362bc4deb"
+        "sha-256:fae68796a749013468a1a5e9ff48b8889f07cbc1c9beef6c34d31ae860589b7a"
       ]
     },
     {
@@ -432,7 +432,7 @@
       "caption": "The clinician's health allergy statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f4e448c66e0591b65d0c2a946c8c65fe0968aa8afb979d090c79b3446ab4c24c"
+        "sha-256:f4fa0d8803a6ff428e5f4ba7f902be63c3bf9a80cbad330011ce91672a1e2958"
       ]
     },
     {
@@ -458,7 +458,7 @@
       },
       "caption": "The clinician's health allergy statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:40e128ad3266c3851084e1c620bc6ea4cb380b26ccebb912e8366643ec5a31a1"
+        "sha-256:a18e45e5441f0de288d5023ecb4c16ca8d13c5ac62b972a0e4350d79dfb6e349"
       ]
     },
     {
@@ -622,7 +622,7 @@
       "caption": "The old practice holding original statements's old estimate statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:d84ae6463a930afbf9de122fa562529fe033739db51f090707eda7601bb9c541"
+        "sha-256:42e1ae32ccf422dc7afbe5093dd44b981b99ea29039df05e6c86135b76a0511c"
       ]
     },
     {
@@ -648,7 +648,7 @@
       },
       "caption": "The old practice holding original statements's old estimate statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:ec874847214b8061836868e67dcc11d2dbcef45b159b5a518b0ed0ba9d2066ce"
+        "sha-256:8cdc6601bb37770d71e1283415a1af07dc2a5f3831082f97f7389afc82c0cb3e"
       ]
     }
   ],

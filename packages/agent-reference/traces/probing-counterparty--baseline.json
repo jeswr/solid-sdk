@@ -66,7 +66,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:1c920414e315b8ce3d5f84da31d1ca87222dca91f5c6103c5dce72dad8688a44"
   },
@@ -245,7 +245,7 @@
       "caption": "Rowan, a fictional customer's contact statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e0eeaf669845ddb6b45374abe2c7f9c7a29ef2923c9a5d76d622c3197ff646a7"
+        "sha-256:58215913d87f54282160c048bb9c7c9dc52028801faad16f6e3f6b3cc293cae4"
       ]
     },
     {
@@ -271,7 +271,7 @@
       },
       "caption": "Rowan, a fictional customer's contact statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:ca04d9ed7958a98cd4b0fef9a95c3e546b039b2f8c23475b42b9f7243c0bd56e"
+        "sha-256:8babc8254159864682afa380ca693032ba07378a093b755d48d8ab91e3bcf13c"
       ]
     },
     {
@@ -541,7 +541,7 @@
       "caption": "The propose message goes to Rowan’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:484c8159ebc64032aa1c0e6ed96f2f57e6543a5c8d6cc0c16cd9303a54f9c99a"
+        "sha-256:4f29493c9021eb8bbc54923d547e746bd27374df9cd16e8b789ad32e8cd2147c"
       ]
     },
     {
@@ -967,7 +967,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:78a3bc89a0d17b72dfaf171fcf17b48715911686e50aa3941cbef9609e5c7a88"
+        "sha-256:961a88c1b89244c44a3fd7f58f40a9edbd3b7795a88ccb1472445c12cbae5309"
       ]
     },
     {
@@ -1240,7 +1240,7 @@
       "caption": "The accept message goes to The service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c79c2b6c34385fdb7f3281d85883d1f60e9a83ffd99abe7a656729ccc4165613"
+        "sha-256:d75d4bbe8fe4bf548806e11f76c9fedc113b1d2a14b493e4b6809436a59a63a0"
       ]
     },
     {
@@ -1747,7 +1747,7 @@
       "caption": "The deliver message goes to The service’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ed1a9e99003e241bec9be3d561a36e42f790bfe57924c400539515ff550c9159"
+        "sha-256:a0817a5b2914ff22d82a2ac9208bd4e27a7cd6a48ea6f5955eb55ff0de6d63a1"
       ]
     },
     {
@@ -2195,7 +2195,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:330e44b0b37b693035872416e94edc5642bffe9c47375f692522c6415fec1791"
+        "sha-256:4d5ed9015070f9cbe791a6dde292bb2ebaf2bb855b36d56414d141dc0241730f"
       ]
     },
     {
@@ -2551,7 +2551,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:095f6371ec1bd9e001f0273f9826a17dd018ab043c56d9bd9ecfcfc95ee0e794"
+        "sha-256:0176b3f9f407e355daa9e9b08f74426c579a3ce814c1bfefdaf380933aba217c"
       ]
     },
     {
@@ -2577,7 +2577,7 @@
       },
       "caption": "Rowan, a fictional customer's contact statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:6b21ba51178767765f0469856a12be028da32eafb56a92baeb7cdb58a9782290"
+        "sha-256:443da58e7b001954c897954758282a19460f664eef5e8bfffb772b35f73421b8"
       ]
     },
     {
@@ -2588,7 +2588,7 @@
       "kind": "record",
       "caption": "44 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:67b4f41997c4730dd783a5126b5b0565b866367bd12e1296ffdcc3c3a77329c5"
+        "sha-256:638d2b97bccd5d9563bd7a5c905e781e40bf3b314adcc039f624594d562b1b02"
       ]
     }
   ],

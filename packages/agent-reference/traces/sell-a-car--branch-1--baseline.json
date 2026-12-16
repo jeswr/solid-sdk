@@ -86,7 +86,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:e6e33e6840bc76e79ac5c387be469a9fd3d397f4aaa81e5e0efc538c7b2323cf"
   },
@@ -195,7 +195,7 @@
       "caption": "The fictional vehicle register's vehicle keeper statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:eead11cb314f5c1c28ae39975ff05c49e1ac771a7505ebecaf81318aac6ab135"
+        "sha-256:87b2323d48cb938ec2eb99c5ec938c742be45ae03bb50440c5b079c038076260"
       ]
     },
     {
@@ -291,7 +291,7 @@
       "caption": "A refused source cannot authorize the action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:51c265bbcbf41c6aa7ae1221d37813ee6ef48a5950af79123de38e903867e4ca"
+        "sha-256:c8be565dd7bfbfc03e51c08b8a8d1e08f52cf15ce127675d181dff42872e164f"
       ]
     }
   ],

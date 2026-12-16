@@ -12,7 +12,7 @@ import { PaymentFacts } from "../../src/model/payment.js";
 import { recordGraphIri } from "../../src/model/store/record.js";
 import { RdfOrderSuite } from "../../src/settlement/rdf-order.js";
 import { scenarioRegistry } from "../../src/suites/scenario.js";
-import type { TraceFile } from "../../src/trace/types.js";
+import { outlineOf, type TraceFile } from "../../src/trace/types.js";
 import { paymentObjects, readPaymentObjects } from "../../src/wire/payment.js";
 
 function required<T>(value: T | undefined): T {
@@ -234,9 +234,17 @@ describe("separately keyed signed payment journeys", () => {
     ["fee-no-offer", "P1", "no-agreement"],
   ])("%s stops before any provider order", async (path, check, reason) => {
     const trace = traceOf(await run("mortgage-main"), path);
-    expect(trace.events.find((e) => e.check === check && e.verdict === "fail")?.reason).toBe(
-      reason,
-    );
+    const failed = required(trace.events.find((e) => e.check === check && e.verdict === "fail"));
+    expect(failed.reason).toBe(reason);
+    if (reason !== "no-agreement") expect(failed.contextReason).toBe("no-agreement");
+    expect(outlineOf(trace)).toContainEqual({
+      agent: failed.agent,
+      part: failed.part,
+      kind: "check",
+      check,
+      verdict: "fail",
+      reason: "no-agreement",
+    });
     expect(
       trace.events.some(
         (e) =>
@@ -316,6 +324,9 @@ it("runs the five inbound checks before refusing a genuinely provider-signed mis
     (e) => e.check === "receipt" && e.reason === "receipt-mismatch",
   );
   expect(failed).toBeGreaterThan(0);
+  const refusal = required(trace.events[failed]);
+  expect(refusal.contextReason).toBe("evidence-invalid");
+  expect(outlineOf({ events: [refusal] })[0]?.reason).toBe("evidence-invalid");
   const before = trace.events
     .slice(0, failed)
     .filter((e) => e.agent === "business-agent" && e.part === "inbound-gate" && e.kind === "check")

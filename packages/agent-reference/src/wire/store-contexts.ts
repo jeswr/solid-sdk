@@ -18,7 +18,7 @@ import {
 
 export const STORE_CONTEXT = "https://w3id.org/jeswr/awp/context/store/v1";
 export const STORE_CONTEXT_SHA256 =
-  "aaf66ff803817027047e6168c1e403ff9ba72666bf507fe594a07b577a638e2c";
+  "8048817b332defacd2aea5a883d81a7ea572904a2f2f9278bca7ddcbdd0a59d7";
 export const SCENARIO_CONTEXT = "https://w3id.org/jeswr/awp/context/scenario/v1";
 export const SCENARIO_CONTEXT_SHA256 =
   "8f471c4472c2fbefa8d0fc39b6788cf7f681c440bbdbba97291b6b9d68c3a663";

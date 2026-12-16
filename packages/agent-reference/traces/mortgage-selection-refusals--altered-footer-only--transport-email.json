@@ -75,9 +75,9 @@
     }
   ],
   "generated": {
-    "commit": "5082a04e475713c0a8467018a965e0cc42ba365d",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
-    "statement": "sha-256:bf68cbced2f6650c94bea7468c0d809701d26a986c083ebb38986cde2282848d"
+    "statement": "sha-256:18c1db5e66387a45196127850dcefe938772d474ad9ac61863ad6a40a6c7ee75"
   },
   "standIns": [
     {
@@ -343,7 +343,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:24f30e25f09d3ff88aee746ff7ca30acfcc07f02eb69e3aa3f5f40d68d6d5f57"
+        "sha-256:8595756746d8a2d01dbba97ef2f2f9f27e7bc4ccd18fcad78571257e45e97f0c"
       ]
     },
     {
@@ -676,7 +676,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9bf54f91369c70a937ba5a24ed006d0bbe172acf6ad6c02a526e875742a78570"
+        "sha-256:ec461071ea140ac1753edbdeeb7067e705825ac378a1dbe062c9e9924d1f15e1"
       ]
     },
     {
@@ -888,7 +888,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:247ecfca64bd7d5d420e5e14eb463ae384a4b9aeaa81819533db53756e9240c3"
+        "sha-256:bf39e4204e79ac863adc8841fad5df94c39af1e2ec256b63d42d6cdb5cdc49c7"
       ]
     },
     {
@@ -2063,7 +2063,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7224e476e61b5289799520de760bb6a04ed0142e7690d6d8cec8b39d1e7a95d3"
+        "sha-256:beceeb384974a7b2821e8f0c93c189183fd5fdb87b9bd5bb0e21db617816902f"
       ]
     },
     {
@@ -2354,7 +2354,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4ae99d8c697936fc7aa3b470e34da4b13d93f97e3e2a192542a33f9524565428"
+        "sha-256:13e81266aec76082be143801c9878b13ef4990290df6217a0b4cbb8b8898b5e6"
       ]
     },
     {
@@ -2707,7 +2707,7 @@
       "gateRun": 2,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:172bdbbc5b963f10af5f3e1e1e42600e11177d0c3c43a4e05a53bc8fd8e4acbc"
+        "sha-256:d438e9936a1025a5a1e4e25ba4b8d21041f00e709b2fc54bb614fe8feb9fe9ee"
       ]
     }
   ],

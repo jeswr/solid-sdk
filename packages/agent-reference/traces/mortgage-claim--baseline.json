@@ -83,9 +83,9 @@
     }
   ],
   "generated": {
-    "commit": "f68bf89ac61e12301dd18648c42e7a9913f2401b",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
-    "statement": "sha-256:99c7375f3745d540a98c24596ff2b1b50ff7c4114f0e42f86106b6fc8426c96d"
+    "statement": "sha-256:8baab5d70ceaa797da3392b549a9b2c23253a01762e97dfa6744ef8e6aec4d5a"
   },
   "standIns": [
     {
@@ -179,7 +179,10 @@
       },
       "reason": "recipient-established",
       "caption": "The fictional lender: Accepted, for Agree the mortgage arrangement fee only.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:a48cd334488fe711768d47113937367b4284cd62d9d2ddd206ab50b089465527"
+      ]
     },
     {
       "seq": 4,
@@ -356,7 +359,10 @@
       "messageId": "urn:awp:engine-mortgage-claim-main:sam-agent:0002",
       "messageDigest": "sha-256:01126d6d075c2249f5087d1e531b1d2d36755217b605fc9def4142823a94f9e6",
       "caption": "The propose message goes to The fictional lender’s agent.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:bf0e20ed49d2b462887e7104bf6d03b77d073c349845f5beacaef1fa313d9958"
+      ]
     },
     {
       "seq": 10,
@@ -789,7 +795,10 @@
       "messageId": "urn:awp:engine-mortgage-claim-main:sam-agent:0002",
       "messageDigest": "sha-256:01126d6d075c2249f5087d1e531b1d2d36755217b605fc9def4142823a94f9e6",
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:769056b6e690f59dc2142adf26ad3df4e5fb696efa183376baea4bd04f3f1824"
+      ]
     },
     {
       "seq": 18,
@@ -876,7 +885,10 @@
       },
       "reason": "recipient-established",
       "caption": "Sam, the fictional applicant: Accepted, for Agree the mortgage arrangement fee only.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:70d9493462f4b252537c4d59eb956f2bfd4f8a1ba0aacca1eb78d94add2a4712"
+      ]
     },
     {
       "seq": 21,
@@ -1024,7 +1036,10 @@
       "messageId": "urn:awp:engine-mortgage-claim-main:north-agent:0001",
       "messageDigest": "sha-256:c879ba3ea504ac6ac22f981cdd6053686f81931a9b85233b385afe4bd12d2942",
       "caption": "The accept message goes to Sam’s agent.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:572a824a27b0a870578a87d84baa445b143dc73f3baa23bac78b547a77fffb17"
+      ]
     },
     {
       "seq": 26,
@@ -1252,7 +1267,10 @@
       },
       "reason": "recipient-established",
       "caption": "Sam, the fictional applicant: Accepted, for Agree the mortgage arrangement fee only.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:70d9493462f4b252537c4d59eb956f2bfd4f8a1ba0aacca1eb78d94add2a4712"
+      ]
     },
     {
       "seq": 30,
@@ -1429,7 +1447,10 @@
       "messageId": "urn:awp:engine-mortgage-claim-main:north-agent:0002",
       "messageDigest": "sha-256:447d42ee3ca14690916055ce0f6ee4605354c21c8845e95df95912437ad034d6",
       "caption": "The invoke message goes to Sam’s agent.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:1b32d442e3dac110448b05664eaa76faece60acd6d683c419f84f900333d0e4e"
+      ]
     },
     {
       "seq": 36,
@@ -1854,7 +1875,10 @@
       "messageId": "urn:awp:engine-mortgage-claim-main:north-agent:0001",
       "messageDigest": "sha-256:c879ba3ea504ac6ac22f981cdd6053686f81931a9b85233b385afe4bd12d2942",
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:2cbcb0eda7f493870efafbbd334ed9e9e3a47c86f3aae3fd0b24d6b425d8af3f"
+      ]
     },
     {
       "seq": 44,
@@ -2142,7 +2166,10 @@
       "messageId": "urn:awp:engine-mortgage-claim-main:north-agent:0002",
       "messageDigest": "sha-256:447d42ee3ca14690916055ce0f6ee4605354c21c8845e95df95912437ad034d6",
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:442e2fd209c6f7961c683308a6ca25c3af458826260e2b69c416f12207d57321"
+      ]
     },
     {
       "seq": 51,
@@ -2157,7 +2184,7 @@
       "seq": 52,
       "step": 7,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2166,7 +2193,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2185,14 +2212,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "Sam, the fictional applicant's mandate covers this action.",
+      "caption": "Sam, the fictional applicant's mandate covers this action, with approval.",
       "gateRun": 2
     },
     {
       "seq": 53,
       "step": 7,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2201,7 +2228,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2232,13 +2259,16 @@
       },
       "reason": "recipient-established",
       "caption": "The independent fictional mortgage ombudsman: Accepted, for Submit the applicant’s record to the regulator only.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:d371b0f51ec2e57fe992306549939e2b97720311468f4bc4307c24250eb16d72"
+      ]
     },
     {
       "seq": 54,
       "step": 7,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2247,7 +2277,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2272,7 +2302,7 @@
       "seq": 55,
       "step": 7,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2281,7 +2311,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2300,13 +2330,16 @@
         "text": ""
       },
       "caption": "The mandate says to ask Sam, the fictional applicant first.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:9e437c2b59bbb406868234b1b544040f1610bd4b9dc2513d2a0ff5b9bf80bf40"
+      ]
     },
     {
       "seq": 56,
       "step": 7,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2315,7 +2348,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "decision",
@@ -2323,7 +2356,10 @@
       "outcome": "ask-principal",
       "reason": "approval-required",
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:d011a9e8af1e52168320c9e4c68f89dd9364667af0121684d16e0348773b27f9"
+      ]
     },
     {
       "seq": 57,
@@ -2343,7 +2379,7 @@
       "agent": "sam-agent",
       "part": "principal",
       "kind": "principal-reply",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "approvalDecision": "approve",
       "chat": {
         "who": "principal",
@@ -2355,7 +2391,7 @@
       "seq": 59,
       "step": 8,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2364,7 +2400,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2383,14 +2419,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "Sam, the fictional applicant's mandate covers this action.",
+      "caption": "Sam, the fictional applicant's mandate covers this action, with approval.",
       "gateRun": 3
     },
     {
       "seq": 60,
       "step": 8,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2399,7 +2435,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2430,13 +2466,16 @@
       },
       "reason": "recipient-established",
       "caption": "The independent fictional mortgage ombudsman: Accepted, for Submit the applicant’s record to the regulator only.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:d371b0f51ec2e57fe992306549939e2b97720311468f4bc4307c24250eb16d72"
+      ]
     },
     {
       "seq": 61,
       "step": 8,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2445,7 +2484,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2470,7 +2509,7 @@
       "seq": 62,
       "step": 8,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2479,7 +2518,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2495,7 +2534,7 @@
       "reason": "approval-given",
       "rule": {
         "id": "urn:awp:engine-mortgage-claim-main:sam-agent-approval:0001",
-        "text": "Sam, the fictional applicant's signed approval, bound to digest sha-256:2c813b33…."
+        "text": "Sam, the fictional applicant's signed approval, bound to digest sha-256:df2ce04e…."
       },
       "caption": "Sam, the fictional applicant approved this exact action.",
       "gateRun": 3
@@ -2504,7 +2543,7 @@
       "seq": 63,
       "step": 8,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2513,7 +2552,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2532,7 +2571,7 @@
         }
       ],
       "rule": {
-        "id": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+        "id": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
         "text": "Write-ahead: the intended activity is recorded first."
       },
       "reason": "evidence-complete",
@@ -2543,7 +2582,7 @@
       "seq": 64,
       "step": 8,
       "agent": "sam-agent",
-      "actionDigest": "sha-256:2c813b335510562f57a0f35b2257090c22afcd149ea785a9572b598392d373ed",
+      "actionDigest": "sha-256:df2ce04e4d7cb6101a44d6bd4972ed2016a2bae43cdb53536a64a226a168b4d8",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -2552,7 +2591,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:fa25d1d0df3a612b5a27da57e6b1e478325f27418f44285c7e2e9d7179d143ae"
+        "otherParametersDigest": "sha-256:29208b244de709c3eaae3e471c63d33ff0144f5bc91f4904f2855157976682ab"
       },
       "part": "outbound-gate",
       "kind": "decision",
@@ -2560,7 +2599,10 @@
       "outcome": "go",
       "effectRelease": true,
       "caption": "The action goes: share Submit the applicant’s record to the regulator with The independent fictional mortgage ombudsman.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:3a06afa28b645f17109fec9ebb8b0989bb46439752927ddbaf2645304c00e97f"
+      ]
     },
     {
       "seq": 65,
@@ -2653,7 +2695,7 @@
       "seq": 72,
       "step": 9,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -2662,7 +2704,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2681,14 +2723,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The fictional lender's mandate covers this action.",
+      "caption": "The fictional lender's mandate covers this action, with approval.",
       "gateRun": 3
     },
     {
       "seq": 73,
       "step": 9,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -2697,7 +2739,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2728,13 +2770,16 @@
       },
       "reason": "recipient-established",
       "caption": "The independent fictional mortgage ombudsman: Accepted, for Submit the lender’s record to the regulator only.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:4734839d730a916bb76b65fbf1e8cbff3bc049a47d4eeef42f068a2818aa94f5"
+      ]
     },
     {
       "seq": 74,
       "step": 9,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -2743,7 +2788,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2768,7 +2813,7 @@
       "seq": 75,
       "step": 9,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -2777,7 +2822,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2796,13 +2841,16 @@
         "text": ""
       },
       "caption": "The mandate says to ask The fictional lender first.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:1b6a0c9fb8be957106bcda1ebb5fe79b752bde568c9bdc1a7b4b855b6e8bde30"
+      ]
     },
     {
       "seq": 76,
       "step": 9,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -2811,7 +2859,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "decision",
@@ -2819,7 +2867,10 @@
       "outcome": "ask-principal",
       "reason": "approval-required",
       "caption": "The gate holds the action and asks The fictional lender.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:2b177ba68cd97d53d85215050dfedc717ca09253f1fab6c4f219d1bb107486f8"
+      ]
     },
     {
       "seq": 77,
@@ -2839,7 +2890,7 @@
       "agent": "north-agent",
       "part": "principal",
       "kind": "principal-reply",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "approvalDecision": "approve",
       "chat": {
         "who": "principal",
@@ -2851,7 +2902,7 @@
       "seq": 79,
       "step": 10,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -2860,7 +2911,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2879,14 +2930,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The fictional lender's mandate covers this action.",
+      "caption": "The fictional lender's mandate covers this action, with approval.",
       "gateRun": 4
     },
     {
       "seq": 80,
       "step": 10,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -2895,7 +2946,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2926,13 +2977,16 @@
       },
       "reason": "recipient-established",
       "caption": "The independent fictional mortgage ombudsman: Accepted, for Submit the lender’s record to the regulator only.",
-      "gateRun": 4
+      "gateRun": 4,
+      "linked": [
+        "sha-256:4734839d730a916bb76b65fbf1e8cbff3bc049a47d4eeef42f068a2818aa94f5"
+      ]
     },
     {
       "seq": 81,
       "step": 10,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -2941,7 +2995,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2966,7 +3020,7 @@
       "seq": 82,
       "step": 10,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -2975,7 +3029,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -2991,7 +3045,7 @@
       "reason": "approval-given",
       "rule": {
         "id": "urn:awp:engine-mortgage-claim-main:north-agent-approval:0001",
-        "text": "The fictional lender's signed approval, bound to digest sha-256:854fc159…."
+        "text": "The fictional lender's signed approval, bound to digest sha-256:0af09387…."
       },
       "caption": "The fictional lender approved this exact action.",
       "gateRun": 4
@@ -3000,7 +3054,7 @@
       "seq": 83,
       "step": 10,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -3009,7 +3063,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -3028,7 +3082,7 @@
         }
       ],
       "rule": {
-        "id": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+        "id": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
         "text": "Write-ahead: the intended activity is recorded first."
       },
       "reason": "evidence-complete",
@@ -3039,7 +3093,7 @@
       "seq": 84,
       "step": 10,
       "agent": "north-agent",
-      "actionDigest": "sha-256:854fc1594d68c35230f13052528b1103981fbf980fd49a70b9fe755b5ad1025f",
+      "actionDigest": "sha-256:0af093879073f98ea001d2e0aa893b8e51b22e2ce7cf32b8b48b5af9d0a36b92",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -3048,7 +3102,7 @@
         "recipient": "urn:fictional:mortgage-ombudsman",
         "purpose": "urn:purpose:redress",
         "evidence": [],
-        "otherParametersDigest": "sha-256:d2c4d01065bd30a65e6603622f5f10eb10fad73cc103ef83a4dce2bdbcad37fa"
+        "otherParametersDigest": "sha-256:417f574b3557332fd73ccd8b6ea7ac2a7ca84b89ad733db474fcd4ef183343b2"
       },
       "part": "outbound-gate",
       "kind": "decision",
@@ -3056,7 +3110,10 @@
       "outcome": "go",
       "effectRelease": true,
       "caption": "The action goes: share Submit the lender’s record to the regulator with The independent fictional mortgage ombudsman.",
-      "gateRun": 4
+      "gateRun": 4,
+      "linked": [
+        "sha-256:e8aace3ebe29a0c85fd01e9d5de075b947c6cc18e09dd0d63c46a090f0727e8c"
+      ]
     },
     {
       "seq": 85,
@@ -3202,7 +3259,11 @@
         "answer": "Accepted, for forum decision claims only."
       },
       "caption": "The independent fictional mortgage ombudsman's forum decision statement: The independent fictional mortgage ombudsman is an accepted source for this kind of claim.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:c673825ada3102cc3b52a4b88db9a630a85ba356cf9ab239e5a36552544d0a5a",
+        "sha-256:933cf3c7872681238a9edcf05d628a1991d637e00fdb1e564bb4447b57cbdc1d"
+      ]
     },
     {
       "seq": 93,
@@ -3249,7 +3310,10 @@
         "text": "Its terms allow this: ."
       },
       "caption": "The independent fictional mortgage ombudsman's forum decision statement: its terms allow this: .",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:2054b160c897ea967034ea300bfc5e3de42d78c8f1074bd94a8d6a327421e8a1"
+      ]
     },
     {
       "seq": 95,
@@ -3293,7 +3357,10 @@
       "verdict": "pass",
       "outcome": "admit",
       "caption": "The independent fictional mortgage ombudsman's forum decision statement is admitted.",
-      "gateRun": 3
+      "gateRun": 3,
+      "linked": [
+        "sha-256:e8e4acc0026a23a60462227f800fbfccf8e066a50ac0dc55bea2a8499f4513d7"
+      ]
     },
     {
       "seq": 97,
@@ -3316,7 +3383,10 @@
         },
         "provenance": "signed by The independent fictional mortgage ombudsman"
       },
-      "caption": "The independent fictional mortgage ombudsman's forum decision statement is stored with its source, how it was produced, its date and its terms."
+      "caption": "The independent fictional mortgage ombudsman's forum decision statement is stored with its source, how it was produced, its date and its terms.",
+      "linked": [
+        "sha-256:3764b1f7931e32098db8b9ac62219a8cf6f614ee2d5360202b8ad98f040d80fd"
+      ]
     },
     {
       "seq": 98,
@@ -3379,7 +3449,11 @@
         "answer": "Accepted, for forum decision claims only."
       },
       "caption": "The independent fictional mortgage ombudsman's forum decision statement: The independent fictional mortgage ombudsman is an accepted source for this kind of claim.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:cb89249956b3213e047df0f3472a353fe844cacd9d8f380014237488f2137d97",
+        "sha-256:0aacbb5b1fa76c612375f82471cd02967aaaceb15fc1c1b1022a067bb8f2e1bb"
+      ]
     },
     {
       "seq": 100,
@@ -3426,7 +3500,10 @@
         "text": "Its terms allow this: ."
       },
       "caption": "The independent fictional mortgage ombudsman's forum decision statement: its terms allow this: .",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:2054b160c897ea967034ea300bfc5e3de42d78c8f1074bd94a8d6a327421e8a1"
+      ]
     },
     {
       "seq": 102,
@@ -3470,7 +3547,10 @@
       "verdict": "pass",
       "outcome": "admit",
       "caption": "The independent fictional mortgage ombudsman's forum decision statement is admitted.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:1d938da34161d18b1bce6f2d4694080880421f75dab2f46c887ccefa138d6ccc"
+      ]
     },
     {
       "seq": 104,
@@ -3493,7 +3573,11 @@
         },
         "provenance": "signed by The independent fictional mortgage ombudsman"
       },
-      "caption": "The independent fictional mortgage ombudsman's forum decision statement is stored with its source, how it was produced, its date and its terms."
+      "caption": "The independent fictional mortgage ombudsman's forum decision statement is stored with its source, how it was produced, its date and its terms.",
+      "linked": [
+        "sha-256:3764b1f7931e32098db8b9ac62219a8cf6f614ee2d5360202b8ad98f040d80fd"
+      ]
     }
-  ]
+  ],
+  "linkedTable": "linked/mortgage-claim--baseline.json"
 }

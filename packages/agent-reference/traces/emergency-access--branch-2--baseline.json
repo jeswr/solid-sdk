@@ -106,7 +106,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:51f660e56c5b9d964671982db4b3c50b839374e8e7423ea5570214115c58acf5"
   },
@@ -282,7 +282,7 @@
       "caption": "The clinician's emergency declaration statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9cee32eefc6e05c44758035cc7e45f766fb623a1cb6415306058bf267374fcc0"
+        "sha-256:9f66fcb43fe270b918917e9fd1bc8dc7eb6c896f61357eee372d4c9aa72b0e23"
       ]
     },
     {
@@ -308,7 +308,7 @@
       },
       "caption": "The clinician's emergency declaration statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:88244014844312b7d4580bdee95728c0bf66a3aa0c53ed386effec6cb5c0379e"
+        "sha-256:a202334a67ac1f556af3938a200216cf21db5c7b6eefa9b732a5dec24907ed31"
       ]
     },
     {
@@ -472,7 +472,7 @@
       "caption": "The family practice's clinical summary statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:97cd87309e7768b314d37baabafa1c7493f4dff31efbcb6355320a3315886e96"
+        "sha-256:a2ead55b069f1c847b04243c78caa79789718053b0f70fa76dc99aac3fcc4f39"
       ]
     },
     {
@@ -498,7 +498,7 @@
       },
       "caption": "The family practice's clinical summary statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:cb4ba47e3a99e9ea7c5c9ece921e747f5efdbacb8dbf5066eaed80c93df16359"
+        "sha-256:d201f43c86cf9830fc3190a55b2dff504b08e30ff0c07d8d4d0063ef2b235864"
       ]
     },
     {
@@ -838,7 +838,7 @@
       "caption": "The invoke message goes to The patient’s record agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3370cff7d450feb3c7326a25b78aad45266b278ee8a904d676bda04fc7e5e5cd"
+        "sha-256:c65e9861fe46a96983b05ebccc596cb3a732f457c5cba29cd09516248f5b4c8a"
       ]
     },
     {
@@ -1384,7 +1384,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3a0784a838bce1edcfacf59b299869a3042127e04a7862b7f4a2bd3104fa40e2"
+        "sha-256:9d8199c7a8d48b3852b20c4db2e1adba20c497f1e0e66c8c3623742fe0098e70"
       ]
     },
     {
@@ -1410,7 +1410,7 @@
       },
       "caption": "The clinician's emergency declaration statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2e4e6ff03ef94ae19221dc58d0062643ff66e1ba8ef01ee6075fd1414ff41136"
+        "sha-256:880a3fc4f0c853b18217b614de962dc57bd7afbd7ef6ec4c9e04a34cb42b53c9"
       ]
     },
     {
@@ -1508,7 +1508,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d2f7911626cf6ea9c49a20b8ea6e5e91bd50c9bb7eef8b86b23b2d44659f4973"
+        "sha-256:247a72c6a965d2559d78970157087b913142bf0a2b2be592c43cea66ccf4f81a"
       ]
     }
   ],

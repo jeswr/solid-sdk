@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:7081b38a7851a93617902d8e6bdc47bfeb9e8d686c2789d49bbd5e50a354b30f"
   },
@@ -247,7 +247,7 @@
       "caption": "The monitoring service's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:84e4c796828561d605d580f0fc083d4d8a403fec22ede4245dc9923a083b912b"
+        "sha-256:6bd37d7c44ce4343bac790f8bcb0cf23506a6da0534b34e7781187b304aec492"
       ]
     },
     {
@@ -273,7 +273,7 @@
       },
       "caption": "The monitoring service's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:36cbd57078d31e1f11c439ab01c2302e482682b45f7e040fd9fe954e62d10eb0"
+        "sha-256:becc93eb2c5cf67e767b0b493e1116088d441660e4cf900e6fd3d432436900e1"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The monitoring service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3ea9d635fea4f48417ebce018f790b2ddf7b72a728ba86ac69eb0dc97af0eeeb"
+        "sha-256:071ff72aaeea4154812a74aa31ec2603dde893b7ed72eb8c3e532d10bda1866f"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:07e441d9ec9f1f780e7e2090d505e957b6af85bf87f2b46c2aef434e2e93ca2d"
+        "sha-256:437609ad156212bb686829544ea750047c6e0104507a4de5fd7773c3efc4a5b2"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9e36fee4ad66d47a34d73d0b8a990e2eacbb5696ddd758331bf1ec2369f573b7"
+        "sha-256:0c4a5f3687ac103e27f60cd2d94c6f096883ff1500e8ce5c3c0ed166d939f426"
       ]
     },
     {
@@ -1941,7 +1941,7 @@
       "caption": "The invoke message goes to The operations team’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f8cc6acb13a521c68cc008fe452acdbb951517d2c4dd2db7b1d5cd926809aaa4"
+        "sha-256:2dc51987e565d11889262984a8cee16b149639cc6aeaa5f836508c90745c5a96"
       ]
     },
     {
@@ -2544,7 +2544,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:136c1d37cb0b8ae39263e2e0779a715dd31a2db351fbf634e11dfc1fabbd7c41"
+        "sha-256:84b600471f05b84044e892c32cd67d5d55449b9177fe1868283732dbbf69bb5c"
       ]
     },
     {
@@ -2570,7 +2570,7 @@
       },
       "caption": "The monitoring service's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2bb2312cf429024ad96a1c5f3b8038fb1486832dcbcf89d815a4da791f66de1c"
+        "sha-256:924b7963ae7dccc12abdccc78beb172dd8dce4b3d12e8cb1217e07ad1054cefb"
       ]
     },
     {
@@ -2588,7 +2588,7 @@
         }
       ],
       "linked": [
-        "sha-256:e65df261710613d05447ffc9b8a2b15c2661f0f51bd76504f54a4b5dfbb5af89"
+        "sha-256:7410b8e7690535f944f77f661faf7976553a2c98bcd200dbc8ccfd9d95392eeb"
       ]
     },
     {
@@ -2599,7 +2599,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:a2fd051cb812e3778dab757f3d12a9b9b43c56d6edc76747e5ccffbd90a462b5; claim content opinion.",
       "linked": [
-        "sha-256:fb4f18696cacb32fff9a5e60c5a43d13724e29ad1913952f5b6cb41800f874e9"
+        "sha-256:9e5cf216d502bebaacf308e33973c9e68b2d93bdaca57a6a642780d4528fda6b"
       ]
     },
     {
@@ -2614,7 +2614,7 @@
       "seq": 69,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:de7598dff153162966f707d0186a39eef27eae46fe6bd99f2158596a902e299a",
+      "actionDigest": "sha-256:e02f11c54863569cec77a0ee1c72d50bcff7b76974f8cfeb5a78e7f0799a80b8",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -2641,14 +2641,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The operations team's mandate covers this action.",
+      "caption": "The operations team's mandate covers this action, with approval.",
       "gateRun": 2
     },
     {
       "seq": 70,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:de7598dff153162966f707d0186a39eef27eae46fe6bd99f2158596a902e299a",
+      "actionDigest": "sha-256:e02f11c54863569cec77a0ee1c72d50bcff7b76974f8cfeb5a78e7f0799a80b8",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -2696,7 +2696,7 @@
       "seq": 71,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:de7598dff153162966f707d0186a39eef27eae46fe6bd99f2158596a902e299a",
+      "actionDigest": "sha-256:e02f11c54863569cec77a0ee1c72d50bcff7b76974f8cfeb5a78e7f0799a80b8",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -2725,7 +2725,7 @@
       "seq": 72,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:de7598dff153162966f707d0186a39eef27eae46fe6bd99f2158596a902e299a",
+      "actionDigest": "sha-256:e02f11c54863569cec77a0ee1c72d50bcff7b76974f8cfeb5a78e7f0799a80b8",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -2754,7 +2754,7 @@
       "seq": 73,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:de7598dff153162966f707d0186a39eef27eae46fe6bd99f2158596a902e299a",
+      "actionDigest": "sha-256:e02f11c54863569cec77a0ee1c72d50bcff7b76974f8cfeb5a78e7f0799a80b8",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -2790,7 +2790,7 @@
       "seq": 74,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:de7598dff153162966f707d0186a39eef27eae46fe6bd99f2158596a902e299a",
+      "actionDigest": "sha-256:e02f11c54863569cec77a0ee1c72d50bcff7b76974f8cfeb5a78e7f0799a80b8",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -2808,7 +2808,7 @@
       "caption": "The gate holds the action and asks The operations team.",
       "gateRun": 2,
       "linked": [
-        "sha-256:006dd46ec3c125718d25837a394a946ae63f762cc8ef2baf6ddf149f37b08bc6"
+        "sha-256:ce12de36581f96f1d2e49c531df5e0bd5e9bc665c0dd577d7544dce9ca24a236"
       ]
     },
     {

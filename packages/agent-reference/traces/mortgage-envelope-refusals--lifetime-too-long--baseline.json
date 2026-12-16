@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "3ea647f71129752da0179ea4aa653cc897624f26",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:61bcf3ca9f5c8a924cb0c7f38c8d2ffaca264ebcbe802dd0bc1dfc3f245cd2dd"
   },
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a1c63e38b12cf8e2e9a37de89a6a4745030f4eaca2fe7f59ad6988a20efede60"
+        "sha-256:548754b1f8e13c6d20c708ed3d98352a60cbc856c8207681da92841993cf67af"
       ]
     },
     {
@@ -723,7 +723,7 @@
       "caption": "The message is refused (lifetime-too-long: message lifetime out of bounds); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a089f44b91495c4b4d7f48c2f22fcab8d529223f0e0af89ce4a164a545d28c72"
+        "sha-256:6a5a1dde36b068b607de57abe5edc9bb9ff3291e384059154ed676aeeca19c62"
       ]
     }
   ],

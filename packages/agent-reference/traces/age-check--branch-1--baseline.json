@@ -70,8 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
+    "core": "scripted",
+    "statement": "sha-256:b6a12296967c02dce3322689bedf6c2fd562eb261289584a7283c18372fd9834"
   },
   "standIns": [
     {
@@ -249,7 +250,7 @@
       "caption": "The identity issuer's identity document statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:027724ec51a3ebebfe212f0d088a4a14729df55584d3adc68be57f243343788c"
+        "sha-256:ad75510786c8f67fbb1dccd141ea05fc563ddd9167514f085cbce84f9b78a4ae"
       ]
     },
     {
@@ -275,7 +276,7 @@
       },
       "caption": "The identity issuer's identity document statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:7faeb8e6120d3f22ce3fe80667688df13c147a6264dbdc265a09ce0b925facc5"
+        "sha-256:3f2c1298f04078b92031b495000803c8ee26ef1586606e247a231979d32f05d8"
       ]
     },
     {
@@ -545,7 +546,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6df493036883a4cecc2115cd9c9de5567e1297a1ead81fcdba4d0a4d47c63290"
+        "sha-256:b9c0198ab9aa5149ebd9acff430f0c25b1e7982795218e2b6daf53c4d2f157a9"
       ]
     },
     {
@@ -965,7 +966,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b25b6478ed20abea043865ef517b3ffa8544a9641806261fb9dfa92cc72489c6"
+        "sha-256:bc28b48e8158696f5047182ee6bd31aa4015b606f409701b18793b84c15a9ba0"
       ]
     },
     {
@@ -1196,7 +1197,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5c755e2043f5c6d779cebe93d3bc9cd543242a062bf52e71bb978d6cd40b2e17"
+        "sha-256:9b9665f0c64427a535da89ab7fa8307f36759ee487a4558a6c281be23692a785"
       ]
     }
   ],

@@ -77,7 +77,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:8b62712a01ff5d45cd5da38eb9bdb137768f9d6814e977ba561dbe0c4c365ebf"
   },
@@ -249,7 +249,7 @@
       "caption": "A taxpayer's delivery address statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8c5c51bbf45af5908f9b6cecdee3eb98b44ad2dea102f75d89a7b414eb12488d"
+        "sha-256:4e7ce407aa5d5fb05f2fa315caeff5109aabcf4173258344ae049d61867a6182"
       ]
     },
     {
@@ -275,7 +275,7 @@
       },
       "caption": "A taxpayer's delivery address statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d41afee9878a77b005dd5b554fdb23f51802bfdcf06959a2f7bd544218827ee3"
+        "sha-256:3e6ab72a0329cd44ad8d4806672eea902a91642492c2314a7e98ae8ebe85de86"
       ]
     },
     {
@@ -610,7 +610,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:33a4183e16add368a31990915c8e07451ee173a515273258cfd74a8230f48be0"
+        "sha-256:02b7c10833e811b195f706408dc2dd44e2e0ea4fc843751e6827b5f1c36742ac"
       ]
     },
     {
@@ -1192,7 +1192,7 @@
       "caption": "The message is refused (representation-out-of-scope: representation not accepted); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d363ea209107ab19d8c76977ec411649eb151f0b5b4ecb2d9d91f0aa800d1ade"
+        "sha-256:939a0ee29b5f0a157d905bb450e77210993df087d6a6eba1148b05cfbddffad2"
       ]
     },
     {
@@ -1425,7 +1425,7 @@
       "caption": "The refuse message goes to The delivery partner’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:216909e60904ef1e5dc1e2ed0392298da9a33d6bfac11191ab7646964ddca02d"
+        "sha-256:d803fd2f224451e10300336d9c3c3ca56d7cad801ccc127c7496d237623119ff"
       ]
     },
     {

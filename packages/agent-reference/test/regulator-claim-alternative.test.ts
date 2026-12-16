@@ -139,7 +139,10 @@ it("stops records missing consent for the signed agreement acceptance or represe
       outline: [],
     },
   ];
-  const [, claimant, respondent] = await runScenario(profile, scenario, { configuration: id });
+  const [, claimant, respondent] = await runScenario(profile, scenario, {
+    configuration: id,
+    compare: false,
+  });
   for (const [path, agent] of [
     [claimant, "sams-agent"],
     [respondent, "lender"],
@@ -199,7 +202,7 @@ it("requires the exact fee invoke grant alongside the credential and representat
     return runTask.call(this, task);
   });
   try {
-    const paths = await runScenario(profile, scenario, { configuration: id });
+    const paths = await runScenario(profile, scenario, { configuration: id, compare: false });
     const path = paths.find(({ path }) => path === "withheld-invoke");
     expect(withheld).toBeGreaterThan(0);
     expect(path?.trace?.events).toContainEqual(

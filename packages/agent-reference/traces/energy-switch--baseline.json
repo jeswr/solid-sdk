@@ -108,7 +108,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:18bc29a536c8b45481d918f0bd9912e3cd91a23507a1b0459ffd11e5c8593626"
   },
@@ -368,7 +368,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The switching service.",
       "gateRun": 1,
       "linked": [
-        "sha-256:05f845daa94eb918b84efded32f984fc08e25dfd53bdecd543c1741c9311ca48"
+        "sha-256:178e2e1063a5ae65bf8822d2f3ce91f07ffdb82282cc1e4e3029402b27a63e03"
       ]
     },
     {
@@ -673,7 +673,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The switching service.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b85a4c29135ff9bfbf12d36d4dd151e508f98c20c1cc198777f9acaf5cf1514a"
+        "sha-256:2b17632bcaa8a89a75d5c4e2374f2ea43cd6601ff6fec17ed795d53df01c8495"
       ]
     },
     {
@@ -978,7 +978,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The switching service.",
       "gateRun": 1,
       "linked": [
-        "sha-256:421b3cf1747c894ac6b321585800c4e0c22e38ccd860f41cb214efec39a20836"
+        "sha-256:57c538f3077ad8189745b46d21de6de13cf27104fe1ee0280d754d7972cf01ce"
       ]
     },
     {
@@ -1283,7 +1283,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The switching service.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d20a6ee9bde8730f1ba4cf5b933635fccd5c483e8827f9b9bd734ec86e9d1b75"
+        "sha-256:a866800448b970e54f15b66bbbb3df4ae10fe0645784e1add98bbc9eaefe4c48"
       ]
     },
     {
@@ -1588,7 +1588,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The switching service.",
       "gateRun": 3,
       "linked": [
-        "sha-256:e27ae1381b489ea494185fa35024c173cdc9bdedeae09e0105e4d4727c053afb"
+        "sha-256:5a238dbdbf14ceb3e27268ac1203a072f0c6340fedfd184291ac5b5e61657dfb"
       ]
     },
     {
@@ -1959,7 +1959,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The switching service.",
       "gateRun": 2,
       "linked": [
-        "sha-256:56247250865f99f88617b23184ed1dbc0565b430df8890779d28f92581410b23"
+        "sha-256:a11c9d3064ecca6a737bb252cb00914d11fc6d3d8dc17f470cc2aaec993bc4c9"
       ]
     },
     {
@@ -2264,7 +2264,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The switching service.",
       "gateRun": 2,
       "linked": [
-        "sha-256:57730b0aa449fa12059824234d4cf313361dc5a670fa2f2f1093e44c64ec4c0d"
+        "sha-256:b6a40c93d3fcdd584faaba1b4ffd8330bb94f7d97449ac63b981295cd270587e"
       ]
     },
     {
@@ -2569,7 +2569,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The switching service.",
       "gateRun": 4,
       "linked": [
-        "sha-256:11108b00de75eee0f272592851c7af86429836a85673c7e6469f85dd22abdb51"
+        "sha-256:7c7a811f10d4771a5aeb3aad61af287f720fcba64374a2d6dda040df565250d6"
       ]
     },
     {
@@ -2874,7 +2874,7 @@
       "caption": "The action goes: share Accepting the same agreement terms with The old supplier.",
       "gateRun": 3,
       "linked": [
-        "sha-256:0c29a53f408a5366949604a94dfe4685bbfe1fe07c8ad66b92cf97047f1fbf87"
+        "sha-256:f64c767f11c5a5b34e1e10ddecdb11e924277f2d56e2bed7b17542c7ac481a54"
       ]
     },
     {

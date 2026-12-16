@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:0f720446f811b89f970696cc4e94f0b735b3c8c5d666cb1a97b6461527557a54"
   },
@@ -244,7 +244,7 @@
       "caption": "The company's personal data copy statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e3d2f6aea9f5631a6d9c7e2389df4b210019021fe55d1898c567ea456587ccdb"
+        "sha-256:e382b5acc687597de65c5cc049677a59d34c9bec3aafcadde2674186c9be94d8"
       ]
     },
     {
@@ -270,7 +270,7 @@
       },
       "caption": "The company's personal data copy statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:491bf2d56ddb0594dee4c0939413739cb93eb476fb93e78b87941230ae8ff881"
+        "sha-256:bec344b61160dd94399734455adbe2291f4ec6d0eb442b630cb47e3b3ed696c8"
       ]
     },
     {
@@ -540,7 +540,7 @@
       "caption": "The invoke message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2ff2d2747b585583de6a4fddcd81b05cabd9a8a45d15616f6fe692a91c5f9b73"
+        "sha-256:32e1f8630a90c2dd9b4913129ed35341b10bdcad99748b732abecd58b8f932dc"
       ]
     },
     {
@@ -956,7 +956,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d76fe8b2ea134d587c577fc411274591c3271c82e1ae32b68eb6c1120ed10710"
+        "sha-256:7d251614d427771c97f93a0e6ff2f467161b3e1f9970089ab47f4043487e0b22"
       ]
     },
     {
@@ -1261,7 +1261,7 @@
       "caption": "The deliver message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8afdb6ebf76aeaa67622e2a67340fdf0771dc913ae572ec3e0fa9395bc058741"
+        "sha-256:6fb6eb543d00f420d191a302fd404df80740d9ea24a1ed07b5a0e31373b7ca78"
       ]
     },
     {
@@ -1808,7 +1808,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3e6acb484b8ed538ddf5dc43b7a08beeca253606588ddcbe2d49a16f1e80dde7"
+        "sha-256:9498cebc17d5ca821b9c766d4257b211b18b9ac084a55d1a759dcc64c5d928b9"
       ]
     },
     {
@@ -1834,7 +1834,7 @@
       },
       "caption": "The company's personal data copy statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:93d556a039185c85cacfbf8b90e5dcf0f5edede677fd44f93389329304501e59"
+        "sha-256:297d6113e289a6f152bfb835f2ed63be43f4a0904756b7e0a570a4adac94a233"
       ]
     },
     {
@@ -1845,7 +1845,7 @@
       "kind": "record",
       "caption": "22 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:e5d3f8dc2f7d89f01a6b0a3e7e2b688af3b7b76f5903a386a46ea07d43810f18"
+        "sha-256:01d464c55048da49f097ea4e17a9044344f207b48200deb399c722a11b5561d0"
       ]
     }
   ],

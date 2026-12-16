@@ -82,8 +82,9 @@
     }
   ],
   "generated": {
-    "commit": "663263df678f242a97b3e8141be622495b8ad72d",
-    "core": "scripted"
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
+    "core": "scripted",
+    "statement": "sha-256:d3cb264b8b5dd9e46726c293b796389e53ac9b3546402af267a978e28aa6aaf4"
   },
   "standIns": [
     {
@@ -265,7 +266,7 @@
       "caption": "The tenant’s bank's bank full statements statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7d4c77a959fe7d062a4558809c307a8f5afdba44a0822c2e6bcd9217005e4f22"
+        "sha-256:40083dc610d3fb6c60cce53800e9ba509d6af4db27832f5af34bf74ffe9c3f83"
       ]
     },
     {
@@ -291,7 +292,7 @@
       },
       "caption": "The tenant’s bank's bank full statements statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d471efd9f42f31ae4cf25a9b25d961e5a610309134672db5e5b3f5e47f745005"
+        "sha-256:1b57afc0f0494f6690e74b875d8ee1708ffcb9af32c9a72f0f342b7cd99e26ac"
       ]
     },
     {
@@ -561,7 +562,7 @@
       "caption": "The invoke message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:41387b448016e8a2f2549cfd32ad651aecd1241cb1feabee6387b7337764bdc3"
+        "sha-256:2ba2ad0b3272cc484117ced1c3bc26e2b24c30039fb559e596e92695ca99e33d"
       ]
     },
     {
@@ -985,7 +986,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:265c2b7a88888d3e4102386be410bd665dda9a50c15d551961977e87b5d310d1"
+        "sha-256:e69e592633484a701c725f06eaa9f33027d8b701fd509ce36b6e303193a4991a"
       ]
     },
     {
@@ -1059,7 +1060,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 1,
       "linked": [
-        "sha-256:234887087aaf260f8674628c96b26ae7d86516d3f15a7ec7f7b896fb7975eb70"
+        "sha-256:ac6279272eef405874b61911164bde3a98646fc6db3e71a7af5b8ab9215e4eca"
       ]
     }
   ],

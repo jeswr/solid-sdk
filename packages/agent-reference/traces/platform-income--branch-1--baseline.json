@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
+  "x-authored-by": "Codex GPT-6",
   "schema": "agent-trace/0.1",
   "useCase": "platform-income",
   "path": {
@@ -131,7 +131,7 @@
     "id": "baseline",
     "layers": {
       "transport": "direct-http",
-      "data-access": "aggregate-mpc",
+      "data-access": "by-value",
       "identity": "pinned-key",
       "meaning": "fixed-vocabulary",
       "authority": "mandate-signed",
@@ -159,14 +159,9 @@
     }
   ],
   "generated": {
-    "commit": "46720ce706574879dbf1ae431833c35104b9ee5b",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
-    "statement": "sha-256:40346487dd709935c73078f73ea32b9915b81fdd46db9008bbe7afd4ce19f9a4",
-    "method": "sparq-aggregate/1",
-    "package": "sparq-verifiable-aggregate",
-    "packageCommit": "61989f5",
-    "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
-    "notice": "Research-grade and unaudited."
+    "statement": "sha-256:a5d7065554d83be908682707731a79841b3e819f2db718695f3f171d355fed78"
   },
   "standIns": [
     {
@@ -178,10 +173,6 @@
       "replacedBy": "Contributing organisations are fictional local parties with their own identity and aggregate keys. Real cryptographic evidence is checked by the research-grade, unaudited sparq-verifiable-aggregate package (61989f5)."
     }
   ],
-  "assurance": {
-    "kind": "joint",
-    "assumption": "Research-grade and unaudited. An input stays hidden from a coalition missing at least one other party, beyond what totals and its own inputs reveal; contributors can reconstruct both totals, including on refusal or a threshold verdict."
-  },
   "events": [
     {
       "seq": 1,
@@ -364,7 +355,7 @@
       "caption": "The self-employed worker's income platform list statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3098cc1a2f08f37fd528fdaf2e7a7eefc39aa125b28d1b09bdeef52a58a638d5"
+        "sha-256:8dd5311aa0497d2fcc72ad6eea414204357a7af840e69ee35d85fda37945b334"
       ]
     }
   ],

@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:927aef97f835048bf6cf38c724a4654f4526bdc6c805695c3b22be2095e46d75"
   },
@@ -258,7 +258,7 @@
       "caption": "The customer's router light statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:446ce54b21d552ace17596ac220fea4edb518ad75596198f1acbd2751971ef7f"
+        "sha-256:49343e8800d096b4243ec44050df462836dc0f7e5ad08d92d9e9de5d223ea395"
       ]
     },
     {
@@ -284,7 +284,7 @@
       },
       "caption": "The customer's router light statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:3d651e2e1ed475d341d2e0bab6c2ff094a16896d40703ae0f29b7c64c0e297bf"
+        "sha-256:4bb1e04dcbada4e3d61e254890ce45bf9ba2b168e8d3c1d56e9900bc1371c930"
       ]
     },
     {
@@ -554,7 +554,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:45272cde93bb68cc52c5d4ed08e7c76a937ca02b22ace2e33c72144ac58c0acf"
+        "sha-256:98baaaef32c6d29066bcbda5e54107053a16e1e889a5cc65d292ac8a9e1dff32"
       ]
     },
     {
@@ -972,7 +972,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d6d6eb4521b10551cdd6f5effdc98e37c779c60704f8d989012b4e30f447dfa3"
+        "sha-256:65fdf612b983bdaef42b4da9317c18ecc63336bc82ec58039486e05ed59e9f4c"
       ]
     },
     {
@@ -987,7 +987,7 @@
       "seq": 27,
       "step": 5,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:308984dd6b4f0b3ab69cceedda0935dbf2c17d9e8d3f8db8c6f0fd4645a7226d",
+      "actionDigest": "sha-256:26d9774bd07495d202c091aefa23c7b854d403e62221cf1160dbb1a8e1276f90",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:telecom-fault:account-settings",
@@ -1014,14 +1014,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The customer's mandate covers this action.",
+      "caption": "The customer's mandate covers this action, with approval.",
       "gateRun": 1
     },
     {
       "seq": 28,
       "step": 5,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:308984dd6b4f0b3ab69cceedda0935dbf2c17d9e8d3f8db8c6f0fd4645a7226d",
+      "actionDigest": "sha-256:26d9774bd07495d202c091aefa23c7b854d403e62221cf1160dbb1a8e1276f90",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:telecom-fault:account-settings",
@@ -1069,7 +1069,7 @@
       "seq": 29,
       "step": 5,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:308984dd6b4f0b3ab69cceedda0935dbf2c17d9e8d3f8db8c6f0fd4645a7226d",
+      "actionDigest": "sha-256:26d9774bd07495d202c091aefa23c7b854d403e62221cf1160dbb1a8e1276f90",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:telecom-fault:account-settings",
@@ -1098,7 +1098,7 @@
       "seq": 30,
       "step": 5,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:308984dd6b4f0b3ab69cceedda0935dbf2c17d9e8d3f8db8c6f0fd4645a7226d",
+      "actionDigest": "sha-256:26d9774bd07495d202c091aefa23c7b854d403e62221cf1160dbb1a8e1276f90",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:telecom-fault:account-settings",
@@ -1127,7 +1127,7 @@
       "seq": 31,
       "step": 5,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:308984dd6b4f0b3ab69cceedda0935dbf2c17d9e8d3f8db8c6f0fd4645a7226d",
+      "actionDigest": "sha-256:26d9774bd07495d202c091aefa23c7b854d403e62221cf1160dbb1a8e1276f90",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:telecom-fault:account-settings",
@@ -1163,7 +1163,7 @@
       "seq": 32,
       "step": 5,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:308984dd6b4f0b3ab69cceedda0935dbf2c17d9e8d3f8db8c6f0fd4645a7226d",
+      "actionDigest": "sha-256:26d9774bd07495d202c091aefa23c7b854d403e62221cf1160dbb1a8e1276f90",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:telecom-fault:account-settings",
@@ -1181,7 +1181,7 @@
       "caption": "The gate holds the action and asks The customer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fd824e012a1193fe405d8f062da662ca2394c3fabe88da63328ecb16315b1fd4"
+        "sha-256:16fe8fc030a5627c19c03a7fad7df7fd62229cf0c6b2a8718f78f1b147488dc5"
       ]
     },
     {

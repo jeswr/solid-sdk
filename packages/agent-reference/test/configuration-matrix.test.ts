@@ -100,7 +100,12 @@ it("refuses a signed opening under a configuration the receiver does not adverti
       },
     },
   ];
-  const result = (await runScenario(profile, scenario, { configuration: "transport-email" }))[0];
+  const result = (
+    await runScenario(profile, scenario, {
+      configuration: "transport-email",
+      compare: false,
+    })
+  )[0];
   expect(
     result?.trace?.events.some(
       (event) => event.outcome === "refuse" && event.reason === "unsupported-configuration",
@@ -149,7 +154,10 @@ it("refuses a signed step down inside an already selected conversation", async (
       },
     },
   ];
-  const paths = await runScenario(profile, scenario, { configuration: "transport-email" });
+  const paths = await runScenario(profile, scenario, {
+    configuration: "transport-email",
+    compare: false,
+  });
   const result = paths.find((path) => path.path === "step-down");
   expect(result).toMatchObject({
     disagrees: false,
@@ -171,7 +179,7 @@ it("reruns every ordinary branch under each selected configuration", async () =>
       world: { carriage: { parties: ["person-agent", "service-agent"] } },
     },
   ];
-  const paths = await runScenario(profile, scenario, { configuration: "all" });
+  const paths = await runScenario(profile, scenario, { configuration: "all", compare: false });
   const expected = ["main", ...scenario.branches.map((branch) => branch.id)];
   expect(paths.filter((path) => !path.configuration).map((path) => path.path)).toEqual(expected);
   expect(

@@ -183,9 +183,9 @@
     }
   ],
   "generated": {
-    "commit": "5aaa359f62c8c218300f29c32e065a79d5c97dcc",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
-    "statement": "sha-256:14299aa8b0ebf4edd8a42169ee445ea3b575b8cea76e2def2aa42cee7a7480fd"
+    "statement": "sha-256:1a51b83a68ac74da1fe798de15a6cefb200cad3fc4d4abaffc14aa30feb9ddd3"
   },
   "standIns": [
     {
@@ -224,7 +224,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 9 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:3dde05bf11d2a57c06e69851ab40c3c8b3964b428991a327b7946f74fe3789e3"
+        "sha-256:4df812624ed53f1b859d77a233773c2ccbb28b2d6a0a85ddfe61d6a2fded143f"
       ]
     },
     {
@@ -414,7 +414,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0dfddf15c4aaa70d63afafcfbac8cee6a83258e4741d1b2e387229aab6205889"
+        "sha-256:3bf7db62210a0958c2235559e8aecc593faca58bcb1b3037e3294c0367f6bac3"
       ]
     },
     {
@@ -446,7 +446,7 @@
       },
       "caption": "The fictional lender's signed product terms is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2715f9946d7f462c685d9f472f590b63b82b953aa6047a8ea9ba3a3dd441f9e0"
+        "sha-256:b057e1f4e93f3b0d2e940db22e0eb7b2c7217b3cea29b94e66db46141f4b729e"
       ]
     },
     {
@@ -624,7 +624,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8ffe7e073b49f21bb0ee56ec611f043245809c4aadf78dde1ec7259b675c376b"
+        "sha-256:99c752c85ce2d3a68a100fb52b789fb439e2075166c3ca53515605e598a2e2e9"
       ]
     },
     {
@@ -656,7 +656,7 @@
       },
       "caption": "Sam’s fictional bank's signed product terms is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9e6df05173b5be598c3b44f6b3e8d90e7e18f86f8fcf1d9a3b2e216aa27a27c3"
+        "sha-256:7893413ac736c30775796f135b595b21ef1d7103044e2253825bc8793c5d60af"
       ]
     },
     {
@@ -926,7 +926,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dc9aeee45486ebab349f0a17a1ec8371af517ad8103cf95136ef24718e366df4"
+        "sha-256:be6d6cc96d7f1348544d17aeb8dd7617b853373d8e64716f53ce368d6c102092"
       ]
     },
     {
@@ -1278,7 +1278,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:f3b470c760e4e0fab832cd57f7e2dbfc546ce7999b56b086e07b770c685d9f8c"
+        "sha-256:a29d3447ae16d2a4ce1f2ae4da33cf41a53542922cf98574cbe7cf2f35015a7d"
       ]
     },
     {
@@ -1658,7 +1658,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:35335fa5a81100ea9481c813e15dd72279ba4d4865c0c23436bf5b30f686bf3e"
+        "sha-256:b7fb3da14c9a18422f8845d19210ffcd5f7eb1c132602d392473a404a818d1ee"
       ]
     },
     {
@@ -2289,36 +2289,8 @@
         }
       ],
       "reason": "evidence-invalid",
-      "rule": {
-        "id": "https://w3id.org/jeswr/awp#fixture/sector-register/north-bank#2026-11-13",
-        "text": "The fictional lender is accepted for mortgage product claims."
-      },
-      "resolution": {
-        "question": "Is The fictional lender an authority for mortgage product claims about The mortgage product index?",
-        "path": [
-          {
-            "at": "Sam, the fictional applicant's own list",
-            "kind": "own-list",
-            "says": "No entry for The fictional lender for this kind of claim."
-          },
-          {
-            "at": "National trust root",
-            "kind": "root",
-            "says": "Lenders are answered by the Sector register."
-          },
-          {
-            "at": "Sector register",
-            "kind": "register",
-            "says": "The fictional lender is authorized; it is an authority for mortgage product. Checked 2026-11-13T09:00:00.000Z."
-          }
-        ],
-        "answer": "Accepted, for mortgage product claims only."
-      },
-      "caption": "The fictional lender's signed product terms does not verify against its issuer's pinned key.",
-      "gateRun": 1,
-      "linked": [
-        "sha-256:fb35022fec419b23e9a806b83e16a71e383a07c16f7ddb206967e44a96871213"
-      ]
+      "caption": "The index receipt does not establish the lender statement's inclusion in an accepted index history.",
+      "gateRun": 1
     },
     {
       "seq": 50,
@@ -2341,36 +2313,8 @@
         }
       ],
       "reason": "evidence-invalid",
-      "rule": {
-        "id": "https://w3id.org/jeswr/awp#fixture/sector-register/harbour-bank#2026-11-13",
-        "text": "Sam’s fictional bank is accepted for mortgage product claims."
-      },
-      "resolution": {
-        "question": "Is Sam’s fictional bank an authority for mortgage product claims about The mortgage product index?",
-        "path": [
-          {
-            "at": "Sam, the fictional applicant's own list",
-            "kind": "own-list",
-            "says": "No entry for Sam’s fictional bank for this kind of claim."
-          },
-          {
-            "at": "National trust root",
-            "kind": "root",
-            "says": "Lenders are answered by the Sector register."
-          },
-          {
-            "at": "Sector register",
-            "kind": "register",
-            "says": "Sam’s fictional bank is authorized; it is an authority for mortgage product. Checked 2026-11-13T09:00:00.000Z."
-          }
-        ],
-        "answer": "Accepted, for mortgage product claims only."
-      },
-      "caption": "Sam’s fictional bank's signed product terms does not verify against its issuer's pinned key.",
-      "gateRun": 1,
-      "linked": [
-        "sha-256:1747bb9a789233dab41bf3e78c6d089064581259c760bf02dd636270cc390f63"
-      ]
+      "caption": "The index receipt does not establish the lender statement's inclusion in an accepted index history.",
+      "gateRun": 1
     },
     {
       "seq": 51,
@@ -2405,7 +2349,7 @@
       "gateRun": 1,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:df65ea31cf874a6144fde756400f7a995189011761dbd2809ba4e160e587e128"
+        "sha-256:27219a225e2228382f46fe0641be6fcd56da4ae096e0f8a37ba81453b71b0fa8"
       ]
     }
   ],

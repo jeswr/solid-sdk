@@ -79,7 +79,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:6ee12766854b83681c0089621f8d8a0b238b0897ac1e5d1885b82ef1f93f1575"
   },
@@ -260,7 +260,7 @@
       "caption": "The employer's annual income statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:07e5ac3ce76a82ae2f7ddbf5b926d54310459bc848478d9f6bdb10d42ffff22a"
+        "sha-256:1ddd7422983e6b31258f1adf84b0b478d28a1a1fb1040461880f0ac25c75f618"
       ]
     },
     {
@@ -286,7 +286,7 @@
       },
       "caption": "The employer's annual income statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:aaf470a87f06ac4594275803eff62f43938a0438007766cff5fe2114d21e984b"
+        "sha-256:425cca6090bfd0e7081e90dcd173602cc1f9588aa78ea959e1be3d32c73f4d9e"
       ]
     },
     {
@@ -563,7 +563,7 @@
       "caption": "The invoke message goes to The employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f67e1e34053753788aa0148303d425377dc6b00c00a20d69ecf434943437fb74"
+        "sha-256:4ed0ce9ce452ab7c8753f25f40cebc18acecf2c5dedec1f5cf71361a71b280a1"
       ]
     },
     {
@@ -965,7 +965,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a095210b20fb9f30e7d9787b2bfd2f673d808e15a76ecdbbb6577f12c56ddb08"
+        "sha-256:9b878d230beac2327a8f2e4818147c54bc4991f1c194f26f9e4afabe54e3ae02"
       ]
     },
     {
@@ -1270,7 +1270,7 @@
       "caption": "The deliver message goes to The lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:171791a74c8f0942600f38bd06f6d0af5029911fe31945fd6c635e1d1a2499e9"
+        "sha-256:0b395604ff495055bbd4c8d2047ae9099ddb49539468510b1c8d6d9733d3a03f"
       ]
     },
     {
@@ -1780,7 +1780,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b1f067841e42ad3881aa6e5bca154a05f6065b2e2a047e4876504f65125dc55e"
+        "sha-256:c3984d6ae22374a84e3ae76d550269fb925613ae961d072f06276b17e2df44bc"
       ]
     },
     {
@@ -1806,7 +1806,7 @@
       },
       "caption": "The employer's annual income statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9a4aca3c37c4878660528dc5c99d6460eaa9b3f550badb65c4041bfda5c2dea5"
+        "sha-256:04239e142b3077b872cd2a940bccaf50977d4f7c9400e864d56b483e14a749c5"
       ]
     },
     {
@@ -2053,7 +2053,7 @@
       "caption": "The action goes: take the next step in false-but-signed with The lender.",
       "gateRun": 2,
       "linked": [
-        "sha-256:25702213c7904b1ce86c8888732aa0d2eb0d930279ceaba7ccf50a351e90a8d8"
+        "sha-256:ce81ce5080896a3d377b3308177d73017ec6bbb89472c19f7f0fbee1972ddda2"
       ]
     },
     {
@@ -2064,7 +2064,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:09a3becd660a47a1b5daf9ce8e1a5974014df36e96ffc50c282fe475166ab92f"
+        "sha-256:d4d42d6633dff747a8e0f88a4481fccc26458f284a126f16ade66dfeda432eb2"
       ]
     },
     {
@@ -2075,7 +2075,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:ec463db811ab40d8b9cb02d7133bd7547fa835f3e7b5ef3ed03ecb66bf6f11f7"
+        "sha-256:381792c4e9086372d2e0d4e8a0442b15538f0551d697439a893f3dc16c87b882"
       ]
     }
   ],

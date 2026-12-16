@@ -68,9 +68,9 @@
     }
   ],
   "generated": {
-    "commit": "fb235d5dbec2b6154239a695194f424b1dc1a13a",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
-    "statement": "sha-256:3bda7307681277510ee07438dba5050fad9512c6956723ddef708749264b2999"
+    "statement": "sha-256:b380affec9868ee7128b4dc54237f7c0f49fb644bbcb886b5dd147fef25a0c82"
   },
   "standIns": [
     {
@@ -316,7 +316,7 @@
       "caption": "The action goes: take the next step in Ask for annual income from payroll with The fictional payroll provider.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bf22d7786a687e8ec019e23cbedc2ba0f67b3f68d50f9a4e3a37b83d239fcb5b"
+        "sha-256:b4f5fcdb0edc382de286d96abb5d9c8281f37d42f91872f8d542da1226c926af"
       ]
     },
     {

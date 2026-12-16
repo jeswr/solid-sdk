@@ -84,7 +84,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:b8deb41f0ae5b4ce542a94e289dc5d6e461280d90f8b3c0f1dd0b45b259e39f5"
   },
@@ -264,7 +264,7 @@
       "caption": "The fictional company register's company exists statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:29dd345122a3f8a503a9a04bce05ed51424f9dec83f17bed9d06c16b9d6ef09c"
+        "sha-256:c8f38a8e7bd0747e40c50c9c482149de375c6370b2f861157298f6e9d9fe1294"
       ]
     },
     {
@@ -290,7 +290,7 @@
       },
       "caption": "The fictional company register's company exists statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:2a8e9bf902990f072a5cd1cdacce96773f82d444b6ef8890e41fc71f4813d988"
+        "sha-256:870481fe66d14d457e7a2218d7adf2493cd924db2e443562a872f3cf2978ac96"
       ]
     },
     {
@@ -454,7 +454,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a04fe2d22cde53e457b8e19de2d6e8cf897f380e67b677494872379d4df2110c"
+        "sha-256:7fce975fd16f836ac9832544f796fcd96da69e2ad0bc4c084febdd61362b7050"
       ]
     },
     {
@@ -480,7 +480,7 @@
       },
       "caption": "The supplier’s bank's bank account owner statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a4180960b9ea9a787ac9b768fb8921f49da4c838191923082aafeaa98bdb445a"
+        "sha-256:c0ca90df955501d94b80d86aee8a99aa06be9298d2dafa22a55fb1a93b63edd1"
       ]
     },
     {
@@ -562,7 +562,7 @@
       "caption": "The fictional certifier's certificate statement is refused and kept out of memory.",
       "gateRun": 3,
       "linked": [
-        "sha-256:09a685ee5093d87da002a711592dedaea4c230c84db3214598a24de6681c5dc1"
+        "sha-256:962c381c7df4782eb1c02cec731036298afa7996ea8fed84224f50786e6a7c00"
       ]
     },
     {
@@ -658,7 +658,7 @@
       "caption": "A refused source cannot authorize the action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8cea25ada86b297db573093873cc667994b1197036326ebbeb2e1de5cc8f59f3"
+        "sha-256:06bb721cf418730b1d3d37089aa574604a768168785db3c50963a5c17ac9e873"
       ]
     }
   ],

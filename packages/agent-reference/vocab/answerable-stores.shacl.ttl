@@ -45,14 +45,33 @@ awp:WithheldRecordEntryShape a sh:NodeShape;
     sh:property [ sh:path awp:recordType; sh:name "recordType"; sh:maxCount 0; sh:datatype xsd:string ];
     sh:property [ sh:path awp:record; sh:name "record"; sh:maxCount 0; sh:nodeKind sh:IRI ].
 
+awp:GateRecordAttributionShape a sh:NodeShape;
+    sh:property [ sh:path awp:recordRule; sh:name "recordRule"; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string; sh:minLength 1 ];
+    sh:property [ sh:path awp:recordConfiguration; sh:name "recordConfiguration"; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordMessage; sh:name "recordMessage"; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordMessageDigest; sh:name "recordMessageDigest"; sh:maxCount 1; sh:datatype xsd:string; sh:pattern "^sha-256:[a-f0-9]{64}$" ];
+    sh:property [ sh:path awp:recordAction; sh:name "recordAction"; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordActionDigest; sh:name "recordActionDigest"; sh:maxCount 1; sh:datatype xsd:string; sh:pattern "^sha-256:[a-f0-9]{64}$" ];
+    sh:xone (
+        [ sh:property [ sh:path awp:recordMessage; sh:minCount 1 ];
+          sh:property [ sh:path awp:recordMessageDigest; sh:minCount 1 ];
+          sh:property [ sh:path awp:recordAction; sh:maxCount 0 ];
+          sh:property [ sh:path awp:recordActionDigest; sh:maxCount 0 ] ]
+        [ sh:property [ sh:path awp:recordAction; sh:minCount 1 ];
+          sh:property [ sh:path awp:recordActionDigest; sh:minCount 1 ];
+          sh:property [ sh:path awp:recordMessage; sh:maxCount 0 ];
+          sh:property [ sh:path awp:recordMessageDigest; sh:maxCount 0 ] ]
+    ).
+
 awp:GateCheckRecordShape a sh:NodeShape;
     sh:targetClass awp:GateCheckRecord;
     sh:name "GateCheckRecord";
+    sh:node awp:GateRecordAttributionShape;
     sh:property [ sh:path awp:recordAgent; sh:name "recordAgent"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:recordGate; sh:name "recordGate"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:check; sh:name "check"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:verdict; sh:name "verdict"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
-    sh:property [ sh:path awp:reason; sh:name "reason"; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:reason; sh:name "reason"; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:at; sh:name "at"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordStandIn; sh:name "recordStandIn"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:recordFieldOrder; sh:name "recordFieldOrder"; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
@@ -60,10 +79,11 @@ awp:GateCheckRecordShape a sh:NodeShape;
 awp:GateDecisionRecordShape a sh:NodeShape;
     sh:targetClass awp:GateDecisionRecord;
     sh:name "GateDecisionRecord";
+    sh:node awp:GateRecordAttributionShape;
     sh:property [ sh:path awp:recordAgent; sh:name "recordAgent"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:recordGate; sh:name "recordGate"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:outcome; sh:name "outcome"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
-    sh:property [ sh:path awp:reason; sh:name "reason"; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:reason; sh:name "reason"; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:recordChecks; sh:name "recordChecks"; sh:maxCount 1; sh:minCount 1; sh:node awp:StoreOrderedValuesShape ];
     sh:property [ sh:path awp:at; sh:name "at"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:name "recordFieldOrder"; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].

@@ -23,6 +23,7 @@ import {
   recordEntryFrom,
   recordGraphIri,
 } from "../src/model/store/record.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import {
   LEDGER_GENESIS,
   legacyApprovalRedaction,
@@ -36,27 +37,39 @@ import { TraceRecorder } from "../src/trace/recorder.js";
 import { storeDocumentLoader } from "../src/wire/store-contexts.js";
 import { linkedView, linkedViewOfProjection, storeProjection } from "../src/wire/store-document.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
+import { controlsFixture } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-20T09:00:00Z";
 const digest = digestOf("fixture");
 const awp = "https://w3id.org/jeswr/awp#";
 const rdfType = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const { namedNode, literal } = DataFactory;
+const gateCheck = {
+  type: "gate-check",
+  agent: "urn:actor",
+  gate: "inbound-gate",
+  check: "integrity",
+  verdict: "pass",
+  messageId: "urn:message:fixture",
+  messageDigest: digest,
+  rule: "CORE-IN-1",
+  configuration: CONFIG_ED25519,
+  reason: "intact",
+  at,
+};
 const records = [
-  {
-    type: "gate-check",
-    agent: "urn:actor",
-    gate: "inbound-gate",
-    check: "integrity",
-    verdict: "pass",
-    at,
-  },
+  gateCheck,
   {
     type: "gate-decision",
     agent: "urn:actor",
     gate: "outbound-gate",
     outcome: "go",
     checks: [digest, digestOf("second"), digest],
+    actionId: `urn:awp:action:${digest}`,
+    actionDigest: digest,
+    rule: "CORE-OUT-9",
+    configuration: CONFIG_ED25519,
+    reason: "evidence-complete",
     at,
   },
   {
@@ -162,6 +175,117 @@ it.each(records)("round-trips and shape-validates $type", async (record) => {
     report.conforms,
     report.results.map((result) => result.message.map((term) => term.value).join(" ")).join("\n"),
   ).toBe(true);
+});
+
+it("reconstructs an inbound decision and its checks from the stored record alone", async () => {
+  const fixture = await controlsFixture();
+  const runtime = await fixture.make({ gates: {} });
+  expect((await runtime.receive(await fixture.signed(1))).disposition).not.toBe("rejected");
+
+  const ledger = fixture.ledger.entries().map((entry) => {
+    const graph = recordGraphIri(entry.hash);
+    return recordEntryFrom(
+      readNQuads(writeNQuads(recordEntryDataset(entry))),
+      graph,
+    ) as typeof entry;
+  });
+  expect(verifyLedger(ledger).ok).toBe(true);
+  const message = fixture.message(1);
+  const inbound = ledger.find(
+    ({ record }) => record.type === "gate-decision" && record.gate === "inbound-gate",
+  )?.record;
+  const subject = {
+    messageId: message.id,
+    messageDigest: digestOf(message),
+    configuration: message.configuration,
+  };
+  expect(inbound).toMatchObject({
+    ...subject,
+    rule: "CORE-IN-16",
+    outcome: "admit",
+    reason: "fit-for-use",
+  });
+  if (!Array.isArray(inbound?.checks)) throw new Error("Missing recorded decision checks");
+  const checks = inbound.checks.map(
+    (digest) => ledger.find(({ record }) => digestOf(record) === digest)?.record,
+  );
+  expect(checks[0]).toMatchObject({
+    ...subject,
+    type: "gate-check",
+    check: "integrity",
+    verdict: "pass",
+    rule: CONFIG_ED25519,
+  });
+  expect(checks.every((check) => check?.messageId === message.id)).toBe(true);
+  await fixture.start(runtime);
+  const action = fixture.ledger
+    .entries()
+    .find(({ record }) => record.type === "gate-check" && typeof record.actionDigest === "string");
+  expect(action?.record).toMatchObject({
+    actionId: `urn:awp:action:${action?.record.actionDigest}`,
+    configuration: CONFIG_ED25519,
+  });
+});
+
+it("requires complete gate attribution in SHACL while preserving older sealed rows", async () => {
+  const { messageId, messageDigest, rule, configuration, reason, ...old } = gateCheck;
+  const validator = await shapes();
+  for (const missing of [
+    old,
+    { ...old, rule, configuration, reason, messageId },
+    { ...old, rule, configuration, reason, messageDigest },
+    { ...old, rule, reason, messageId, messageDigest },
+    { ...old, configuration, reason, messageId, messageDigest },
+    { ...old, rule, configuration, messageId, messageDigest },
+  ]) {
+    const entry = new MemoryLedger().append(missing, at);
+    const graph = recordGraphIri(entry.hash);
+    const dataset = recordEntryDataset(entry);
+    expect((await validator.validate(storeProjection(dataset, graph) as never)).conforms).toBe(
+      false,
+    );
+    expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+  }
+});
+
+it("writes gate reasons using the concept IRIs published in both reason schemes", async () => {
+  const registry = await parseRdf(
+    readFileSync(new URL("../vocab/answerable-registries.ttl", import.meta.url), "utf8"),
+    "text/turtle",
+  );
+  const skos = "http://www.w3.org/2004/02/skos/core#";
+  const scheme = "https://answerableagents.org/ns/reason-codes";
+  const concepts = [scheme, scheme + "/reference"].flatMap((id) =>
+    registry.getSubjects(skos + "inScheme", id, null),
+  );
+  let checked = 0;
+  for (const concept of concepts) {
+    const [notation] = registry.getObjects(concept, skos + "notation", null);
+    if (!notation) continue;
+    const entry = new MemoryLedger().append({ ...gateCheck, reason: notation.value }, at);
+    const graph = recordGraphIri(entry.hash);
+    const dataset = recordEntryDataset(entry);
+    const [payload] = dataset.getObjects(graph, awp + "record", graph);
+    if (!payload) throw new Error("Missing record payload");
+    expect(dataset.getObjects(payload, awp + "reason", graph), notation.value).toEqual([concept]);
+    checked++;
+  }
+  expect(checked).toBeGreaterThan(60);
+});
+
+it.each([
+  "intact",
+  "source-accepted",
+  "no-claims",
+])("reads legacy reason IRIs for %s without changing the seal", (reason) => {
+  const entry = new MemoryLedger().append({ ...gateCheck, reason }, at);
+  const graph = recordGraphIri(entry.hash);
+  const canonical = writeNQuads(recordEntryDataset(entry));
+  const legacy = canonical.replace(`<${awp}result/${reason}>`, `<${awp}reason/${reason}>`);
+  expect(legacy).not.toBe(canonical);
+  const decoded = recordEntryFrom(readNQuads(legacy), graph) as typeof entry;
+  expect(decoded).toEqual(entry);
+  expect(verifyLedger([decoded]).ok).toBe(true);
 });
 
 it.each([

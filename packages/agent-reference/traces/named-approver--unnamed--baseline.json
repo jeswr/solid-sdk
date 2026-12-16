@@ -78,7 +78,7 @@
     }
   ],
   "generated": {
-    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:a75d0f820d1efa57a652638b936053de7c6081224323d7968452691d7e5687a0"
   },
@@ -127,7 +127,10 @@
       },
       "reason": "within-mandate",
       "caption": "The publisher's mandate covers this action, with approval.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:dcca596cf386ad04fdb34b328df155c140976cab0bcd2f41bc5f32962e24bf63"
+      ]
     },
     {
       "seq": 3,
@@ -171,7 +174,10 @@
       },
       "reason": "recipient-established",
       "caption": "The publisher: Accepted, for A person decides on the original content only.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:d84f64997484db0c96c16af177f6b1c696e832ff96f370b317a063d8d491ce92"
+      ]
     },
     {
       "seq": 4,
@@ -264,7 +270,10 @@
         "text": "Requires 1 approval(s) from The named reviewer."
       },
       "caption": "The required people must decide this exact action.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:dcca596cf386ad04fdb34b328df155c140976cab0bcd2f41bc5f32962e24bf63"
+      ]
     },
     {
       "seq": 7,
@@ -285,7 +294,10 @@
       "outcome": "ask-principal",
       "reason": "approval-required",
       "caption": "The action is held for the named decision makers.",
-      "gateRun": 1
+      "gateRun": 1,
+      "linked": [
+        "sha-256:3e70772476a694dc70919f3ea164783ea4800ac4254b31146bbd7233e979f343"
+      ]
     },
     {
       "seq": 8,
@@ -343,7 +355,10 @@
       },
       "reason": "within-mandate",
       "caption": "The publisher's mandate covers this action, with approval.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:dcca596cf386ad04fdb34b328df155c140976cab0bcd2f41bc5f32962e24bf63"
+      ]
     },
     {
       "seq": 11,
@@ -387,7 +402,10 @@
       },
       "reason": "recipient-established",
       "caption": "The publisher: Accepted, for A person decides on the original content only.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:d84f64997484db0c96c16af177f6b1c696e832ff96f370b317a063d8d491ce92"
+      ]
     },
     {
       "seq": 12,
@@ -492,7 +510,11 @@
       "outcome": "stop",
       "reason": "approval-denied",
       "caption": "The separation of duties requirement is not met.",
-      "gateRun": 2
+      "gateRun": 2,
+      "linked": [
+        "sha-256:3d4546e1635558c653a08f3f5cba17666f5c2f8147b57cbd3534af098154392a"
+      ]
     }
-  ]
+  ],
+  "linkedTable": "linked/named-approver--baseline.json"
 }

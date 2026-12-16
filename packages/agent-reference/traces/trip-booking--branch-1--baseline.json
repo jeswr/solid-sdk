@@ -108,7 +108,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:856c28033fa6444a9c46851f80396a6945d07e8910d55dd14ea86c49f2cb9524"
   },
@@ -292,7 +292,7 @@
       "caption": "The hotel's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:20c8488f892f3d56169ce76ce5dc846c7d14036e39e108aac4e4d42eb3563dbd"
+        "sha-256:35c57c28a7de7d70385c0303343116dc8d0070f2ff03ebf9763e6c33e0d03818"
       ]
     },
     {
@@ -318,7 +318,7 @@
       },
       "caption": "The hotel's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a0de020ad031703309c78c4bc7cd1a923fc96c57be45ea48a3c26cf4c5653706"
+        "sha-256:bcaf1260e50e0b9622859e0b45a5a9aa554f2dffbd7a426106e9444cc930d38a"
       ]
     },
     {
@@ -588,7 +588,7 @@
       "caption": "The invoke message goes to The hotel’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e55de4577cbe325b11cd5e1dac0248eb93aba897a858a29d1aaa16f4067b7500"
+        "sha-256:400037961d41fd33f94ab784c9fc10b254613ca7016da4a9e7938e03f49c58fb"
       ]
     },
     {
@@ -1012,7 +1012,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6a14ed869448278275b916bd3453a21b63c83e4f0885edcd0e7530f93a9e0267"
+        "sha-256:8f162cf4198e252e044c2a736825b691ad553134de3b51141a05cd2e18dcff23"
       ]
     },
     {
@@ -1444,7 +1444,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:15e1570457a88b328cfecb0d56c2057e7a7f16a5669f51a0eb5f35ea492f117d"
+        "sha-256:3af07f4aa4c8b1b34aecf4aa58eb8c084f1d9f38cb48d8cc0ce55eb7bf40a56a"
       ]
     },
     {
@@ -1992,7 +1992,7 @@
       "caption": "The invoke message goes to The traveller’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6586676c0686e4a48abd077f949dd17ff9fbd508b0ba82ad3d181df53e8334ee"
+        "sha-256:aa83ac34a7c75aa5697008ff94e668006998da4eb90832740e356730af154eb7"
       ]
     },
     {
@@ -2601,7 +2601,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5702f2ef72d7c34c955bbe341eb14449d8c1a4648d643bc160ed74f8fbccf277"
+        "sha-256:f197d806ebe315166ddbaf2769a60dcae22b4fd577a9dc766b776511dba38bb3"
       ]
     },
     {
@@ -2627,7 +2627,7 @@
       },
       "caption": "The hotel's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:b0bf61346ff303ed7f72b7a7fb8c725c936124cc9194ad3a0798594f437dc6ff"
+        "sha-256:fc57407179f4f06df43e117ecef085d1d2d00ece5920b3873a43b396752207b2"
       ]
     },
     {
@@ -2645,7 +2645,7 @@
         }
       ],
       "linked": [
-        "sha-256:fc0eedd5e864adeecaa01c9bd04b12808181479acef71ffab81249c314ceae2f"
+        "sha-256:c01ab8fb31ca21a3b15fe75d48ec689c0b8add0f8b3a759950b35dc2b318461c"
       ]
     },
     {
@@ -2656,7 +2656,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:b58dea6bd0fe221c63262062dcbcaca2ffc8a857f30593ef6a24db078c7d2014; claim content opinion.",
       "linked": [
-        "sha-256:5a085b7a79fcd16ad8ea3ec1f9b70a5a522866cd45fe223b8b4e39ec543b4e2f"
+        "sha-256:64d19d07a3c6d0d9704d78cfdbfb415074d1406e0b51b58063b597cb84959db4"
       ]
     },
     {
@@ -2742,7 +2742,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 2,
       "linked": [
-        "sha-256:12a230b6c1bb1f080b010869d6390525fe60f55545af9aa314f85cd971c64498"
+        "sha-256:ab73431f6bfdb013c9ba725a390801fec9128e7754a10700ba5498e6e3919d45"
       ]
     }
   ],

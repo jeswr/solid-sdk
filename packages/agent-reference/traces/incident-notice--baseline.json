@@ -104,7 +104,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:921a742ed3c5b88fb6b8b5e877a57c8c9df76ee007125d06a805ba8a13330227"
   },
@@ -382,7 +382,7 @@
       "caption": "The propose message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:698a6a3aa2388fdc5a8464baedd085080fafe969f21f4d5f9adfbab886c655cb"
+        "sha-256:f60fe7ebb492823e71f6a2be51209424dd3171c53bf0322c5891ebe701b28d52"
       ]
     },
     {
@@ -844,7 +844,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9a55d85d52cf15ff4ab7f19c4fe89ab046650d95f887c2daa383b4e182ae127b"
+        "sha-256:2a0026fedcdfdeccca9cfe1e0092dae8a82194a01088bc2c745da40cddcb5cb5"
       ]
     },
     {
@@ -1085,7 +1085,7 @@
       "caption": "The accept message goes to The service provider’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e8c6f89bef9379f80fa50b2fb0679f42a4b0f3a4489366dc369bd00a53626aa9"
+        "sha-256:10ae6b12c582ea767b2de8639e90421f54beefd3bff4fee9691e3af128a2c3fa"
       ]
     },
     {
@@ -1495,7 +1495,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:29fad0a0847fd291194e97b9b559a7cc34a4495a4900cd64ec807a5fa769eea3"
+        "sha-256:7b262e094cc2d9997971f1c27aded4cbe576ab81f497a2e1f53ec5cfdbf9f940"
       ]
     },
     {
@@ -1765,7 +1765,7 @@
       "caption": "The propose message goes to The second customer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b50cda56e915de9078d859bc703775ab4f6c91f2f8de3b48094b52dbfed5977d"
+        "sha-256:2a9c2fc1820543ea2f6a51545fbfc5c9f88ebb5c1b59b1152e5d559e262d2d0a"
       ]
     },
     {
@@ -2227,7 +2227,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:28fdda4690477a14dde5e2c1b0d559044c1591591d51a7e9dd9bcd4e75ad9417"
+        "sha-256:8dc04427c43fea68d49765bab6768e878011e8ea6731a07895a5de58dddcdbf8"
       ]
     },
     {
@@ -2468,7 +2468,7 @@
       "caption": "The accept message goes to The service provider’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c964e6ce472cc22130cbba68b1ed7e4147eb4c3a0a2c5847ce873965ae5481f6"
+        "sha-256:e3c875cd6333ee6e002f130862951be775ad099ae5a71d7e4ecf2b20f50d0694"
       ]
     },
     {
@@ -2878,7 +2878,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a519d35aebf2360355db94d03d0a45620adcdfa9db12f5847cdafe5495944d28"
+        "sha-256:89fe0a9e0ada6fc0bbc594dea50d55acad5b99f951ba290592be34362a623ff0"
       ]
     },
     {
@@ -3148,7 +3148,7 @@
       "caption": "The propose message goes to The regulator’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:5a1ffa02f965f7055c6457030d6de481cc8656b7c1a8ec727834d29926b3bf30"
+        "sha-256:22f7938e239727576a73ff1101990ff05af470857bc62b72a119d46e6b2e1d4e"
       ]
     },
     {
@@ -3610,7 +3610,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ea07227bba7f56d0279f25189c88524874c7d62821233eb350f64e51df4ddec4"
+        "sha-256:b4365799c4c12ee187866c129547783a944bc68961183143f8bc512ec9e75855"
       ]
     },
     {
@@ -3851,7 +3851,7 @@
       "caption": "The accept message goes to The service provider’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2a1bec61570aaaab5bed374c14fb38f7c1d5c3264858cde29ddebafb237e20ef"
+        "sha-256:c63a75c5ed1f4daad2c261d00d7458d53863078bc81709769d6f3e02f3b3ec25"
       ]
     },
     {
@@ -4261,7 +4261,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:0c7609859a08d6ebcc314a8a750877459930f9dd0fbace79b0e4b1f0b304984b"
+        "sha-256:b7befa11e838f9bcff10241a874e5191b23d9c490b579da975318d24cf83269f"
       ]
     },
     {
@@ -4272,7 +4272,7 @@
       "kind": "record",
       "caption": "Duty audit: Notification pending. Notification pending. Notification pending.",
       "linked": [
-        "sha-256:72b7a440196b20484012c402751ea9ef00350eb9083c2cf081656b3c0432b7b4"
+        "sha-256:84566e443972ad7957f72eee8726b71ae6e34262d84bb23d4241d0b0801d123a"
       ]
     },
     {
@@ -4283,7 +4283,7 @@
       "kind": "record",
       "caption": "Duty audit: Notification pending. Notification pending. Notification pending.",
       "linked": [
-        "sha-256:72b7a440196b20484012c402751ea9ef00350eb9083c2cf081656b3c0432b7b4"
+        "sha-256:84566e443972ad7957f72eee8726b71ae6e34262d84bb23d4241d0b0801d123a"
       ]
     },
     {
@@ -4553,7 +4553,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:f4d94ccef08329712985a49f21b9a6c1864b7e3758dc109583072af5f28ddfa2"
+        "sha-256:a20a73912aa9ed30c3f79672d84511b7de51491cea31b3de8675b308c83a0340"
       ]
     },
     {
@@ -4966,7 +4966,7 @@
       "caption": "The invoke message goes to The second customer’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:1dfcef2c4bf5ac5f9aa8bae021c3fe7ecdd5e95d4a8535220fcb1a39bf50e174"
+        "sha-256:32b56689d22d9d6600b0b09975cc6dcaa8bba177fddd5cc40f27cd77c429e3e0"
       ]
     },
     {
@@ -5379,7 +5379,7 @@
       "caption": "The invoke message goes to The regulator’s agent.",
       "gateRun": 6,
       "linked": [
-        "sha-256:bb56ae4bdf2f05088e6a593f5ef431f4fbfc64dec7bc73bf1385420d1299d6f3"
+        "sha-256:342f5ec4ba2b0d7255293bae3df66c166b131e03a394cfd4843573b5478e4775"
       ]
     },
     {
@@ -5803,7 +5803,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f9be77f409788fb253f12ff341c290a97c805b1da339248848c4a0d545456f2d"
+        "sha-256:4d1acfcfc66108b5e144437b0dba08d3ee276e07aa02a4f7ddc88b1e989766cb"
       ]
     },
     {
@@ -6036,7 +6036,7 @@
       "caption": "The deliver message goes to The service provider’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d02b8cc2a207588af63f3eb0f165c5eaa1617e623fef227758a0512a4f0b14f0"
+        "sha-256:47c24712b7d14b4e46e9765a9bedf4bf78e23d96ce27bb26865c0953023e788e"
       ]
     },
     {
@@ -6418,7 +6418,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:ca09a41f416568665c23e4a77f7bc94bc60d7b77ea0711f8cc6f18a2993a60b2"
+        "sha-256:0293905651c27790f5ea87a7869116294e4f60785d475bfcd413ffd3c939d98a"
       ]
     },
     {
@@ -6699,7 +6699,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cf6b65b226adf545f80a3013f73bf4c36210c1e95113517a19d012d6ebd50a2e"
+        "sha-256:25f5647f0410b74dc02aa8a9e977366843f01a501aa26157486389e7754cf088"
       ]
     },
     {
@@ -6932,7 +6932,7 @@
       "caption": "The deliver message goes to The service provider’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:19b8b91aed25e628175ea7e6c6eee05f1261606d19f5dca3fba379eaa1cfa873"
+        "sha-256:f14e1214ad5c28e2e4238b0892e7034ec501aa7d8f1ad699170999a7a766dd9c"
       ]
     },
     {
@@ -7314,7 +7314,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:50bfd14c6f3e192e18c63f6400e021c5ad92d3308a4be783603d0b6b07748cb1"
+        "sha-256:404338724826fadfd5c55a2cbd77f22165f4ce3bf395f9ab511ba7ef0351c391"
       ]
     },
     {
@@ -7595,7 +7595,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e30ad0053b4a016cc6ecae36cbcdc7554c39d15d218aaac20382d8c99083293a"
+        "sha-256:f9a54e68fdbc85634a6e17f5768e6f9dfbefc6b4999a97eee2350c2a61106abb"
       ]
     },
     {
@@ -7828,7 +7828,7 @@
       "caption": "The deliver message goes to The service provider’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2dc57226f6a6be3dbb8c3418decbabd7f8dc06f2fbe3642885760bbdc81e6508"
+        "sha-256:4c6ea35133a7ee0b847c5103930e2f15c65d95a0d3341eb89ddb1b570a064c16"
       ]
     },
     {
@@ -8210,7 +8210,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 6,
       "linked": [
-        "sha-256:b0b73bc2cf4c30e1194f41452290c4acca92eb35500952f68fe682d08835f886"
+        "sha-256:666720853660913f7b015954935859cb1b8f3c4457877399c0d50e3a186450e0"
       ]
     },
     {
@@ -8221,7 +8221,7 @@
       "kind": "record",
       "caption": "Duty audit: Notification acknowledged; acknowledged by its recipient. Notification acknowledged; acknowledged by its recipient. Notification acknowledged; acknowledged by its recipient.",
       "linked": [
-        "sha-256:e5f27f5c8427ff8fa8d3b0b1b7b79fdb06717f309fadb03c38614fb8fb74d951"
+        "sha-256:d9e7fe6bf0d7c4cdbd020547d1f01a55144f3ce181277b42be7041fcbf6e7ea4"
       ]
     }
   ],

@@ -115,7 +115,7 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "da217ddfe16ce5bd32ff12a1de304a28688e0ced",
     "core": "scripted",
     "statement": "sha-256:a2fa1d152d816941808d7d1951fe899b56bc2dabe404cfa83257bfe4d2cb767d"
   },
@@ -299,7 +299,7 @@
       "caption": "The photographer's photo licensed asset statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ac331eeb299384c3ebd3ed2f0ee3d4d209cc48b5d8edbfd04269fa1dfe3b5625"
+        "sha-256:4ac684c715a45a56238355e08e27b233d8d3d3a91a332a8d50b4d2802bff1473"
       ]
     },
     {
@@ -325,7 +325,7 @@
       },
       "caption": "The photographer's photo licensed asset statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:1ed498185d3dfa0e02a855b267fd03aca037e4d9685565e16b46b09b9be1bf79"
+        "sha-256:a97b922235abd96c39455d34e319c6be0546fbf718c95225a7b419a1d2396a1d"
       ]
     },
     {
@@ -595,7 +595,7 @@
       "caption": "The invoke message goes to The publisher’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a521f3d72e6227899fa6fb4c68cc3495ccbdefea63d9e08fc46ad104334e44ea"
+        "sha-256:881339a5c0bea0ad9ef167260241ddae8d95921b4a18c2c5e3771aca5d1517cc"
       ]
     },
     {
@@ -1013,7 +1013,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9716a352223ad29e929086e4493e34c4f9509ba2c144250c38bcbf2fae9d7d7f"
+        "sha-256:eaee7df2c5d072da5d41413ccfc21dbaf2015f23e1c3f0ef6ab11bf8249b65f7"
       ]
     },
     {
@@ -1280,7 +1280,7 @@
       "caption": "The actual credential's terms prohibit release.",
       "gateRun": 1,
       "linked": [
-        "sha-256:968b8db0a7a658e92e40fcdff3e4b38e4b41c274010ab6601b3ef4a7acaa6cb3"
+        "sha-256:60c4003599ca81ecf72ec8766b88b2d440acf3464fec06d137c01c67f41c3247"
       ]
     }
   ],

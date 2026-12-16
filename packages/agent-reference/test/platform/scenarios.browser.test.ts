@@ -2,6 +2,7 @@
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync } from "fs";
 import { expect, it, vi } from "vitest";
+import { readExpectedOutline } from "../../src/engine/outline.js";
 import { outlineOf } from "../../src/trace/types.js";
 import { controlsFixture, principal, required } from "../helpers/runtime-controls.js";
 
@@ -33,6 +34,11 @@ it.each([
   const { runScenario } = await import("../../src/engine/run.js");
   const paths = await runScenario(profile, scenario, {
     configuration: configuration === "baseline" ? undefined : configuration,
+    // The browser bundle embeds no outline files; read the committed expectations here.
+    expectedOutline: (scenario, path, selected) =>
+      readExpectedOutline(scenario, path, selected, (file) =>
+        readFileSync(new URL(file, root), "utf8"),
+      ),
   });
   const names = paths.map((path) => {
     const stem = path.pathKind === "main" ? id : `${id}--${path.path}`;
