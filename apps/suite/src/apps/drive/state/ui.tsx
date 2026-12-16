@@ -658,10 +658,22 @@ export function useDriveActions() {
         await navigator.clipboard.writeText(link);
         const snapshot = await loadSharing(session, item.url).catch(() => undefined);
         // 04-drive §4.13: a link nobody else can open offers Share straight away.
-        if (snapshot && !snapshot.contentsDiffer && isPrivate(snapshot.state, session.webId))
+        // Sharing is requiresOnline (04-drive §6): offline, the toast offers no Share.
+        if (
+          snapshot &&
+          !snapshot.contentsDiffer &&
+          isPrivate(snapshot.state, session.webId) &&
+          navigator.onLine !== false
+        )
           toast("Link copied", {
             description: "Only you can open this link",
-            action: { label: "Share", onClick: () => openDialog({ kind: "share", item }) },
+            action: {
+              label: "Share",
+              onClick: () => {
+                if (navigator.onLine === false) toast.error("Sharing needs a connection");
+                else openDialog({ kind: "share", item });
+              },
+            },
           });
         else
           toast("Link copied", {
@@ -930,8 +942,8 @@ export function useDriveActions() {
             const { app, server } = splitTrashEntries(entries, trashFolderOf(driveRoot));
             const empty = { done: [], failed: [] };
             const fromServer = server.length
-              ? await discoverStorageServices(session).then(({ trash }) =>
-                  trash ? restoreOnServer(trash, server) : unavailable<never>(server),
+              ? await discoverStorageServices(session).then(({ trashBatch }) =>
+                  trashBatch ? restoreOnServer(trashBatch(), server) : unavailable<never>(server),
                 )
               : empty;
             const fromApp =
@@ -944,6 +956,8 @@ export function useDriveActions() {
           (result) =>
             retargetDetails(result.done.map(({ entry, url }) => ({ from: entry.url, to: url }))),
         );
+        // On LWS the server restores under a new identifier: refresh where it landed (L7).
+        for (const { entry, url } of result.done) if (url !== entry.original) invalidate(url);
         for (const warning of result.warnings ?? [])
           toast.error(errorMessage(warning, warning.message));
         await followHistory(result.done.map(({ entry, url }) => ({ from: entry.url, to: url })));
@@ -986,7 +1000,7 @@ export function useDriveActions() {
             // The storage's own TrashService when it has one (04-drive §6 `trash`).
             const { trash: server } = await discoverStorageServices(session);
             return server
-              ? trashOnServer(server, items, { webId: session.webId })
+              ? trashOnServer(tracked, server, items, { webId: session.webId })
               : trashItems(tracked, driveRoot, items, { webId: session.webId });
           },
         );
@@ -1039,8 +1053,8 @@ export function useDriveActions() {
           const { app, server } = splitTrashEntries(entries, trashFolderOf(driveRoot));
           const empty = { done: [], failed: [] };
           const fromServer = server.length
-            ? await discoverStorageServices(session).then(({ trash }) =>
-                trash ? purgeOnServer(trash, server) : unavailable<TrashEntry>(server),
+            ? await discoverStorageServices(session).then(({ trashBatch }) =>
+                trashBatch ? purgeOnServer(trashBatch(), server) : unavailable<TrashEntry>(server),
               )
             : empty;
           const fromApp =

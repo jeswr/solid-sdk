@@ -3,9 +3,11 @@ import { StorageError } from "@jeswr/storage-client/errors";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createTrashClient, type TrashClient } from "@jeswr/storage-client/trash";
 import { describe, expect, it, vi } from "vitest";
-import { DriveError, type DriveItem } from "../src/apps/drive/lib/client/client";
+import { type DriveClient, DriveError, type DriveItem } from "../src/apps/drive/lib/client/client";
+import { DriveOperationInProgressError } from "../src/apps/drive/lib/client/source-operations";
 import {
   asDriveError,
+  batchTrashClient,
   listServerTrash,
   mergeBatches,
   purgeOnServer,
@@ -36,6 +38,20 @@ async function seeded() {
   };
 }
 
+/** Drive's client as trashOnServer uses it: only `stat` (and optionally `exclusive`). */
+function drive(
+  storage: { head(url: string): Promise<{ etag: string | null }> },
+  extra: Partial<DriveClient> = {},
+): DriveClient {
+  return {
+    stat: async (url: string) => {
+      const { etag } = await storage.head(url);
+      return { url, name: "", kind: "file", ...(etag ? { etag } : {}) };
+    },
+    ...extra,
+  } as DriveClient;
+}
+
 const file = (url: string, extra: Partial<DriveItem> = {}): DriveItem => ({
   url,
   name: decodeURIComponent(url.slice(url.lastIndexOf("/") + 1)),
@@ -48,6 +64,7 @@ describe("server trash adapter", () => {
     const { storage, trash, tick } = await seeded();
     const now = new Date("2026-12-02T00:00:00Z");
     const trashed = await trashOnServer(
+      drive(storage),
       trash,
       [file(`${DRIVE}notes.md`, { contentType: "text/markdown", size: 7 })],
       { webId: "https://memory.example/profile#me", now },
@@ -64,7 +81,7 @@ describe("server trash adapter", () => {
     });
     expect(entry?.url.startsWith(`${ROOT}.trash/`)).toBe(true);
     tick();
-    const second = await trashOnServer(trash, [file(`${DRIVE}Work/Report.pdf`)]);
+    const second = await trashOnServer(drive(storage), trash, [file(`${DRIVE}Work/Report.pdf`)]);
     expect(second.done[0]).not.toHaveProperty("trashedBy");
     expect(second.done[0]).not.toHaveProperty("contentType");
     expect(second.done[0]?.trashedAt).toBeInstanceOf(Date);
@@ -88,7 +105,7 @@ describe("server trash adapter", () => {
 
   it("reports each failure in Drive's terms and carries on", async () => {
     const { storage, trash } = await seeded();
-    const result = await trashOnServer(trash, [
+    const result = await trashOnServer(drive(storage), trash, [
       file(`${DRIVE}missing.txt`),
       file(`${DRIVE}notes.md`),
     ]);
@@ -107,6 +124,78 @@ describe("server trash adapter", () => {
     const gone = { ...entry, url: `${ROOT}.trash/nothing` };
     const purged = await purgeOnServer(trash, [gone]);
     expect(purged.failed[0]?.error).toMatchObject({ kind: "not-found" });
+  });
+
+  it("refuses an item changed since it was listed and keeps the name Drive showed (L1, L9)", async () => {
+    const { storage, trash } = await seeded();
+    const { etag } = await storage.head(`${DRIVE}notes.md`);
+    const stale = await trashOnServer(drive(storage), trash, [
+      file(`${DRIVE}notes.md`, { etag: '"old"' }),
+    ]);
+    expect(stale.done).toEqual([]);
+    expect(stale.failed[0]?.error).toMatchObject({ kind: "conflict", status: 412 });
+    const current = await trashOnServer(drive(storage), trash, [
+      file(`${DRIVE}Work/Report.pdf`, { name: "Quarterly report" }),
+      file(`${DRIVE}notes.md`, { etag: etag as string }),
+    ]);
+    expect(current.failed).toEqual([]);
+    expect(current.done.map((entry) => entry.name)).toEqual(["Quarterly report", "notes.md"]);
+  });
+
+  it("holds Drive's reservations: a busy item is not trashed (L1)", async () => {
+    const { storage, trash } = await seeded();
+    const busy = drive(storage, {
+      exclusive: async (urls) => {
+        throw new DriveOperationInProgressError(urls[0] as string);
+      },
+    });
+    const move = vi.spyOn(trash, "trash");
+    const result = await trashOnServer(busy, trash, [file(`${DRIVE}notes.md`)]);
+    expect(move).not.toHaveBeenCalled();
+    expect(result.failed[0]?.error).toBeInstanceOf(DriveOperationInProgressError);
+    const scoped = vi.fn();
+    const held = drive(storage, {
+      exclusive: async (urls, work) => {
+        scoped(urls);
+        return work(drive(storage));
+      },
+    });
+    expect((await trashOnServer(held, trash, [file(`${DRIVE}notes.md`)])).failed).toEqual([]);
+    expect(scoped).toHaveBeenCalledWith([`${DRIVE}notes.md`]);
+  });
+
+  it("lists the server's trash once for a whole purge or restore batch (M3)", async () => {
+    const { storage, trash, tick } = await seeded();
+    const items = [];
+    for (let index = 0; index < 4; index++) {
+      const url = `${DRIVE}f${index}.txt`;
+      await storage.write(url, "x", { contentType: "text/plain" } as never);
+      items.push(file(url));
+      tick();
+    }
+    await trashOnServer(drive(storage), trash, items);
+    const entries = await listServerTrash(trash);
+    const metadata = vi.spyOn(storage, "metadata");
+    const batch = batchTrashClient(createTrashClient(storage));
+    const restored = await restoreOnServer(batch, entries.slice(0, 2));
+    expect(restored.failed).toEqual([]);
+    const purged = await purgeOnServer(batch, entries.slice(2));
+    expect(purged.failed).toEqual([]);
+    // One listing (one metadata read per entry), not one per restored or purged entry.
+    expect(metadata).toHaveBeenCalledTimes(entries.length);
+    expect(await listServerTrash(trash)).toEqual([]);
+  });
+
+  it("lists again after a failed batch listing", async () => {
+    const listTrash = vi
+      .fn<TrashClient["listTrash"]>()
+      .mockRejectedValueOnce(new Error("down"))
+      .mockResolvedValue([]);
+    const batch = batchTrashClient({ listTrash } as unknown as TrashClient);
+    await expect(batch.listTrash()).rejects.toThrow("down");
+    expect(await batch.listTrash()).toEqual([]);
+    expect(await batch.listTrash()).toEqual([]);
+    expect(listTrash).toHaveBeenCalledTimes(2);
   });
 
   it("maps storage error codes and passes other errors through", () => {

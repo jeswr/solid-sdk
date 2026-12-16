@@ -12,8 +12,14 @@
 
 import { StorageError } from "@jeswr/storage-client/errors";
 import type { TrashClient } from "@jeswr/storage-client/trash";
-import { DriveError, type DriveErrorKind, type DriveItem, nameOf } from "../client/client";
-import type { BatchResult } from "./operations";
+import {
+  type DriveClient,
+  DriveError,
+  type DriveErrorKind,
+  type DriveItem,
+  nameOf,
+} from "../client/client";
+import { type BatchResult, exclusiveBatch } from "./operations";
 import type { TrashEntry } from "./trash-index";
 
 const KINDS: Partial<Record<StorageError["code"], DriveErrorKind>> = {
@@ -36,13 +42,18 @@ function entryOf(
   url: string,
   original: string,
   trashedAt: Date,
-  details: { contentType?: string | null; size?: number | null; trashedBy?: string },
+  details: {
+    name?: string;
+    contentType?: string | null;
+    size?: number | null;
+    trashedBy?: string;
+  },
 ): TrashEntry {
   return {
     url,
     original,
     trashedAt,
-    name: nameOf(original),
+    name: details.name || nameOf(original),
     ...(details.contentType ? { contentType: details.contentType } : {}),
     ...(typeof details.size === "number" ? { size: details.size } : {}),
     ...(details.trashedBy ? { trashedBy: details.trashedBy } : {}),
@@ -57,18 +68,61 @@ export async function listServerTrash(trash: TrashClient): Promise<TrashEntry[]>
     .sort((a, b) => b.trashedAt.getTime() - a.trashedAt.getTime());
 }
 
-/** Move items to the server's trash, one request each. */
-export async function trashOnServer(
+/**
+ * A trash client whose restore and purge list the server's trash once for the batch, not
+ * once per entry (review dec16 M3). `TrashClient.restore` and `.purge` look the entry up
+ * through the client's own `listTrash`, so memoising it on a client made for one batch turns
+ * N entries from N listings into one. The listing is a snapshot: an entry purged meanwhile by
+ * someone else still fails on the server's own `If-Match` delete or restore.
+ */
+export function batchTrashClient(trash: TrashClient): TrashClient {
+  const list = trash.listTrash.bind(trash);
+  let listing: ReturnType<TrashClient["listTrash"]> | undefined;
+  trash.listTrash = () => {
+    listing ??= list().catch((error: unknown) => {
+      listing = undefined;
+      throw error;
+    });
+    return listing;
+  };
+  return trash;
+}
+
+/**
+ * Move items to the server's trash, one request each, under Drive's reservations for those
+ * URLs so an in-flight move, upload or save on the same item blocks it (review dec16 L1).
+ * The TrashService move takes no `If-Match`, so each item's ETag is checked first under the
+ * reservation: an item changed since it was listed is a conflict, not trashed.
+ */
+export function trashOnServer(
+  client: DriveClient,
   trash: TrashClient,
   items: readonly DriveItem[],
   options: { webId?: string; now?: Date } = {},
 ): Promise<BatchResult<TrashEntry>> {
+  return exclusiveBatch(
+    client,
+    items.map(({ url }) => url),
+    (scoped) => trashOnServerUnlocked(scoped, trash, items, options),
+  );
+}
+
+async function trashOnServerUnlocked(
+  client: DriveClient,
+  trash: TrashClient,
+  items: readonly DriveItem[],
+  options: { webId?: string; now?: Date },
+): Promise<BatchResult<TrashEntry>> {
   const result: BatchResult<TrashEntry> = { done: [], failed: [] };
   for (const item of items) {
     try {
+      if (item.etag !== undefined && (await client.stat(item.url)).etag !== item.etag)
+        throw new DriveError("conflict", 412, item.url);
       const moved = await trash.trash(item.url);
       result.done.push(
         entryOf(moved.url, item.url, options.now ?? new Date(), {
+          // The name Drive showed, so a workbook keeps its title in Trash (review dec16 L9).
+          name: item.name,
           ...(item.contentType ? { contentType: item.contentType } : {}),
           ...(item.size !== undefined ? { size: item.size } : {}),
           ...(options.webId ? { trashedBy: options.webId } : {}),

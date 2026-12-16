@@ -14,7 +14,7 @@ import { DRIVE, OWNER, PUBLIC, ROOT } from "./drive-wac-pod";
 
 const mocks = vi.hoisted(() => ({
   router: { push: vi.fn(), replace: vi.fn() },
-  services: {} as { trash?: TrashClient },
+  services: {} as { trash?: TrashClient; trashBatch?: () => TrashClient; failed?: true },
 }));
 vi.mock("../src/apps/docs/lib/model/type-index", () => ({
   discoverProfileRegistrations: vi.fn(async () => []),
@@ -49,10 +49,10 @@ vi.mock("../src/apps/drive/state/storage-services", async () => {
   const { listServerTrash } = await import("../src/apps/drive/lib/operations/server-trash");
   return {
     discoverStorageServices: async () => mocks.services,
-    recentWithServices: (_: unknown, scan: () => unknown) => scan(),
-    listAllTrash: async (_: unknown, listApp: () => Promise<unknown[]>) => {
+    listAllTrash: async (_: unknown, _root: string, listApp: () => Promise<unknown[]>) => {
       const app = await listApp();
-      const { trash } = mocks.services;
+      const { trash, failed } = mocks.services;
+      if (failed) return { entries: app, server: false, serverFailed: true };
       return trash
         ? { entries: [...(await listServerTrash(trash)), ...app], server: true }
         : { entries: app, server: false };
@@ -127,7 +127,10 @@ afterEach(() => {
 
 it("trashes, lists, restores and deletes for ever through the storage's trash", async () => {
   const trash = fakeTrash();
-  mocks.services = { trash: trash as unknown as TrashClient };
+  mocks.services = {
+    trash: trash as unknown as TrashClient,
+    trashBatch: () => trash as unknown as TrashClient,
+  };
   const { view } = await setup(h(TrashView));
   const item = await drive.client.stat(`${PUBLIC}placeholder`);
   await act(async () => actions.trash([item]));
@@ -172,4 +175,31 @@ it("reports server entries it can no longer reach and keeps the app trash withou
   await act(async () => actions.trash([item]));
   const [app] = await listTrash(drive.client, DRIVE);
   expect(app?.original).toBe(`${PUBLIC}placeholder`);
+});
+
+it("shows Drive's own entries with a retry line when the storage's trash can't be checked (M2)", async () => {
+  mocks.services = { failed: true };
+  const { view } = await setup(h(TrashView));
+  const item = await drive.client.stat(`${PUBLIC}placeholder`);
+  await act(async () => actions.trash([item]));
+  await act(async () => drive.invalidate(`${DRIVE}.trash/`));
+  await vi.waitFor(() =>
+    expect(view.host.textContent).toContain("Couldn't check your storage's trash."),
+  );
+  expect(view.host.textContent).toContain("placeholder");
+  expect(view.host.textContent).not.toContain(
+    "Items in the trash are deleted for ever after 30 days.",
+  );
+  expect(view.host.textContent).toContain(
+    "Items Drive moved to the trash are deleted for ever after 30 days.",
+  );
+  mocks.services = {};
+  const retry = [...view.host.querySelectorAll("button")].find(
+    (button) => button.textContent === "Retry",
+  ) as HTMLButtonElement;
+  await click(retry);
+  await vi.waitFor(() =>
+    expect(view.host.textContent).not.toContain("Couldn't check your storage's trash."),
+  );
+  expect(view.host.textContent).toContain("Items in the trash are deleted for ever after 30 days.");
 });

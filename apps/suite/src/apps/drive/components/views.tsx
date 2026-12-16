@@ -39,7 +39,7 @@ import { pruneDeleted } from "../state/prefs";
 import { withHydratedMetadata } from "../state/resource";
 import { latestShared, sharedContentType, useRecordSharedOpen } from "../state/shared";
 import { useSharedInbox } from "../state/shared-inbox";
-import { listAllTrash, recentWithServices } from "../state/storage-services";
+import { type AllTrash, listAllTrash } from "../state/storage-services";
 import { useDriveActions, useDriveUi } from "../state/ui";
 import { Breadcrumbs } from "./breadcrumbs";
 import { type BrowserItem, FileBrowser } from "./file-browser";
@@ -149,7 +149,7 @@ export function FolderRefView() {
 
 /** A cancellable tree scan; results are tied to the root, query and request generation. */
 function useTreeFiles(query?: string) {
-  const { client, driveRoot, changes, updatePrefs, session } = useDrive();
+  const { client, driveRoot, changes, updatePrefs } = useDrive();
   const [snapshot, setSnapshot] = useState<{
     client: DriveClient;
     root: string;
@@ -203,12 +203,7 @@ function useTreeFiles(query?: string) {
     };
     const result =
       query === undefined
-        ? recentWithServices(
-            session,
-            () => recentFiles(scoped, [driveRoot]),
-            driveRoot,
-            controller.signal,
-          )
+        ? recentFiles(scoped, [driveRoot])
         : searchByName(scoped, driveRoot, query);
     result.then(
       (items) => {
@@ -221,7 +216,7 @@ function useTreeFiles(query?: string) {
       },
     );
     return () => controller.abort();
-  }, [client, driveRoot, query, tick, updatePrefs, session]);
+  }, [client, driveRoot, query, tick, updatePrefs]);
   useEffect(
     () => (driveRoot ? changes.subscribeSubtree(driveRoot, load) : undefined),
     [driveRoot, changes, load],
@@ -561,6 +556,8 @@ export function TrashView() {
     entries?: TrashEntry[];
     /** The storage's own TrashService lists (and keeps) some entries. */
     server?: boolean;
+    /** The storage's trash could not be listed (or checked); Drive's own entries still show. */
+    serverFailed?: boolean;
     failed?: boolean;
   }>();
   const generation = useRef(0);
@@ -570,11 +567,17 @@ export function TrashView() {
   const load = useCallback(() => {
     const request = ++generation.current;
     if (!driveRoot) return;
-    const accept = ({ entries, server }: { entries: TrashEntry[]; server: boolean }) => {
+    const accept = ({ entries, server, serverFailed }: AllTrash) => {
       if (request === generation.current)
-        setSnapshot({ client, root: driveRoot, entries, ...(server ? { server } : {}) });
+        setSnapshot({
+          client,
+          root: driveRoot,
+          entries,
+          ...(server ? { server } : {}),
+          ...(serverFailed ? { serverFailed } : {}),
+        });
     };
-    listAllTrash(session, () => listTrash(client, driveRoot)).then(accept, () => {
+    listAllTrash(session, driveRoot, () => listTrash(client, driveRoot)).then(accept, () => {
       if (request !== generation.current) return;
       setSnapshot((previous) => ({
         client,
@@ -628,7 +631,9 @@ export function TrashView() {
         <AlertDescription>
           {current?.server
             ? "Your storage decides how long items stay in the trash."
-            : "Items in the trash are deleted for ever after 30 days."}
+            : current?.serverFailed
+              ? "Items Drive moved to the trash are deleted for ever after 30 days."
+              : "Items in the trash are deleted for ever after 30 days."}
         </AlertDescription>
       </Alert>
       <div
@@ -644,9 +649,11 @@ export function TrashView() {
             <Button size="sm" variant="outline" onClick={() => void restoreEntries(chosen)}>
               Restore
             </Button>
-            <Button size="sm" variant="outline" onClick={() => confirmDelete(chosen)}>
-              Delete for ever
-            </Button>
+            <OnlineGate online={online}>
+              <Button size="sm" variant="outline" onClick={() => confirmDelete(chosen)}>
+                Delete for ever
+              </Button>
+            </OnlineGate>
           </>
         ) : null}
         <div className="drv-toolbar-end">
@@ -678,6 +685,13 @@ export function TrashView() {
               Retry
             </Button>
           </div>
+        ) : current?.serverFailed ? (
+          <div role="alert">
+            <p>Couldn't check your storage's trash. Items it keeps may be missing here.</p>
+            <Button variant="outline" onClick={load}>
+              Retry
+            </Button>
+          </div>
         ) : null}
         {!entries ? (
           current?.failed ? null : (
@@ -699,7 +713,7 @@ export function TrashView() {
             onKeyDown={(event) => {
               // 04-drive §8: Shift+Delete in Trash deletes the selected entries for ever.
               if (event.defaultPrevented || event.key !== "Delete" || !event.shiftKey) return;
-              if (chosen.length === 0) return;
+              if (chosen.length === 0 || !online) return;
               event.preventDefault();
               confirmDelete(chosen);
             }}
@@ -785,16 +799,26 @@ export function TrashView() {
                       })}
                     </td>
                     <td className="drv-cell-menu">
-                      {menu.map((action) => (
-                        <IconButton
-                          key={action.id}
-                          label={`${action.label}: ${entry.name}`}
-                          variant="ghost"
-                          onClick={action.onSelect}
-                        >
-                          <action.icon aria-hidden="true" size={16} />
-                        </IconButton>
-                      ))}
+                      {menu.map((action) => {
+                        const button = (
+                          <IconButton
+                            key={action.id}
+                            label={`${action.label}: ${entry.name}`}
+                            variant="ghost"
+                            onClick={action.onSelect}
+                          >
+                            <action.icon aria-hidden="true" size={16} />
+                          </IconButton>
+                        );
+                        // 04-drive §6: deleting for ever is requiresOnline.
+                        return action.id === "delete" ? (
+                          <OnlineGate key={action.id} online={online}>
+                            {button}
+                          </OnlineGate>
+                        ) : (
+                          button
+                        );
+                      })}
                     </td>
                   </tr>
                 );
