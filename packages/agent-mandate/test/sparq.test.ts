@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { Literal } from "@rdfjs/types";
 import { expect, it, vi } from "vitest";
@@ -215,6 +216,83 @@ it("rejects unbounded timeouts and permits carrying unresolved context", async (
   expect(await engine(response({ unresolved: [] })).evaluate(policy, intent())).toEqual({
     effect: "permit",
   });
+});
+// Review dec16-L5-pr896-A finding 2: unresolved operands keep every backend answer open
+// except a deny that matched a rule. A deny that matched nothing may be an indeterminate
+// prohibition and must never read as "does not apply".
+const RECIPIENT = "https://bob.example/profile/card#me";
+const recipientProhibition: Policy = {
+  id: "urn:prohibitions",
+  prohibitions: [
+    {
+      type: "prohibition",
+      action: "distribute",
+      constraints: [{ leftOperand: "recipient", operator: "eq", rightOperand: RECIPIENT }],
+    },
+  ],
+};
+const distribute = intent({ action: "distribute", attributes: { recipient: RECIPIENT } });
+it.each([
+  [{ effect: "deny", matchedRules: [] }],
+  [{ effect: "permit", matchedRules: [] }],
+  [{ effect: "permit", matchedRules: ["urn:p"] }],
+  [{ effect: "notApplicable", matchedRules: [] }],
+  [{ effect: "unknown", matchedRules: [] }],
+])("maps unresolved operands to indeterminate unless a rule denied: %j", async (shape) => {
+  for (const unresolved of [[{ leftOperand: "recipient" }], "recipient", {}, null, [null]]) {
+    const run = vi.fn(() => ({ stdout: response({ ...shape, unresolved }), status: 0 }));
+    expect(
+      await sparqPolicyEngine({ binary: "test", run }).evaluate(recipientProhibition, distribute),
+    ).toEqual({ effect: "indeterminate" });
+    expect(run).toHaveBeenCalled();
+  }
+});
+it("keeps a matched deny prohibited beside unresolved operands, and an empty list resolved", async () => {
+  const unresolved = [{ leftOperand: "recipient" }];
+  expect(
+    await engine(response({ effect: "deny", matchedRules: ["urn:deny"], unresolved })).evaluate(
+      recipientProhibition,
+      distribute,
+    ),
+  ).toEqual({ effect: "prohibited" });
+  expect(
+    await engine(response({ effect: "deny", matchedRules: [], unresolved: [] })).evaluate(
+      recipientProhibition,
+      distribute,
+    ),
+  ).toEqual({ effect: "not-applicable" });
+});
+it("never lets an unresolved, unmatched deny reach an autonomous permit", async () => {
+  // The autonomous set permits; only the prohibitions set carries the unresolved deny.
+  const runner = (unresolved: unknown[]) =>
+    vi.fn((_binary: string, args: ProcessOptions) => ({
+      stdout: args.input.includes(RECIPIENT)
+        ? response({ effect: "deny", matchedRules: [], unresolved })
+        : response(),
+      status: 0,
+    }));
+  const m = {
+    ...mandate(),
+    autonomous: {
+      id: "urn:autonomous",
+      permissions: [{ type: "permission", action: "distribute" }],
+    },
+    withApproval: { id: "urn:approval" },
+    prohibitions: recipientProhibition.prohibitions ?? [],
+  } as const;
+  const open = runner([{ leftOperand: "recipient" }]);
+  expect(
+    await evaluateIntent(m, distribute, sparqPolicyEngine({ binary: "test", run: open })),
+  ).toEqual({
+    decision: "confirm-required",
+    reason: "indeterminate",
+  });
+  expect(open.mock.calls.some(([, args]) => args.input.includes(RECIPIENT))).toBe(true);
+  // Control: with nothing unresolved the same answers give the autonomous permit.
+  const resolved = runner([]);
+  expect(
+    await evaluateIntent(m, distribute, sparqPolicyEngine({ binary: "test", run: resolved })),
+  ).toEqual({ decision: "permit", reason: "autonomous" });
 });
 it.each([
   "append",
