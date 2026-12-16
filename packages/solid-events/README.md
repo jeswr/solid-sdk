@@ -67,13 +67,15 @@ both the invitation and reply container before edits or sharing. An anonymous HE
 cannot confirm WAC. For WAC-only hosts, omit the dialect to keep support for public link invitations
 whose HEAD requests are answered anonymously.
 
-On CSS 7.2 with ACP, a bare OPTIONS probe returns no access-control Link. Discovery reports
-an `unknown` access-control state and model `none`. The `rel="acl"` link on HEAD does not
-distinguish WAC from ACP. A host with trusted knowledge of this deployment can pass
-`createEventsRepository({ fetch, storageRoot, owner, storage, acpDialect: "css" })`. Use the same
-account and storage root for the authenticated fetch and the optional `StorageClient`. Supplying
-the client skips discovery. For ACP, its `features.accessControl` must have state `available` and
-`detail.model` set to `acp`. The dialect alone cannot override discovery.
+On CSS 7.2, a bare OPTIONS probe returns no access-control Link, so discovery falls back to HEAD
+and classifies the `rel="acl"` target: an ACP ACR answers with an `acp:AccessControlResource`
+type link, so discovery reports state `available` and model `acp` (a WAC ACL reports `wac`).
+Discovery does not report the ACP dialect, so ACP still needs
+`createEventsRepository({ fetch, storageRoot, owner, acpDialect: "css" })` from trusted deployment
+settings. Passing an existing `storage` client is optional: it skips discovery and must use the
+same account and storage root as the authenticated fetch. For ACP, its `features.accessControl`
+must have state `available` and `detail.model` set to `acp`. The dialect alone cannot override
+discovery.
 Events refuses changes to the access model, unknown or mixed models, LWS and unconfigured ACP.
 ESS uses separate ACR management policies that the sharing editor cannot preserve, so Events
 refuses that dialect on ACP before creation or sharing.

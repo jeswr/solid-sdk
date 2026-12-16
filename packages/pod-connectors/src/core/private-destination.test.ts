@@ -502,8 +502,40 @@ describe("private writer confirmation", () => {
   });
 
   it.each([
-    ["missing ETag", undefined, 204, 404, true],
-    ["weak write ETag with a strong first HEAD ETag", 'W/"v1"', 204, 404, true],
+    ["missing", undefined],
+    ["weak", 'W/"v1"'],
+  ] as const)("leaves a refused create in place when the write's ETag is %s, even with a strong HEAD ETag", async (_case, etag) => {
+    const folder = `${container}finance/`;
+    const payload = `${folder}bank-transactions.ttl`;
+    const { pod, fetch, checks, requests } = fixture(async (url, init) => {
+      if (url !== payload || init?.method !== "PUT") return;
+      const response = await pod.fetch(url, init);
+      if (etag === undefined) response.headers.delete("etag");
+      else response.headers.set("etag", etag);
+      await seedPublicRead(pod.fetch, payload, false);
+      return response;
+    });
+    const writer = createFetchPodWriter({
+      adapterId: "bank-statements",
+      webId: ownerWebId,
+      profileDocumentUrl: TEST_PROFILE_DOC,
+      podRoot: root,
+      fetch,
+      ...checks,
+    });
+    await expect(
+      runFileImport({
+        adapter: bankStatementsFileAdapter,
+        file: memoryFile("bank.csv", "Date,Description,Amount,Currency\n2026-06-01,Shop,-5.25,GBP"),
+        podWriter: writer,
+      }),
+    ).rejects.toMatchObject({ phase: "after-write", url: payload, removed: false });
+    // The confirmation HEAD showed a strong ETag, but it may name another writer's version.
+    expect(requests()).not.toContain(`DELETE ${payload}`);
+    expect(pod.get(payload)).toBeDefined();
+  });
+
+  it.each([
     ["completed DELETE", '"v1"', 200, 410, true],
     ["missing DELETE target", '"v1"', 404, 404, true],
     ["gone DELETE target", '"v1"', 410, 410, true],

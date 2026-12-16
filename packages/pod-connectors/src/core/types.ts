@@ -10,6 +10,7 @@
  * `vocab.ts` — never inline quads), and writes it into the pod through the
  * import runner.
  */
+import type { MutationGuard } from "@jeswr/pod-access";
 import type { DatasetCore } from "@rdfjs/types";
 import type { RunBudget, RunLimits } from "./budget.js";
 
@@ -489,7 +490,7 @@ export interface TypeRegistrationRequest {
 }
 
 /** Returns a rejection when a session has refused further mutations. Check at dispatch. */
-export type MutationGuard = () => Promise<never> | undefined;
+export type { MutationGuard };
 
 type PrivateDestinationVerifier = ((url: string) => Promise<boolean>) & {
   /** Verification that can create containers must check the guard before doing so. */
