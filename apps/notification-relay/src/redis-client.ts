@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import { isIP } from "node:net";
 import { Redis, type RedisOptions } from "ioredis";
 import type { RedisConnection } from "./store-config.js";
 
@@ -21,10 +22,20 @@ export function redisOptions(url: URL): RedisOptions {
     ...(url.username ? { username: decodeURIComponent(url.username) } : {}),
     ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
     // rediss:// is TLS with the platform's CA store and hostname verification; never downgraded.
-    ...(url.protocol === "rediss:" ? { tls: { servername: host } } : {}),
+    // Node verifies the certificate against `host` either way; SNI may not carry an IP literal
+    // (RFC 6066, Node DEP0123), so an IP host sends none.
+    ...(url.protocol === "rediss:" ? { tls: isIP(host) ? {} : { servername: host } } : {}),
     // A command waits for at most one reconnection, then rejects; the store's own deadline
     // (RELAY_REDIS_COMMAND_TIMEOUT_MS) bounds it too, so an outage fails requests, never queues them.
     maxRetriesPerRequest: 1,
+    // Commands in flight when the connection drops reject instead of being sent again on the
+    // new connection: a resent commit could be applied twice over, and the store would then
+    // rerun its callback on its own write (see RedisRelayStore). The request fails with 503.
+    autoResendUnfulfilledCommands: false,
+    // After a managed-Redis failover the socket can stay on the demoted replica, where every
+    // write fails with READONLY and ioredis would not reconnect by itself. Reconnect (without
+    // resending the failed command) so writes reach the new primary. Reads the message only.
+    reconnectOnError: (error: Error) => error.message.startsWith("READONLY"),
     connectTimeout: 10_000,
     // Bulk replies as strings, integers as numbers, nil as null: the RedisCommands contract.
     stringNumbers: false,
@@ -59,6 +70,9 @@ export function ioredisConnector(
       reported = false;
     });
     return {
+      // The store sends upper-case command names (`HGETALL`, not `hgetall`). ioredis keys its
+      // reply transformers by the lower-case name, so this keeps HGETALL's flat-array reply,
+      // which the store requires; a lower-cased name would get an object and be refused.
       send: ([name, ...args]) => client.call(name as string, ...args),
       close: () => client.disconnect(),
     };
