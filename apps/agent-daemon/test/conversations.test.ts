@@ -230,7 +230,11 @@ function harness() {
     }
     return all;
   }
-  const records = (type: string) => ledger.entries().filter((e) => e.record.type === type);
+  const records = (type: string) =>
+    ledger
+      .entries()
+      .filter((e) => e.record.type === type)
+      .map((e) => ({ record: e.record as Record<string, unknown> }));
   return {
     pod,
     workspace,

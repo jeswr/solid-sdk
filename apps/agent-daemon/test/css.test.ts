@@ -571,7 +571,7 @@ it("answers an owner turn written as the suite writes it with an agent turn with
       ownerWebId: owner,
       agentWebId: actor,
       audit: {
-        append: (record, time) => ledger.append(record, time),
+        append: async (record, time) => ledger.append(record, time),
         entries: () => ledger.entries(),
         sync: async () => undefined,
       },
