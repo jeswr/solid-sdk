@@ -160,8 +160,10 @@ inside `esds` beyond its object type (a second one refuses).
 The codec bitstreams of retained audio/video samples are not inspected: embedded metadata such
 as SEI user data inside H.264/HEVC frames may remain. The user-facing option text says so
 (`REMOVE_LOCATION_HELP`). `readVideoMetadata` still reads legacy
-location atoms for display before stripping. Upload preparation reads the MP4/MOV file once,
-extracts metadata, then scrubs the same caller-owned buffer without another full-buffer copy.
+location atoms for display before stripping. Upload preparation reads the MP4/MOV file once
+(`readMovie`), extracts metadata, then scrubs the same buffer without another full-buffer copy;
+the browser encoder runs this in a dedicated worker (`lib/browser/movie.ts`), so a long video
+does not block the page.
 The input Blob remains immutable.
 WebM/Matroska location stripping is refused.
 

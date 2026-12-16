@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { getOrientationTransform } from "../library/orientation";
 import { type ImageEncoder, readExif, type ThumbnailPlan } from "../model";
 import { stripVideoLocation } from "../model/mp4";
+import { readMovieInWorker } from "./movie";
 import { videoDimensions, videoThumbnail } from "./video";
 
 async function decode(blob: Blob) {
@@ -199,6 +201,7 @@ function assertStaticPng(buffer: ArrayBuffer) {
   }
 }
 export const browserEncoder: ImageEncoder = {
+  readMovie: (original, strip) => readMovieInWorker(original, strip),
   async dimensions(original) {
     if (original.type.startsWith("video/")) return videoDimensions(original);
     const image = await decode(original);

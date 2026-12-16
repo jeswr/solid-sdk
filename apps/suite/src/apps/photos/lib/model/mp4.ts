@@ -1260,3 +1260,20 @@ export function stripVideoLocation(
   }
   return bytes;
 }
+
+/** An MP4/MOV's metadata and, when location was to be removed, the stripped copy. */
+export interface MovieReading {
+  metadata: VideoMetadata;
+  stripped?: Blob;
+}
+
+/**
+ * Read an MP4/MOV once: its metadata, then (with `strip`) a copy with location removed, in the
+ * original's media type. Throws `VideoLocationError` when location cannot be removed safely.
+ */
+export async function readMovie(original: Blob, strip: boolean): Promise<MovieReading> {
+  const bytes = new Uint8Array(await original.arrayBuffer());
+  const metadata = readVideoMetadata(bytes);
+  if (!strip) return { metadata };
+  return { metadata, stripped: new Blob([stripVideoLocation(bytes)], { type: original.type }) };
+}
