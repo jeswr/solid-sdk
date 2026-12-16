@@ -288,6 +288,21 @@ describe("task annotations", () => {
       "Second orphan",
     ]);
   });
+  it("keeps replies hidden when their root is listed but failed to load (dec16 L1)", async () => {
+    const { comments, pod } = await setup();
+    const root = await comments.create("Flaky parent");
+    await comments.reply(root, "Hidden reply");
+    pod.intercept = (request) =>
+      request.method === "GET" && request.url === root.url
+        ? new Response(null, { status: 500 })
+        : undefined;
+    expect(await comments.list()).toEqual([]);
+    expect(comments.failed).toEqual(new Set([root.url]));
+    pod.intercept = undefined;
+    expect((await comments.list())[0]?.replies.map((reply) => reply.text)).toEqual([
+      "Hidden reply",
+    ]);
+  });
   it("enforces session creators and ownership before mutations", async () => {
     const { comments, inbox, task, pod } = await setup();
     const other = new TaskCommentStore(inbox, task, bob, pod.fetch);

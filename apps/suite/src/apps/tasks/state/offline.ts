@@ -276,7 +276,9 @@ export class TasksOffline {
       );
     // Read caching is best effort; writes are durable in the shell outbox. Over the storage
     // quota, the replay state queued changes need still lands (int10 591-F12): first with this
-    // device's own unsent documents, then alone. Other cached reads stay in memory only.
+    // device's own unsent documents, then alone. Other cached reads stay in memory only, and
+    // the smaller record replaces the previous one on disk: after one over-quota save, a cold
+    // offline start has only the unsent documents, a deliberate trade for replay safety.
     for (const documents of [
       () => this.documents,
       () => [...this.documents].filter(([, saved]) => saved.local),

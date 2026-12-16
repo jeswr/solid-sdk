@@ -195,11 +195,15 @@ export class TaskCommentStore {
   }
   /** Resources that failed transiently in the last listing (not malformed, absent or forbidden). */
   failed = new Set<string>();
+  /** Every member URL of the comments folder in the last listing, before any filter or cap. */
+  private listed = new Set<string>();
   private async resources(strict = false) {
     const entries: (Resource & { comment: TaskComment })[] = [];
     const failed = new Set<string>();
     if (!strict) this.failed = failed;
-    let candidates = (await this.io.members(this.container)).filter(
+    const members = await this.io.members(this.container);
+    if (!strict) this.listed = new Set(members.map(({ url }) => url));
+    let candidates = members.filter(
       ({ url }) =>
         isDirectChild(url, this.container) && url.endsWith(".ttl") && forTask(url, this.name),
     );
@@ -246,11 +250,17 @@ export class TaskCommentStore {
         .filter((entry) => entry.kind === "reply" && entry.target === root.id)
         .sort(oldest),
     }));
-    // Replies whose root is missing are still this task's comments (sst-sqg8).
+    // Replies whose root is missing are still this task's comments (sst-sqg8). A root that is
+    // still listed but was not shown (it failed to load, was cut by the listing cap, is
+    // malformed or belongs to another task) is not deleted: its replies stay hidden.
     const ids = new Set(roots.map((root) => root.id));
     const orphans = new Map<string, TaskComment[]>();
     for (const reply of entries.sort(oldest))
-      if (reply.kind === "reply" && !ids.has(reply.target))
+      if (
+        reply.kind === "reply" &&
+        !ids.has(reply.target) &&
+        !this.listed.has(reply.target.slice(0, -3))
+      )
         orphans.set(reply.target, [...(orphans.get(reply.target) ?? []), reply]);
     for (const [target, replies] of orphans) {
       const first = replies[0] as TaskComment;

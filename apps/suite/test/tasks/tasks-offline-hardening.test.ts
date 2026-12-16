@@ -420,10 +420,18 @@ it("over the storage quota, still saves the replay state and this device's unsen
   f.pod.seed(remote, body);
   await offline.fetch(remote);
   expect(Object.keys(record().documents)).toEqual([remote]);
-  // A full quota: the cached read no longer fits, the replay state still lands.
+  // A full quota: the cached read no longer fits, but this device's unsent document does.
+  const documents = (offline as unknown as { documents: Map<string, unknown> }).documents;
+  const local = `${storage}tasks/local.ttl`;
+  documents.set(local, { body: "<#it> a <#Task>.", etag: '"tasks-offline-1"', local: true });
   limit = 1000;
   offline.confirm(`${storage}tasks/x.ttl`, '"tasks-offline-1"', '"7"');
   expect(record().validators).toEqual({ [`${storage}tasks/x.ttl\u0000"tasks-offline-1"`]: '"7"' });
+  expect(Object.keys(record().documents)).toEqual([local]);
+  // The local document no longer fits either: the replay state lands alone.
+  documents.set(local, { body: "L".repeat(2000), etag: '"tasks-offline-2"', local: true });
+  offline.confirm(`${storage}tasks/y.ttl`, '"tasks-offline-2"', '"8"');
+  expect(Object.keys(record().validators)).toHaveLength(2);
   expect(record().documents).toEqual({});
   // Nothing fits at all: the save is skipped without throwing.
   limit = 0;

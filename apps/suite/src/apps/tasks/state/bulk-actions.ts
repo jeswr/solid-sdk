@@ -273,8 +273,9 @@ export function deleteTasks(
         },
       });
     else toast.success(message, { description });
-    // The delayed-delete queue counts only a batch that deleted every task as finished.
-    return !result.failed.length && !skipped.size;
+    // The delayed-delete queue counts a batch as finished when no delete failed. A changed task
+    // the batch kept on purpose was already reported in this toast, not left unfinished.
+    return !result.failed.length;
   };
   const scheduled = views.filter((view) => {
     const item = tasks.cache
