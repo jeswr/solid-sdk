@@ -808,7 +808,7 @@ it("checks shared history folders only once and keeps images named there", async
     expect(http.mock.calls.filter(([input]) => input === url)).toHaveLength(1);
 });
 
-it("stops before reading a 2,001st history file", async () => {
+it("stops at a 2,001st history file without reading its body", async () => {
   const { store, override, http } = await fixture();
   const trash = `${POD}.trash/`;
   const files = Array.from({ length: 2001 }, (_, index) => `${trash}entry-${index}`);
@@ -820,10 +820,55 @@ it("stops before reading a 2,001st history file", async () => {
     return undefined;
   });
   await expect(store.imageCleanup.scan()).rejects.toThrow("too much Docs history");
+  // The 2,001st is requested (its media type decides whether it counts), never read.
   expect(http.mock.calls.filter(([url]) => String(url).startsWith(`${trash}entry-`))).toHaveLength(
-    2000,
+    2001,
   );
 });
+
+// sst-d60d N5 / sst-fk8u: pictures, video and sound in Drive's trash never trip the caps.
+it("skips pictures, video and sound in Drive's trash without counting them, but reads SVG", async () => {
+  const { store, override, http } = await fixture();
+  const trash = `${POD}.trash/`;
+  const media = Array.from({ length: 2100 }, (_, index) => `${trash}photo-${index}`);
+  const svg = `${trash}drawing.svg`;
+  const listing = await listingBody(trash, [...media, svg]);
+  const types = ["image/jpeg", "video/mp4", "AUDIO/mpeg", " image/png"];
+  let svgBody = "nothing here";
+  override.mockImplementation(async (url) => {
+    if (url === trash) return new Response(listing, { headers: { "content-type": "text/turtle" } });
+    if (url === svg) return new Response(svgBody, { headers: { "content-type": "image/svg+xml" } });
+    if (url.startsWith(trash)) {
+      const index = Number(url.slice(`${trash}photo-`.length));
+      // Declared over the per-file cap: never read, so no cap applies.
+      return new Response("x", {
+        headers: {
+          "content-type": types[index % types.length] as string,
+          "content-length": String(9 * 1024 * 1024),
+        },
+      });
+    }
+    return undefined;
+  });
+  expect(urls(await store.imageCleanup.scan())).toEqual([IMAGE]);
+  expect(http.mock.calls.filter(([url]) => url === svg)).toHaveLength(1);
+  svgBody = '<svg><image href="bird.png"/></svg>';
+  expect(urls(await store.imageCleanup.scan())).toEqual([]);
+});
+
+it("stops after 20,000 skipped media files in Drive's trash", async () => {
+  const { store, override } = await fixture();
+  const trash = `${POD}.trash/`;
+  const media = Array.from({ length: 20_001 }, (_, index) => `${trash}p${index}`);
+  const listing = await listingBody(trash, media);
+  override.mockImplementation(async (url) => {
+    if (url === trash) return new Response(listing, { headers: { "content-type": "text/turtle" } });
+    if (url.startsWith(trash))
+      return new Response(null, { headers: { "content-type": "image/png" } });
+    return undefined;
+  });
+  await expect(store.imageCleanup.scan()).rejects.toThrow("too much Docs history");
+}, 60_000);
 
 it("blocks cleanup when individually allowed history files exceed 64 MiB together", async () => {
   const { store, override, http } = await fixture();

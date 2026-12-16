@@ -139,7 +139,13 @@ Last-Modified; drafts and age are checked again immediately before each delete. 
 HEAD response carries no strong ETag is kept and counted in the scan result, since its delete
 cannot be conditional; the other unused images are still offered. Docs version
 snapshots, update logs and the Drive trash (`.trash/`) are searched by file name, and any
-location that cannot be listed, read or bounded stops the scan with a message. A missing
+location that cannot be listed, read or bounded stops the scan with a message. The bounds are
+2,000 files, 8 MiB per file and 64 MiB in all; a file served as a picture (not SVG), video or
+sound cannot name an image, so it is skipped without counting (up to 20,000 of them), and a
+large trash of photos no longer blocks clean-up. A missing
 `notes/` folder next to existing media is a fault. A malformed `img src` protects an image
 it names instead of blocking, and an unreadable file in a notes folder is named in the error.
-Not covered: notes moved by Drive elsewhere in the pod, and offline outbox copies.
+Not covered: notes and Docs moved by Drive to another folder (not its trash), and drafts kept
+on another device for more than a day (only the 24-hour window protects those). Notes created or
+changed offline on this device are covered: the capture queue is read like a draft, and the
+change queue holds only moves and labels.

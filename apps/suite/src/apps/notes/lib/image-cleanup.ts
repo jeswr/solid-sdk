@@ -40,6 +40,12 @@ export const IMAGE_GRACE_MS = 24 * 60 * 60 * 1000;
 const HISTORY_FILE_BYTES = 8 * 1024 * 1024;
 const HISTORY_TOTAL_BYTES = 64 * 1024 * 1024;
 const HISTORY_FILES = 2000;
+/**
+ * Pictures, video and sound in Drive's trash cannot name an image (an SVG can, so it is read):
+ * they are skipped without counting toward the caps above, up to this many (sst-d60d N5).
+ */
+const SKIPPED_MEDIA_FILES = 20_000;
+const MEDIA_TYPE = /^(?:image\/(?!svg\+xml)|video\/|audio\/)/i;
 
 /** A safe stop with a cause the user can act on. Messages never carry content or credentials. */
 export class ImageCleanupBlockedError extends Error {
@@ -255,6 +261,7 @@ export class NoteImageCleanup {
   /**
    * Docs version snapshots, update logs and Drive's trash are not decoded; any image whose file
    * name appears in their bytes is kept. Anything unreadable or too large aborts the scan.
+   * Files served as pictures (other than SVG), video or sound are skipped uncounted.
    */
   private async historyTexts(documentUrls: readonly string[]): Promise<string[]> {
     const queue = [
@@ -268,6 +275,7 @@ export class NoteImageCleanup {
     const texts: string[] = [];
     let total = 0;
     let count = 0;
+    let skipped = 0;
     const tooMuch = () =>
       new ImageCleanupBlockedError(
         "There is too much Docs history or Drive trash to check safely, so no images were offered for deletion.",
@@ -289,10 +297,16 @@ export class NoteImageCleanup {
           queue.push(member.url);
           continue;
         }
-        if (++count > HISTORY_FILES) throw tooMuch();
         try {
           const response = await this.http(member.url);
           if (!response.ok) throw new Error("unreadable");
+          const type = (response.headers.get("content-type") ?? "").trim();
+          if (MEDIA_TYPE.test(type)) {
+            void response.body?.cancel().catch(() => {});
+            if (++skipped > SKIPPED_MEDIA_FILES) throw tooMuch();
+            continue;
+          }
+          if (++count > HISTORY_FILES) throw tooMuch();
           const blob = await readCappedBlob(response, HISTORY_FILE_BYTES);
           total += blob.size;
           if (total > HISTORY_TOTAL_BYTES) throw tooMuch();
