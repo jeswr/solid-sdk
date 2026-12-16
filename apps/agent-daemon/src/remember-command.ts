@@ -14,7 +14,12 @@ export interface OwnerTurn {
 }
 
 export interface RememberCommandOptions {
+  /**
+   * The owner's memory. Build it with `queueApproval: guardRememberQueue(queue)` so a
+   * queue failure after staging is recognised and never retried (see `handle`).
+   */
   readonly memory: Pick<AgentMemory, "proposeRemember">;
+  /** Must be the `ownerWebId` the memory was created with; memory does not expose it. */
   readonly ownerWebId: string;
   /** Turn URLs remembered in this process for de-duplication. Defaults to 1024. */
   readonly maxTurns?: number;
@@ -24,14 +29,67 @@ export interface RememberCommand {
   /**
    * Stage an owner's `/remember <fact>` turn as a pending `remember` proposal. Returns
    * `undefined` for a turn that is not the owner's or not the command. Rejects, without a
-   * write, a command with nothing to remember. A repeated turn URL returns the first
-   * proposal instead of staging a second one.
+   * write, a command with nothing visible to remember, a fact over 300 characters or one with
+   * control or bidirectional-override characters. A repeated turn URL returns the first
+   * proposal instead of staging a second one. A failure the host can retry is forgotten; a
+   * `RememberNotQueuedError` (staged but not queued) is kept, so repeats of that turn reject
+   * with the same error and never stage a second resource.
    */
   handle(turn: OwnerTurn): Promise<RememberProposal | undefined>;
 }
 
 const COMMAND = /^\/remember(?=\s|$)/;
 const FACT = /^\/remember\s+(.+)$/s;
+/** `@jeswr/pkg-memory` caps an origin quote, which is the whole fact, at 300 code points. */
+export const MAX_REMEMBER_FACT_LENGTH = 300;
+// Control characters other than tab and line breaks, and bidirectional overrides/isolates.
+function refused(fact: string): boolean {
+  for (const char of fact) {
+    const code = char.codePointAt(0) as number;
+    if (code === 0x09 || code === 0x0a || code === 0x0d) continue;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
+    if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) return true;
+  }
+  return false;
+}
+// At least one character that is not whitespace, a separator, a control or a format character.
+const VISIBLE = /[^\p{White_Space}\p{Z}\p{Cc}\p{Cf}]/u;
+
+/**
+ * A remember proposal was written to `memory/pending/` but the host's approval queue
+ * rejected it. `pending` names the staged resource, which no queue record points at: the
+ * host must queue or delete it. `handle` does not retry such a turn.
+ */
+export class RememberNotQueuedError extends Error {
+  override readonly name = "RememberNotQueuedError";
+  readonly pending: string;
+  readonly proposal: RememberProposal;
+  constructor(proposal: RememberProposal, cause: unknown) {
+    super(`Remember proposal staged at ${proposal.id} but not queued for approval`, { cause });
+    this.pending = proposal.id;
+    this.proposal = proposal;
+  }
+}
+
+/**
+ * Wrap the host's approval queue before passing it to `createAgentMemory` as
+ * `queueApproval`: a rejection becomes a `RememberNotQueuedError` naming the staged
+ * resource. `createAgentMemory` stages before it queues and does not roll back, so without
+ * this wrapper a queue failure looks like any other failure and a retry stages a second
+ * pending resource.
+ */
+export function guardRememberQueue(
+  queueApproval: (proposal: RememberProposal) => Promise<void>,
+): (proposal: RememberProposal) => Promise<void> {
+  if (typeof queueApproval !== "function") throw new TypeError("Missing approval queue");
+  return async (proposal) => {
+    try {
+      await queueApproval(proposal);
+    } catch (error) {
+      throw new RememberNotQueuedError(proposal, error);
+    }
+  };
+}
 
 /**
  * The owner-only `/remember` path from DESIGN §7. Only the host may call `handle`, with a
@@ -45,7 +103,17 @@ export function createRememberCommand(options: RememberCommandOptions): Remember
   if (!Number.isSafeInteger(maxTurns) || maxTurns < 1)
     throw new RangeError("maxTurns must be a positive integer");
   // Settled and in-flight proposals by turn URL, oldest first.
-  const seen = new Map<string, { text: string; proposal: Promise<RememberProposal> }>();
+  const seen = new Map<
+    string,
+    { text: string; proposal: Promise<RememberProposal>; settled: boolean }
+  >();
+  function evict() {
+    // In-flight entries are never evicted, so a repeat of one cannot stage it again.
+    for (const [key, entry] of seen) {
+      if (seen.size <= maxTurns) return;
+      if (entry.settled) seen.delete(key);
+    }
+  }
 
   return {
     async handle(turn) {
@@ -60,18 +128,35 @@ export function createRememberCommand(options: RememberCommandOptions): Remember
         return previous.proposal;
       }
       const fact = FACT.exec(text)?.[1]?.trim();
-      if (!fact) throw new TypeError("Nothing to remember after /remember");
+      if (!fact || !VISIBLE.test(fact)) throw new TypeError("Nothing to remember after /remember");
+      if (refused(fact))
+        throw new TypeError("A remembered fact must not contain control characters");
+      if ([...fact].length > MAX_REMEMBER_FACT_LENGTH)
+        throw new RangeError(
+          `A remembered fact must be at most ${MAX_REMEMBER_FACT_LENGTH} characters`,
+        );
       const proposal = memory.proposeRemember({
         fact: { template: "preference", value: { propertyID: "note", value: fact } },
         categories: ["pd:Preference"],
         origin: { kind: "owner-conversation", source: url, quote: fact },
       });
-      seen.set(url, { text, proposal });
-      // A failed proposal wrote nothing durable for this turn; let the host retry it.
-      proposal.catch(() => {
-        if (seen.get(url)?.proposal === proposal) seen.delete(url);
-      });
-      while (seen.size > maxTurns) seen.delete(seen.keys().next().value as string);
+      const entry = { text, proposal, settled: false };
+      seen.set(url, entry);
+      proposal.then(
+        () => {
+          entry.settled = true;
+          evict();
+        },
+        (error: unknown) => {
+          entry.settled = true;
+          // A failure after staging left a pending resource: keep the rejection so a repeat
+          // does not stage another. Other failures are forgotten so the host can retry.
+          if (!(error instanceof RememberNotQueuedError) && seen.get(url) === entry)
+            seen.delete(url);
+          evict();
+        },
+      );
+      evict();
       return proposal;
     },
   };

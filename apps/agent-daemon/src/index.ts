@@ -53,9 +53,12 @@ export {
 } from "./remember.js";
 export {
   createRememberCommand,
+  guardRememberQueue,
+  MAX_REMEMBER_FACT_LENGTH,
   type OwnerTurn,
   type RememberCommand,
   type RememberCommandOptions,
+  RememberNotQueuedError,
 } from "./remember-command.js";
 export type * from "./types.js";
 export { PodWorkspace } from "./workspace.js";
