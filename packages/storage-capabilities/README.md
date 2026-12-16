@@ -105,9 +105,12 @@ snapshots of the draft's CID, LWS, and SSD contexts are bundled for JSON-LD. The
 include source headers in `src/contexts/`. Contexts are never fetched at run time;
 unrecognised context URLs are refused (SSD-CLI-15).
 
-`probe(root, fetch, { signal?, now? })` uses OPTIONS, then HEAD if OPTIONS fails or is unsupported.
-It returns parsed Accept-Patch, Accept-Post, WAC-Allow, ACL/ACP links and Allow with raw header
-evidence. Denied HEAD responses can still supply observations. Run it only for Solid; LWS
+`probe(root, fetch, { signal?, now? })` uses OPTIONS, then HEAD if OPTIONS fails, is unsupported
+or carries no access-control link (as on CSS 7.2). It returns parsed Accept-Patch, Accept-Post,
+WAC-Allow, ACL/ACP links and Allow with raw header evidence. A `rel="acl"` link without an ACP
+link is classified by a HEAD of its same-origin target (`aclLinkType`): an
+`acp:AccessControlResource` type link makes it ACP (CSS 7.2 with ACP), a 2xx/401/403 without one
+WAC, and anything else leaves the access-control model `unknown`. Denied HEAD responses can still supply observations. Run it only for Solid; LWS
 descriptions are authoritative. See "Feature flags" below for `deriveFeatures` and `capabilities()`.
 
 Resource target guards:

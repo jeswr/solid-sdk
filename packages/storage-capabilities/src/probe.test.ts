@@ -1,6 +1,9 @@
 // AUTHORED-BY GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, test, vi } from "vitest";
+import { deriveFeatures } from "./features.js";
 import { probe } from "./probe.js";
+import type { StorageDescription } from "./types.js";
 import { ACP } from "./vocab.js";
 
 const ROOT = "https://pod.example/alice/";
@@ -85,3 +88,202 @@ describe("probe", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * sst-2c9b: headers recorded from Community Solid Server 7.2.0 (file-acp.json and file.json,
+ * anonymous requests, 16 Dec 2026). OPTIONS carries no Link; HEAD links the access document with
+ * rel="acl" for ACP and WAC alike; only the ACR answers with acp:AccessControlResource.
+ */
+describe("probe: rel=acl classification", () => {
+  const AcrType = '<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel="type"';
+  const RootLinks = (document: string) =>
+    [
+      '<http://www.w3.org/ns/pim/space#Storage>; rel="type"',
+      '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+      `<${ROOT}.meta>; rel="describedby"`,
+      `<${ROOT}${document}>; rel="acl"`,
+    ].join(", ");
+  type Reply = { status: number; headers?: Record<string, string> } | Error;
+  function server(replies: Record<string, Reply>) {
+    const calls: string[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const key = `${init?.method} ${String(input)}`;
+      calls.push(key);
+      const reply = replies[key] ?? { status: 404 };
+      if (reply instanceof Error) throw reply;
+      return new Response(null, reply);
+    });
+    return { fetch, calls };
+  }
+
+  test("CSS 7.2 ACP: OPTIONS without links falls back to HEAD; the ACR's type decides ACP", async () => {
+    const { fetch, calls } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204 },
+      [`HEAD ${ROOT}`]: { status: 200, headers: { link: RootLinks(".acr") } },
+      [`HEAD ${ROOT}.acr`]: {
+        status: 401,
+        headers: {
+          link: [
+            AcrType,
+            '<http://www.w3.org/ns/auth/acl#Read>; rel="http://www.w3.org/ns/solid/acp#grant"',
+          ].join(", "),
+        },
+      },
+    });
+    const result = await probe(ROOT, fetch);
+    expect(calls).toEqual([`OPTIONS ${ROOT}`, `HEAD ${ROOT}`, `HEAD ${ROOT}.acr`]);
+    expect(result).toMatchObject({ aclLink: `${ROOT}.acr`, aclLinkType: "acr" });
+    expect(result.acpLink).toBeUndefined();
+    expect(deriveFeatures(solidRoot(), result).accessControl).toEqual({
+      state: "available",
+      evidence: "header:Link",
+      detail: { model: "acp" },
+    });
+  });
+
+  test("CSS 7.2 WAC: an ACL answering without the ACR type is WAC", async () => {
+    const { fetch } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204 },
+      [`HEAD ${ROOT}`]: {
+        status: 200,
+        headers: { link: RootLinks(".acl"), "wac-allow": 'user="read",public="read"' },
+      },
+      [`HEAD ${ROOT}.acl`]: { status: 401 },
+    });
+    const result = await probe(ROOT, fetch);
+    expect(result).toMatchObject({ aclLink: `${ROOT}.acl`, aclLinkType: "acl" });
+    expect(deriveFeatures(solidRoot(), result).accessControl.detail.model).toBe("wac");
+  });
+
+  test.each([200, 204, 403])("an ACL answering %i without the ACR type is WAC", async (status) => {
+    const { fetch } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204, headers: { link: `<.acl>; rel="acl"` } },
+      [`HEAD ${ROOT}.acl`]: { status },
+    });
+    expect((await probe(ROOT, fetch)).aclLinkType).toBe("acl");
+  });
+
+  test.each([
+    ["a 404", { status: 404 }],
+    ["a 500", { status: 500 }],
+    ["a redirect", { status: 302, headers: { location: "https://elsewhere.example/" } }],
+    ["a transport failure", new TypeError("offline")],
+  ] as const)("fails closed when the target gives %s", async (_label, reply) => {
+    const { fetch } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204, headers: { link: `<.acl>; rel="acl"` } },
+      [`HEAD ${ROOT}.acl`]: reply,
+    });
+    const result = await probe(ROOT, fetch);
+    expect(result.aclLinkType).toBe("unverified");
+    expect(deriveFeatures(solidRoot(), result).accessControl).toMatchObject({
+      state: "unknown",
+      detail: { model: "none" },
+    });
+  });
+
+  test("an ACR type link anchored elsewhere does not make the target an ACR", async () => {
+    const { fetch } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204, headers: { link: `<.acl>; rel="acl"` } },
+      [`HEAD ${ROOT}.acl`]: {
+        status: 200,
+        headers: { link: `${AcrType}; anchor="${ROOT}other"` },
+      },
+    });
+    expect((await probe(ROOT, fetch)).aclLinkType).toBe("acl");
+  });
+
+  test.each([
+    "https://other.example/alice/.acl",
+    "http://pod.example/alice/.acl",
+  ])("never requests a target on another origin (%s)", async (target) => {
+    const { fetch, calls } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204, headers: { link: `<${target}>; rel="acl"` } },
+    });
+    expect((await probe(ROOT, fetch)).aclLinkType).toBe("unverified");
+    expect(calls).toEqual([`OPTIONS ${ROOT}`]);
+  });
+
+  test("a non-HTTP target is never requested", async () => {
+    const { fetch, calls } = server({
+      [`OPTIONS ${ROOT}`]: { status: 204, headers: { link: `<urn:x:acl>; rel="acl"` } },
+    });
+    expect((await probe(ROOT, fetch)).aclLinkType).toBe("unverified");
+    expect(calls).toEqual([`OPTIONS ${ROOT}`]);
+  });
+
+  test("several distinct rel=acl targets are ambiguous and not requested", async () => {
+    const { fetch, calls } = server({
+      [`OPTIONS ${ROOT}`]: {
+        status: 204,
+        headers: { link: `<.acl>; rel="acl", <.acr>; rel="acl"` },
+      },
+    });
+    const result = await probe(ROOT, fetch);
+    expect(result).toMatchObject({ aclLink: `${ROOT}.acl`, aclLinkType: "unverified" });
+    expect(calls).toEqual([`OPTIONS ${ROOT}`]);
+  });
+
+  test("an acp:accessControl link needs no classification request", async () => {
+    const { fetch, calls } = server({
+      [`OPTIONS ${ROOT}`]: {
+        status: 204,
+        headers: { link: `<.acl>; rel="acl", <.acr>; rel="${ACP.accessControl}"` },
+      },
+    });
+    const result = await probe(ROOT, fetch);
+    expect(result.aclLinkType).toBeUndefined();
+    expect(calls).toEqual([`OPTIONS ${ROOT}`]);
+    expect(deriveFeatures(solidRoot(), result).accessControl.detail.model).toBe("acp");
+  });
+
+  test("keeps the OPTIONS observation when HEAD has no access link or fails", async () => {
+    const options = { status: 204, headers: { "accept-patch": "text/n3" } };
+    const plain = server({
+      [`OPTIONS ${ROOT}`]: options,
+      [`HEAD ${ROOT}`]: { status: 200, headers: { "accept-patch": "application/sparql-update" } },
+    });
+    expect((await probe(ROOT, plain.fetch)).acceptPatch).toEqual(["text/n3"]);
+    const failing = server({ [`OPTIONS ${ROOT}`]: options, [`HEAD ${ROOT}`]: new TypeError("x") });
+    expect((await probe(ROOT, failing.fetch)).acceptPatch).toEqual(["text/n3"]);
+  });
+
+  test("an abort during the fallback HEAD or the classification rethrows", async () => {
+    for (const failing of [`HEAD ${ROOT}`, `HEAD ${ROOT}.acl`]) {
+      const controller = new AbortController();
+      const { fetch } = server({
+        [`OPTIONS ${ROOT}`]: { status: 204 },
+        [`HEAD ${ROOT}`]: { status: 200, headers: { link: `<.acl>; rel="acl"` } },
+      });
+      fetch.mockImplementation(async (input, init) => {
+        const key = `${init?.method} ${String(input)}`;
+        if (key === failing) {
+          controller.abort();
+          throw new DOMException("Aborted", "AbortError");
+        }
+        return key === `HEAD ${ROOT}`
+          ? new Response(null, { headers: { link: `<.acl>; rel="acl"` } })
+          : new Response(null, { status: 204 });
+      });
+      await expect(probe(ROOT, fetch, { signal: controller.signal })).rejects.toMatchObject({
+        code: "network",
+      });
+    }
+  });
+});
+
+function solidRoot(): StorageDescription {
+  return {
+    id: ROOT,
+    root: ROOT,
+    protocol: "solid",
+    descriptionUrl: null,
+    services: [],
+    capabilities: [],
+    owner: null,
+    etag: null,
+    fetchedAt: 0,
+    maxAgeMs: 0,
+    sources: ["probe"],
+    verificationMethods: [],
+  };
+}

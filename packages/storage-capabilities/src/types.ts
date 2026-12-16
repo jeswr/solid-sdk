@@ -159,6 +159,16 @@ export interface ProbeResult {
   readonly wacAllow?: { readonly user: readonly WacMode[]; readonly public: readonly WacMode[] };
   /** Absolute target of Link rel="acl". */
   readonly aclLink?: string;
+  /**
+   * What the `aclLink` target showed when `probe` requested it with HEAD (Solid's `rel="acl"`
+   * names a WAC ACL or, on CSS 7, an ACP ACR alike): `acr` when its response carried
+   * `Link: <acp:AccessControlResource>; rel="type"`, `acl` when a 2xx/401/403 response carried
+   * no such link, and `unverified` when the target could not be checked (another origin, a
+   * redirect, a transport failure or another status) or the response named several distinct
+   * `rel="acl"` targets. Absent when nothing classified the link; feature derivation then
+   * decides no model from it.
+   */
+  readonly aclLinkType?: "acr" | "acl" | "unverified";
   /** Absolute target of Link rel="http://www.w3.org/ns/solid/acp#accessControl". */
   readonly acpLink?: string;
   /** Raw headers that produced the fields above, in response order. */

@@ -291,10 +291,12 @@ export function createCssTarget(
           ...session,
           claims: {
             protocol: "solid",
+            // CSS OPTIONS omits Link; the probe's HEAD finds rel="acl" and classifies its
+            // target (an ACR answers with acp:AccessControlResource, sst-2c9b).
             accessControl: {
-              state: "unknown",
-              evidence: "CSS OPTIONS omits ACL and WAC-Allow",
-              detail: { model: "none" },
+              state: "available",
+              evidence: "header:Link",
+              detail: { model: options.acp ? "acp" : "wac" },
             },
             move: {
               state: "available",

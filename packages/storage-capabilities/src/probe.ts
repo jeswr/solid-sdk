@@ -1,11 +1,69 @@
 // AUTHORED-BY GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { discardBody, httpUrl, request } from "./http.js";
+import { parseLinkHeaders } from "./link.js";
 import { parseProbeHeaders } from "./probe-headers.js";
 import type { ProbeResult, ResolveOptions } from "./types.js";
+import { ACP } from "./vocab.js";
+
+type Transport = Pick<ResolveOptions, "fetch" | "signal">;
+
+/** Parse one response's capability headers and release its body. */
+async function observe(url: string, response: Response, now: () => number) {
+  const headers: [string, string][] = [];
+  response.headers.forEach((value, name) => {
+    headers.push([name, value]);
+  });
+  const result = parseProbeHeaders(url, headers, now());
+  await discardBody(response);
+  return result;
+}
+
+const hasAccessLink = (result: ProbeResult) =>
+  result.aclLink !== undefined || result.acpLink !== undefined;
 
 /**
- * Probe a Solid root with OPTIONS, falling back to HEAD if OPTIONS is unsupported
- * or its transport fails. Reads permission headers even on a denied HEAD response.
+ * Classify a `rel="acl"` target by its own HEAD response (sst-2c9b). CSS 7 links an ACP ACR with
+ * `rel="acl"`, as WAC servers link an ACL; the ACR answers (even 401) with
+ * `Link: <acp:AccessControlResource>; rel="type"`. Fails closed: a target on another origin is
+ * never requested, and a redirect, transport failure or unexpected status leaves it unverified.
+ */
+async function classifyAclTarget(
+  probed: string,
+  target: string,
+  transport: Transport,
+): Promise<NonNullable<ProbeResult["aclLinkType"]>> {
+  let url: URL;
+  try {
+    url = httpUrl(target);
+  } catch {
+    return "unverified";
+  }
+  if (url.origin !== new URL(probed).origin) return "unverified";
+  let response: Response;
+  try {
+    response = await request(url.href, transport, { method: "HEAD" });
+  } catch (error) {
+    if (transport.signal?.aborted) throw error;
+    return "unverified";
+  }
+  await discardBody(response);
+  const typed = parseLinkHeaders(response.headers.get("link"), url.href).some(
+    (link) =>
+      link.context === url.href &&
+      link.rel.includes("type") &&
+      link.target === ACP.AccessControlResource,
+  );
+  if (typed) return "acr";
+  const { status } = response;
+  return (status >= 200 && status < 300) || status === 401 || status === 403 ? "acl" : "unverified";
+}
+
+/**
+ * Probe a Solid root with OPTIONS, falling back to HEAD if OPTIONS is unsupported, its transport
+ * fails, or it carries no access-control link (CSS 7.2 sends Link headers on HEAD/GET only).
+ * Reads permission headers even on a denied HEAD response. A `rel="acl"` link without an ACP
+ * `acp:accessControl` link is classified by requesting its target (see `aclLinkType`).
  * LWS descriptions are authoritative; callers must only invoke this for Solid.
  */
 export async function probe(
@@ -15,21 +73,34 @@ export async function probe(
 ): Promise<ProbeResult> {
   const url = httpUrl(root).href;
   const transport = { fetch, signal: options.signal };
+  const now = options.now ?? Date.now;
   let response: Response | undefined;
   try {
     response = await request(url, transport, { method: "OPTIONS" });
   } catch (error) {
     if (options.signal?.aborted) throw error;
   }
-  if (!response?.ok) {
+  let result: ProbeResult;
+  if (response?.ok) {
+    result = await observe(url, response, now);
+    if (!hasAccessLink(result)) {
+      try {
+        const head = await observe(url, await request(url, transport, { method: "HEAD" }), now);
+        if (hasAccessLink(head)) result = head;
+      } catch (error) {
+        // The OPTIONS observation stands; only an abort ends the probe.
+        if (options.signal?.aborted) throw error;
+      }
+    }
+  } else {
     if (response) await discardBody(response);
-    response = await request(url, transport, { method: "HEAD" });
+    result = await observe(url, await request(url, transport, { method: "HEAD" }), now);
   }
-  const headers: [string, string][] = [];
-  response.headers.forEach((value, name) => {
-    headers.push([name, value]);
-  });
-  const result = parseProbeHeaders(url, headers, (options.now ?? Date.now)());
-  await discardBody(response);
+  if (result.aclLink !== undefined && result.acpLink === undefined && !result.aclLinkType) {
+    result = {
+      ...result,
+      aclLinkType: await classifyAclTarget(url, result.aclLink, transport),
+    };
+  }
   return result;
 }
