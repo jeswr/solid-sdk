@@ -224,11 +224,22 @@ export async function readDebugAttachments(directory, limit = 20000) {
   return texts;
 }
 
+/**
+ * The fixture's xcodebuild runs, rerun included, must end well inside the job's 45 minutes (setup
+ * and simulator pre-boot take the rest), so a timeout reaches the diagnostics upload. One attempt
+ * may take 25 minutes; a rerun gets only what is left, and none when less than 5 minutes are.
+ */
+export const XCODEBUILD_ATTEMPT_MS = 25 * 60 * 1000;
+export const XCODEBUILD_BUDGET_MS = 30 * 60 * 1000;
+export const XCODEBUILD_MIN_RERUN_MS = 5 * 60 * 1000;
+
 export async function runIOS({
   destination = process.env.TEST_DESTINATION,
   artifacts = defaultArtifacts,
   run = command,
   startServer = startFixtureServer,
+  now = Date.now,
+  log = console.log,
 } = {}) {
   const report = {
     startedAt: new Date().toISOString(),
@@ -282,11 +293,17 @@ export async function runIOS({
     // A simulator that cannot launch or reactivate the app in time (Safari's first launch on a
     // fresh simulator) is an infrastructure failure, not a verdict: run the test once more on a
     // new result bundle. Any other failure, including a test assertion, is final (sst-3090).
+    const started = now();
     for (let attempt = 1; attempt <= 2; attempt++) {
       testError = undefined;
       delete report.xcodebuildError;
+      const left = XCODEBUILD_BUDGET_MS - (now() - started);
       try {
-        const output = await run("xcodebuild", xcodebuildArgs, 25 * 60 * 1000);
+        const output = await run(
+          "xcodebuild",
+          xcodebuildArgs,
+          Math.min(XCODEBUILD_ATTEMPT_MS, left),
+        );
         await writeFile(
           join(artifacts, "xcodebuild-ios.log"),
           `${output.stdout}\n${output.stderr}`,
@@ -300,7 +317,18 @@ export async function runIOS({
         );
       }
       if (!testError || attempt === 2 || !isLaunchTimeout(testError)) break;
+      const remaining = XCODEBUILD_BUDGET_MS - (now() - started);
+      if (remaining < XCODEBUILD_MIN_RERUN_MS) {
+        log(
+          `::warning::iOS fixture app launch timed out; ${Math.round(remaining / 1000)} s left, too little to rerun`,
+        );
+        break;
+      }
       report.launchRetry = { reason: "app launch timed out", attempt };
+      // A rerun can hide an app that hangs on launch some of the time: say so in the job log.
+      log(
+        "::warning::iOS fixture app launch timed out (XCUITest); rerunning once on a fresh result bundle (sst-3090)",
+      );
       await rm(bundle, { recursive: true, force: true });
       await rm(attachments, { recursive: true, force: true });
     }
