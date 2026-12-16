@@ -19,9 +19,12 @@ import { parsePreferences, preferencesKey } from "../src/shell/lib/settings-pref
 import { AppearanceSettings } from "../src/shell/settings/appearance";
 import { AutosaveStatus, PreferencesProvider } from "../src/shell/settings/preferences";
 
-const account = vi.hoisted(() => ({ id: "first" as string | null }));
+const account = vi.hoisted(() => ({ id: "first" as string | null, loading: false }));
 vi.mock("../src/shell/session/accounts-provider", () => ({
-  useAccounts: () => ({ active: account.id ? { id: account.id } : null }),
+  useAccounts: () => ({
+    active: account.id ? { id: account.id } : null,
+    status: account.id ? "ready" : account.loading ? "loading" : "signed-out",
+  }),
 }));
 function Copy() {
   const t = useT();
@@ -47,6 +50,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   account.id = "first";
+  account.loading = false;
   vi.spyOn(navigator, "languages", "get").mockReturnValue(["en"]);
 });
 afterEach(() => {
@@ -376,11 +380,17 @@ it("drops a signed-out pick for an account with its own choice, and when Automat
 it("adopts a recent pick made in another tab, but not a stale or malformed one", () => {
   // Another tab's sign-in page wrote the pick; this tab (say, a sign-up link) signs in.
   localStorage.setItem(SIGNED_OUT_LOCALE_KEY, JSON.stringify({ locale: "es", at: Date.now() }));
-  const view = render(<SignedOut />);
+  const signIn = () => {
+    account.id = null;
+    const view = render(<SignedOut />);
+    account.id = "first";
+    view.rerender(<SignedOut />);
+    return view;
+  };
+  signIn().unmount();
   expect(document.documentElement.lang).toBe("es");
   expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).locale).toBe("es");
   expect(localStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
-  view.unmount();
   for (const stored of [
     { locale: "fr", at: Date.now() - SIGNED_OUT_PICK_MS },
     { locale: "fr", at: Date.now() + 60_000 },
@@ -390,14 +400,28 @@ it("adopts a recent pick made in another tab, but not a stale or malformed one",
   ]) {
     localStorage.clear();
     localStorage.setItem(SIGNED_OUT_LOCALE_KEY, JSON.stringify(stored));
-    const next = render(<SignedOut />);
+    signIn().unmount();
     expect(document.documentElement.lang).toBe("en");
     expect(localStorage.getItem(preferencesKey("first"))).toBeNull();
-    next.unmount();
   }
   localStorage.setItem(SIGNED_OUT_LOCALE_KEY, "{");
-  render(<SignedOut />);
+  signIn();
   expect(document.documentElement.lang).toBe("en");
+});
+it("leaves a pick alone when a signed-in tab restores or switches accounts", () => {
+  // Review C L1: a reload restores (loading, then ready) without being signed out.
+  localStorage.setItem(SIGNED_OUT_LOCALE_KEY, JSON.stringify({ locale: "es", at: Date.now() }));
+  account.id = null;
+  account.loading = true;
+  const view = render(<SignedOut />);
+  account.id = "first";
+  view.rerender(<SignedOut />);
+  account.id = "second";
+  view.rerender(<SignedOut />);
+  expect(document.documentElement.lang).toBe("en");
+  expect(localStorage.getItem(preferencesKey("first"))).toBeNull();
+  expect(localStorage.getItem(preferencesKey("second"))).toBeNull();
+  expect(signedOutPick()).toBe("es");
 });
 it("ignores an invalid stored pick and blocked storage", () => {
   localStorage.setItem(SIGNED_OUT_LOCALE_KEY, JSON.stringify({ locale: "xx", at: Date.now() }));
