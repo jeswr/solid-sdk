@@ -359,14 +359,25 @@ export class SolidBackend implements SessionBackend {
   #watchUnlock(store: RefreshTokenStore): RefreshTokenStore {
     const watched: RefreshTokenStore = {
       ...store,
-      get: async (grant) => {
+      // pod-auth passes its restore's signal; the native store abandons the read and dismisses
+      // its prompt when it aborts (sst-nmgf).
+      get: async (grant, options) => {
         try {
-          const token = await store.get(grant);
+          const token = await (options === undefined
+            ? store.get(grant)
+            : store.get(grant, options));
           this.#locked.delete(grant.webId);
           return token;
         } catch (error) {
           const refusal = unlockRefusal(error);
           const failures = this.#failures(grant.webId);
+          if (refusal && options?.signal?.aborted) {
+            // Abandoned, not refused: the user gave no answer, so nothing counts it as a refusal
+            // or cancels a sign-in over it. The grant is still unread, so a sign-in of its WebID
+            // asks to unlock it before any login.
+            this.#locked.set(grant.webId, grant);
+            throw error;
+          }
           if (refusal) {
             this.#unlockRefusals += 1;
             this.#lastRefusal = refusal;
@@ -398,24 +409,20 @@ export class SolidBackend implements SessionBackend {
    * it again. Only a successful read lets the login go on: a refusal cancels (a lockout says
    * so), so a refused unlock never leads to a login over that grant. Any other storage failure
    * reports the store as unavailable once and forgets the record, so the next attempt can sign
-   * in. Cancelling the attempt dismisses the prompt (sst-nmgf): pod-auth's token seam carries
-   * no signal, so the native store's own cancel ends the pending read. True when a recorded
-   * grant was read (unlocked) now, false when none was recorded.
+   * in. Cancelling the attempt dismisses the prompt (sst-nmgf): the read carries the attempt's
+   * signal, and the native store abandons it and dismisses its prompt on abort. True when a
+   * recorded grant was read (unlocked) now, false when none was recorded.
    */
   async #unlock(webId: string, signal: AbortSignal): Promise<boolean> {
     const grant = this.#locked.get(webId);
     if (!grant || !this.#tokens) return false;
-    const store = this.#secureStore;
     let stop = () => {};
     const aborted = new Promise<never>((_resolve, reject) => {
-      stop = () => {
-        reject(new SignInError("cancelled"));
-        void store?.cancel().catch(() => undefined);
-      };
+      stop = () => reject(new SignInError("cancelled"));
       signal.addEventListener("abort", stop, { once: true });
     });
     try {
-      await Promise.race([this.#tokens.get(grant), aborted]);
+      await Promise.race([this.#tokens.get(grant, { signal }), aborted]);
       return true;
     } catch (error) {
       if (error instanceof SignInError) throw error;

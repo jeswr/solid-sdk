@@ -120,6 +120,9 @@ Signing out of an account whose grant stayed locked asks to unlock it first, bec
 purges a grant it cannot read without revoking it at the issuer. A refused unlock keeps the
 grant and returns a persistent notice (`lockedSignOut`, sst-htgg). Cancelling a sign-in
 dismisses its repeated unlock prompt, and a platform lockout fails with `locked-out` (sst-nmgf).
+Token reads pass on pod-auth's signal (and the unlock read the sign-in's), so the native store
+dismisses a prompt whose read was abandoned; an abandoned read is not counted as a refusal, and
+its grant still asks to unlock before a login of that WebID.
 
 A refused unlock (`cancelled`, `background`, `lockout`) during a restore is swallowed by
 pod-auth's account manager, so that account stays remembered but not live and nothing is signed

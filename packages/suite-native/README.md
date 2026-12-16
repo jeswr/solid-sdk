@@ -151,6 +151,12 @@ so a rotation makes no extra bridge call after the issuer has rotated the token.
 decision is retried on the next call. `regate()` decides it again after the preference changed
 and rewrites every token held in memory under it, without reading (sst-72th).
 
+`get(grant, { signal })` takes the signal pod-auth passes from a restore (sst-nmgf). When it
+aborts, a read still waiting behind another read of the same key rejects `cancelled` without
+reaching native code or cancelling that other read; a read already asking to unlock dismisses
+its prompt and rejects `cancelled`. An abandoned read never deletes or remembers anything: the
+token stays stored and the next read asks again.
+
 The unlock preference is native (sst-72th): `unlockPreference()` → `{ enabled }` and
 `setUnlockPreference({ enabled })` on the plugin (`SecureStore.unlockPreference()` and
 `setUnlockPreference(enabled)` on the wrapper). While it is on and the device supports user

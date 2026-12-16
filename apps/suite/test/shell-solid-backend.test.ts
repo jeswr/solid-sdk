@@ -849,6 +849,36 @@ describe("native Solid shell over pod-auth", () => {
       expect(h.manager.add).not.toHaveBeenCalled();
     });
 
+    it("pod-auth's read signal reaches the secure store; an abandoned read is no refusal (sst-nmgf)", async () => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", { getItem: () => null });
+      nativeBindings.secureItems.clear();
+      await storeOf(nativeHarness({ unlockEnabled: () => true })).set(grant, "refresh-token");
+      const h = nativeHarness({ unlockEnabled: () => true });
+      // The start-up restore is abandoned (pod-auth aborted its signal) before it read Alice's grant.
+      h.manager.restoreAll.mockImplementation(async () => {
+        await h
+          .config()
+          .refreshTokens?.get(grant, { signal: AbortSignal.abort() })
+          .catch(() => null);
+        return [];
+      });
+      nativeBindings.secureStore.get.mockClear();
+      // A provider sign-in is not cancelled by it, as it would be by a refused unlock.
+      h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+      expect((await h.backend.signIn({ issuer: alice.issuer })).webId).toBe(bob.webId);
+      expect(nativeBindings.secureStore.get).not.toHaveBeenCalled();
+      // Alice's grant is still unread, so signing in as Alice asks to unlock it before any login.
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("cancelled"), { code: "cancelled" }),
+      );
+      await expect(h.backend.signIn({ webId: alice.webId })).rejects.toMatchObject({
+        code: "cancelled",
+      });
+      expect(h.manager.add).toHaveBeenCalledOnce();
+      expect(nativeBindings.secureItems.size).toBe(1);
+    });
+
     it("a lockout during the start-up restore of a sign-in says so", async () => {
       vi.stubGlobal("window", {});
       vi.stubGlobal("localStorage", { getItem: () => null });
