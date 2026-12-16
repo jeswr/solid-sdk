@@ -140,13 +140,6 @@ a {
 .chip--emergency {
   border-color: var(--danger);
 }
-.chip--relog {
-  background: var(--secondary, #eef);
-}
-.chip__count {
-  color: var(--muted-foreground, #777);
-  font-size: 0.85em;
-}
 
 /* ---- Home ------------------------------------------------------------------ */
 .home > section {
@@ -288,27 +281,7 @@ a {
   font-weight: 700;
 }
 
-/* ---- Recent + badges ------------------------------------------------------- */
-.recent__list {
-  list-style: none;
-  padding: 0;
-  margin: 0.5rem 0;
-  display: grid;
-  gap: 0.4rem;
-}
-.recent__item {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.5rem 0.65rem;
-  border: 1px solid var(--border, #eee);
-  border-radius: 0.5rem;
-}
-.recent__time {
-  margin-left: auto;
-  color: var(--muted-foreground, #777);
-  font-size: 0.8rem;
-}
+/* ---- Badges ---------------------------------------------------------------- */
 .sync-badge {
   font-size: 0.75rem;
   padding: 0.1rem 0.45rem;
@@ -339,6 +312,25 @@ a {
 .offline-banner--syncing {
   background: var(--muted, #eee);
   color: var(--foreground, #222);
+}
+.offline-banner--failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.offline-banner__retry {
+  font: inherit;
+  padding: 0.2rem 0.7rem;
+  border-radius: 0.4rem;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.offline-banner__retry:disabled {
+  cursor: progress;
+  opacity: 0.7;
 }
 .logout-warning {
   max-width: 30rem;

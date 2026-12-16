@@ -13,29 +13,32 @@
 import { EMERGENCY_GUIDANCE } from "@jeswr/health-insights";
 import type { ReactNode } from "react";
 
-const EMERGENCY_NUMBER = /\b(999|112|911)\b/;
+const EMERGENCY_NUMBER = /^(?:999|112|911)$/;
+/** Emergency numbers become `tel:` links; the reaction and the first action are bold. */
+const MARKED = /(\b(?:999|112|911)\b|anaphylaxis|adrenaline auto-injector)/;
 
-/** The action text with each emergency number as a `tel:` link. */
-function withCallLinks(text: string): ReactNode[] {
-  return text.split(EMERGENCY_NUMBER).map((part, index) =>
-    index % 2 === 1 ? (
+/** The guidance text with each emergency number as a `tel:` link and its key terms bold. */
+function marked(text: string): ReactNode[] {
+  return text.split(MARKED).map((part, index) => {
+    if (index % 2 === 0) return part;
+    return EMERGENCY_NUMBER.test(part) ? (
       <a key={part} href={`tel:${part}`}>
         {part}
       </a>
     ) : (
-      part
-    ),
-  );
+      <strong key={part}>{part}</strong>
+    );
+  });
 }
 
 export function EmergencyRail() {
   return (
     <aside className="emergency" role="alert" aria-label="Medical emergency guidance">
       <h2 className="emergency__title">{EMERGENCY_GUIDANCE.title}</h2>
-      <p>{EMERGENCY_GUIDANCE.intro}</p>
+      <p>{marked(EMERGENCY_GUIDANCE.intro)}</p>
       <ul className="emergency__actions">
         {EMERGENCY_GUIDANCE.actions.map((action) => (
-          <li key={action}>{withCallLinks(action)}</li>
+          <li key={action}>{marked(action)}</li>
         ))}
       </ul>
       <p className="emergency__note">{EMERGENCY_GUIDANCE.note}</p>

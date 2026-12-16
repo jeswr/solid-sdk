@@ -37,7 +37,7 @@ function isActive(pathname: string | null, href: string): boolean {
 }
 
 export function AppChrome({ children }: { children: ReactNode }) {
-  const { webId, logout } = useSession();
+  const { webId, logout, reconcile } = useSession();
   const pathname = usePathname();
   const pendingWrites = usePendingWrites(pathname);
   return (
@@ -66,7 +66,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <AccountMenu webId={webId} onSignOut={() => void logout()} />
         </div>
       </header>
-      <OfflineBanner pendingWrites={pendingWrites} />
+      <OfflineBanner pendingWrites={pendingWrites} onRetry={reconcile} />
       <main className="app__main">{children}</main>
       <footer className="app__footer">
         <p>
