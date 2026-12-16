@@ -819,6 +819,76 @@ describe("native Solid shell over pod-auth", () => {
       expect(nativeBindings.secureStore.get.mock.calls.length).toBe(reads);
     });
 
+    describe("refusals outside the attempt's account (sst-c9cf)", () => {
+      const carol = {
+        ...alice,
+        grantId: "carol-grant",
+        webId: "https://pod.example/carol/profile#me",
+        subject: "carol",
+        storages: ["https://pod.example/carol/"],
+      } satisfies Identity;
+      const aliceGrant = { ...grant, grant: "a".repeat(64) };
+      /** Bob locked and Alice live; while the attempt resolves its target, one read is refused. */
+      async function refusedDuring(refusedGrant: typeof grant) {
+        const h = await lockedBob().start();
+        h.resolveTarget.mockImplementationOnce(async (input) => {
+          nativeBindings.secureStore.get.mockRejectedValueOnce(
+            Object.assign(new Error("cancelled"), { code: "cancelled" }),
+          );
+          await h
+            .config()
+            .refreshTokens?.get(refusedGrant)
+            .catch(() => null);
+          return input.includes("profile")
+            ? { kind: "webid", webId: input }
+            : { kind: "issuer", issuer: input };
+        });
+        h.manager.add.mockImplementationOnce(async () => h.commit(carol));
+        return h;
+      }
+
+      it.each([
+        ["a provider address", { issuer: carol.issuer }],
+        ["a WebID", { webId: carol.webId }],
+      ])("a refused refresh of a live account does not cancel signing in with %s", async (_label, hint) => {
+        const h = await refusedDuring(aliceGrant);
+        expect((await h.backend.signIn(hint)).webId).toBe(carol.webId);
+        expect(h.manager.add).toHaveBeenCalledOnce();
+      });
+
+      it("a WebID sign-in is not cancelled by another account's refusal", async () => {
+        const h = await refusedDuring(lockedBob().bobGrant);
+        expect((await h.backend.signIn({ webId: carol.webId })).webId).toBe(carol.webId);
+      });
+
+      it("a provider-address sign-in is cancelled by a refusal for an account that is not live", async () => {
+        const h = await refusedDuring(lockedBob().bobGrant);
+        await expect(h.backend.signIn({ issuer: carol.issuer })).rejects.toMatchObject({
+          code: "cancelled",
+        });
+        expect(h.manager.add).not.toHaveBeenCalled();
+      });
+
+      it("a locked record whose grant another tab replaced clears on its next read, without a prompt", async () => {
+        const h = await lockedBob().start();
+        // Another tab signed Bob in afresh: pod-auth deleted the old grant's key.
+        nativeBindings.secureItems.clear();
+        h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+        expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+        expect(h.manager.add).toHaveBeenCalledOnce();
+        // The record is gone: signing out reads no locked grant first.
+        const reads = nativeBindings.secureStore.get.mock.calls.length;
+        await h.backend.signOut({
+          id: `solid:${bob.webId}`,
+          kind: "solid",
+          webId: bob.webId,
+          storageUrl: "https://pod.example/bob/",
+          name: bob.webId,
+        });
+        expect(nativeBindings.secureStore.get.mock.calls.length).toBe(reads);
+      });
+    });
+
     it("a provider-address sign-in is an explicit new login even for a locked account", async () => {
       const h = await lockedBob().start();
       h.manager.add.mockImplementationOnce(async () => h.commit(bob));
