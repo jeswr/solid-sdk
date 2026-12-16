@@ -70,8 +70,9 @@ a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt n
 reopens the workbook view-only. Switching accounts requires fresh consent. If the
 account is denied, Sheets revokes both grants and asks the reader to contact the owner.
 Any other failed account read (missing workbook, network error) also revokes both grants.
-Grants are not reference-counted: if another feature already holds a grant covering the
-workbook, Sheets reuses it, and this revoke ends it for that feature as well.
+If another feature already holds a grant covering the workbook, pod-auth returns that grant;
+the Solid session counts its holders (sst-3f71), so this revoke lets go of Sheets' handles only
+and the other feature's grant stays until it lets go too.
 Cross-origin links, credentials in URLs, ambiguous paths and redirects are refused with an
 explanation. Reads stay within the validated workbook;
 mutations remain restricted to the user's own Sheets container. Shared views never acquire a

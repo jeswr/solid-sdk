@@ -14,6 +14,7 @@ import {
   type PodAuthOptions,
   type RefreshTokenGrant,
   type RefreshTokenStore,
+  type ResourceGrant,
 } from "@jeswr/pod-auth";
 import {
   type AccountManager,
@@ -326,6 +327,8 @@ export class SolidBackend implements SessionBackend {
   /** The grant each WebID's last ended session here held; it is never revived in this tab. */
   readonly #ended = new Map<string, string | undefined>();
   #manager: AccountManager | undefined;
+  /** Per pod-auth core, how many open `grantResource` handles hold each resource grant. */
+  readonly #grantHolders = new WeakMap<PodAuth, Map<ResourceGrant, number>>();
   #restoring: Promise<SuiteAccount[]> | undefined;
   #legacyPurge: Promise<void> | undefined;
   #attempt: AbortController | undefined;
@@ -1124,7 +1127,22 @@ export class SolidBackend implements SessionBackend {
     // pod-auth checks the click, the signed-in account and the address before recording it,
     // so nothing is awaited before it: the click's activation must still be live.
     const grant = await core.grantResource(url);
+    // pod-auth returns the identical grant object for a URL an existing grant covers, and a
+    // revocation ends it for every holder (sst-3f71): count this core's holders of each grant
+    // and revoke only when the last handle lets go.
+    const holders = this.#grantHolders.get(core) ?? new Map<ResourceGrant, number>();
+    this.#grantHolders.set(core, holders);
+    holders.set(grant, (holders.get(grant) ?? 0) + 1);
+    let held = true;
     const revoke = () => {
+      if (!held) return;
+      held = false;
+      const left = (holders.get(grant) ?? 1) - 1;
+      if (left > 0) {
+        holders.set(grant, left);
+        return;
+      }
+      holders.delete(grant);
       // pod-auth removes by root. A later session may have a new grant for the same URL.
       if (!core.grants || core.grants().includes(grant)) revokeResource(grant);
     };

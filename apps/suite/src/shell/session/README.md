@@ -71,6 +71,11 @@ Lifecycle:
   storage is that resource's answer and ends nothing.
 - An identity without exactly one verified storage is refused, and only its new grant is
   removed.
+- `grantResource(account, url)` returns a handle over pod-auth's resource grant. pod-auth
+  returns the same grant object for any URL an existing grant covers, and revoking it ends it
+  for every holder, so the backend counts open handles per core and grant (sst-3f71). Each
+  handle's `revoke()` lets go once; the grant is revoked only when the last handle lets go and
+  the core still holds it.
 
 Sessions from the earlier single-account backend are in pod-auth's unscoped namespace, which
 the account manager does not read: after this change each person signs in once more. On the

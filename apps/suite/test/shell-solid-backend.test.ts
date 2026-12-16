@@ -1672,6 +1672,48 @@ describe("Solid shell over the account manager", () => {
     expect(revokeResource).toHaveBeenCalledExactlyOnceWith(current);
   });
 
+  it("counts holders of a shared covering grant: a failed read in one feature keeps another's (sst-3f71)", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ issuer: alice.issuer });
+    // Drive shared a folder; Sheets then asks for a workbook inside it. pod-auth returns the
+    // identical covering grant to both.
+    const covering = {
+      root: "https://pod.example/bob/shared/",
+      origin: "https://pod.example",
+      created: 1,
+    };
+    const revokeResource = vi.fn(() => true);
+    Object.assign(h.core, {
+      grantResource: async () => covering,
+      grants: () => [covering],
+      revokeResource,
+    });
+    const drive = await h.backend.grantResource(account, covering.root);
+    const sheets = await h.backend.grantResource(account, `${covering.root}budget/`);
+    // Sheets' account read failed: it lets go, and Drive's share stays open.
+    sheets.revoke();
+    sheets.revoke();
+    expect(revokeResource).not.toHaveBeenCalled();
+    drive.revoke();
+    expect(revokeResource).toHaveBeenCalledExactlyOnceWith(covering);
+    drive.revoke();
+    expect(revokeResource).toHaveBeenCalledOnce();
+    // A later holder counts from zero again.
+    const again = await h.backend.grantResource(account, covering.root);
+    again.revoke();
+    expect(revokeResource).toHaveBeenCalledTimes(2);
+  });
+
+  it("the last holder of a grant pod-auth already ended revokes nothing (sst-3f71)", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ issuer: alice.issuer });
+    const grant = { root: "https://pod.example/bob/x/", origin: "https://pod.example", created: 1 };
+    const revokeResource = vi.fn(() => true);
+    Object.assign(h.core, { grantResource: async () => grant, grants: () => [], revokeResource });
+    (await h.backend.grantResource(account, grant.root)).revoke();
+    expect(revokeResource).not.toHaveBeenCalled();
+  });
+
   describe("with pod-auth's single-account restore and forget (sst-ab8d, sst-cf30)", () => {
     const bobAccount = {
       id: `solid:${bob.webId}`,
