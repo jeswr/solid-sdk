@@ -1,6 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { expect, test } from "@playwright/test";
+import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
+import { AclResource, type Authorization } from "@solid/object";
+import { DataFactory } from "n3";
 import {
   auditFromTurtle,
   auditHeadToTurtle,
@@ -11,6 +15,7 @@ import { daemonDouble } from "./daemon-double";
 import { agentScreenshot, openAgent } from "./helpers";
 
 test.use({ trace: "on" });
+const ACL = "http://www.w3.org/ns/auth/acl#";
 
 test("10: records check green, then red after a retained record is altered", async ({
   page,
@@ -59,9 +64,7 @@ test("records never check out once the record index is deleted", async ({ page }
   }).toPass();
   await expect(page.getByText("Records check out", { exact: true })).toHaveCount(0);
 });
-test("activity filters, JSON-LD export, detail chain and sharing fallback", async ({
-  page,
-}, info) => {
+test("activity filters, JSON-LD export and detail chain", async ({ page }, info) => {
   await openAgent(page, "activity");
   await expect(page.locator('.agent-timeline-row[data-seq="12"]')).toBeVisible();
   await page.getByRole("button", { name: "Message sent", exact: true }).click();
@@ -72,15 +75,6 @@ test("activity filters, JSON-LD export, detail chain and sharing fallback", asyn
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export records", exact: true }).click();
   expect((await download).suggestedFilename()).toBe("agent-audit.jsonld");
-  await page.getByRole("button", { name: "Share with an auditor", exact: true }).click();
-  const sheet = page.getByRole("dialog");
-  await expect(sheet).toContainText("audit/ and mandates/");
-  await sheet.getByLabel("Auditor account ID").fill("https://auditor.example/profile#me");
-  await expect(
-    sheet.getByRole("button", { name: "Sharing arrives with the suite share dialog" }),
-  ).toBeDisabled();
-  await agentScreenshot(page, info, "activity-sharing");
-  await page.keyboard.press("Escape");
   await page
     .getByRole("group", { name: "Activity kind" })
     .getByRole("button", { name: "Clear", exact: true })
@@ -95,6 +89,78 @@ test("activity filters, JSON-LD export, detail chain and sharing fallback", asyn
     await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 500 });
   }).toPass();
   await expect(page.locator('.agent-timeline-row[data-seq="12"]')).toBeFocused();
+});
+// AUTHORED-BY Claude Opus 5.5
+test("share with an auditor grants view access on the four audit containers, and revokes it", async ({
+  page,
+}, info) => {
+  const auditor = "https://auditor.example/profile#me";
+  await openAgent(page, "activity");
+  await expect(page.locator('.agent-timeline-row[data-seq="12"]')).toBeVisible();
+  const daemon = daemonDouble(page);
+  const { audit, mandates, proposals, approvals } = daemon.client.paths;
+  const containers = [audit, mandates, proposals, approvals];
+  /** The auditor's authorizations in a container's own ACL: modes and scopes. */
+  const auditorRules = async (container: string) => {
+    const response = await daemon.fetch(`${container}.acl`);
+    if (response.status === 404) return [];
+    const dataset = await parseRdf(await response.text(), "text/turtle", {
+      baseIRI: `${container}.acl`,
+    });
+    const iris = (auth: Authorization, predicate: string) =>
+      [
+        ...SetFrom.subjectPredicate(
+          auth,
+          ACL + predicate,
+          NamedNodeAs.string,
+          NamedNodeFrom.string,
+        ),
+      ].sort();
+    return [...new AclResource(dataset, DataFactory).authorizations]
+      .filter((auth) => auth.agent.has(auditor))
+      .map((auth) => ({
+        modes: [...auth.mode].sort(),
+        accessTo: iris(auth, "accessTo"),
+        default: iris(auth, "default"),
+        agents: [...auth.agent],
+      }));
+  };
+  const open = page.getByRole("button", { name: "Share with an auditor", exact: true });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Share your agent's records with an auditor" });
+  await expect(dialog).toContainText(
+    "An auditor you add here can read your agent's activity records, its permissions, the proposals it prepared and your approvals.",
+  );
+  await expect(dialog).toContainText("Removing an auditor removes all of this access.");
+  await expect(dialog).not.toContainText(/WebID|ODRL|RDF/);
+  const bounds = await dialog.boundingBox();
+  expect(bounds?.width).toBeLessThanOrEqual(page.viewportSize()?.width ?? 1280);
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await expect(picker).toBeEnabled();
+  await picker.fill(auditor);
+  await picker.press("Enter");
+  // View access is the only role on offer.
+  await dialog.getByRole("combobox", { name: "New person's role" }).click();
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await page.getByRole("option", { name: "Viewer", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  const row = dialog.getByRole("listitem", { name: auditor, exact: true });
+  await expect(row.getByRole("combobox")).toContainText("Viewer");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  for (const container of containers)
+    expect(await auditorRules(container)).toEqual([
+      { modes: [`${ACL}Read`], accessTo: [container], default: [container], agents: [auditor] },
+    ]);
+  // Nothing else in the agent's storage was shared.
+  expect((await daemon.fetch(`${daemon.client.paths.inbox}.acl`)).status).toBe(404);
+  await agentScreenshot(page, info, "activity-sharing");
+  await row.getByRole("combobox").click();
+  await page.getByRole("option", { name: "Remove access", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  for (const container of containers) expect(await auditorRules(container)).toEqual([]);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
 });
 test("5000 records scroll for two seconds without long tasks", async ({ page }, info) => {
   await page.goto("/dev/agent-activity");

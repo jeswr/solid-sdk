@@ -82,6 +82,8 @@ export interface ShareDialogProps {
   onSaved?: (change: ShareSaveEvent) => void;
   /** The signed-in account's WebID: its row reads "(you)". */
   selfWebId?: string;
+  /** AUTHORED-BY Claude Opus 5.5: narrow the roles offered, e.g. view-only for an auditor. */
+  roles?: readonly ShareRole[];
 }
 /** AUTHORED-BY Claude Opus 5.5: what an `onSaved` notification changed. */
 export interface ShareSaveEvent {
@@ -219,6 +221,7 @@ function SharingContent({
   additionalAction,
   onSaved,
   selfWebId,
+  roles: allowedRoles,
   guard,
   blocked,
 }: ShareDialogProps & { mobile: boolean; guard: SaveGuard; blocked: boolean }) {
@@ -331,7 +334,9 @@ function SharingContent({
   const grantsDisabled = disabled || grants.disabled;
   const warning =
     state?.updateWarning || (state?.warning ? new ShareError(state.warning).message : "");
-  const roles = shareRoleOptions(kind, caps, !!state?.canManage, adapter.supportsCommenter);
+  const roles = shareRoleOptions(kind, caps, !!state?.canManage, adapter.supportsCommenter).filter(
+    (entry) => !allowedRoles || allowedRoles.includes(entry),
+  );
   const generalAllowed = generalAccessOptions(caps).some(
     (option) => option.value === state?.general.mode && !option.disabled,
   );
