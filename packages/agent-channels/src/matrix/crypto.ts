@@ -11,6 +11,7 @@ import { ChannelParseError } from "../errors.js";
 import {
   flushOutgoing,
   MATRIX_OUTGOING_TYPES,
+  MATRIX_TO_DEVICE_TYPES,
   type MatrixOutgoingRequest,
   type MatrixOutgoingType,
 } from "./keys.js";
@@ -104,6 +105,12 @@ export async function createMatrixCrypto(
         // RequestType: KeysUpload 0, KeysQuery 1, KeysClaim 2, ToDevice 3 (index.d.ts 0.6.6).
         const type = MATRIX_OUTGOING_TYPES[request.type as number];
         if (type === undefined) continue;
+        // Other to-device types (verification, secret sharing) are withheld, not failed.
+        if (
+          type === "to-device" &&
+          !MATRIX_TO_DEVICE_TYPES.has((request as ToDeviceRequest).eventType)
+        )
+          continue;
         requests.push({
           // Room-key to-device requests carry an empty ID; the SDK marks them by txnId.
           id: request.id || (request as ToDeviceRequest).txnId,

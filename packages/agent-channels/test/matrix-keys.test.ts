@@ -118,6 +118,8 @@ describe("Matrix key upkeep", () => {
     ["non-JSON body", { ...upload, body: "{" }],
     ["array body", { ...upload, body: "[]" }],
     ["to-device without event type", { ...toDevice, eventType: undefined }],
+    ["to-device verification event", { ...toDevice, eventType: "m.key.verification.request" }],
+    ["to-device secret send", { ...toDevice, eventType: "m.secret.send" }],
     ["to-device without txn", { ...toDevice, txnId: undefined }],
     ["to-device with control txn", { ...toDevice, txnId: "a\u0000" }],
     ["null request", null],
@@ -127,6 +129,18 @@ describe("Matrix key upkeep", () => {
     await expect(r.binding.ingest.list(account, undefined, limits)).rejects.toThrow(/Matrix/);
     expect(r.requests).toHaveLength(2);
     expect(r.tokens.calls).toHaveLength(2);
+  });
+
+  it("maps exactly the allowlisted to-device event types", () => {
+    for (const eventType of [
+      "m.room.encrypted",
+      "m.room_key_request",
+      "m.dummy",
+      "m.room_key.withheld",
+    ])
+      expect(outgoingEndpoint({ ...toDevice, eventType }).path).toBe(
+        `/sendToDevice/${encodeURIComponent(eventType)}/txn%2F1`,
+      );
   });
 
   it("bounds one flush and refuses a non-array request list", async () => {

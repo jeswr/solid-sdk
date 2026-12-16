@@ -291,6 +291,8 @@ function sender(
     userId,
     recipients: new Map([[message.to?.actor as string, roomId]]),
     bridgeRooms: new Map([[roomId, channel]]),
+    // These portals are unencrypted fixtures; the default encrypted pin is tested elsewhere.
+    encryptedRooms: new Set(),
     tokens,
     transport: fake.options,
     verify: verifyMessage,

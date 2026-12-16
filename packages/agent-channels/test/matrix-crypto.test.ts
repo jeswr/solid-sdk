@@ -70,6 +70,7 @@ it("returns only the four allowlisted upkeep requests and reports responses by t
       { id: "c", type: 2, body: "{}" },
       { id: "t", type: 3, body: "{}", eventType: "m.room.encrypted", txnId: "tx" },
       { id: "", type: 3, body: "{}", eventType: "m.room.encrypted", txnId: "tx-room-key" },
+      { id: "v", type: 3, body: "{}", eventType: "m.key.verification.request", txnId: "tx-v" },
       { id: "s", type: 4, body: "{}" },
       { id: "m", type: 5, body: "{}", eventType: "m.room.message", txnId: "tx", roomId },
       { id: "b", type: 6, body: "{}" },

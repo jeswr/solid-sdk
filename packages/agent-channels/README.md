@@ -572,12 +572,18 @@ Limited timelines are never skipped silently. On the first sync (no cursor), a l
 timeline is the baseline: the events it returned are delivered and earlier history is
 not fetched (the descriptor's `historyWindow` is `P0D`). On an incremental sync, a
 limited room is backfilled with `GET /rooms/{id}/messages?dir=b&from=<prev_batch>&to=<since>&limit=100`
-and the same event-type filter, following `end` until a chunk is empty or `end` is
-absent, using only the read grant on the pinned homeserver. `prev_batch` and `end` are
+and the same event-type filter, following `end` until `end` is absent (or repeats the
+`from` token), using only the read grant on the pinned homeserver. As the client-server
+spec says for `/messages`, an empty chunk that still carries `end` does not mean the gap
+is closed, so pagination continues. `prev_batch` and `end` are
 validated as sync tokens. Backfill is bounded at 20 pages per room and by the 512-event
 pending cap (counting the sync timeline). Backfilled events are delivered first, in
 chronological order, deduplicated by `event_id`, and bridge state found in them applies
-in order after the room's state block. A page bound or cap overrun, a malformed token or
+in order after the room's state block. The state block describes the room after the gap,
+so when the gap itself contains a bridge state event, the backfilled events are classified
+from the gap's own bridge state only, and the state block applies before the sync
+timeline; a gap event before that state change is then not labelled bridged by room
+state (its sender's ghost name still counts). A page bound or cap overrun, a malformed token or
 chunk, or any `/messages` failure throws `MatrixRoomError` with `failure: "gap-too-large"`
 (inherited `reason: "bounds-exceeded"`) and the cursor is unchanged. The reader option
 `acceptGap(roomId)` lets an operator skip one room's gap explicitly: only a return value
@@ -597,13 +603,16 @@ metadata before decrypting timelines. It does no network I/O of its own. Its `ou
 returns the machine's pending key-upkeep requests, restricted to keys upload, keys query,
 keys claim and to-device (`MatrixOutgoingRequest`, types `keys-upload`, `keys-query`,
 `keys-claim`, `to-device`); signature uploads, room-message requests and key backups are
-withheld. `markSent(id, type, response)` reports the homeserver's JSON response back.
+withheld. To-device requests are further limited to the event types `m.room.encrypted`,
+`m.room_key_request`, `m.dummy` and `m.room_key.withheld`; others (for example
+verification or secret-sharing messages) are withheld by `outgoing()` and refused by the
+endpoint mapping. `markSent(id, type, response)` reports the homeserver's JSON response back.
 After every `receiveSync` (the main sync and the crypto-only sync that retries a blocked
 decrypt), the reader sends up to 64 of those requests in order through the pinned
 homeserver with the read grant: `POST /keys/upload`, `POST /keys/query`,
 `POST /keys/claim` and `PUT /sendToDevice/{eventType}/{txnId}`. No other endpoint is
 reachable from this path. A request with another type, an invalid ID, transaction ID or
-event type, or a body that is not a bounded JSON object refuses before any credential is
+a missing or non-allowlisted event type, or a body that is not a bounded JSON object refuses before any credential is
 requested. A failed request or a non-JSON response fails the poll without advancing the
 cursor and leaves that request unmarked, so the machine offers it again next poll.
 The host owns machine shutdown and serialization of that device's sync loop; a reader
@@ -627,7 +636,7 @@ no agent identity or authority. `MATRIX_CONTENT` retains its exported constant n
 but now advertises the brief's `matrix-event/0.1` carriage ID.
 
 `./matrix/send` exports `createMatrixSend({ account, homeserver, userId, recipients,
-bridgeRooms?, tokens, verify, verifyApproval, eventIdFor?, crypto?, footer?, now?, transport? })`.
+bridgeRooms?, encryptedRooms?, tokens, verify, verifyApproval, eventIdFor?, crypto?, footer?, now?, transport? })`.
 `recipients` pins actors to rooms. The exact approved JSON wire contains the room ID,
 `txnId` equal to the signed proposal ID, and deterministic `m.text` content with the
 required footer and (for native Matrix rooms) `org.jeswr.agent.envelope`. The room,
@@ -646,10 +655,19 @@ grant reads the room. Unreadable or malformed state refuses. A room without
 `m.room.encryption` gets the reviewed content as plaintext
 `PUT /rooms/{id}/send/m.room.message/{proposalId}`, exactly as before.
 
+`encryptedRooms` pins rooms that must be encrypted, so a homeserver cannot downgrade
+them by leaving `m.room.encryption` out of the state it returns: a pinned room whose
+state lacks that event refuses before any key or message request, with or without a
+crypto adapter. It defaults to every `bridgeRooms` room (bridge portals must be
+encrypted); an explicit set, including an empty one, replaces that default. A room this
+binding has once seen encrypted stays pinned for the binding's lifetime.
+
 A room with `m.room.encryption` (any state key) is never sent plaintext. Without a
 `crypto` adapter it refuses. With one, the algorithm must be `m.megolm.v1.aes-sha2`,
 the sender must be a joined member, and the room may have at most 512 joined members,
-all valid user IDs; otherwise it refuses before any key request. The binding then calls
+all valid user IDs; otherwise it refuses before any key request. `verifyApproval` must
+then return `true` before any key request, since claims spend recipients' one-time keys
+and a room key reaches their devices. The binding then calls
 `crypto.shareRoomKey(roomId, joinedMembers, send)`, which tracks the members, sends the
 key query, claims one-time keys for missing Olm sessions and sends the Megolm room key
 to their devices (`POST /keys/upload|query|claim`, `PUT /sendToDevice/...`, the same
@@ -660,7 +678,7 @@ reviewed content with `crypto.encrypt(roomId, "m.room.message", content)` and se
 Megolm envelope may leave: the result must have algorithm `m.megolm.v1.aes-sha2`, a
 base64 `ciphertext` and no keys beyond `algorithm`, `ciphertext`, `sender_key`,
 `device_id` and `session_id`, or the send refuses. `verifyApproval` and expiry are
-checked before that final request, as for plaintext. The approved wire stays the
+checked again before that final request, as for plaintext. The approved wire stays the
 plaintext content, so review, digest and validation are unchanged. Failures in key
 sharing or encryption happen before dispatch (`SendNotDispatchedError`); a retry
 re-encrypts under the same transaction ID, which the homeserver deduplicates.

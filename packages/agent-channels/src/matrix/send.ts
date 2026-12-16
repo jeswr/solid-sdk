@@ -44,6 +44,13 @@ export interface MatrixSendOptions {
   readonly recipients: ReadonlyMap<string, string>;
   /** Trusted room -> bridge pins for deterministic footer-only rendering. */
   readonly bridgeRooms?: ReadonlyMap<string, MatrixBridgeChannel>;
+  /**
+   * Trusted rooms that must be encrypted: a send refuses unless the room's state carries
+   * `m.room.encryption`, so a homeserver cannot downgrade them to plaintext by omitting it.
+   * Default: every `bridgeRooms` room (bridge portals must be encrypted). An explicit set
+   * replaces the default. Rooms this binding has already encrypted for stay pinned.
+   */
+  readonly encryptedRooms?: ReadonlySet<string>;
   readonly tokens: TokenProvider;
   readonly transport?: OriginFetchOptions;
   readonly footer?: string;
@@ -88,6 +95,8 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
     identifier(room, "!");
     bridgeChannel(channel);
   }
+  const encryptedRooms = new Set(options.encryptedRooms ?? bridgeRooms.keys());
+  for (const room of encryptedRooms) identifier(room, "!");
   const carriageFor = (room: string) => {
     const bridge = bridgeRooms.get(room);
     return bridge === undefined ? MATRIX_CONTENT : matrixBridgeProfile(bridge);
@@ -106,6 +115,12 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
       Date.parse(message.expiresAt) <= at
     )
       throw new ChannelParseError("Matrix message is expired or not yet valid");
+  }
+  async function approved(snapshot: Wire, message: RenderableProposal["message"]) {
+    current(message);
+    if (typeof verifyApproval !== "function" || (await verifyApproval(snapshot, account)) !== true)
+      throw new ProviderRejectedError("current mandate and owner approval required");
+    current(message);
   }
   async function render(
     proposal: RenderableProposal,
@@ -244,6 +259,9 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
           if (event.type === "m.room.member" && eventContent.membership === "join")
             members.add(event.state_key);
         }
+        // Encryption is sticky: a pinned room whose state omits m.room.encryption refuses.
+        if (encryption === undefined && encryptedRooms.has(roomId))
+          throw new ProviderRejectedError("Matrix room is pinned encrypted but its state is not");
         if (encryption !== undefined && !crypto)
           throw new ProviderRejectedError(
             "Matrix plaintext send requires a confirmed unencrypted room",
@@ -261,6 +279,9 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
           if (!members.has(userId) || members.size > MAX_MEMBERS)
             throw new ProviderRejectedError("Matrix encrypted room membership is unusable");
           for (const member of members) identifier(member, "@");
+          encryptedRooms.add(roomId);
+          // No key request (which spends recipients' one-time keys) before approval.
+          await approved(snapshot, proposal.message);
           // Room keys go to the joined members' devices (keys query, claim, to-device)
           // under the executor's send grant. None of these requests carries the message.
           await crypto.shareRoomKey(roomId, [...members], (request) =>
@@ -279,15 +300,7 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
           io.tokens,
           "send",
           body,
-          async () => {
-            current(proposal.message);
-            if (
-              typeof verifyApproval !== "function" ||
-              (await verifyApproval(snapshot, account)) !== true
-            )
-              throw new ProviderRejectedError("current mandate and owner approval required");
-            current(proposal.message);
-          },
+          () => approved(snapshot, proposal.message),
           () => {
             current(proposal.message);
             io.assertAuthority();

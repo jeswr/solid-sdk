@@ -21,6 +21,16 @@ export interface MatrixOutgoingRequest {
   readonly eventType?: string;
   readonly txnId?: string;
 }
+/**
+ * To-device event types the key upkeep and room-key sharing need: Olm-encrypted payloads
+ * (room keys, forwarded keys), key requests, session-repair dummies and withheld notices.
+ */
+export const MATRIX_TO_DEVICE_TYPES: ReadonlySet<string> = new Set([
+  "m.room.encrypted",
+  "m.room_key_request",
+  "m.dummy",
+  "m.room_key.withheld",
+]);
 /** Requests handled per flush; the machine keeps the rest queued for the next one. */
 export const MATRIX_OUTGOING_CAP = 64;
 
@@ -48,6 +58,8 @@ export function outgoingEndpoint(request: MatrixOutgoingRequest): {
     case "keys-claim":
       return { path: "/keys/claim", method: "POST", body };
     case "to-device":
+      if (!MATRIX_TO_DEVICE_TYPES.has(value.eventType as string))
+        throw new ChannelParseError("Matrix to-device event type is not allowlisted");
       return {
         path: `/sendToDevice/${encodeURIComponent(token(value.eventType, "to-device event type"))}/${encodeURIComponent(token(value.txnId, "to-device transaction ID"))}`,
         method: "PUT",

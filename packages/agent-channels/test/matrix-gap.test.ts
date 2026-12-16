@@ -50,7 +50,7 @@ describe("Matrix limited timelines", () => {
       limited([event("$four"), event("$five")]),
       page([event("$four"), event("$three"), event("$two")], "p2"),
       page([event("$one")], "p3"),
-      page([], "p4"),
+      page([], null),
     ]);
     const result = await r.binding.ingest.list(account, cursor(), limits);
     expect(ids(result.items)).toEqual(["$one", "$two", "$three", "$four", "$five"]);
@@ -156,7 +156,7 @@ describe("Matrix limited timelines", () => {
       full("c"),
       full("d"),
       full("e"),
-      page([]),
+      page([], null),
     ]);
     const all = await exact.binding.ingest.list(account, cursor(), {
       maxItems: 1,
@@ -253,5 +253,78 @@ describe("Matrix limited timelines", () => {
         failure: "gap-too-large",
       });
     }
+  });
+
+  it("keeps paginating past an empty chunk that still carries end (spec: only an absent end stops)", async () => {
+    const r = reader([
+      direct,
+      limited([event("$three")]),
+      page([], "p2"),
+      page([event("$two"), event("$one")], "p3"),
+      page([], null),
+    ]);
+    const result = await r.binding.ingest.list(account, cursor(), limits);
+    expect(ids(result.items)).toEqual(["$one", "$two", "$three"]);
+    expect(messages(r).map((request) => request.url.searchParams.get("from"))).toEqual([
+      "p1",
+      "p2",
+      "p3",
+    ]);
+  });
+
+  it("stops when end repeats from instead of requesting the same page again", async () => {
+    const r = reader([direct, limited([event("$two")]), page([event("$one")], "p1")]);
+    const result = await r.binding.ingest.list(account, cursor(), limits);
+    expect(ids(result.items)).toEqual(["$one", "$two"]);
+    expect(messages(r)).toHaveLength(1);
+  });
+
+  it("does not classify gap events with post-gap bridge state when the gap changes it", async () => {
+    const bridge = {
+      type: "m.bridge",
+      state_key: "signal",
+      content: { protocol: { id: "signal" } },
+      event_id: "$bridge",
+    };
+    const peer = (id: string) => ({ ...event(id), sender: "@peer:example.org" });
+    const r = reader([
+      direct,
+      sync([], {
+        rooms: {
+          join: {
+            [roomId]: {
+              state: { events: [bridge] },
+              timeline: { events: [peer("$after")], limited: true, prev_batch: "p1" },
+            },
+          },
+        },
+      }),
+      page([peer("$bridged"), bridge, peer("$before")], null),
+    ]);
+    const result = await r.binding.ingest.list(account, cursor(), limits);
+    expect(ids(result.items)).toEqual(["$before", "$bridged", "$after"]);
+    const channels = result.items.map((item) => r.binding.ingest.parse(item).channel);
+    expect(channels).toEqual(["matrix", "signal", "signal"]);
+
+    // Without a bridge change in the gap, the state block still applies to the gap.
+    const steady = reader([
+      direct,
+      sync([], {
+        rooms: {
+          join: {
+            [roomId]: {
+              state: { events: [bridge] },
+              timeline: { events: [peer("$after")], limited: true, prev_batch: "p1" },
+            },
+          },
+        },
+      }),
+      page([peer("$before")], null),
+    ]);
+    const steadyResult = await steady.binding.ingest.list(account, cursor(), limits);
+    expect(steadyResult.items.map((item) => steady.binding.ingest.parse(item).channel)).toEqual([
+      "signal",
+      "signal",
+    ]);
   });
 });

@@ -131,7 +131,8 @@ describe("Matrix encrypted sends", () => {
     expect(s.crypto.markSent).toHaveBeenCalledWith("share-1", "to-device", "{}");
     expect(s.tokens.calls.every((c) => c.access === "send")).toBe(true);
     expect(s.verifyApproval).toHaveBeenCalledWith(wire, account);
-    expect(s.verifyApproval).toHaveBeenCalledTimes(2);
+    // Once before any key request and once before the send, per attempt.
+    expect(s.verifyApproval).toHaveBeenCalledTimes(4);
     // The reviewed wire is unchanged plaintext; only its ciphertext left.
     expect(JSON.parse(wire.bytes).content).toEqual(content);
     assertNoPlaintext(s, content);
@@ -198,7 +199,8 @@ describe("Matrix encrypted sends", () => {
     expect(s.requests.some((r) => r.url.pathname.includes("/rooms/") && r.method === "PUT")).toBe(
       false,
     );
-    expect(s.verifyApproval).not.toHaveBeenCalled();
+    // Only the pre-key-request approval ran; the dispatch check was never reached.
+    expect(s.verifyApproval).toHaveBeenCalledTimes(1);
     assertNoPlaintext(s, JSON.parse(wire.bytes).content);
   });
 
@@ -258,6 +260,60 @@ describe("Matrix encrypted sends", () => {
       t.send.transmit(await t.send.render(signed(), MATRIX_CONTENT), live(t)),
     ).rejects.toThrow("expired");
     expect(t.requests).toHaveLength(1);
+  });
+
+  it("never sends plaintext to a pinned encrypted room whose state omits m.room.encryption", async () => {
+    const unencrypted = [member(userId), member(peer)];
+    for (const patch of [
+      { encryptedRooms: new Set([roomId]) },
+      { encryptedRooms: new Set([roomId]), crypto: undefined },
+    ]) {
+      const s = sender([unencrypted], patch);
+      const wire = await s.send.render(signed(), MATRIX_CONTENT);
+      await expect(s.send.transmit(wire, live(s))).rejects.toThrow("pinned encrypted");
+      expect(s.requests).toHaveLength(1);
+      expect(s.requests.some((r) => r.url.pathname.includes("/send/"))).toBe(false);
+      expect(s.crypto.shareRoomKey).not.toHaveBeenCalled();
+      expect(s.verifyApproval).not.toHaveBeenCalled();
+    }
+    expect(() => sender([], { encryptedRooms: new Set(["bad"]) })).toThrow();
+  });
+
+  it("pins bridge portals encrypted by default, and an explicit set replaces that default", async () => {
+    const bridgeRooms = new Map([[roomId, "signal" as const]]);
+    const portal = [member(userId), member(peer), bridgeState("signal")];
+    const s = sender([portal], { bridgeRooms });
+    const wire = await s.send.render(signed(), CARRIAGE_PROFILES.signal);
+    await expect(s.send.transmit(wire, live(s))).rejects.toThrow("pinned encrypted");
+    expect(s.requests).toHaveLength(1);
+    const opted = sender([portal, { event_id: "$sent" }], {
+      bridgeRooms,
+      encryptedRooms: new Set(),
+    });
+    expect(
+      await opted.send.transmit(
+        await opted.send.render(signed(), CARRIAGE_PROFILES.signal),
+        live(opted),
+      ),
+    ).toMatchObject({ outcome: "accepted" });
+  });
+
+  it("keeps a room pinned once it has encrypted for it, refusing a later downgrade", async () => {
+    const s = sender([encryptedRoom(), {}, { event_id: "$sent" }, [member(userId), member(peer)]]);
+    const wire = await s.send.render(signed(), MATRIX_CONTENT);
+    expect(await s.send.transmit(wire, live(s))).toMatchObject({ outcome: "accepted" });
+    await expect(s.send.transmit(wire, live(s))).rejects.toThrow("pinned encrypted");
+    expect(s.requests.filter((r) => r.url.pathname.includes("/send/m.room.message/"))).toEqual([]);
+  });
+
+  it("sends no key request before the approval check passes", async () => {
+    const s = sender([encryptedRoom()]);
+    s.verifyApproval.mockResolvedValue(false);
+    const wire = await s.send.render(signed(), MATRIX_CONTENT);
+    await expect(s.send.transmit(wire, live(s))).rejects.toThrow("approval");
+    expect(s.requests).toHaveLength(1);
+    expect(s.crypto.shareRoomKey).not.toHaveBeenCalled();
+    expect(s.crypto.encrypt).not.toHaveBeenCalled();
   });
 
   it("describes encrypted sends honestly", () => {

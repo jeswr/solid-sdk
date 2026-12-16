@@ -220,8 +220,8 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
     sendOutgoing(rest, request, account, tokens, "read");
   /**
    * Recover the events a limited incremental timeline omitted: `/messages` backwards from
-   * the timeline's `prev_batch` to the previous sync token, following `end` until the chunk
-   * is empty or `end` is absent. Bounded by pages and by the remaining pending budget; any
+   * the timeline's `prev_batch` to the previous sync token, following `end` until `end` is
+   * absent (or repeats `from`); an empty chunk with a new `end` continues. Bounded by pages and by the remaining pending budget; any
    * failure throws. Returns the events in chronological order.
    */
   async function backfill(roomId: string, prevBatch: unknown, since: string, budget: number) {
@@ -247,8 +247,12 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
       if (!Array.isArray(chunk) || chunk.length > BACKFILL_PAGE_SIZE) throw new Error();
       for (const value of chunk) collected.push(record(value));
       if (collected.length > budget) throw new Error();
-      if (!chunk.length || body.end === undefined) return collected.reverse();
-      from = syncToken(body.end);
+      // Spec (GET /messages): an empty chunk does not mean no more events; only an absent
+      // `end` does. An `end` equal to `from` would repeat the same page, so it ends too.
+      if (body.end === undefined) return collected.reverse();
+      const end = syncToken(body.end);
+      if (end === from) return collected.reverse();
+      from = end;
     }
     throw new Error();
   }
@@ -385,15 +389,20 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
                 }
                 const stateEvents = record(room.state ?? {}).events ?? [];
                 if (!Array.isArray(stateEvents)) throw new Error();
-                stateEvents.forEach(updateBridge);
+                // The state block describes the room at the start of the sync timeline, after
+                // the gap. When the gap itself changes bridge state, that block is not the
+                // state its earlier events saw: classify the gap from its own state changes
+                // only, then apply the block before the sync timeline.
+                const gapChangesBridge = gap.some((value) =>
+                  MATRIX_BRIDGE_STATE.includes(record(value).type as string),
+                );
                 const seen = new Set<string>();
-                // Backfilled events precede the sync timeline; both apply bridge state in order.
-                for (const value of [...gap, ...events]) {
+                function take(value: unknown) {
                   const event = record(value);
-                  if (updateBridge(event)) continue;
+                  if (updateBridge(event)) return;
                   const id = identifier(event.event_id, "$");
                   if (event.room_id !== undefined && event.room_id !== roomId) throw new Error();
-                  if (seen.has(id)) continue;
+                  if (seen.has(id)) return;
                   seen.add(id);
                   const bridge = hasCleartextCarrier(event)
                     ? undefined
@@ -401,6 +410,11 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
                   if (bridge !== undefined) bridges[id] = bridge;
                   pending.push({ ...event, room_id: roomId });
                 }
+                // Backfilled events precede the sync timeline; both apply bridge state in order.
+                if (!gapChangesBridge) stateEvents.forEach(updateBridge);
+                gap.forEach(take);
+                if (gapChangesBridge) stateEvents.forEach(updateBridge);
+                events.forEach(take);
               } catch {
                 throw new MatrixRoomError(roomId);
               }
