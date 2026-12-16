@@ -11,6 +11,8 @@
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
 
+The [trust roots draft](21-trust-roots.md) proposes a revision to key discovery.
+
 **Question: what names a party, and how is its key found?**
 
 ## What this layer decides
