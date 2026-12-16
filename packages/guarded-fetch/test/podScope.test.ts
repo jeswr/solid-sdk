@@ -13,6 +13,7 @@ import {
   assertWithinPodScope,
   createPodScopedFetch,
   isContainerUrl,
+  isWithinPodRoot,
   isWithinPodScope,
   normalizePodBase,
   PodScopeError,
@@ -392,6 +393,58 @@ describe("isWithinPodScope / podScopedUrl", () => {
   it("podScopedUrl threads allowRoot through", () => {
     expect(podScopedUrl(BASE, BASE)).toBe(BASE);
     expect(podScopedUrl(BASE, BASE, { allowRoot: false })).toBeUndefined();
+  });
+});
+
+describe("isWithinPodRoot (strict, absolute addresses from pod data)", () => {
+  const PodRoot = "https://alice.pod.example/pod/";
+
+  it("accepts the root and absolute addresses under it", () => {
+    expect(isWithinPodRoot(PodRoot, PodRoot)).toBe(true);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}health/record.ttl`)).toBe(true);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}music/`)).toBe(true);
+    // A slashless root is normalised; the candidate is what must be exact.
+    expect(isWithinPodRoot("https://alice.pod.example/pod", `${PodRoot}x`)).toBe(true);
+  });
+
+  it("refuses a relative reference instead of resolving it against the root", () => {
+    expect(isWithinPodRoot(PodRoot, "health/record.ttl")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "/pod/health/record.ttl")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, undefined as unknown as string)).toBe(false);
+  });
+
+  it("refuses scheme-only and scheme-relative spellings that reach another host", () => {
+    expect(isWithinPodRoot(PodRoot, "https:other.example/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "https:/other.example/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "//other.example/pod/x")).toBe(false);
+    expect(isWithinPodRoot("https://alice.pod.example/", "https:other.example/x")).toBe(false);
+  });
+
+  it("refuses the root written without its trailing slash", () => {
+    expect(isWithinPodRoot(PodRoot, "https://alice.pod.example/pod")).toBe(false);
+  });
+
+  it("refuses a percent-encoded dot or delimiter left in the path", () => {
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}%2e%2e%2fsecret`)).toBe(false);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}a%2E/b`)).toBe(false);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}.%2e/x`)).toBe(false);
+  });
+
+  it("refuses other origins, siblings, traversal, credentials and non-http schemes", () => {
+    expect(isWithinPodRoot(PodRoot, "https://evil.example/pod/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "http://alice.pod.example/pod/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "https://alice.pod.example:8443/pod/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "https://alice.pod.example/podfoo/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}../other/x`)).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "https://u:p@alice.pod.example/pod/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "file:///pod/x")).toBe(false);
+  });
+
+  it("fails closed on an invalid root and honours allowRoot", () => {
+    expect(isWithinPodRoot("not a url", "https://h/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, PodRoot, { allowRoot: false })).toBe(false);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}x`, { allowRoot: false })).toBe(true);
   });
 });
 

@@ -28,10 +28,10 @@
 
 import {
   freshRdf,
+  isWithinPodRoot,
   normalizePodBase,
   PHOTOGRAPH_CLASS,
   PHOTOS_SLUG,
-  podScopedUrl,
   TypeIndexDataset,
   typeIndexLinks,
 } from "@jeswr/pod-photos";
@@ -51,25 +51,14 @@ export interface PhotosRoot {
 }
 
 /**
- * True when `url` is `root` or below it. The decision is guarded-fetch's `podScopedUrl` (same
- * HTTP(S) origin, path prefix on a segment boundary after dot segments are resolved, no
- * credentials, no percent-encoded separator a server might decode). Two refusals are kept on
- * top of it, because a registered container is an absolute, slash-terminated address: a
- * relative reference, and the root written without its trailing slash.
+ * True when `url` is `root` or below it. The decision is
+ * guarded-fetch's `isWithinPodRoot`, the suite's one strict pod-root check for an absolute
+ * address read from pod data: same HTTP(S) origin, path prefix on a segment boundary after dot
+ * segments are resolved, no credentials, no percent-encoded separator or dot, no relative
+ * reference, no slashless root, and the address parsed alone must be the address checked.
  */
 export function isInsidePodRoot(url: string, root: string): boolean {
-  const scoped = URL.canParse(url) ? podScopedUrl(root, url) : undefined;
-  if (scoped === undefined) return false;
-  // `https:other.example/x` parses alone as another host but resolves against the root as a
-  // relative path. The address callers go on to use is the one parsed alone, so it must be the
-  // address that was checked.
-  const given = new URL(url);
-  const { origin, pathname } = new URL(scoped);
-  return (
-    given.origin === origin &&
-    given.pathname === pathname &&
-    pathname.startsWith(new URL(asContainer(root)).pathname)
-  );
+  return isWithinPodRoot(root, url);
 }
 
 /** Ensure a container URL ends in a single trailing slash. */

@@ -106,7 +106,10 @@ requests. The Node entry forwards this option to its inner destination guard.
 - Node.js DNS pinning: `createNodeGuardedFetch`, `nodeGuardedFetch`,
   `createPinningDispatcher`.
 - Pod boundaries: `assertWithinPodScope`, `isWithinPodScope`, `podScopedUrl`,
-  `createPodScopedFetch`.
+  `createPodScopedFetch`, and `isWithinPodRoot(podRoot, url)`, the strict check for an
+  absolute address read from pod data (a Type-Index registration) that is used as given:
+  it also refuses relative references, the root without its trailing slash, and a
+  percent-encoded dot in the path.
   A candidate that names a different URL with and without the base, such as the
   scheme-only spelling `https:evil.example/x` (a path under the base, but another host to
   `fetch`), is refused. Use the returned canonical string as the request target.
