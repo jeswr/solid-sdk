@@ -272,7 +272,7 @@ describe("bidi isolation of interpolated values", () => {
     expect(formatMessage("Account: {name}", { name: "Ada Lovelace" })).toBe(
       "Account: Ada Lovelace",
     );
-    expect(formatMessage("{n} items", { n: 3 }, "ar")).toBe("3 items");
+    expect(formatMessage("{n} items", { n: 3 })).toBe("3 items");
     expect(formatMessage("{name}", { name: "- /" }, "ar")).toBe("- /");
     expect(formatMessage("{name}", { name: "1234 -" })).toBe("1234 -");
     expect(formatMessage("{name}", { name: "日本" }, "ja")).toBe("日本");
@@ -284,6 +284,11 @@ describe("bidi isolation of interpolated values", () => {
     expect(formatMessage("{host}", { host: "10.0.0.1 8080" }, "ar")).toBe(
       `${Fsi}10.0.0.1 8080${Pdi}`,
     );
+  });
+  it("isolates numeric parameters in a right-to-left locale, where a sign or decimal can reorder", () => {
+    expect(formatMessage("{n} items", { n: 3 }, "ar")).toBe(`${Fsi}3${Pdi} items`);
+    expect(formatMessage("الرصيد {n}", { n: -5.5 }, "ar")).toBe(`الرصيد ${Fsi}-5.5${Pdi}`);
+    expect(formatMessage("Balance {n}", { n: -5.5 })).toBe("Balance -5.5");
   });
   it("isolates right-to-left values in a right-to-left locale too, and scripts not listed by name", () => {
     expect(formatMessage("{name}", { name: "مريم" }, "ar")).toBe(`${Fsi}مريم${Pdi}`);

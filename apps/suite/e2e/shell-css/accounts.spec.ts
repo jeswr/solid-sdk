@@ -190,9 +190,8 @@ test("scenario 5: sequential sign-ins isolate Drive and Home", async ({ page }) 
   }
 });
 
-// Written for the multi-account SolidBackend (SH-03) but not yet run: in the lane container
-// `next dev` was OOM-killed while warming routes. Enable after a passing local CSS run.
-test.fixme("scenario 5: switch Alice/Bob with isolated data and keep Bob signed in when Alice signs out", async ({
+// The multi-account SolidBackend (SH-03): both sessions live side by side in one tab.
+test("scenario 5: switch Alice/Bob with isolated data and keep Bob signed in when Alice signs out", async ({
   page,
 }) => {
   // Two OIDC logins, several account-scoped reloads and axe checks.
@@ -233,6 +232,10 @@ test.fixme("scenario 5: switch Alice/Bob with isolated data and keep Bob signed 
   }
 });
 
+// Runs up to Bob's first view of the deep link (16 Dec 2026, local CSS): Alice's view and the
+// share pass, and Bob's own DPoP client reads the file, but the suite's Drive shows Bob "Can't
+// open this folder" with "Sign in again to continue". Enable once the suite reads a folder
+// shared from another pod with the second account's session.
 test.fixme("scenario 5: switching to Bob preserves Alice's shared-folder deep link", async ({
   page,
 }) => {
@@ -265,15 +268,18 @@ test.fixme("scenario 5: switching to Bob preserves Alice's shared-folder deep li
       .getByRole("toolbar", { name: "Selection actions", exact: true })
       .getByRole("button", { name: "Share", exact: true })
       .click();
-    const dialog = page.getByRole("dialog", { name: `Share “${folderName}”`, exact: true });
-    await dialog
-      .getByRole("combobox", { name: "Add people", exact: true })
-      .fill(cssAccount("bob").webId);
-    await dialog.getByRole("button", { name: "Add person", exact: true }).click();
-    await dialog.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `Share ${folderName}`, exact: true });
+    const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+    await picker.fill(cssAccount("bob").webId);
+    await picker.press("Enter");
+    // Viewer is the new person's default role.
     await expect(
-      dialog.getByLabel(`Role for ${cssAccount("bob").webId}`, { exact: true }),
-    ).toBeEnabled();
+      dialog.getByRole("combobox", { name: "New person's role", exact: true }),
+    ).toContainText("Viewer");
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    const bobRow = dialog.getByRole("listitem", { name: cssAccount("bob").webId, exact: true });
+    await expect(bobRow.getByRole("combobox")).toContainText("Viewer");
+    await expect(bobRow.getByRole("combobox")).toBeEnabled();
     await dialog.getByRole("button", { name: "Done", exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect

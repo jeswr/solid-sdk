@@ -23,7 +23,7 @@ import type { IssueStatusRef } from "@/lib/workflow-editor";
 
 // The component imports Repository (the pod write path) and `toast`. Neither is hit
 // by this test (no save is triggered, no toast is asserted), but Repository pulls in
-// the RDF/pod stack on import, so it is mocked to a no-op constructor. `sonner`'s
+// the RDF/pod stack on import, so it is mocked to a no-op constructor. suite-ui's
 // toast is also stubbed so the import resolves without a real toaster mounted.
 // Hoisted so the (hoisted) vi.mock factories below can reference these mocks.
 // `workflowStrict` backs the partial-failure recovery's strict fresh re-read of the
@@ -39,7 +39,10 @@ vi.mock("@/lib/repository", () => ({
     workflowStrict = workflowStrict;
   },
 }));
-vi.mock("sonner", () => ({ toast }));
+vi.mock("@jeswr/suite-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@jeswr/suite-ui")>()),
+  toast,
+}));
 
 import { WorkflowEditorSection } from "@/components/workflow-editor-section";
 

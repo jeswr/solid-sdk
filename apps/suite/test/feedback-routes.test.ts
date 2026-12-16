@@ -5,6 +5,7 @@ import { signReceipt } from "../src/feedback/receipts";
 import { createLimiter } from "../src/feedback/security";
 import { createFeedbackHandlers } from "../src/feedback/server";
 import { validateSubmission } from "../src/feedback/validation";
+import { webm } from "./feedback-audio-fixtures";
 
 const complete = vi.hoisted(() => vi.fn());
 vi.mock("@anthropic-ai/sdk", () => ({
@@ -159,7 +160,6 @@ const submission = validateSubmission({
 });
 const submissionId = "11111111-1111-4111-8111-111111111111";
 const otherId = "22222222-2222-4222-8222-222222222222";
-const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0]);
 const receipt = () =>
   signReceipt({ submissionId, sha: "a".repeat(40), size: webm.length, ext: "webm" }, env);
 const audioRequest = (bytes = webm, mime = "audio/webm", origin = "https://suite.test") =>

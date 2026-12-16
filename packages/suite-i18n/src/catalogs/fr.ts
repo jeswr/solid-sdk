@@ -165,6 +165,7 @@ export const fr = {
     automatic: "Suivre la langue du navigateur",
     saved: "Enregistré",
     visitOnly: "Les modifications sont conservées pour cette visite seulement",
+    legacyReview: "Vérifier votre plan d’héritage",
   },
   appearance: {
     theme: "Thème",
@@ -248,6 +249,11 @@ export const fr = {
     earlier: "Plus tôt",
     unread: "{count, plural, one {Notifications, # non lue} other {Notifications, # non lues}}",
     "new": "{count, plural, one {# nouvelle notification} other {# nouvelles notifications}}",
+    summary: "Résumé",
+    yourAgent: "Votre agent",
+    omitted:
+      "{count, plural, one {# autre notification dans le panneau} other {# autres notifications dans le panneau}}",
+    summaryMarkAll: "Tout marquer comme lu",
   },
   navigation: {
     apps: "Applications",
@@ -285,6 +291,17 @@ export const fr = {
   startup: {
     title: "Mise à jour nécessaire",
     body: "Il manque à la vue web de cet appareil des fonctions dont Solid Suite a besoin pour sécuriser votre connexion. Mettez à jour le système (et, sur Android, Android System WebView), puis rouvrez l'application.",
+    signInAgain: "Reconnectez-vous pour continuer",
+  },
+  shortcuts: {
+    title: "Raccourcis clavier",
+    description:
+      "Les raccourcis sont suspendus pendant la saisie. Les raccourcis de commande fonctionnent partout.",
+    find: "Rechercher un raccourci",
+    action: "Action",
+    keys: "Touches",
+    empty: "Aucun raccourci correspondant",
+    characterKeys: "Utiliser les raccourcis à une touche (comme / et g puis d)",
   },
   common: {
     loading: "Chargement…",

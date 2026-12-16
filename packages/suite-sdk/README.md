@@ -156,6 +156,10 @@ prompt once. A later browser event can enable installation again after dismissal
 Capture survives Settings navigation, and root listeners are reference counted and cleaned
 up after the last provider unmounts. SSR has a stable unavailable snapshot and no browser I/O.
 `createInstallPromptStore()` creates an isolated store, accepted by `useInstallPrompt(store)`.
+The browser can fire `beforeinstallprompt` before the app hydrates. Render the constant
+`INSTALL_PROMPT_BOOT_SCRIPT` (from `@jeswr/suite-sdk/pwa-boot`, which a server layout can import) as an inline script in the document head: it holds that event under
+`window[EARLY_INSTALL_PROMPT_KEY]` until the first `start(window)` takes it over and removes the
+script's listeners. A Content-Security-Policy must allow the script by its hash.
 
 ## Accounts (`SDK-APP-02`)
 

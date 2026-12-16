@@ -22,9 +22,12 @@ vi.mock("@/components/person", () => ({
   PersonAvatar: () => null,
   PersonName: ({ webId }: { webId: string }) => <span>{webId}</span>,
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("@jeswr/suite-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@jeswr/suite-ui")>()),
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
 
-import { toast } from "sonner";
+import { toast } from "@jeswr/suite-ui";
 import { ShareDialog } from "@/components/share-dialog";
 import { PartialSharingError } from "@/lib/sharing";
 

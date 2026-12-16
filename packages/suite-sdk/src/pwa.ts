@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { useSyncExternalStore } from "react";
+import { EARLY_INSTALL_PROMPT_KEY } from "./pwa-boot.js";
+
+export { EARLY_INSTALL_PROMPT_KEY, INSTALL_PROMPT_BOOT_SCRIPT } from "./pwa-boot.js";
 
 export type InstallOutcome = "accepted" | "dismissed";
 export type InstallStatus = "unavailable" | "available" | "prompting" | "ios" | "installed";
@@ -12,6 +15,10 @@ interface InstallPromptEvent extends Event {
   readonly userChoice: Promise<{ outcome: InstallOutcome }>;
 }
 const serverSnapshot: InstallSnapshot = { status: "unavailable" };
+
+interface EarlyInstallPrompt {
+  take(): Event | null;
+}
 
 /** Subscribe to a media query list on browsers with either API; returns the unsubscribe. */
 function watchMediaQuery(list: MediaQueryList, listener: () => void): () => void {
@@ -76,6 +83,12 @@ export function createInstallPromptStore() {
         };
         target.addEventListener("beforeinstallprompt", capture);
         target.addEventListener("appinstalled", installed);
+        // A prompt held by the head script before hydration; taking it stops that script listening.
+        const holder = target as unknown as Record<string, EarlyInstallPrompt | undefined>;
+        const early = holder[EARLY_INSTALL_PROMPT_KEY];
+        delete holder[EARLY_INSTALL_PROMPT_KEY];
+        const held = typeof early?.take === "function" ? early.take() : null;
+        if (held) capture(held);
         // Safari before 14 has only the deprecated addListener; never let an optional feature throw.
         const stopWatching = watchMediaQuery(displayMode, modeChanged);
         modeChanged();

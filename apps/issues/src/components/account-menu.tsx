@@ -16,8 +16,8 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  toast,
 } from "@jeswr/suite-ui";
-import { toast } from "sonner";
 
 /** Initials from a display name, for the avatar fallback. */
 export function initials(name: string): string {

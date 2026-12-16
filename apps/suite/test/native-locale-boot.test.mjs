@@ -36,7 +36,11 @@ it("serves the root layout's language script from one hashed static file on nati
     expect(layout).toContain(`const LOCALE_BOOT_SRC = "/${file}";`);
     expect(layout).toContain("<script src={LOCALE_BOOT_SRC} />");
     expect(layout).not.toContain("LOCALE_BOOT_SCRIPT");
-    expect(layout).not.toContain("dangerouslySetInnerHTML");
+    expect(layout).not.toContain("dangerouslySetInnerHTML={LOCALE_BOOT}");
+    // The install-prompt holder is the only other inline script, and only the web build renders it.
+    expect(layout).toContain(
+      "{native ? null : (\n          // biome-ignore lint/security/noDangerouslySetInnerHtml",
+    );
     // Another script gets another file name, so a cached copy is never reused.
     await cp(new URL("app/layout.tsx", source), join(root, "app/layout.tsx"));
     expect(await stageLocaleBoot(root, `${LOCALE_BOOT_SCRIPT};`)).not.toBe(file);
