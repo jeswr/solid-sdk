@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ACCOUNTS_KEY,
   accountsReducer,
+  applyAccountDisplay,
   emptyAccounts,
   parseAccounts,
   serializeAccounts,
@@ -87,5 +88,36 @@ describe("remembered accounts", () => {
     expect(serialized).not.toContain("SECRET");
     expect(JSON.parse(serialized)).toEqual({ accounts: [first, second], activeId: "a" });
     expect(emptyAccounts).toEqual({ accounts: [], activeId: null });
+  });
+});
+describe("account display changes (sst-6d96)", () => {
+  it("renames an account in place and returns a new state", () => {
+    const account = { ...first };
+    const state = { accounts: [account, { ...second }], activeId: "a" };
+    const next = applyAccountDisplay(state, "a", {
+      name: "  Alex Renamed ",
+      photoUrl: "https://example.org/photo-1.png",
+    });
+    expect(next).not.toBe(state);
+    expect(next.accounts[0]).toBe(account);
+    expect(account).toMatchObject({
+      name: "Alex Renamed",
+      photoUrl: "https://example.org/photo-1.png",
+    });
+    expect(next.activeId).toBe("a");
+    expect(applyAccountDisplay(next, "a", { name: " " }).accounts[0]?.name).toBe("Alex Renamed");
+    applyAccountDisplay(next, "a", { photoUrl: "https://example.org/photo-2.png" });
+    expect(account).toMatchObject({
+      name: "Alex Renamed",
+      photoUrl: "https://example.org/photo-2.png",
+    });
+    applyAccountDisplay(next, "a", { name: "Alex" });
+    expect(account).toMatchObject({ name: "Alex", photoUrl: "https://example.org/photo-2.png" });
+  });
+  it("ignores unknown accounts and values the store would refuse", () => {
+    const state = { accounts: [{ ...first }], activeId: "a" };
+    expect(applyAccountDisplay(state, "missing", { name: "X" })).toBe(state);
+    expect(applyAccountDisplay(state, "a", { photoUrl: "javascript:alert(1)" })).toBe(state);
+    expect(state.accounts[0]?.photoUrl).toBe(first.photoUrl);
   });
 });

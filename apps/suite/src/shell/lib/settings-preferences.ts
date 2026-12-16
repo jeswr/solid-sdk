@@ -139,3 +139,62 @@ export function mergePreferences(current: Preferences, patch: unknown): Preferen
     summary: nested("summary"),
   });
 }
+
+/**
+ * Account-wide choices kept in the account's pod (`@jeswr/suite-sdk/preferences`), so they follow
+ * the account to other devices (sst-85f3). Device choices stay in this browser only: the language
+ * (its "" value means "this device's choice"), desktop pop-ups (they need this browser's
+ * permission), offline copies and the offline hint.
+ */
+export const POD_SYNCED_KEYS = [
+  "rail",
+  "theme",
+  "density",
+  "fontScale",
+  "motion",
+  "appColours",
+  "startPage",
+  "notifications",
+  "quietHours",
+  "summary",
+  "technicalDetails",
+  "accountIds",
+  "onboarding",
+] as const satisfies readonly (keyof Preferences)[];
+export type PodSyncedKey = (typeof POD_SYNCED_KEYS)[number];
+export type PodPreferences = Partial<Pick<Preferences, PodSyncedKey>>;
+/** The pod preference key (one JSON file) holding the shell's account-wide choices. */
+export const POD_PREFERENCES_KEY = "shell";
+
+export function isPodSyncedKey(key: string): key is PodSyncedKey {
+  return (POD_SYNCED_KEYS as readonly string[]).includes(key);
+}
+
+/** The account-wide part of an account's preferences, as written to the pod. */
+export function podPreferences(preferences: Preferences): PodPreferences {
+  return Object.fromEntries(POD_SYNCED_KEYS.map((key) => [key, preferences[key]]));
+}
+
+/**
+ * Read the pod's copy: only the synced keys, each parsed like a local value (an invalid field
+ * falls back on its own). Anything that is not an object means "nothing saved yet".
+ */
+export const podPreferencesSchema = {
+  parse(value: unknown): PodPreferences | null {
+    const record = z.record(z.string(), z.unknown()).safeParse(value);
+    if (!record.success) return null;
+    const parsed = preferencesSchema.parse(record.data);
+    return Object.fromEntries(
+      POD_SYNCED_KEYS.filter((key) => Object.hasOwn(record.data, key)).map((key) => [
+        key,
+        parsed[key],
+      ]),
+    );
+  },
+};
+
+/** Whether applying the pod's copy would change this account's account-wide choices. */
+export function differsFromPod(local: Preferences, remote: PodPreferences): boolean {
+  const merged = mergePreferences(local, remote);
+  return JSON.stringify(podPreferences(merged)) !== JSON.stringify(podPreferences(local));
+}

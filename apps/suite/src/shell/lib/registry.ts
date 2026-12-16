@@ -66,13 +66,36 @@ export interface CreateLink {
   href: string;
   app: AppSlug;
 }
+/** The query parameter an app reads to start a create flow on arrival (`?create=folder`). */
+export const CREATE_PARAM = "create";
 /**
- * Only creates that open a real page today. New task, Upload file and New folder have no route
- * entry point yet (they live inside the Tasks and Drive views), so they are not offered here.
+ * Creates that open a real page. Tasks and Drive have no create pages, so their entries open a
+ * view with `?create=<action>`, which the app acts on once it is ready (sst-239c).
  */
 export const createLinks: readonly CreateLink[] = [
   { id: "docs.new", label: "New document", href: "/docs/new", app: "docs" },
+  { id: "tasks.new", label: "New task", href: `/tasks/inbox?${CREATE_PARAM}=task`, app: "tasks" },
+  {
+    id: "drive.upload",
+    label: "Upload file",
+    href: `/drive/my?${CREATE_PARAM}=upload`,
+    app: "drive",
+  },
+  {
+    id: "drive.folder",
+    label: "New folder",
+    href: `/drive/my?${CREATE_PARAM}=folder`,
+    app: "drive",
+  },
 ];
+
+/** The same address without its create request, so a reload or Back doesn't create again. */
+export function withoutCreateParam(pathname: string, search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete(CREATE_PARAM);
+  const rest = params.toString();
+  return rest ? `${pathname}?${rest}` : pathname;
+}
 
 /** Attach each app's create links as launcher actions that navigate with `navigate`. */
 export function withCreateActions<T extends { slug: AppSlug }>(

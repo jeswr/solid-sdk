@@ -76,13 +76,73 @@ it.each([
   route.pathname = "/mail/archive";
   await view.render(tree(app));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  // The close is saved, so a reload on the new page doesn't reopen the drawer.
-  expect(JSON.parse(localStorage.getItem("suite.shell.v1") ?? "{}").sidebarOpen).toBe(false);
+  // The drawer's state is never saved, so a reload on the new page can't reopen it (PR 620 F4).
+  expect([undefined, null]).toContain(
+    JSON.parse(localStorage.getItem("suite.shell.v1") ?? "{}").sidebarOpen,
+  );
   await act(() => toggle.focus());
   await click(toggle);
   // Re-rendering the same pathname must allow the drawer to remain open.
   await view.render(tree(app));
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+});
+
+it("keeps a saved desktop preference when the narrow drawer opens and closes (PR 620 F4)", async () => {
+  localStorage.setItem("suite.shell.v1", JSON.stringify({ sidebarOpen: true }));
+  const view = await mount(tree());
+  // A saved desktop "open" never opens the modal drawer on a narrow load.
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  const toggle = view.host.querySelector('[aria-label="Toggle sidebar"]') as HTMLElement;
+  await click(toggle);
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  route.pathname = "/mail/archive";
+  await view.render(tree());
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(JSON.parse(localStorage.getItem("suite.shell.v1") ?? "{}").sidebarOpen).toBe(true);
+});
+
+it("closes the narrow drawer on query-only navigation from a link or form inside it (PR 620 F3)", async () => {
+  const view = await mount(
+    h(
+      AccountsContext,
+      { value: shellTestAccounts() },
+      h(SuiteShell, {
+        app: "chat",
+        pageTitle: "Chat",
+        sidebar: {
+          label: "App navigation",
+          sections: [],
+          header: h(
+            "form",
+            { onSubmit: (event: Event) => event.preventDefault() },
+            h("input", { "aria-label": "Search chats" }),
+            h("button", { type: "submit" }, "Search"),
+            h("a", { href: "?q=b" }, "Query link"),
+            h("button", { type: "button" }, "Not navigation"),
+          ),
+        },
+        children: h("p", null, "Page content"),
+      }),
+    ),
+  );
+  const toggle = view.host.querySelector('[aria-label="Toggle sidebar"]') as HTMLElement;
+  await click(toggle);
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await click(
+    [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Not navigation",
+    ) as HTMLElement,
+  );
+  expect(dialog()).not.toBeNull();
+  await click(
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Search") as HTMLElement,
+  );
+  expect(dialog()).toBeNull();
+  await click(toggle);
+  await click(
+    [...document.querySelectorAll("a")].find((a) => a.textContent === "Query link") as HTMLElement,
+  );
+  expect(dialog()).toBeNull();
 });
 
 it("keeps the desktop sidebar preference when navigating", async () => {

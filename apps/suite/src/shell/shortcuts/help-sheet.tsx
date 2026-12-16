@@ -16,8 +16,21 @@ const frameShortcuts: RegisteredShortcut[] = [
   { id: "frame.sidebar", keys: "[", label: "Toggle sidebar", group: "Global" },
   { id: "frame.details", keys: "]", label: "Toggle details pane", group: "Global" },
 ];
+const scopeOf = (row: RegisteredShortcut) =>
+  row.scope ?? (row.group === "Global" ? "global" : "app");
+/**
+ * A global row whose keys an app or editor binding also claims never fires while that binding
+ * is registered (Chat's `/`), so the sheet lists only the binding that wins (#620 F8).
+ */
+export function visibleShortcuts(shortcuts: readonly RegisteredShortcut[]) {
+  return shortcuts.filter(
+    (row) =>
+      scopeOf(row) !== "global" ||
+      !shortcuts.some((other) => other.keys === row.keys && scopeOf(other) !== "global"),
+  );
+}
 export function ShortcutsTable({ hasSidebar = true }: { hasSidebar?: boolean } = {}) {
-  const shortcuts = useRegisteredShortcuts();
+  const shortcuts = visibleShortcuts(useRegisteredShortcuts());
   const [query, setQuery] = useState("");
   const id = useId();
   const rows = [

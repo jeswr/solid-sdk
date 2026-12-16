@@ -3,7 +3,10 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
+import { createTypeIndex } from "@jeswr/pod-type-index";
+import { createPodClient } from "@jeswr/storage-client";
 import { useT } from "@jeswr/suite-i18n/react";
+import { createPreferences, type PreferencesHook } from "@jeswr/suite-sdk/preferences";
 import { Toaster } from "@jeswr/suite-ui";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -11,21 +14,29 @@ import {
   createContext,
   type ReactNode,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import {
   defaultPreferences,
+  differsFromPod,
+  isPodSyncedKey,
   LEGACY_RAIL_KEY,
   mergePreferences,
+  POD_PREFERENCES_KEY,
+  type PodPreferences,
   type Preferences,
   parsePreferences,
+  podPreferences,
+  podPreferencesSchema,
   preferencesKey,
   readPreferences,
 } from "../lib/settings-preferences";
 import { applyThemeColor } from "../lib/theme-color";
 import { useAccounts } from "../session/accounts-provider";
+import type { SuiteAccount } from "../session/types";
 import "./settings.css";
 
 type SaveStatus = "" | "Saved" | "Changes are saved for this visit only";
@@ -75,6 +86,7 @@ export function loadPreferences(accountId: string): Preferences {
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const { active } = useAccounts();
   const accountId = active?.id ?? "";
+  const push = useRef<PodPush | undefined>(undefined);
   const [snapshot, setSnapshot] = useState({
     accountId: "",
     preferences: defaultPreferences,
@@ -115,6 +127,23 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     const next = { accountId, preferences, ready: true, status };
     latest.current = next;
     setSnapshot(next);
+    if (isPodSyncedKey(key)) push.current?.(accountId, preferences);
+  };
+  /** The pod's copy wins when it loads or another tab changes it; this is not a person's edit. */
+  const applyRemote = (id: string, remote: PodPreferences) => {
+    if (id !== accountId) return;
+    const previous =
+      latest.current.accountId === accountId ? latest.current.preferences : read(accountId);
+    if (!differsFromPod(previous, remote)) return;
+    const preferences = mergePreferences(previous, remote);
+    try {
+      localStorage.setItem(preferencesKey(accountId), JSON.stringify(preferences));
+    } catch {
+      /* The pod copy still applies for this visit. */
+    }
+    const next = { accountId, preferences, ready: true, status: latest.current.status };
+    latest.current = next;
+    setSnapshot(next);
   };
   return (
     <Context.Provider
@@ -125,9 +154,110 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         ready: snapshot.accountId === accountId && snapshot.ready,
       }}
     >
+      {active && (
+        <PodPreferencesSync
+          key={active.id}
+          account={active}
+          local={latest.current.accountId === accountId ? latest.current.preferences : current}
+          apply={applyRemote}
+          push={push}
+        />
+      )}
       {children}
     </Context.Provider>
   );
+}
+
+type PodPush = (accountId: string, preferences: Preferences) => void;
+interface PodSyncProps {
+  account: SuiteAccount;
+  local: Preferences;
+  apply: (accountId: string, remote: PodPreferences) => void;
+  push: { current: PodPush | undefined };
+}
+
+/**
+ * Keep a Solid account's account-wide preferences in its pod (sst-85f3). Browser storage stays the
+ * fallback: it paints first, holds every choice while the pod is unreachable, and keeps device
+ * choices. The SDK store queues writes made offline and replays them; it is disposed whenever the
+ * account or its session changes.
+ */
+export function PodPreferencesSync({ account, ...props }: PodSyncProps) {
+  const { fetchFor, status } = useAccounts();
+  const [store, setStore] = useState<{ id: string; usePreferences: PreferencesHook }>();
+  const latest = useRef({ account, fetchFor });
+  latest.current = { account, fetchFor };
+  const usable = account.kind === "solid" && status === "ready" && Boolean(fetchFor);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the account's identity.
+  useEffect(() => {
+    const { account, fetchFor } = latest.current;
+    if (!usable || !fetchFor) return;
+    const controller = new AbortController();
+    let opened: PreferencesHook | undefined;
+    let fetch: typeof globalThis.fetch;
+    try {
+      fetch = fetchFor(account);
+    } catch {
+      return;
+    }
+    void createPodClient({ storage: account.storageUrl, fetch, signal: controller.signal })
+      .then(({ storage, features }) => {
+        if (controller.signal.aborted) return;
+        opened = createPreferences({
+          storage,
+          webId: account.webId,
+          typeIndex: createTypeIndex({ storage, features, profile: account.webId, fetch }),
+        });
+        setStore({ id: account.id, usePreferences: opened });
+      })
+      .catch(() => {
+        /* The pod can't be reached: this browser's copy stays in use. */
+      });
+    return () => {
+      controller.abort();
+      opened?.dispose();
+      props.push.current = undefined;
+      setStore(undefined);
+    };
+  }, [usable, account.id, account.webId, account.storageUrl]);
+  return store?.id === account.id ? (
+    <PodPreferencesBinding
+      key={store.id}
+      accountId={account.id}
+      store={store.usePreferences}
+      {...props}
+    />
+  ) : null;
+}
+
+function PodPreferencesBinding({
+  accountId,
+  store,
+  local,
+  apply,
+  push,
+}: Omit<PodSyncProps, "account"> & { accountId: string; store: PreferencesHook }) {
+  const remote = store(POD_PREFERENCES_KEY, podPreferencesSchema, null);
+  const { set } = remote;
+  push.current = (id, preferences) => {
+    if (id === accountId) set(podPreferences(preferences)).catch(() => {});
+  };
+  const json = remote.value === null ? null : JSON.stringify(remote.value);
+  const seeded = useRef(false);
+  const latest = useRef({ local, apply });
+  latest.current = { local, apply };
+  useEffect(() => {
+    if (remote.loading || remote.error) return;
+    if (json !== null) {
+      latest.current.apply(accountId, JSON.parse(json) as PodPreferences);
+      return;
+    }
+    // Nothing in the pod yet: this browser's choices become the account's first copy.
+    if (seeded.current) return;
+    seeded.current = true;
+    set(podPreferences(latest.current.local)).catch(() => {});
+  }, [accountId, json, remote.error, remote.loading, set]);
+  return null;
 }
 
 export function usePreferences<K extends keyof Preferences>(key: K) {
