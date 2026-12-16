@@ -13,9 +13,11 @@ export interface ModelCall {
   readonly context: "reader" | "proposer";
   readonly provider: Provider;
   readonly model: string;
-  readonly tokens: { readonly input: number; readonly output: number };
-  readonly inputTokens: number;
-  readonly outputTokens: number;
+  /** Provider-reported usage, when both counters are available. */
+  readonly tokens?: { readonly input: number; readonly output: number };
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly failed?: true;
   readonly toolCalls: number;
   readonly latencyMs: number;
   readonly retries: number;

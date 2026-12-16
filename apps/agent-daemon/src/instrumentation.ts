@@ -12,18 +12,28 @@ export type ModelCallCounters = Readonly<
   Required<
     Pick<
       AuditRecord,
-      | "id"
-      | "context"
-      | "provider"
-      | "model"
-      | "inputTokens"
-      | "outputTokens"
-      | "toolCalls"
-      | "latencyMs"
-      | "retries"
+      "id" | "context" | "provider" | "model" | "toolCalls" | "latencyMs" | "retries"
     >
-  >
+  > &
+    Pick<AuditRecord, "inputTokens" | "outputTokens"> & { failed?: true }
 >;
+
+/** Projects provider counters without copying prompts, responses or unpublished usage. */
+export function modelCallRecord(call: ModelCallCounters) {
+  return {
+    type: "model-call" as const,
+    id: call.id,
+    context: call.context,
+    provider: call.provider,
+    model: call.model,
+    ...(call.inputTokens !== undefined ? { inputTokens: call.inputTokens } : {}),
+    ...(call.outputTokens !== undefined ? { outputTokens: call.outputTokens } : {}),
+    toolCalls: call.toolCalls,
+    latencyMs: call.latencyMs,
+    retries: call.retries,
+    ...(call.failed ? { reason: "model-call-failed" } : {}),
+  };
+}
 
 /** Runtime-owned instrumentation, with no authority, model invocation or send capability. */
 export class TaskRecorder {
@@ -53,20 +63,6 @@ export class TaskRecorder {
 
   /** Also accepts counters from GatewayError.calls; never copy a prompt or response. */
   modelCall(call: ModelCallCounters, at: string): Promise<LedgerEntry> {
-    return this.append(
-      {
-        type: "model-call",
-        id: call.id,
-        context: call.context,
-        provider: call.provider,
-        model: call.model,
-        inputTokens: call.inputTokens,
-        outputTokens: call.outputTokens,
-        toolCalls: call.toolCalls,
-        latencyMs: call.latencyMs,
-        retries: call.retries,
-      },
-      at,
-    );
+    return this.append(modelCallRecord(call), at);
   }
 }

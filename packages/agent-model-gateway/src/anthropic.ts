@@ -88,14 +88,12 @@ export async function anthropicPropose(
           tools: new Set(),
           start: callStart,
           outputFinal: false,
-          usage,
+          usage: { ...usage, output_tokens: 0 },
         };
         seen.set(id, entry);
         timing = entry;
         // Assistant/message_start output counts are placeholders until message_delta arrives.
-        calls.push(
-          record(config, "proposer", { ...usage, output_tokens: 0 }, 0, now() - callStart, retries),
-        );
+        calls.push(record(config, "proposer", entry.usage, 0, now() - callStart, retries));
         callStart = now();
         retries = 0;
       }
@@ -110,13 +108,14 @@ export async function anthropicPropose(
       entry.usage = {
         ...entry.usage,
         input_tokens: usage.input_tokens ?? entry.usage.input_tokens,
+        output_tokens: usage.output_tokens ?? entry.usage.output_tokens,
         cache_creation_input_tokens:
           usage.cache_creation_input_tokens ?? entry.usage.cache_creation_input_tokens,
         cache_read_input_tokens:
           usage.cache_read_input_tokens ?? entry.usage.cache_read_input_tokens,
       };
       const input = anthropicInputTokens(entry.usage);
-      const output = usage.output_tokens ?? previous.outputTokens;
+      const output = entry.usage.output_tokens;
       let latencyMs = previous.latencyMs;
       // Closed responses can still receive assistant fragments or result usage updates.
       if (entry === timing) {
@@ -227,10 +226,7 @@ export async function anthropicPropose(
             if (pending.length !== 1) throw new Error("Incomplete per-message usage");
             const output =
               usageSchema.parse(event.usage).output_tokens -
-              [...seen.values()].reduce(
-                (sum, entry) => sum + (calls[entry.index] as ModelCall).outputTokens,
-                0,
-              );
+              [...seen.values()].reduce((sum, entry) => sum + entry.usage.output_tokens, 0);
             if (output < 0) throw new Error("Inconsistent provider usage");
             update(pending[0] as Entry, { output_tokens: output });
             (pending[0] as Entry).outputFinal = true;
@@ -242,17 +238,18 @@ export async function anthropicPropose(
       if (!succeeded || seen.size === 0 || controller.signal.aborted)
         throw new Error("Incomplete provider run");
     } catch (error) {
+      for (const entry of seen.values()) {
+        if (entry.outputFinal) continue;
+        const {
+          tokens: _tokens,
+          inputTokens: _input,
+          outputTokens: _output,
+          ...call
+        } = calls[entry.index] as ModelCall;
+        calls[entry.index] = { ...call, failed: true };
+      }
       if (seen.size === 0 || retries > 0 || unrecordedAssistant)
-        calls.push(
-          record(
-            config,
-            "proposer",
-            { input_tokens: 0, output_tokens: 0 },
-            0,
-            now() - callStart,
-            retries,
-          ),
-        );
+        calls.push(record(config, "proposer", undefined, 0, now() - callStart, retries, true));
       throw error;
     } finally {
       clearTimeout(timer);

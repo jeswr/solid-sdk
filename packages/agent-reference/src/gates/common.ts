@@ -826,9 +826,14 @@ export function refsFor(
     : {};
 }
 
-/** Refs for a check event, with the core clause the check applies. */
-export function checkRefs(ctx: GateContext, check: Check): { refs?: readonly TraceRef[] } {
-  return refsFor(ctx, CHECK_LAYERS[check], CHECK_CLAUSE[check]);
+/** Refs for a check event, preferring the deciding specification clause when it is known. */
+export function checkRefs(
+  ctx: GateContext,
+  check: Check,
+  ruleId?: string,
+): { refs?: readonly TraceRef[] } {
+  const clause = ruleId && /^(?:[A-Z]+-)+\d+[a-z]?$/.test(ruleId) ? ruleId : CHECK_CLAUSE[check];
+  return refsFor(ctx, CHECK_LAYERS[check], clause);
 }
 
 export function defaultName(iri: string | undefined): string {

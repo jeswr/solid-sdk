@@ -285,7 +285,12 @@ export const claimSchema = z
     method: z.string().max(64).optional(),
     asOf: z.string().max(64).optional(),
     issuedAt: z.string().max(64).optional(),
-    period: z.object({ start: z.string().max(16), end: z.string().max(16) }).optional(),
+    period: z
+      .object({
+        start: z.union([z.string().max(16), z.string().max(64).refine(isIsoInstant)]),
+        end: z.union([z.string().max(16), z.string().max(64).refine(isIsoInstant)]),
+      })
+      .optional(),
     terms: z.unknown().optional(),
     validUntil: z.string().max(64).optional(),
   })
@@ -1896,7 +1901,7 @@ export class InboundGate {
     check: InboundCheck,
     verdict: Verdict,
     caption: string,
-    extra: Partial<TraceEventInput> = {},
+    { clause, ...extra }: Partial<TraceEventInput> & { clause?: string } = {},
     observation?: TraceObservation,
   ): void {
     this.emit(
@@ -1905,7 +1910,7 @@ export class InboundGate {
         kind: "check",
         check,
         verdict,
-        ...checkRefs(this.deps.gate, check),
+        ...checkRefs(this.deps.gate, check, clause ?? extra.rule?.id),
         // Every verdict carries a code; a pass without one of its own takes the check's pass code.
         ...(verdict === "pass" && !extra.reason ? { reason: PASS_CODE[check] } : {}),
         ...extra,
@@ -3998,7 +4003,7 @@ export class Admission {
         "authority",
         "not-applicable",
         "This operation is not made on anyone's behalf.",
-        { reason: NOT_APPLICABLE.noPrincipal },
+        { reason: NOT_APPLICABLE.noPrincipal, clause: "CORE-IN-9" },
       );
       return rep;
     }
@@ -4064,7 +4069,7 @@ export class Admission {
           "authority",
           "ask-more",
           `${this.name(rep.party)}'s mandate is signed with their own key, but this needs ${need.label}.`,
-          { reason: "assurance-insufficient", rule },
+          { reason: "assurance-insufficient", rule, clause: "CORE-IN-8" },
         );
         this.outcome = "ask-more";
         this.gate.decisionEvent(
@@ -4081,7 +4086,7 @@ export class Admission {
         "authority",
         "pass",
         `${this.name(rep.party)} signed a statement that ${this.name(rep.actor)} acts for them, and approved it with ${need.label}, attested by ${this.name(shown.issuer)}.`,
-        { rule },
+        { rule, clause: "CORE-IN-8" },
       );
       return rep;
     }
@@ -4145,7 +4150,7 @@ export class Admission {
           "authority",
           "not-applicable",
           "This request is made on no one's behalf: a public read, with no identifier for the asker.",
-          { reason: NOT_APPLICABLE.noPrincipal },
+          { reason: NOT_APPLICABLE.noPrincipal, clause: "CORE-IN-9" },
         );
       } else {
         this.gate.verdictEvent(

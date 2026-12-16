@@ -123,6 +123,8 @@ it("annualises actual admitted consecutive inputs and pins both rule and input b
     statement: {
       value: 48000,
       method: "derived",
+      currency: "GBP",
+      period: { start: "2025-12", end: "2026-11" },
       derivation: { ruleDigest: digestOf(options.rules[0]), assurance: "recomputed" },
     },
   });
@@ -130,6 +132,8 @@ it("annualises actual admitted consecutive inputs and pins both rule and input b
   expect(verifyDerivation(result.statement, options).ok).toBe(true);
   for (const altered of [
     { ...result.statement, value: 99000 },
+    { ...result.statement, currency: "USD" },
+    { ...result.statement, period: { start: "2025-11", end: "2026-10" } },
     { ...result.statement, asOf: "2026-11-12T00:00:00Z" },
     {
       ...result.statement,
@@ -470,6 +474,65 @@ it("counts dated non-numeric records and sums a complete empty period as zero", 
     ok: true,
     statement: { value: 0 },
   });
+});
+
+it("uses explicitly zoned instants for period endpoints and dated rows", async () => {
+  const { options, statement, admit, memory } = await fixture();
+  const period = { start: "2026-11-01T00:00:00-05:00", end: "2026-11-01T05:30:00Z" };
+  const definition = {
+    id: "urn:rule:count-instants",
+    template: "count",
+    params: { input: "monthly-net-pay", period, completeness: "complete" },
+    output: "event-count",
+    inputsFrom: [source],
+  };
+  const rule = ruleSchema.parse(definition);
+  for (const endpoint of ["start", "end"]) {
+    expect(
+      ruleSchema.safeParse({
+        ...definition,
+        params: {
+          ...definition.params,
+          period: { ...period, [endpoint]: "2026-11-01T00:00:00" },
+        },
+      }).success,
+    ).toBe(false);
+  }
+  const completeness = {
+    ...statement,
+    id: "urn:complete:instants",
+    claimType: "complete",
+    complete: true,
+    forClaim: "monthly-net-pay",
+    period,
+  };
+  const evaluateRows = async (dates: string[]) => {
+    memory.facts.clear();
+    memory.contexts[task] = [];
+    expect(
+      await admit([{ ...statement, monthly: dates.map((date) => ({ date })) }, completeness]),
+    ).toEqual({ admitted: 2, refused: 0 });
+    return evaluateRule({ ...options, rules: [rule], rule: rule.id });
+  };
+  expect(
+    await evaluateRows([
+      "2026-11-01T04:59:59Z",
+      "2026-11-01T06:00:00+01:00",
+      "2026-11-01T05:30:00Z",
+    ]),
+  ).toMatchObject({ ok: true, statement: { value: 2 } });
+  expect(await evaluateRows(["2026-11-01T05:00:00"])).toEqual({
+    ok: false,
+    reason: "completeness-not-established",
+  });
+});
+
+it("rejects an output that is another rule's identifier in either declaration order", () => {
+  const first = ruleSchema.parse({ ...baseRule, output: "urn:rule:second" });
+  const second = ruleSchema.parse({ ...baseRule, id: "urn:rule:second" });
+  expect(() => validateRules([first, second])).toThrow("collides with another rule id");
+  expect(() => validateRules([second, first])).toThrow("collides with another rule id");
+  expect(() => validateRules([{ ...first, output: first.id }, second])).not.toThrow();
 });
 
 it("by-source assurance cannot upgrade a disallowed input method", async () => {

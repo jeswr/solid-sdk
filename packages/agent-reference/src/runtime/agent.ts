@@ -158,6 +158,7 @@ import {
   CHECK_CLAUSE,
   type ContextItem,
   contentScopesOf,
+  defaultName,
   factProvenance,
   type GateContext,
   GateMemory,
@@ -7165,6 +7166,23 @@ export class AgentRuntime {
           "The runtime holds the message without showing it to the core.",
           "source-unknown",
         );
+        const name = this.options.gates.name ?? defaultName;
+        // The principal sees display labels, never a raw identifier or a placeholder.
+        const label = (id: string, fallback: string) => {
+          const text = id && name(id);
+          return text && text !== id && text !== "the unlabelled resource" ? text : fallback;
+        };
+        // The party and purpose are the unknown sender's own claims, so the question says so
+        // and names the key by a short fingerprint the principal can compare out of band: the
+        // tail of an RFC 7638 thumbprint, or of a digest of any other key id (never a raw id).
+        const partyLabel = label(party, "");
+        const purposeLabel = label(hold.purpose, "this request");
+        const fingerprint = /^[A-Za-z0-9_-]{8,}$/.test(hold.kid)
+          ? hold.kid.slice(-8)
+          : digestOf(hold.kid).slice(-8);
+        const claimant = partyLabel
+          ? `A sender who claims to act for ${partyLabel}`
+          : "A sender who names no party you know";
         this.options.gates.sink?.emit({
           part: "principal",
           kind: "ask-principal",
@@ -7173,7 +7191,7 @@ export class AgentRuntime {
           rule: { id: "urn:awp:rule:recipient-trust", text: trustRule },
           chat: {
             who: "agent",
-            text: `Add key fingerprint ${hold.kid} for ${party}, purpose ${hold.purpose}, until ${hold.expiresAt}? Arrived through ${hold.binding}. Sender claims actor ${msg.from.actor ?? "none"}, party ${party}. Request digest ${hold.digest}.`,
+            text: `${claimant} presented a new key (…${fingerprint}). Trust it for ${purposeLabel} until ${hold.expiresAt}?`,
           },
           caption:
             "The gate built this trust question. The sender's self-description establishes no role or authority.",
@@ -14000,7 +14018,10 @@ export class AgentRuntime {
           ...(this.state.organisationApprovals[actionDigest(opts.intent)] ?? []),
         ]
       : [];
-    const approval = approvals.find((a) => a.releaseBinding);
+    const boundApprovals = approvals.flatMap(({ id, releaseBinding }) =>
+      releaseBinding ? [{ id, releaseBinding }] : [],
+    );
+    const [approval] = boundApprovals;
     let approvalBindingRecord: object | undefined;
     if (opts.authoredText && opts.approved) {
       const held = this.resumingDigest && this.state.approvals[this.resumingDigest];
@@ -14017,11 +14038,13 @@ export class AgentRuntime {
         at: this.now(),
       };
     }
-    if (opts.intent && approvals.length && !approval)
+    // Every approval for this action must carry a release binding, and every binding must
+    // match below: an approval whose binding cannot be checked is never silently skipped.
+    if (opts.intent && boundApprovals.length !== approvals.length)
       throw new MessageReleaseError(
         this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
       );
-    if (opts.intent && approval?.releaseBinding) {
+    if (opts.intent && approval) {
       const offerId = message.kind === "accept" ? message.body.proposal : undefined;
       const basis = (message.body as { basis?: { agreement?: string } }).basis;
       const terms = offerId
@@ -14052,15 +14075,17 @@ export class AgentRuntime {
           paymentMatches = false;
         }
       }
-      const matches = checkApprovalRelease({
+      const release = {
         message: new MessageNode(message.id, prepared.dataset),
         messageDigest: preparedDigest,
         intent: ActionIntentNode.toNode(opts.intent),
-        binding: approval.releaseBinding,
         ...(terms ? { termsDigest: digestOf(terms) } : {}),
         ...(paymentMatches === undefined ? {} : { paymentMatches }),
         sink: this.options.gates?.sink,
-      });
+      };
+      const matches = boundApprovals.every(({ releaseBinding }) =>
+        checkApprovalRelease({ ...release, binding: releaseBinding }),
+      );
       if (!matches)
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),

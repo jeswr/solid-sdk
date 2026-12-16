@@ -303,6 +303,27 @@ describe("capture with real ChatWriter and client credentials", {
     expect(transport.requests).toEqual([]);
   });
 
+  it("saves a new ID-less Claude message that replaces an acknowledged transcript line", async () => {
+    const args = ["claude", "--transcript", transcript];
+    const metadata = { sessionId: "claude-fixture-session", cwd };
+    const save = async (content: string) => {
+      const entry = {
+        type: "user",
+        timestamp: "2026-10-25T12:00:00.000Z",
+        message: { role: "user", content },
+      };
+      await writeFile(transcript, [metadata, entry].map((row) => JSON.stringify(row)).join("\n"));
+      await runRealPortCapture(args, options);
+    };
+    await save("Before the transcript was trimmed");
+    await save("A new message after trimming");
+    const result = await storedConversation("claude");
+    expect(result.messages.map(({ text }) => text)).toEqual([
+      "Before the transcript was trimmed",
+      "A new message after trimming",
+    ]);
+  });
+
   it("preserves repeated inherited Codex messages across replay, trimming and appends", async () => {
     const metadata = [
       {

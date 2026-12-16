@@ -154,18 +154,31 @@ export function parseClaudeTranscript(
   const entries = rows(jsonl);
   const result = session("claude", entries, source, options.account);
   const seen = new Set<string>();
-  entries.forEach((entry, line) => {
+  const occurrences = new Map<string, number>();
+  entries.forEach((entry) => {
     if (entry.type !== "user" && entry.type !== "assistant") return;
     const message = record(entry.message);
     const role = message.role;
     const createdAt = parseTimestamp(entry.timestamp);
     if ((role !== "user" && role !== "assistant") || !createdAt) return;
-    const key = entry.uuid ?? message.id ?? line;
-    const blocks = Array.isArray(message.content)
-      ? message.content
+    let key = entry.uuid ?? message.id;
+    const blocks: Record<string, unknown>[] = Array.isArray(message.content)
+      ? message.content.map(record)
       : [{ type: "text", text: message.content }];
-    blocks.forEach((value, index) => {
-      const block = record(value);
+    if (key == null) {
+      // Count identical retained content independently of unrelated lines in the transcript.
+      const content = blocks.map(({ type, text, name }) => {
+        if (type === "text" && typeof text === "string") return [type, text];
+        if (role === "assistant" && type === "tool_use" && typeof name === "string")
+          return [type, name];
+        return null;
+      });
+      const fingerprint = digest([createdAt, role, content]);
+      const occurrence = occurrences.get(fingerprint) ?? 0;
+      occurrences.set(fingerprint, occurrence + 1);
+      key = ["claude-fallback", fingerprint, occurrence];
+    }
+    blocks.forEach((block, index) => {
       if (block.type === "text")
         append(result.conversation.messages, seen, [key, index], role, block.text, createdAt);
       if (role === "assistant" && block.type === "tool_use")

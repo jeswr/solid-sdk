@@ -50,7 +50,8 @@ Records accept the DESIGN §5 kinds: `ingest`, `proposal`, `decision`,
 `gate-decision` and `record-anchor`, plus internal `ledger-checkpoint` records.
 Unknown fields, bodies, prompt text, raw recipient arrays, malformed timestamps,
 non-JSON values and oversized records are rejected. Records are capped at 64 KiB.
-`model-call` accepts identifiers, provider/context and numeric counts only.
+`model-call` carries identifiers, provider and context, and available numeric counts.
+The daemon records `model-call-failed` for failed requests and omits unmeasured token counts.
 Use `hashRecipient(handle, accountId, salt)` with a secret random salt of at least
 32 bytes, retained only in the private runtime store. Hashes are account-bound
 HMAC-SHA-256 (`sha256:<hex>`), matching agent-mandate's recipient vocabulary.
@@ -238,7 +239,8 @@ The aggregation rules are:
   runtime. `tokens` sums legacy scalar totals or `inputTokens + outputTokens`.
   The split counters sum only measured breakdowns; `tokenBreakdownCalls` reports
   how many calls supplied both. Missing counters contribute zero; inconsistent
-  or partial breakdowns, duplicate call IDs and unsafe integer sums reject.
+  or partial breakdowns and unsafe integer sums reject. Call IDs must be unique across
+  all retained records, including across task groups and when filtering to one task.
 - `toolCalls` takes the larger of each model's summary and its linked tool-call
   count, then adds standalone tool-call records. Link details with `modelCall`
   to avoid counting the same tools twice. A detail without a retained model call

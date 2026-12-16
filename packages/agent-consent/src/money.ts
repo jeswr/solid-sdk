@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 /**
- * Money as integer minor units (cents) with an ISO 4217 code. Amounts are never floats, so
+ * Money as integer minor units with an ISO 4217 code. Amounts are never floats, so
  * a budget of $100.00 holds exactly five purchases of $20.00.
  */
 
@@ -12,8 +12,13 @@ export interface Money {
 }
 
 const CURRENCY = /^[A-Z]{3}$/;
-/** Largest amount accepted anywhere in this package: one million major units. */
+/** Largest supported amount in minor units, regardless of currency. */
 export const MAX_MINOR = 100_000_000;
+
+function fractionDigits(currency: string): number {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency }).resolvedOptions()
+    .maximumFractionDigits as number;
+}
 
 /** True when `value` is a well-formed amount (non-negative safe integer, known shape). */
 export function isMoney(value: unknown): value is Money {
@@ -29,12 +34,16 @@ export function isMoney(value: unknown): value is Money {
   );
 }
 
-/** Build an amount from major units ("20" or 20.5); rejects more than two decimals. */
+/** Build an amount from major units, rejecting excess fractional digits for the currency. */
 export function money(major: number | string, currency: string): Money {
   const text = typeof major === "number" ? String(major) : major.trim();
-  const match = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(text);
-  if (!match) throw new RangeError(`not an amount: ${text}`);
-  const minor = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  const match = /^(\d{1,9})(?:\.(\d+))?$/.exec(text);
+  if (!match || !CURRENCY.test(currency))
+    throw new RangeError(`not an amount: ${text} ${currency}`);
+  const digits = fractionDigits(currency);
+  const fraction = match[2] ?? "";
+  if (fraction.length > digits) throw new RangeError(`not an amount: ${text} ${currency}`);
+  const minor = Number(match[1]) * 10 ** digits + Number(fraction.padEnd(digits, "0"));
   const out = { minor, currency };
   if (!isMoney(out)) throw new RangeError(`not an amount: ${text} ${currency}`);
   return out;
@@ -42,12 +51,14 @@ export function money(major: number | string, currency: string): Money {
 
 const SYMBOL: Readonly<Record<string, string>> = { USD: "$", GBP: "£", EUR: "€" };
 
-/** "$20", "$20.50", "£1,250" — whole amounts drop the cents. */
+/** "$20", "$20.50", "£1,250" — whole amounts omit fractional digits. */
 export function formatMoney(m: Money): string {
-  const major = Math.floor(m.minor / 100);
-  const cents = m.minor % 100;
+  const digits = fractionDigits(m.currency);
+  const scale = 10 ** digits;
+  const major = Math.floor(m.minor / scale);
+  const fraction = m.minor % scale;
   const whole = major.toLocaleString("en-US");
-  const body = cents === 0 ? whole : `${whole}.${String(cents).padStart(2, "0")}`;
+  const body = fraction === 0 ? whole : `${whole}.${String(fraction).padStart(digits, "0")}`;
   const symbol = SYMBOL[m.currency];
   return symbol ? `${symbol}${body}` : `${body} ${m.currency}`;
 }
