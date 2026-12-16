@@ -145,6 +145,9 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
   const catalogLock = `${namespace}:catalog`;
   const supersededKey = (credential: string) => `superseded:${credential}`;
   let attempt: Attempt | undefined;
+  /** The running restore's signal, handed to token-store reads so an unlock prompt can be dismissed. */
+  let readSignal: AbortSignal | undefined;
+  const readOptions = () => (readSignal === undefined ? undefined : { signal: readSignal });
   /** Logout and retirement read every stored credential, including one a reauthorization bypasses. */
   let rawReads = 0;
   const pointerKey = (value: { webId: string; issuer: string } | null | undefined) =>
@@ -298,7 +301,8 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
     record: RefreshSessionRecord,
   ): Promise<string> => {
     const grant = await tokenGrant(account);
-    let token = await to.get(grant);
+    const options = readOptions();
+    let token = await (options === undefined ? to.get(grant) : to.get(grant, options));
     if (token === null) {
       token = record.refreshToken;
       await to.set(grant, token);
@@ -365,7 +369,8 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
     }
     let token: string | null;
     try {
-      token = await tokens.get(grant);
+      const options = readOptions();
+      token = await (options === undefined ? tokens.get(grant) : tokens.get(grant, options));
     } catch (error) {
       // Logout and retirement still purge a grant whose token cannot be read (a cancelled unlock),
       // only without revoking it. Every other read keeps the grant and reports the failure.
@@ -651,6 +656,16 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
     /** Scopes a reauthorization's bypass to the engine key of its own login context. */
     bypass: (key: string) => {
       attempt!.bypass = key;
+    },
+    /** Token-store reads made while `work` runs receive `signal` (restore's cancellation). */
+    reading: async <T>(signal: AbortSignal, work: () => Promise<T>) => {
+      const previous = readSignal;
+      readSignal = signal;
+      try {
+        return await work();
+      } finally {
+        readSignal = previous;
+      }
     },
     raw: async <T>(work: () => Promise<T>) => {
       ++rawReads;
