@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { dir } from "./locale.js";
 import type { Parameters } from "./types.js";
 

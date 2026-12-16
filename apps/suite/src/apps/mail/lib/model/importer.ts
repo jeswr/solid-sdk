@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { mailtos as addresses, SYSTEM_FOLDERS } from "@jeswr/pod-connectors/mail";
 import { DataFactory, Store } from "n3";
 import PostalMime, { decodeWords } from "postal-mime";
