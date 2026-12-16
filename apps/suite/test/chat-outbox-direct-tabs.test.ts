@@ -111,3 +111,34 @@ it("treats every copy as abandoned when the held locks cannot be listed", async 
   expect(queue.snapshot().map((row) => row.localId)).toEqual(["theirs"]);
   expect(stored()).toBeUndefined();
 });
+
+it("counts a tab whose lock is still pending as open (review L6)", async () => {
+  stubLocalStorage();
+  stubLocks(async () => ({ held: [], pending: [{ name: `${DIRECT}tab-b` }] }) as never);
+  new ChatLocalState(webId).write("outbox", room, [copy("theirs", "tab-b"), copy("mine")]);
+  const { queue } = box(sender(), () => false, webId);
+  await queue.ready;
+  expect(queue.snapshot().map((row) => row.localId)).toEqual(["mine"]);
+  expect(stored()).toEqual(["theirs"]);
+});
+
+it("writes the envelope back from a fresh read, so copies changed meanwhile are respected (review L6)", async () => {
+  stubLocalStorage();
+  const { held } = stubLocks();
+  held.add(`${DIRECT}tab-b`);
+  const local = new ChatLocalState(webId);
+  local.write("outbox", room, [copy("theirs", "tab-b"), copy("gone", "tab-b"), copy("mine")]);
+  const { queue } = box(sender(), () => false, webId, {
+    onOpen: (sdk) => {
+      const enqueue = sdk.enqueue.bind(sdk);
+      vi.spyOn(sdk, "enqueue").mockImplementation((...args) => {
+        // While this tab imports, tab-b sends and removes one copy and another tab adds one.
+        local.write("outbox", room, [copy("theirs", "tab-b"), copy("new", "tab-d")]);
+        return enqueue(...args);
+      });
+    },
+  });
+  await queue.ready;
+  expect(queue.snapshot().map((row) => row.localId)).toEqual(["mine"]);
+  expect(stored()).toEqual(["theirs", "new"]);
+});
