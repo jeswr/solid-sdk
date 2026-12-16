@@ -1186,7 +1186,10 @@ export function createProviders(
       const request = new Request(account.requestUrl, {
         signal: AbortSignal.any([signal, fence.signalFor(generation)]),
       });
-      const claims = await solidProvider.restore(request);
+      const claims = await persistence.reading(
+        request.signal,
+        async () => await solidProvider.restore(request),
+      );
       if (claims === undefined) return undefined;
       if (claims.webId !== account.webId || !sameIssuer(claims.issuer, account.issuer)) {
         // The stored grant contradicts the pointer: sign out, revoking every catalogued grant.

@@ -322,7 +322,8 @@ hold a token migrate eagerly, once per instance, before the first non-logout rea
 credential, superseded and other contexts included. A token the store already holds for that grant
 wins, and the record is only stripped. Never delete anything on a token store error: restore
 rejects with the store's error and keeps pointer, record and token, so a refused unlock (`cancelled`,
-`background`, `lockout`) leaves the user signed out but restorable. Logout and `retireIfOwnedBy` purge an
+`background`, `lockout`) leaves the user signed out but restorable. Restore passes its cancellation signal
+as `get(grant, { signal })` (only during restore) so the store can dismiss an unlock prompt. Logout and `retireIfOwnedBy` purge an
 unreadable grant without revoking it. Every credential deletion also deletes its token. Without the
 option, records must stay byte-identical to the web format.
 

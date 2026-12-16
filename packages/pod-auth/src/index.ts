@@ -53,6 +53,7 @@ export type {
   PodAuth,
   PodAuthOptions,
   RefreshTokenGrant,
+  RefreshTokenReadOptions,
   RefreshTokenStore,
   StorageDiscovery,
 } from "./types.js";
