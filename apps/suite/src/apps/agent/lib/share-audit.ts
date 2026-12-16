@@ -192,7 +192,7 @@ export class AuditSharingAdapter implements SharingAdapter {
     webId: string,
     failed: AuditShareTarget,
     done: readonly AuditShareTarget[],
-    before: ReadonlyMap<AuditShareTarget, ShareRole | undefined>,
+    before: ReadonlyMap<AuditShareTarget, SharePerson["role"] | undefined>,
   ): Promise<string> {
     const kept: AuditShareTarget[] = [];
     const narrowed: AuditShareTarget[] = [];
