@@ -22,7 +22,7 @@
 // @solid/object accessor, so it is read through a tiny typed `TermWrapper`
 // subclass below (still a typed accessor, not a hand-walked quad).
 import { fetchRdf } from "@jeswr/fetch-rdf";
-import { normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
+import { isWithinPodRoot, normalizePodBase } from "@jeswr/guarded-fetch";
 import { Classes, folderDocument, TypeIndexDataset, WellKnownFolders } from "@jeswr/pod-mail";
 import type { DatasetCore } from "@rdfjs/types";
 import { NamedNodeAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
@@ -64,25 +64,13 @@ export interface DiscoveredMailbox {
 
 /**
  * Whether a registered mail container belongs to the pod at `podRoot`. The decision is
- * guarded-fetch's `podScopedUrl` (same HTTP(S) origin, path prefix on a segment boundary after
- * dot segments are resolved, no credentials, no percent-encoded separator). Three refusals this
- * check always made are kept on top of it: a relative reference, the root written without its
- * trailing slash, and a percent-encoded dot left in the path.
+ * guarded-fetch's `isWithinPodRoot`, the suite's one strict pod-root check for an absolute
+ * address read from pod data: same HTTP(S) origin, path prefix on a segment boundary after dot
+ * segments are resolved, no credentials, no percent-encoded separator or dot, no relative
+ * reference, no slashless root, and the address parsed alone must be the address checked.
  */
 export function isMailContainerInPod(container: string, podRoot: string): boolean {
-  const scoped = URL.canParse(container) ? podScopedUrl(podRoot, container) : undefined;
-  if (scoped === undefined) return false;
-  // `https:other.example/x` parses alone as another host but resolves against the root as a
-  // relative path. The address callers go on to use is the one parsed alone, so it must be the
-  // address that was checked.
-  const given = new URL(container);
-  const { origin, pathname } = new URL(scoped);
-  return (
-    given.origin === origin &&
-    given.pathname === pathname &&
-    pathname.startsWith(new URL(normalizePodBase(podRoot)).pathname) &&
-    !/%2e/i.test(pathname)
-  );
+  return isWithinPodRoot(podRoot, container);
 }
 
 /**

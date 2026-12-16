@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { RedirectRefusedError } from "@jeswr/guarded-fetch";
 import { describe, expect, it } from "vitest";
 import type { MemoryData } from "./memory.js";
 import { serializeMemory } from "./memory.js";
@@ -886,6 +887,18 @@ describe("redirect refusal (credential-exfiltration guard)", () => {
     const s = new MemoryStore({ container: CONTAINER, fetch: fetchImpl });
     await expect(s.get(resourceUrl)).rejects.toThrow(/opaque redirect/);
     await expect(s.delete(resourceUrl)).rejects.toThrow(/refused/);
+  });
+
+  it("refuses through the shared guarded-fetch wrapper (RedirectRefusedError cause)", async () => {
+    const { fetchImpl } = makeRedirectingPod();
+    const s = new MemoryStore({ container: CONTAINER, fetch: fetchImpl });
+    const error = await s.get(resourceUrl).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).cause).toBeInstanceOf(RedirectRefusedError);
+    expect((error as Error).message).not.toContain("evil.example");
   });
 
   it("refuses every 3xx status, not just 302", async () => {

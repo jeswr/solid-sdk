@@ -12,6 +12,7 @@ import {
 import { openShare } from "../src/apps/home/components/item/open-share";
 import type { DomainItem } from "../src/apps/home/lib/model/discovery";
 import { DOMAINS } from "../src/apps/home/lib/model/domains";
+import { JSON_LD_MAX_BYTES } from "../src/apps/home/lib/model/rdf";
 import type { AgentRow, PermissionResource } from "../src/apps/home/lib/permissions";
 import { itemActions, itemHref } from "../src/apps/home/state/presentation";
 import { encodeRef } from "../src/lib/refs";
@@ -152,6 +153,41 @@ it("reads the primary subject and validators, refuses foreign credentials, and e
   await expect(readItem(session, url, `${url}#missing`)).rejects.toMatchObject({ status: 404 });
   fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
   await expect(readItem(session, url)).rejects.toMatchObject({ status: 404 });
+});
+
+it("streams an RDF item under the RDF byte cap and refuses an oversized one before buffering it", async () => {
+  const chunk = new Uint8Array(1024 * 1024).fill(0x20);
+  let pulled = 0;
+  const oversized = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          // An endless body: only the cap ends the read.
+          controller.enqueue(chunk);
+        },
+      }),
+      { headers: { "content-type": "text/turtle" } },
+    );
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => oversized());
+  const session = {
+    fetch,
+    storageUrl: root,
+    webId: owner,
+    mode: "demo",
+    displayName: "Alice",
+    subscribe: () => () => {},
+    reset: async () => {},
+  } as const;
+  await expect(readItem(session, url)).rejects.toMatchObject({ status: 413 });
+  expect(pulled).toBeLessThanOrEqual(JSON_LD_MAX_BYTES / chunk.byteLength + 2);
+  // Any other body failure (here, bytes that are not UTF-8) is not mislabelled as too large.
+  fetch.mockResolvedValueOnce(
+    new Response(new Uint8Array([0xff, 0xfe, 0xfd]), {
+      headers: { "content-type": "text/turtle" },
+    }),
+  );
+  await expect(readItem(session, url)).rejects.toBeInstanceOf(TypeError);
 });
 
 it("never offers Delete for an untyped resource with children and keeps blank subjects out of route queries", async () => {
