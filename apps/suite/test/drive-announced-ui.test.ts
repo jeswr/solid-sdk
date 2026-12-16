@@ -137,3 +137,25 @@ it("an announced row never opened shows the sender's host without owner discover
     mocks.inbox = { items: [] };
   }
 });
+
+it("an announced row opened before still shows the sender's host without owner discovery (security L4)", async () => {
+  localStorage.setItem(
+    prefsKey,
+    JSON.stringify({
+      openedShared: [
+        { url: `${SENDER}opened.txt`, openedAt: "2026-10-28T10:00:00Z", announced: true },
+      ],
+    }),
+  );
+  const fetch = vi.spyOn(globalThis, "fetch");
+  try {
+    const view = await mount(wrap(h(SharedView)));
+    const row = view.host.querySelector(`[data-url="${SENDER}opened.txt"]`);
+    expect(row?.textContent).toContain("bob.example");
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([]);
+    expect(mocks.client.stat).not.toHaveBeenCalled();
+    await view.unmount();
+  } finally {
+    fetch.mockRestore();
+  }
+});

@@ -1049,9 +1049,10 @@ export function FileBrowser(props: FileBrowserProps) {
               ) : null}
               {columns.includes("shared-by") ? (
                 <td>
-                  {item.announced && !item.openedAt ? (
+                  {item.announced ? (
                     // An announced item is requested only when the user opens it (DRV-12):
-                    // owner discovery would tell the sender's server the list was viewed.
+                    // owner discovery would tell the sender's server the list was viewed. Opened
+                    // once, it stays sticky like its hydration (views.tsx `announced`).
                     new URL(item.url).host
                   ) : (
                     <OwnerLabel url={item.url} fallback={new URL(item.url).host} />
