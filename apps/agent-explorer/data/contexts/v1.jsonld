@@ -1359,6 +1359,8 @@
         "@type": "@id"
       },
       "parameters": "https://w3id.org/jeswr/awp#parameters",
+      "effectAdapter": "https://w3id.org/jeswr/awp#effectAdapter",
+      "effectParametersDigest": "https://w3id.org/jeswr/awp#effectParametersDigest",
       "decider": "https://w3id.org/jeswr/awp#decider",
       "actionDigest": "https://w3id.org/jeswr/awp#actionDigest",
       "policy": "https://w3id.org/jeswr/awp#policy",

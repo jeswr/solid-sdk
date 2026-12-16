@@ -11,7 +11,7 @@ Draft 0.5, 13 November 2026. Informative.
 
 ## 1. Why this document
 
-A design tested on one example fits that example. This catalogue lists 70 situations in 15 sectors and asks the same questions of each: who is involved, what makes it hard, which checks carry the weight, what goes wrong and what the design does then, and how well messages in agreed terms cope. Everyone and every organization in it is fictional.
+A design tested on one example fits that example. This catalogue lists 71 situations in 15 sectors and asks the same questions of each: who is involved, what makes it hard, which checks carry the weight, what goes wrong and what the design does then, and how well messages in agreed terms cope. Everyone and every organization in it is fictional.
 
 The catalogue is also the test plan. Each use case is meant to run from a domain profile and a scenario file, and its branches are its expected outcomes (see [60 Evaluation](60-evaluation.md)). The explorer shows the same data with filters.
 
@@ -22,7 +22,7 @@ The catalogue is also the test plan. Each use case is meant to run from a domain
 | Person to person | Two people, each with an agent. Usually no register stands behind either. | 5 |
 | Person and organization | A person's agent deals with an organization's agent or service. | 31 |
 | Organizations, about a person | Two organizations exchange data about a person who has a say in it. | 15 |
-| Organization to organization | Both principals are organizations, acting through staff roles. | 13 |
+| Organization to organization | Both principals are organizations, acting through staff roles. | 14 |
 | Inside one organization | Agents of departments or roles inside one organization. | 6 |
 
 ## 3. How well structured messages cope
@@ -31,7 +31,7 @@ Each use case is marked with one of three words. The mark is a judgement, made b
 
 | Mark | Meaning | Use cases |
 |---|---|---|
-| Fits | Everything that matters can be said in agreed terms and checked by rules. | 43 |
+| Fits | Everything that matters can be said in agreed terms and checked by rules. | 44 |
 | Strains | It works, with a stated loss or a human step: something that matters does not fit the vocabulary or the rules. | 21 |
 | Breaks | What matters cannot be carried in structured form at all. The design bounds the damage and says so; it does not solve it. | 6 |
 
@@ -190,6 +190,7 @@ The cases marked "strains" or "breaks" fall into 13 classes. For each, the table
 
 | Use case | Setting | What makes it hard | What goes wrong, and the outcome | Fit |
 |---|---|---|---|---|
+| **A named reviewer approves a note**<br>`named-approver`<br>A publisher’s mandate lets its agent publish a note after the named reviewer approves that exact action. | Organization to organization | The gate must verify the reviewer’s identity and bind the approval to the proposed publication. | Another reviewer signs instead of the named reviewer: **stop** (`approval-denied`) | Fits |
 | **Licensing a photograph**<br>`content-licence`<br>A publisher's agent licenses a photograph: where it may appear, for how long, for what fee. | Organization to organization | The licence must stay with the image as it moves through the publisher's systems. | The publisher's agent would pass the image to a sister company: **stop** (`prohibited`) | Fits. This is what the terms language was designed for. |
 | **Content that must not be used for training**<br>`no-training-terms`<br>A publisher's terms allow reading and forbid training. An agent fetching pages for a model developer must honor them. | Organization to organization | Nothing outside the developer can see what is done with a copy. | The fetching agent has no rule for "training": **stop** (`unsupported-term`) | Strains. An honest agent refuses or keeps the label attached. A dishonest one is caught, if at all, afterwards. |
 
@@ -204,13 +205,13 @@ The cases marked "strains" or "breaks" fall into 13 classes. For each, the table
 
 ## 6. Coverage
 
-Checks that carry the weight, by number of use cases: Trust framework 32, Mandate (outbound) 31, Reliance 25, Disclosure 25, Conditions of use (outbound) 15, Mandate (inbound) 13, Accountability 11, Conditions of use (inbound) 11, Recipient 9, Integrity 5.
+Checks that carry the weight, by number of use cases: Trust framework 32, Mandate (outbound) 32, Reliance 25, Disclosure 25, Conditions of use (outbound) 15, Mandate (inbound) 14, Accountability 11, Conditions of use (inbound) 11, Recipient 9, Integrity 5.
 
 Use cases that convey a derived answer instead of records: 23 (by-source 9, proved 9, joint 3, attested 2).
 
-Use cases with a real run: 70 of 70. The rest are specified and not yet run.
+Use cases with a real run: 71 of 71. The rest are specified and not yet run.
 
-Every use case is written as a domain profile and a scenario file and run through the reference gates with a scripted core. Of 306 paths, 301 run and give the outcome the catalogue expects, 0 run and differ (a different outcome or reason, or a branch whose run is no different from the main path, so that what goes wrong in it was not exercised), and 5 cannot run yet. By use case: 66 run on every path, 4 run on some, 0 on none.
+Every use case is written as a domain profile and a scenario file and run through the reference gates with a scripted core. Of 341 paths, 336 run and give the outcome the catalogue expects, 0 run and differ (a different outcome or reason, or a branch whose run is no different from the main path, so that what goes wrong in it was not exercised), and 5 cannot run yet. By use case: 67 run on every path, 4 run on some, 0 on none.
 
 ### Paths that cannot run yet, and why
 

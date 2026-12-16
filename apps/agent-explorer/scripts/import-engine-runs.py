@@ -186,7 +186,7 @@ def main():
         catalogue_paths.append(row)
     json.dump(dict(note='Copied from packages/agent-reference/scenario-runs.json by scripts/import-engine-runs.py. Catalogue descriptions use the explorer check names.',
                    paths=catalogue_paths), open(os.path.join(ROOT, 'data', 'scenario-runs.json'), 'w'), indent=1)
-    subprocess.check_call([sys.executable, os.path.join(HERE, 'use-cases.src.py')])
+    subprocess.check_call([sys.executable, os.path.join(HERE, 'use-cases.src.py'), '--data-only'])
     U = {u['id']: u for u in json.load(open(os.path.join(ROOT, 'data', 'use-cases.json')))['useCases']}
 
     commit = sys.argv[3] if len(sys.argv) > 3 else None

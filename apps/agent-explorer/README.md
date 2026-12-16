@@ -27,8 +27,21 @@ catalogue, architecture and requirements links use summaries computed when bundl
 so they do not fetch event data. Tours wait for the selected trace before placing a stop.
 Publish the per-trace files beside the page, preserving their relative paths.
 
-Import engine runs with
-`python3 scripts/import-engine-runs.py <traces-dir> <scenario-runs.json>`.
+From this directory, refresh the recordings from the reference artifacts in the same checkout.
+
+```sh
+python3 scripts/import-engine-runs.py ../../packages/agent-reference/traces ../../packages/agent-reference/scenario-runs.json
+```
+
+The import refreshes the run manifest, catalogue and recordings. It leaves the
+catalogue spec alone: run `python3 scripts/use-cases.src.py` to regenerate
+`docs/specs/agent/35-use-cases.md` as well. The bundler requires every runnable
+reference path in the explorer index, recordings and catalogue, and refuses an
+indexed path the reference no longer runs unless its recording is a development
+fixture. It compares the restored events with the corresponding reference
+outline before writing a bundle. The explorer's gate depends on
+`@jeswr/agent-reference`, so a reference change runs these checks before it merges.
+
 The explorer copy replaces attachment base64 `bytes` longer than 2 KB (2048 bytes)
 with `null` and `bytesOmitted: true`, retaining `digest`, `mediaType` and `byteLength`.
 The inspector explains the omission and points to the engine repository's full trace.
@@ -38,10 +51,6 @@ checks, decisions, reasons, captions, and settlement `objects` and `facts` remai
 apart from the stated attachment-byte omission. This shrinks the published copy while
 leaving the engine record untouched.
 
-The explorer includes **278 recorded runs**. The hosted artifact build is
-**301,561,481 bytes (301.56 MB) across 415 files**. The public build is
-**301,705,219 bytes (301.71 MB) across 419 files** with the optional matrices
-and Errand app absent. The largest file in both builds is
-`media/answerable-walkthrough.mp4` at **13,757,538 bytes (13.76 MB)**.
-Both build scripts print the total bytes, file count and largest file.
+The explorer includes **336 recorded runs**. Both static build scripts print the
+total bytes, file count and largest file.
 Run regression checks with `pnpm test` (Node 24 and Python 3).

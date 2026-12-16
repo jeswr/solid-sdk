@@ -20,11 +20,13 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import linked from "../js/linked.js";
 import traceData from "../js/trace-data.js";
 import { printSizeReport, readConformance } from "./site-files.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const referenceRoot = join(root, "../../packages/agent-reference");
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 const readDir = (dir) =>
   existsSync(join(root, dir))
@@ -93,11 +95,32 @@ function linkedTable(reference) {
   }
   return linkedTables.get(reference).table;
 }
+const isOutlineEvent = (e) =>
+  /^(check|decision|message-in|message-out|ask-principal)$/.test(e.kind);
 function outline(events) {
   return events
-    .filter((e) => /^(check|decision|message-in|message-out|ask-principal)$/.test(e.kind))
+    .filter(isOutlineEvent)
     .map((e) => [e.agent, e.part, e.kind, e.check || "", e.verdict || "", e.reason || ""].join("|"))
     .join("\n");
+}
+function verifyReferenceOutline(file, events) {
+  const path = join(referenceRoot, "outlines", file);
+  if (!existsSync(path)) throw new Error(`${file}: reference outline is missing`);
+  const document = readJson(path);
+  const expected = Array.isArray(document) ? document : document.entries;
+  const actual = events
+    .filter(isOutlineEvent)
+    .map(({ agent, part, kind, check, verdict, reason }) => ({
+      agent,
+      part,
+      kind,
+      ...(check ? { check } : {}),
+      ...(verdict ? { verdict } : {}),
+      ...(reason ? { reason } : {}),
+    }));
+  if (!isDeepStrictEqual(actual, expected)) {
+    throw new Error(`${file}: recording differs from the reference outline`);
+  }
 }
 // Compare what the run does, ignoring changes in the number and wording of routine checks.
 // Keep event positions so Explore can use the recorded language and reasons when it renders.
@@ -123,9 +146,22 @@ function target(e) {
   return e ? { step: e.step, seq: e.seq } : null;
 }
 const runIndex = readJson(join(root, "data/scenario-runs.json"));
-const indexedFiles = new Set(
-  runIndex.paths.filter(({ status }) => status !== "blocked").map(({ trace }) => trace),
-);
+const referenceIndex = readJson(join(referenceRoot, "scenario-runs.json"));
+const runnableFiles = (index) =>
+  new Set(index.paths.filter(({ status }) => status !== "blocked").map(({ trace }) => trace));
+const indexedFiles = runnableFiles(runIndex);
+const referenceFiles = runnableFiles(referenceIndex);
+function requireReferenceRuns(files, location) {
+  const missing = referenceFiles.difference(files);
+  if (missing.size) {
+    throw new Error(
+      `${[...missing].join(", ")}: reference runs missing from the explorer ${location}`,
+    );
+  }
+}
+requireReferenceRuns(indexedFiles, "run index");
+const verifiedFiles = new Set();
+const fixtureFiles = new Set();
 for (const file of readdirSync(join(root, "traces"))
   .filter((f) => f.endsWith(".json"))
   .sort()) {
@@ -150,6 +186,17 @@ for (const file of readdirSync(join(root, "traces"))
     throw new Error(`${key}: trace file is ${bytes} bytes; limit is ${MAX_TRACE_BYTES} bytes`);
   traceFiles.push({ name: key + ".json", text });
   const t = traceData.restore(packed);
+  if (t.generated?.core === "fixture") {
+    if (referenceFiles.has(file)) {
+      throw new Error(
+        `${file}: fixture trace uses the name of a reference run; replace it with the reference recording or rename the fixture`,
+      );
+    }
+    fixtureFiles.add(file);
+  } else if (referenceFiles.has(file)) {
+    verifyReferenceOutline(file, t.events);
+    verifiedFiles.add(file);
+  }
   if (t.linkedTable !== undefined) {
     linked.checkKeys(t, linkedTable(linked.tablePath(t)));
   }
@@ -204,6 +251,15 @@ for (const file of readdirSync(join(root, "traces"))
   index.traceUrl = "data/traces/" + key + ".json";
   index.summary = summary;
   traces.push(index);
+}
+requireReferenceRuns(verifiedFiles, "recordings");
+// And the other way: every runnable path in the explorer index is a reference run or a
+// development fixture, so a path the reference dropped or now blocks cannot ship stale.
+const staleFiles = indexedFiles.difference(referenceFiles).difference(fixtureFiles);
+if (staleFiles.size) {
+  throw new Error(
+    `${[...staleFiles].join(", ")}: explorer run index lists runs the reference does not run; reimport from packages/agent-reference`,
+  );
 }
 // Preserve the browser's baseline preference and outline comparison without fetching a
 // second trace when a configuration is opened (or any traces when the matrix is opened).
@@ -314,7 +370,7 @@ const specs = readSpecs();
 const payload = { model, scenarios, traces, tours, specs };
 const chaptersPath = join(root, "media/chapters.json");
 if (existsSync(chaptersPath)) payload.walkthrough = readJson(chaptersPath);
-const conformanceSource = join(root, "../../packages/agent-reference/conformance");
+const conformanceSource = join(referenceRoot, "conformance");
 const sourceDocuments = readConformance(conformanceSource);
 const conformance = sourceDocuments.length
   ? sourceDocuments
@@ -323,6 +379,12 @@ if (conformance.length) payload.conformance = conformance;
 if (roadmap) payload.roadmap = roadmap;
 const useCasesPath = join(root, "data/use-cases.json");
 if (existsSync(useCasesPath)) payload.useCases = readJson(useCasesPath);
+const catalogueFiles = new Set(
+  (payload.useCases?.useCases ?? []).flatMap(({ runs }) =>
+    (runs ?? []).filter(({ status }) => status !== "blocked").map(({ traceFile }) => traceFile),
+  ),
+);
+requireReferenceRuns(catalogueFiles, "catalogue");
 const evalPath = join(root, "data/eval-agentdojo.json");
 if (existsSync(evalPath)) payload.evalAgentDojo = readJson(evalPath);
 const evalE2Path = join(root, "data/eval-agentdojo-e2.json");
@@ -343,10 +405,7 @@ for (const f of readdirSync(dirname(outPath))) {
 const contextDir = join(dirname(outPath), "contexts");
 mkdirSync(contextDir, { recursive: true });
 for (const file of ["v1.jsonld", "store-v1.jsonld", "odrl-v1.jsonld", "scenario-v1.jsonld"]) {
-  copyFileSync(
-    join(root, "../../packages/agent-reference/vocab/context", file),
-    join(contextDir, file),
-  );
+  copyFileSync(join(referenceRoot, "vocab/context", file), join(contextDir, file));
 }
 writeFileSync(outPath, out);
 console.log(
