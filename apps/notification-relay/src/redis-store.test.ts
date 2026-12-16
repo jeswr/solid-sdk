@@ -163,6 +163,68 @@ test("a read-only transaction that took several commands is validated, not trust
   expect(fake.stats.conflicts).toBe(1);
 });
 
+test.each([
+  "point",
+  "whole",
+] as const)("an error thrown on %s reads spread over several commands is validated before it is reported", async (mode) => {
+  const fake = createFakeRedis();
+  const a = new RedisRelayStore(fake.redis);
+  await a.transaction((state) => {
+    state.installations.set("i1", { n: 1 } as never);
+    state.registrations.set("r1", { installationId: "i1", n: 1 } as never);
+  });
+  // Another process rewrites both records between this one's two reads.
+  let raced = false;
+  fake.intercept((command) => {
+    const second =
+      mode === "point"
+        ? command[0] === "HMGET" && command[1] === INSTALLATIONS
+        : command[0] === "HGETALL" && command[1] === REGISTRATIONS;
+    if (raced || !second) return undefined;
+    raced = true;
+    fake.execute(["HSET", INSTALLATIONS, "i1", JSON.stringify({ n: 2 })]);
+    fake.execute(["HSET", REGISTRATIONS, "r1", JSON.stringify({ installationId: "i1", n: 2 })]);
+    fake.execute(["HINCRBY", VERSIONS, "1", "1"]);
+    fake.execute(["HINCRBY", VERSIONS, "2", "1"]);
+    return undefined;
+  });
+  const seen = await a.transaction((state) => {
+    if (mode === "whole") void state.installations.size;
+    const registration = state.registrations.get("r1") as unknown as { n: number };
+    const installation = state.installations.get("i1") as unknown as { n: number };
+    // A torn view would throw; the error must not be reported from it.
+    if (registration.n !== installation.n) {
+      state.installations.delete("i1");
+      throw new Error(`torn ${registration.n}/${installation.n}`);
+    }
+    return [registration.n, installation.n];
+  });
+  expect(raced).toBe(true);
+  expect(seen).toEqual([2, 2]);
+  expect(fake.stats.conflicts).toBe(1);
+  // The partial mutation of the torn run was not written.
+  expect(fake.execute(["HGET", INSTALLATIONS, "i1"])).toBe(JSON.stringify({ n: 2 }));
+});
+
+test("an error thrown on a consistent view of several commands is reported after validation", async () => {
+  const fake = createFakeRedis();
+  const store = new RedisRelayStore(fake.redis);
+  await store.transaction((state) => {
+    state.installations.set("i1", { n: 1 } as never);
+    state.registrations.set("r1", { installationId: "i1", n: 1 } as never);
+  });
+  await expect(
+    store.transaction((state) => {
+      state.registrations.get("r1");
+      state.installations.set("i1", { n: 9 } as never);
+      throw new Error("refused");
+    }),
+  ).rejects.toThrow("refused");
+  expect(fake.stats.conflicts).toBe(0);
+  // Validation wrote nothing, although the callback had mutated its draft.
+  expect(fake.execute(["HGET", INSTALLATIONS, "i1"])).toBe(JSON.stringify({ n: 1 }));
+});
+
 test("a callback that swallows the store's load signal is still rerun on loaded data", async () => {
   const fake = createFakeRedis();
   const store = new RedisRelayStore(fake.redis);

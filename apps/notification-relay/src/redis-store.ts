@@ -197,7 +197,9 @@ function partialMaps(value: unknown, found: Set<RecordMap>, seen = new Set<unkno
  *   collection read whole still has its version, then writes only the records that changed.
  *   A lost race reruns the callback on fresh reads. A transaction that writes nothing returns
  *   without a commit when everything it read came from one command (a consistent view), and is
- *   validated by the same script otherwise.
+ *   validated by the same script otherwise. An error thrown by the callback is treated the
+ *   same way: it is reported only once its reads are validated (nothing is written), and a
+ *   lost validation reruns the callback.
  *
  * Records must be JSON objects (they are). Every failure rejects; nothing falls back to process
  * memory. The keys share the hash tag `{push}`, so the script's keys sit in one cluster slot.
@@ -212,8 +214,14 @@ function partialMaps(value: unknown, found: Set<RecordMap>, seen = new Set<unkno
  * - A lost `SET NX` reply leaves the key reserved, so the retry of the same proof is refused
  *   as a replay. That fails closed; the client signs a fresh proof.
  * - A lost commit reply leaves the new records in place. A retried transaction reads them and
- *   runs the callback on them, so callbacks must give a correct answer on a state that already
- *   holds their own write (every relay callback checks current state and does).
+ *   runs the callback on them, so callbacks should give a correct answer on a state that
+ *   already holds their own write. Most relay callbacks check current state and do; the
+ *   installation PATCH does not (its rerun sees its own `tokenVersion` increment and answers
+ *   401, leaving the installation deactivated until the device PATCHes again). The shipped
+ *   connector sets ioredis `autoResendUnfulfilledCommands: false`, so a dropped connection
+ *   rejects its pending commit (503) instead of resending it. The write may still have been
+ *   applied, as with a timeout, but the store never reruns the callback on it within the
+ *   same request.
  *
  * Expiry follows the Redis
  * server clock. Run Redis with `maxmemory-policy noeviction`: evicting a reservation would
@@ -392,7 +400,13 @@ export class RedisRelayStore implements RelayStore {
           commands += await this.load(loaded, wanted);
           continue;
         }
-        if ("error" in outcome) throw outcome.error;
+        if ("error" in outcome) {
+          // An error is the callback's answer about what it read, so it is reported only from a
+          // consistent view: reads spread over several commands are validated first (writes
+          // skipped: the draft may hold partial mutations), and a lost validation reruns it.
+          if (commands > 1 && !(await this.commit(maps, commands, true))) break;
+          throw outcome.error;
+        }
         // Detach now: the callback may hand back parts of a draft that is about to be discarded.
         const detached = structuredClone(outcome.value);
         const committed = await this.commit(maps, commands);
@@ -403,8 +417,15 @@ export class RedisRelayStore implements RelayStore {
     throw new Error("Relay state contention");
   }
 
-  /** Writes what changed, after checking what was read; false when another writer won. */
-  private async commit(maps: [RecordMap, RecordMap], commands: number): Promise<boolean> {
+  /**
+   * Writes what changed, after checking what was read; false when another writer won. With
+   * `readOnly`, only checks what was read and writes nothing.
+   */
+  private async commit(
+    maps: [RecordMap, RecordMap],
+    commands: number,
+    readOnly = false,
+  ): Promise<boolean> {
     const checks: string[] = [];
     const writes: string[] = [];
     let checked = 0;
@@ -419,7 +440,7 @@ export class RedisRelayStore implements RelayStore {
           checks.push(String(c + 1), id, read === null ? "0" : "1", read ?? "");
           checked++;
         }
-        if (next !== read) {
+        if (!readOnly && next !== read) {
           writes.push(String(c + 1), id, next === null ? "0" : "1", next ?? "");
           written++;
         }
