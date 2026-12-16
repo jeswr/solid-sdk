@@ -4,13 +4,19 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createElement as h } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  acknowledgeKeys,
+  customisedKeys,
   defaultPreferences,
   differsFromPod,
   isPodSyncedKey,
+  mergePreferences,
   POD_PREFERENCES_KEY,
+  parsePodSyncState,
   podPreferences,
   podPreferencesSchema,
+  podSyncKey,
   preferencesKey,
+  reconcilePod,
 } from "../src/shell/lib/settings-preferences";
 import { PreferencesProvider, usePreferences } from "../src/shell/settings/preferences";
 
@@ -22,6 +28,7 @@ const pod = vi.hoisted(() => ({
   disposed: 0,
   listeners: new Set<() => void>(),
   fail: false,
+  rejectSet: false,
   keys: [] as string[],
   accounts: undefined as unknown,
 }));
@@ -58,6 +65,7 @@ vi.mock("@jeswr/suite-sdk/preferences", async () => {
             pending: false,
             error: pod.error,
             set: async (next: unknown) => {
+              if (pod.rejectSet) throw new Error("session-changed");
               pod.sets.push(next);
               pod.value = JSON.stringify(next);
               notify();
@@ -89,23 +97,43 @@ const account = (kind: "solid" | "demo" = "solid", id = "alice") => ({
   name: id,
   storageUrl: `https://${id}.example/`,
 });
-function accounts(active = account()) {
-  return { active, status: "ready", fetchFor: () => vi.fn() };
+function accounts(active = account(), sessionVersion = 1) {
+  return { active, status: "ready", fetchFor: () => vi.fn(), sessionVersion };
 }
+const syncState = (id = "alice") => parsePodSyncState(localStorage.getItem(podSyncKey(id)));
+const goOnline = async () => {
+  await act(async () => {
+    dispatchEvent(new Event("online"));
+  });
+};
+const loadPod = async () => {
+  await waitFor(() => expect(pod.keys).toContain(POD_PREFERENCES_KEY));
+  pod.loading = false;
+  await notify();
+};
 let theme: ReturnType<typeof usePreferences<"theme">> | undefined;
 function Probe() {
   theme = usePreferences("theme");
   return h("span", null, theme.value);
 }
 beforeEach(() => {
-  Object.assign(pod, { value: undefined, loading: true, error: undefined, fail: false });
+  Object.assign(pod, {
+    value: undefined,
+    loading: true,
+    error: undefined,
+    fail: false,
+    rejectSet: false,
+  });
   pod.sets = [];
   pod.disposed = 0;
   pod.keys = [];
   pod.accounts = accounts();
   localStorage.clear();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("pod preference helpers (sst-85f3)", () => {
   it("syncs account-wide keys and keeps device choices local", () => {
@@ -190,3 +218,192 @@ function LocaleProbe() {
   locale = usePreferences("locale");
   return null;
 }
+
+describe("pod preference reconciliation helpers (review B M1, M2)", () => {
+  it("parses the per-account sync record defensively", () => {
+    expect(parsePodSyncState(null)).toEqual({ adopted: false, dirty: [] });
+    expect(parsePodSyncState("{")).toEqual({ adopted: false, dirty: [] });
+    expect(parsePodSyncState("[1]")).toEqual({ adopted: false, dirty: [] });
+    expect(
+      parsePodSyncState(JSON.stringify({ adopted: true, dirty: ["theme", "locale", "x"] })),
+    ).toEqual({ adopted: true, dirty: ["theme"] });
+    expect(parsePodSyncState(JSON.stringify({ adopted: "yes", dirty: "theme" }))).toEqual({
+      adopted: false,
+      dirty: [],
+    });
+  });
+  it("keeps chosen keys and says whether the pod needs the merge", () => {
+    const local = mergePreferences(defaultPreferences, { theme: "dark" });
+    expect(customisedKeys(defaultPreferences)).toEqual([]);
+    expect(customisedKeys(local)).toEqual(["theme"]);
+    expect(reconcilePod(local, { theme: "light", density: "compact" }, ["theme"])).toEqual({
+      incoming: { density: "compact" },
+      push: true,
+    });
+    expect(reconcilePod(local, { theme: "dark" }, ["theme"])).toEqual({
+      incoming: {},
+      push: false,
+    });
+    expect(
+      acknowledgeKeys(["theme", "density"], local, { theme: "dark", density: "x" } as never),
+    ).toEqual(["density"]);
+  });
+});
+
+describe("PreferencesProvider pod reconciliation (review B M1, M2, L3)", () => {
+  it("keeps an edit made while the pod store could not open, and pushes it once it does", async () => {
+    localStorage.setItem(podSyncKey("alice"), JSON.stringify({ adopted: true, dirty: [] }));
+    pod.fail = true;
+    const view = render(h(PreferencesProvider, null, h(Probe)));
+    await act(async () => {});
+    await act(async () => theme?.update("dark"));
+    expect(syncState().dirty).toEqual(["theme"]);
+    // The pod holds an older choice; another device changed density meanwhile.
+    pod.value = JSON.stringify({ theme: "light", density: "compact" });
+    pod.fail = false;
+    await goOnline();
+    await loadPod();
+    await waitFor(() =>
+      expect(pod.sets.at(-1)).toMatchObject({ theme: "dark", density: "compact" }),
+    );
+    expect(view.container.textContent).toBe("dark");
+    const stored = JSON.parse(localStorage.getItem(preferencesKey("alice")) ?? "{}");
+    expect(stored).toMatchObject({ theme: "dark", density: "compact" });
+    await waitFor(() => expect(syncState()).toEqual({ adopted: true, dirty: [] }));
+    // Reconciled: later pod changes apply, and edits push straight away.
+    pod.value = JSON.stringify({ theme: "light", density: "compact" });
+    await notify();
+    await waitFor(() => expect(view.container.textContent).toBe("light"));
+    await act(async () => theme?.update("dark"));
+    expect(pod.sets.at(-1)).toMatchObject({ theme: "dark" });
+    // A retry is only made when something failed.
+    const opened = pod.keys.length;
+    await goOnline();
+    expect(pod.keys.length).toBe(opened);
+  });
+  it("lets the pod win for keys this device already gave it", async () => {
+    localStorage.setItem(podSyncKey("alice"), JSON.stringify({ adopted: true, dirty: [] }));
+    localStorage.setItem(preferencesKey("alice"), JSON.stringify({ theme: "dark" }));
+    pod.value = JSON.stringify({ theme: "light" });
+    const view = render(h(PreferencesProvider, null, h(Probe)));
+    await loadPod();
+    await waitFor(() => expect(view.container.textContent).toBe("light"));
+    expect(pod.sets).toEqual([]);
+    expect(syncState()).toEqual({ adopted: true, dirty: [] });
+  });
+  it("merges on a device's first contact with an existing pod copy", async () => {
+    localStorage.setItem(
+      preferencesKey("alice"),
+      JSON.stringify({ theme: "dark", technicalDetails: true }),
+    );
+    pod.value = JSON.stringify({ theme: "system", density: "compact", technicalDetails: true });
+    const view = render(h(PreferencesProvider, null, h(Probe)));
+    await loadPod();
+    await waitFor(() => expect(pod.sets).toHaveLength(1));
+    expect(pod.sets[0]).toMatchObject({
+      theme: "dark",
+      density: "compact",
+      technicalDetails: true,
+    });
+    expect(view.container.textContent).toBe("dark");
+    await waitFor(() => expect(syncState().adopted).toBe(true));
+  });
+  it("adopts an identical pod copy without writing", async () => {
+    localStorage.setItem(preferencesKey("alice"), JSON.stringify({ theme: "dark" }));
+    pod.value = JSON.stringify({ theme: "dark" });
+    render(h(PreferencesProvider, null, h(Probe)));
+    await loadPod();
+    await waitFor(() => expect(syncState().adopted).toBe(true));
+    expect(pod.sets).toEqual([]);
+  });
+  it("never seeds the pod from a read made offline, and seeds once back online", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    render(h(PreferencesProvider, null, h(Probe)));
+    await loadPod();
+    await act(async () => theme?.update("light"));
+    expect(pod.sets).toEqual([]);
+    expect(syncState()).toEqual({ adopted: false, dirty: ["theme"] });
+    online.mockReturnValue(true);
+    const opened = pod.keys.length;
+    await goOnline();
+    await waitFor(() => expect(pod.keys.length).toBeGreaterThan(opened));
+    await notify();
+    await waitFor(() => expect(pod.sets).toHaveLength(1));
+    expect(pod.sets[0]).toMatchObject({ theme: "light" });
+    await waitFor(() => expect(syncState()).toEqual({ adopted: true, dirty: [] }));
+  });
+  it("rereads at once when the connection dropped during the read but is back", async () => {
+    render(h(PreferencesProvider, null, h(Probe)));
+    await waitFor(() => expect(pod.keys).toContain(POD_PREFERENCES_KEY));
+    await act(async () => {
+      dispatchEvent(new Event("offline"));
+    });
+    const opened = pod.keys.length;
+    pod.loading = false;
+    await notify();
+    await waitFor(() => expect(pod.keys.length).toBeGreaterThan(opened));
+    await waitFor(() => expect(pod.sets).toHaveLength(1));
+    expect(pod.disposed).toBeGreaterThan(0);
+  });
+  it("retries after a pod error once back online", async () => {
+    pod.error = new Error("server");
+    pod.loading = false;
+    render(h(PreferencesProvider, null, h(Probe)));
+    await waitFor(() => expect(pod.keys).toContain(POD_PREFERENCES_KEY));
+    await act(async () => theme?.update("dark"));
+    expect(pod.sets).toEqual([]);
+    pod.error = undefined;
+    await goOnline();
+    await waitFor(() => expect(pod.sets.at(-1)).toMatchObject({ theme: "dark" }));
+  });
+  it("reopens the store when the same account signs in again", async () => {
+    const view = render(h(PreferencesProvider, null, h(Probe)));
+    await waitFor(() => expect(pod.keys).toContain(POD_PREFERENCES_KEY));
+    pod.accounts = accounts(account(), 2);
+    view.rerender(h(PreferencesProvider, null, h(Probe)));
+    await waitFor(() => expect(pod.disposed).toBe(1));
+  });
+  it("keeps working when browser storage refuses the sync record", async () => {
+    const { getItem, setItem } = Storage.prototype;
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+      if (key === podSyncKey("alice")) throw new Error("denied");
+      return getItem.call(this, key);
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === podSyncKey("alice")) throw new Error("denied");
+      return setItem.call(this, key, value);
+    });
+    render(h(PreferencesProvider, null, h(Probe)));
+    await loadPod();
+    await act(async () => theme?.update("dark"));
+    await waitFor(() => expect(pod.sets.at(-1)).toMatchObject({ theme: "dark" }));
+  });
+  it("falls back to defaults when browser storage cannot be read at all", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    const view = render(h(PreferencesProvider, null, h(Probe)));
+    await loadPod();
+    await waitFor(() => expect(pod.sets).toHaveLength(1));
+    expect(view.container.textContent).toBe("system");
+  });
+  it("opens no store when the account's fetch cannot be bound", async () => {
+    pod.accounts = {
+      ...accounts(),
+      fetchFor: () => {
+        throw new Error("Sign in again");
+      },
+    };
+    render(h(PreferencesProvider, null, h(Probe)));
+    await act(async () => {});
+    expect(pod.keys).toEqual([]);
+  });
+  it("keeps an edit marked unsent when the store refuses it", async () => {
+    render(h(PreferencesProvider, null, h(Probe)));
+    await loadPod();
+    await waitFor(() => expect(pod.sets).toHaveLength(1));
+    pod.rejectSet = true;
+    await act(async () => theme?.update("dark"));
+    expect(syncState().dirty).toEqual(["theme"]);
+  });
+});
