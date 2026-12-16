@@ -1,6 +1,6 @@
 # Solid Issues
 
-Issues is now folded into the Solid Suite's Tasks app at `/tasks/issues`. It reads and writes the same trackers and issue documents in your pod, so no data migration is needed. Set `SUITE_ORIGIN` to the suite's origin (for example `https://suite.example`) to redirect the standalone app's pages, preserving a `tracker` query parameter in old bookmarks. Leave it unset for standalone local development; `/clientid.jsonld` continues to be served for existing sessions.
+Issues is now folded into the Solid Suite's Tasks app at `/tasks/issues`. It reads and writes the same trackers and issue documents in your pod, so no data migration is needed. Set `SUITE_ORIGIN` to the suite's origin (for example `https://suite.example`) to redirect the standalone app's root to `/tasks/issues`. The redirect runs in the browser on every deploy (static export or server build): it forwards only a `tracker` query parameter (or the tracker this origin last had open) and the hash, and never redirects an OIDC callback, whether its parameters are in the query or the fragment. Leave it unset for standalone local development; `/clientid.jsonld` continues to be served for existing sessions.
 
 > ⚠️ **Experimental — AI-agent-generated.** This project was created by an AI coding agent (Claude Opus 4.8, @jeswr's PSS agent) and is under active development. It is not yet production-hardened; review before relying on it.
 

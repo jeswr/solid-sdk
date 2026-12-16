@@ -55,6 +55,34 @@ describe("SuiteRedirect (int10 581-F6)", () => {
     expect(replace).not.toHaveBeenCalled();
     expect(container.textContent).toBe("app");
   });
+
+  it("keeps a fragment-mode OIDC callback with this app (sst-0dnv)", () => {
+    const replace = stubLocation("", "#code=1&state=2");
+    const { container } = render(<SuiteRedirect>app</SuiteRedirect>);
+    expect(replace).not.toHaveBeenCalled();
+    expect(container.textContent).toBe("app");
+  });
+
+  it("forwards only the tracker parameter (sst-qff9)", () => {
+    const replace = stubLocation(`?${new URLSearchParams({ tracker: ALICE, view: "board" })}`);
+    render(<SuiteRedirect>app</SuiteRedirect>);
+    expect(replace).toHaveBeenCalledWith(
+      `${SUITE}/tasks/issues?${new URLSearchParams({ tracker: ALICE })}`,
+    );
+  });
+
+  it("renders the app when no suite origin is configured", () => {
+    vi.stubEnv("NEXT_PUBLIC_SUITE_ORIGIN", "");
+    const replace = stubLocation();
+    const { container } = render(<SuiteRedirect>app</SuiteRedirect>);
+    expect(replace).not.toHaveBeenCalled();
+    expect(container.textContent).toBe("app");
+  });
+
+  it("renders nothing on the server, where the callback check cannot run", async () => {
+    const { renderToString } = await import("react-dom/server");
+    expect(renderToString(<SuiteRedirect>app</SuiteRedirect>)).toBe("");
+  });
 });
 
 describe("rememberedTracker", () => {
