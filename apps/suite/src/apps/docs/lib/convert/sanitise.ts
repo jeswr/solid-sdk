@@ -42,6 +42,9 @@ export function sanitiseImport(html: string, skipped: SkippedItem[] = []): strin
     "br",
     "a",
     "img",
+    // The editor's own image figures: an aligned and/or captioned image (DOC-04).
+    "figure",
+    "figcaption",
   ];
   const allowedAttributes: Record<string, string[]> = {
     a: ["href", "title", "data-chip", "data-chip-kind", "data-chip-label"],
