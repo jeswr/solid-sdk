@@ -127,10 +127,17 @@ destination container's member defaults; a source container's own members-only g
 to the source itself), on the model `storage.features` names with a trusted `acpDialect`,
 or per URL as detected (`acpDialect: 'detect'`). It is conservative both ways: the source counts
 only unconditional single-principal grants (public, authenticated agents, a WebID, a group IRI)
-without exclusions, and any source denial makes it `undecided`; every destination grant counts,
+without exclusions; every destination grant counts,
 and a destination clause is covered when one of its principals is (an app- or client-restricted
 grant to a person the source admits is within). Public covers everyone, authenticated agents
 cover any WebID or group, and groups match only the same group IRI (membership is never read).
+A source with ACP denials that the strict reader represents (the CSS dialect; ESS denials are
+unrepresentable and `undecided`) is decided instead by the symbolic `assertNotWider` proof: the
+source's grants minus every denial found in the documents read (ancestors' and the source's own,
+whatever their scope, which can only narrow it) against every destination grant, ignoring
+destination denials and the exact owner. A counterexample, or a proof too complex to finish, is
+`wider`. Sheets' versions check can use this to compare `versions/` with `workbook.json` across
+inheritance and ACP ancestors (sst-c8a7).
 Whatever the owner-only check would refuse (a missing `WAC-Allow`, unrepresentable or unreadable
 documents, an undecided model) is `undecided`. Like the owner-only check it is a read-time
 comparison, not a lock: compare again after the write (for example with the written document as
@@ -1400,6 +1407,29 @@ URL is granted directly. The mixed-offer fix changes the decision key for in-fli
 approvals where a resource permission previously widened a declared class. Those
 approvals cannot resume under the narrower key. Existing grants are unchanged.
 
+**Auditing approvals made under the old rule.** Before that fix, a request that declared
+classes spread every rule on another target (an explicit document or an undeclared class)
+onto each declared class, so a Read-only class with a Write on a document was approved as
+Editor on every registered instance, and a class with no rule of its own still received
+the document's modes. `auditClassApprovals({ fetch, webId, storage, signal? })` finds these
+approvals. It only reads: it never seals the records folder, writes or notifies, and it
+rejects unless the records folder is owner-only as `decide()` requires. It returns
+`{ findings, truncated }`, one `ApprovalAuditFinding` per approving or approved decision
+record (at most `MAX_AUDIT_RECORDS`, 300; `truncated` when there are more). Each record is
+matched to its request by recomputing the record's address under the old and the current
+projection, so `legacy: true` means it was pinned under the old rule. Each target reports
+`grantedRole`, the `allowedRole` its classes' own rules give (null for none), the
+`excessModes`, the requester's `currentModes` from the roles layer, and `status`:
+`widened` (excess still held, or current access unreadable), `narrowed` (excess no longer
+held) or `unaffected`. `narrowTo` proposes the narrowest direct role that keeps every other
+verified, unrevoked approval for the same requester on that URL (null: none needed); it
+does not consider shares made outside access requests. A record that does not validate,
+whose request is gone, unreadable or changed, or a legacy record without per-target class
+provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Grant
+and receipt records marked revoked are reported (`revoked: true`) and add nothing to
+`narrowTo`. The audit changes no access. Applying a narrowing (with `removeGrant` and
+`addGrant` from `./roles`) is an owner decision the audit leaves to the app.
+
 A pending or Approving entry carries `recorded: RecordedChoices` (`{ dataTypes, grantedTypes,
 role?, expiresAt? }`) when the owner's own records already pin an approval of it, for example one
 another tab started and did not finish. `dataTypes` are the owner's chosen types, sorted (the
@@ -1668,6 +1698,10 @@ sees "The server's root access rules are unreadable at https://host/" and approv
 The client cannot prove that server-wide policies exclude other readers or controllers, so it
 refuses even when Alice's own ACR is private. An own private ACR cannot cancel inherited public access. Shared roles discovery keeps its
 existing default of skipping ancestors without access links; strict discovery is specific to this proof.
+These ancestor reads (HEAD and GET only) go through the caller's session fetch, so the owner's
+credentials reach same-origin resources above a path-based `storage` root; every other request in
+the approval pipeline stays inside `storage`. A session fetch confined to `storage` makes ACP
+approval and preview refuse rather than skip those ancestors.
 
 A missing own ACR follows the WAC sealing protocol: check emptiness, create an owner-only ACR
 with the unverified mark using `If-None-Match: *`, then re-read privacy and emptiness before minting

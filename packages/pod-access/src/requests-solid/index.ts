@@ -12,6 +12,13 @@ export type {
   RequestDecision,
 } from "./approval.js";
 export { decide, deriveGrantId, previewDecision } from "./approval.js";
+export type {
+  ApprovalAudit,
+  ApprovalAuditFinding,
+  ApprovalAuditReason,
+  ApprovalAuditTarget,
+} from "./audit.js";
+export { auditClassApprovals, MAX_AUDIT_RECORDS } from "./audit.js";
 export { accmAliases, accmTerm, canonicalizeAccmDataset } from "./canonical-vocab.js";
 export { ApprovalRevokedError, DecisionPreviewConflictError } from "./errors.js";
 export {

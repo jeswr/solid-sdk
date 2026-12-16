@@ -4,6 +4,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, test, vi } from "vitest";
 import {
+  type AudienceResult,
   checkAudienceWithin,
   checkOwnerOnly,
   checkOwnerOnlyAuto,
@@ -1264,7 +1265,7 @@ describe("checkAudienceWithin", () => {
       expect(await acpRun(acp(FILE, dialect), acp(Rules, dialect), publicMembers)).toEqual(within);
     });
 
-    test("a source exclusion is never counted, and a source denial is undecided", async () => {
+    test("a source exclusion is never counted, and a source denial is proved", async () => {
       const excluded = acp(FILE, dialect, "acp:agent acp:AuthenticatedAgent").replace(
         "acp:allOf <#matcher>.",
         `acp:allOf <#matcher>; acp:noneOf <#bob>.\n<#bob> acp:agent <${BOB}>.`,
@@ -1274,7 +1275,52 @@ describe("checkAudienceWithin", () => {
         "<#policy> acp:allow",
         `<#policy> acp:deny ${dialect === "css" ? "acl:Write, acl:Append" : "acp:Write, acp:Append"}; acp:allow`,
       );
-      expect(await acpRun(denied, acp(Rules, dialect, bob))).toEqual(undecided);
+      // sst-c8a7: Bob keeps Read on the source, so a Read-only destination for him is within.
+      // The strict ESS reader cannot represent the denial: the source stays undecided there.
+      const decided = (verdict: AudienceResult) => (dialect === "css" ? verdict : undecided);
+      expect(await acpRun(denied, acp(Rules, dialect, bob))).toEqual(decided(within));
+      const [read, write] =
+        dialect === "css" ? ["acl:Read", "acl:Write"] : ["acp:Read", "acp:Write"];
+      expect(
+        await acpRun(denied, acp(Rules, dialect, bob, undefined, `${read}, ${write}`)),
+      ).toEqual(decided(wider));
+    });
+
+    test("a source denial narrows a public grant for the denied person only (sst-c8a7)", async () => {
+      const decided = (verdict: AudienceResult) => (dialect === "css" ? verdict : undecided);
+      const [read, write] =
+        dialect === "css" ? ["acl:Read", "acl:Write"] : ["acp:Read", "acp:Write"];
+      // The public may read the source, except Bob; the owner keeps full access.
+      const source = `<> a acp:AccessControlResource; acp:resource <${FILE}>; acp:accessControl <#control>.
+<#control> acp:apply <#owner>, <#public>, <#notBob>.
+<#owner> acp:allow ${read}, ${write}; acp:allOf <#ownerMatcher>.
+<#ownerMatcher> acp:agent <${OWNER}>.
+<#public> acp:allow ${read}; acp:allOf <#anyone>.
+<#anyone> acp:agent acp:PublicAgent.
+<#notBob> acp:deny ${read}; acp:allOf <#bob>.
+<#bob> acp:agent <${BOB}>.
+`;
+      expect(await acpRun(source, acp(Rules, dialect, bob))).toEqual(decided(wider));
+      expect(await acpRun(source, acp(Rules, dialect, `acp:agent <${Carol}>`))).toEqual(
+        decided(within),
+      );
+      expect(await acpRun(source, acp(Rules, dialect, "acp:agent acp:PublicAgent"))).toEqual(
+        decided(wider),
+      );
+      // The owner reaching the destination is never a widening.
+      expect(await acpRun(source, acp(Rules, dialect))).toEqual(decided(within));
+      // A denial in an ancestor's member policy narrows the source as well.
+      const memberDenial = `${acp(ROOT, dialect, undefined, "acp:memberAccessControl")}<#control> acp:apply <#deny>.
+<#deny> acp:deny ${read}; acp:allOf <#bob>.
+<#bob> acp:agent <${BOB}>.
+`;
+      expect(
+        await acpRun(
+          acp(FILE, dialect, "acp:agent acp:PublicAgent"),
+          acp(Rules, dialect, bob),
+          memberDenial,
+        ),
+      ).toEqual(decided(wider));
     });
   });
 
