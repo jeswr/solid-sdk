@@ -127,10 +127,17 @@ destination container's member defaults; a source container's own members-only g
 to the source itself), on the model `storage.features` names with a trusted `acpDialect`,
 or per URL as detected (`acpDialect: 'detect'`). It is conservative both ways: the source counts
 only unconditional single-principal grants (public, authenticated agents, a WebID, a group IRI)
-without exclusions, and any source denial makes it `undecided`; every destination grant counts,
+without exclusions; every destination grant counts,
 and a destination clause is covered when one of its principals is (an app- or client-restricted
 grant to a person the source admits is within). Public covers everyone, authenticated agents
 cover any WebID or group, and groups match only the same group IRI (membership is never read).
+A source with ACP denials that the strict reader represents (the CSS dialect; ESS denials are
+unrepresentable and `undecided`) is decided instead by the symbolic `assertNotWider` proof: the
+source's grants minus every denial found in the documents read (ancestors' and the source's own,
+whatever their scope, which can only narrow it) against every destination grant, ignoring
+destination denials and the exact owner. A counterexample, or a proof too complex to finish, is
+`wider`. Sheets' versions check can use this to compare `versions/` with `workbook.json` across
+inheritance and ACP ancestors (sst-c8a7).
 Whatever the owner-only check would refuse (a missing `WAC-Allow`, unrepresentable or unreadable
 documents, an undecided model) is `undecided`. Like the owner-only check it is a read-time
 comparison, not a lock: compare again after the write (for example with the written document as
