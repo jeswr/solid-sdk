@@ -840,6 +840,16 @@ it("skips pictures, video and sound in Drive's trash without counting them, but 
     if (url === svg) return new Response(svgBody, { headers: { "content-type": "image/svg+xml" } });
     if (url.startsWith(trash)) {
       const index = Number(url.slice(`${trash}photo-`.length));
+      // A body whose cancellation fails is still skipped.
+      if (index === 0)
+        return new Response(
+          new ReadableStream({
+            cancel() {
+              throw new Error("cancel failed");
+            },
+          }),
+          { headers: { "content-type": "image/png" } },
+        );
       // Declared over the per-file cap: never read, so no cap applies.
       return new Response("x", {
         headers: {
@@ -919,4 +929,44 @@ it("offers the image when Docs history does not mention it, and fails closed whe
       : undefined,
   );
   await expect(store.imageCleanup.scan()).rejects.toThrow("too much Docs history");
+});
+
+// sst-3nlb: changes waiting in the shell outbox cannot be read, so they protect every image.
+it("blocks while the shell outbox holds a write that may name an image, but not for deletes or media", async () => {
+  const { store, http } = await fixture();
+  const write = { op: "write", url: `${POD}notes/elsewhere.ttl`, contentType: "text/turtle" };
+  const harmless = [
+    { op: "delete", url: `${POD}notes/gone.ttl` },
+    { op: "create", url: `${POD}photos/a.jpg`, contentType: "image/jpeg" },
+    { op: "write", url: "https://other.example/notes/a.ttl", contentType: "text/turtle" },
+  ];
+  await expect(
+    store.imageCleanup.scan(undefined, () => [...harmless, write]),
+  ).rejects.toMatchObject({
+    name: "ImageCleanupBlockedError",
+    message: expect.stringContaining("waiting to be sent"),
+  });
+  const plan = await store.imageCleanup.scan(undefined, () => harmless);
+  expect(plan.images.map(({ url }) => url)).toEqual([IMAGE]);
+  // Untyped waiting creates count as text too.
+  const untyped = { op: "create", url: `${POD}docs/new.ttl` };
+  http.mockClear();
+  await expect(
+    store.imageCleanup.delete(
+      plan,
+      () => true,
+      undefined,
+      () => [untyped],
+    ),
+  ).rejects.toThrow("waiting to be sent");
+  expect(deletes(http)).toEqual([]);
+  // A change queued during the batch keeps the remaining images.
+  let calls = 0;
+  const later = () => (++calls > 1 ? [write] : []);
+  expect(await store.imageCleanup.delete(plan, () => true, undefined, later)).toEqual({
+    deleted: 0,
+    kept: 1,
+    failed: 0,
+  });
+  expect(deletes(http)).toEqual([]);
 });

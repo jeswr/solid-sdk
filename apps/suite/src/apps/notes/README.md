@@ -145,6 +145,9 @@ sound cannot name an image, so it is skipped without counting (up to 20,000 of t
 large trash of photos no longer blocks clean-up. A missing
 `notes/` folder next to existing media is a fault. A malformed `img src` protects an image
 it names instead of blocking, and an unreadable file in a notes folder is named in the error.
+While the shell outbox (signed-in accounts) holds a waiting write or create in the pod whose
+body may be text (not a delete, not a picture, video or sound file), the scan is refused with
+a message and the delete step keeps every remaining image: those bytes cannot be read here.
 Not covered: notes and Docs moved by Drive to another folder (not its trash), and drafts kept
 on another device for more than a day (only the 24-hour window protects those). Notes created or
 changed offline on this device are covered: the capture queue is read like a draft, and the

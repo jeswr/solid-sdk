@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   Button,
@@ -14,6 +15,7 @@ import {
 import { ImageMinus } from "lucide-react";
 import { useRef, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { useOutboxSession } from "@/shell/sync/outbox-session";
 import {
   ImageCleanupBlockedError,
   type NoteImageCleanupPlan,
@@ -38,6 +40,11 @@ export function ImageCleanup() {
   const connection = useRef(online);
   connection.current = online;
   const [open, setOpen] = useState(false);
+  // Changes the shell outbox keeps on this device for this account (none in the demo).
+  const outbox = useOutboxSession();
+  const outboxRef = useRef(outbox);
+  outboxRef.current = outbox;
+  const waiting = () => outboxRef.current?.outbox.pending() ?? [];
   const [phase, setPhase] = useState<Phase>({ kind: "scanning" });
   const request = useRef(0);
   // In-memory drafts of this tab, including any whose durable copy could not be written.
@@ -56,7 +63,7 @@ export function ImageCleanup() {
     const current = ++request.current;
     setPhase({ kind: "scanning" });
     try {
-      const plan = await store.imageCleanup.scan(unsaved);
+      const plan = await store.imageCleanup.scan(unsaved, waiting);
       if (current === request.current) setPhase({ kind: "review", plan });
     } catch (error) {
       const reason = reasonOf(error);
@@ -71,6 +78,7 @@ export function ImageCleanup() {
         plan,
         () => connection.current && navigator.onLine,
         unsaved,
+        waiting,
       );
       setPhase({ kind: "done", ...result });
     } catch (error) {

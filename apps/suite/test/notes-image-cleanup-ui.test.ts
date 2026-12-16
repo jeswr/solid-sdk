@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
 import type {
   NoteImageCleanupPlan,
@@ -12,7 +13,9 @@ const mocks = vi.hoisted(() => ({
   online: true,
   scan: vi.fn(),
   remove: vi.fn(),
+  outbox: null as null | { outbox: { pending: () => unknown[] } },
 }));
+vi.mock("../src/shell/sync/outbox-session", () => ({ useOutboxSession: () => mocks.outbox }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => mocks.context }));
 vi.mock("../src/shell/sync/connection-state", () => ({
   useConnectionState: () => (mocks.online ? "online" : "offline"),
@@ -41,6 +44,7 @@ async function open() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.online = true;
+  mocks.outbox = null;
   mocks.scan.mockResolvedValue(plan);
   mocks.remove.mockResolvedValue({ deleted: 1, kept: 0, failed: 0 });
   mocks.context = {
@@ -68,7 +72,10 @@ it("opens from maintenance actions, previews count and total size, then requires
     plan,
     expect.any(Function),
     expect.any(Function),
+    expect.any(Function),
   );
+  // No shell outbox session (demo): nothing is waiting.
+  expect(mocks.remove.mock.calls[0]?.[3]()).toEqual([]);
   expect(text()).toContain("Deleted 1 image. Kept 0 images. Failed 0 images.");
   await click(button("Close"));
   await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
@@ -227,4 +234,12 @@ it("says why images added in the last day were kept, and surfaces the cause of a
   );
   await click(button("Scan again"));
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("notes/stray.txt");
+});
+
+it("passes the shell outbox's waiting changes to the scan (sst-3nlb)", async () => {
+  const item = { op: "write", url: "https://pod.example/notes/a.ttl" };
+  mocks.outbox = { outbox: { pending: () => [item] } };
+  await mount(h(NotesSidebar));
+  await open();
+  expect(mocks.scan.mock.calls.at(-1)?.[1]()).toEqual([item]);
 });
