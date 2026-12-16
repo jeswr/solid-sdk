@@ -240,6 +240,37 @@ describe("cell input", () => {
     }
   });
   it.each([
+    ["USD\u00a0\u066b\u06f5\u06f0", "ps", 0.5],
+    ["\u200e-\u200eUSD\u00a0\u066b\u06f5\u06f0", "ps", -0.5],
+    ["\u066b\u0665\u0660\u00a0USD", "ckb", 0.5],
+    ["USD\u00a0\u066b\u06f5\u06f0", "fa-AF", 0.5],
+  ])("parses Arabic decimal-leading currency %j in %s (sst-imb.4)", (input, locale, value) => {
+    expect(parseCellInput(input, locale, "USD")).toEqual(number(value));
+  });
+  it("reaches the strict parser for a sign followed by spacing, never text (sst-imb.4)", () => {
+    for (const input of ["USD - 5", "USD -\u00a05", "USD + .50", "USD - \u066b\u06f5"]) {
+      rejects(() => parseCellInput(input, "en-US", "USD"), "invalid-input");
+    }
+    // As "USD -5" already does under General, a code and spaced sign is not a label either.
+    rejects(() => parseCellInput("USD\u00a0- 5", "en-US"), "invalid-input");
+    expect(parseCellInput("USD rate", "en-US")).toEqual({ type: "text", value: "USD rate" });
+  });
+  it.each([
+    "de-AT",
+    "en-DE",
+    "en-NL",
+    "en-SE",
+    "en-CH",
+    "fr-CH",
+  ])("round-trips currency displays with the locale's currency separators in %s", (locale) => {
+    for (const value of [-1234.5, -0.5, 0.5, 1234.5]) {
+      for (const code of ["USD", "EUR"]) {
+        const display = formatCellValue(number(value), code, locale);
+        expect(parseCellInput(display, locale, code)).toEqual(number(value));
+      }
+    }
+  });
+  it.each([
     ["2024-02-29", "en-US", "2024-02-29T00:00:00.000Z"],
     ["2024-02-29 13:05", "en-US", "2024-02-29T13:05:00.000Z"],
     ["00:00", "en-US", "1970-01-01T00:00:00.000Z"],
