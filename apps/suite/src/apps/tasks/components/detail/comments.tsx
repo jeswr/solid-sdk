@@ -1,10 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, Textarea, toast } from "@jeswr/suite-ui";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { ModifiedTime } from "../../../docs/components/modified-time";
-import type { TaskComment, TaskCommentStore, TaskCommentThread } from "../../lib/model/comments";
+import {
+  DELETED_COMMENT,
+  type TaskComment,
+  type TaskCommentStore,
+  type TaskCommentThread,
+} from "../../lib/model/comments";
 import { classifyError } from "../../lib/model/errors";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { memberName } from "../../lib/views/member-name";
@@ -140,8 +146,13 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
           access !== false &&
           // A comment that failed to load must not discard the draft being edited.
           (store.failed.has(current.url) ||
-            rows.some(({ root, replies }) =>
-              [root, ...replies].some((comment) => comment.url === current.url && !comment.deleted),
+            rows.some(
+              ({ root, replies, orphaned }) =>
+                // A reply whose root is gone can only be deleted.
+                !orphaned &&
+                [root, ...replies].some(
+                  (comment) => comment.url === current.url && !comment.deleted,
+                ),
             ))
             ? current
             : undefined,
@@ -201,10 +212,10 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
     requestAnimationFrame(() => origin.current?.focus());
   }, []);
   const visibleThreads = threads
-    .map(({ root, replies }) => ({ root, replies: replies.filter((reply) => !reply.deleted) }))
+    .map((thread) => ({ ...thread, replies: thread.replies.filter((reply) => !reply.deleted) }))
     .filter(({ root, replies }) => !root.deleted || replies.length > 0);
   const conflict = error === "This comment changed; try again.";
-  const message = (comment: TaskComment) => (
+  const message = (comment: TaskComment, orphaned = false) => (
     <div key={comment.url} className="tsk-comment-message">
       <header>
         <span title={comment.creator}>
@@ -224,19 +235,21 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
       )}
       {writable !== false && comment.creator === tasks.webId && !comment.deleted && (
         <div className="tsk-detail-inline">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={busy || editing !== undefined}
-            onClick={(event) => {
-              origin.current = event.currentTarget;
-              setReplying(undefined);
-              setEditing(comment);
-            }}
-          >
-            Edit
-          </Button>
+          {!orphaned && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy || editing !== undefined}
+              onClick={(event) => {
+                origin.current = event.currentTarget;
+                setReplying(undefined);
+                setEditing(comment);
+              }}
+            >
+              Edit
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -283,15 +296,21 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
       )}
       {!loading && !error && visibleThreads.length === 0 && <p>No comments yet</p>}
       <ol>
-        {visibleThreads.map(({ root, replies }) => (
+        {visibleThreads.map(({ root, replies, orphaned }) => (
           <li key={root.url}>
-            {message(root)}
+            {orphaned ? (
+              <div className="tsk-comment-message">
+                <p>{DELETED_COMMENT}</p>
+              </div>
+            ) : (
+              message(root)
+            )}
             <ol>
               {replies.map((reply) => (
-                <li key={reply.url}>{message(reply)}</li>
+                <li key={reply.url}>{message(reply, orphaned)}</li>
               ))}
             </ol>
-            {writable !== false && (
+            {writable !== false && !orphaned && (
               <Button
                 type="button"
                 variant="ghost"

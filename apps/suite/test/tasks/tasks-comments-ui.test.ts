@@ -323,6 +323,24 @@ describe("task comment UI", () => {
     expect(field("Edit comment").value).not.toBe("Unsaved draft");
   });
 
+  it("lists a reply whose root is gone, deletable but not editable (sst-sqg8)", async () => {
+    const fixture = await setup();
+    const root = await fixture.comments.create("Root");
+    const reply = await fixture.comments.reply(root, "Left behind");
+    fixture.pod.files.delete(root.url);
+    const { host } = await fixture.render();
+    await settle();
+    expect(host.textContent).toContain("[Comment deleted]");
+    expect(host.textContent).toContain("Left behind");
+    const labels = [...host.querySelectorAll("button")].map((entry) => entry.textContent);
+    expect(labels).not.toContain("Edit");
+    expect(labels).not.toContain("Reply");
+    await click(button("Delete"));
+    await settle();
+    expect(fixture.pod.files.has(reply.url)).toBe(false);
+    expect(host.textContent).toContain("No comments yet");
+  });
+
   it("clears the editor after a successful deletion even if refreshing fails", async () => {
     const fixture = await setup();
     const root = await fixture.comments.create("Root");

@@ -267,6 +267,27 @@ describe("task annotations", () => {
     await expect(comments.delete(kept)).rejects.toMatchObject({ status: 500 });
     expect(pod.files.has(kept.url)).toBe(true);
   });
+  it("lists replies whose root resource is gone under a deleted stand-in (sst-sqg8)", async () => {
+    const { comments, pod } = await setup();
+    const kept = await comments.create("Kept parent");
+    const root = await comments.create("Parent");
+    const first = await comments.reply(root, "First orphan");
+    const second = await comments.reply(root, "Second orphan");
+    pod.files.delete(root.url);
+    const threads = await comments.list();
+    expect(threads.map((thread) => thread.root.text)).toEqual(["Kept parent", "[Comment deleted]"]);
+    expect(threads[0]?.orphaned).toBeUndefined();
+    expect(threads[0]?.root.url).toBe(kept.url);
+    expect(threads[1]).toMatchObject({
+      orphaned: true,
+      root: { url: root.url, id: root.id, deleted: true, creator: "", etag: null },
+      replies: [{ url: first.url }, { url: second.url }],
+    });
+    await comments.delete(first);
+    expect((await comments.list())[1]?.replies.map((reply) => reply.text)).toEqual([
+      "Second orphan",
+    ]);
+  });
   it("enforces session creators and ownership before mutations", async () => {
     const { comments, inbox, task, pod } = await setup();
     const other = new TaskCommentStore(inbox, task, bob, pod.fetch);
