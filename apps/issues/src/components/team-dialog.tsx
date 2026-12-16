@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 import { Repository } from "@/lib/repository";
 import { usePeople } from "@/lib/people";
 import { PersonAvatar } from "@/components/person";
@@ -14,6 +13,7 @@ import {
   DialogTitle,
   Input,
   Label,
+  toast,
 } from "@jeswr/suite-ui";
 import { Loader2, UserPlus, Users, X } from "lucide-react";
 

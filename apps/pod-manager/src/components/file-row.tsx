@@ -27,7 +27,6 @@ import {
   ExternalLink,
   Loader2,
 } from "lucide-react";
-import { toast } from "sonner";
 import type { PodItem } from "@/lib/files";
 import {
   deleteEntry,
@@ -58,6 +57,7 @@ import {
   DropdownMenuTrigger,
   Input,
   Label,
+  toast,
 } from "@jeswr/suite-ui";
 
 /** Build the in-app link for a child: folders re-enter the browser, files open the viewer. */

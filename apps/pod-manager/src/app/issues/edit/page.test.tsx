@@ -3,7 +3,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { toast } from "sonner";
+import { toast } from "@jeswr/suite-ui";
 import { MissingEtagError, ResourceWriteError } from "@/lib/errors";
 import { CustomWorkflowError, WorkflowError } from "@/lib/issues";
 import { deferred } from "@/lib/test-utils-fake-pod-auth";
@@ -39,7 +39,10 @@ vi.mock("@/components/use-productivity", () => ({
 vi.mock("@/components/use-people", () => ({
   usePeople: () => ({ data: [{ webId: person, label: "Ada", source: "contact" }] }),
 }));
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("@jeswr/suite-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@jeswr/suite-ui")>()),
+  toast: { error: vi.fn(), success: vi.fn() },
+}));
 
 it.each(["create", "edit"])("sends only selected mentions to the %s operation", async (action) => {
   vi.clearAllMocks();
