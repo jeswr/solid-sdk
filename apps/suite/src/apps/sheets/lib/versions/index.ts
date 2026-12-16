@@ -34,9 +34,22 @@ export interface VersionHistory {
 
 /** Sidecars are tiny; snapshots are whole workbooks. Foreign pods control both on the shared path. */
 const MAX_SIDECAR_BYTES = 16 * 1024;
-const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
-/** Sidecar fetches per listing. Names start with a timestamp, so these are the newest. */
-const MAX_VERSIONS = 500;
+/** A version snapshot read from another pod's (view-only) history. */
+const MAX_SHARED_SNAPSHOT_BYTES = 32 * 1024 * 1024;
+/**
+ * A snapshot in the account's own history: room for the largest workbook Sheets accepts
+ * (2,000,000 filled cells), so such a workbook still gets versions and can be restored
+ * (sst-sdmh). The workbook itself is read uncapped by the model storage.
+ */
+const MAX_OWN_SNAPSHOT_BYTES = 256 * 1024 * 1024;
+/**
+ * Sidecar fetches per listing of another pod's history. Names start with a timestamp, so these
+ * are the newest. The account's own history reads every sidecar, so a named version never
+ * drops out of the list however many versions exist (sst-sdmh).
+ */
+const MAX_SHARED_VERSIONS = 500;
+/** Sidecars read at once while listing. */
+const SIDECAR_READS_AT_ONCE = 6;
 /** A snapshot name exactly as `capture` writes it: `<epoch ms>-<UUID>.json`. */
 const SNAPSHOT_NAME = /^(\d{1,16})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/;
 /**
@@ -67,6 +80,7 @@ export function createVersionHistory(options: {
   verifyAccess?: boolean;
 }) {
   const container = new URL(options.container).href;
+  const maxSnapshotBytes = options.readOnly ? MAX_SHARED_SNAPSHOT_BYTES : MAX_OWN_SNAPSHOT_BYTES;
   if (!container.endsWith("/")) throw new TypeError("Expected a workbook container");
   const root = new URL("versions/", container).href;
   const http = createPodScopedFetch(container, { fetch: refuseRedirects(options.fetch) });
@@ -121,15 +135,20 @@ export function createVersionHistory(options: {
   async function list(members?: string[]): Promise<SheetVersion[]> {
     const versions: SheetVersion[] = [];
     let urls = (members ?? (await memberUrls())).filter(isMetadataUrl);
-    if (urls.length > MAX_VERSIONS)
-      urls = urls.sort((a, b) => b.localeCompare(a)).slice(0, MAX_VERSIONS);
-    for (const url of urls) {
-      try {
-        versions.push(await readMetadata(url));
-      } catch {
-        // Malformed, foreign, vanished and unreadable entries do not hide valid versions.
+    if (options.readOnly && urls.length > MAX_SHARED_VERSIONS)
+      urls = urls.sort((a, b) => b.localeCompare(a)).slice(0, MAX_SHARED_VERSIONS);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < urls.length) {
+        const url = urls[cursor++] as string;
+        try {
+          versions.push(await readMetadata(url));
+        } catch {
+          // Malformed, foreign, vanished and unreadable entries do not hide valid versions.
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: SIDECAR_READS_AT_ONCE }, worker));
     return versions.sort(
       (a, b) => Date.parse(b.created) - Date.parse(a.created) || b.url.localeCompare(a.url),
     );
@@ -149,7 +168,7 @@ export function createVersionHistory(options: {
     const response = await request(new URL("workbook.json", container).href);
     const etag = response.headers.get("etag");
     if (expected !== undefined && etag !== expected) throw new WorkbookConflictError(container);
-    const body = await readCappedText(response, MAX_SNAPSHOT_BYTES);
+    const body = await readCappedText(response, maxSnapshotBytes);
     await decode(body);
     // A copy of the workbook must never reach anyone the workbook itself does not (pr564 F4).
     if (options.verifyAccess) {
@@ -256,7 +275,7 @@ export function createVersionHistory(options: {
     list: () => list(),
     async load(url: string) {
       const response = await request(metadataUrl(url).replace(".meta.json", ".json"));
-      return decode(await readCappedText(response, MAX_SNAPSHOT_BYTES));
+      return decode(await readCappedText(response, maxSnapshotBytes));
     },
     async name(version: SheetVersion, name: string) {
       writable();

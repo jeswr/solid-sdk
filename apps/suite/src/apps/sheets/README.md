@@ -347,7 +347,11 @@ baseline conflicts still stop the save. After a captured version is acknowledged
 save has finished, cleanup runs in the background and conditionally deletes older automatic
 versions, keeping the newest 50; the version the same save just captured is never deleted,
 even when a skewed device clock dates it oldest. Naming a
-version protects it from cleanup. Interrupted uploads or cleanup may leave unlisted JSON
+version protects it from cleanup. The account's own history lists every sidecar (six reads at
+a time), so a named version never drops out however many versions exist, and copies up to
+256 MiB (the largest workbook Sheets accepts), so a workbook over 32 MiB still gets versions
+and can be restored. Another pod's view-only history lists the newest 500 sidecars by name and
+reads snapshots up to 32 MiB (sst-sdmh). Interrupted uploads or cleanup may leave unlisted JSON
 files; cleanup is best effort and never fails a published workbook save. Each cleanup also
 removes up to twenty such orphans: a file named as a capture names its snapshot, with no
 sidecar in the listing or on a second look, whose name and `Last-Modified` are both at least
