@@ -1,5 +1,10 @@
 // AUTHORED-BY Codex GPT-6
-import { classifyReliability, isWithinBase, vocab } from "@jeswr/agentic-legacy-bridge";
+import {
+  classifyReliability,
+  isWithinBase,
+  normalizeAgenticDataset,
+  vocab,
+} from "@jeswr/agentic-legacy-bridge";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
@@ -94,7 +99,10 @@ export async function provenanceRequiresConfirmation(
         new URL(url).hash
       )
         continue;
-      const { store } = await readGraph(readFetch, url);
+      // Dual-read (sst-ild.12): either agentic spelling. A conflicting graph cannot be verified,
+      // and it might be the matching one, so it fails the whole check closed (the catch below).
+      const store = normalizeAgenticDataset((await readGraph(readFetch, url)).store);
+      if (store === undefined) throw new Error("conflicting agentic spellings in provenance");
       const inbound = readInboundContext(store);
       if (inbound.rawAnchor !== proposal.derivedFrom) continue;
       matched += 1;

@@ -1445,3 +1445,118 @@ describe("sweepPendingInterpretations — bounds + selectivity", () => {
     ).toBe(true);
   });
 });
+
+describe("sweepPendingInterpretations — dual-read of the agentic namespace (sst-ild.12)", () => {
+  const Canonical = "https://jeswr.org/ns/agentic#";
+
+  /** Re-spell the stored graph in the canonical namespace (a fixture: a future writer's output). */
+  function respellCanonical(pod: FakePod, docUrl: string): void {
+    const r = pod.resources.get(docUrl);
+    if (r === undefined || typeof r.body !== "string") throw new Error("no turtle graph");
+    expect(r.body).toContain(AGENTIC);
+    pod.force(docUrl, r.body.split(AGENTIC).join(Canonical));
+    expect(String(pod.resources.get(docUrl)?.body)).not.toContain(AGENTIC);
+  }
+
+  it("sweeps a canonical-spelled Pending anchor like a legacy one, writing back in AGENTIC", async () => {
+    const pod = makeFakePod();
+    const raw = slackEvent();
+    const message = slackEventToBridgeMessage(raw);
+    const { docUrl } = await seedPending(pod, { message, raw });
+    respellCanonical(pod, docUrl);
+
+    const result = await sweepPendingInterpretations({
+      container: CONTAINER,
+      readFetch: pod.fetch,
+      extractor: echoMeeting,
+      interpretingAgentWebId: INTERPRETER_WEBID,
+    });
+    expect(result.pending).toBe(1);
+    expect(result.interpreted).toBe(1);
+    expect(result.skipped + result.conflicted + result.failed + result.retried).toBe(0);
+    const body = String(pod.resources.get(docUrl)?.body);
+    expect(body).not.toContain(Canonical);
+    const quads = quadsOf(pod, docUrl);
+    expect(
+      quads.find((q) => q.predicate.value === `${AGENTIC}interpretationStatus`)?.object.value,
+    ).toBe(`${AGENTIC}Interpreted`);
+  });
+
+  it("applies the digest guard to a canonical-spelled anchor", async () => {
+    const pod = makeFakePod();
+    const raw = slackEvent();
+    const message = slackEventToBridgeMessage(raw);
+    const { docUrl } = await seedPending(pod, { message, raw });
+    respellCanonical(pod, docUrl);
+    const before = pod.resources.get(docUrl)?.body;
+    pod.force(
+      docUrl.replace(/\.ttl$/, ".json"),
+      slackEvent({ text: "swapped body, same id" }),
+      "application/json",
+    );
+    const { events, onEvent } = collect();
+    const result = await sweepPendingInterpretations({
+      container: CONTAINER,
+      readFetch: pod.fetch,
+      extractor: echoMeeting,
+      onEvent,
+    });
+    expect(result.skipped).toBe(1);
+    expect(events.some((e) => e.kind === "skipped" && e.reason === "digest-mismatch")).toBe(true);
+    expect(pod.resources.get(docUrl)?.body).toBe(before);
+  });
+
+  it("counts attempts on a canonical-spelled anchor and writes the counter in AGENTIC", async () => {
+    const pod = makeFakePod();
+    const raw = slackEvent();
+    const message = slackEventToBridgeMessage(raw);
+    const { docUrl } = await seedPending(pod, { message, raw });
+    await sweepPendingInterpretations({
+      container: CONTAINER,
+      readFetch: pod.fetch,
+      extractor: throwingExtractor,
+      maxAttempts: 3,
+    });
+    respellCanonical(pod, docUrl); // attempts = 1, now canonical-spelled
+    const result = await sweepPendingInterpretations({
+      container: CONTAINER,
+      readFetch: pod.fetch,
+      extractor: throwingExtractor,
+      maxAttempts: 3,
+    });
+    expect(result.retried).toBe(1);
+    const quads = quadsOf(pod, docUrl);
+    expect(
+      quads.find((q) => q.predicate.value === `${AGENTIC}interpretationAttempts`)?.object.value,
+    ).toBe("2");
+    expect(String(pod.resources.get(docUrl)?.body)).not.toContain(Canonical);
+  });
+
+  it("skips (never rewrites) a graph whose status conflicts across the two spellings", async () => {
+    const pod = makeFakePod();
+    const raw = slackEvent();
+    const message = slackEventToBridgeMessage(raw);
+    const { docUrl } = await seedPending(pod, { message, raw });
+    const r = pod.resources.get(docUrl);
+    const anchor = quadsOf(pod, docUrl).find(
+      (q) => q.predicate.value === `${AGENTIC}interpretationStatus`,
+    )?.subject;
+    expect(anchor?.termType).toBe("NamedNode");
+    const conflicting = `${String(r?.body)}\n<${anchor?.value}> <${Canonical}interpretationStatus> <${Canonical}Interpreted> .\n`;
+    pod.force(docUrl, conflicting);
+    const writesBefore = pod.writes.length;
+
+    const { events, onEvent } = collect();
+    const result = await sweepPendingInterpretations({
+      container: CONTAINER,
+      readFetch: pod.fetch,
+      extractor: echoMeeting,
+      onEvent,
+    });
+    expect(result.interpreted).toBe(0);
+    expect(result.skipped).toBe(1);
+    expect(events.some((e) => e.kind === "error")).toBe(true);
+    expect(pod.writes.length).toBe(writesBefore);
+    expect(pod.resources.get(docUrl)?.body).toBe(conflicting);
+  });
+});

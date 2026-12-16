@@ -129,11 +129,51 @@ export const SENT_AT_PATTERN_HASH =
 export const PROPOSE_TIMES_PATTERN_HASH =
   "sha256:34f2e9a3395d6732adab7ea62c266fa5e03025b71ab1c685f3266d22f90be489";
 
-/** The pre-cached `(pattern IRI → sha256 content-address)` table this package ships. */
-export const KNOWN_PATTERN_HASHES: ReadonlyMap<string, string> = new Map([
-  [SENT_AT_PATTERN_IRI, SENT_AT_PATTERN_HASH],
-  [PROPOSE_TIMES_PATTERN_IRI, PROPOSE_TIMES_PATTERN_HASH],
+/**
+ * One pre-cached pattern document. Patterns are versioned by IDENTITY (sst-ild.12): a pattern
+ * under a new IRI is a new document with a new hash, so a later generation is added beside
+ * generation 1, never by rewriting a document before hashing it.
+ */
+export interface KnownPattern {
+  /** The pattern IRI, exactly as its document's subject spells it. */
+  readonly iri: string;
+  /** The `sha256:` RDFC-1.0 content-address of the document. */
+  readonly hash: string;
+  /** The pattern's short name (the same across generations). */
+  readonly name: "sent-at" | "propose-times";
+  /** The document generation: 1 is the legacy `w3id.org/jeswr/agentic/patterns/` home. */
+  readonly generation: 1;
+}
+
+/** Every pattern document this package ships pre-cached (generation 1 only, today). */
+export const KNOWN_PATTERNS: readonly KnownPattern[] = Object.freeze([
+  Object.freeze({
+    iri: SENT_AT_PATTERN_IRI,
+    hash: SENT_AT_PATTERN_HASH,
+    name: "sent-at",
+    generation: 1,
+  } as const),
+  Object.freeze({
+    iri: PROPOSE_TIMES_PATTERN_IRI,
+    hash: PROPOSE_TIMES_PATTERN_HASH,
+    name: "propose-times",
+    generation: 1,
+  } as const),
 ]);
+
+/** The pre-cached `(pattern IRI → sha256 content-address)` table this package ships. */
+export const KNOWN_PATTERN_HASHES: ReadonlyMap<string, string> = new Map(
+  KNOWN_PATTERNS.map((pattern) => [pattern.iri, pattern.hash] as const),
+);
+
+const KNOWN_PATTERNS_BY_HASH: ReadonlyMap<string, KnownPattern> = new Map(
+  KNOWN_PATTERNS.map((pattern) => [pattern.hash, pattern] as const),
+);
+
+/** The pre-cached pattern whose document has this `sha256:` content-address, else `undefined`. */
+export function knownPatternByHash(hash: string): KnownPattern | undefined {
+  return KNOWN_PATTERNS_BY_HASH.get(hash);
+}
 
 /** The pre-cached hash for a pattern IRI this package ships, else `undefined`. */
 export function knownPatternHash(iri: string): string | undefined {
