@@ -133,11 +133,11 @@ test("wraps inbox discovery and reading, and classifies each real builder round-
   });
   let tick = 0;
   // A strictly increasing clock makes the reader's newest-first order deterministic. The
-  // reader shares it so inbox discovery is shared with the notifier.
+  // reader shares it and the session WebID, so inbox discovery is shared with the notifier.
   const clock = () => Date.UTC(2026, 10, 11) + 1_000 * tick++;
   const notify = createNotify({ fetch, clock, webId });
   for (const draft of drafts) await notify(webId, { ...draft, actor: webId });
-  const reader = createInboxReader({ fetch, clock });
+  const reader = createInboxReader({ fetch, clock, webId });
   expect(await reader.inbox(webId)).toBe(inbox);
   const notifications = await reader.list(inbox);
   expect(notifications.map(notificationKind)).toEqual([

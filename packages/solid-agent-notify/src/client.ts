@@ -1,8 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { serialize } from "@jeswr/rdf-serialize";
 import { DataFactory } from "n3";
 import { buildActivity, serializeTurtle } from "./activity.js";
 import { httpsIri, inboxDiscovery } from "./client-discovery.js";
+
+export type { InboxDiscovery, InboxDiscoveryOptions } from "./client-discovery.js";
+export {
+  inboxDiscovery as createInboxDiscovery,
+  MAX_PROFILE_REDIRECTS,
+} from "./client-discovery.js";
 
 export type { InboxNotification } from "./inbox.js";
 export { isDirectChild as isInboxChild, isReadMarker, READ_SUFFIX } from "./inbox.js";
@@ -49,6 +57,11 @@ export interface NotifyOptions extends ClientTransportOptions {
   /** Authenticated session identity; activities cannot assert a different actor. */
   webId: string;
   clock?: () => number;
+  /**
+   * The sender's trusted storage roots (inherited from the transport options). Besides the
+   * own-storage port exception, a recipient inbox inside them is refused as `invalid-target`.
+   */
+  ownStorageRoots?: readonly string[];
   /** The RECIPIENT's known protocol, independent of the sender's storage protocol. */
   recipientProtocol?: (agentWebId: string) => "solid" | "lws" | Promise<"solid" | "lws">;
 }
@@ -92,6 +105,15 @@ export function createNotifyClient(options: NotifyOptions): Notify {
       const discovery = await discover(agentWebId);
       inbox = discovery.inbox;
       if (inbox === null) return { delivered: false, ...discovery };
+      // Another agent's inbox inside the sender's own storage would make the sender write into
+      // their own pod on a recipient's say-so (615-F6). Sending to oneself stays allowed.
+      const target = inbox;
+      if (
+        agentWebId !== webId &&
+        options.ownStorageRoots?.some((root) => isWithinPodScope(root, target))
+      ) {
+        return { delivered: false, inbox, reason: "invalid-target" };
+      }
       let response = await fetcher(inbox, {
         method: "POST",
         headers: { "content-type": "text/turtle" },

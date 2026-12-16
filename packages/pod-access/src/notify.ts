@@ -21,6 +21,8 @@ import {
 
 export type {
   ClientTransportOptions,
+  InboxDiscovery,
+  InboxDiscoveryOptions,
   InboxNotification,
   InboxPage,
   InboxReader,
@@ -31,7 +33,12 @@ export type {
   NotifyResult,
 } from "solid-agent-notify/client";
 
-export { createNotifyFetch, isLoopbackHostname, MAX_INBOX_ITEMS } from "solid-agent-notify/client";
+export {
+  createInboxDiscovery,
+  createNotifyFetch,
+  isLoopbackHostname,
+  MAX_INBOX_ITEMS,
+} from "solid-agent-notify/client";
 
 /** A reusable activity template. Supply the authenticated sender's WebID as actor at delivery. */
 export type NotificationDraft = Omit<NotifyActivity, "actor">;

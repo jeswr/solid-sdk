@@ -4,6 +4,7 @@ import {
   type DnsLookup,
   GuardError,
   isWithinPodScope,
+  RedirectRefusedError,
   refuseRedirects,
   SsrfError,
 } from "@jeswr/guarded-fetch";
@@ -119,6 +120,17 @@ export function clientFetch(
           isDirectChild(destination, options.ownInboxUrl) &&
           (method === "DELETE" || (method === "PUT" && isReadMarker(expected.href)))));
     let dispatched = false;
+    // The guard reports a refused hop as its own error; keep the refusal (with its sanitised
+    // Location) so a caller can decide whether a same-origin hop is worth a fresh request.
+    let refusedRedirect: RedirectRefusedError | undefined;
+    const observed: typeof fetch = async (hopInput, hopInit) => {
+      try {
+        return await bounded(hopInput, hopInit);
+      } catch (error) {
+        if (error instanceof RedirectRefusedError) refusedRedirect = error;
+        throw error;
+      }
+    };
     const policy = {
       beforeDispatch: () => {
         dispatched = true;
@@ -131,7 +143,7 @@ export function clientFetch(
       maxRedirects: 0,
       maxBytes: MAX_RESPONSE_BYTES,
       timeoutMs: 8_000,
-      ...(options.pinningFetch ? { pinningFetch: bounded } : { fetch: bounded }),
+      ...(options.pinningFetch ? { pinningFetch: observed } : { fetch: observed }),
     };
     if (
       !loopback &&
@@ -153,7 +165,7 @@ export function clientFetch(
       if (!dispatched && (error instanceof SsrfError || error instanceof GuardError)) {
         throw new NotifyTargetError("Unsafe notification destination");
       }
-      throw error;
+      throw refusedRedirect ?? error;
     }
     const actual = new URL(response.url || expected.href);
     actual.hash = "";

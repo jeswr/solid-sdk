@@ -21,6 +21,12 @@ export const MAX_INBOX_ITEMS = 500;
 /** One authenticated session's bounded reader. Recreate transports on session changes. */
 export interface InboxReaderOptions extends ClientTransportOptions {
   clock?: () => number;
+  /**
+   * The session's WebID. It partitions the shared discovery cache, so a transport reused
+   * across an account switch cannot serve another account's cached result. Without it, a
+   * reader over the bare global fetch keeps a private discovery cache.
+   */
+  webId?: string;
   /** Maximum direct children to read, in listing order (default 50). */
   maxItems?: number;
   /**

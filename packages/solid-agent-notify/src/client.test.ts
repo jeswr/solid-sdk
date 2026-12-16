@@ -1,8 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { afterEach, expect, test, vi } from "vitest";
-import { createNotifyClient, type NotifyActivity } from "./client.js";
+import {
+  createInboxDiscovery,
+  createNotifyClient,
+  MAX_PROFILE_REDIRECTS,
+  type NotifyActivity,
+} from "./client.js";
 import { parseInboxNotification } from "./inbox.js";
+import { createInboxReader } from "./inbox-client.js";
 
 // Public IP literals keep the real guard enabled without depending on DNS or the network.
 const webId = "https://8.8.8.8/profile#me";
@@ -495,4 +501,183 @@ test.each([
     expect([...ds].every((q) => q.subject.termType === "NamedNode")).toBe(true);
     expect([...ds].every((q) => q.subject.value === `${inbox}n#it`)).toBe(true);
   }
+});
+
+// int10 615-F5: a WebID document that moves within its own origin is followed, hop by hop,
+// through the same guarded transport; every other redirect stays refused.
+test.each([
+  303, 301, 307,
+])("follows a same-origin profile redirect (%i) through the guarded transport", async (status) => {
+  const recipient = "https://8.8.8.8/alice#me";
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (init?.method === "POST") return new Response(null, { status: 201 });
+    if (url === "https://8.8.8.8/alice")
+      return new Response(null, { status, headers: { location: "/alice/profile/card" } });
+    return profile(`<${recipient}> <http://www.w3.org/ns/ldp#inbox> <${inbox}>.`);
+  });
+  expect(await createNotifyClient({ webId: activity.actor, fetch })(recipient, activity)).toEqual({
+    delivered: true,
+    inbox,
+  });
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+    "https://8.8.8.8/alice",
+    "https://8.8.8.8/alice/profile/card",
+    inbox,
+  ]);
+  for (const [, init] of fetch.mock.calls) expect(init?.redirect).toBe("manual");
+});
+
+test.each([
+  ["another public origin", "https://8.8.4.4/profile"],
+  ["another port on the same host", "https://8.8.8.8:8443/profile"],
+  ["a scheme downgrade on the same host", "http://8.8.8.8/profile"],
+  ["a private address", "https://10.0.0.1/profile"],
+  ["the same URL", "https://8.8.8.8/profile"],
+])("does not follow a profile redirect to %s", async (_label, location) => {
+  const fetch = transport().mockResolvedValueOnce(
+    new Response(null, { status: 303, headers: { location } }),
+  );
+  expect(await createNotifyClient({ webId: activity.actor, fetch })(webId, activity)).toEqual({
+    delivered: false,
+    inbox: null,
+    reason: "network",
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("does not follow a browser opaque redirect, which has no readable Location", async () => {
+  const opaque = new Response(null, { status: 200 });
+  Object.defineProperty(opaque, "type", { value: "opaqueredirect" });
+  Object.defineProperty(opaque, "status", { value: 0 });
+  const fetch = transport().mockResolvedValueOnce(opaque);
+  expect(await createNotifyClient({ webId: activity.actor, fetch })(webId, activity)).toEqual({
+    delivered: false,
+    inbox: null,
+    reason: "network",
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("bounds same-origin profile redirect chains", async () => {
+  let hop = 0;
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(
+      async () => new Response(null, { status: 302, headers: { location: `/hop${++hop}` } }),
+    );
+  expect(await createNotifyClient({ webId: activity.actor, fetch })(webId, activity)).toEqual({
+    delivered: false,
+    inbox: null,
+    reason: "network",
+  });
+  expect(fetch).toHaveBeenCalledTimes(MAX_PROFILE_REDIRECTS + 1);
+});
+
+test("a redirect on the inbox POST is never followed", async () => {
+  const fetch = transport()
+    .mockResolvedValueOnce(profile())
+    .mockResolvedValueOnce(
+      new Response(null, { status: 307, headers: { location: "/inbox/elsewhere/" } }),
+    );
+  expect(await createNotifyClient({ webId: activity.actor, fetch })(webId, activity)).toEqual({
+    delivered: false,
+    inbox,
+    reason: "network",
+  });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test("recipient inboxes on a non-443 port stay refused (615-F5 decision)", async () => {
+  // The guard's production port gate is not loosened for foreign hosts: a recipient whose
+  // inbox listens on :8443 cannot be notified, and nothing is POSTed.
+  const fetch = transport().mockResolvedValueOnce(
+    profile(`<${webId}> <http://www.w3.org/ns/ldp#inbox> <https://8.8.4.4:8443/inbox/>.`),
+  );
+  const result = await createNotifyClient({
+    webId: activity.actor,
+    fetch,
+    ownStorageRoots: ["https://8.8.4.4:8443/"],
+  })(webId, activity);
+  expect(result).toMatchObject({ delivered: false, reason: "invalid-target" });
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+
+// int10 615-F6: a recipient's inbox inside the sender's own storage is refused.
+test("refuses another agent's inbox inside the sender's storage, but allows notifying oneself", async () => {
+  const own = "https://8.8.4.4/";
+  const fetch = transport();
+  const notify = createNotifyClient({ webId: activity.actor, fetch, ownStorageRoots: [own] });
+  expect(await notify(webId, activity)).toEqual({
+    delivered: false,
+    inbox,
+    reason: "invalid-target",
+  });
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+
+  const self = "https://8.8.8.8/profile#me";
+  const selfFetch = transport();
+  const selfNotify = createNotifyClient({ webId: self, fetch: selfFetch, ownStorageRoots: [own] });
+  expect(await selfNotify(self, { ...activity, actor: self })).toEqual({
+    delivered: true,
+    inbox,
+  });
+  // An inbox outside the sender's storage is unaffected.
+  const other = transport();
+  expect(
+    await createNotifyClient({
+      webId: activity.actor,
+      fetch: other,
+      ownStorageRoots: ["https://8.8.4.4/alice/"],
+    })(webId, activity),
+  ).toEqual({ delivered: true, inbox });
+});
+
+// int10 615-F4: the discovery cache cannot outlive an account switch.
+test("partitions shared discovery by session WebID", async () => {
+  const fetch = transport();
+  const alice = createNotifyClient({ webId: "https://alice.example/#me", fetch });
+  const bob = createNotifyClient({ webId: "https://bob.example/#me", fetch });
+  await alice(webId, { ...activity, actor: "https://alice.example/#me" });
+  await alice(webId, { ...activity, actor: "https://alice.example/#me" });
+  await bob(webId, { ...activity, actor: "https://bob.example/#me" });
+  const profileReads = fetch.mock.calls.filter(([, init]) => init?.method !== "POST");
+  expect(profileReads).toHaveLength(2);
+});
+
+test("a reader over the bare global fetch without a session WebID keeps a private cache", async () => {
+  const fetch = transport();
+  vi.stubGlobal("fetch", fetch);
+  await createInboxReader({ fetch: globalThis.fetch }).inbox(webId);
+  await createInboxReader({ fetch: globalThis.fetch }).inbox(webId);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  // A reader that names its session shares discovery with the next one for that session.
+  await createInboxReader({ fetch: globalThis.fetch, webId: activity.actor }).inbox(webId);
+  await createInboxReader({ fetch: globalThis.fetch, webId: activity.actor }).inbox(webId);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  // Any other transport identifies its session and shares as before.
+  const wrapped = transport();
+  await createInboxReader({ fetch: wrapped }).inbox(webId);
+  await createInboxReader({ fetch: wrapped }).inbox(webId);
+  expect(wrapped).toHaveBeenCalledTimes(1);
+});
+
+// int10 615-F2: discovery keeps its reason so a reader can tell "unreadable" from "no inbox".
+test.each([
+  [new Response("down", { status: 503 }), { reason: "profile-unreadable", status: 503 }],
+  [
+    new Response("<a> <b> <c>.", { headers: { "content-type": "text/turtle" } }),
+    { reason: "no-inbox" },
+  ],
+])("createInboxDiscovery reports why no inbox was found (%#)", async (response, expected) => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response);
+  expect(await createInboxDiscovery({ fetch })(webId)).toEqual({ inbox: null, ...expected });
+});
+
+test("createInboxDiscovery reports a thrown transport failure as network", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError("offline"));
+  expect(await createInboxDiscovery({ fetch })(webId)).toEqual({
+    inbox: null,
+    reason: "network",
+  });
 });
