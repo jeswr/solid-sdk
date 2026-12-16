@@ -7,9 +7,11 @@
  * storage, so they label the line directly.
  *
  * Changing how long a grant lasts goes through the same public API as sharing: the grant is
- * re-read, a new record with the same agent, modes and purpose and the new expiry is created,
- * and only then is the old record removed, so the recipient never loses access in between. If the
- * old record can't be removed, the new one is removed again and the change fails.
+ * re-read and checked (one policy for the line's agent and modes, a removable record), a new
+ * record with the same agent, modes and purpose and the new expiry is created, and only then is
+ * the old record removed, so the recipient never loses access in between. If the old record
+ * can't be removed, the new one is removed again and the change fails; any other outcome is
+ * reported with what actually holds.
  */
 
 import {
@@ -26,7 +28,13 @@ import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
 import { type Classification, classificationForClass } from "../model/domains";
 import type { RegisteredLocation } from "../model/type-index";
 import { aggregateHoldings } from "./aggregate";
-import type { GrantRecord, PermissionLine, PermissionsSnapshot, WalkedAccess } from "./types";
+import type {
+  GrantRecord,
+  PermissionLine,
+  PermissionResource,
+  PermissionsSnapshot,
+  WalkedAccess,
+} from "./types";
 import { UnsupportedAccessError } from "./vocab";
 
 export interface LwsPermissionsOptions {
@@ -210,8 +218,94 @@ export class LwsGrantChangedError extends Error {
 }
 
 /**
- * Give every grant on the line a new expiry (`undefined`: until removed). Each grant is re-read
- * and must still exist; its replacement is created before the old record is removed.
+ * What holds on a resource after its expiry change failed part-way: `unchanged` (only the old
+ * grant), `both` (the old grant and its replacement), `none` (neither: access was removed) or
+ * `unknown` (the grants couldn't be read back).
+ */
+export type LwsChangeState = "unchanged" | "both" | "none" | "unknown";
+
+/**
+ * An expiry change that didn't leave every grant as it was, or that stopped after changing some
+ * of a line's resources. `changed` lists the resources already given the new expiry.
+ */
+export class LwsExpiryChangeError extends Error {
+  override name = "LwsExpiryChangeError";
+  constructor(
+    readonly resource: string,
+    readonly state: LwsChangeState,
+    readonly changed: readonly string[],
+    readonly total: number,
+    override readonly cause: unknown,
+  ) {
+    const what = {
+      unchanged: `${resource} kept its old end date`,
+      both: `both the old and the new grant may now exist on ${resource}: review this access`,
+      none: `access to ${resource} was removed; share it again if it should continue`,
+      unknown: `couldn't confirm what access is left on ${resource}: refresh and review it`,
+    }[state];
+    const progress = changed.length ? ` ${changed.length} of ${total} items were changed.` : "";
+    super(`The change didn't finish: ${what}.${progress}`);
+  }
+}
+
+function sameModes(grant: AccessGrant, resource: PermissionResource): boolean {
+  const modes = new Set(grant.modes.flatMap((mode) => MODES[mode] ?? []));
+  return modes.size === resource.modes.length && resource.modes.every((mode) => modes.has(mode));
+}
+
+/**
+ * The one grant a line's resource stands for, refused (before any write) unless the record holds
+ * exactly one policy on the resource, for the line's agent and modes, and can be removed safely.
+ * A record written by another client may hold several policies under one id; replacing or
+ * removing it by id would change the others too.
+ */
+async function exactGrant(
+  access: AccessClient,
+  storage: StorageClient,
+  resource: PermissionResource,
+): Promise<AccessGrant & { id: string }> {
+  if (resource.system !== "lws" || !resource.subject) throw new UnsupportedAccessError();
+  const entries = (await access.grants(resource.url)).filter((grant) => grant.id === resource.node);
+  const [entry] = entries;
+  if (!entry) throw new LwsGrantChangedError();
+  if (
+    entries.length > 1 ||
+    JSON.stringify(lwsSubject(entry.agent)) !== JSON.stringify(resource.subject) ||
+    !sameModes(entry, resource)
+  )
+    throw new UnsupportedAccessError();
+  // The record is removed with If-Match: without a usable ETag it can't be, so don't start.
+  const { etag } = await storage.head(resource.node);
+  if (etag === null || etag.trim() === "" || etag.trim() === "*")
+    throw new StorageError("precondition-required", {
+      url: resource.node,
+      method: "DELETE",
+      status: 428,
+    });
+  return entry as AccessGrant & { id: string };
+}
+
+/** Every resource of a line must be an LWS grant record, each on its own resource. */
+function lwsResources(line: PermissionLine): PermissionResource[] {
+  const { resources } = line;
+  if (
+    !resources.length ||
+    resources.some(
+      (resource) =>
+        resource.system !== "lws" ||
+        resources.some((other) => other.node === resource.node && other.url !== resource.url),
+    )
+  )
+    throw new UnsupportedAccessError();
+  return resources;
+}
+
+/**
+ * Give every grant on the line a new expiry (`undefined`: until removed). Every grant is re-read
+ * and checked before the first write; each replacement is created before its old record is
+ * removed. When a removal fails the grants are read back to learn what actually holds: if the
+ * old record went anyway the change stands; otherwise the replacement is removed again. Anything
+ * other than a clean "nothing changed" is reported as an `LwsExpiryChangeError`.
  */
 export async function changeLwsExpiry(
   line: PermissionLine,
@@ -220,24 +314,55 @@ export async function changeLwsExpiry(
 ): Promise<void> {
   const expires = expiresAt === undefined ? undefined : new Date(expiresAt);
   if (expires && !Number.isFinite(expires.getTime())) throw new RangeError("Invalid expiry date");
-  if (!line.resources.length || line.resources.some((resource) => resource.system !== "lws"))
-    throw new UnsupportedAccessError();
+  const resources = lwsResources(line);
   const access = client(options);
-  for (const resource of line.resources) {
-    const current = (await access.grants(resource.url)).find((grant) => grant.id === resource.node);
-    if (!current) throw new LwsGrantChangedError();
+  const checked: [PermissionResource, AccessGrant & { id: string }][] = [];
+  for (const resource of resources)
+    checked.push([resource, await exactGrant(access, options.storage, resource)]);
+  const changed: string[] = [];
+  const stop = (url: string, state: LwsChangeState, cause: unknown) => {
+    if (state === "unchanged" && !changed.length) return cause;
+    return new LwsExpiryChangeError(url, state, changed, resources.length, cause);
+  };
+  for (const [resource, current] of checked) {
     const { id, expires: _old, ...kept } = current;
-    const replacement = await access.share(
-      resource.url,
-      { ...kept, ...(expires ? { expires } : {}) },
-      {},
-    );
+    let replacement: AccessGrant;
     try {
-      await access.revoke(resource.url, id as string);
+      replacement = await access.share(
+        resource.url,
+        { ...kept, ...(expires ? { expires } : {}) },
+        {},
+      );
     } catch (error) {
-      // Leave the access exactly as it was: the new record goes, the old one stays.
-      await access.revoke(resource.url, replacement.id as string).catch(() => undefined);
-      throw error;
+      throw stop(resource.url, "unchanged", error);
     }
+    try {
+      await access.revoke(resource.url, id);
+    } catch (error) {
+      let ids: Set<string | undefined>;
+      try {
+        ids = new Set((await access.grants(resource.url)).map((grant) => grant.id));
+      } catch {
+        throw stop(resource.url, "unknown", error);
+      }
+      const added = ids.has(replacement.id);
+      if (!ids.has(id)) {
+        // The old record went (only its response was lost): the change stands.
+        if (added) {
+          changed.push(resource.url);
+          continue;
+        }
+        throw stop(resource.url, "none", error);
+      }
+      if (!added) throw stop(resource.url, "unchanged", error);
+      // Leave the access exactly as it was: the new record goes, the old one stays.
+      try {
+        await access.revoke(resource.url, replacement.id as string);
+      } catch {
+        throw new LwsExpiryChangeError(resource.url, "both", changed, resources.length, error);
+      }
+      throw stop(resource.url, "unchanged", error);
+    }
+    changed.push(resource.url);
   }
 }

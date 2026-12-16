@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   changeLwsExpiry,
   isLwsGrantStorage,
+  LwsExpiryChangeError,
   LwsGrantChangedError,
   loadLwsPermissions,
   lwsSubject,
@@ -223,6 +224,11 @@ describe("reading LWS grants", () => {
   });
 });
 
+/** Remove a record behind the access client's back, as another client would. */
+async function drop(memory: StorageClient, url: string) {
+  await memory.delete(url, { ifMatch: (await memory.head(url)).etag as string });
+}
+
 describe("changing how long an LWS grant lasts", () => {
   async function shared() {
     const context = await setup();
@@ -291,13 +297,204 @@ describe("changing how long an LWS grant lasts", () => {
       changeLwsExpiry(line, LATER.toISOString(), { storage, storageId: ID }),
     ).rejects.toBeInstanceOf(StorageError);
     expect((await access.grants(note)).map((grant) => grant.id)).toEqual([old]);
-    // A rollback that fails too still reports the first error.
+  });
+
+  it("says both grants may exist when the rollback fails too", async () => {
+    const { storage, access, note, line } = await shared();
     vi.mocked(storage.delete).mockRejectedValue(
-      new StorageError("server", { url: old, method: "DELETE", status: 500 }),
+      new StorageError("server", { url: note, method: "DELETE", status: 500 }),
     );
+    const error = await changeLwsExpiry(line, LATER.toISOString(), {
+      storage,
+      storageId: ID,
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LwsExpiryChangeError);
+    expect(error).toMatchObject({ resource: note, state: "both", changed: [] });
+    expect((error as Error).message).toContain("both the old and the new grant may now exist");
+    expect((error as Error).cause).toBeInstanceOf(StorageError);
+    expect(await access.grants(note)).toHaveLength(2);
+  });
+
+  it("reads the grants back after a failed removal and reports what actually holds", async () => {
+    const { memory, storage, access, grants, note, line } = await shared();
+    const old = line.resources[0]?.node as string;
+    const fail = (url: string) =>
+      new StorageError("server", { url, method: "DELETE", status: 500 });
+    const records = async () => {
+      const out: string[] = [];
+      for await (const entry of memory.listAll(grants)) out.push(entry.url);
+      return out;
+    };
+    // The old record went but the response was lost: the change stands, nothing is rolled back.
+    vi.mocked(storage.delete).mockImplementationOnce(async (url, opts) => {
+      await memory.delete(url, opts);
+      throw fail(url);
+    });
+    await changeLwsExpiry(line, LATER.toISOString(), { storage, storageId: ID });
+    const [replaced] = await access.grants(note);
+    expect(replaced).toMatchObject({ agent: BOB, expires: LATER });
+
+    // Both records went: the access was removed, and the error says so.
+    const second = await shared();
+    vi.mocked(second.storage.delete).mockImplementationOnce(async (url) => {
+      for (const record of await (async () => {
+        const out: string[] = [];
+        for await (const entry of second.memory.listAll(second.grants)) out.push(entry.url);
+        return out;
+      })())
+        await drop(second.memory, record);
+      throw fail(url);
+    });
     await expect(
-      changeLwsExpiry(line, LATER.toISOString(), { storage, storageId: ID }),
+      changeLwsExpiry(second.line, LATER.toISOString(), {
+        storage: second.storage,
+        storageId: ID,
+      }),
+    ).rejects.toMatchObject({ name: "LwsExpiryChangeError", state: "none" });
+    expect(await second.access.grants(second.note)).toEqual([]);
+
+    // Only the old record is left (the new one vanished): nothing changed, the first error stands.
+    const third = await shared();
+    const thirdOld = third.line.resources[0]?.node as string;
+    vi.mocked(third.storage.delete).mockImplementationOnce(async (url) => {
+      for await (const entry of third.memory.listAll(third.grants))
+        if (entry.url !== thirdOld) await drop(third.memory, entry.url);
+      throw fail(url);
+    });
+    await expect(
+      changeLwsExpiry(third.line, LATER.toISOString(), { storage: third.storage, storageId: ID }),
     ).rejects.toBeInstanceOf(StorageError);
-    expect((await access.grants(note)).map((grant) => grant.id)).toContain(old);
+    expect((await third.access.grants(third.note)).map((grant) => grant.id)).toEqual([thirdOld]);
+
+    // The grants can't be read back: the state is unknown.
+    const fourth = await shared();
+    let broken = false;
+    const reading: StorageClient = {
+      ...fourth.storage,
+      read: (url, opts) => {
+        if (broken) throw new StorageError("server", { url, method: "GET", status: 500 });
+        return fourth.storage.read(url, opts);
+      },
+      delete: async (url) => {
+        broken = true;
+        throw fail(url);
+      },
+    };
+    await expect(
+      changeLwsExpiry(fourth.line, LATER.toISOString(), { storage: reading, storageId: ID }),
+    ).rejects.toMatchObject({ name: "LwsExpiryChangeError", state: "unknown" });
+    expect(old).not.toBe(replaced?.id);
+    expect(await records()).toHaveLength(1);
+  });
+
+  it("refuses an envelope holding several policies for the record before any write", async () => {
+    const { memory, storage, access, grants, note } = await setup();
+    const Carol = "https://id.example/carol";
+    const policy = (assignee: string, action: string[]) => ({
+      type: ["AccessPolicy"],
+      action,
+      assignee,
+      target: { type: "StorageResource", value: [note] },
+    });
+    await memory.create(
+      grants,
+      JSON.stringify({
+        "@context": ["https://www.w3.org/ns/lws/v1"],
+        type: ["AccessGrant"],
+        storage: ID,
+        access: [policy(BOB, ["read"]), policy(Carol, ["read", "modify"])],
+      }),
+      { contentType: "application/lws+json" },
+    );
+    const before = await access.grants(note);
+    expect(before).toHaveLength(2);
+    const snapshot = await loadLwsPermissions({ storage, storageId: ID, webId: OWNER });
+    const create = vi.spyOn(storage, "create");
+    for (const agent of [BOB, Carol]) {
+      const line = snapshot.rows.find((row) => row.id === agent)?.lines[0];
+      if (!line) throw new Error(`Expected a line for ${agent}`);
+      await expect(
+        changeLwsExpiry(line, undefined, { storage, storageId: ID }),
+      ).rejects.toBeInstanceOf(UnsupportedAccessError);
+    }
+    expect(create).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+    expect(await access.grants(note)).toEqual(before);
+  });
+
+  it("refuses a line whose agent, modes or record don't match the grant, before any write", async () => {
+    const { storage, access, note, line } = await shared();
+    const [resource] = line.resources;
+    if (!resource) throw new Error("Expected a resource");
+    const create = vi.spyOn(storage, "create");
+    const options = { storage, storageId: ID };
+    const variants = [
+      { ...resource, subject: { kind: "agent" as const, webId: OWNER } },
+      (({ subject: _subject, ...rest }) => rest)(resource),
+      { ...resource, modes: ["read" as const, "write" as const] },
+      { ...resource, modes: [] },
+    ];
+    for (const variant of variants)
+      await expect(
+        changeLwsExpiry({ ...line, resources: [variant] }, undefined, options),
+      ).rejects.toBeInstanceOf(UnsupportedAccessError);
+    // One record named for two resources on one line is refused too.
+    await expect(
+      changeLwsExpiry(
+        { ...line, resources: [resource, { ...resource, url: `${note}-copy` }] },
+        undefined,
+        options,
+      ),
+    ).rejects.toBeInstanceOf(UnsupportedAccessError);
+    // A record the storage gives no usable ETag for can't be removed safely: nothing starts.
+    for (const etag of [null, " ", "*"]) {
+      const head = vi.spyOn(storage, "head").mockResolvedValueOnce({
+        ...(await storage.head(resource.node)),
+        etag,
+      });
+      await expect(changeLwsExpiry(line, undefined, options)).rejects.toMatchObject({
+        code: "precondition-required",
+      });
+      head.mockRestore();
+    }
+    expect(create).not.toHaveBeenCalled();
+    expect(await access.grants(note)).toHaveLength(1);
+  });
+
+  it("reports partial progress when a later resource of the line fails", async () => {
+    const context = await setup();
+    const { storage, access, note, other } = context;
+    await access.share(note, { agent: BOB, modes: ["read"] }, {});
+    await access.share(other, { agent: BOB, modes: ["read"] }, {});
+    const snapshot = await loadLwsPermissions({ storage, storageId: ID, webId: OWNER });
+    const lines = snapshot.rows.find((row) => row.id === BOB)?.lines ?? [];
+    const resources = lines.flatMap((line) => line.resources);
+    expect(resources).toHaveLength(2);
+    const line = { ...(lines[0] as (typeof lines)[number]), resources };
+    const create = storage.create;
+    let calls = 0;
+    const failing: StorageClient = {
+      ...storage,
+      create: async (...args) => {
+        if (++calls === 2) throw new StorageError("server", { url: ROOT, method: "POST" });
+        return create(...args);
+      },
+    };
+    const error = await changeLwsExpiry(line, LATER.toISOString(), {
+      storage: failing,
+      storageId: ID,
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LwsExpiryChangeError);
+    expect(error).toMatchObject({ state: "unchanged", changed: [resources[0]?.url], total: 2 });
+    expect((error as Error).message).toMatch(/kept its old end date\. 1 of 2 items were changed\./);
+    // A failure creating the first replacement changes nothing and reports the storage's error.
+    calls = 1;
+    await expect(
+      changeLwsExpiry(
+        { ...line, resources: [resources[1] as (typeof resources)[number]] },
+        undefined,
+        { storage: failing, storageId: ID },
+      ),
+    ).rejects.toBeInstanceOf(StorageError);
   });
 });

@@ -21,6 +21,7 @@ import {
 import { useState } from "react";
 import type { PermissionLine } from "../../lib/permissions";
 import { durationChangeBlocked } from "../../lib/permissions/caps";
+import { LwsExpiryChangeError } from "../../lib/permissions/lws";
 import { durationLabel, type LabelCaps } from "../../lib/permissions/view";
 import { type DurationSelection, expiresAtFor, initialDuration } from "../../lib/requests/duration";
 import { DisabledHint } from "./permission-access";
@@ -59,8 +60,12 @@ export function ChangeDuration({
       await onChange(line, expiresAt?.toISOString());
       setOpen(false);
       toast.success(`Changed how long ${name} can use your ${label}`);
-    } catch {
-      toast.error(`Couldn't change access for ${name}`, { duration: Infinity });
+    } catch (error) {
+      // A change that stopped part-way says what actually holds, so the owner can review it.
+      toast.error(`Couldn't change access for ${name}`, {
+        duration: Infinity,
+        ...(error instanceof LwsExpiryChangeError ? { description: error.message } : {}),
+      });
     } finally {
       setSaving(false);
     }
