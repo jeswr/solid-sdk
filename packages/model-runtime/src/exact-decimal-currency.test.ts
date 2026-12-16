@@ -183,7 +183,6 @@ describe("exactDecimalMapper / fieldLiteralMapper", () => {
     }
   });
   it.each([
-    "integer",
     "positiveInteger",
     "nonNegativeInteger",
     "long",
@@ -511,29 +510,29 @@ describe("manifest validation fails closed", () => {
     ["decimal value", literal({ decimal: "loose" as never }), /must be "exact"/],
     ["decimal true", literal({ decimal: true as never }), /must be "exact"/],
     [
-      "decimal on integer",
-      literal({ datatype: `${XSD}integer`, decimal: "exact" }),
-      /xsd:decimal literal/,
+      "decimal on long",
+      literal({ datatype: `${XSD}long`, decimal: "exact" }),
+      /xsd:decimal or xsd:integer literal/,
     ],
     [
       "decimal on positiveInteger",
       literal({ datatype: `${XSD}positiveInteger`, decimal: "exact" }),
-      /xsd:decimal literal/,
+      /xsd:decimal or xsd:integer literal/,
     ],
     [
       "decimal on double",
       literal({ datatype: `${XSD}double`, decimal: "exact" }),
-      /xsd:decimal literal/,
+      /xsd:decimal or xsd:integer literal/,
     ],
     [
       "decimal on string",
       literal({ datatype: `${XSD}string`, decimal: "exact" }),
-      /xsd:decimal literal/,
+      /xsd:decimal or xsd:integer literal/,
     ],
     [
       "decimal on IRI",
       { name: "x", predicate: `${EX}x`, kind: "iri", decimal: "exact" } as ManifestField,
-      /xsd:decimal literal/,
+      /xsd:decimal or xsd:integer literal/,
     ],
     ["decimal with in", literal({ decimal: "exact", in: ["1.0"] }), /field.in/],
     ["decimal with numeric in", literal({ decimal: "exact", in: [1] }), /field.in/],

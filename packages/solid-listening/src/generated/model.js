@@ -180,6 +180,7 @@ const manifest = {
           "predicate": "https://jeswr.org/ns/sectors/media#msPlayed",
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "decimal": "exact",
           "maxCount": 1,
           "guards": {
             "minInclusive": 0

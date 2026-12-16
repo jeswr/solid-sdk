@@ -22,6 +22,7 @@ import {
   expandDatatype,
   fieldLiteralMapper,
   isExactDecimalLexical,
+  isExactIntegerLexical,
   XSD,
 } from "./datatypes.js";
 import {
@@ -140,9 +141,9 @@ export interface ManifestField {
   /** Datatype IRI (or `xsd:` shorthand) — required for a literal field. */
   datatype?: string;
   /**
-   * Opt-in literal mapping. `"exact"` (only on an `xsd:decimal` field) surfaces the
-   * value as its exact lexical STRING instead of a JS number; absent ⇒ the default
-   * number mapping.
+   * Opt-in literal mapping. `"exact"` (only on an `xsd:decimal` or plain `xsd:integer`
+   * field) surfaces the value as its exact lexical STRING instead of a JS number;
+   * absent ⇒ the default number mapping.
    */
   decimal?: DecimalMapping;
   minCount?: number;
@@ -584,8 +585,9 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
   if (datatype) field.datatype = datatype;
   if (raw.decimal !== undefined) {
     if (raw.decimal !== "exact") fail('field.decimal must be "exact" when present');
-    if (kind !== "literal" || expandDatatype(datatype as string) !== `${XSD}decimal`)
-      fail("field.decimal requires an xsd:decimal literal field");
+    const exactDatatype = kind === "literal" ? expandDatatype(datatype as string) : undefined;
+    if (exactDatatype !== `${XSD}decimal` && exactDatatype !== `${XSD}integer`)
+      fail("field.decimal requires an xsd:decimal or xsd:integer literal field");
     field.decimal = "exact";
   }
 
@@ -712,8 +714,14 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
     ] as const) {
       if (g[key] !== undefined) fail(`${key} is not supported on an exact decimal field`);
     }
-    if (field.default !== undefined && !isExactDecimalLexical(field.default))
-      fail("an exact decimal field.default must be an exact decimal lexical string");
+    const integer = expandDatatype(datatype as string) === `${XSD}integer`;
+    if (
+      field.default !== undefined &&
+      !(integer ? isExactIntegerLexical : isExactDecimalLexical)(field.default)
+    )
+      fail(
+        `an exact decimal field.default must be an exact ${integer ? "integer" : "decimal"} lexical string`,
+      );
     if (
       field.default !== undefined &&
       !exactDecimalWithinBounds(field.default, g.minInclusive, g.maxInclusive)

@@ -42,10 +42,11 @@ export interface FieldConfig {
   /** Force the http(s) scheme filter (usually derived from an `^https?://` pattern). */
   iriScheme?: "http-https" | "https";
   /**
-   * Opt-in exact mapping for an `xsd:decimal` field: the TS type becomes `string`
-   * holding the exact decimal lexical (scale preserved), never a JS number. Absent ⇒
-   * the default number mapping. Rejected on any other datatype (including the integer
-   * subtypes) and alongside `sh:in` or a numeric bound that is not a safe integer.
+   * Opt-in exact mapping for an `xsd:decimal` or plain `xsd:integer` field: the TS type
+   * becomes `string` holding the exact lexical (scale and every digit preserved), never a
+   * JS number. Absent ⇒ the default number mapping. Rejected on any other datatype
+   * (including the bounded and signed integer subtypes) and alongside `sh:in` or a
+   * numeric bound that is not a safe integer.
    */
   decimal?: "exact";
 }

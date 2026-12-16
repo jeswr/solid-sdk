@@ -55,7 +55,8 @@ describe("library facade", () => {
       RangeError,
     );
     expect(() => libraryFieldQuads("LibraryTrack", track, "title", " ")).toThrow(RangeError);
-    expect(() => libraryFieldQuads("Listen", track, "msPlayed", 1e21)).toThrow(RangeError);
+    expect(() => libraryFieldQuads("Listen", track, "msPlayed", "-1")).toThrow(RangeError);
+    expect(() => libraryFieldQuads("Listen", track, "msPlayed", "1.5")).toThrow(RangeError);
     expect(() => libraryTypeQuads("LibraryTrack", "tracks/a.ttl#it")).toThrow(TypeError);
     expect(() => libraryTypeQuads("LibraryTrack", `${track}> <x`)).toThrow(TypeError);
   });
@@ -66,12 +67,12 @@ describe("library facade", () => {
       ...libraryTypeQuads("Listen", play),
       ...libraryFieldQuads("Listen", play, "playedWork", track),
       ...libraryFieldQuads("Listen", play, "atTime", `${play}-instant`),
-      ...libraryFieldQuads("Listen", play, "msPlayed", 213_000),
+      ...libraryFieldQuads("Listen", play, "msPlayed", "213000"),
     ]);
     expect(entities.Listen.parse(play, store)).toEqual({
       playedWork: track,
       atTime: `${play}-instant`,
-      msPlayed: 213_000,
+      msPlayed: "213000",
     });
     expect(new entities.Listen.Wrapper(play, store, DataFactory).isInstance).toBe(true);
   });
@@ -123,7 +124,7 @@ describe("library facade", () => {
       const play = new entities.Listen.Wrapper(`https://pod.test/h.ttl#p${i}`, store, DataFactory);
       play.mark();
       play.playedWork = track;
-      play.msPlayed = i;
+      play.msPlayed = String(i);
     }
     expect(store.size).toBe(12_000);
   });

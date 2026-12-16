@@ -2,7 +2,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { normalizePodBase } from "@jeswr/guarded-fetch";
-import { LiteralFrom, OptionalAs } from "@rdfjs/wrapper";
 import type { Store } from "n3";
 import { type MusicReference, Track } from "./entities";
 import { DataFactory, MusicNode } from "./rdf";
@@ -125,13 +124,15 @@ export class PlaybackEvent extends MusicNode {
     if (checked !== undefined && !Number.isInteger(checked)) {
       throw new InvalidMusicError("Milliseconds played must be an integer");
     }
-    // Hand-written on purpose: the generated xsd:integer writer drops integers beyond
-    // Number.MAX_SAFE_INTEGER, which this field has always written exactly (README of
-    // @jeswr/solid-listening, "Suite Music library").
-    this.clear(`${M}msPlayed`);
-    OptionalAs.object(this, `${M}msPlayed`, checked, (milliseconds, factory) =>
-      LiteralFrom.datatypeTuple([`${NS.XSD}integer`, BigInt(milliseconds).toString()], factory),
+    // The generated field maps xsd:integer exactly (a lexical string), so an integer
+    // beyond Number.MAX_SAFE_INTEGER is still written with every digit.
+    const quads = this.modelQuads(
+      "Listen",
+      "msPlayed",
+      checked === undefined ? undefined : BigInt(checked).toString(),
     );
+    this.clear(`${M}msPlayed`);
+    this.addQuads(quads);
   }
   private date(node: MusicNode, ...predicates: string[]): Date | undefined {
     for (const text of node.strings(...predicates)) {

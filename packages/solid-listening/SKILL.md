@@ -42,7 +42,8 @@ live dataset after clearing the field) and throws `RangeError` when the model re
 value. The scratch store is for validate-before-mutate, not size: the current runtime
 skips the alias-migration audit for this alias-free model, so a wrapper write on a large
 live dataset works too. Tolerant foreign reads,
-playlist ListItems, instant allocation and `msPlayed` writes stay in the app (README
+playlist ListItems and instant allocation stay in the app. `Listen.msPlayed` is an
+exact `xsd:integer` lexical string, not a number (README
 "Suite Music library").
 
 From the workspace root:

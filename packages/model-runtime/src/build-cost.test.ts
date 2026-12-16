@@ -2,6 +2,7 @@
 import { DataFactory, Parser, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
+  type DefineModelOptions,
   defineModel,
   type ManifestEntity,
   type ManifestField,
@@ -17,7 +18,7 @@ const title: ManifestField = {
   datatype: "xsd:string",
   aliasPredicates: [`${ns}legacy`],
 };
-function model(fields: ManifestField[], withSibling = true) {
+function model(fields: ManifestField[], withSibling = true, options: DefineModelOptions = {}) {
   const owner: ManifestEntity = {
     name: "Entry",
     subject: { convention: "self" },
@@ -40,7 +41,7 @@ function model(fields: ManifestField[], withSibling = true) {
     ],
   };
   if (!withSibling) manifest.entities.pop();
-  const entry = defineModel(manifest).entities.Entry;
+  const entry = defineModel(manifest, options).entities.Entry;
   if (!entry) throw new Error("missing entry");
   return entry;
 }
@@ -95,13 +96,80 @@ describe("fresh flat builds", () => {
     });
   });
 
-  it("keeps the partial-build audit for unbounded collections", () => {
-    const entry = model([
+  // sst-342a: a fresh build has no alias terms to migrate, so a large set must not run
+  // the next field's no-op migration audit into its 10,000-read budget.
+  it("builds a large collection without a no-op migration audit", () => {
+    const fields = [
       { ...title, name: "tags", predicate: `${ns}tags`, aliasPredicates: [], collection: "set" },
       title,
-    ]);
+    ] satisfies ManifestField[];
+    const entry = model(fields);
     const tags = Array.from({ length: 5100 }, (_, i) => String(i));
-    expect(() => entry.build(ns, { tags, title: "after" })).toThrow(MigrationError);
+    const matches = vi.spyOn(Store.prototype, "match");
+    let store: Store;
+    try {
+      store = entry.build(ns, { tags, title: "after" });
+      expect(matches.mock.calls.filter((args) => !args[0])).toHaveLength(0);
+    } finally {
+      matches.mockRestore();
+    }
+    expect(store.countQuads(ns, `${ns}tags`, null, null)).toBe(5100);
+    expect(entry.parse(ns, store)).toMatchObject({ title: "after" });
+    // A custom factory keeps the full audit and its budget.
+    const custom = model(fields, true, { factory: { ...DataFactory } });
+    expect(() => custom.build(ns, { tags, title: "after" })).toThrow(MigrationError);
+  });
+
+  it("builds a large composite document beside alias owners", () => {
+    const plain = { ...title, aliasPredicates: [] };
+    const instance = defineModel({
+      manifestVersion: 1,
+      runtime: { name: "@jeswr/model-runtime", major: 0 },
+      prefixes: {},
+      entities: [
+        {
+          name: "Doc",
+          kind: "composite",
+          root: "root",
+          nodes: [
+            {
+              name: "root",
+              typeIris: [`${ns}Root`],
+              fragment: "it",
+              fields: [
+                plain,
+                { name: "child", predicate: `${ns}child`, kind: "nested", node: "child" },
+              ],
+            },
+            {
+              name: "child",
+              typeIris: [`${ns}Child`],
+              fragment: "child",
+              fields: [
+                { ...plain, name: "tags", predicate: `${ns}tags`, collection: "set" },
+                { ...plain, name: "label", predicate: `${ns}label` },
+              ],
+            },
+          ],
+        },
+        {
+          name: "Other",
+          subject: { convention: "self" },
+          typeIris: [`${ns}Other`],
+          aliasTypeIris: [`${ns}Old`],
+          fields: [{ ...title, name: "other", predicate: `${ns}other` }],
+        },
+      ],
+    });
+    const doc = instance.entities.Doc;
+    if (!doc) throw new Error("missing Doc");
+    const tags = Array.from({ length: 5100 }, (_, i) => String(i));
+    const url = `${ns}doc`;
+    const store = doc.build(url, { title: "root", tags, label: "child" });
+    expect(store.countQuads(`${url}#child`, `${ns}tags`, null, null)).toBe(5100);
+    expect(store.countQuads(`${url}#child`, `${ns}label`, null, null)).toBe(1);
+    expect(store.countQuads(`${url}#it`, `${ns}child`, `${url}#child`, null)).toBe(1);
+    expect(store.countQuads(null, `${ns}legacy`, null, null)).toBe(0);
   });
 
   it("still checks fixed values on completed builds and stages edits before migration", () => {

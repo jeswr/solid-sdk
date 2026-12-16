@@ -623,8 +623,9 @@ export function literalMapper(datatypeIri: string): DatatypeMapper {
 
 /**
  * The opt-in literal mappings a manifest field may select instead of the default
- * mapping for its datatype. `"exact"` applies only to `xsd:decimal` and maps it to a
- * lexical STRING instead of a JS number (see {@link exactDecimalMapper}).
+ * mapping for its datatype. `"exact"` applies only to `xsd:decimal` and plain `xsd:integer`
+ * and maps the value to its lexical STRING instead of a JS number (see
+ * {@link exactDecimalMapper}).
  */
 export type DecimalMapping = "exact";
 
@@ -653,6 +654,17 @@ export function isExactDecimalLexical(value: unknown): value is string {
   const fractionStart = ++i;
   while (i < value.length && value.charCodeAt(i) >= 0x30 && value.charCodeAt(i) <= 0x39) i++;
   return i > fractionStart && i === value.length;
+}
+
+/**
+ * True for a lexical in the closed EXACT `xsd:integer` grammar: {@link isExactDecimalLexical}
+ * without a fraction (an optional ASCII `+`/`-` sign and one or more ASCII digits, at most
+ * {@link EXACT_DECIMAL_MAX_LENGTH} characters). Leading zeros, `+` and `-0` are accepted and
+ * preserved byte-for-byte. Every such lexical is also an exact decimal lexical, so the
+ * decimal comparison and bound helpers apply to it unchanged.
+ */
+export function isExactIntegerLexical(value: unknown): value is string {
+  return isExactDecimalLexical(value) && !value.includes(".");
 }
 
 /** Sign, integer digits without leading zeros, fraction digits without trailing zeros. */
@@ -715,24 +727,27 @@ export function exactDecimalWithinBounds(value: unknown, min?: number, max?: num
 }
 
 /**
- * The EXACT mapper for `xsd:decimal`: reads the literal's lexical form as a string
- * (datatype-exact: the term must be a Literal typed exactly `xsd:decimal`), writes
- * the string back unchanged, typed `xsd:decimal`. {@link isExactDecimalLexical} is its
- * lexical validator, so a value outside the grammar drops fail-closed on read, write
- * and set add. No significand ever passes through a JS number. Any other datatype,
- * including the `xsd:decimal`-derived integer types, throws: their value-space
- * (sign / range) checks have no reviewed exact-string projection.
+ * The EXACT mapper for `xsd:decimal` and plain `xsd:integer`: reads the literal's lexical
+ * form as a string (datatype-exact: the term must be a Literal typed exactly with the
+ * field's datatype), writes the string back unchanged, typed with that datatype. Its
+ * lexical validator is {@link isExactDecimalLexical} for `xsd:decimal` and
+ * {@link isExactIntegerLexical} for `xsd:integer`, so a value outside the grammar drops
+ * fail-closed on read, write and set add. No significand ever passes through a JS number,
+ * so an integer beyond `Number.MAX_SAFE_INTEGER` keeps every digit. Any other datatype,
+ * including the bounded or signed integer subtypes (`xsd:long`, `xsd:nonNegativeInteger`,
+ * …), throws: their value-space (sign / range) checks have no reviewed exact-string
+ * projection.
  */
 export function exactDecimalMapper(datatypeIri: string): DatatypeMapper {
   const iri = expandDatatype(datatypeIri);
-  if (iri !== `${XSD}decimal`) {
-    throw new TypeError(`exact decimal mapping requires xsd:decimal, not ${iri}`);
+  if (iri !== `${XSD}decimal` && iri !== `${XSD}integer`) {
+    throw new TypeError(`exact decimal mapping requires xsd:decimal or xsd:integer, not ${iri}`);
   }
   return {
     as: (term) => literalLexical(term, iri),
     from: typedStringFrom(iri) as DatatypeMapper["from"],
     jsType: "string",
-    lexicalValid: isExactDecimalLexical,
+    lexicalValid: iri === `${XSD}integer` ? isExactIntegerLexical : isExactDecimalLexical,
   };
 }
 
