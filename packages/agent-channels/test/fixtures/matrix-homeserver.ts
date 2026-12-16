@@ -151,7 +151,7 @@ export function fakeHomeserver(rooms: Record<string, { members: string[]; encryp
   }
   /** Transport options for one device, in the shape `matrixRest` accepts. */
   function transport(user: string, device: string) {
-    const fetch = (async (input: Parameters<typeof guardedFetch>[0], init?: RequestInit) => {
+    const serve = (async (input: Parameters<typeof guardedFetch>[0], init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       const body = init?.body ? await new Response(init.body).text() : "";
       const path = url.pathname.replace("/_matrix/client/v3", "");
@@ -163,7 +163,7 @@ export function fakeHomeserver(rooms: Record<string, { members: string[]; encryp
         ({ beforeDispatch }: { beforeDispatch?: () => void } = {}) =>
         (input: Parameters<typeof guardedFetch>[0], init?: RequestInit) => {
           beforeDispatch?.();
-          return fetch(input, init);
+          return serve(input, init);
         },
       dnsLookup: async () => [{ address: "1.1.1.1", family: 4 as const }],
     };
