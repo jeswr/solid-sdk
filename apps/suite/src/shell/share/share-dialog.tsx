@@ -46,6 +46,7 @@ import {
 } from "../lib/share-options";
 import { useDisplayPreferences } from "../settings/display";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
+import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "./bounded";
 import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
 import {
@@ -71,7 +72,8 @@ export interface ShareDialogProps {
   groupSession?: GroupsSession | undefined;
   groupTargets?: string[] | undefined;
   notice?: ReactNode;
-  additionalAction?: { label: string; run: () => Promise<void> };
+  /** `run` gets a signal the dialog aborts when it stops waiting (timeout or close). */
+  additionalAction?: { label: string; run: (signal?: AbortSignal) => Promise<void> };
   onPeopleAdded?: (count: number) => void;
   useProfile?: (webId: string) => SharingProfile;
   /**
@@ -98,29 +100,17 @@ export const SAVE_RELOAD_TIMEOUT_MS = 15_000;
  * open (the save guard blocks closing) and lock every control. Rejects on timeout even when the
  * adapter ignores the abort signal.
  */
-async function reloadWithin(adapter: SharingAdapter, url: string): Promise<SharingState> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error("Sharing reload timed out"));
-    }, SAVE_RELOAD_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([adapter.load(url, controller.signal), timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
+function reloadWithin(adapter: SharingAdapter, url: string): Promise<SharingState> {
+  return bounded((signal) => adapter.load(url, signal), SAVE_RELOAD_TIMEOUT_MS, "Sharing reload");
 }
 /**
  * Writes in flight, owned by the dialog (not by the content, whose load effect re-runs on Retry
- * or after a group save): each write releases only its own hold, and group saves hold it too.
+ * or after a group save): each write, person or group, releases only its own hold, once it
+ * settles or times out (sst-5a2f, sst-5446).
  */
 interface SaveGuard {
   busy(): boolean;
   acquire(): () => void;
-  setGroupBusy(busy: boolean): void;
 }
 const focusable =
   'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
@@ -134,12 +124,11 @@ export function ShareDialog(props: ShareDialogProps) {
   const restoreFocus = useRef<HTMLElement | null>(null);
   // A save in flight holds the dialog open: closing would abandon it before it is confirmed.
   const writes = useRef(0);
-  const groupBusy = useRef(false);
   const [blocked, setBlocked] = useState(false);
   const guard = useMemo<SaveGuard>(() => {
-    const sync = () => setBlocked(writes.current > 0 || groupBusy.current);
+    const sync = () => setBlocked(writes.current > 0);
     return {
-      busy: () => writes.current > 0 || groupBusy.current,
+      busy: () => writes.current > 0,
       acquire() {
         writes.current += 1;
         sync();
@@ -150,10 +139,6 @@ export function ShareDialog(props: ShareDialogProps) {
           writes.current -= 1;
           sync();
         };
-      },
-      setGroupBusy(busy) {
-        groupBusy.current = busy;
-        sync();
       },
     };
   }, []);
@@ -245,6 +230,14 @@ function SharingContent({
   const [copied, setCopied] = useState(false);
   const alive = useRef(true);
   const generation = useRef(0);
+  // Aborted when this content unmounts (the dialog closed or switched account): writes in flight
+  // are told to stop, and each keeps its hold until it settles or times out.
+  const closing = useRef(new AbortController());
+  useEffect(() => {
+    const controller = new AbortController();
+    closing.current = controller;
+    return () => controller.abort();
+  }, []);
   const toasts = useRef<(string | number)[]>([]);
   const current = useRef(state);
   current.current = state;
@@ -340,7 +333,7 @@ function SharingContent({
 
   async function act(
     row: string,
-    write: () => Promise<void>,
+    write: (signal: AbortSignal) => Promise<void>,
     success?: (loaded: SharingState) => void,
     /** For writes that change several grants: whether any of them landed before a failure. */
     partial?: () => boolean,
@@ -362,8 +355,9 @@ function SharingContent({
     setError("");
     setAnnouncement("");
     let wrote = false;
+    let unknown = false;
     try {
-      await write();
+      await bounded(write, SAVE_WRITE_TIMEOUT_MS, "Sharing write", closing.current.signal);
       wrote = true;
       const loaded = await reloadWithin(adapter, url);
       if (!active()) return;
@@ -373,13 +367,17 @@ function SharingContent({
       success?.(loaded);
       setAnnouncement("Saved");
     } catch (cause) {
+      // A write the dialog stopped waiting for may still land: callers refresh as for a save.
+      unknown = !wrote && cause instanceof ShareTimeoutError;
       if (!active()) return;
       setError(
         cause instanceof ShareError
           ? cause.message
-          : wrote
-            ? "Access was saved, but the latest sharing couldn't be loaded. Try again."
-            : "Couldn't change sharing. Try again.",
+          : unknown
+            ? "Saving is taking too long. Check who has access before trying again."
+            : wrote
+              ? "Access was saved, but the latest sharing couldn't be loaded. Try again."
+              : "Couldn't change sharing. Try again.",
       );
       if (cause instanceof ShareError && cause.code === "forbidden")
         setState((before) => before && { ...before, readOnly: "forbidden" });
@@ -392,7 +390,7 @@ function SharingContent({
         }
       }
     } finally {
-      if (wrote || partial?.())
+      if (wrote || unknown || partial?.())
         saved.current?.({
           url,
           change: row === "general" || row === "additional" ? row : "people",
@@ -410,7 +408,7 @@ function SharingContent({
     const previousRole = person.role;
     void act(
       person.webId,
-      () => adapter.setPerson(url, person.webId, null),
+      (signal) => adapter.setPerson(url, person.webId, null, { signal }),
       (loaded) => {
         toasts.current.push(
           toast(`Removed access for ${person.name ?? person.webId}`, {
@@ -424,13 +422,11 @@ function SharingContent({
                   if (current.current?.people.some((entry) => entry.webId === person.webId)) return;
                   if (!sharingGrantPolicy(current.current).allowsPerson(undefined, previousRole))
                     return;
-                  void act(person.webId, () =>
-                    adapter.setPerson(
-                      url,
-                      person.webId,
-                      previousRole,
-                      person.expires ? { expires: person.expires } : {},
-                    ),
+                  void act(person.webId, (signal) =>
+                    adapter.setPerson(url, person.webId, previousRole, {
+                      ...(person.expires ? { expires: person.expires } : {}),
+                      signal,
+                    }),
                   );
                 },
               },
@@ -455,14 +451,17 @@ function SharingContent({
     const added: string[] = [];
     await act(
       "add",
-      async () => {
+      async (signal) => {
         for (const person of selected) {
+          // A timed-out or closed add stops before the next person.
+          signal.throwIfAborted();
           // Adding a contact never changes an existing person's role implicitly.
           if (current.current?.people.some((entry) => entry.webId === person.webId))
             throw new Error("Already shared");
           await adapter.setPerson(url, person.webId, newRole, {
             ...(expires ? { expires } : {}),
             ...(caps.grantPurpose && purpose.trim() ? { purpose: purpose.trim() } : {}),
+            signal,
           });
           added.push(person.webId);
           if (active())
@@ -663,9 +662,10 @@ function SharingContent({
                               try {
                                 const expires = grantExpires("custom", value, new Date());
                                 if (!expires) return remount();
-                                void act(person.webId, () =>
+                                void act(person.webId, (signal) =>
                                   adapter.setPerson(url, person.webId, person.role as ShareRole, {
                                     expires,
+                                    signal,
                                   }),
                                 ).finally(remount);
                               } catch {
@@ -686,13 +686,13 @@ function SharingContent({
                             onClick={() =>
                               void act(
                                 person.webId,
-                                async () => {
+                                async (signal) => {
                                   if (sharingGrantPolicy(current.current).disabled) return;
                                   await adapter.setPerson(
                                     url,
                                     person.webId,
                                     person.role as ShareRole,
-                                    {},
+                                    { signal },
                                   );
                                 },
                                 // On success this button unmounts and the dialog's focus trap
@@ -726,13 +726,11 @@ function SharingContent({
                             roles.includes(next) &&
                             sharingGrantPolicy(current.current).allowsPerson(latest?.role, next)
                           )
-                            void act(person.webId, () =>
-                              adapter.setPerson(
-                                url,
-                                person.webId,
-                                next,
-                                person.expires ? { expires: person.expires } : {},
-                              ),
+                            void act(person.webId, (signal) =>
+                              adapter.setPerson(url, person.webId, next, {
+                                ...(person.expires ? { expires: person.expires } : {}),
+                                signal,
+                              }),
                             );
                         }}
                         {...(person.inherited ? {} : { onRemove: () => remove(person) })}
@@ -749,7 +747,7 @@ function SharingContent({
               url={url}
               targets={groupTargets}
               disabled={disabled}
-              onBusyChange={guard.setGroupBusy}
+              hold={guard.acquire}
               onSaved={() => {
                 saved.current?.({ url, change: "group" });
                 setAnnouncement("Saved");
@@ -772,11 +770,15 @@ function SharingContent({
                     mode: option.value,
                   })
                 )
-                  void act("general", () =>
-                    adapter.setGeneral(url, {
-                      mode: option.value,
-                      ...(option.value === "restricted" ? {} : { role: "viewer" as const }),
-                    }),
+                  void act("general", (signal) =>
+                    adapter.setGeneral(
+                      url,
+                      {
+                        mode: option.value,
+                        ...(option.value === "restricted" ? {} : { role: "viewer" as const }),
+                      },
+                      { signal },
+                    ),
                   );
               }}
             >
@@ -827,8 +829,8 @@ function SharingContent({
                       role: next,
                     })
                   )
-                    void act("general", () =>
-                      adapter.setGeneral(url, { ...state.general, role: next }),
+                    void act("general", (signal) =>
+                      adapter.setGeneral(url, { ...state.general, role: next }, { signal }),
                     );
                 }}
               />

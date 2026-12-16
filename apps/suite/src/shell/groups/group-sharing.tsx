@@ -5,6 +5,7 @@ import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles
 import type { SharedGroup } from "@jeswr/suite-groups";
 import { Button, PeoplePicker, type SharingPerson, toast } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
+import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "../share/bounded";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
 
@@ -15,15 +16,18 @@ export function GroupSharing({
   url,
   disabled,
   onSaved,
-  onBusyChange,
+  hold,
   targets = [url],
 }: {
   session: GroupsSession;
   url: string;
   disabled?: boolean;
   onSaved?(): void;
-  /** AUTHORED-BY Claude Opus 5.5: true while a group grant is being written, false after. */
-  onBusyChange?(busy: boolean): void;
+  /**
+   * AUTHORED-BY Claude Opus 5.5: take the dialog's hold for one group write; call the returned
+   * release once the write settles or times out, never earlier (also not on unmount: sst-5446).
+   */
+  hold?(): () => void;
   targets?: string[] | undefined;
 }) {
   const connection = useNeedsConnection();
@@ -35,14 +39,14 @@ export function GroupSharing({
   const [message, setMessage] = useState("");
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
-  const busyChange = useRef(onBusyChange);
-  busyChange.current = onBusyChange;
-  // Report each save's start and end; unmounting mid-save releases the hold too.
+  // Unmounting (the dialog closed) asks a write in flight to stop; its hold lasts until it
+  // settles or times out, since the write may still land.
+  const closing = useRef(new AbortController());
   useEffect(() => {
-    if (!saving) return;
-    busyChange.current?.(true);
-    return () => busyChange.current?.(false);
-  }, [saving]);
+    const controller = new AbortController();
+    closing.current = controller;
+    return () => controller.abort();
+  }, []);
   const id = useId();
   const [revision, setRevision] = useState(0);
   const targetKey = targets.join("\n");
@@ -88,44 +92,63 @@ export function GroupSharing({
     if (saving || !ready || disabled || connection.disabled) return;
     setSaving(true);
     setMessage("");
+    const release = hold?.();
     try {
-      const directory = await groupDirectory(session);
-      if (remove) {
-        // Data first, the item last: if a later removal fails, the item still lists the group.
-        for (const target of [...targets].reverse()) {
-          const result = await removeGrant(
-            [target],
-            { type: "group", id: remove },
-            {
-              fetch: session.fetch,
-              root: session.storageUrl,
-              webId: session.webId,
-              model: "wac",
-              kind: target.endsWith("/") ? "folder" : "resource",
-            },
-          );
-          if (result.failed.length) throw result.failed[0]?.error;
-        }
-      } else
-        for (const group of selected) {
-          const results = await directory.share(group.webId, targets, role);
-          if (results.some((result) => !result.delivered)) {
-            const message = "Access saved. Some members could not receive a notification.";
-            setMessage(message);
-            toast.warning(message);
-          }
-        }
+      await bounded(
+        (signal) => write(signal, remove),
+        SAVE_WRITE_TIMEOUT_MS,
+        "Group sharing write",
+        closing.current.signal,
+      );
       setSelected([]);
       setQuery("");
       onSaved?.();
     } catch (error) {
       setMessage(
-        `Group access couldn't be fully saved. Review Permissions before retrying. ${error instanceof Error ? error.message : "Try again."}`,
+        error instanceof ShareTimeoutError
+          ? "Saving group access is taking too long. Review Permissions before retrying."
+          : `Group access couldn't be fully saved. Review Permissions before retrying. ${error instanceof Error ? error.message : "Try again."}`,
       );
     } finally {
+      release?.();
       setSaving(false);
       setRevision((value) => value + 1);
     }
+  }
+  async function write(signal: AbortSignal, remove?: string) {
+    // The session fetch, stopped once the dialog gives up on this write.
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      signal.throwIfAborted();
+      return session.fetch(input, { ...init, signal: init?.signal ?? signal });
+    };
+    const directory = await groupDirectory(session);
+    if (remove) {
+      // Data first, the item last: if a later removal fails, the item still lists the group.
+      for (const target of [...targets].reverse()) {
+        signal.throwIfAborted();
+        const result = await removeGrant(
+          [target],
+          { type: "group", id: remove },
+          {
+            fetch,
+            root: session.storageUrl,
+            webId: session.webId,
+            model: "wac",
+            kind: target.endsWith("/") ? "folder" : "resource",
+          },
+        );
+        if (result.failed.length) throw result.failed[0]?.error;
+      }
+    } else
+      for (const group of selected) {
+        signal.throwIfAborted();
+        const results = await directory.share(group.webId, targets, role);
+        if (results.some((result) => !result.delivered)) {
+          const message = "Access saved. Some members could not receive a notification.";
+          setMessage(message);
+          toast.warning(message);
+        }
+      }
   }
   return (
     <section className="su-stack" aria-label="Group sharing">
