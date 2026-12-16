@@ -210,16 +210,38 @@ describe("Pod writer mutation guards", () => {
     expect(pod.bytes(writer.resolve("cover.bin"))).toBeUndefined();
   });
 
-  it("cleans up a refused create under the first strong validator the check observed", async () => {
+  it("never deletes a refused create under a validator the write did not return", async () => {
+    const cleanup = vi.fn(async () => true);
+    const url = `${TEST_POD_ROOT}integrations/toy/a.ttl`;
+    for (const writeEtag of [null, undefined, 'W/"weak"', "*"]) {
+      const error = await requirePrivateWriteConfirmation(
+        "toy",
+        {
+          // A check that still reports validators it saw must not lend them to the cleanup.
+          confirmPrivateWrite: async (_url, _version, observe) => {
+            observe?.('"observed"');
+            return false;
+          },
+          cleanupPrivateWrite: cleanup,
+        },
+        "a.ttl",
+        url,
+        true,
+        writeEtag,
+      ).catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ phase: "after-write", url, removed: false });
+    }
+    expect(cleanup).not.toHaveBeenCalled();
+  });
+
+  it("cleans up a refused create under the strong validator the write returned", async () => {
     const cleanup = vi.fn(async () => true);
     const url = `${TEST_POD_ROOT}integrations/toy/a.ttl`;
     const error = await requirePrivateWriteConfirmation(
       "toy",
       {
         confirmPrivateWrite: async (_url, _version, observe) => {
-          observe?.('W/"weak"');
-          observe?.('"first"');
-          observe?.('"second"');
+          observe?.('"observed"');
           return false;
         },
         cleanupPrivateWrite: cleanup,
@@ -227,12 +249,12 @@ describe("Pod writer mutation guards", () => {
       "a.ttl",
       url,
       true,
-      null,
+      '"written"',
     ).catch((caught: unknown) => caught);
     expect(error).toMatchObject({ phase: "after-write", url, removed: true });
     expect(cleanup).toHaveBeenCalledExactlyOnceWith(
       "a.ttl",
-      expect.objectContaining({ etag: '"first"' }),
+      expect.objectContaining({ etag: '"written"' }),
     );
   });
 });
