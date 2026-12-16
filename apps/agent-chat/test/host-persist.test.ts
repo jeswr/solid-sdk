@@ -35,6 +35,7 @@ import type { SampleFn } from "../src/engine/core.js";
 import { EngineHost } from "../src/engine/host/host.js";
 import {
   type AuthorizationResult,
+  type Authorize,
   type EngineSnapshot,
   LEDGER_HEAD_TYP,
   sign,
@@ -181,7 +182,7 @@ function fixture(initial = "2026-11-29T10:00:00Z") {
     authorize: vi.fn(
       async (
         bytes: Uint8Array<ArrayBuffer>,
-        _kind: "awp-mandate+jws" | "awp-approval+jws" | "awp-principal-instruction+jws",
+        _kind: Parameters<Authorize>[1],
         _challenge: string,
       ): Promise<AuthorizationResult> => ({
         status: "verified",

@@ -14,7 +14,7 @@ export class Session {
   }
 
   enableLive(sample: SampleFn): void {
-    this.#live = liveCore(sample);
+    this.#live = liveCore(sample, this.engine.testReal);
     this.engine.setLiveAvailable(true);
   }
 
@@ -64,6 +64,7 @@ export class Session {
     await engine.ready;
     const { activeChat, core } = engine.getState();
     const live = core === "live" ? this.#live : undefined;
+    if (engine.testReal && !live) return;
     let instruction = live ? undefined : text;
     const takeInstruction = () => {
       const pending = instruction;

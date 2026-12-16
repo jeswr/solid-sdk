@@ -35,6 +35,15 @@ import {
 } from "@jeswr/agent-reference/host";
 import { base64url, compactVerify, decodeJwt, importJWK } from "jose";
 import { type PasskeyEnv, verifyUser } from "../../ui/passkey.js";
+import { type AppMode, sessionMode } from "../mode.js";
+import {
+  type CounterOperation,
+  type CounterStatus,
+  isLedgerCommitment,
+  POD_ROLLBACK,
+  POD_UNVERIFIED,
+  type SealedCounterCheckpoint,
+} from "../pod-counter.js";
 import { PRINCIPAL } from "../presentation.js";
 import {
   browserPeers,
@@ -48,7 +57,17 @@ import {
   type TakeoverRequest,
   withChatSaveDeadline,
 } from "../storage.js";
-import { changeMandate, type MandateChange, PAYMENT, PURPOSE, readMeters } from "./mandate.js";
+import {
+  changeMandate,
+  type MandateChange,
+  PAYMENT,
+  PURPOSE,
+  readMeters,
+  spendingRule,
+  TEST_SHOP_APPROVAL,
+  testShopApproval,
+} from "./mandate.js";
+import type { networkedWorld, PreparedShopPurchase } from "./networked-world.js";
 import {
   AuthorizationError,
   type Authorize,
@@ -57,25 +76,30 @@ import {
   type EngineOpenOptions,
   type EngineSnapshot,
   ledgerCommitment,
+  PAYMENT_ABANDON_TYP,
   type PausedPurchase,
   paymentTransfers,
   RECENT_RECEIPTS,
   type RuntimeCursor,
+  readPodCheckpoint,
   readSnapshot,
   SAVE_FAILED,
   type SettledPurchase,
   STORE_KEYS_TYP,
   savedEngineStop,
   savedLedgerStop,
+  sealPodCheckpoint,
   sessionPrincipal,
   sign,
   signingChallenge,
+  snapshotLedgerCommitment,
   storeKeysPayload,
   TRACE_LIMIT,
   type TraceCheckpoint,
   UnsignedLedgerError,
 } from "./persist.js";
 import { productView, selectVariant } from "./product-view.js";
+import type { TestWalletView } from "./real-wallet.js";
 import { ruleViews } from "./rule-views.js";
 import type {
   DisclosureField,
@@ -85,6 +109,7 @@ import type {
   ProductQuery,
   PurchaseProgress,
   ShoppingTools,
+  World,
 } from "./tools.js";
 import { compactTrace, stepsForExport, traceForExport } from "./trace.js";
 import {
@@ -95,6 +120,7 @@ import {
   ERRAND,
   encodePayload,
   feesFor,
+  fictionalWorld,
   HOUR,
   hasSessionKeys,
   INVOICE,
@@ -104,7 +130,6 @@ import {
   newUrn,
   operation,
   PaymentHistoryError,
-  PRODUCTS,
   PROTECTION,
   PROTECTION_PLAN,
   PROVIDER,
@@ -118,7 +143,21 @@ import {
   traceParties,
 } from "./world.js";
 
-type World = Awaited<ReturnType<typeof createWorld>>;
+interface HeldRealPayment {
+  readonly reference: string;
+  readonly orderId: string;
+  readonly binding: string;
+  readonly minor: number;
+  readonly agreement: string;
+  readonly validBefore?: string;
+  readonly consent?: SettledPurchase["consent"];
+}
+
+type PaymentAbandonEvidence =
+  | { transaction: string; blockHash: string; blockNumber: string }
+  | { unverified: true; validBefore: string };
+
+type FictionalRuntime = Awaited<ReturnType<typeof createWorld>>;
 type ApprovalIntent = ReturnType<AgentRuntime["pendingApprovals"]>[number]["intent"];
 type Input = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[1];
 
@@ -172,7 +211,7 @@ export interface EngineHostOptions extends PrincipalSigner {
 
 export interface MandateDrafts {
   readonly mandate: OwnerMandate;
-  readonly representation: ReturnType<World["representationDraft"]>;
+  readonly representation: ReturnType<FictionalRuntime["representationDraft"]>;
   readonly replacement?: { readonly ask: PrincipalAsk; readonly denial: OwnerApproval };
 }
 
@@ -196,6 +235,8 @@ const rejected = (reason: string): StepResult => ({
 const blocked = (reason: string): MortgageProgress => ({ status: "blocked", reason });
 const stopped = () =>
   Object.assign(new Error("stopped-by-principal"), { reason: "stopped-by-principal" });
+class PodSpendRefusal extends Error {}
+
 class MandateChanged extends Error {
   constructor() {
     super("The spending mandate changed before the purchase completed.");
@@ -230,7 +271,22 @@ function controlInstruction(action: PrincipalInstruction["action"], sequence: nu
 export class EngineHost {
   readonly tools: ShoppingTools;
 
-  #active?: World;
+  readonly #mode: AppMode;
+  #counterStatus?: CounterStatus;
+  #counterPoint?: SealedCounterCheckpoint;
+  #counterSeal?: string;
+  #pendingSpend?: string;
+  #realMarket?: ReturnType<typeof networkedWorld>;
+  #realHolds = new Map<string, HeldRealPayment>();
+  #abandonablePayments = new Map<string, PaymentAbandonEvidence>();
+  #realPaymentsRestored = false;
+  #wallet?: TestWalletView;
+  #realPaymentNotice?: string;
+  #refreshAfterRelease = false;
+  #testSpend = 0;
+  #testUnverifiedSpend = 0;
+  #active?: FictionalRuntime;
+  #market: World;
   #storage?: EngineStorage;
   #peers?: SessionPeers;
   #options?: EngineOpenOptions;
@@ -273,7 +329,7 @@ export class EngineHost {
   #buying = false;
   #application?: Application;
 
-  get #world(): World {
+  get #world(): FictionalRuntime {
     if (!this.#active) throw new Error(this.#halted ? SAVE_FAILED : READ_ONLY);
     return this.#active;
   }
@@ -290,7 +346,7 @@ export class EngineHost {
   }
   #draft?: MandateDrafts;
   #receipts: readonly SettledPurchase[] = [];
-  #newReceipt?: SettledPurchase;
+  #newReceipts: SettledPurchase[] = [];
   #purchase?: {
     readonly product: ReturnType<typeof productById>;
     readonly variant?: string;
@@ -301,15 +357,45 @@ export class EngineHost {
     payment?: string;
   };
 
-  private constructor(now: () => Date, commit: string) {
+  private constructor(now: () => Date, commit: string, mode: AppMode) {
+    this.#mode = mode;
     this.#recorder = new TraceRecorder();
     this.#now = now;
     this.#commit = commit;
+    const fictionalLending = {
+      compareLenders: () => this.#compare(),
+      applyForDecision: (id: string) => this.#apply(id),
+    };
+    this.#market = fictionalWorld({
+      buyProduct: (id, variant, chatId) => this.#buy(id, variant, chatId),
+      mortgage: fictionalLending,
+    });
+    const mortgage = () => {
+      if (import.meta.env.MODE !== "real") return fictionalLending;
+      const tools = this.#market.mortgage;
+      if (!tools) throw new Error("Mortgage and lender tools are unavailable in test mode.");
+      return tools;
+    };
     const tools: ShoppingTools = {
       searchProducts: (query, instruction) =>
         this.#tool("Search products", () => this.#search(query), true, instruction),
       buyProduct: (productId, variant, chatId, instruction) =>
-        this.#tool("Buy a product", () => this.#buy(productId, variant, chatId), true, instruction),
+        this.#tool(
+          "Buy a product",
+          () => {
+            const dispatch = () => this.#market.buyProduct(productId, variant, chatId);
+            return import.meta.env.MODE === "real" && this.testReal && !this.#realMarket
+              ? this.#withSpendIntent(
+                  { productId, ...(variant === undefined ? {} : { variant }) },
+                  dispatch,
+                  ({ status }) => status,
+                )
+              : dispatch();
+          },
+          true,
+          instruction,
+          true,
+        ),
       explainRules: (instruction) =>
         this.#tool(
           "Explain spending rules",
@@ -321,9 +407,14 @@ export class EngineHost {
           instruction,
         ),
       compareLenders: (instruction) =>
-        this.#tool("Compare lenders", () => this.#compare(), true, instruction),
+        this.#tool("Compare lenders", () => mortgage().compareLenders(), true, instruction),
       applyForDecision: (id, instruction) =>
-        this.#tool("Apply for a decision in principle", () => this.#apply(id), true, instruction),
+        this.#tool(
+          "Apply for a decision in principle",
+          () => mortgage().applyForDecision(id),
+          true,
+          instruction,
+        ),
     };
     // Preserve enumeration for callers using the original shopping-only tools listing.
     Object.defineProperties(tools, {
@@ -334,7 +425,11 @@ export class EngineHost {
   }
 
   static async create(options: EngineHostOptions): Promise<EngineHost> {
-    const host = new EngineHost(options.now ?? (() => new Date()), options.commit);
+    const host = new EngineHost(
+      options.now ?? (() => new Date()),
+      options.commit,
+      sessionMode(options),
+    );
     host.#external = options;
     await host.#install(options);
     await host.#step("Open the shopping session", () => host.#recover());
@@ -342,10 +437,25 @@ export class EngineHost {
   }
 
   static async open(options: EngineOpenOptions): Promise<EngineHost> {
-    const host = new EngineHost(options.now ?? (() => new Date()), options.commit);
+    const mode = sessionMode(options);
+    const host = new EngineHost(options.now ?? (() => new Date()), options.commit, mode);
     host.#options = options;
-    const demo = options.demoMode ?? false;
-    host.#storage = options.storage ?? indexedDbEngineStorage(demo);
+    if (import.meta.env.MODE === "real" && mode === "test-real") {
+      const { networkedWorld } = await import("./networked-world.js");
+      const rpcUrl = import.meta.env.VITE_ERRAND_RPC_URL;
+      const market = networkedWorld({
+        origin: import.meta.env.VITE_ERRAND_SHOP_ORIGIN,
+        rpcUrl,
+        pinnedPayTo: import.meta.env.VITE_ERRAND_SHOP_PAYTO,
+        pinnedReceiptKid: import.meta.env.VITE_ERRAND_SHOP_RECEIPT_KID,
+        minimumConfirmations: Number(import.meta.env.VITE_ERRAND_MIN_CONFIRMATIONS ?? "1"),
+        transaction: options.testRealTransaction,
+        checkout: (purchase) => host.#beginRealPurchase(purchase),
+      });
+      host.#market = market;
+      if (rpcUrl) host.#realMarket = market;
+    }
+    host.#storage = options.storage ?? indexedDbEngineStorage(mode);
     let saved: StoredEngine;
     try {
       saved = await host.#storage.loadControl();
@@ -357,7 +467,7 @@ export class EngineHost {
       return host;
     }
     host.#observe(saved);
-    host.#peers = options.peers ?? browserPeers(demo);
+    host.#peers = options.peers ?? browserPeers(mode);
     try {
       const restoreOwner = (grant: "initial" | "queued") =>
         host.#serial(async () => {
@@ -366,6 +476,8 @@ export class EngineHost {
             host.#ownerGeneration = await host.#storage?.acquireOwnership();
             host.#writer = true;
             await host.#refresh(true, true, grant);
+            if (import.meta.env.MODE === "real" && host.#realMarket && !host.stopped)
+              host.#refreshWallet();
           } catch (error) {
             if (grant === "initial") throw error;
             // A failed read is local to this tab. Let a queued peer try the saved session.
@@ -398,6 +510,16 @@ export class EngineHost {
     }
   }
 
+  get testReal() {
+    return import.meta.env.MODE === "real" && this.#mode === "test-real";
+  }
+
+  get counterStatus(): CounterStatus | undefined {
+    return import.meta.env.MODE === "real" && this.testReal
+      ? (this.#counterStatus ?? "unverifiable")
+      : undefined;
+  }
+
   get deviceKid(): string | undefined {
     return this.#principal?.kid ?? this.#kid;
   }
@@ -407,7 +529,52 @@ export class EngineHost {
   }
 
   get hasMandate(): boolean {
-    return !!this.#installedMandate;
+    return (
+      !!this.#installedMandate && (import.meta.env.MODE !== "real" || !this.#needsRealMandate())
+    );
+  }
+
+  #needsRealMandate() {
+    return (
+      !!this.#realMarket &&
+      !!this.#installedMandate &&
+      !this.#currentMandate?.autonomous.permissions?.some(
+        ({ id }) => id === `urn:errand:permission:${CHECKOUT}:${PROVIDER}`,
+      )
+    );
+  }
+
+  get wallet() {
+    return import.meta.env.MODE === "real" ? this.#wallet : undefined;
+  }
+
+  get testSpend() {
+    return import.meta.env.MODE === "real" && this.testReal ? this.#testSpend : undefined;
+  }
+
+  get testUnverifiedSpend() {
+    return import.meta.env.MODE === "real" && this.testReal ? this.#testUnverifiedSpend : undefined;
+  }
+
+  get canReconcilePayment() {
+    return (
+      import.meta.env.MODE === "real" &&
+      this.testReal &&
+      !!this.#realMarket &&
+      (this.#realHolds.size > 0 ||
+        !!this.#pendingSpend ||
+        (!this.#realPaymentsRestored && !!this.#counterSeal))
+    );
+  }
+
+  get abandonablePayments() {
+    return import.meta.env.MODE === "real"
+      ? [...this.#abandonablePayments].map(([orderId, evidence]) =>
+          "unverified" in evidence
+            ? { orderId, unverified: evidence.unverified }
+            : { orderId, txHash: evidence.transaction },
+        )
+      : [];
   }
 
   meters() {
@@ -420,7 +587,7 @@ export class EngineHost {
     return this.#receipts;
   }
 
-  async archivedReceipts(candidates: Parameters<World["verifyReceipts"]>[0]) {
+  async archivedReceipts(candidates: Parameters<FictionalRuntime["verifyReceipts"]>[0]) {
     await this.#queue;
     const world = this.#active;
     if (!candidates.length || !world) return [];
@@ -445,7 +612,7 @@ export class EngineHost {
     await this.#queue;
     const principal = this.#principal;
     if (!principal) return undefined;
-    const mode = this.#options?.demoMode || this.#external?.demoMode ? "simulated" : "passkey";
+    const mode = this.#mode === "demo" ? "simulated" : "passkey";
     const publicKey = { ...principal.publicJwk };
     return {
       mode,
@@ -515,11 +682,25 @@ export class EngineHost {
   }
 
   get stopped(): boolean {
-    return this.#stopped || this.#halted || this.#isStopped();
+    return (
+      (import.meta.env.MODE === "real" && this.counterStatus === "local-behind") ||
+      this.#stopped ||
+      this.#halted ||
+      this.#isStopped()
+    );
   }
 
   get notices(): readonly string[] {
-    return [...this.#notices];
+    if (import.meta.env.MODE === "real" && this.#realHolds.size) {
+      const minor = [...this.#realHolds.values()].reduce((total, hold) => total + hold.minor, 0);
+      const amount = (minor / 100).toFixed(2);
+      return [
+        ...this.#notices,
+        `A test payment of ${amount} USDC is unconfirmed. Reconcile it before spending again.`,
+        ...(this.#realPaymentNotice ? [this.#realPaymentNotice] : []),
+      ];
+    }
+    return [...this.#notices, ...(this.#realPaymentNotice ? [this.#realPaymentNotice] : [])];
   }
 
   subscribe(listener: () => void): () => void {
@@ -610,6 +791,8 @@ export class EngineHost {
 
   startOver(restart = false): Promise<void> {
     return this.#serial(async () => {
+      if (import.meta.env.MODE === "real" && this.testReal)
+        throw new Error("Test mode keeps the saved ledger tied to your pod.");
       if (this.#closed) throw new Error("The shopping session is closed.");
       const storage = this.#storage;
       if ((restart || storage) && !this.#writer) throw new Error(READ_ONLY);
@@ -618,7 +801,7 @@ export class EngineHost {
           this.#discard();
           try {
             this.#generation = await storage.clear(undefined, undefined, this.#ownerGeneration);
-            await storage.clearOtherMode();
+            if (!this.testReal) await storage.clearOtherMode();
           } catch (error) {
             this.#kid = undefined;
             this.#halted = this.#stopped = true;
@@ -626,9 +809,10 @@ export class EngineHost {
             throw error;
           }
         };
-        if (this.#peers?.withOtherModeLock) await this.#peers.withOtherModeLock(clear);
+        if (!this.testReal && this.#peers?.withOtherModeLock)
+          await this.#peers.withOtherModeLock(clear);
         else await clear();
-        this.#peers?.publish("reset", true);
+        if (!this.testReal) this.#peers?.publish("reset", true);
       } else this.#discard();
       if (restart) {
         this.#halted = false;
@@ -931,22 +1115,42 @@ export class EngineHost {
         await this.#guard();
         const { shopper } = this.#world;
         const application = this.#application;
-        this.#buying = this.#matchesPurchase(ask);
+        const realPurchase =
+          import.meta.env.MODE === "real" &&
+          this.#realMarket &&
+          ((ask.kind === "approval" && ask.intent.action === "pay") ||
+            (ask.kind === "trust" && ask.intent.party === PROVIDER));
+        this.#buying = this.#matchesPurchase(ask) || !!realPurchase;
         if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny"))
           return rejected("assurance-insufficient");
+        const spendApproval =
+          import.meta.env.MODE === "real" &&
+          this.testReal &&
+          ((realPurchase && this.#answersAsk(ask, jws, "approve")) ||
+            this.#livePending().some((pending) => this.#answersAsk(pending, jws, "approve")));
+        if (spendApproval) await this.#verifySpending();
         if (
-          ask.kind === "approval" &&
-          ask.intent.action === "pay" &&
+          (realPurchase || (ask.kind === "approval" && ask.intent.action === "pay")) &&
           this.#answersAsk(ask, jws, "approve")
         ) {
           await this.#world.checkPaymentLedger();
           await this.#guard();
         }
-        const before = this.#recorder.events().at(-1)?.seq ?? 0;
+        let before = 0;
+        const submit = () => {
+          before = this.#recorder.events().at(-1)?.seq ?? 0;
+          return ask.kind === "trust"
+            ? shopper.submitTrustDecision(ask.requestId, jws)
+            : shopper.submitApproval(jws);
+        };
         const result =
-          ask.kind === "trust"
-            ? await shopper.submitTrustDecision(ask.requestId, jws)
-            : await shopper.submitApproval(jws);
+          spendApproval && !realPurchase
+            ? await this.#withSpendIntent(
+                { actionDigest: ask.actionDigest },
+                submit,
+                ({ disposition }) => disposition,
+              )
+            : await submit();
         const decision = this.#answersAsk(ask, jws, "deny")
           ? "deny"
           : this.#answersAsk(ask, jws, "approve")
@@ -997,6 +1201,22 @@ export class EngineHost {
             );
           if (!this.#waiting() && this.#application === application) this.#application = undefined;
         }
+        if (import.meta.env.MODE === "real" && realPurchase && decision === "approve" && recorded) {
+          const payment = result.outbound.find(
+            ({ message }) =>
+              message.kind === "invoke" &&
+              message.to?.party === PROVIDER &&
+              message.body.operation.id === PAYMENT,
+          );
+          if (ask.kind === "trust" && !payment) return answered;
+          return {
+            ...answered,
+            purchase: await this.#completeRealPurchase(
+              deliveries.filter(({ messageId }) => messageId === payment?.id),
+              ask.kind === "approval" ? { digest: ask.actionDigest, jws } : undefined,
+            ),
+          };
+        }
         if (this.#purchase && this.#matchesPurchase(ask)) {
           if (this.#purchase.payment) {
             const consent =
@@ -1032,7 +1252,8 @@ export class EngineHost {
       false,
       async (error) => {
         // A journal preflight refuses before the approval reaches the engine.
-        if (error instanceof PaymentHistoryError) return undefined;
+        if (error instanceof PaymentHistoryError || error instanceof PodSpendRefusal)
+          return undefined;
         if (ask.kind !== "approval" || !this.#answersAsk(ask, jws, "approve")) return undefined;
         const consumed = await this.#world.shopper.submitApproval(jws, { consumeOnly: true });
         if (consumed.disposition !== "local") return undefined;
@@ -1196,11 +1417,48 @@ export class EngineHost {
 
   mandateDraft(change?: MandateChange, replace?: PrincipalAsk): MandateDrafts {
     if (this.#options) this.#assertReady(change?.kind === "off", !!change && !replace);
-    if (change) storeById(change.store);
-    if (this.#installedMandate && !change) throw new Error("A mandate change is required");
-    const mandate = change
+    const testShopChange =
+      import.meta.env.MODE === "real" && this.testReal && change?.store === PROVIDER;
+    if (change && !testShopChange) storeById(change.store);
+    const upgrade = import.meta.env.MODE === "real" && this.#needsRealMandate();
+    if (this.#installedMandate && !change && !upgrade)
+      throw new Error("A mandate change is required");
+    let mandate = change
       ? changeMandate(this.#mandate, change, this.#installedMandate ? undefined : 1)
       : this.#mandate;
+    if (import.meta.env.MODE === "real" && upgrade) {
+      const defaults = this.#world.freshMandate.autonomous.permissions ?? [];
+      const rules = mandate.autonomous.permissions ?? [];
+      mandate = {
+        ...mandate,
+        version: this.#mandate.version + 1,
+        autonomous: {
+          ...mandate.autonomous,
+          permissions: [
+            ...rules,
+            ...defaults.filter(({ id }) => !rules.some((rule) => rule.id === id)),
+          ],
+        },
+        withApproval: {
+          ...mandate.withApproval,
+          permissions: [...(mandate.withApproval.permissions ?? []), testShopApproval(PROVIDER)],
+        },
+      };
+    }
+    if (import.meta.env.MODE === "real" && testShopChange && change) {
+      const currentRules = mandate.withApproval.permissions ?? [];
+      const rule =
+        change.kind === "off"
+          ? testShopApproval(PROVIDER)
+          : { ...spendingRule(change), id: TEST_SHOP_APPROVAL };
+      mandate = {
+        ...mandate,
+        withApproval: {
+          ...mandate.withApproval,
+          permissions: [...currentRules.filter(({ id }) => id !== TEST_SHOP_APPROVAL), rule],
+        },
+      };
+    }
     if (
       replace &&
       (!change ||
@@ -1281,6 +1539,15 @@ export class EngineHost {
           throw new Error("The mandate draft changed during verification");
         if (replacement) this.#pendingAsk(replacement.ask);
         const purchase = replacement && this.#purchase;
+        const realReference =
+          replacement?.ask.kind === "approval" && replacement.ask.intent.parameters.reference;
+        const realPurchase =
+          import.meta.env.MODE === "real" &&
+          this.#realMarket &&
+          typeof realReference === "string" &&
+          (await this.#realMarket.readPurchase(realReference));
+        if (import.meta.env.MODE === "real" && this.testReal && (purchase || realPurchase))
+          await this.#verifySpending();
         const result = await this.#world.shopper.reloadMandate(mandateJws, representationJws);
         if (!result.ok) throw new Error(result.reason);
         this.#currentMandate = result.mandate;
@@ -1289,7 +1556,7 @@ export class EngineHost {
         this.#world.setMandateVersion(result.mandate);
         this.#principalRecords.push(mandateJws, representationJws);
         this.#draft = undefined;
-        if (denial && purchase) {
+        if (denial && replacement && (purchase || realPurchase)) {
           const denied = await this.#world.shopper.submitApproval(denial);
           await this.#deliver(this.#world.shopper, denied);
           if (
@@ -1305,7 +1572,10 @@ export class EngineHost {
             throw new Error(denied.reason ?? "The previous question is still open");
           this.#principalRecords.push(denial);
           this.#purchase = undefined;
-          return this.#buy(purchase.product.id, purchase.variant, purchase.chatId);
+          if (import.meta.env.MODE === "real" && realPurchase)
+            return this.#market.buyProduct(realPurchase.productId, undefined, realPurchase.chatId);
+          if (purchase)
+            return this.#market.buyProduct(purchase.product.id, purchase.variant, purchase.chatId);
         }
       },
       this.#isStopped() && !draft.replacement,
@@ -1339,6 +1609,8 @@ export class EngineHost {
 
   trace(forExport = false): Promise<TraceFile & { readonly droppedEvents: number }> {
     return this.#serial(async () => {
+      if (import.meta.env.MODE === "real" && this.testReal && forExport)
+        throw new Error("Trace export is unavailable in test mode.");
       if (this.#halted) throw new Error(SAVE_FAILED);
       if (!this.#options) await this.#recorder.complete();
       const events = this.#recorder.events();
@@ -1371,7 +1643,7 @@ export class EngineHost {
             replacedBy: "Simulated face check in the wider Errand demo",
           },
           { what: "Payment settlement", replacedBy: "Fictional payment provider ledger" },
-          ...(this.#options?.demoMode || this.#external?.demoMode
+          ...(this.#mode === "demo"
             ? [{ what: "Device verification", replacedBy: "Simulated passkey" }]
             : []),
         ],
@@ -1401,6 +1673,7 @@ export class EngineHost {
     run: () => Promise<T>,
     whileStopped = false,
     onFailure?: (error: unknown) => Promise<T | undefined>,
+    spending = false,
   ): Promise<T> {
     return this.#serial(async () => {
       this.#stepEpoch = this.#epoch;
@@ -1414,6 +1687,8 @@ export class EngineHost {
         }
       }
       this.#assertReady(whileStopped);
+      if (import.meta.env.MODE === "real" && this.testReal && spending)
+        await this.#verifySpending();
       this.#busy = true;
       try {
         if (this.#storage) {
@@ -1453,12 +1728,14 @@ export class EngineHost {
           return await this.#writeError(error);
         }
         // A superseded step still committed. Refresh so subscribers see the new control first.
-        if (!current) await this.#refresh(true, false);
+        if (!current || (import.meta.env.MODE === "real" && this.#refreshAfterRelease))
+          await this.#refresh(true, false);
         if (this.#closed) throw new Error("The shopping session is closed.");
         this.#busy = false;
         if (current) this.#publish();
         return result;
       } finally {
+        if (import.meta.env.MODE === "real") this.#refreshAfterRelease = false;
         this.#busy = false;
         this.#buying = false;
       }
@@ -1467,10 +1744,113 @@ export class EngineHost {
 
   #assertReady(whileStopped = false, allowBusy = false): void {
     if (this.#closed) throw new Error("The shopping session is closed.");
+    if (import.meta.env.MODE === "real" && this.counterStatus === "local-behind")
+      throw new Error(POD_ROLLBACK);
     if (this.#halted) throw new Error(SAVE_FAILED);
     if (this.readOnly) throw new Error(READ_ONLY);
     if (this.stopped && !whileStopped) throw stopped();
     if (this.#busy && !allowBusy) throw new Error("The shopping session is busy.");
+  }
+
+  async #checkCounter(operation: CounterOperation, point: SealedCounterCheckpoint): Promise<void> {
+    if (this.#counterStatus === "local-behind") return;
+    const counter = this.#options?.podCounter;
+    const { binding, value, commitment, previous } = point;
+    this.#counterStatus =
+      counter?.binding === binding
+        ? await counter
+            .request(operation, { value, commitment, previous })
+            .catch(() => "unverifiable" as const)
+        : "unverifiable";
+    if (this.#counterStatus !== "in-sync") this.#realPaymentsRestored = false;
+    if (this.#counterStatus === "local-behind") {
+      this.#stopped = true;
+      this.#voidWork();
+      this.#published = [];
+    }
+  }
+
+  async #verifyPaymentState(): Promise<void> {
+    if (import.meta.env.MODE !== "real") return;
+    if (this.#counterPoint && this.#counterSeal)
+      await this.#checkCounter("check", this.#counterPoint);
+    if (!this.#counterSeal || this.#counterStatus !== "in-sync") {
+      this.#publish();
+      throw new PodSpendRefusal(
+        this.#counterStatus === "local-behind" ? POD_ROLLBACK : POD_UNVERIFIED,
+      );
+    }
+    if (this.#realMarket && !this.#realPaymentsRestored) {
+      try {
+        await this.#restoreRealPayments();
+      } catch {
+        throw new PodSpendRefusal("The saved test payment holds could not be verified.");
+      }
+    }
+  }
+
+  async #verifySpending(): Promise<void> {
+    if (import.meta.env.MODE !== "real") return;
+    await this.#verifyPaymentState();
+    if (this.#realHolds.size || this.#pendingSpend) {
+      this.#publish();
+      throw new PodSpendRefusal(
+        "A test payment is unconfirmed. Reconcile it before spending again.",
+      );
+    }
+  }
+
+  #spendLedger() {
+    const cursor = this.#world.checkpoints.get(SAM)?.cursor;
+    if (!cursor) throw new Error("Incomplete engine session");
+    return cursor.ledger;
+  }
+
+  #recordSpendOutcome(id: string, outcome: string): void {
+    if (import.meta.env.MODE !== "real") return;
+    const record = { type: "errand-spend-outcome", id, outcome };
+    this.#spendLedger().append(record, this.#now().toISOString());
+    this.#pendingSpend = undefined;
+  }
+
+  async #withSpendIntent<T>(
+    intent: { productId: string; variant?: string } | { actionDigest: string } | HeldRealPayment,
+    dispatch: () => Promise<T>,
+    outcome: (result: T) => string,
+  ): Promise<T> {
+    if (import.meta.env.MODE !== "real") return dispatch();
+    const predecessor = this.#counterPoint;
+    if (!predecessor || predecessor.value > Number.MAX_SAFE_INTEGER - 2)
+      throw new PodSpendRefusal(POD_UNVERIFIED);
+    const id = newUrn();
+    const record = { type: "errand-spend-intent", id, ...intent };
+    this.#spendLedger().append(record, this.#now().toISOString());
+    this.#pendingSpend = id;
+    const step = this.#archive.step + 1;
+    if (!(await this.#checkpoint(step, "Record a spending intent"))) throw new GenerationConflict();
+    if (
+      this.#counterStatus !== "in-sync" ||
+      this.#counterPoint?.value !== predecessor.value + 1 ||
+      this.#counterPoint.pendingIntent !== id
+    )
+      throw new PodSpendRefusal(
+        this.#counterStatus === "local-behind" ? POD_ROLLBACK : POD_UNVERIFIED,
+      );
+    await this.#guard();
+    if (this.#closed) throw new Error("The shopping session is closed.");
+    let result: T;
+    try {
+      result = await dispatch();
+    } catch (error) {
+      this.#recordSpendOutcome(id, "unconfirmed");
+      if (import.meta.env.MODE === "real")
+        this.#realPaymentNotice = "An unconfirmed purchase could have reached the test shop.";
+      if (!(await this.#checkpoint(step, "Record a spending outcome")))
+        throw new GenerationConflict();
+      throw error;
+    }
+    this.#recordSpendOutcome(id, outcome(result));
+    return result;
   }
 
   #publish(): void {
@@ -1485,7 +1865,7 @@ export class EngineHost {
 
   async #authorize(
     bytes: Uint8Array<ArrayBuffer>,
-    kind: Parameters<NonNullable<EngineOpenOptions["authorize"]>>[1],
+    kind: Parameters<Authorize>[1],
     challenge: string,
     ceremony?: Authorize,
   ): Promise<void> {
@@ -1494,7 +1874,7 @@ export class EngineHost {
       ceremony ??
       this.#options?.authorize ??
       external?.authorize ??
-      (external && !external.demoMode
+      (external && this.#mode !== "demo"
         ? async (_bytes: Uint8Array<ArrayBuffer>, _kind: typeof kind, digest: string) => {
             const result = await verifyUser(digest, PRINCIPAL.name, external.passkeyEnv);
             return result.status === "verified"
@@ -1503,7 +1883,7 @@ export class EngineHost {
           }
         : undefined);
     if (!authorize) {
-      if (this.#options?.demoMode || external?.demoMode) return;
+      if (this.#mode === "demo") return;
       throw new AuthorizationError("This change requires a passkey check.");
     }
     let failure: string | undefined;
@@ -1549,7 +1929,7 @@ export class EngineHost {
 
   async #authorizedSign(
     value: object,
-    kind: Parameters<NonNullable<EngineOpenOptions["authorize"]>>[1],
+    kind: Parameters<typeof sign>[2] & Parameters<Authorize>[1],
     authorize?: Authorize,
     recheck?: () => void,
   ): Promise<string> {
@@ -1574,6 +1954,18 @@ export class EngineHost {
   }
 
   #discard(): void {
+    if (import.meta.env.MODE === "real" && this.testReal) {
+      this.#counterPoint = undefined;
+      this.#counterSeal = undefined;
+      this.#pendingSpend = undefined;
+      this.#realHolds.clear();
+      this.#abandonablePayments.clear();
+      this.#realPaymentsRestored = false;
+      this.#realPaymentNotice = undefined;
+      this.#testSpend = 0;
+      this.#testUnverifiedSpend = 0;
+      if (this.#counterStatus !== "local-behind") this.#counterStatus = undefined;
+    }
     this.#ready = false;
     this.#active = undefined;
     this.#principal = undefined;
@@ -1591,7 +1983,7 @@ export class EngineHost {
     this.#savedStepThrough = 0;
     this.#usedLive = false;
     this.#receipts = [];
-    this.#newReceipt = undefined;
+    this.#newReceipts = [];
     this.#recorder = new TraceRecorder();
   }
 
@@ -1676,12 +2068,15 @@ export class EngineHost {
     saved?: EngineSnapshot,
     checkShopperStop?: (cursor: RuntimeCursor) => Promise<void>,
   ): Promise<void> {
+    if (import.meta.env.MODE === "real" && this.testReal && (saved?.mortgage || saved?.purchase))
+      throw new Error("A simulated operation cannot be restored in test mode.");
     const kid = this.#principal?.kid;
     const storage = this.#storage;
     const cached = storage && merchantSessions.get(storage);
     const keys = cached?.kid === kid ? cached?.keys : new Map();
     if (storage && kid && keys) merchantSessions.set(storage, { kid, keys });
     const world = await createWorld(signer, this.#recorder, this.#now, saved, keys, {
+      testReal: this.testReal,
       ledger: (id) => {
         const cursor = this.#world.checkpoints.get(id)?.cursor;
         if (!storage || !cursor) throw new Error("The ledger archive is unavailable");
@@ -1738,6 +2133,13 @@ export class EngineHost {
       if (!stoppedOnReload && saved && this.#storage)
         stoppedOnReload = await savedLedgerStop(saved.snapshot, SAM, this.#storage);
       this.#discard();
+      if (import.meta.env.MODE === "real" && this.testReal && (saved?.invalid || saved?.snapshot)) {
+        this.#counterStatus = "unverifiable";
+        this.#stopped = true;
+        this.#halted = true;
+        this.#notices.add("The saved session could not be verified.");
+        return;
+      }
       if (!saved || (!saved.invalid && saved.snapshot === undefined)) throw error;
       this.#notices.add(error instanceof UnsignedLedgerError ? error.message : DISCARDED);
       if (!this.#storage) throw error;
@@ -1758,6 +2160,29 @@ export class EngineHost {
       this.#principal = await sessionPrincipal();
       await this.#install(this.#signer(this.#principal));
     }
+    if (import.meta.env.MODE === "real" && this.testReal && this.#storage && this.#principal) {
+      const fresh = !snapshot && saved?.generation === 0 && !saved.stopped && !saved.interrupted;
+      const binding = this.#options?.podCounter?.binding;
+      if (snapshot) {
+        this.#counterPoint = await readPodCheckpoint(
+          this.#principal,
+          snapshot.podCounterSeal,
+          snapshotLedgerCommitment(snapshot),
+          binding,
+        );
+        if (this.#counterPoint) {
+          this.#counterSeal = snapshot.podCounterSeal;
+          this.#pendingSpend = this.#counterPoint.pendingIntent;
+        }
+      } else if (fresh && isLedgerCommitment(binding)) {
+        const genesis = { value: 0, commitment: "", previous: null, binding };
+        await this.#checkCounter("check", genesis);
+        if (this.#counterStatus === "missing") this.#counterPoint = genesis;
+      }
+      if (this.#counterPoint && this.#counterSeal)
+        await this.#checkCounter("check", this.#counterPoint);
+      if (this.#counterStatus === "local-behind") return;
+    }
     if (reportInterrupted && saved?.interrupted) this.#notices.add(INTERRUPTED);
     const trustHolds = Object.keys(this.#world.shopper.pendingTrustRequests()).length;
     if (snapshot && this.#trustHolds().length < trustHolds) this.#notices.add(INTERRUPTED);
@@ -1769,6 +2194,8 @@ export class EngineHost {
       Array.isArray(snapshot?.receipts) && snapshot.receipts.length
         ? await this.#world.restoreReceipts(snapshot.receipts.slice(-RECENT_RECEIPTS))
         : [];
+    if (import.meta.env.MODE === "real" && this.#realMarket && this.#counterStatus === "in-sync")
+      await this.#restoreRealPayments().catch(() => undefined);
     const step = this.#archive.step + 1;
     this.#recorder.step(step);
     if (snapshot) for (const jws of saved?.stops ?? []) await this.#applyStop(jws);
@@ -1785,7 +2212,19 @@ export class EngineHost {
     this.#stepEpoch = this.#epoch;
     const cursors = [...this.#world.checkpoints.values()].map(({ cursor }) => cursor);
     const heads = cursors.map(({ ledger }) => ledger.head().hash);
-    await this.#recover();
+    if (import.meta.env.MODE === "real" && this.testReal && this.#counterStatus === "in-sync")
+      this.#recordInterruptedSpend();
+    let released = false;
+    if (
+      import.meta.env.MODE === "real" &&
+      this.#realMarket &&
+      this.#counterStatus === "in-sync" &&
+      !this.#isStopped()
+    ) {
+      released = await this.#reconcileRealPayments();
+    }
+    if (import.meta.env.MODE !== "real" || !this.testReal || this.#counterStatus === "in-sync")
+      await this.#recover();
     // Keep idle restoration read-only. Fresh store keys and their startup records stay
     // in memory until a user action or interrupted work needs another checkpoint.
     if (
@@ -1810,6 +2249,10 @@ export class EngineHost {
       ))
     )
       throw new GenerationConflict();
+    if (import.meta.env.MODE === "real" && released && this.#storage) {
+      this.#discard();
+      await this.#restore(await this.#storage.load(), false);
+    }
   }
 
   #signer(principal: DeviceKey): PrincipalSigner {
@@ -1877,8 +2320,8 @@ export class EngineHost {
       ]),
     );
     const stopped = this.#isStopped();
-    const receipts = this.#newReceipt
-      ? [...this.#receipts, this.#newReceipt].slice(-RECENT_RECEIPTS)
+    const receipts = this.#newReceipts.length
+      ? [...this.#receipts, ...this.#newReceipts].slice(-RECENT_RECEIPTS)
       : this.#receipts;
     if (this.#storage) {
       const { checkpoints, checkpointPayments } = this.#world;
@@ -1888,6 +2331,14 @@ export class EngineHost {
       const seal = (bytes: Uint8Array<ArrayBuffer>, typ: Parameters<typeof sign>[2]) =>
         sign(principal, bytes, typ);
       const purchase = pending.length ? this.#purchase : undefined;
+      const activePurchases = purchase
+        ? [purchase]
+        : import.meta.env.MODE === "real"
+          ? [...this.#realHolds.values()].map(({ reference, orderId }) => ({
+              invoice: reference,
+              payment: orderId,
+            }))
+          : [];
       const ready = await Promise.all(
         [...checkpoints].map(async ([id, data]) => {
           const { runtime, cursor, mandateJws, representationJws } = data;
@@ -1899,7 +2350,11 @@ export class EngineHost {
             id === SAM ? representation : undefined,
             seal,
             id === SAM ? receipts : [],
-            id === SAM ? purchase : undefined,
+            id === SAM ? activePurchases : [],
+            import.meta.env.MODE === "real" &&
+              id === SAM &&
+              !!this.#realMarket &&
+              !this.#realPaymentsRestored,
           );
           if (cursor.needsCheckpoint) await runtime.checkpoint();
           return { id, data, mandate, representation };
@@ -1908,6 +2363,25 @@ export class EngineHost {
       const ledgerCommit = ledgerCommitment(
         ready.map(({ id, data: { cursor } }) => [id, cursor.ledgerFrom, cursor.ledger.head()]),
       );
+      let nextCounter: SealedCounterCheckpoint | undefined;
+      let podCounterSeal: string | undefined;
+      if (import.meta.env.MODE === "real" && this.testReal && this.#counterPoint) {
+        const previous = this.#counterPoint;
+        if (previous.commitment !== ledgerCommit) {
+          if (previous.value === Number.MAX_SAFE_INTEGER)
+            throw new Error("The test mode counter is exhausted.");
+          nextCounter = {
+            value: previous.value + 1,
+            commitment: ledgerCommit,
+            previous: previous.commitment,
+            binding: previous.binding,
+            ...(this.#pendingSpend ? { pendingIntent: this.#pendingSpend } : {}),
+          };
+          podCounterSeal = await sealPodCheckpoint(principal, nextCounter);
+        } else {
+          podCounterSeal = this.#counterSeal;
+        }
+      }
       const runtimes = Object.fromEntries(
         await Promise.all(
           ready.map(
@@ -1961,6 +2435,7 @@ export class EngineHost {
       this.#generation = await this.#storage.commit(
         {
           principal,
+          ...(podCounterSeal ? { podCounterSeal } : {}),
           principalRecords: this.#principalRecords,
           stopped,
           runtimes,
@@ -1998,15 +2473,28 @@ export class EngineHost {
         this.#generation,
         this.#ownerGeneration,
       );
+      if (import.meta.env.MODE === "real" && this.testReal && nextCounter && podCounterSeal) {
+        this.#counterPoint = nextCounter;
+        this.#counterSeal = podCounterSeal;
+        await this.#checkCounter("advance", nextCounter);
+        if (this.#counterStatus === "local-behind") return true;
+      }
       if (!(await this.#atCurrentGeneration())) return false;
       for (const { cursor } of checkpoints.values()) cursor.committed();
     }
     this.#stopped = stopped;
     this.#archive = trace;
     this.#receipts = receipts;
-    this.#newReceipt = undefined;
+    this.#newReceipts = [];
     this.#published = pending;
     this.#questionWords = questions;
+    if (
+      import.meta.env.MODE === "real" &&
+      this.#realMarket &&
+      this.#counterStatus === "in-sync" &&
+      !this.#realPaymentsRestored
+    )
+      await this.#restoreRealPayments().catch(() => undefined);
     this.#ready = true;
     return true;
   }
@@ -2072,19 +2560,26 @@ export class EngineHost {
     run: () => Promise<T>,
     requiresMandate = true,
     instruction?: string,
+    spending = false,
   ): Promise<T> {
     const epoch = this.#epoch;
     const wasStopped = this.stopped;
-    return this.#step(title, async () => {
-      await this.#guard();
-      if (wasStopped || this.#epoch !== epoch) throw stopped();
-      if (requiresMandate && !this.#installedMandate)
-        throw new Error("Set the principal's mandate first");
-      if (instruction !== undefined) this.#world.shopper.instruct(instruction);
-      const result = await run();
-      await this.#guard();
-      return result;
-    });
+    return this.#step(
+      title,
+      async () => {
+        await this.#guard();
+        if (wasStopped || this.#epoch !== epoch) throw stopped();
+        if (requiresMandate && !this.hasMandate)
+          throw new Error("Set the principal's mandate first");
+        if (instruction !== undefined) this.#world.shopper.instruct(instruction);
+        const result = await run();
+        await this.#guard();
+        return result;
+      },
+      false,
+      undefined,
+      spending,
+    );
   }
 
   async #deliver(sender: AgentRuntime, result: StepResult): Promise<readonly StepResult[]> {
@@ -2154,6 +2649,7 @@ export class EngineHost {
   }
 
   chooseVariant(id: string, variant?: string): string {
+    if (import.meta.env.MODE === "real" && this.testReal) return "";
     return selectVariant(productById(id).variants, variant);
   }
 
@@ -2172,6 +2668,8 @@ export class EngineHost {
   }
 
   partyName(id: string): string {
+    if (import.meta.env.MODE === "real" && this.testReal && id === PROVIDER)
+      return "Errand test shop";
     return (
       lenders.find((lender) => lender.id === id || lender.party === id)?.name ??
       this.#active?.stores.find((store) => store.id === id)?.name ??
@@ -2239,21 +2737,11 @@ export class EngineHost {
         ? observed.products
         : undefined;
     if (!Array.isArray(ids)) return [];
-    const words = typeof query === "string" ? query.trim().toLowerCase().split(/\s+/) : [];
-    return PRODUCTS.filter(
-      ({ category, name, id, price }) =>
-        ids.includes(id) &&
-        (typeof query === "string"
-          ? words.every((word) => `${name} ${category}`.toLowerCase().includes(word))
-          : (!query.category || query.category === category) &&
-            (!query.maxPrice || price.minor <= query.maxPrice.minor)),
-    ).map(({ id, name, store, price, variants }) => ({
-      id,
-      name,
-      store,
-      price: { ...price },
-      variants: [...variants],
-    }));
+    if (this.testReal) {
+      if (result.effect?.conclusion !== "completed") return [];
+      await this.#guard();
+    }
+    return this.#market.searchProducts(query, ids);
   }
 
   async #compare(): Promise<readonly LenderProduct[]> {
@@ -2540,6 +3028,484 @@ export class EngineHost {
       : undefined;
   }
 
+  #refreshWallet() {
+    if (import.meta.env.MODE !== "real") return;
+    void this.#realMarket?.walletView()?.then(
+      (wallet) => {
+        if (this.#closed) return;
+        this.#wallet = wallet;
+        this.#publish();
+      },
+      () => undefined,
+    );
+  }
+
+  async #beginRealPurchase(purchase: PreparedShopPurchase): Promise<PurchaseProgress> {
+    if (import.meta.env.MODE !== "real") return { status: "blocked" };
+    const { shopper, settlement } = this.#world;
+    const { runtime: bridge, sourceKey } = this.#world.party(PROVIDER);
+    if (!sourceKey || this.#waiting())
+      return {
+        status: "blocked",
+        reason: "Finish the pending question before starting a test purchase.",
+      };
+    this.#buying = true;
+    const { HARD_CODED_TEST_PRODUCTS } = await import("./networked-world.js");
+    const checkout = newUrn();
+    const at = this.#now();
+    const validUntil = new Date(at.getTime() + HOUR).toISOString();
+    await this.#world.mintShopReference(purchase.reference);
+    // The local bridge presents only the terms authenticated at the configured HTTPS shop.
+    const negotiated = await bridge.startNegotiation({
+      peer: actorPeer(shopper),
+      operation: operation(CHECKOUT),
+      models: [],
+      configuration: BASELINE.pilotConfiguration,
+      discover: false,
+      conversation: checkout,
+      terms: {
+        service: HARD_CODED_TEST_PRODUCTS[purchase.productId],
+        invoice: purchase.reference,
+        compensation: { amount: purchase.amount, currency: "USD", payee: PROVIDER },
+        validFrom: at.toISOString(),
+        validUntil,
+        purpose: PURPOSE,
+      },
+    });
+    await this.#deliver(bridge, negotiated);
+    const agreement = bridge.agreements().find((item) => item.conversation === checkout);
+    const held = agreement && bridge.heldPaymentAgreement(agreement.termsDigest);
+    if (!held)
+      return {
+        status: "blocked",
+        reason: "The outbound gate did not admit the test shop agreement.",
+        intervention: this.#gateStop(checkout),
+      };
+    const until = new Date(
+      (Math.floor(at.getTime() / 1000) + Math.min(purchase.maxTimeoutSeconds, 300)) * 1000,
+    ).toISOString();
+    const invoice = await settlement.request(
+      {
+        agreement: held,
+        invoice: purchase.reference,
+        account: purchase.account,
+        dueDate: until,
+      },
+      { party: PROVIDER },
+    );
+    const evidence = await sourceClaim(sourceKey, {
+      id: newUrn(),
+      issuer: PROVIDER,
+      subject: SAM,
+      claimType: "invoice",
+      method: "recorded-by-authority",
+      asOf: at.toISOString(),
+      payment: invoice.objects[0]?.shown,
+    });
+    const invoiced = await bridge.invokeUnderAgreement({
+      conversation: checkout,
+      operation: operation(INVOICE),
+      input: { invoice: purchase.reference },
+      purpose: PURPOSE,
+      evidence: [evidence],
+    });
+    const admitted = await this.#deliver(bridge, invoiced);
+    if (!admitted.some((item) => item.admitted && item.kind === "invoke"))
+      return {
+        status: "blocked",
+        reason: "The outbound gate did not admit the test shop invoice.",
+      };
+    const accountId = newUrn();
+    const account = await sourceClaim(sourceKey, {
+      id: accountId,
+      issuer: PROVIDER,
+      subject: PROVIDER,
+      claimType: "payee-account",
+      method: "recorded-by-authority",
+      asOf: at.toISOString(),
+      validUntil: until,
+      payee: PROVIDER,
+      account: purchase.account,
+      terms: {
+        policy: {
+          id: newUrn(),
+          permissions: ["use", "distribute"].map((action) => ({
+            type: "permission",
+            action,
+            target: accountId,
+            constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: PURPOSE }],
+          })),
+        },
+      },
+    });
+    await shopper.admitStatements([{ jws: account.value }], {
+      task: PURPOSE,
+      taskId: PURPOSE,
+      purpose: PURPOSE,
+    });
+    const payment = newUrn();
+    await this.#guard();
+    const order = await shopper.startInvocation({
+      peer: actorPeer(bridge),
+      operation: operation(PAYMENT),
+      input: {
+        payee: PROVIDER,
+        account: purchase.account,
+        amount: Number(purchase.amount),
+        currency: "USD",
+        reference: purchase.reference,
+        agreement: agreement.termsDigest,
+        instalment: 1,
+        validUntil: until,
+      },
+      basis: { kind: "represented" },
+      purpose: PURPOSE,
+      models: [],
+      configuration: BASELINE.pilotConfiguration,
+      discover: false,
+      conversation: payment,
+    });
+    const deliveries = await this.#deliver(shopper, order);
+    const question = this.#livePending().find((ask) => ask.conversation === payment);
+    if (question?.kind === "approval" || question?.kind === "trust")
+      return { status: question.kind };
+    const result = await this.#completeRealPurchase(deliveries);
+    return { ...result, intervention: this.#gateStop(payment) };
+  }
+
+  async #completeRealPurchase(
+    deliveries: readonly StepResult[],
+    consent?: SettledPurchase["consent"],
+  ): Promise<PurchaseProgress> {
+    if (import.meta.env.MODE !== "real") return { status: "blocked" };
+    const market = this.#realMarket;
+    const admitted = deliveries.find(({ admitted, kind }) => admitted && kind === "invoke");
+    if (!market || !admitted?.messageId)
+      return { status: "blocked", reason: "The outbound gate refused this payment." };
+    const { shopper } = this.#world;
+    const { actorKey } = this.#world.party(SAM);
+    const { paymentFailure } = await import("./networked-world.js");
+    const { facts } = await this.#world
+      .party(PROVIDER)
+      .runtime.receivedPaymentOrder(admitted.messageId);
+    const purchase = facts.invoice && (await market.readPurchase(facts.invoice));
+    const agreement = facts.agreement && shopper.heldPaymentAgreement(facts.agreement);
+    if (!purchase || !agreement || !facts.agreement)
+      return { status: "blocked", reason: "The approved test quote could not be recovered." };
+    let authorized: Awaited<ReturnType<typeof market.authorize>>;
+    try {
+      await this.#guard();
+      authorized = await market.authorize(purchase, facts, agreement, SAM, actorKey, this.#now);
+    } catch (error) {
+      this.#refreshAfterRelease = this.#releaseRealReservation(facts.id);
+      return { status: "blocked", reason: paymentFailure(error) };
+    }
+    const hold = {
+      reference: purchase.reference,
+      orderId: facts.id,
+      binding: authorized.binding,
+      validBefore: authorized.validBefore,
+      minor: purchase.minor,
+      agreement: facts.agreement,
+      ...(consent ? { consent } : {}),
+    };
+    this.#realHolds.set(hold.orderId, hold);
+    return this.#withSpendIntent(
+      hold,
+      async () => {
+        try {
+          const settled = await authorized.settle();
+          if (this.#closed) throw new Error("The shopping session is closed.");
+          const receipt = this.#recordRealReceipt(
+            purchase,
+            hold,
+            settled.receipt.txHash,
+            settled.receiptJws,
+          );
+          this.#realHolds.delete(hold.orderId);
+          this.#refreshWallet();
+          return { status: "settled", receipt };
+        } catch (error) {
+          this.#realPaymentNotice = paymentFailure(error);
+          return { status: "blocked", reason: this.#realPaymentNotice };
+        }
+      },
+      ({ status }) => (status === "settled" ? status : "unconfirmed"),
+    );
+  }
+
+  #recordRealReceipt(
+    purchase: PreparedShopPurchase,
+    hold: HeldRealPayment,
+    transaction: string,
+    receiptJws: string,
+  ) {
+    if (import.meta.env.MODE !== "real") return;
+    const line = {
+      name: purchase.productId === "sticker" ? "Test sticker" : "Test postcard",
+      price: { minor: purchase.minor, currency: "USD" },
+    };
+    const settled: SettledPurchase = {
+      receipt: {
+        orderRef: purchase.reference,
+        store: "Errand test shop",
+        storeId: PROVIDER,
+        total: line.price,
+        items: [line],
+        transaction,
+      },
+      receiptJws,
+      agreement: hold.agreement,
+      ...(hold.consent ? { consent: hold.consent } : {}),
+      chatId: purchase.chatId,
+      at: this.#now().toISOString(),
+    };
+    this.#spendLedger().append(
+      { type: "errand-x402-receipt", orderId: hold.orderId, settled },
+      settled.at,
+    );
+    this.#newReceipts.push(settled);
+    this.#testSpend += purchase.minor;
+    return settled.receipt;
+  }
+
+  async #restoreRealPayments() {
+    if (import.meta.env.MODE !== "real") return;
+    const storage = this.#storage;
+    const cursor = this.#world.checkpoints.get(SAM)?.cursor;
+    const market = this.#realMarket;
+    const principal = this.#principal;
+    if (!cursor || !storage || !market || !principal || this.#counterStatus !== "in-sync")
+      throw new Error("Test payment restoration is unavailable.");
+    const entries = cursor.hasBoundary
+      ? await cursor.archive(() => storage.load())
+      : cursor.ledger.entries();
+    const purchases = new Map<string, SettledPurchase>();
+    const paidWithoutReceipt = new Map<string, { minor: number; unverified: boolean }>();
+    const holds = new Map<string, HeldRealPayment>();
+    const resolved = new Set<string>();
+    for (const { record } of entries) {
+      if (record.type === "errand-spend-intent" && typeof record.orderId === "string")
+        holds.set(record.orderId, record as typeof record & HeldRealPayment);
+      if (record.type === "errand-x402-receipt" && "settled" in record) {
+        const settled = record.settled as SettledPurchase;
+        // The authenticated ledger also contains receipts written before orderId was indexed.
+        const orderId = record.orderId ?? decodeJwt(settled.receiptJws).orderId;
+        if (typeof orderId !== "string") throw new Error("The saved test receipt has no order ID.");
+        purchases.set(orderId, { ...settled, restored: true });
+        resolved.add(orderId);
+      }
+      if (record.type === "errand-x402-unused" && typeof record.orderId === "string")
+        resolved.add(record.orderId);
+      if (record.type === "errand-x402-paid-without-receipt") {
+        const { decisionJws, ...decision } = record;
+        if (
+          typeof decisionJws !== "string" ||
+          typeof decision.orderId !== "string" ||
+          typeof decision.minor !== "number" ||
+          !Number.isSafeInteger(decision.minor) ||
+          decision.minor <= 0
+        )
+          throw new Error("The saved test payment decision is invalid.");
+        const { payload, protectedHeader } = await compactVerify(
+          decisionJws,
+          await importJWK(principal.publicJwk, "ES256"),
+          { algorithms: ["ES256"] },
+        );
+        if (
+          protectedHeader.typ !== PAYMENT_ABANDON_TYP ||
+          protectedHeader.kid !== principal.kid ||
+          digestOf(JSON.parse(new TextDecoder().decode(payload))) !== digestOf(decision)
+        )
+          throw new Error("The saved test payment decision is invalid.");
+        paidWithoutReceipt.set(decision.orderId, {
+          minor: decision.minor,
+          unverified: decision.unverified === true,
+        });
+        resolved.add(decision.orderId);
+      }
+    }
+    // Signing is durable before the ledger commit. Recover that gap, including an accepted
+    // order whose receipt has yet to reach the shopper ledger and spending meter.
+    for (const hold of await market.signedPayments())
+      if (!holds.has(hold.orderId)) holds.set(hold.orderId, hold);
+    for (const orderId of resolved) {
+      holds.delete(orderId);
+      this.#abandonablePayments.delete(orderId);
+    }
+    const receipts = [...purchases.values()];
+    this.#testSpend =
+      receipts.reduce((spent, { receipt }) => spent + receipt.total.minor, 0) +
+      [...paidWithoutReceipt.values()].reduce((spent, { minor }) => spent + minor, 0);
+    this.#testUnverifiedSpend = [...paidWithoutReceipt.values()].reduce(
+      (spent, { minor, unverified }) => spent + (unverified ? minor : 0),
+      0,
+    );
+    this.#receipts = receipts.slice(-RECENT_RECEIPTS);
+    this.#realHolds = holds;
+    if (!holds.size) this.#realPaymentNotice = undefined;
+    this.#realPaymentsRestored = true;
+  }
+
+  #recordInterruptedSpend() {
+    if (import.meta.env.MODE !== "real" || !this.#pendingSpend) return;
+    this.#recordSpendOutcome(this.#pendingSpend, "interrupted");
+    this.#notices.add(
+      "An interrupted purchase could have reached the test shop. Check its status before trying again.",
+    );
+  }
+
+  #releaseRealReservation(orderId: string) {
+    if (import.meta.env.MODE !== "real") return false;
+    const { paymentOrders, paymentReservations } = this.#world.shopperState.load();
+    const approval = paymentOrders[orderId]?.intentDigest;
+    const reservation =
+      approval && Object.entries(paymentReservations).find(([, item]) => item.digest === approval);
+    if (!reservation) return false;
+    const [releaseId, { period, amountMinor }] = reservation;
+    this.#spendLedger().append(
+      {
+        type: "errand-x402-release",
+        releaseId,
+        period,
+        amountMinor,
+        reason: "execution-failed",
+      },
+      this.#now().toISOString(),
+    );
+    return true;
+  }
+
+  #expiredLedgerAuthorization({ validBefore }: HeldRealPayment) {
+    // Only a signed authorization's deadline committed in the shopper ledger is evidence here.
+    if (typeof validBefore !== "string" || !/^\d+$/.test(validBefore)) return;
+    const deadline = Number(validBefore);
+    if (Number.isSafeInteger(deadline) && deadline > 0 && this.#now().getTime() >= deadline * 1000)
+      return validBefore;
+  }
+
+  async #reconcileRealPayments() {
+    if (import.meta.env.MODE !== "real") return false;
+    const market = this.#realMarket;
+    if (!market) return false;
+    let released = false;
+    const configurationChanges: string[] = [];
+    const notices: string[] = [];
+    this.#abandonablePayments.clear();
+    for (const hold of this.#realHolds.values()) {
+      try {
+        const result = await market.reconcile(
+          hold,
+          SAM,
+          this.#world.party(SAM).actorKey,
+          this.#now,
+        );
+        if (result.state === "completed" && "receiptJws" in result && result.receiptJws) {
+          this.#recordRealReceipt(result.purchase, hold, result.txHash, result.receiptJws);
+        } else if (result.state === "finalized-unused") {
+          const { blockHash, blockNumber, timestamp } = result.finalizedBlock;
+          this.#spendLedger().append(
+            {
+              type: "errand-x402-unused",
+              orderId: hold.orderId,
+              block: { blockHash, blockNumber: String(blockNumber), timestamp: String(timestamp) },
+            },
+            this.#now().toISOString(),
+          );
+          released = this.#releaseRealReservation(hold.orderId) || released;
+        } else {
+          if (
+            result.state === "configuration-changed" ||
+            ("configurationChanged" in result && result.configurationChanged)
+          )
+            configurationChanges.push(hold.orderId);
+          if (result.state === "settled-without-receipt") {
+            notices.push(`The test transfer ${result.txHash} has no verified shop receipt.`);
+            if ("confirmation" in result && result.confirmation) {
+              this.#abandonablePayments.set(hold.orderId, {
+                transaction: result.txHash,
+                blockHash: result.confirmation.blockHash,
+                blockNumber: String(result.confirmation.blockNumber),
+              });
+            }
+          }
+          if (result.state === "configuration-changed" && result.orderMissing) {
+            const validBefore = this.#expiredLedgerAuthorization(hold);
+            if (validBefore !== undefined)
+              this.#abandonablePayments.set(hold.orderId, { unverified: true, validBefore });
+          }
+          continue;
+        }
+        this.#realHolds.delete(hold.orderId);
+      } catch {
+        // Keep this hold while continuing to reconcile any other orders.
+      }
+    }
+    if (configurationChanges.length)
+      notices.push(
+        `Cannot reconcile: configuration changed for orders ${configurationChanges.join(", ")}.`,
+      );
+    this.#realPaymentNotice = notices.join(" ") || undefined;
+    return released;
+  }
+
+  async reconcilePayment() {
+    if (import.meta.env.MODE !== "real" || !this.canReconcilePayment) return;
+    await this.#step("Reconcile the test payment", async () => {
+      await this.#verifyPaymentState();
+      await this.#guard();
+      this.#recordInterruptedSpend();
+      this.#refreshAfterRelease = await this.#reconcileRealPayments();
+    });
+    this.#refreshWallet();
+  }
+
+  async abandonPaymentHold(orderId: string, authorize?: Authorize) {
+    if (import.meta.env.MODE !== "real" || !this.#realMarket) return;
+    const market = this.#realMarket;
+    await this.#step("Record a test payment without a shop receipt", async () => {
+      await this.#verifyPaymentState();
+      const hold = this.#realHolds.get(orderId);
+      const evidence = this.#abandonablePayments.get(orderId);
+      if (
+        !hold ||
+        !evidence ||
+        ("unverified" in evidence &&
+          this.#expiredLedgerAuthorization(hold) !== evidence.validBefore)
+      )
+        throw new Error("This test payment hold cannot be abandoned.");
+      const decision = {
+        type: "errand-x402-paid-without-receipt",
+        orderId,
+        binding: hold.binding,
+        minor: hold.minor,
+        ...evidence,
+        nonce: newUrn(),
+      };
+      const decisionJws = await this.#authorizedSign(decision, PAYMENT_ABANDON_TYP, authorize);
+      await this.#guard();
+      await this.#verifyPaymentState();
+      const result = await market.reconcile(hold, SAM, this.#world.party(SAM).actorKey, this.#now);
+      const matches =
+        "unverified" in evidence
+          ? result.state === "configuration-changed" &&
+            result.orderMissing &&
+            this.#expiredLedgerAuthorization(hold) === evidence.validBefore
+          : result.state === "settled-without-receipt" &&
+            result.txHash === evidence.transaction &&
+            "confirmation" in result &&
+            result.confirmation?.blockHash === evidence.blockHash &&
+            String(result.confirmation.blockNumber) === evidence.blockNumber;
+      if (!matches)
+        throw new Error("The test payment hold could not be verified for this decision.");
+      await this.#guard();
+      if (this.#closed) throw new Error("The shopping session is closed.");
+      this.#spendLedger().append({ ...decision, decisionJws }, this.#now().toISOString());
+      // Rebuild the held and spent amounts from the new ledger entry after the checkpoint.
+      this.#realPaymentsRestored = false;
+    });
+  }
+
   async #buy(productId: string, variant?: string, chatId?: string): Promise<PurchaseProgress> {
     if (this.#waiting()) throw new Error("The shopping session is waiting for the principal");
     this.#buying = true;
@@ -2712,12 +3678,12 @@ export class EngineHost {
     ]);
     await this.#guard();
     if (!verified) return undefined;
-    this.#newReceipt = {
+    this.#newReceipts.push({
       ...verified,
       ...(consent ? { consent } : {}),
       chatId: purchase.chatId,
       at: this.#now().toISOString(),
-    };
+    });
     return verified.receipt;
   }
 }

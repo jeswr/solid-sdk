@@ -14,6 +14,7 @@
  * the engine signs with the device key. A cancelled, unavailable or failed ceremony never
  * authorizes signing.
  */
+import type { AppMode } from "../engine/mode.js";
 import {
   b64url,
   fromB64url,
@@ -34,6 +35,8 @@ export interface PasskeyEnv {
   rpId: string;
   origin: string;
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  storageKey?: string;
+  label?: string;
   subtle: SubtleCrypto;
   random: (bytes: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>;
 }
@@ -55,7 +58,7 @@ function equal(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /** The browser's environment, read defensively: any missing piece makes WebAuthn unavailable. */
-export function browserEnv(): PasskeyEnv {
+export function browserEnv(mode?: AppMode): PasskeyEnv {
   const w = globalThis as typeof globalThis & {
     PublicKeyCredential?: {
       isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean>;
@@ -94,6 +97,9 @@ export function browserEnv(): PasskeyEnv {
     rpId: w.location?.hostname ?? "",
     origin: w.location?.origin ?? "",
     storage,
+    ...(import.meta.env.MODE === "real" && mode === "test-real"
+      ? { storageKey: "errand-test-real.passkey.v1", label: "Errand test mode" }
+      : {}),
     subtle: w.crypto.subtle,
     random: (b) => w.crypto.getRandomValues(b),
   };
@@ -102,7 +108,7 @@ export function browserEnv(): PasskeyEnv {
 /** Forget the saved credential, surfacing a blocked storage reset to the caller. */
 export function forgetPasskey(env: PasskeyEnv = browserEnv()): void {
   if (!env.storage) throw new Error("Passkey storage is unavailable.");
-  env.storage.removeItem(STORE_KEY);
+  env.storage.removeItem(env.storageKey ?? STORE_KEY);
 }
 
 /** The challenge: SHA-256 of the approval digest, then 16 fresh random bytes. */
@@ -237,11 +243,13 @@ export async function verifyUser(
   let env: PasskeyEnv;
   let storage: NonNullable<PasskeyEnv["storage"]>;
   let stored: string | null;
+  let storageKey: string;
   try {
     env = getEnv();
     if (!env.storage) return { status: "failed", reason: "passkey storage is unavailable" };
     storage = env.storage;
-    stored = storage.getItem(STORE_KEY);
+    storageKey = env.storageKey ?? STORE_KEY;
+    stored = storage.getItem(storageKey);
   } catch {
     return { status: "failed", reason: "could not read passkey settings" };
   }
@@ -278,10 +286,10 @@ export async function verifyUser(
       const cred = (await credentials.create({
         signal,
         publicKey: {
-          rp: { id: env.rpId, name: "Errand (demo)" },
+          rp: { id: env.rpId, name: env.label ?? "Errand (demo)" },
           user: {
             id: env.random(new Uint8Array(16)),
-            name: `${displayName} (Errand demo)`,
+            name: `${displayName} (${env.label ?? "Errand demo"})`,
             displayName,
           },
           challenge,
@@ -318,10 +326,10 @@ export async function verifyUser(
       };
       // Keep the credential available for retry if the first assertion is cancelled or fails.
       try {
-        if (storage.getItem(STORE_KEY) !== null)
+        if (storage.getItem(storageKey) !== null)
           return failed("the saved passkey changed; try again");
         stored = JSON.stringify(record);
-        storage.setItem(STORE_KEY, stored);
+        storage.setItem(storageKey, stored);
       } catch {
         return failed("could not save the new passkey");
       }
@@ -340,10 +348,10 @@ export async function verifyUser(
     if (result.status !== "verified" || !passkey.record.pending) return result;
     signal?.throwIfAborted();
     try {
-      if (storage.getItem(STORE_KEY) !== stored)
+      if (storage.getItem(storageKey) !== stored)
         return failed("the saved passkey changed; try again");
       const { id, publicKey } = passkey.record;
-      storage.setItem(STORE_KEY, JSON.stringify({ id, publicKey }));
+      storage.setItem(storageKey, JSON.stringify({ id, publicKey }));
     } catch {
       return failed("could not confirm the saved passkey");
     }
