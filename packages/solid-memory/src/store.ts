@@ -25,6 +25,7 @@
  * Type-Index registration (the typed `TermWrapper` below). NEVER hand-built triples.
  */
 
+import { RedirectRefusedError, refuseRedirects } from "@jeswr/guarded-fetch";
 import { type ContainerMember, readContainerMembers } from "@jeswr/ldp-container";
 import { serialize } from "@jeswr/rdf-serialize";
 import {
@@ -111,7 +112,8 @@ export class MemoryStore {
   constructor(options: MemoryStoreOptions) {
     // normalizeContainer throws on a non-http(s) / non-absolute container.
     this.container = normalizeContainer(options.container);
-    this.fetch = options.fetch;
+    // Redirect refusal is the shared, reviewed wrapper (sst-5ax.1), not a local copy.
+    this.fetch = refuseRedirects(options.fetch);
   }
 
   /**
@@ -127,17 +129,19 @@ export class MemoryStore {
    * on the new container URL).
    */
   private async request(url: string, init: RequestInit): Promise<Response> {
-    const res = await this.fetch(url, { ...init, redirect: "manual" });
-    // `opaqueredirect` is the browser's filtered response for a redirect under
-    // redirect:"manual" (status reads 0); Node's undici returns the raw 3xx.
-    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
-      const shown = res.status === 0 ? "opaque redirect" : `${res.status}`;
+    try {
+      // `this.fetch` is `refuseRedirects(options.fetch)`: it forces `redirect:"manual"` and
+      // throws on a 3xx redirect or a browser `opaqueredirect` (status 0).
+      return await this.fetch(url, { ...init, redirect: "manual" });
+    } catch (error) {
+      if (!(error instanceof RedirectRefusedError)) throw error;
+      const shown = error.status === 0 ? "opaque redirect" : `${error.status}`;
       throw new Error(
-        `[solid-memory] ${init.method ?? "GET"} ${url} responded with a redirect (${shown}) — ` +
+        `[solid-memory] ${init.method ?? "GET"} ${error.url} responded with a redirect (${shown}) — ` +
           "refused: redirects are never followed on a credentialed request (credential-exfiltration guard)",
+        { cause: error },
       );
     }
-    return res;
   }
 
   /**
