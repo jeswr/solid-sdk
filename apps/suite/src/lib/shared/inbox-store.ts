@@ -5,7 +5,7 @@
  * Requests listing share it instead of each reading the inbox. A newer read aborts the one it
  * supersedes. Change events reload it only when they concern the inbox or the profile that names
  * it; a revalidation of an enclosing container (the extension signals its storage root on window
- * focus) reloads it at most once a minute.
+ * focus) reloads it at most once a minute; a failed read is retried on the next of these.
  */
 
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
@@ -86,7 +86,11 @@ function createStore(session: PodSession): SharedInboxStore {
     pending = { controller, promise };
     return promise;
   };
-  const fresh = () => snapshot !== undefined && Date.now() - readAt < INBOX_REFRESH_MS;
+  // A failed read is never reused: remounts, revalidations and current() read again.
+  const fresh = () =>
+    snapshot !== undefined &&
+    snapshot.status !== "failed" &&
+    Date.now() - readAt < INBOX_REFRESH_MS;
   const later = () => {
     clearTimeout(timer);
     timer = setTimeout(() => void load(), CHANGE_DEBOUNCE_MS);

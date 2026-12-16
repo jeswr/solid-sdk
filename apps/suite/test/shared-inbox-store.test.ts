@@ -113,6 +113,23 @@ it("aborts a superseded read and never publishes it, and reports failures as net
   expect(() => stale.fetch(`${ROOT}x`)).toThrow();
 });
 
+it("never reuses a failed read as fresh", async () => {
+  const store = sharedInboxStore(makeSession());
+  read.mockRejectedValueOnce(new Error("offline"));
+  store.subscribe(vi.fn())();
+  await vi.runAllTimersAsync();
+  expect(store.getSnapshot()).toEqual({ status: "failed", reason: "network" });
+  // Within the minute, a remount and current() both read again instead of reusing the failure.
+  expect(await store.current()).toEqual(ok);
+  expect(read).toHaveBeenCalledTimes(2);
+  read.mockRejectedValueOnce(new Error("offline"));
+  await store.refresh();
+  store.subscribe(vi.fn());
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(store.getSnapshot()).toEqual(ok);
+});
+
 it("reloads for inbox and profile changes, throttles container revalidations, ignores the rest", async () => {
   const session = makeSession();
   const store = sharedInboxStore(session);
