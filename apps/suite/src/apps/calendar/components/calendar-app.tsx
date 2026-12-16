@@ -28,6 +28,7 @@ import { SuiteFrame } from "@/components/interim-shell/suite-frame";
 import { PodSessionProvider } from "@/lib/session/pod-session";
 import { CalendarProvider, useCalendarState, useCalendars } from "../state/calendar-context";
 import { editorHref } from "../state/editing";
+import { CalendarPrivacyError } from "../state/repository";
 import {
   type CalendarView,
   calendarHref,
@@ -99,8 +100,13 @@ export function CreateCalendar() {
                 await create(name, colour);
                 setOpen(false);
                 setName("");
-              } catch {
-                setError("Couldn't create this calendar. Try another name or retry.");
+              } catch (failure) {
+                // A privacy refusal names its real reason; another name would not help.
+                setError(
+                  failure instanceof CalendarPrivacyError
+                    ? failure.message
+                    : "Couldn't create this calendar. Try another name or retry.",
+                );
               } finally {
                 setSaving(false);
               }
