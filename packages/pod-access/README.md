@@ -131,8 +131,9 @@ without exclusions; every destination grant counts,
 and a destination clause is covered when one of its principals is (an app- or client-restricted
 grant to a person the source admits is within). Public covers everyone, authenticated agents
 cover any WebID or group, and groups match only the same group IRI (membership is never read).
-A source with ACP denials that the strict reader represents (the CSS dialect; ESS denials are
-unrepresentable and `undecided`) is decided instead by the symbolic `assertNotWider` proof: the
+A source with ACP denials is decided only in the CSS dialect, whose deny semantics the proof
+models; a source with denials in any other dialect (ESS, even a deny-only policy the strict reader
+accepts) is `undecided`. A CSS source is decided by the symbolic `assertNotWider` proof: the
 source's grants minus every denial found in the documents read (ancestors' and the source's own,
 whatever their scope, which can only narrow it) against every destination grant, ignoring
 destination denials and the exact owner. A counterexample, or a proof too complex to finish, is
