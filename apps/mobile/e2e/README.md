@@ -371,8 +371,10 @@ Scenarios 8 to 14 cover bundled mode, hostile local files and PDF handoff (P3 E4
 13. **Refused share sources (MOB-07b).** Four shares carry a text sentinel each: the sender's own
     non-exported provider **without** a grant (another app's `content://`), `file://` into the
     suite's staged cache file, the suite's own `FileProvider` backed by a second staged file, and a
-    user-qualified `content://0@…` authority. A control text share follows through the same
-    single-thread receiver. After a further two-second window the inbox, read through the real
+    user-qualified `content://0@…` authority. The debug receiver logs one fixed outcome line per
+    handled share (tag `SuiteShareReceiver`, `share refused` or `share stored`); the driver waits
+    for four outcomes and requires all four refused, so no refused request is still in flight. A
+    control text share follows, and the inbox, read through the real
     `SuiteShareIntake.getPending`, must hold exactly the control batch and no sentinel.
 14. **Open PDF in Drive (sst-drm4).** Open the private PDF by its Drive URL and click
     **Open PDF**. The standalone share-sender APK also registers a test viewer for

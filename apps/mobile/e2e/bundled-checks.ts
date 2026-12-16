@@ -601,11 +601,14 @@ export function checkOfflineStart(value: OfflineStart): string[] {
 
 /** Java ShareStore.sanitiseName: the name the native inbox records for a shared file. */
 export function nativeShareName(raw: string): string {
+  // Java's \s (without UNICODE_CHARACTER_CLASS) and String.trim() see only ASCII whitespace and
+  // characters <= U+0020; control characters are already '_' here, so both reduce to the space.
+  // JS \s and trim() also strip Unicode spaces (U+00A0, U+2028, U+FEFF...), which Java keeps.
   const cleaned = raw
     // biome-ignore lint/suspicious/noControlCharactersInRegex: mirrors ShareStore.sanitiseName's control-character class.
     .replace(/[\u0000-\u001f\u007f/\\]/g, "_")
-    .replace(/^[.\s]+/, "")
-    .trim();
+    .replace(/^[. ]+/, "")
+    .replace(/ +$/, "");
   const capped = cleaned.length > 255 ? cleaned.slice(0, 255) : cleaned;
   return capped.length ? capped : "shared-file";
 }
@@ -642,6 +645,25 @@ export function checkStagedShare(value: StagedShare): string[] {
 }
 
 /** Hostile share sources (another app's ungranted provider, file://, our own provider) are refused. */
+/** ShareReceiverActivity.OUTCOME_TAG: its debug builds log one fixed line per handled share. */
+export const SHARE_OUTCOME_TAG = "SuiteShareReceiver";
+
+/**
+ * Counts the receiver's outcome lines in `logcat -d -s SuiteShareReceiver:I` output. Waiting for
+ * one outcome per refused share makes the refused-share check independent of timing (sst-tp82 L6):
+ * every refused request has been handled before the inbox is read.
+ */
+export function shareOutcomes(log: string): { refused: number; stored: number } {
+  const outcome = new RegExp(
+    `[ /]${SHARE_OUTCOME_TAG}(?:\\(\\s*\\d+\\))?: share (refused|stored)\\s*$`,
+  );
+  const outcomes = log.split("\n").map((line) => outcome.exec(line)?.[1]);
+  return {
+    refused: outcomes.filter((value) => value === "refused").length,
+    stored: outcomes.filter((value) => value === "stored").length,
+  };
+}
+
 export function checkRefusedShares(
   batches: unknown,
   control: string,

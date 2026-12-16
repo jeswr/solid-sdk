@@ -24,6 +24,8 @@ import {
   nativeFileUrl,
   OBSERVATION_MS,
   probeExpression,
+  SHARE_OUTCOME_TAG,
+  shareOutcomes,
 } from "./bundled-checks.ts";
 import { parseDevtoolsSockets, quoteAndroidShell } from "./checks.ts";
 import { androidViewerReceipt, checkPdfHandoff, PDF_NAME } from "./pdf-handoff.mjs";
@@ -982,7 +984,14 @@ async function trustedRun(tlsDir) {
         sentinels[3],
       ),
     );
-    // The receiver copies on one thread, so this control lands after every refused request.
+    // The debug receiver logs one fixed outcome line per handled share (sendFromSender cleared the
+    // log first). Waiting for all four makes the check deterministic: no refused request is still
+    // in flight when the inbox is read, and a stored one fails here by count (sst-tp82 L6).
+    const outcomes = await poll("an outcome for every refused share", async () => {
+      const counted = shareOutcomes(await shell("logcat", "-d", "-s", `${SHARE_OUTCOME_TAG}:I`));
+      return counted.refused + counted.stored >= sentinels.length && counted;
+    });
+    assert.deepEqual(outcomes, { refused: sentinels.length, stored: 0 });
     const control = `MOB-07b control ${tag}`;
     await shell(...sendIntent(control));
     await poll("control share in the inbox", async () => {
@@ -991,8 +1000,6 @@ async function trustedRun(tlsDir) {
         Array.isArray(batches) && batches.some((b) => b.items?.some((i) => i.text === control))
       );
     });
-    // A late refused batch would show up within the same observation window.
-    await delay(OBSERVATION_MS);
     const failures = checkRefusedShares(await app.evaluate(PENDING), control, sentinels);
     report.refusedShares = { failures };
     await assertShare(control);
