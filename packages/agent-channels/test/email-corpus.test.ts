@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { parseEmail } from "../../agentic-legacy-bridge/src/email/parse.js";
 import type { ChannelBinding } from "../src/binding.js";
+import { createEmailRenderer } from "../src/email-mime/send.js";
 import { inspectEmail } from "../src/email-mime.js";
 import { ChannelParseError } from "../src/errors.js";
 import { createGmailReader } from "../src/gmail.js";
@@ -13,7 +14,7 @@ import type { BridgeMessage } from "../src/message.js";
 import { RecordingTokenProvider } from "../src/testing.js";
 import { type CorpusOutcome, corpusRecipient, emailCorpus } from "./fixtures/email-corpus.js";
 
-const corpus = await emailCorpus();
+const corpus = await emailCorpus(createEmailRenderer);
 const modes = {
   strict: new Set([corpusRecipient]),
   lenient: new Set<string>(),

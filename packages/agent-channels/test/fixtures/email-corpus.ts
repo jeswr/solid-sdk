@@ -8,7 +8,6 @@ import { type AnyMessage, digestOf } from "@jeswr/agent-model";
 import { readFileSync } from "fs";
 import { envelope } from "../../src/direct/shared.js";
 import { renderBodies } from "../../src/email/bodies.js";
-import { createEmailRenderer } from "../../src/email-mime/send.js";
 import { MAX_EMAIL_BYTES } from "../../src/email-mime.js";
 import type { ChannelParseRefusalReason } from "../../src/errors.js";
 import { AGENT_FOOTER, EMAIL_MIME } from "../../src/profiles.js";
@@ -135,7 +134,18 @@ const kinds: Record<string, { kind: AnyMessage["kind"]; body: Record<string, unk
   },
 };
 
-async function wireFor(value: AnyMessage): Promise<string> {
+/** The send-half renderer factory; injected by the test because send subpaths are executor-only. */
+export type RendererFactory = (options: {
+  from: string;
+  footer: string;
+  recipients: ReadonlyMap<string, string>;
+  verify: typeof verifyMessage;
+  now: () => number;
+}) => {
+  render(value: ReturnType<typeof signed>, profile: typeof EMAIL_MIME): Promise<{ bytes: string }>;
+};
+
+async function wireFor(createEmailRenderer: RendererFactory, value: AnyMessage): Promise<string> {
   const renderer = createEmailRenderer({
     from,
     footer: AGENT_FOOTER,
@@ -153,15 +163,19 @@ const forKind = (kind: string) =>
   }) as AnyMessage;
 
 /** Builds the corpus; signatures use this process's test key, so build once per run. */
-export async function emailCorpus(): Promise<CorpusEntry[]> {
+export async function emailCorpus(createEmailRenderer: RendererFactory): Promise<CorpusEntry[]> {
   const golden = readFileSync(new URL("propose.eml", import.meta.url), "utf8");
-  const wire = await wireFor(message);
+  const wire = await wireFor(createEmailRenderer, message);
   const proposal = signed();
   const { human, html, carrier } = renderBodies(message, proposal.compactJws, AGENT_FOOTER);
   const other = envelope(signed({ ...message, id: "urn:example:message:other" }).compactJws);
   const signedKinds: CorpusEntry[] = [];
   for (const kind of Object.keys(kinds))
-    signedKinds.push({ name: `signed ${kind}`, raw: await wireFor(forKind(kind)), ...both(match) });
+    signedKinds.push({
+      name: `signed ${kind}`,
+      raw: await wireFor(createEmailRenderer, forKind(kind)),
+      ...both(match),
+    });
 
   return [
     { name: "propose golden (propose.eml)", raw: golden, ...both(match) },
