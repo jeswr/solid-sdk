@@ -522,6 +522,12 @@ async function actorStorages(webId: string, fetchImpl?: typeof fetch): Promise<s
  * an origin-per-pod server (`/profile/card`), a path-based one (`/alice/profile/card`)
  * and a nested one (`/pods/alice/profile/card`), so a co-tenant under the same prefix
  * cannot vote as the actor. Any other WebID layout fails closed (int10 615-F9).
+ *
+ * Known residual: a root-level WebID (`https://host/profile/card#me`) infers the whole
+ * origin as its pod. On a server that hosts a root pod and path pods together, a path
+ * tenant's content is then accepted as the root owner's vote. Without a readable
+ * `pim:storage` this layout cannot be told apart from an origin-per-pod server, where the
+ * inference is right, so it is accepted rather than refusing every origin-per-pod attendee.
  */
 function contentBelongsToActor(
   content: string,
