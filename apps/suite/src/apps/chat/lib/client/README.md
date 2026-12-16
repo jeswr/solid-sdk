@@ -100,7 +100,10 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   cancelled dialog, a reload, or a tab that closed part-way. (Claude Fable 5.2)
 - `invitations({ signal? })` reads the current WebID's LDN inbox through pod-access and the
   session fetch and returns `{ invitations, truncated, ownUnchecked }`. It reads at most 300
-  inbox children (in listing order), keeps Offers with HTTP(S) room containers or canonical index
+  new inbox children per scan (in listing order): the client's reader remembers every child it
+  has read (pod-access `remember`), so each later scan reads only the next 300 unread children and
+  an inbox flooded with junk is read a page per scan instead of hiding later invitations for good.
+  It keeps Offers with HTTP(S) room containers or canonical index
   subjects, omits joined rooms and de-duplicates by room URL. A room URL longer than 2,000 characters is
   dropped by the normaliser. The client applies no row cap: it
   returns every candidate, each with an explicit `verified` flag, verified rows first. Verified
@@ -117,7 +120,8 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   inbox order, which is newest first by that poster-supplied date; that order is cosmetic. No
   limit is keyed on a claimed sender or any other poster-chosen value. `truncated` means only
   that the scan itself was cut off: the inbox held more children than were read, or more than 100
-  existing own rooms still needed a check, so the check budget ran out. The UI shows a static notice then.
+  existing own rooms still needed a check, so the check budget ran out. The UI shows a static notice then,
+  with a “Read more” button that runs the next scan.
   `ownUnchecked` is true when the own rooms listing failed.
   Dismissals are keyed by the inbox items behind a row (`notifications`, server-assigned inbox child URLs), so a later Offer for a dismissed room shows the row again; a scan that names no items falls back to the room URL. They keep at most twice the scan limit (600) keys and never evict a key the current scan still returns; only keys the scan no longer returns are trimmed, oldest first. Each dismissal offers Undo in a toast. The invitations list applies local dismissals first, then shows every verified row and the
   first 20 unverified rows; when more remain it shows a static notice with a “Show all” button

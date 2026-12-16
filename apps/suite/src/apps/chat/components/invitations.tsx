@@ -280,7 +280,11 @@ export function Invitations() {
   const notices = [
     result.data?.truncated && (
       <p key="scan" className="chat-hint" role="status">
-        The inbox scan was cut off, so some invitations may not be shown.
+        The inbox scan was cut off, so some invitations may not be shown yet. Each scan reads
+        further.{" "}
+        <Button variant="ghost" size="sm" onClick={result.retry}>
+          Read more
+        </Button>
       </p>
     ),
     result.data?.ownUnchecked && (

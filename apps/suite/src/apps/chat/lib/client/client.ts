@@ -252,6 +252,9 @@ export class ChatClient {
     this.inboxReader = createInboxReader({
       fetch: withAbortSignal(sessionFetch, () => this.invitationSignal),
       maxItems: INBOX_SCAN_LIMIT,
+      // Each scan reads only children this client has not read, so an inbox over the limit is
+      // read a page per scan and flooding cannot hide later invitations for good (sst-r0im).
+      remember: true,
       onTruncated: () => {
         this.inboxTruncated = true;
       },

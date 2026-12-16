@@ -156,8 +156,8 @@ refuse redirects. Node hostname targets require an authenticated `pinningFetch` 
 ordinary auth fetch as DNS-pinned); browsers keep the guard's DNS limitation. Parse via fetch-rdf
 with remote contexts refused.
 
-`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated? })` wraps the client
-reader. `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
+`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` wraps the
+client reader (`remember` pages unread children across listings). `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
 returns `InboxNotification[]` newest first, undated last, deterministic URL ties. Reuse the shared
 pure scope/parser/ordering helpers and discovery cache; never import the Node transport into the
 client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six

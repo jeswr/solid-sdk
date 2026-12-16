@@ -171,6 +171,8 @@ it("passes the authenticated fetch and clock to one reader, and the listing sign
   expect(createInboxReader).toHaveBeenCalledOnce();
   const options = vi.mocked(createInboxReader).mock.calls[0]?.[0];
   expect(options?.clock).toBe(clock);
+  // Refreshes read only new inbox children.
+  expect(options?.remember).toBe(true);
   expect(inbox).toHaveBeenCalledWith(webId);
   const combined = list.mock.calls[0]?.[1]?.signal;
   expect(combined).toBeInstanceOf(AbortSignal);

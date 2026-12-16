@@ -80,7 +80,7 @@ const inbox = await reader.inbox(ownerWebId); // string | null (including LWS pr
 const items = inbox ? await reader.list(inbox, { signal }) : [];
 ```
 
-`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated? })` shares the notifier's exact
+`createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` shares the notifier's exact
 WebID discovery implementation and ten-minute cache when **fetch, pinningFetch and clock**
 identities match (omitted clock uses Date.now). Recreate session transports on account changes.
 Discovery failures return null; transient failures are retried. The cache holds at most 256 WebIDs.
@@ -116,6 +116,16 @@ before the cut (`0, 0` when nothing could be parsed). Either way the unread rema
 reported. It belongs to the reader, not to a call:
 overlapping `list` calls on one reader cannot be told apart, so run them one at a time when the
 flag matters. A callback that throws fails that `list` or `listPage`.
+
+`remember: true` keeps, per inbox and for the reader's lifetime, what each child read: its
+notification, "not a notification" or "unreadable". A later `list`/`listPage` returns remembered
+children without a request and spends `maxItems` on children it has not read yet, in listing
+order, so an inbox with more children than `maxItems` is read one page per listing and a poster
+cannot hide later children permanently by flooding the first ones (`truncated` and
+`onTruncated(listed, read)` then count only children never read). Unreadable children are
+retried only with budget left over after every new child. Children that leave the listing are
+forgotten. Children are treated as immutable, as LDN receivers create them once; use a new
+reader (as on every session change) to read everything again.
 
 ## Node API
 
