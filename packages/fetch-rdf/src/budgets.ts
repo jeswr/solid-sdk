@@ -128,9 +128,23 @@ export function budgetFactory(
       if (characters > maxTotalTermLength) throw parseLimit("maxTotalTermLength");
     }
   };
+  // A class-instance factory keeps its methods on the prototype, which a spread does not
+  // copy: call the caller's own optional methods so its terms are never mixed with N3's.
+  const own = <K extends "defaultGraph" | "variable" | "fromTerm" | "fromQuad">(
+    name: K,
+  ): RdfDataFactory[K] => {
+    const method = baseFactory[name];
+    return (
+      typeof method === "function" ? method.bind(baseFactory) : DataFactory[name]
+    ) as RdfDataFactory[K];
+  };
   const factory: RdfDataFactory = {
     ...DataFactory,
     ...baseFactory,
+    defaultGraph: own("defaultGraph"),
+    variable: own("variable"),
+    fromTerm: own("fromTerm"),
+    fromQuad: own("fromQuad"),
     namedNode(value) {
       allocate(value);
       return baseFactory.namedNode(value);
@@ -145,6 +159,15 @@ export function budgetFactory(
       if (typeof languageOrDatatype === "string") allocate(languageOrDatatype);
       else if (languageOrDatatype && "termType" in languageOrDatatype)
         allocate(languageOrDatatype.value);
+      // RDF 1.2 `{ language, direction }`.
+      else if (languageOrDatatype && typeof languageOrDatatype === "object") {
+        const { language, direction } = languageOrDatatype as {
+          language?: unknown;
+          direction?: unknown;
+        };
+        if (typeof language === "string") allocate(language);
+        if (typeof direction === "string") allocate(direction);
+      }
       return (baseFactory.literal as RdfDataFactory["literal"]).call(
         baseFactory,
         value,
