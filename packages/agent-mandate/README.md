@@ -67,7 +67,9 @@ implications (including `write` covering `append`) and matches agent actions exa
 lowering matching rules to ODRL `use`. The standard `use` umbrella excludes ACL control,
 delegation, ownership transfer and custom agent actions. Prohibition always wins,
 including when an input policy declares `conflict: perm`. Unsupported policies require
-confirmation. `Intent.attributes` is trusted executor context, including duty-discharge
+confirmation. The mandate profile has no PartyCollection membership resolver, so ODRL
+`isPartOf` (`recipient isPartOf <collection>`) is unsupported: a rule or duty using it
+requires confirmation and never grants or silently lifts a prohibition. `Intent.attributes` is trusted executor context, including duty-discharge
 flags; it must not be copied from model assertions.
 
 Typed decimal values must retain their decimal identity through the evaluator's `Number`

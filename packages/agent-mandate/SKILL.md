@@ -28,7 +28,7 @@ may reach PolicyEngine. Undefined means refuse-all. Expired/future/wrong-agent m
 all authority. Any prohibition wins in every set, including against a broader requested action
 that covers the prohibited one. A set-valued operand under an isAnyOf permission constraint (or an isAllOf one with an
 unlisted value),
-missing context, unknown vocabulary, duties,
+missing context, unknown vocabulary (including ODRL `isPartOf`: no membership resolver), duties,
 engine failure and no matching rule require confirmation. A permit in withApproval still
 requires a separate verified approval. Accounting and transmissions belong to agent-executor.
 
