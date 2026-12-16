@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { LEGACY_NAMESPACES, NS } from "@jeswr/suite-vocab";
 import { AclResource } from "@solid/object";
 import { DataFactory } from "n3";
@@ -69,9 +70,9 @@ it.each([
       target === "container"
         ? store.initialize()
         : store.write("new.ttl", emptyHealthDocument(), { create: true });
-    // pod-access reads a missing target's own ACL only once the write exists, and then
-    // removes what it wrote; the container's is read before anything is written into it.
-    await expect(operation).rejects.toMatchObject(target === "container" ? unwritten : removed);
+    // Both are read before anything is written: the container's ACL, and a missing target's
+    // pre-set ACL (checkPresetAccess, sst-88cf).
+    await expect(operation).rejects.toMatchObject(unwritten);
     expect(globalFetch).not.toHaveBeenCalled();
     expect(resources.has(`${BASE}new.ttl`)).toBe(false);
   } finally {
@@ -568,13 +569,21 @@ it.each([
         }),
     );
   calls.length = 0;
-  // A missing resource has no policy pod-access can read before the write. The after-write
-  // contract reads it on the stored version and removes the file this write created.
-  await expect(store.write(path, emptyHealthDocument(), { create: true })).rejects.toMatchObject(
-    removed,
-  );
+  const write = store.write(path, emptyHealthDocument(), { create: true });
+  if (scenario === "missing-link" || scenario === "foreign-link") {
+    // The ACL the container names for the missing resource is absent, so the pre-write check
+    // passes; the after-write contract reads the stored version's own link, refuses, and
+    // removes the file this write created.
+    await expect(write).rejects.toMatchObject(removed);
+    expect(calls.filter((call) => call.method === "DELETE").map((call) => call.url)).toEqual([url]);
+  } else {
+    // A pre-set ACL that is not provably owner-only refuses before anything is written
+    // (checkPresetAccess, sst-88cf).
+    await expect(write).rejects.toMatchObject(unwritten);
+    expect(calls.some((call) => call.url === url && call.method === "PUT")).toBe(false);
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+  }
   expect(resources.has(url)).toBe(false);
-  expect(calls.filter((call) => call.method === "DELETE").map((call) => call.url)).toEqual([url]);
   expect(calls.some((call) => call.url.includes("foreign"))).toBe(false);
 });
 it.each([

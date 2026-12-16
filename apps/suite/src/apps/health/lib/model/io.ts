@@ -145,6 +145,9 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     podRoot: storage,
     ownerWebId: owner,
     openStorage,
+    // A document's ACL may exist before the document does and govern it once written: refuse
+    // such a pre-set policy that admits anyone but the owner before writing (sst-88cf).
+    checkPresetAccess: true,
   });
   const confirmWrite = createPrivateWriteConfirmer(transport, storage, owner, openStorage);
   /** Containers this store created whose owner-only setup has not yet succeeded. */
