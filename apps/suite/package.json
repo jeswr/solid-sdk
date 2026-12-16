@@ -143,6 +143,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.11.1",
     "@biomejs/biome": "^2.5.1",
+    "@jeswr/agent-executor": "workspace:*",
     "@playwright/test": "1.61.1",
     "@rdfjs/types": "2.0.1",
     "@tailwindcss/postcss": "^4",

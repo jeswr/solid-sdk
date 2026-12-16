@@ -7,13 +7,23 @@
  * executor's own terms, as the daemon's verified approval store does.
  */
 import { createRequire } from "node:module";
+import {
+  type AccountingMandate,
+  type ApprovalStore,
+  type ControlStore,
+  composeApprovalPreview,
+  createExecutor,
+  type OutboxEntry,
+  proposalTermsDigest,
+  type RenderableProposal,
+  type SendBinding,
+} from "@jeswr/agent-executor";
+import { createMemoryStores } from "@jeswr/agent-executor/testing";
+import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate";
 import { verifyApproval } from "@jeswr/agent-mandate/approval";
-import { recordToTurtle } from "@jeswr/agent-model";
+import { canonicalJson, digestBytes, recordToTurtle } from "@jeswr/agent-model";
 import { createWebIdKeyResolver } from "@jeswr/solid-vc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createExecutor } from "../../../packages/agent-executor/src/index";
-import type { ApprovalStore, ControlStore } from "../../../packages/agent-executor/src/types";
-import { harness, NOW, seal } from "../../../packages/agent-executor/test/helpers";
 import { createAgentClient } from "../src/apps/agent/lib/client";
 import { setupApprovalKey } from "../src/apps/agent/lib/keys";
 import { loadedRecords, readControl, readProposals } from "../src/apps/agent/lib/readers";
@@ -25,7 +35,100 @@ import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 const { IDBFactory } = createRequire(
   new URL("../../../packages/solid-offline/package.json", import.meta.url),
 )("fake-indexeddb") as { IDBFactory: new () => IDBFactory };
+const NOW = "2026-10-31T12:00:00.000Z";
+const UNTIL = "2026-12-31T12:00:00.000Z";
+const AGENT_ID = "https://agent.example/profile#me";
 const at = () => new Date(NOW);
+const summarize = ({ message }: RenderableProposal) => message.id;
+const base64url = (text: string) => Buffer.from(text).toString("base64url");
+
+/** A fake send binding: the wire is the canonical signed carrier, and nothing leaves the test. */
+function fakeBinding(): SendBinding {
+  return {
+    id: "gmail",
+    carriage: { id: "test/1", structured: "native", footer: "none", maxBytes: 65536 },
+    send: {
+      // The executor checks the preview shows the carrier's canonical payload.
+      preview: vi.fn(async (wire) => {
+        const { compactJws } = JSON.parse(wire.bytes) as RenderableProposal;
+        return canonicalJson(
+          JSON.parse(Buffer.from(compactJws.split(".")[1] as string, "base64url").toString()),
+        );
+      }),
+      render: vi.fn(async (renderable) => {
+        const bytes = canonicalJson(renderable);
+        return { bytes, mediaType: "application/json", digest: digestBytes(bytes) };
+      }),
+      validate: vi.fn(async () => ({ ok: true as const })),
+      transmit: vi.fn(async (_wire, io) => {
+        if (io.dryRun) return { outcome: "rejected" as const, detail: "dry-run" };
+        await io.tokens.send(io.account);
+        io.assertAuthority();
+        return { outcome: "accepted" as const, providerRef: "fake:1" };
+      }),
+    },
+  };
+}
+/** An agent-prepared send, sealed with the executor's own terms digest. */
+async function outboxEntry(id: string, binding: SendBinding): Promise<OutboxEntry> {
+  const message = {
+    profile: "urn:test:profile",
+    configuration: "urn:test:config",
+    id,
+    conversation: "urn:conversation:1",
+    kind: "invoke",
+    from: { actor: AGENT_ID },
+    createdAt: NOW,
+    expiresAt: UNTIL,
+    body: {
+      operation: { id: "urn:operation:send", version: "1" },
+      input: {},
+      basis: { kind: "public" },
+    },
+  } as unknown as RenderableProposal["message"];
+  const renderable = {
+    message,
+    compactJws: `${base64url('{"alg":"EdDSA"}')}.${base64url(canonicalJson(message))}.${base64url("fake-signature")}`,
+  };
+  const bytes = canonicalJson(renderable);
+  const wire = { bytes, mediaType: "application/json", digest: digestBytes(bytes) };
+  const entry: OutboxEntry = {
+    proposal: {
+      type: "action-proposal",
+      id,
+      intent: {
+        operation: "urn:operation:send",
+        operationVersion: "1",
+        action: `${AGENT}SendMessage`,
+        target: "urn:target:1",
+        binding: binding.id,
+        recipientHash: "sha256:synthetic-recipient",
+        amount: { value: 0, currency: "GBP" },
+        purpose: "urn:purpose:reply",
+        termsDigest: "unsealed",
+        parameters: {},
+        conversation: "urn:conversation:1",
+      },
+      renderedPreview: composeApprovalPreview(
+        summarize(renderable),
+        await binding.send.preview(wire),
+      ),
+      wasGeneratedBy: "urn:proposer:1",
+      createdAt: NOW,
+      validUntil: UNTIL,
+      state: "proposed",
+    },
+    renderable,
+    account: { id: "urn:account:synthetic" },
+    wire,
+    wireDigest: wire.digest,
+  };
+  seal(entry);
+  return entry;
+}
+function seal(entry: OutboxEntry) {
+  entry.proposal.intent.termsDigest = proposalTermsDigest(entry);
+}
 const signedAt = () => new Date(Date.parse(NOW) - 1000);
 
 beforeEach(() => {
@@ -51,14 +154,23 @@ async function parity(slug: string) {
     workspace: `${DEMO_ROOT}agent/`,
   });
   await setupApprovalKey(session);
-  const h = harness();
+  const stores = createMemoryStores(NOW);
+  const binding = fakeBinding();
   // The owner of the pod issued the mandate, and it asks first for this send.
-  h.state.mandate = {
-    ...(h.state.mandate as NonNullable<typeof h.state.mandate>),
+  const mandate: AccountingMandate = {
+    id: `${DEMO_ROOT}agent/mandates/current`,
     issuer: DEMO_WEBID,
+    subject: AGENT_ID,
+    validFrom: "2026-01-01T00:00:00.000Z",
+    validUntil: UNTIL,
+    autonomous: { id: "urn:autonomous", permissions: [] },
+    withApproval: { id: "urn:approval", permissions: [] },
+    prohibitions: [],
+    limits: [],
+    currency: "GBP",
   };
-  h.needsApproval();
-  const entry = await h.enqueue(client.paths.resolveSlug("proposals", slug));
+  const entry = await outboxEntry(client.paths.resolveSlug("proposals", slug), binding);
+  stores.entries.set(entry.proposal.id, entry);
   await client.create(entry.proposal.id, await recordToTurtle(entry.proposal));
   /** The proposal exactly as the approvals screen reads it from the pod. */
   const shown = async () => {
@@ -87,7 +199,7 @@ async function parity(slug: string) {
     },
   };
   const controls: ControlStore = {
-    ...h.controls,
+    ...stores.controls,
     async listVerified(owner) {
       return loadedRecords(await readControl(client, createAgentVerifier(session, at)))
         .filter((row) => row.verification === "verified" && row.attributedTo === owner)
@@ -97,9 +209,24 @@ async function parity(slug: string) {
         }));
     },
   };
-  const executor = createExecutor({ ...h.options, ownerWebId: DEMO_WEBID, approvals, controls });
+  const executor = createExecutor({
+    ownerWebId: DEMO_WEBID,
+    agentWebId: AGENT_ID,
+    summarize,
+    proposals: stores.proposals,
+    approvals,
+    mandates: { load: async () => mandate },
+    policy: solidOdrlEngine,
+    controls,
+    clock: stores.clock,
+    tokens: { send: async () => ({ access: "send" as const, accessToken: "synthetic-send-only" }) },
+    bindings: { [binding.id]: binding },
+    transmissions: stores.transmissions,
+    audit: stores.audit,
+    dryRun: false,
+  });
   const signer = createAgentSigner(session, client, signedAt);
-  return { h, entry, shown, signer, executor, client };
+  return { h: { ...stores, binding }, entry, shown, signer, executor, client };
 }
 
 describe("UI-signed decisions through the real executor", () => {
