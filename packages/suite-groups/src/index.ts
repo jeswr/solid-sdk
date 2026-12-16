@@ -70,7 +70,12 @@ export type GroupFolder = "groups" | "settings";
  * `inherits` says whether it inherits its folder's access; one with its own access document can
  * only be removed.
  */
-export type UnverifiedContent = { url: string; inherits: boolean } & (
+export type UnverifiedContent = {
+  url: string;
+  inherits: boolean;
+  /** The version that was read for this preview; "keep" is bound to it. Null when unknown. */
+  etag: string | null;
+} & (
   | { kind: "group"; name: string; members: string[] }
   | { kind: "settings"; family: string | null; spaces: SettingsSpaces[] }
   | { kind: "unreadable" }
@@ -442,22 +447,29 @@ export class GroupDirectory {
     const { url: folder, verdict } = this.folder(kind);
     // A document whose access can't be read (one that shuts the owner out, say) never inherits.
     const inherits = await this.inherits(url, folder, verdict).catch(() => false);
+    let etag: string | null = null;
     try {
       if (kind === "settings") {
-        const data = parseSettings(await (await this.session.storage.read(url)).text());
+        const read = await this.session.storage.read(url);
+        etag = read.etag;
+        const data = parseSettings(await read.text());
         return {
           url,
           inherits,
+          etag,
           kind,
           family: data.family ?? null,
           spaces: settingsSpaces(data.spaces),
         };
       }
-      const data = parseGroup(url, (await this.session.storage.readRdf(url)).dataset);
+      const read = await this.session.storage.readRdf(url);
+      etag = read.etag;
+      const data = parseGroup(url, read.dataset);
       if (data)
         return {
           url,
           inherits,
+          etag,
           kind: "group",
           name: data.name,
           members: (data.members ?? []).map(memberWebId),
@@ -465,7 +477,7 @@ export class GroupDirectory {
     } catch {
       // Shown as unreadable, which can only be removed.
     }
-    return { url, inherits, kind: "unreadable" };
+    return { url, inherits, etag, kind: "unreadable" };
   }
   /**
    * Safe folders holding documents written while they were unsealed, for the owner to keep or
@@ -509,10 +521,18 @@ export class GroupDirectory {
    * (`UNVERIFIED_UNREADABLE`). "keep" is bound to what the owner was shown: `documents` must be
    * the folder's `UnverifiedFolder.documents` as previewed (at most `PREVIEW_LIMIT`), and the
    * folder's documents must still be exactly that list, or nothing is kept (`UNVERIFIED_CHANGED`).
+   * `versions` binds "keep" to the documents' content too: for every document, the `etag` of its
+   * previewed `UnverifiedContent`; a document replaced under the same name since the preview, or
+   * one whose version is unknown, is not kept (`UNVERIFIED_CHANGED`).
    * "discard" deletes what the folder holds and ignores `documents`. Either way the folder is
    * then made owner-managed and sealed. A sealed, safe folder is left as it is.
    */
-  verifyFolder(kind: GroupFolder, decision: "keep" | "discard", documents?: readonly string[]) {
+  verifyFolder(
+    kind: GroupFolder,
+    decision: "keep" | "discard",
+    documents?: readonly string[],
+    versions?: Readonly<Record<string, string | null>>,
+  ) {
     const { url, publicRead, verdict, readable, unsafe } = this.folder(kind);
     const listed: readonly unknown[] = Array.isArray(documents) ? documents : [];
     const shown = [...new Set(listed)].sort();
@@ -548,6 +568,8 @@ export class GroupDirectory {
           const content = await this.preview(kind, entry);
           if (!content.inherits) throw new Error(unsafe);
           if (content.kind === "unreadable") throw new Error(UNVERIFIED_UNREADABLE);
+          const shownVersion = versions && Object.hasOwn(versions, entry) ? versions[entry] : null;
+          if (!content.etag || content.etag !== shownVersion) throw new Error(UNVERIFIED_CHANGED);
         }
       }
       await sealAccess(url, options);

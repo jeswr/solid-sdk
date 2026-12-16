@@ -34,6 +34,7 @@ import {
   serializeGroup,
   UNVERIFIED_CHANGED,
   UNVERIFIED_UNREADABLE,
+  type UnverifiedFolder,
 } from "../src/index.js";
 
 vi.mock("@jeswr/pod-access", () => ({ readWac: vi.fn() }));
@@ -51,10 +52,14 @@ vi.mock("@jeswr/pod-access/roles", async (original) => ({
 }));
 // Role-level fixtures expand to the modes each role holds; raw-mode probes use real ACLs in
 // owner-access.test.ts.
+/** The previewed version of each shown document, as the Suite passes it. */
+function versionsOf(shown: UnverifiedFolder | undefined) {
+  return Object.fromEntries((shown?.contents ?? []).map((content) => [content.url, content.etag]));
+}
 /** Keep exactly the documents the owner was shown for `kind`. */
 async function keep(directory: GroupDirectory, kind: GroupFolder) {
   const shown = (await directory.unverified()).find((found) => found.folder === kind);
-  return directory.verifyFolder(kind, "keep", shown?.documents ?? []);
+  return directory.verifyFolder(kind, "keep", shown?.documents ?? [], versionsOf(shown));
 }
 const MODES = {
   viewer: ["read"],
@@ -1232,6 +1237,7 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
           {
             url: `${folder}state.json`,
             inherits: true,
+            etag: expect.any(String),
             kind: "settings",
             family: group.id,
             spaces: [{ group: group.id, urls: [privateFolder] }],
@@ -1418,7 +1424,12 @@ describe("folders changed outside the suite are kept or removed by the owner (re
       {
         folder: "groups",
         documents: previews.map(({ url }) => url),
-        contents: previews.map((preview) => ({ ...preview, kind: "group", inherits: true })),
+        contents: previews.map((preview) => ({
+          ...preview,
+          kind: "group",
+          inherits: true,
+          etag: expect.any(String),
+        })),
         planted: false,
         keepable: true,
       },
@@ -1473,8 +1484,30 @@ describe("folders changed outside the suite are kept or removed by the owner (re
     await storage.delete(`${groups}late.ttl`, {
       ifMatch: (await storage.head(`${groups}late.ttl`)).etag as string,
     });
+    // sst-88a8: keep is bound to the previewed versions, not just the names.
+    const versions = versionsOf(found);
+    await expect(directory.verifyFolder("groups", "keep", shown)).rejects.toThrow(
+      UNVERIFIED_CHANGED,
+    );
+    await expect(
+      directory.verifyFolder("groups", "keep", shown, {
+        ...versions,
+        [shown[0] as string]: null,
+      }),
+    ).rejects.toThrow(UNVERIFIED_CHANGED);
+    const replaced = shown[0] as string;
+    await storage.write(replaced, await (await storage.read(replaced)).text(), {
+      contentType: "text/turtle",
+      ifMatch: (await storage.head(replaced)).etag as string,
+    });
+    await expect(directory.verifyFolder("groups", "keep", shown, versions)).rejects.toThrow(
+      UNVERIFIED_CHANGED,
+    );
+    expect(sealed.has(groups)).toBe(false);
+    const fresh = versionsOf((await directory.unverified())[0]);
+    expect(fresh[replaced]).not.toBe(versions[replaced]);
     // Order does not matter; the same documents are kept.
-    await directory.verifyFolder("groups", "keep", [...shown].reverse());
+    await directory.verifyFolder("groups", "keep", [...shown].reverse(), fresh);
     expect(sealed.has(groups)).toBe(true);
   });
   it("removes the documents when the owner says so", async () => {
@@ -1546,6 +1579,7 @@ describe("folders changed outside the suite are kept or removed by the owner (re
           {
             url: `${folder}state.json`,
             inherits: true,
+            etag: expect.any(String),
             kind: "settings",
             family: group.id,
             spaces: [],
@@ -1632,6 +1666,7 @@ describe("previews of unverified folders (review round 6)", () => {
           {
             url: document(family.id),
             inherits: true,
+            etag: expect.any(String),
             kind: "group",
             name: "Family",
             members: [bob, carol],
@@ -1639,12 +1674,39 @@ describe("previews of unverified folders (review round 6)", () => {
         ],
         [
           document(empty.id),
-          { url: document(empty.id), inherits: true, kind: "group", name: "Empty", members: [] },
+          {
+            url: document(empty.id),
+            inherits: true,
+            etag: expect.any(String),
+            kind: "group",
+            name: "Empty",
+            members: [],
+          },
         ],
-        [notGroup, { url: notGroup, inherits: true, kind: "unreadable" }],
-        [userinfo, { url: userinfo, inherits: true, kind: "unreadable" }],
-        [own, { url: own, inherits: false, kind: "group", name: "Own", members: [bob] }],
-        [locked, { url: locked, inherits: false, kind: "group", name: "Locked", members: [bob] }],
+        [notGroup, { url: notGroup, inherits: true, etag: expect.any(String), kind: "unreadable" }],
+        [userinfo, { url: userinfo, inherits: true, etag: expect.any(String), kind: "unreadable" }],
+        [
+          own,
+          {
+            url: own,
+            inherits: false,
+            etag: expect.any(String),
+            kind: "group",
+            name: "Own",
+            members: [bob],
+          },
+        ],
+        [
+          locked,
+          {
+            url: locked,
+            inherits: false,
+            etag: expect.any(String),
+            kind: "group",
+            name: "Locked",
+            members: [bob],
+          },
+        ],
       ]),
     );
     // Keep refuses what the preview couldn't offer: documents with their own access...
@@ -1691,6 +1753,7 @@ describe("previews of unverified folders (review round 6)", () => {
       {
         url: state,
         inherits: true,
+        etag: expect.any(String),
         kind: "settings",
         family: null,
         spaces: [
@@ -1705,7 +1768,7 @@ describe("previews of unverified folders (review round 6)", () => {
       {
         folder: "settings",
         documents: [state],
-        contents: [{ url: state, inherits: true, kind: "unreadable" }],
+        contents: [{ url: state, inherits: true, etag: expect.any(String), kind: "unreadable" }],
         planted: false,
         keepable: false,
       },
