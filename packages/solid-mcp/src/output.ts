@@ -537,8 +537,10 @@ export const CHAT_ACP_UNSUPPORTED =
  * Fixed strings: the reason and the owner's next step, never a URL or chat text. */
 export const CHAT_REPAIR_REQUIRED =
   "Chat repair pending (CHAT_REPAIR_PENDING, reason repair-required): this conversation has an unfinished archive redaction repair, so chat_save writes nothing. The pod owner runs `solid-capture redact-archive` (ChatWriter.migrateRedaction()) to finish it, then retries chat_save.";
+// Review dec16-L6 finding 6: the reader is usually an agent, so this names no reset method or
+// call signature; the owner-only procedure lives in the solid-chat-interop README.
 export const CHAT_RESET_REQUIRED =
-  "Chat repair pending (CHAT_REPAIR_PENDING, reason reset-required): this conversation's archive redaction repair is stale and cannot finish, so chat_save writes nothing. Only the pod owner can reset it: review the state and its strong ETag with ChatWriter.inspectRedactionRecovery(provider, conversationId), reset with resetRedactionRecovery(provider, conversationId, { ifMatch: etag }) (audited in the conversation's _redaction.ttl), run `solid-capture redact-archive`, then retry chat_save. A reset gives up the previous redaction context; see the solid-chat-interop README, \"Resetting a stale repair\".";
+  'Chat repair pending (CHAT_REPAIR_PENDING, reason reset-required): this conversation\'s archive redaction repair is stale and cannot finish, so chat_save writes nothing. Only the pod owner can resolve it. Ask the pod owner; see the solid-chat-interop README, "Resetting a stale repair".';
 
 /** Map solid-chat-interop's ChatRepairPendingError by its stable code and reason
  * (not instanceof: a second package instance must map the same way). */

@@ -680,8 +680,11 @@ describe("MCP chat tools over the scoped fetch port", () => {
         expect(text).not.toContain(ROOT);
       }
       expect(CHAT_REPAIR_REQUIRED).toContain("solid-capture redact-archive");
-      expect(CHAT_RESET_REQUIRED).toContain("resetRedactionRecovery");
-      expect(CHAT_RESET_REQUIRED).toContain("inspectRedactionRecovery");
+      // The reset is owner-only and destructive: the tool output points to the owner and the
+      // README, never to a method or call signature an agent could follow.
+      expect(CHAT_RESET_REQUIRED).toContain("Ask the pod owner");
+      expect(CHAT_RESET_REQUIRED).toContain('"Resetting a stale repair"');
+      expect(CHAT_RESET_REQUIRED).not.toMatch(/Recovery|ifMatch|ChatWriter|\w\(/);
       // Any other save failure stays the fixed generic diagnostic.
       save.mockRejectedValueOnce(new Error(`Chat repair pending at ${ROOT}secret`));
       const other = await client.callTool({ name: "chat_save", arguments: input });

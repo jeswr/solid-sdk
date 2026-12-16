@@ -606,10 +606,12 @@ fails with `Chat protection unavailable: ACP pods are not supported for chats ye
   nothing and fails with a fixed `CHAT_REPAIR_PENDING` message naming the typed reason
   (sst-7427). `repair-required`: the owner runs `solid-capture redact-archive`
   (`ChatWriter.migrateRedaction()`), then retries. `reset-required`: the repair is stale;
-  only the owner can review it with `inspectRedactionRecovery()` and give it up with the
-  audited `resetRedactionRecovery(provider, conversationId, { ifMatch })`, then run the
-  repair and retry (see [Resetting a stale repair](../solid-chat-interop/README.md#resetting-a-stale-repair)).
-  MCP exposes no reset tool: a model cannot reset a repair. The message carries no URL or text.
+  the message only says to ask the pod owner and points to
+  [Resetting a stale repair](../solid-chat-interop/README.md#resetting-a-stale-repair), where the
+  owner reviews it with `inspectRedactionRecovery()`, gives it up with the audited
+  `resetRedactionRecovery(provider, conversationId, { ifMatch })`, runs the repair and retries.
+  The tool output names no reset method. MCP exposes no reset tool: a model cannot reset a
+  repair. The message carries no URL or text.
 - `chat_list({provider?, account?, since?, cursor?, limit?})` returns `{conversations, nextCursor?}`.
   Summaries include URL, provider, conversation ID, title and latest message time
   (`updatedAt`, absent for empty conversations). URL order and an exclusive cursor
