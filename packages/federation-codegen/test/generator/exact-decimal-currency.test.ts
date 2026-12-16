@@ -381,15 +381,20 @@ describe("exact decimal config", () => {
   });
 
   it.each([
-    ["a string field", { currency: { decimal: "exact" } }, {}, /requires an xsd:decimal literal/],
     [
-      "an integer field",
+      "a string field",
+      { currency: { decimal: "exact" } },
+      {},
+      /requires an xsd:decimal or xsd:integer literal/,
+    ],
+    [
+      "a signed integer subtype field",
       { count: { decimal: "exact" } },
       {
         extraProperty:
-          '; sh:property [ sh:path ex:count ; sh:name "count" ; sh:datatype xsd:integer ; sh:maxCount 1 ]',
+          '; sh:property [ sh:path ex:count ; sh:name "count" ; sh:datatype xsd:nonNegativeInteger ; sh:maxCount 1 ]',
       },
-      /requires an xsd:decimal literal/,
+      /requires an xsd:decimal or xsd:integer literal/,
     ],
     [
       "an IRI field",
@@ -398,7 +403,7 @@ describe("exact decimal config", () => {
         extraProperty:
           '; sh:property [ sh:path ex:item ; sh:name "item" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ]',
       },
-      /requires an xsd:decimal literal/,
+      /requires an xsd:decimal or xsd:integer literal/,
     ],
     ["an unknown mapping", { amount: { decimal: "lossy" } }, {}, /must be "exact"/],
     ["a boolean mapping", { amount: { decimal: true } }, {}, /must be "exact"/],
@@ -436,6 +441,32 @@ describe("exact decimal config", () => {
     expect(() => generate(config(fields as Record<string, FieldConfig>), shapeOpts)).toThrow(
       message,
     );
+  });
+
+  it("maps a plain xsd:integer exactly, with its bound and the integer grammar (sst-342a)", () => {
+    const countProperty =
+      '; sh:property [ sh:path ex:count ; sh:name "count" ; sh:datatype xsd:integer ; sh:maxCount 1 ; sh:minInclusive 0 ]';
+    const r = generate(config({ ...EXACT, count: { decimal: "exact" } }), {
+      extraProperty: countProperty,
+    });
+    expect(field(r.manifest, "Price", "count")).toMatchObject({
+      datatype: "http://www.w3.org/2001/XMLSchema#integer",
+      decimal: "exact",
+      guards: { minInclusive: 0 },
+    });
+    expect(r.artifacts["model.d.ts"]).toContain('"count"?: string;');
+    const price = defineModel(r.manifest).entities.Price;
+    if (!price) throw new Error("missing Price");
+    const big = "123456789012345678901234567890";
+    const store = price.build(DOC, { amount: "1", currency: "USD", count: big });
+    expect(price.parse(DOC, store)?.count).toBe(big);
+    for (const v of ["1.0", "-1"]) {
+      const dropped = price.build(DOC, { amount: "1", currency: "USD", count: v });
+      expect(dropped.getQuads(DOC, `${EX}count`, null, null)).toHaveLength(0);
+    }
+    // Unconfigured, the same integer keeps the number mapping.
+    const plainCount = generate(config(EXACT), { extraProperty: countProperty });
+    expect(plainCount.artifacts["model.d.ts"]).toContain('"count"?: number;');
   });
 
   it("accepts an exact lexical default", () => {

@@ -34,6 +34,7 @@ export {
   fieldLiteralMapper,
   iriMapper,
   isExactDecimalLexical,
+  isExactIntegerLexical,
   isKnownDatatype,
   isXsdDate,
   isXsdDateTime,

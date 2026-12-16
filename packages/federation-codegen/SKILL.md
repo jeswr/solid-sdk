@@ -254,8 +254,10 @@ No ordered opt-in means unchanged generation bytes.
   writer cannot reproduce exactly; value-only projection must not broaden `sh:in`.
 - `"decimal": "exact"` in a field config (flat or composite node field) emits
   `decimal: "exact"` into model.json and types the field `string`: an exact
-  `xsd:decimal` lexical, scale preserved. Compilation rejects it on any datatype but
-  exactly `xsd:decimal` (integer subtypes included), on IRI fields, and with `sh:in`,
+  `xsd:decimal` lexical, scale preserved, or an exact plain `xsd:integer` lexical (no
+  fraction, every digit kept). Compilation rejects it on any datatype but exactly
+  `xsd:decimal` or `xsd:integer` (bounded and signed integer subtypes included), on IRI
+  fields, and with `sh:in`,
   `sh:hasValue` or a numeric bound that is not a safe integer; fidelity rejects a `decimal` key without config provenance. Without the
   key every output is byte-identical to before.
 - `validateConfig` rejects unknown config keys (top level except `$comment`, entity,

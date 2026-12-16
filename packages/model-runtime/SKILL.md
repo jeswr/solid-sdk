@@ -166,9 +166,10 @@ does not constrain a linked item. See federation-codegen's ordered admission tab
   clears the field silently. The generated `shapes.ttl` lowers `sh:class` to `sh:in`;
   validate pod data for such fields against that file, never the sector SHACL. Ordinary `in` enums keep
   their historical drop-invalid writes.
-- `"decimal": "exact"` on an `xsd:decimal` literal field (never an integer subtype)
-  surfaces a `string` in the closed grammar `[+-]?[0-9]+(\.[0-9]+)?`, at most 64 chars
-  (`isExactDecimalLexical`), preserved byte-for-byte (scale, leading zeros, sign). It
+- `"decimal": "exact"` on an `xsd:decimal` literal field surfaces a `string` in the closed
+  grammar `[+-]?[0-9]+(\.[0-9]+)?`, at most 64 chars (`isExactDecimalLexical`), preserved
+  byte-for-byte (scale, leading zeros, sign). On a plain `xsd:integer` field (never a
+  bounded or signed subtype) the grammar has no fraction (`isExactIntegerLexical`). It
   rejects `in`, `hasValue` (property and invariant atom), ordered collections, text guards
   and non-lexical defaults. Bounds must be safe integers and compare lexicals by value
   (`exactDecimalWithinBounds` / `compareExactDecimals`, never a JS number); `sortOnRead`

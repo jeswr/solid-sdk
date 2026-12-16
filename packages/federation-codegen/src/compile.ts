@@ -219,19 +219,23 @@ function compileField(
   if (collection) field.collection = collection;
   if (constraint.kind === "literal" && constraint.datatype) field.datatype = constraint.datatype;
   if (fieldConfig?.decimal !== undefined) {
-    // Opt-in exact xsd:decimal mapping (config-declared, traced by fidelity). Restricted
-    // to a literal typed exactly xsd:decimal: the derived integer types carry sign/range
-    // value spaces with no reviewed exact-string projection. Shape constraints that
-    // only have a numeric projection fail closed instead of being silently dropped.
+    // Opt-in exact mapping (config-declared, traced by fidelity). Restricted to a literal
+    // typed exactly xsd:decimal or plain xsd:integer: the bounded and signed integer
+    // subtypes carry sign/range value spaces with no reviewed exact-string projection.
+    // Shape constraints that only have a numeric projection fail closed instead of being
+    // silently dropped.
     if (fieldConfig.decimal !== "exact") {
       throw new Error(`field ${name} config decimal must be "exact"`);
     }
     if (
       constraint.kind !== "literal" ||
       constraint.datatype === undefined ||
-      expandDatatype(constraint.datatype) !== `${XSD}decimal`
+      (expandDatatype(constraint.datatype) !== `${XSD}decimal` &&
+        expandDatatype(constraint.datatype) !== `${XSD}integer`)
     ) {
-      throw new Error(`field ${name} config decimal "exact" requires an xsd:decimal literal`);
+      throw new Error(
+        `field ${name} config decimal "exact" requires an xsd:decimal or xsd:integer literal`,
+      );
     }
     if (constraint.in !== undefined) {
       throw new Error(`field ${name} config decimal "exact" cannot project a sh:in enumeration`);
