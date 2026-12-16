@@ -4,6 +4,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c) -->
 <!-- AUTHORED-BY Codex GPT-6 (Review round 5) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (L2 S1) -->
 
 # @jeswr/app-agent-daemon
 
@@ -704,6 +705,47 @@ that lands inside either call is not seen until the next record. A promotion tha
 finished on the pod after its approval expired, and whose local `approved` record was
 not written, asks the owner again; the daemon does not read memory to detect it. Memory outcomes never fence outbound effects: failed and
 quarantined records are logged as a count, without record content.
+
+## Owner conversations (A-018)
+
+The suite's conversation view writes owner turns as numbered, immutable resources
+(`agent/conversations/<id>/<n>.ttl`, created with `If-None-Match: *`). When the gateway
+offers `proposer.converse` (as `createGateway` does), the daemon answers them in its main
+loop, after the account passes and before the outbox runs, under the same lease and gate
+ordering as channel ingest. The notification subscription includes `conversations/`; a
+change there ends the loop's pause, so a notified turn does not wait for the 30-second poll.
+
+- **Which turns.** Only turns stored at their own URL in their own conversation inside the
+  owner-only workspace, attributed to the owner WebID in the `owner` role, are answered.
+  Agent turns count as context only when attributed to the agent WebID in the `agent` role.
+  Every other record (another attribution, a role it may not take, a moved or malformed
+  resource) is neither context nor answered. A conversation is answered when its newest kept
+  turn is an owner turn.
+- **Authority.** Turn text is a request to the model, never authority. The model gets the
+  last 20 kept turns (earlier ones cut to 2,000 characters) through `proposer.converse`,
+  which has the Proposer's tools (`pod_read`, `pod_search`, `memory_recall`, `propose`) plus
+  a `reply` tool. Its proposals take exactly the channel path: gate release, projection,
+  preview and terms checks, refusal decisions, publication under `proposals/` and audit.
+  An `ingest` audit record names the owner turn's digest and the conversation.
+- **Reply.** One agent turn per owner turn, written at the next free number with
+  `refersToProposal` listing the published (not refused) proposals. A model failure writes
+  no turn and no cached result; its call counters are audited, and the turn is retried at
+  most three times per session.
+- **Idempotency.** The reply is cached with the proposal result (`ProposalResults`, keyed
+  by the owner turn's URL and digest) before any proposal, audit record or turn escapes, and
+  marked written afterwards, so a crash replays without a second model call. A 412 on the
+  numbered name re-lists the conversation, as the suite's `appendOwnerTurn` does. If a newer
+  owner turn appeared meanwhile, the stale reply is not written (its proposals stay in the
+  approvals queue) and the newer turn is answered on the next pass with the older one as
+  context.
+- **Halt.** Nothing is answered while the executor reports `stopped`, and the status is
+  checked again right before each turn is written.
+- **Commands.** `/remember <text>` makes no model call: it stages a `preference` fact
+  (`pd:Preference`, origin `owner-conversation` quoting the turn) through
+  `DaemonOptions.conversationMemory.proposeRemember`, whose `queueApproval` should be the
+  `createRememberApprovals` queue above, and replies that it awaits approval. Without
+  `conversationMemory` it replies that memory is not set up. `/propose <text>` tells the model
+  a proposal is expected. `/stop` is not answered: the suite signs the Halt itself.
 
 ## Stop and resume
 

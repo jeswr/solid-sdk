@@ -380,9 +380,7 @@ it("ignores turns not from the owner, in the wrong role or stored at another nam
   // A real owner turn after them is answered, and the ignored turns are not context.
   await h.turn(4, "Real request");
   await h.daemon().once();
-  expect((h.converse.mock.calls[0]?.[0] as ConversationInput).turns.map((t) => t.text)).toEqual([
-    "Real request",
-  ]);
+  expect(h.converse.mock.calls[0]?.[0].turns.map((t) => t.text)).toEqual(["Real request"]);
 });
 
 it("does not reply while halted, and re-checks the halt before writing", async () => {
@@ -489,7 +487,7 @@ it("re-lists on a 412 race and answers the newest owner turn instead of an out-o
     "Here is my answer.",
   ]);
   expect(h.converse).toHaveBeenCalledTimes(2);
-  expect((h.converse.mock.calls[1]?.[0] as ConversationInput).turns.map((t) => t.text)).toEqual([
+  expect(h.converse.mock.calls[1]?.[0].turns.map((t) => t.text)).toEqual([
     "First",
     "Second, sent while you were thinking",
   ]);
