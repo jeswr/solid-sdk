@@ -113,6 +113,7 @@ they are what the explorer site replays.
 | [40 Conformance](40-conformance.md) | The trace format, expected outlines, and what a claim of conformance means. Normative. | G. Conformance |
 | [50 Requirements and alignment](50-requirements.md) | How the design answers known risks and lines up with existing standards. Not normative. | G. Governance |
 | [60 Evaluation](60-evaluation.md) | How the design is tested: the questions, the methods, the published benchmarks and how each is adapted. Informative. | G. Conformance |
+| [70 The ideal architecture](70-ideal-architecture.md) | Where the architecture we would choose with a free hand differs from what is built, and why. Informative. | D. Descriptions |
 
 Answerable Core, the documents that are part of it (03, 04 and 05), the layer documents (10
 to 19), the baseline, the domain profile and conformance are normative. Answerable Decision
