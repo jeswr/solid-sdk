@@ -11,6 +11,8 @@ on:
       - "packages/suite-native/**"
       - ".github/workflows/mobile.yml"
       - ".github/scripts/mobile-lock-scope.py"
+      # The bundled iOS step builds its policy with addCsp (sst-fe8d).
+      - "apps/suite/scripts/csp-hashes.mjs"
       - "pnpm-lock.yaml"
   push:
     branches: [main]
@@ -19,6 +21,8 @@ on:
       - "packages/suite-native/**"
       - ".github/workflows/mobile.yml"
       - ".github/scripts/mobile-lock-scope.py"
+      # The bundled iOS step builds its policy with addCsp (sst-fe8d).
+      - "apps/suite/scripts/csp-hashes.mjs"
       - "pnpm-lock.yaml"
   workflow_dispatch:
 
@@ -67,7 +71,8 @@ jobs:
           # HEAD is the PR merge commit; its first parent is the base. Any difference under the
           # mobile paths, or any git error, means the native jobs run.
           if ! git diff --quiet --no-renames HEAD^1 HEAD -- apps/mobile packages/suite-native \
-            .github/workflows/mobile.yml .github/scripts/mobile-lock-scope.py; then
+            apps/suite/scripts/csp-hashes.mjs .github/workflows/mobile.yml \
+            .github/scripts/mobile-lock-scope.py; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
