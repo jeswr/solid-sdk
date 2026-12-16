@@ -857,7 +857,8 @@ function SharingContent({
                         adapter.setGeneral(url, { ...state.general, role: next }, { signal }),
                       undefined,
                       undefined,
-                      shareRoleRank[next] < shareRoleRank[state.general.role ?? "viewer"],
+                      // No role reads as Viewer, the lowest: nothing is below it (rank undefined).
+                      shareRoleRank[next] < shareRoleRank[state.general.role as ShareRole],
                     );
                 }}
               />

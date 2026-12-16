@@ -164,3 +164,49 @@ it.each([
   await view.render(tree(app, "Search"));
   expect(document.title).toBe(`Search · ${name} · Solid Suite`);
 });
+
+it("keeps the narrow drawer open for clicks that open another tab, window or download (L4)", async () => {
+  const stay = (event: Event) => event.preventDefault();
+  const view = await mount(
+    h(
+      AccountsContext,
+      { value: shellTestAccounts() },
+      h(SuiteShell, {
+        app: "chat",
+        pageTitle: "Chat",
+        sidebar: {
+          label: "App navigation",
+          sections: [],
+          header: h(
+            "div",
+            null,
+            h("a", { href: "?q=new", target: "_blank", onClick: stay }, "New tab"),
+            h("a", { href: "/file.txt", download: "", onClick: stay }, "Download"),
+            h("a", { href: "?q=c", onClick: stay }, "Plain"),
+            h("a", { href: "?q=d", target: "_self", onClick: stay }, "Self"),
+          ),
+        },
+        children: h("p", null, "Page content"),
+      }),
+    ),
+  );
+  const toggle = view.host.querySelector('[aria-label="Toggle sidebar"]') as HTMLElement;
+  await click(toggle);
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const link = (text: string) =>
+    [...document.querySelectorAll("a")].find((a) => a.textContent === text) as HTMLElement;
+  await click(link("New tab"));
+  await click(link("Download"));
+  await act(async () => {
+    link("Plain").dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }),
+    );
+    // A click on no element (dispatched on the document itself) or outside the drawer is not a
+    // drawer click.
+    document.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  expect(dialog()).not.toBeNull();
+  await click(link("Self"));
+  expect(dialog()).toBeNull();
+});
