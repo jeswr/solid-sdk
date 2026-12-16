@@ -595,7 +595,7 @@ export function SheetEditor({ container }: { container: string }) {
       app="sheets"
       sidebar={<SheetsSidebar />}
       context={
-        <div className="sht-context">
+        <div className="sht-context" data-undo-scope="native">
           <Link className="sht-back" href="/sheets" aria-label="Back to spreadsheets">
             <ArrowLeft size={20} className="suite-rtl-mirror" aria-hidden="true" />
           </Link>
@@ -722,7 +722,10 @@ export function SheetEditor({ container }: { container: string }) {
         </div>
       }
     >
-      <div className="sht-editor">
+      {/* The whole editor, not just the grid, keeps Ctrl/Cmd+Z for the spreadsheet's own
+          undo (sst-vl7p): focus on the toolbar or a side panel no longer hands the key to the
+          shell's undo tray. */}
+      <div className="sht-editor" data-undo-scope="native">
         {templateSession && (
           <TemplatePicker
             session={templateSession}

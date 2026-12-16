@@ -248,7 +248,10 @@ cell/row patches are replaced by references to each command's Yjs undo item. Thi
 undo attached to the original rows after remote insertions and prevents undo of a remotely
 replaced edit from consuming an earlier command. Sheet-list and other snapshot operations
 retain their native history. Chart and comment undo checkpoints also retain stable row/column
-IDs and resolve them against the current merged structure. CSV import retains its existing replacement behavior.
+IDs and resolve them against the current merged structure. CSV import retains its existing replacement behavior. The whole
+editor (header menus, ribbon, grid and side panels) carries `data-undo-scope="native"`, so the
+suite shell's undo tray never takes Ctrl/Cmd+Z from it (sst-vl7p); portalled dialogs and menus
+are outside that scope.
 
 A log retires when `workbook.json` names another instance or is gone. Appends reuse a
 positive currency check for two seconds, then the check repeats, also at teardown. Deletion

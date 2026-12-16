@@ -683,3 +683,19 @@ it("remounts a viewer's grid when Write arrives, so the log is opened writable (
   expect(collaborate.mock.calls.map((call) => call[2])).toEqual([true, false]);
   await editor.unmount();
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("keeps Ctrl/Cmd+Z for the spreadsheet across the whole editor, not only the grid (sst-vl7p)", async () => {
+  const { book } = await setup();
+  const editor = await mount(h(SheetEditor, { container: book.container }));
+  await act(async () => {
+    await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(1));
+  });
+  const { NATIVE_UNDO_SELECTOR } = await import("../src/shell/undo/shortcuts");
+  for (const selector of [".sht-editor", ".sht-context", ".sht-grid-region"])
+    expect(document.querySelector(selector)?.matches(NATIVE_UNDO_SELECTOR)).toBe(true);
+  // The Sheets menus in the header and the side panels sit inside a native scope.
+  const back = document.querySelector<HTMLElement>(".sht-back");
+  expect(back?.closest(NATIVE_UNDO_SELECTOR)).not.toBeNull();
+  await editor.unmount();
+});
