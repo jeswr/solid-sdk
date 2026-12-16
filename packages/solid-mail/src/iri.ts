@@ -38,9 +38,10 @@ function refuse(name: string, accept: IriPolicy, value: unknown): void {
 
 /**
  * A live view of a generated IRI set that hides, and refuses to add, disallowed members.
- * It is a real `Set` (`instanceof Set`, ES2025 set methods): every read first copies the
- * accepted members of the generated set into the view's own entries, so the native
- * methods see exactly what the view shows.
+ * It is a real `Set` (`instanceof Set`, ES2025 set methods). Iteration, `size` and
+ * `forEach` read the generated set directly through a private snapshot; the ES2025
+ * methods, which read the receiver's own entries natively, first copy the accepted
+ * members into those entries (`sync`).
  */
 class GuardedSet extends Set<string> {
   readonly #base: Set<string>;
@@ -75,31 +76,38 @@ class GuardedSet extends Set<string> {
     super.clear();
     this.#base.clear();
   }
+  /**
+   * A private copy of the accepted members. Iterators run over this copy, never over the
+   * view's own entries, because `sync()` clears and refills those: a native iterator live
+   * across that refill would revisit the refilled entries and never finish.
+   */
+  #snapshot(): Set<string> {
+    const accepted = new Set<string>();
+    for (const value of this.#base) if (this.#accept(value)) accepted.add(value);
+    return accepted;
+  }
   override forEach(
     callback: (value: string, key: string, set: Set<string>) => void,
     thisArg?: unknown,
   ): void {
-    for (const value of [...this.sync()]) callback.call(thisArg, value, value, this);
+    for (const value of this.#snapshot()) callback.call(thisArg, value, value, this);
   }
   override get size(): number {
-    this.sync();
-    return super.size;
+    let count = 0;
+    for (const value of this.#base) if (this.#accept(value)) count += 1;
+    return count;
   }
   override keys() {
-    this.sync();
-    return super.keys();
+    return this.#snapshot().keys();
   }
   override values() {
-    this.sync();
-    return super.values();
+    return this.#snapshot().values();
   }
   override entries() {
-    this.sync();
-    return super.entries();
+    return this.#snapshot().entries();
   }
   override [Symbol.iterator]() {
-    this.sync();
-    return super[Symbol.iterator]();
+    return this.#snapshot()[Symbol.iterator]();
   }
 }
 // The ES2025 set methods read the receiver's own entries directly, so sync them first.

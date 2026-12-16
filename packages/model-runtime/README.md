@@ -342,6 +342,18 @@ fresh build throw `MigrationError`. A field whose alias equals a predicate writt
 in the same build, an unsafe alias in a mutated manifest, and any custom factory keep the
 full checked migration. Field guards and the final write-constraint validation always run.
 
+`serialize` and `storeToTurtle` canonicalise the whole store. With the default factory they
+first check whether any subject carries an alias predicate or alias type of any owner in
+the migration context. Without one, canonicalisation cannot change anything, so the store
+is serialised without the whole-store audit: `serialize` of a large set no longer throws
+either. One alias term anywhere, an unsafe alias in a mutated manifest, or a custom factory
+keep the full audit and its 10,000-read budget. The output is the same as the full path's.
+
+This skip does not cover live edits. A setter, live-set write or `mark()` on an existing
+store, including one `build` returned, keeps the migration audit even when the edited
+subject has no alias term. A large typed dataset can therefore still make such an edit
+throw `MigrationError`; the store is left unchanged.
+
 On a live scalar edit, the runtime checks the current graph on every write. When the
 edited subject is the only possible focus and the worst-case audit fits the budget, it
 can audit just that subject across all graphs. With a native N3 store and no matching

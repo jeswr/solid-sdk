@@ -182,3 +182,57 @@ it("gives IRI sets a real Set view whose ES2025 methods see only accepted member
   });
   expect(seen).toEqual(["mailto:bob@example.org=mailto:bob@example.org"]);
 });
+
+// Review dec16-L5-pr896-A finding 1: reading one view during its own iteration once
+// cleared and refilled the entries under a live native iterator, which then never ended.
+it("lets one IRI set view be read, nested and synced during its own iteration", async () => {
+  const { message } = await hostile();
+  const to = message.to;
+  to.add("mailto:erin@example.org");
+  const expected = ["mailto:bob@example.org", "mailto:erin@example.org"];
+  const limit = 50;
+  // size inside for...of
+  const sizes: number[] = [];
+  for (const _ of to) {
+    sizes.push(to.size);
+    if (sizes.length > limit) break;
+  }
+  expect(sizes).toEqual([2, 2]);
+  // nested iteration over the same view
+  const pairs: string[] = [];
+  for (const a of to) {
+    for (const b of to) {
+      pairs.push(`${a}|${b}`);
+      if (pairs.length > limit) break;
+    }
+    if (pairs.length > limit) break;
+  }
+  expect(pairs).toHaveLength(4);
+  // an ES2025 method (which syncs the view's own entries) and every other read inside
+  type Es2025 = Record<string, (other: ReadonlySet<string>) => unknown>;
+  const seen: string[] = [];
+  for (const value of to.values()) {
+    (to as unknown as Es2025).union?.call(to, new Set<string>());
+    [...to.keys()];
+    [...to.entries()];
+    to.forEach(() => {});
+    seen.push(value);
+    if (seen.length > limit) break;
+  }
+  expect(seen).toEqual(expected);
+  // a partly consumed iterator yields no duplicates after a later read
+  const iterator = to[Symbol.iterator]();
+  const first = iterator.next().value;
+  expect(to.size).toBe(2);
+  (to as unknown as Es2025).isSubsetOf?.call(to, new Set(expected));
+  expect([first, ...iterator]).toEqual(expected);
+  // a member added during iteration is seen by the next read, not the live iterator
+  const during: string[] = [];
+  for (const value of to) {
+    if (during.length === 0) to.add("mailto:frank@example.org");
+    during.push(value);
+    if (during.length > limit) break;
+  }
+  expect(during).toEqual(expected);
+  expect(to.size).toBe(3);
+});
