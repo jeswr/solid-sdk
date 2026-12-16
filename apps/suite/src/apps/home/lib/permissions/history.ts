@@ -12,6 +12,7 @@ import { ACCM, DCT, DPV as DPV_TERMS, requireStrongEtag } from "@jeswr/pod-acces
 import {
   grantsWithRoles,
   isGrantableTarget,
+  type RemoveCopiedGrantsCursor,
   readAccessModes,
   readScopedGrants,
   removeCopiedGrants,
@@ -307,6 +308,20 @@ export interface RevokeOutcome {
    * place is shared again.
    */
   endedForOther: readonly string[];
+  /**
+   * Places inside a shared folder where copies of this approval's access may be left: the look
+   * inside the folder ended without reaching or changing them (a listing that couldn't be read in
+   * full, or a copy that couldn't be removed). Folders whose listing wasn't read in full are named
+   * themselves. The approval counts as revoked; "Check for leftover access" or Permissions
+   * finishes these.
+   */
+  unfinished: readonly string[];
+  /**
+   * Shared folders not looked inside because another active approval gives the same recipient a
+   * place inside them: a copy there can't be told apart from that approval's access. They are
+   * left until that approval is revoked too.
+   */
+  insideOther: readonly string[];
 }
 
 /** A folder could not be checked all the way down, so copies of its access may be left. */
@@ -322,6 +337,23 @@ export interface RevokeHistoryOptions {
   webId: string;
   storage: string;
   now?: () => Date;
+  /** Places looked at per `removeCopiedGrants` call inside a shared folder (its default: 1000). */
+  maxResources?: number;
+}
+
+/** Resumed calls per shared folder before the look inside it is reported unfinished. */
+export const MAX_COPY_BATCHES = 100;
+
+/** Overestimate overlap on stores which fold case or percent-encoded names. */
+function folded(url: string): string {
+  const { pathname } = new URL(url);
+  let path = pathname;
+  try {
+    path = decodeURIComponent(pathname);
+  } catch {
+    // A malformed escape is compared as written.
+  }
+  return path.normalize("NFC").toUpperCase().toLowerCase();
 }
 
 /** Approvals never share the storage root or the owner's settings; refuse such a record. */
@@ -462,9 +494,13 @@ async function holdsDirectAccess(
  * role off the remaining places, and for each shared folder `removeCopiedGrants` takes off the
  * copies of that role kept in the access documents of items inside it (a WAC folder's rules are
  * copied into an item when the item is first shared on its own). Access the recipient holds
- * inside a folder in their own right is left and returned as `stillHeld`; a folder that could not
- * be checked all the way down counts as a failure. Only once every place succeeded are the grant and receipt
- * marked. A partial failure (some place unreadable or not removable) leaves the grant active so
+ * inside a folder in their own right is left and returned as `stillHeld`. A walk a limit stops is
+ * resumed; one that ends without reaching or changing everything inside is reported as
+ * `unfinished` (finished later by `checkRevokedFolders` or in Permissions), while a look inside
+ * that could not start at all counts as a failure. A folder holding a place another active approval
+ * gives the recipient is not looked inside (`insideOther`), and a place inside a folder another
+ * approval shares is kept or ended like a place that approval names. Only once every place
+ * succeeded are the grant and receipt marked. A partial failure (some place unreadable or not removable) leaves the grant active so
  * revoking can be tried again; the error names which places were removed, gone and not removed.
  */
 export async function revokeHistoryGrant(
@@ -493,6 +529,8 @@ export async function revokeHistoryGrant(
   const stillHeld: string[] = [];
   const keptForOther: string[] = [];
   const endedForOther: string[] = [];
+  const leftInside: string[] = [];
+  const insideOther: string[] = [];
   if (current.revokedAt === undefined) {
     const records = await readRecordsDataset(options.fetch, storage);
     const unfinished = approvingGrantIds(records);
@@ -514,8 +552,11 @@ export async function revokeHistoryGrant(
     const failed: { url: string; error: unknown }[] = [];
     const holding: string[] = [];
     for (const url of current.targets) {
+      // A folder approval also covers the items inside it (sst-ce28): on WAC, sharing an item on
+      // its own copies the folder's rules into it, so removing the item's role would take the
+      // folder approval's access to it as well.
       const others = otherRoles
-        .filter(([place]) => place === url)
+        .filter(([place]) => place === url || (place.endsWith("/") && url.startsWith(place)))
         .map(([, role]) => ROLE_RANK[role]);
       if (others.length) {
         if (Math.max(...others) >= ROLE_RANK[current.targetRoles[url] as "viewer" | "editor"]) {
@@ -572,6 +613,8 @@ export async function revokeHistoryGrant(
     // take them off every folder whose own rule is now gone. A folder whose removal failed keeps
     // its rule, so its copies stay consistent and are left until revoking is tried again.
     const unresolved = new Set(failed.map(({ url }) => url));
+    // Places other active approvals give the recipient, compared as checkRevokedFolders does.
+    const otherPlaces = otherRoles.map(([place]) => folded(place));
     for (const url of current.targets) {
       if (
         !url.endsWith("/") ||
@@ -580,26 +623,42 @@ export async function revokeHistoryGrant(
         keptForOther.includes(url)
       )
         continue;
+      if (otherPlaces.some((place) => place !== folded(url) && place.startsWith(folded(url)))) {
+        insideOther.push(url);
+        continue;
+      }
       try {
-        const result = await removeCopiedGrants(
-          url,
-          { type: "webid", id: recipient },
-          { fetch: scoped, webId: options.webId, root: storage },
-        );
-        copiesRemoved.push(...result.removed);
-        stillHeld.push(...result.remaining);
-        // The folder's own rule was handled above: a failure at the folder itself (its listing)
-        // means the look inside it did not finish.
-        failed.push(
-          ...result.failed.map((failure) =>
-            failure.url === url
-              ? { url, error: new IncompleteFolderCheckError(failure.error) }
-              : failure,
-          ),
-        );
-        if (result.incomplete) failed.push({ url, error: new IncompleteFolderCheckError() });
+        // A limit stops a walk with `more`: go on from where it stopped (sst-56ff). A walk that
+        // ends `partial` is shown as it ended; what it left is finished from History or Permissions.
+        let cursor: RemoveCopiedGrantsCursor | undefined;
+        for (let batch = 0; ; batch++) {
+          const result = await removeCopiedGrants(
+            url,
+            { type: "webid", id: recipient },
+            {
+              fetch: scoped,
+              webId: options.webId,
+              root: storage,
+              ...(options.maxResources !== undefined && { maxResources: options.maxResources }),
+              ...(cursor && { resumeFrom: cursor }),
+            },
+          );
+          copiesRemoved.push(...result.removed);
+          stillHeld.push(...result.remaining);
+          leftInside.push(...result.failed.map((failure) => failure.url), ...result.unchecked);
+          if (result.status !== "more" || !result.next) {
+            if (result.status !== "done") leftInside.push(url);
+            break;
+          }
+          if (batch + 1 >= MAX_COPY_BATCHES) {
+            leftInside.push(url);
+            break;
+          }
+          cursor = result.next;
+        }
       } catch (error) {
-        // The folder's own rule was handled above; what failed is the look inside it.
+        // The folder's own rule was handled above; what failed is the look inside it, which never
+        // started, so revoking stays open to be tried again.
         failed.push({ url, error: new IncompleteFolderCheckError(error) });
       }
     }
@@ -623,7 +682,16 @@ export async function revokeHistoryGrant(
     RequiredAs.object(node, ACCM.revokedAt, when, LiteralFrom.dateTime);
     return true;
   });
-  return { removed, alreadyGone: gone, copiesRemoved, stillHeld, keptForOther, endedForOther };
+  return {
+    removed,
+    alreadyGone: gone,
+    copiesRemoved,
+    stillHeld: [...new Set(stillHeld)],
+    keptForOther,
+    endedForOther,
+    unfinished: [...new Set(leftInside)],
+    insideOther,
+  };
 }
 
 export interface FolderCheck {
@@ -717,9 +785,7 @@ export async function checkRevokedFolders(
         throw new HistoryChangedError();
       return other.grant.targets;
     });
-  // Overestimate overlap on stores which fold case or percent-encoded names.
-  const path = (url: string) =>
-    decodeURIComponent(new URL(url).pathname).normalize("NFC").toUpperCase().toLowerCase();
+  const path = folded;
   const outcome: FolderCheck = { partial: false, removed: [], remaining: [], skipped: [] };
   let checks = 0;
   for (const folder of grant.targets.filter((url) => url.endsWith("/"))) {
@@ -742,7 +808,7 @@ export async function checkRevokedFolders(
       const baseline = await version();
       const remainingStart = outcome.remaining.length;
       let restarted = false;
-      let cursor: import("@jeswr/pod-access/roles").RemoveCopiedGrantsCursor | undefined;
+      let cursor: RemoveCopiedGrantsCursor | undefined;
       batches: for (let batch = 0; ; batch++) {
         if (batch >= 100 || (batch > 0 && (await version()) !== baseline)) {
           outcome.partial = true;
