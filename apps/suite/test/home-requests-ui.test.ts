@@ -21,6 +21,8 @@ vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => m
 vi.mock("@jeswr/pod-access/requests-solid", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   listRequests: mocks.list,
+  // The listing resolves the inbox once and passes it on (504-F12).
+  requestsInbox: async () => "https://pod.test/inbox/",
   decide: mocks.decide,
   previewDecision: mocks.preview,
   denyUnreadable: mocks.denyUnreadable,

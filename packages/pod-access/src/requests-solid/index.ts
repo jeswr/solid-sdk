@@ -28,7 +28,7 @@ export type {
   RequestMode,
   RequestStatus,
 } from "./inbox.js";
-export { listRequests } from "./listing.js";
+export { listRequests, requestsInbox } from "./listing.js";
 export type { ReceiptGrantSnapshot, ReceiptOptions } from "./receipts.js";
 export { MAX_RECEIPT_RECORDS, MAX_RECORD_READS, readGrantsWithReceipts } from "./receipts.js";
 export type {

@@ -465,6 +465,27 @@ describe("inbox trust boundaries", () => {
     );
     expect(from("not a url", "https://pod.example/bob/a.ttl")).toBe(true);
   });
+
+  // 504-F11: on another path-based host, a `<pod>/profile/card` WebID still names its pod.
+  it("places a profile/card WebID in its pod on hosts other than the user's", () => {
+    const from = (actor: string, object: string) =>
+      sharedItemsFromInbox([announce(object, { actor })], {
+        storageUrl: "https://alice.example/",
+      })[0]?.fromAnotherPod;
+    expect(
+      from("https://host.example/mallory/profile/card#me", "https://host.example/victim/a"),
+    ).toBe(true);
+    expect(from("https://host.example/bob/profile/card#me", "https://host.example/bob/a.ttl")).toBe(
+      false,
+    );
+    expect(from("https://host.example/profile/card#me", "https://host.example/docs/a.ttl")).toBe(
+      false,
+    );
+    // Any other WebID layout is unknown here: only the origin is compared.
+    expect(from("https://host.example/mallory/card#me", "https://host.example/victim/a")).toBe(
+      false,
+    );
+  });
 });
 
 describe("share notifications in an inbox", () => {
@@ -695,7 +716,7 @@ describe("reading the inbox Shared with me lists", () => {
       storageUrl: pod.root,
       fetch: pod.fetch,
     });
-    expect(result).toMatchObject({ status: "ok", truncated: false, limit: 100 });
+    expect(result).toMatchObject({ status: "ok", inbox: pod.inbox, truncated: false, limit: 100 });
     expect(result.status === "ok" && result.notifications).toHaveLength(2);
     expect(pod.requested.every((entry) => entry.redirect === "error")).toBe(true);
   });
