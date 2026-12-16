@@ -159,6 +159,38 @@ describe("groups folder and documents with real ACLs", () => {
       ),
     ).toMatchObject({ agent: { type: "group", id: group.id }, role: "editor" });
   });
+  it("stops a group share when its signal aborts: no further grant or notification", async () => {
+    const { directory, storage, fetch, acls, notify } = await pod();
+    const group = await directory.create("Team", [bob]);
+    const first = await storage.create(root, "x", { name: "a.txt", contentType: "text/plain" });
+    const second = await storage.create(root, "x", { name: "b.txt", contentType: "text/plain" });
+    const controller = new AbortController();
+    const seen: (AbortSignal | null | undefined)[] = [];
+    const base = vi.mocked(fetch).getMockImplementation() as typeof globalThis.fetch;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "PUT") seen.push(init.signal);
+      const response = await base(input, init);
+      // Abort once the first resource's grant is written.
+      if (init?.method === "PUT") controller.abort();
+      return response;
+    });
+    await expect(
+      directory.share(group.id, [first.url, second.url], "viewer", {
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow();
+    expect(acls.get(`${first.url}.acl`)?.body).toContain(group.id);
+    expect(acls.get(`${second.url}.acl`)).toBeUndefined();
+    expect(notify).not.toHaveBeenCalled();
+    // The grant's write carried a signal that the share's abort aborted.
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.aborted).toBe(true);
+    // An already aborted share writes nothing.
+    await expect(
+      directory.share(group.id, second.url, "viewer", { signal: controller.signal }),
+    ).rejects.toThrow();
+    expect(acls.get(`${second.url}.acl`)).toBeUndefined();
+  });
   it.each([
     ["the review probe on both scopes", probe()],
     [

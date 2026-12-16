@@ -21,6 +21,7 @@ import {
 import { OfflinePill } from "@jeswr/suite-ui/sync";
 import { useRouter } from "next/navigation";
 import { type ReactNode, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { followsDrawerLink } from "@/components/interim-shell/suite-frame";
 import { useRoutePathname } from "@/lib/route-params";
 import { WalkthroughDock } from "@/welcome/walkthrough";
 import { AccountMenu } from "./account/account-menu";
@@ -147,13 +148,32 @@ function Frame({
     setDrawerOpen(false);
   }, [pathname]);
   // Query-only navigation keeps the pathname, so a link followed or a form submitted inside the
-  // drawer closes it too (#620 F3). Links take the drawer down before the route changes.
+  // drawer closes it too (#620 F3). Links take the drawer down before the route changes. A click
+  // that follows no link here (a modifier key or another button for a new tab or window, an
+  // anchor acting as a button, a link to another browsing context, a download) leaves it open.
+  // `defaultPrevented` cannot tell the rest apart: Next's Link prevents every click it routes.
   useEffect(() => {
     if (desktop || !drawerOpen) return;
     const close = (event: Event) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (!target?.closest(".suite-sheet-left")) return;
-      if (event.type === "submit" || target.closest("a[href]")) setDrawerOpen(false);
+      if (!(event.target instanceof Element)) return;
+      const drawer = event.target.closest(".suite-sheet-left");
+      if (!drawer) return;
+      if (event.type === "submit") return setDrawerOpen(false);
+      const mouse = event as MouseEvent;
+      const followed = followsDrawerLink({
+        target: event.target,
+        currentTarget: drawer,
+        button: mouse.button,
+        altKey: mouse.altKey,
+        ctrlKey: mouse.ctrlKey,
+        metaKey: mouse.metaKey,
+        shiftKey: mouse.shiftKey,
+      });
+      if (!followed) return;
+      const link = event.target.closest("a[href]") as Element;
+      const context = link.getAttribute("target");
+      if ((context && context !== "_self") || link.hasAttribute("download")) return;
+      setDrawerOpen(false);
     };
     document.addEventListener("click", close);
     document.addEventListener("submit", close);

@@ -280,3 +280,76 @@ it("releases a group hold once, only when its owner calls release", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Finish group save" }));
   await waitFor(() => expect(done().disabled).toBe(false));
 });
+
+it("lets a revocation in flight finish when the dialog closes (M4)", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const onSaved = vi.fn();
+  const write = deferred<void>();
+  const calls: { role: unknown; signal?: AbortSignal | undefined }[] = [];
+  const setPerson = adapter.setPerson.bind(adapter);
+  vi.spyOn(adapter, "setPerson").mockImplementationOnce(async (target, webId, role, opts) => {
+    calls.push({ role, signal: opts?.signal });
+    await write.promise;
+    opts?.signal?.throwIfAborted();
+    await setPerson(target, webId, role, opts);
+  });
+  const view = render(h(ShareDialog, props(adapter, { onSaved })));
+  await loaded();
+  chooseRole("Ash Reed", "Remove access");
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]?.role).toBeNull();
+  view.rerender(h(ShareDialog, props(adapter, { open: false })));
+  expect(calls[0]?.signal?.aborted).toBe(false);
+  await act(async () => write.resolve());
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ url, change: "people" }));
+  expect(
+    (await adapter.load(url, new AbortController().signal)).people.map((person) => person.webId),
+  ).not.toContain("https://example.org/ash#me");
+});
+
+it("lets narrowing role and general-access writes finish when the dialog closes (M4)", async () => {
+  const adapter = new MemorySharingAdapter(
+    {
+      ...initial,
+      people: initial.people.map((person) =>
+        person.name === "Kit Lane" ? { ...person, role: "editor" as const } : person,
+      ),
+      general: { mode: "link", role: "editor" },
+    },
+    0,
+  );
+  const signals: (AbortSignal | undefined)[] = [];
+  const hold = (signal?: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      signals.push(signal);
+      signal?.addEventListener("abort", () => resolve());
+      setTimeout(resolve, 50);
+    });
+  vi.spyOn(adapter, "setPerson").mockImplementation((_u, _w, _r, opts) => hold(opts?.signal));
+  vi.spyOn(adapter, "setGeneral").mockImplementation((_u, _g, opts) => hold(opts?.signal));
+  const closeAndCheck = async (start: () => void) => {
+    const view = render(h(ShareDialog, props(adapter)));
+    await loaded();
+    signals.length = 0;
+    start();
+    await waitFor(() => expect(signals).toHaveLength(1));
+    view.rerender(h(ShareDialog, props(adapter, { open: false })));
+    expect(signals[0]?.aborted).toBe(false);
+    view.unmount();
+  };
+  // A lower role for a person.
+  await closeAndCheck(() => chooseRole("Kit Lane", "Viewer"));
+  // A lower general-access role.
+  await closeAndCheck(() => {
+    const select = screen.getByRole("combobox", { name: "General access role" });
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("option", { name: "Viewer" }));
+  });
+  // General access made restricted.
+  await closeAndCheck(() => {
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "General access" }), {
+      key: "ArrowDown",
+    });
+    fireEvent.click(screen.getByRole("option", { name: "Restricted" }));
+  });
+});

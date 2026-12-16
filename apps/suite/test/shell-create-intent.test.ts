@@ -47,11 +47,17 @@ it("runs the matching handler once it is ready, then drops the request (sst-239c
   expect(folder).toHaveBeenCalledTimes(3);
 });
 
-it("ignores unknown actions and inherited names", () => {
+it("removes unknown actions and inherited names without running anything (L2)", () => {
+  const folder = vi.fn(() => true);
   for (const action of ["unknown", "toString", "constructor"]) {
-    nav.search = `create=${action}`;
-    render(h(Probe, { handlers: { folder: () => true } }));
+    nav.search = `create=${action}&view=grid`;
+    render(h(Probe, { handlers: { folder } }));
     cleanup();
   }
-  expect(nav.replace).not.toHaveBeenCalled();
+  expect(folder).not.toHaveBeenCalled();
+  expect(nav.replace.mock.calls).toEqual([
+    ["/drive/my?view=grid"],
+    ["/drive/my?view=grid"],
+    ["/drive/my?view=grid"],
+  ]);
 });
