@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { ErrorState, formatBytes, LoadingSkeleton } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
 import type { LibraryPhoto } from "../lib/data/library";
-import { usePhotoUrl } from "./photo-image";
+import { usePhotoUrl, VIDEO_PLAYBACK_LIMIT } from "./photo-image";
 
 export function VideoPlayer({ photo }: { photo: LibraryPhoto }) {
   const media = usePhotoUrl(photo.contentUrl, "video");
@@ -49,6 +50,16 @@ export function VideoPlayer({ photo }: { photo: LibraryPhoto }) {
               </button>
             )}
           </div>
+        ) : media.tooLarge ? (
+          <div role="alert">
+            <p>
+              This video is over {formatBytes(VIDEO_PLAYBACK_LIMIT)}. Photos loads the whole file
+              before it plays, which may slow down or stop this tab.
+            </p>
+            <button type="button" onClick={media.loadAnyway}>
+              Load it anyway
+            </button>
+          </div>
         ) : media.error || failed ? (
           <ErrorState
             error="unreachable"
@@ -81,7 +92,11 @@ export function VideoPlayer({ photo }: { photo: LibraryPhoto }) {
         )}
       </figure>
       <p className="pho-file-size">
-        {media.size === undefined ? "Original video" : formatBytes(media.size)}
+        {media.size !== undefined
+          ? formatBytes(media.size)
+          : media.tooLarge
+            ? `Over ${formatBytes(VIDEO_PLAYBACK_LIMIT)}`
+            : "Original video"}
       </p>
     </div>
   );
