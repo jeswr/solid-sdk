@@ -7,7 +7,8 @@ settings:
 overrides:
   ajv@8: ^8.18.0
   esbuild@>=0.27.0 <0.28.1: ^0.28.1
-  '@jeswr/guarded-fetch>undici': 8.12.2
+  '@jeswr/guarded-fetch>undici': 8.14.1
+  '@koa/router@<15.7.2': 15.7.2
   nodemailer: ^9.0.1
   postcss: ^8.5.10
   ws: ^8.21.0
@@ -3659,8 +3660,8 @@ importers:
         specifier: ^2.0.3
         version: 2.1.1
       undici:
-        specifier: 8.12.2
-        version: 8.12.2
+        specifier: 8.14.1
+        version: 8.14.1
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.0.0
@@ -3889,8 +3890,8 @@ importers:
   packages/guarded-fetch:
     dependencies:
       undici:
-        specifier: 8.12.2
-        version: 8.12.2
+        specifier: 8.14.1
+        version: 8.14.1
     devDependencies:
       '@arethetypeswrong/cli':
         specifier: ^0.18.0
@@ -5070,8 +5071,8 @@ importers:
         specifier: ^2.0.3
         version: 2.1.1
       undici:
-        specifier: 8.12.2
-        version: 8.12.2
+        specifier: 8.14.1
+        version: 8.14.1
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.0.0
@@ -5156,8 +5157,8 @@ importers:
         specifier: ^3.8.6
         version: 3.8.6
       undici:
-        specifier: 8.12.2
-        version: 8.12.2
+        specifier: 8.14.1
+        version: 8.14.1
     devDependencies:
       '@arethetypeswrong/cli':
         specifier: ^0.18.0
@@ -11059,15 +11060,9 @@ packages:
     resolution: {integrity: sha512-x/iUDjcS90W69PryLDIMgFyV21YLTnG9zOpPXS7Bkt2b8AsY3zZsIpOLBkYr9fBcF3HbkKaER5hOBZLfpLgYNw==}
     engines: {node: '>= 14.0.0'}
 
-  '@koa/router@13.1.1':
-    resolution: {integrity: sha512-JQEuMANYRVHs7lm7KY9PCIjkgJk73h4m4J+g2mkw2Vo1ugPZ17UJVqEH8F+HeAdjKz5do1OaLe7ArDz+z308gw==}
+  '@koa/router@15.7.2':
+    resolution: {integrity: sha512-YN+6mf/K1IWf9x9xCLU1WDSisg76l0SWiRK9GFUuwTbPlgQv5ZyGAwCsPJmqB4ktekFgF1jmGwKObeplUpHs3Q==}
     engines: {node: '>= 18'}
-    deprecated: 'Security: before 15.7.2, middleware added with router.use() (such as an auth check) can be skipped by a router prefix, a route path, or the case or percent-encoding of a request, and a nested router ignores its host option. Upgrade to 15.7.2 or later: https://github.com/koajs/router/security/advisories'
-
-  '@koa/router@15.7.0':
-    resolution: {integrity: sha512-WaAlk4TOl/O0rhTpOR0l052gz03syPMmI6Pe2gd7v3ubjfv5UcSGcnb0Y/J5NNC/ln+5FiUqPJTc/a15I+XqAA==}
-    engines: {node: '>= 20'}
-    deprecated: 'Security: before 15.7.2, middleware added with router.use() (such as an auth check) can be skipped by a router prefix, a route path, or the case or percent-encoding of a request, and a nested router ignores its host option. Upgrade to 15.7.2 or later: https://github.com/koajs/router/security/advisories'
     peerDependencies:
       koa: ^2.0.0 || ^3.0.0
 
@@ -18374,9 +18369,6 @@ packages:
     resolution: {integrity: sha512-3O/iVVsJAPsOnpwWIeD+d6z/7PmqApyQePUtCndjatj/9I5LylHvt5qluFaBT3I5h3r1ejfR056c+FCv+NnNXg==}
     engines: {node: 18 || 20 || >=22}
 
-  path-to-regexp@6.3.0:
-    resolution: {integrity: sha512-Yhpw4T9C6hPpgPeA28us07OJeqZ5EzQTkbfwuhsUg0c237RomFoETJgmp2sa3F/41gfLE6G5cqcYwznmeEeOlQ==}
-
   path-to-regexp@8.4.2:
     resolution: {integrity: sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==}
 
@@ -19977,8 +19969,8 @@ packages:
     resolution: {integrity: sha512-i3Q7zyqV+qOwVSWUtILr0mXTQt0oUevFobbyCKiQ2MZKgYufbel4+RtdTcfvFt89g0kIaLkTzuYsNZNrUNnwHA==}
     engines: {node: '>=20.18.1'}
 
-  undici@8.12.2:
-    resolution: {integrity: sha512-XtuDWVdqTLr3NAxm2ly9/hU6kUsJOgGh1RASzMBbsw6aWCOaQzHdW+QQDfdERjfJ2V5vL5pRPa4RetO9UfivDg==}
+  undici@8.14.1:
+    resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
     engines: {node: '>=22.19.0'}
 
   unicode-emoji-modifier-base@1.0.0:
@@ -22198,7 +22190,7 @@ snapshots:
       '@comunica/types': 5.3.0
       '@types/http-cache-semantics': 4.2.0
       http-cache-semantics: 4.2.0
-      undici: 8.12.2
+      undici: 8.14.1
     transitivePeerDependencies:
       - encoding
 
@@ -27394,7 +27386,7 @@ snapshots:
 
   '@jeswr/guarded-fetch@https://codeload.github.com/jeswr/guarded-fetch/tar.gz/81926b4481310ff74a5c02c3c4eaa2a51ce2dee6':
     dependencies:
-      undici: 8.12.2
+      undici: 8.14.1
 
   '@jeswr/prefixcc@1.2.1':
     dependencies:
@@ -27480,16 +27472,17 @@ snapshots:
     dependencies:
       vary: 1.1.2
 
-  '@koa/router@13.1.1':
+  '@koa/router@15.7.2(koa@2.16.4)':
     dependencies:
       debug: 4.4.3
       http-errors: 2.0.1
+      koa: 2.16.4
       koa-compose: 4.1.0
-      path-to-regexp: 6.3.0
+      path-to-regexp: 8.4.2
     transitivePeerDependencies:
       - supports-color
 
-  '@koa/router@15.7.0(koa@3.2.1)':
+  '@koa/router@15.7.2(koa@3.2.1)':
     dependencies:
       debug: 4.4.3
       http-errors: 2.0.1
@@ -33532,7 +33525,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  eslint-module-utils@2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.5(jiti@2.7.0)))(eslint@9.39.5(jiti@2.7.0)):
+  eslint-module-utils@2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5(jiti@2.7.0)):
     dependencies:
       debug: 3.2.7
     optionalDependencies:
@@ -33554,7 +33547,7 @@ snapshots:
       doctrine: 2.1.0
       eslint: 9.39.5(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.10
-      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.5(jiti@2.7.0)))(eslint@9.39.5(jiti@2.7.0))
+      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5(jiti@2.7.0))
       hasown: 2.0.4
       is-core-module: 2.16.2
       is-glob: 4.0.3
@@ -33583,7 +33576,7 @@ snapshots:
       doctrine: 2.1.0
       eslint: 9.39.5(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.10
-      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0)(eslint@9.39.5(jiti@2.7.0)))(eslint@9.39.5(jiti@2.7.0))
+      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.63.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5(jiti@2.7.0))
       hasown: 2.0.4
       is-core-module: 2.16.2
       is-glob: 4.0.3
@@ -36186,7 +36179,7 @@ snapshots:
   oidc-provider@8.8.1:
     dependencies:
       '@koa/cors': 5.0.0
-      '@koa/router': 13.1.1
+      '@koa/router': 15.7.2(koa@2.16.4)
       debug: 4.4.3
       eta: 3.5.0
       got: 13.0.0
@@ -36204,7 +36197,7 @@ snapshots:
   oidc-provider@9.9.1:
     dependencies:
       '@koa/cors': 5.0.0
-      '@koa/router': 15.7.0(koa@3.2.1)
+      '@koa/router': 15.7.2(koa@3.2.1)
       debug: 4.4.3
       eta: 4.6.0
       jose: 6.2.14
@@ -36431,8 +36424,6 @@ snapshots:
     dependencies:
       lru-cache: 11.5.2
       minipass: 7.1.3
-
-  path-to-regexp@6.3.0: {}
 
   path-to-regexp@8.4.2: {}
 
@@ -38777,7 +38768,7 @@ snapshots:
 
   undici@7.30.5: {}
 
-  undici@8.12.2: {}
+  undici@8.14.1: {}
 
   unicode-emoji-modifier-base@1.0.0: {}
 
