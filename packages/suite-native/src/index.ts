@@ -51,6 +51,7 @@ export {
   isUnlockRefused,
   type NativeRefreshTokenStore,
   type RefreshTokenGrant,
+  type RefreshTokenReadOptions,
   type RefreshTokenStore,
   type RefreshTokenStoreOptions,
   refreshTokenGrantKey,
