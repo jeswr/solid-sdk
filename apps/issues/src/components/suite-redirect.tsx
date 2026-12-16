@@ -4,7 +4,7 @@
 
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useSyncExternalStore } from "react";
-import { isOidcCallback } from "@/lib/oidc-callback";
+import { isOidcCallback } from "../lib/oidc-callback";
 
 /** The per-account key prefix under which this app remembers the open tracker. */
 const PROJECT_KEY = "solid-issues:project:";

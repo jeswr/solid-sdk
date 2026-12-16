@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import {
   getRedirectUrl,
   unstable_getResponseFromNextConfig,
@@ -20,28 +21,22 @@ describe("standalone Issues entry point", () => {
   });
   it("remains local when SUITE_ORIGIN is unset", async () => {
     vi.stubEnv("SUITE_ORIGIN", "");
-    expect(await config.redirects?.()).toEqual([]);
+    expect(config.redirects).toBeUndefined();
   });
-  it("redirects pages and preserves a tracker query via Next routing", async () => {
+  it("never redirects on the server: the browser redirect forwards only the tracker and hash (sst-qff9)", async () => {
     vi.stubEnv("SUITE_ORIGIN", "https://suite.example/");
     const tracker = "https://pod.example/issue-tracker/tracker.ttl#this";
-    const response = await unstable_getResponseFromNextConfig({
-      url: `https://issues.example/?tracker=${encodeURIComponent(tracker)}&view=board`,
-      nextConfig: config,
-    });
-    expect(response.status).toBe(307);
-    const destination = new URL(getRedirectUrl(response) ?? "");
-    expect(destination.origin + destination.pathname).toBe("https://suite.example/tasks/issues");
-    expect(destination.searchParams.get("tracker")).toBe(tracker);
-  });
-  it("never redirects an in-flight OIDC callback", async () => {
-    vi.stubEnv("SUITE_ORIGIN", "https://suite.example/");
-    for (const query of ["code=a&state=b", "error=access_denied", "iss=https%3A%2F%2Fop.example"]) {
-      const callback = await unstable_getResponseFromNextConfig({
+    for (const query of [
+      `tracker=${encodeURIComponent(tracker)}&view=board`,
+      "code=a&state=b",
+      "error=access_denied",
+      "iss=https%3A%2F%2Fop.example",
+    ]) {
+      const response = await unstable_getResponseFromNextConfig({
         url: `https://issues.example/?${query}`,
         nextConfig: config,
       });
-      expect(getRedirectUrl(callback)).toBeNull();
+      expect(getRedirectUrl(response)).toBeNull();
     }
   });
   it.each([
