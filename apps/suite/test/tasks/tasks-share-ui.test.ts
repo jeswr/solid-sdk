@@ -21,6 +21,17 @@ let adapter: MemorySharingAdapter;
 let sharingAvailable = true;
 let groupSession: { mode: string; webId: string; publicFetch?: typeof fetch } | undefined;
 const bob = "https://bob.example/profile#me";
+let suiteCaps: { accessRequests?: boolean } = {};
+const requestSender = vi.hoisted(() => ({ send: vi.fn(async () => {}), options: [] as unknown[] }));
+vi.mock("@/shell/environment", () => ({
+  useSuiteEnvironment: () => ({ SUITE_TEST_CAPS: suiteCaps }),
+}));
+vi.mock("../../src/shell/share/access-request", () => ({
+  createAccessRequestSender: (options: unknown) => {
+    requestSender.options.push(options);
+    return requestSender.send;
+  },
+}));
 vi.mock("next/navigation", () => ({
   usePathname: () => path,
   useParams: () => ({ ref }),
@@ -111,6 +122,7 @@ beforeEach(() => {
   vi.mocked(toast.error).mockClear();
   vi.mocked(toast.success).mockClear();
   sharingAvailable = true;
+  suiteCaps = {};
   groupSession = undefined;
   ref = undefined;
   path = "/tasks/inbox";
@@ -227,6 +239,46 @@ it("records an opened external tracker, lists Shared with me, and keeps the save
   expect(host.textContent).toContain("You no longer have access to Bob's Home");
   expect(host.textContent).toContain("Ask the owner to share this project");
   expect(host.textContent).not.toContain("Request access");
+});
+it("offers Request access on a 403 when the capability is on", async () => {
+  const f = await frameCache();
+  cache = f.cache;
+  suiteCaps = { accessRequests: true };
+  const publicFetch = vi.fn() as unknown as typeof fetch;
+  groupSession = { mode: "solid", webId, publicFetch, fetch: vi.fn() } as typeof groupSession;
+  const url = "https://bob.example/projects/home.ttl";
+  const shared = createTracker(
+    url,
+    "Bob's Home",
+    "https://bob.example/projects/home/",
+    [bob, webId],
+    now,
+  );
+  f.pod.seed(url, await serialize(shared.dataset));
+  await f.pod.emptyContainer(shared.tracker.stateStore as string);
+  ref = encodeRef(url);
+  path = `/tasks/p/${ref}`;
+  const { host } = await mount(h(TasksApp, null, h(ProjectView, { projectUrl: url })));
+  await act(async () => {
+    await vi.waitFor(() => expect(host.textContent).toContain("Shared with me"));
+  });
+  f.pod.intercept = (request) =>
+    request.url === url ? new Response(null, { status: 403 }) : undefined;
+  await act(() => cache.refreshProjects());
+  expect(host.textContent).toContain("You no longer have access to Bob's Home");
+  expect(host.textContent).not.toContain("Ask the owner to share this project");
+  const form = host.querySelector<HTMLFormElement>('form[aria-label="Request access"]');
+  if (!form) throw new Error("Missing request form");
+  expect(requestSender.options.at(-1)).toMatchObject({ webId, publicFetch });
+  await act(async () => {
+    form.requestSubmit();
+  });
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(requestSender.send).toHaveBeenCalledWith(url, { role: "viewer" }),
+    );
+  });
+  expect(host.textContent).toContain("Request sent to the owner");
 });
 it("shows the assignee hint and avatar only for shared assigned tasks", async () => {
   const f = await frameCache();
