@@ -10,7 +10,7 @@
       "tests": ["test/terms-rulings.test.ts", "test/policy-rdf.test.ts"],
       "traces": ["no-training-terms--branch-1--baseline.json"],
       "reasons": ["unsupported-term"],
-      "note": "The policy subset defines its actions and constraints and treats unknown terms as indeterminate."
+      "note": "The policy subset defines its actions and constraints and treats unknown terms as indeterminate; on 15 December 2026 the evaluator for terms on an item in src/gates/quality.ts reads use, read and share, the purpose, recipient and date-and-time constraints and the elapsed-time duty to delete, and gives unsupported-term for store, derive, aggregate, count and the duty to inform, which odrl-rules lists."
     },
     {
       "id": "UC-2",
@@ -40,6 +40,24 @@
       "note": "The policy decision has separate permit, prohibit and indeterminate outcomes."
     },
     {
+      "id": "UC-4a",
+      "status": "partly",
+      "code": ["src/gates/quality.ts", "src/gates/inbound.ts"],
+      "tests": ["test/terms-rulings.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Added 15 December 2026. evaluateItemTerms (src/gates/quality.ts) chooses no outcome and returns indeterminate-policy when the engine cannot decide. The inbound gate does not always keep the specific reason: for the terms of a request it records indeterminate-policy as unsupported-term, and for a reference whose terms it does not accept it refuses with terms-not-acceptable whatever the evaluation gave (src/gates/inbound.ts). No test asserts that the specific reason is kept."
+    },
+    {
+      "id": "UC-4b",
+      "status": "partly",
+      "code": ["src/gates/inbound.ts"],
+      "tests": ["test/terms-rulings.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Added 15 December 2026. The inbound gate refuses a request whose terms the principal does not accept with terms-not-acceptable; test/terms-rulings.test.ts (the wearable-data case) asserts that refusal and that nothing is invoked. Not met: unsupported and undecided terms are refused and not challenged, no test or trace shows a delivery with an unstated purpose answered by a challenge carrying missing-context, and no code maps a private reason to a public code. The ask for more of CORE-IN-20 concerns trust and reliance failures and is not evidence for this clause."
+    },
+    {
       "id": "UC-5",
       "status": "document-only",
       "code": ["src/mechanisms/usage-model.ts", "src/gates/outbound.ts"],
@@ -65,6 +83,15 @@
       "traces": ["erasure-request--baseline.json"],
       "reasons": [],
       "note": "The profile specifies duties, their deadlines and the evidence of discharge or failure."
+    },
+    {
+      "id": "UC-7a",
+      "status": "partly",
+      "code": ["src/runtime/duties.ts"],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "Added 15 December 2026. src/runtime/duties.ts records duty-created, duty-discharged, duty-missed and duty-undischargeable and tracks acknowledgements; no test asserts the content of a signed receipt for a discharged duty against this clause."
     },
     {
       "id": "UC-8",

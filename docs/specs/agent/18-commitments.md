@@ -10,6 +10,11 @@
 
 Draft 0.6, 13 November 2026. Layer 6 of the paper's seven gaps.
 
+Revised 15 December 2026 after the review of 12 December 2026: `signed-offer-acceptance`
+says how an agreement ends and how its state is checked; `agreement-credential` and `x402`
+are marked Sketch, each with what it fixes and what it leaves open. The draft number is
+unchanged because the published profile versions are pinned to it.
+
 **Question: what was agreed, and is it binding?**
 
 ## What this layer decides
@@ -61,7 +66,7 @@ authority to commit. Outbound accountability, for the record of what was agreed.
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `signed-offer-acceptance` | Signed offer and acceptance | Baseline | ODRL Offer and Agreement; JWS over the terms digest | Standard | `https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance` |
-| `agreement-credential` | Agreement credential | Defined | Verifiable Credentials 2.0 with two proofs | Standard | `https://answerableagents.org/ns/profile/commitments/agreement-credential` |
+| `agreement-credential` | Agreement credential | Sketch | Verifiable Credentials 2.0 with two proofs | Standard | `https://answerableagents.org/ns/profile/commitments/agreement-credential` |
 
 ### `signed-offer-acceptance`
 
@@ -100,6 +105,38 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   never accepted or the agreement predates the marker.
 - A change after agreement is a new `propose` that names the agreement it replaces, and
   takes effect only on a new `accept`.
+- An agreement ends in one of four ways, and in no other (CM-7). It ends at the time or on
+  the condition its own terms state. It ends when it is replaced, from the moment the
+  offeror admits the `accept` of the replacement, and each side learns of that moment as
+  the next item says. It ends early by agreement: a `propose`
+  that names the agreement and whose terms state that nothing further is due under it,
+  taking effect on its `accept`. It is void under the crossing rule above. This version
+  defines no message by which one party ends an agreement alone. A right to do so that the
+  terms give, such as a cooling-off right, is used by the third way, and a party that
+  refuses the `accept` the terms oblige it to give is in breach on the record.
+- The state of an agreement is checked in the holder's own record, because nothing outside
+  the two parties can change it (CORE-S-1). Before each step of performance, and before
+  any action with lasting effect that rests on the agreement, the gate MUST read from its
+  record made durable whether the agreement is in effect, replaced, ended, expired or
+  void, at the time of that step (CORE-S-2). The answer is never cached across steps. A
+  step under an agreement that is not in effect stops with `no-agreement`, or with
+  `expired` when its time has passed.
+- A replacement or an early end is **pending** for the acceptor from the time its gate
+  lets the `accept` go until it holds the offeror's verified `receipt` for that `accept`.
+  The acceptor's record states pending, with the digest of the `accept`. The offeror is
+  never pending: its record changes when it admits the `accept`, and it sends the
+  `receipt`. While pending, the acceptor MUST NOT perform a step under the old agreement
+  or under the new one, and MUST NOT take an action with lasting effect that rests on
+  either: such a step waits. On a verified `receipt` that names the digest of the
+  `accept`, the acceptor records the old agreement as replaced or ended and the new one
+  as in effect, from the time the receipt states. With no receipt, the acceptor sends
+  the same `accept` again, unchanged and under the same identifier, and the offeror MUST
+  answer a repeated `accept` with the same `receipt`. A verified `receipt` resolves the
+  state whenever it arrives, also after the offer's validity has ended, because it shows
+  the offeror admitted the `accept` in time. This version defines no other message that
+  resolves it. Until a receipt arrives the state stays pending, nothing is performed
+  under either agreement, and the acceptor's gate tells its principal. The two parties
+  MAY leave the state by a new `propose` and `accept` that names both agreements.
 - Every later message under the agreement names it by digest.
 
 **Example.** North Bank sends an offer: a loan of 380,000 at 4.6 percent fixed for five
@@ -114,8 +151,50 @@ record the agent admitted earlier.
 
 The agreement is one document: a verifiable credential whose subject is the terms, carrying
 a proof from each party. It is easier to store, to show and to check than a pair of
-messages, and it can carry a status entry so that either side can see whether it has been
-ended. It needs an authenticity profile that allows more than one proof on a document.
+messages, and it carries a status entry so that either side can see whether it has been
+ended. Sketch only: the list at the end says what version 0.1 leaves open.
+
+What version 0.1 fixes:
+
+- **The offer.** A credential that carries the offeror's proof and no other is an offer
+  (CM-2). It travels in a `propose`. It is never recorded as an agreement, whoever holds
+  it and however it arrived.
+- **The acceptance.** The acceptor adds its own proof over the same credential and returns
+  it in an `accept`, with its mandate and the approval that covers the commitment, as
+  under `signed-offer-acceptance`. The terms digest (CM-3) is the digest of the terms
+  that are the credential's subject, computed as under `signed-offer-acceptance`, and
+  the `propose` and the `accept` both carry it. A credential whose subject, parties,
+  issuer or status entry differ from the offer in any way is a new offer (CM-4).
+- **When both are bound.** From the moment the offeror admits the `accept` that carries
+  the credential with both proofs verified (CM-6). That is the same event as under
+  `signed-offer-acceptance`. Each side then holds the one credential with both proofs.
+- **The proofs.** Each is a Data Integrity proof with cryptosuite `eddsa-rdfc-2022` and
+  proof purpose `assertionMethod`, made with the key of the party it names. Each is
+  verified on its own, in any order. A proof copied from another credential, or made for
+  another purpose, fails with `evidence-invalid`. These proofs are evidence inside the
+  content. The message that carries the credential is signed under the authenticity
+  profile the configuration selects, whichever that is (CORE-L-2).
+- **Expiry, withdrawal and change.** As under `signed-offer-acceptance`, with the
+  credential in place of the pair of messages.
+
+A configuration MUST NOT select `agreement-credential/0.1`, and no claim of conformance
+may name it, while the choices below are open. They are to be declared or fixed in a later
+version. They are not added to version 0.1, which stays as published (CORE-L-15).
+
+What version 0.1 leaves open, so that it is not yet complete (CORE-L-1):
+
+- Which party publishes the status the entry points to, the form of the signed status
+  answer, and how fresh that answer must be (CORE-S-1). Until this is fixed, a receiver
+  MUST fetch the status again before each step of performance, MUST treat an answer it
+  cannot fetch or verify as `indeterminate` (`lookup-failed`), and MUST treat an answer
+  that says the agreement is suspended or ended as a failure (`status-withdrawn`).
+- How one party ends the agreement through the status entry, and what the other must
+  then hold (CM-7).
+- The rule that lets a configuration select one authenticity profile for the message and
+  use Data Integrity proofs for evidence inside it. That rule belongs to the authenticity
+  layer. The published trace of this profile selects `jws` and carries two Data Integrity
+  proofs.
+- Agreements with more than two parties, and what completes one.
 
 ## Payment
 
@@ -169,7 +248,7 @@ excused: the profile says where that fact comes from instead.
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `rdf-order` | Described in RDF | Baseline | ODRL `compensate` duties; schema.org `Invoice` and `PayAction` | Standard | `https://answerableagents.org/ns/profile/settlement/rdf-order` |
-| `x402` | x402 | Defined | x402 version 2, scheme `exact` with EIP-3009 | Industry specification | `https://answerableagents.org/ns/profile/settlement/x402` |
+| `x402` | x402 | Sketch | x402 version 2, scheme `exact` with EIP-3009 | Industry specification | `https://answerableagents.org/ns/profile/settlement/x402` |
 | `mpp` | Machine Payments Protocol | Defined | The "Payment" HTTP authentication scheme, draft 01; intent `charge` | Internet draft | `https://answerableagents.org/ns/profile/settlement/mpp` |
 | `ap2` | Agent Payments Protocol | Defined | AP2 version 0.2 checkout and payment mandates | Industry specification | `https://answerableagents.org/ns/profile/settlement/ap2` |
 | `acp` | Agentic Commerce Protocol | Defined | ACP version 2026-04-17 checkout sessions and delegated payment | Industry specification | `https://answerableagents.org/ns/profile/settlement/acp` |
@@ -211,7 +290,47 @@ authorisation for exactly that recipient and value, within a time window, and th
 is sent again with it. A facilitator verifies and settles. The protocol has no offer or
 acceptance, so the agreement of this layer is made first and the requirements must say
 the same; and it does not sign the settlement response, so the receipt is the
-facilitator's own signed statement.
+facilitator's own signed statement. Sketch only: the list at the end says what version
+0.1 leaves open.
+
+What version 0.1 fixes about the lifting:
+
+- **Which agreement.** The payment requirements name no agreement. The agreement is the
+  one the payer's own record holds for the resource requested, made before the request
+  under the commitments profile in force. The payer's gate finds it by the resource and
+  the payee. When its record holds none, or more than one in effect, the gate signs
+  nothing (`no-agreement`). Nothing in the 402 answer can choose the agreement.
+- **The invoice.** The request for payment is the payer's own record: the total due and
+  the agreement come from the agreement, never from the 402 answer. The due date is the
+  time until which the agreement says the amount may be paid. When the agreement states
+  none, it is the end of the agreement. The upper time bound of the authorisation MUST
+  NOT be later than the due date.
+- **The amount.** The asset has a currency and a number of decimal places, `d`. The
+  amount in the requirements is a whole number of the asset's smallest unit, written
+  without a sign, a point or leading zeros. The agreed amount is a decimal number in that
+  currency. They agree only when the agreed amount multiplied by ten to the power `d` is
+  a whole number equal to the amount in the requirements. The comparison is made on whole
+  numbers. There is no rounding: an agreed amount with more than `d` decimal places, a
+  different currency, or any difference is `amount-differs` (CM-11).
+- **The asset is not taken from a message.** The network, the token and `d` are fixed
+  before the exchange and outside it. A requirement that names another network or token
+  is not a request for what was agreed (`no-agreement`).
+
+What version 0.1 leaves open, so that it is not yet complete (CORE-L-1, CORE-L-6):
+
+- The asset: the network, the token contract, the currency the token stands for and its
+  number of decimal places. Version 0.1 does not take these from the configuration: its
+  description declares no parameter for them, so a configuration has nothing to fix. The
+  reference implementation reads them from host settings and accepts one network only,
+  `eip155:84532`. Two agents that name the same configuration can therefore disagree on
+  them. `x402-onchain` fixes one asset for this reason.
+- Which facilitators are accepted, and the form of the facilitator's signed statement.
+
+A configuration MUST NOT select `x402/0.1`, and no claim of conformance may name it,
+because a version with an open choice and no declared parameter is not complete
+(CORE-L-6). The open choices are to be declared in a later version, each as a parameter
+with its allowed values under `ans:leavesOpen`, once the protocol questions above are
+settled. They are not added to version 0.1, which stays as published (CORE-L-15).
 
 #### `x402-onchain`
 

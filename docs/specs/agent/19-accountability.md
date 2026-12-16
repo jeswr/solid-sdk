@@ -7,6 +7,10 @@
 
 Draft 0.6, 15 November 2026. Layer 7 of the paper's seven gaps.
 
+Revised 15 December 2026 after the review of 12 December 2026: AC-4a states the record
+policy every profile needs, and `local-ledger` and `pod-mirror` apply it. The draft number
+is unchanged because the published profile versions are pinned to it.
+
 **Question: what happens when something goes wrong?**
 
 ## What this layer decides
@@ -38,6 +42,22 @@ whoever built or operated it. The record is what shows which case applies.
 - **AC-4. Access.** Who can read which entries, on what grounds, and how the principal can
   read their own. The record holds personal data (CORE-R-6): retention, access and deletion
   are stated.
+- **AC-4a. The record policy.** CORE-R-6 asks three things of a profile: who may read the
+  record, for how long it is kept, and what is kept after the underlying data has been
+  deleted. A profile answers them with a record policy that has these fields, and an
+  agent publishes its policy in its description (CORE-L-9):
+  - *Readers.* Each class of reader and the entries it may read.
+  - *Period.* A duration, counted for each entry from a start the profile fixes for
+    every kind of entry, including an entry that belongs to no conversation and an
+    entry of a conversation that never closes. A profile sets the least an agent may
+    state.
+  - *After deletion.* What an entry still holds once the data it concerns is deleted.
+  - *End of period.* What happens to an entry when its period ends.
+
+  A policy is each agent's own. It is not a parameter of the configuration, because the
+  two sides of an exchange need not state the same one. An agent MUST NOT delete or
+  rewrite an entry before its period ends, and deleting the data an entry concerns never
+  deletes the entry.
 - **AC-5. Reconstruction.** How a third party, given the record, the rules in force and the
   messages, re-runs a decision and reaches the same verdicts (CORE-R-5).
 - **AC-6. Who answers.** The rule for who answers for an act, in terms of what the record
@@ -78,6 +98,63 @@ key, which the core cannot use.
 Chaining makes a removed or altered entry detectable to anyone who holds a later digest.
 The agent therefore gives the latest digest of its record to the other party in each
 `receipt`, so that each side holds a commitment to the other's record as of that moment.
+
+#### The record policy of this profile
+
+The policy AC-4a asks for is this, for every agent under `local-ledger`.
+
+- **Readers.** The principal may read every entry of their own agent's record. The
+  operator may read entries to run and repair the agent, and for no other purpose. The
+  other party to an exchange may read a witnessed range it is shown, as the next section
+  says, and nothing more. A forum reads what a claim files under `regulator-claim`. No
+  one else reads the record.
+- **Period.** An agent states one period in its description, as a duration of at least
+  30 days. An agent MAY state a longer one. The period of an entry is counted from the
+  entry's start, and the entry's period ends at the latest of the times below that
+  apply to it.
+  - *Start.* For an entry of a conversation, the time the conversation closed. A
+    conversation with no closing entry is taken as closed at the time of its last
+    entry, once the agent's stated period has passed with no further entry in it. For
+    an entry that belongs to no conversation, such as an activation entry, a stop or a
+    withdrawal, the time of the entry itself.
+  - *Claims.* The end of the time the domain profile allows for bringing a claim about
+    the exchange. When the domain profile states none, this term does not apply, and
+    the agent's description says that no time for claims was given.
+  - *Agreements.* An entry that concerns an agreement is held while that agreement is
+    in effect or pending, and its period starts no earlier than the agreement's end
+    (CM-7).
+  - *Open claims.* An entry in a range filed with a forum is held until the forum closes
+    the claim.
+
+  With no agreement and no time for claims, the entry's period is the agent's stated
+  duration from its start, which is why that duration has a least value. An activation
+  entry is also held for as long as any entry that names its statement is held.
+- **After deletion.** Deleting data removes application content and nothing else. An
+  entry never held application content: it holds the fields CORE-R-2 requires (the time,
+  the message or action by identifier and digest, the check, the verdict, the reason
+  code, the clause applied and the configuration in force), the references listed
+  above, the digest of the statement in force and the digest of the entry before it.
+  All of these stay. One kind of entry holds a signed document in full: an activation
+  entry holds its signed statement (AC-15), and it keeps it, because the statement is
+  about the agent and not about a subject of data. So an entry is unchanged when the
+  data it concerns is deleted, and the chain still verifies. The deletion is itself an
+  entry (UC-7a). A reference that names a person stays for the period, because without
+  it the entry cannot answer a claim.
+- **End of period.** Entries are removed in whole segments from the oldest end. A
+  segment may be removed only when the period of every entry in it has ended and none
+  is held. For the oldest entry that remains, the agent keeps what a verifier of a
+  range needs in place of an anchor receipt: the sequence number and chain digest of
+  the last entry removed, the digest of the statement in force at that point, the
+  activation entry that brought that statement into force, and each witness receipt it
+  holds that names a point in what was removed and that a remaining range relies on.
+  What remains is then verified from that point as a range is from its anchor.
+
+What a conformance test asserts: after an item is deleted under a duty, the entry for the
+decision that admitted it is byte for byte what it was, the chain verifies, and a later
+entry records the deletion; an agent's description states a period no shorter than
+the least this profile allows; an entry held by an agreement in effect or by an open
+claim is still present after the stated duration has passed; and after a segment is
+removed, the remaining entries verify from the kept point with the kept statement digest.
 
 #### Showing part of a record
 
@@ -215,6 +292,17 @@ rules decide who else can read it. Entries are written to the pod before the act
 concern goes out; if the pod cannot be reached, the accountability check gives `indeterminate`
 with `record-unavailable` and the action waits.
 
+The record policy is the baseline's, with two differences. The principal is a reader
+through the pod as well as through the agent, and grants any further reader there. The
+copy in the pod is the principal's: the operator's period governs the operator's copy
+only, and the operator MUST NOT remove or rewrite entries in the pod at any time. The
+copy in the pod has a policy of its own, and the principal sets it. Its period is no
+shorter than the period `local-ledger` gives each entry, and the holds for agreements
+and open claims apply to it. The agent's description states it beside the operator's.
+After it ends the principal MAY remove whole segments from the oldest end, keeping what
+the end-of-period rule of `local-ledger` keeps. With no period set by the principal,
+nothing in the pod is removed.
+
 ### `regulator-claim`
 
 As the baseline, and a route: a wronged party files a claim with the body that oversees the
@@ -289,8 +377,10 @@ force before anything is built on them.
 ## Open questions
 
 - A common export format for records, so that a regulator can read any agent's.
-- How long to keep a record, when the data in it is personal and the reason to keep it is
-  to be able to answer a claim years later.
+- Whether this layer should set a least period in years for the case where a domain
+  profile states no time for claims. The data in a record is personal, and the reason to
+  keep it is to be able to answer a claim years later. `local-ledger` leaves the number
+  to the domain profile.
 - Whether chain commitments should also go to a neutral transparency service, so that a
   party cannot keep two records.
 - What a person can do when the other side's agent is not accountable at all: no register
