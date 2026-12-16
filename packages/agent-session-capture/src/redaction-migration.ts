@@ -21,10 +21,15 @@ export interface RedactionMigrationOptions extends Pick<CaptureOptions, "home" |
 export const REDACTION_INCOMPLETE_MESSAGE =
   "redact-archive: the archive is NOT fully redacted. Resources counted in failed or conflicts still hold their original text; run it again.";
 
-/** Printed as well when a conversation has too many equal-timestamp messages to be proven
- * redacted; it stays failed on every run until it is checked by hand. */
+/** Printed when a conversation has too many equal-timestamp messages to be proven redacted;
+ * it stays failed (and unverified) on every run until it is checked by hand. */
 export const REDACTION_UNVERIFIED_MESSAGE =
-  "redact-archive: a conversation has too many messages with one timestamp to be checked in full. Review it by hand; it is reported as failed on every run.";
+  "redact-archive: a conversation has too many messages with one timestamp to be checked in full. Review it by hand (--verbose names it); it is reported as unverified on every run. Once reviewed, --allow-unverified exits 0 when nothing else failed.";
+
+// AUTHORED-BY Claude Opus 5.5
+/** Printed when `tieRedacted` is above 0 (sst-0ruv N3): informational, never a failure. */
+export const REDACTION_TIE_MESSAGE =
+  "redact-archive: some messages sharing a timestamp are redacted beyond their stored order (counted in tieRedacted). Redaction cannot be undone: review them first with --dry-run --verbose.";
 
 // AUTHORED-BY Claude Opus 5.5
 /** Printed when `notOwnerOnly` is above 0 (sst-44ba). Not a failure: those resources were
@@ -32,10 +37,11 @@ export const REDACTION_UNVERIFIED_MESSAGE =
 export const REDACTION_NOT_OWNER_ONLY_MESSAGE =
   "redact-archive: some chats are readable by more than the owner (counted in notOwnerOnly). They were redacted anyway; review their access. Run with --verbose to list them.";
 
-const FLAGS = ["--dry-run", "--verbose"];
+const FLAGS = ["--dry-run", "--verbose", "--allow-unverified"];
 
 /**
- * Owner-run `solid-capture redact-archive [--dry-run] [--verbose]` (sst-5ax.39): re-redact titles and
+ * Owner-run `solid-capture redact-archive [--dry-run] [--verbose] [--allow-unverified]`
+ * (sst-5ax.39): re-redact titles and
  * messages stored before every chat save path redacted, and remove the duplicates that
  * replays left beside them. Uses the same MCP configuration and DPoP transport as imports.
  * Returns 1 on any failure, including a run that left a chat unchecked or unfixed
@@ -85,12 +91,17 @@ export async function runRedactionMigration(
     (options.report ?? ((value) => process.stdout.write(`${JSON.stringify(value)}\n`)))(report);
     const warn = options.warn ?? ((text) => process.stderr.write(`${text}\n`));
     if ((report.notOwnerOnly ?? 0) > 0) warn(REDACTION_NOT_OWNER_ONLY_MESSAGE);
+    if ((report.tieRedacted ?? 0) > 0) warn(REDACTION_TIE_MESSAGE);
     // The counts are printed either way. A conflict left its resource unredacted, so it is
     // a failure just like an unreadable one: a script must not read exit 0 as a clean archive.
-    if (report.failed === 0 && report.conflicts === 0) return 0;
-    warn(REDACTION_INCOMPLETE_MESSAGE);
+    // Each unverified conversation is also one `failed` count (sst-0ruv N6): only other
+    // failures and conflicts mean resources still hold their original text.
+    const incomplete = report.failed - report.unverified > 0 || report.conflicts > 0;
+    if (incomplete) warn(REDACTION_INCOMPLETE_MESSAGE);
     if (report.unverified > 0) warn(REDACTION_UNVERIFIED_MESSAGE);
-    return 1;
+    if (incomplete) return 1;
+    // An owner who reviewed the oversized tied runs by hand can acknowledge them.
+    return report.unverified > 0 && !flags.includes("--allow-unverified") ? 1 : 0;
   } catch {
     return 1;
   }

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   REDACTION_INCOMPLETE_MESSAGE,
   REDACTION_NOT_OWNER_ONLY_MESSAGE,
+  REDACTION_TIE_MESSAGE,
   REDACTION_UNVERIFIED_MESSAGE,
   runRedactionMigration,
 } from "./redaction-migration.js";
@@ -153,7 +154,7 @@ describe("solid-capture redact-archive (sst-5ax.39)", () => {
     expect(await exec()).toBe(1);
     expect(warnings).toHaveLength(2);
     // An oversized tied run is also failed; the owner is told to check it by hand.
-    migrate.mockResolvedValueOnce({ ...base, failed: 1, unverified: 1 });
+    migrate.mockResolvedValueOnce({ ...base, failed: 2, unverified: 1 });
     expect(await exec()).toBe(1);
     expect(warnings.slice(2)).toEqual([REDACTION_INCOMPLETE_MESSAGE, REDACTION_UNVERIFIED_MESSAGE]);
     migrate.mockResolvedValueOnce(base);
@@ -232,6 +233,51 @@ describe("solid-capture redact-archive (sst-5ax.39)", () => {
       `${JSON.stringify({ issue: "unreadable", url: "https://pod.example/alice/x" })}\n`,
     );
     expect(stderr).toHaveBeenCalledWith(`${REDACTION_INCOMPLETE_MESSAGE}\n`);
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("does not call an only-unverified archive unredacted and lets the owner acknowledge it (sst-0ruv N6)", async () => {
+    const warnings: string[] = [];
+    const base = {
+      dryRun: false,
+      conversations: 2,
+      titles: 0,
+      messagesRewritten: 0,
+      messagesReplaced: 0,
+      conflicts: 0,
+      failed: 1,
+      unverified: 1,
+    };
+    const migrate = vi.spyOn(ChatWriter.prototype, "migrateRedaction");
+    const exec = (...flags: string[]) =>
+      runRedactionMigration(["redact-archive", ...flags], {
+        home,
+        env,
+        fetch: transport.fetch,
+        report: (report) => reports.push(report),
+        warn: (message) => warnings.push(message),
+      });
+    // Only the standing unverified conversation: no false "NOT fully redacted" line.
+    migrate.mockResolvedValueOnce(base);
+    expect(await exec()).toBe(1);
+    expect(warnings).toEqual([REDACTION_UNVERIFIED_MESSAGE]);
+    // After review, the owner acknowledges it; the reminder still prints.
+    migrate.mockResolvedValueOnce(base);
+    expect(await exec("--allow-unverified")).toBe(0);
+    expect(warnings).toEqual([REDACTION_UNVERIFIED_MESSAGE, REDACTION_UNVERIFIED_MESSAGE]);
+    // The acknowledgement never hides another failure or a conflict.
+    for (const other of [{ failed: 2 }, { conflicts: 1 }]) {
+      warnings.length = 0;
+      migrate.mockResolvedValueOnce({ ...base, ...other });
+      expect(await exec("--allow-unverified")).toBe(1);
+      expect(warnings).toEqual([REDACTION_INCOMPLETE_MESSAGE, REDACTION_UNVERIFIED_MESSAGE]);
+    }
+    // Tie-induced over-redaction is reported, never a failure (sst-0ruv N3).
+    warnings.length = 0;
+    migrate.mockResolvedValueOnce({ ...base, failed: 0, unverified: 0, tieRedacted: 2 });
+    expect(await exec("--dry-run")).toBe(0);
+    expect(warnings).toEqual([REDACTION_TIE_MESSAGE]);
+    expect(await exec("--allow-unverified", "--allow-unverified")).toBe(1);
   });
 
   it("writes the incomplete-archive warning to stderr by default, without content", async () => {

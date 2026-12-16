@@ -143,6 +143,7 @@ The library accepts an `AbortSignal` to cancel file reads and requests.
 solid-capture redact-archive --dry-run   # count what would change; read-only config is enough
 solid-capture redact-archive             # fix it; needs the writable owner configuration
 solid-capture redact-archive --verbose   # also list each counted resource on stderr
+solid-capture redact-archive --allow-unverified  # exit 0 for reviewed oversized tied runs
 ```
 
 Runs `ChatWriter.migrateRedaction` over every conversation in the pod's chat archive with
@@ -160,8 +161,13 @@ configuration" line when the run could not start; run it again. A failed write s
 chat (the rest of it is counted in `conflicts`) so the next run can finish it. The chat
 interop README states what the repair does and does not guarantee, including equal
 timestamps and replay IDs. A chat with more than 64 messages sharing one timestamp cannot be
-proven repaired: it is counted in `failed` and `unverified` on every run, and a second line
-asks you to review it by hand.
+proven repaired: it is counted in `failed` and `unverified` on every run, and a line asks you
+to review it by hand (`--verbose` names it). When nothing else failed or conflicted, the
+"NOT fully redacted" line is not printed, and after your review `--allow-unverified` makes
+such a run exit 0; it never hides another failure or a conflict (sst-0ruv N6).
+When `tieRedacted` is above 0, a line says some messages sharing a timestamp are redacted
+beyond their stored order (sst-0ruv N3); `--dry-run --verbose` lists them as `tie-redacted`
+before anything is written. It does not change the exit status.
 
 `--verbose` (with or without `--dry-run`) prints one JSON line per counted resource on stderr,
 `{"issue":"…","url":"…"}`, naming the owner's own chat resource and the cause (`unreadable`,
