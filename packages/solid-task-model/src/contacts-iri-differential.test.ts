@@ -133,3 +133,35 @@ describe("contacts IRI escaper differential against rdf-serialize", () => {
     }
   });
 });
+
+// Very long inputs (AUTHORED-BY Claude Opus 5.5). Expected values are spelled out
+// independently of escapeIri so the check does not depend on the code under test.
+const LONG_N = 100_000;
+const LONG_PATH = `https://example.org/${"a".repeat(LONG_N)}`;
+const LONG_INJECTION = `${LONG_PATH}> . <https://evil.example/s> <https://evil.example/p> <https://evil.example/o`;
+const LONG_INJECTION_ESCAPED = `${LONG_PATH}%3E%20.%20%3Chttps://evil.example/s%3E%20%3Chttps://evil.example/p%3E%20%3Chttps://evil.example/o`;
+const LONG_FORBIDDEN = `https://example.org/${'<> "{}|^`\\'.repeat(LONG_N / 10)}`;
+const LONG_FORBIDDEN_ESCAPED = `https://example.org/${"%3C%3E%20%22%7B%7D%7C%5E%60%5C".repeat(LONG_N / 10)}`;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the IRIREF-forbidden set is the point.
+const RAW_FORBIDDEN = /[\u0000- <>"{}|^`\\]/;
+
+describe("very long input", () => {
+  it("escapes long hostile contact IRIs through the public contact API", () => {
+    const person = "https://pod.example/contacts/person.ttl";
+    const tail = LONG_FORBIDDEN.slice("https://example.org/".length);
+    const tailEscaped = LONG_FORBIDDEN_ESCAPED.slice("https://example.org/".length);
+    const atom = "a".repeat(LONG_N);
+    const store = buildPerson(person, {
+      name: "Fixture",
+      emails: [`mailto:${atom}> <x`, `mailto:x${tail}`],
+      phones: [`tel:+${"1".repeat(LONG_N)}`],
+    });
+    const parsed = parsePerson(person, store);
+    expect([...(parsed?.emails ?? [])].sort()).toEqual(
+      [`mailto:${atom}%3E%20%3Cx`, `mailto:x${tailEscaped}`].sort(),
+    );
+    expect(parsed?.phones).toEqual([`tel:+${"1".repeat(LONG_N)}`]);
+    for (const email of parsed?.emails ?? []) expect(RAW_FORBIDDEN.test(email)).toBe(false);
+    expect(escapeIri(LONG_INJECTION)).toBe(LONG_INJECTION_ESCAPED);
+  });
+});
