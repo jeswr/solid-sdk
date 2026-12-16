@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.5 (L1 train 1: outline check reads contextReason)
 // Bundles data/model.json, data/scenarios.json, data/roadmap.json (if present), traces/*.json,
 // tours/*.json, media/chapters.json and the optional spec and conformance documents into
 // data/bundle.js (metadata and summaries), plus fetchable traces and their shared tables.
@@ -108,16 +109,21 @@ function verifyReferenceOutline(file, events) {
   if (!existsSync(path)) throw new Error(`${file}: reference outline is missing`);
   const document = readJson(path);
   const expected = Array.isArray(document) ? document : document.entries;
+  // Like the reference's outlineOf(): an event's contextReason (the registry reason a
+  // settlement-local reason maps to, #885) is what the outline records.
   const actual = events
     .filter(isOutlineEvent)
-    .map(({ agent, part, kind, check, verdict, reason }) => ({
-      agent,
-      part,
-      kind,
-      ...(check ? { check } : {}),
-      ...(verdict ? { verdict } : {}),
-      ...(reason ? { reason } : {}),
-    }));
+    .map(({ agent, part, kind, check, verdict, reason: local, contextReason }) => {
+      const reason = contextReason ?? local;
+      return {
+        agent,
+        part,
+        kind,
+        ...(check ? { check } : {}),
+        ...(verdict ? { verdict } : {}),
+        ...(reason ? { reason } : {}),
+      };
+    });
   if (!isDeepStrictEqual(actual, expected)) {
     throw new Error(`${file}: recording differs from the reference outline`);
   }
