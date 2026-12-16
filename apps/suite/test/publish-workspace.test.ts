@@ -165,6 +165,9 @@ describe("Publish optimistic workspace", () => {
     await workspace.load();
     await workspace.reorder(site.url, [first.url]);
     expect(repo.refreshPublic).not.toHaveBeenCalled();
+    // A private site has no public copy to update.
+    expect(await workspace.updatePublic(site.url)).toBe(true);
+    expect(repo.refreshPublic).not.toHaveBeenCalled();
     expect(await workspace.reorder("missing-site", [])).toBe(false);
     const publishing = workspace.savePage(site.url, first.url, pageData, "publish", true);
     expect(
@@ -177,17 +180,25 @@ describe("Publish optimistic workspace", () => {
       workspace.getSnapshot().sites.find((s) => s.url === site.url)?.data.publicUrl,
     ).toBeDefined();
     await savingSettings;
+    // sst-1ngc: settings reach the public copy only on an explicit update.
+    expect(repo.refreshPublic).not.toHaveBeenCalled();
+    expect(workspace.getSnapshot().outdated).toEqual([site.url]);
+    await workspace.updatePublic(site.url);
     expect(repo.refreshPublic).toHaveBeenCalledOnce();
+    expect(workspace.getSnapshot().outdated).toEqual([]);
     await workspace.reorder(site.url, [second.url, first.url]);
     expect(workspace.getSnapshot().pages[site.url]?.map((p) => p.url)).toEqual([
       second.url,
       first.url,
     ]);
+    expect(repo.refreshPublic).toHaveBeenCalledOnce();
+    expect(workspace.getSnapshot().outdated).toEqual([site.url]);
     const count = vi.mocked(repo.savePage).mock.calls.length;
     await workspace.reorder(site.url, [second.url, first.url]);
     expect(repo.savePage).toHaveBeenCalledTimes(count);
     await workspace.savePage(site.url, first.url, pageData, "unpublish");
     expect(repo.unpublish).toHaveBeenCalledOnce();
+    expect(workspace.getSnapshot().outdated).toEqual([]);
     expect(
       workspace.getSnapshot().pages[site.url]?.find((p) => p.url === first.url)?.data.status,
     ).toBe("draft");

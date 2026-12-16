@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 import {
   type PageData,
@@ -18,6 +19,8 @@ export interface PublishSnapshot extends PublishData {
   status: "loading" | "ready" | "error";
   pending: number;
   error: string | null;
+  /** Public sites whose saved settings or page order are not yet on the public copy. */
+  outdated: readonly string[];
 }
 type Change = (data: PublishData) => PublishData;
 /** Shown instead of a failure from an account that is no longer signed in: it names no pod URLs. */
@@ -35,7 +38,15 @@ export function createPublishWorkspace(
 ) {
   let baseline: PublishData = { sites: [], pages: {}, invalid: [] };
   let pending: { id: number; preview: Change }[] = [];
-  let snapshot: PublishSnapshot = { ...baseline, status: "loading", pending: 0, error: null };
+  let snapshot: PublishSnapshot = {
+    ...baseline,
+    status: "loading",
+    pending: 0,
+    error: null,
+    outdated: [],
+  };
+  // Settings and page order reach the public copy only when the owner asks (sst-1ngc).
+  const outdated = new Set<string>();
   let generation = 0;
   let nextId = 0;
   let active = true;
@@ -44,7 +55,7 @@ export function createPublishWorkspace(
   function emit(status = snapshot.status, error = snapshot.error) {
     if (!active) return;
     const visible = pending.reduce((value, change) => change.preview(value), baseline);
-    snapshot = { ...visible, status, pending: pending.length, error };
+    snapshot = { ...visible, status, pending: pending.length, error, outdated: [...outdated] };
     for (const listener of listeners) listener();
   }
   const site = (url: string) => {
@@ -253,6 +264,8 @@ export function createPublishWorkspace(
                 ? await repository.publish(currentSite, currentPage, data, confirmed)
                 : await repository.unpublish(currentSite, currentPage);
             baseline = replacePage(replaceSite(baseline, result.site), siteUrl, result.page);
+            // Publishing and unpublishing rebuild the public copy from the saved settings.
+            outdated.delete(siteUrl);
           }
         },
       );
@@ -269,8 +282,8 @@ export function createPublishWorkspace(
           return replaceSite(value, { ...current, data: settings });
         },
         async () => {
-          let saved = await repository.saveSite(site(url), data);
-          if (saved.data.publicUrl) saved = await repository.refreshPublic(saved);
+          const saved = await repository.saveSite(site(url), data);
+          if (saved.data.publicUrl) outdated.add(url);
           baseline = replaceSite(baseline, saved);
         },
       );
@@ -294,20 +307,34 @@ export function createPublishWorkspace(
         },
       });
       return mutate(apply, async () => {
+        const target = site(siteUrl);
+        let moved = false;
         for (const url of pageOrder) {
           const current = page(siteUrl, url);
           const position = positions.get(url) as number;
-          if (position !== current.data.position)
+          if (position !== current.data.position) {
+            moved ||= current.data.status === "published";
             baseline = replacePage(
               baseline,
               siteUrl,
               await repository.savePage(site(siteUrl), current, { ...current.data, position }),
             );
+          }
         }
-        const currentSite = site(siteUrl);
-        if (currentSite.data.publicUrl)
-          baseline = replaceSite(baseline, await repository.refreshPublic(currentSite));
+        if (moved && target.data.publicUrl) outdated.add(siteUrl);
       });
+    },
+    /** Rebuild the public copy from the saved site and its published pages, on request only. */
+    updatePublic(siteUrl: string) {
+      return mutate(
+        (value) => value,
+        async () => {
+          const current = site(siteUrl);
+          if (!current.data.publicUrl) return;
+          baseline = replaceSite(baseline, await repository.refreshPublic(current));
+          outdated.delete(siteUrl);
+        },
+      );
     },
   };
 }
