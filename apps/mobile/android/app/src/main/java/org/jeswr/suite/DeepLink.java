@@ -24,11 +24,18 @@ public final class DeepLink {
     public static final String HOST = "open";
     static final int MAX_LENGTH = 2048;
 
-    private static final String PCHAR = "(?:[A-Za-z0-9\\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})";
-    private static final Pattern PATH = Pattern.compile("(?:/" + PCHAR + "*)+");
-    private static final Pattern QUERY = Pattern.compile("(?:" + PCHAR + "|[/?])*");
+    /** RFC 3986 unreserved and sub-delims plus ':' and '@' (pchar without percent-encoding). */
+    private static final String PCHAR_LITERALS = "-._~!$&'()*+,;=:@";
     /** Encoded '/', '\', NUL and '.' (a dot segment once decoded), as RouteResolver refuses. */
     private static final Pattern ENCODED_FORBIDDEN = Pattern.compile("%2f|%5c|%00|%2e", Pattern.CASE_INSENSITIVE);
+    /**
+     * A first segment that decodes to a leading '_': Capacitor's device-file and HTTP-interceptor
+     * prefixes ({@code _capacitor_file_}, {@code _capacitor_content_},
+     * {@code _capacitor_http_interceptor_}) and Next's {@code _next} assets. In remote mode the
+     * first two would load another app's content provider as a document at the suite origin. No
+     * suite route starts with '_', so the whole reserved range is refused, in any case.
+     */
+    private static final Pattern RESERVED_FIRST_SEGMENT = Pattern.compile("^/(?:_|%5f)", Pattern.CASE_INSENSITIVE);
 
     private DeepLink() {}
 
@@ -71,12 +78,36 @@ public final class DeepLink {
         String query = uri.getRawQuery();
         // org.jeswr.suite.link://open opens the app's start page.
         if ("".equals(path)) path = "/";
-        if (path == null || !PATH.matcher(path).matches() || path.startsWith("//")) return null;
+        if (path == null || !path.startsWith("/") || !pchars(path, "/") || path.startsWith("//")) return null;
         if (ENCODED_FORBIDDEN.matcher(path).find()) return null;
+        if (RESERVED_FIRST_SEGMENT.matcher(path).find()) return null;
         for (String segment : path.split("/", -1)) {
             if (segment.equals(".") || segment.equals("..")) return null;
         }
-        if (query != null && !QUERY.matcher(query).matches()) return null;
+        if (query != null && !pchars(query, "/?")) return null;
         return query == null ? path : path + "?" + query;
+    }
+
+    /**
+     * Every character is a pchar, a valid percent-escape or one of {@code extra}. A loop rather than
+     * a regex: java.util.regex recurses per repetition of an alternation, so a 2048-character link
+     * overflowed the default JVM test-thread stack.
+     */
+    private static boolean pchars(String value, String extra) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '%') {
+                if (i + 2 >= value.length() || !isHex(value.charAt(i + 1)) || !isHex(value.charAt(i + 2))) return false;
+                i += 2;
+            } else if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                    || PCHAR_LITERALS.indexOf(c) >= 0 || extra.indexOf(c) >= 0)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isHex(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
 }

@@ -1017,22 +1017,59 @@ describe("bundled-mode wiring (MOB-P3 E4, E5)", () => {
     );
     const serve = intercept.indexOf("bundled.serve(");
     expect(serve).toBeGreaterThan(-1);
-    expect(intercept.indexOf("BundledServer.isNativeFilePath(")).toBeLessThan(serve);
+    expect(intercept.indexOf("BundledServer.nativeFileAction(")).toBeLessThan(serve);
     expect(
       intercept.indexOf("return super.shouldInterceptRequest(view, request);"),
     ).toBeGreaterThan(serve);
     expect(client).toContain('getAssets().open("public/route-manifest.json")');
     expect(client).toContain("if (isDocumentRequest(request)) return forbidden();");
     // Capacitor's local server answers http://localhost too; only the exact app origin is served.
-    expect(
-      intercept.indexOf("isOtherLocalOrigin(request.getUrl())) return forbidden();"),
-    ).toBeLessThan(intercept.indexOf("BundledServer.isNativeFilePath("));
-    expect(
-      intercept.indexOf("isOtherLocalOrigin(request.getUrl())) return forbidden();"),
-    ).toBeGreaterThan(-1);
+    expect(intercept.indexOf("isOtherLocalOrigin(url)) return forbidden();")).toBeLessThan(
+      intercept.indexOf("BundledServer.nativeFileAction("),
+    );
+    expect(intercept.indexOf("isOtherLocalOrigin(url)) return forbidden();")).toBeGreaterThan(-1);
     const activity = read("android/app/src/main/java/org/jeswr/suite/MainActivity.java");
     expect(activity).toMatch(
       /client = new SuiteWebViewClient\(bridge\);\s*\} catch \(RuntimeException e\) \{/,
+    );
+  });
+
+  test("Android refuses device-file documents in remote mode too (sst-gths review)", () => {
+    const client = read("android/app/src/main/java/org/jeswr/suite/SuiteWebViewClient.java");
+    const intercept = client.slice(
+      client.indexOf("public WebResourceResponse shouldInterceptRequest("),
+      client.indexOf("public boolean shouldOverrideUrlLoading("),
+    );
+    // The decision is not gated on bundled mode; only SANDBOX (bundled) serves the file itself.
+    expect(intercept).toMatch(
+      /switch \(BundledServer\.nativeFileAction\(url\.getPath\(\), isLocalHost\(url\), bundled != null,\s*isDocumentRequest\(request\)\)\) \{\s*case REFUSE:\s*return forbidden\(\);/,
+    );
+    const override = client.slice(client.indexOf("public boolean shouldOverrideUrlLoading("));
+    expect(override).toContain(
+      "if (isLocalHost(url) && BundledServer.isNativeFilePath(url.getPath())) return true;",
+    );
+    expect(override).not.toContain(
+      "bundled != null && isLocal(url) && BundledServer.isNativeFilePath",
+    );
+  });
+
+  test("Android deep links navigate only once the shell is hardened (sst-gths review)", () => {
+    const activity = read("android/app/src/main/java/org/jeswr/suite/MainActivity.java");
+    const load = activity.slice(
+      activity.indexOf("protected void load()"),
+      activity.indexOf("/** Reopening the task from Recents"),
+    );
+    // ready is the last statement of load(), after the hardened first load.
+    expect(load).toMatch(
+      /webView\.loadUrl\(start != null \? start : bridge\.getAppUrl\(\)\);\s*ready = true;\s*\}\s*$/,
+    );
+    expect(load.match(/ready = true/g)).toHaveLength(1);
+    expect(load).toContain(
+      "restored || launchedFromHistory(getIntent()) ? null : deepLink(getIntent())",
+    );
+    expect(activity).toContain("Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY");
+    expect(activity).toMatch(
+      /super\.onNewIntent\(intent\);\s*if \(!ready \|\| bridge == null \|\| bridge\.getWebView\(\) == null\) return;/,
     );
   });
 
