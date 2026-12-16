@@ -345,13 +345,19 @@ capture at most once per 30 minutes. Failed saves retain their safety snapshot f
 Automatic capture failures allow the save to continue and retry capture on the next save;
 baseline conflicts still stop the save. After a captured version is acknowledged and the
 save has finished, cleanup runs in the background and conditionally deletes older automatic
-versions, keeping the newest 50; the version the same save just captured is never deleted,
-even when a skewed device clock dates it oldest. Naming a
-version protects it from cleanup. The account's own history lists every sidecar (six reads at
-a time), so a named version never drops out however many versions exist, and copies up to
-256 MiB (the largest workbook Sheets accepts), so a workbook over 32 MiB still gets versions
-and can be restored. Another pod's view-only history lists the newest 500 sidecars by name and
-reads snapshots up to 32 MiB (sst-sdmh). Interrupted uploads or cleanup may leave unlisted JSON
+versions, keeping the newest 50 or, when fewer, the newest that fit in 512 MiB (each sidecar
+records its snapshot's size; an older sidecar without one is sized by a HEAD); the version the
+same save just captured is never deleted, even when a skewed device clock dates it oldest.
+Naming a version protects it from cleanup and keeps it out of the budget. The account's own
+history lists the newest 5,000 sidecars by name (six reads at a time), so a named version
+drops out only past that, and copies up to 64 MiB, so a workbook over 32 MiB still gets
+versions and can be restored. The cap is lower than the largest workbook Sheets accepts on
+purpose: Editors of a shared workbook can write under `versions/` and a sidecar's author is
+only a claim, so snapshots this account authored cannot be told apart from others, and one
+cap bounds both a capture's transient memory and each copy (review M6, security L5). A larger
+workbook gets no versions. A capture decodes the body as it streams and validates the parsed
+snapshot without serialising it again. Another pod's view-only history lists the newest 500
+sidecars by name and reads snapshots up to 32 MiB (sst-sdmh). Interrupted uploads or cleanup may leave unlisted JSON
 files; cleanup is best effort and never fails a published workbook save. Each cleanup also
 removes up to twenty such orphans: a file named as a capture names its snapshot, with no
 sidecar in the listing or on a second look, whose name and `Last-Modified` are both at least

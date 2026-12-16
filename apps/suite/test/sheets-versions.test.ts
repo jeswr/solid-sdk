@@ -840,4 +840,95 @@ describe("workbook save hooks", () => {
     });
     await expect(shared.load(required(valid).url)).rejects.toThrow("exceeds");
   });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("captures an own workbook over 32 MiB and records its size; over 64 MiB gets no version (review M6, security L5)", async () => {
+    const h = await fixture();
+    const workbook = `${h.book.container}workbook.json`;
+    let declared = String(40 * 1024 * 1024);
+    h.setHook(async (call) => {
+      if (call.url !== workbook || call.method !== "GET") return;
+      const real = await h.pod.fetch(workbook, {});
+      const headers = new Headers(real.headers);
+      headers.set("content-length", declared);
+      return new Response(await real.text(), { headers });
+    });
+    await h.history.capture("Large");
+    const [large] = await h.history.list();
+    const body = JSON.stringify(h.book.snapshot);
+    expect(large).toMatchObject({ name: "Large", bytes: new TextEncoder().encode(body).length });
+    expect(await h.history.load(required(large).url)).toEqual(h.book.snapshot);
+    // Over the own cap: refused before the body is read, and nothing is written.
+    declared = String(64 * 1024 * 1024 + 1);
+    await expect(h.history.capture("Too large")).rejects.toThrow("exceeds");
+    expect(await h.history.list()).toHaveLength(1);
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("lists at most the newest 5,000 sidecars of the account's own history (security L5)", async () => {
+    const h = await fixture();
+    const members = Array.from({ length: 5010 }, (_, i) => ({
+      url: `${h.root}${String(10000 + i)}-a.meta.json`,
+      container: false,
+    }));
+    h.setHook((call) => {
+      if (call.url === h.root) return listing(h.root, members);
+      return new Response("{}", { status: 404 });
+    });
+    h.calls.length = 0;
+    expect(await h.history.list()).toEqual([]);
+    const fetched = h.calls.filter((call) => call.url.endsWith(".meta.json"));
+    expect(fetched).toHaveLength(5000);
+    expect(fetched[0]?.url).toBe(`${h.root}15009-a.meta.json`);
+    expect(fetched.some((call) => call.url === `${h.root}10009-a.meta.json`)).toBe(false);
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("prunes automatic versions past a 512 MiB budget as well as past fifty (review M6)", async () => {
+    const h = await fixture();
+    await h.history.capture("Named");
+    for (let i = 0; i < 10; i++) {
+      h.setDate(new Date(NOW.getTime() + i * 1000));
+      (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    }
+    const automatic = (await h.history.list()).filter((version) => !version.name);
+    expect(automatic).toHaveLength(10);
+    const MiB = 1024 * 1024;
+    const unsized = required(automatic[2]).url;
+    const unreadable = required(automatic[3]).url;
+    const unknown = required(automatic[0]).url;
+    h.setHook(async (call) => {
+      const real = await h.pod.fetch(call.url, call.init);
+      if (call.method === "GET" && call.url.endsWith(".meta.json")) {
+        const metadata = JSON.parse(await real.text());
+        // Old sidecars carry no size; the named version's size never counts.
+        if ([unsized, unreadable, unknown].includes(call.url)) delete metadata.bytes;
+        else if (!metadata.name) metadata.bytes = 100 * MiB;
+        return new Response(JSON.stringify(metadata), { headers: real.headers });
+      }
+      if (call.method === "HEAD" && call.url === unsized.replace(".meta.json", ".json")) {
+        const headers = new Headers(real.headers);
+        headers.set("content-length", String(100 * MiB));
+        return new Response(null, { headers });
+      }
+      if (call.method === "HEAD" && call.url === unknown.replace(".meta.json", ".json")) {
+        const headers = new Headers(real.headers);
+        headers.set("content-length", "unknown");
+        return new Response(null, { headers });
+      }
+      if (call.method === "HEAD" && call.url === unreadable.replace(".meta.json", ".json"))
+        return new Response(null, { status: 500 });
+      return real;
+    });
+    // The newest (protected, no usable length) counts 0, then 100 + 100 (by HEAD) +
+    // 0 (unreadable) + 100 + 100 + 100 fit in 512 MiB; the eighth would not, so it and the
+    // two older ones go.
+    await h.history.prune();
+    h.setHook(() => undefined);
+    const left = await h.history.list();
+    expect(left.filter((version) => version.name)).toHaveLength(1);
+    expect(left.filter((version) => !version.name).map((version) => version.url)).toEqual(
+      automatic.slice(0, 7).map((version) => version.url),
+    );
+  });
 });
