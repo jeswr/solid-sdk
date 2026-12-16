@@ -215,12 +215,20 @@ export interface StorageClient {
       signal?: AbortSignal;
       /** Additional HTTP headers; Accept, Range and If-None-Match remain option-controlled. */
       headers?: RequestInit["headers"];
+      /** Revalidate HTTP cache entries before use (`cache: 'no-cache'`). */
+      revalidate?: boolean;
     },
   ): Promise<ReadResult>;
   /** Read and parse RDF with a 16 MiB default body cap. Throws 'not-rdf' for non-RDF. */
   readRdf(
     url: string,
-    opts?: { ifNoneMatch?: string; signal?: AbortSignal; maxBytes?: number },
+    opts?: {
+      ifNoneMatch?: string;
+      signal?: AbortSignal;
+      maxBytes?: number;
+      /** Revalidate HTTP cache entries before use (`cache: 'no-cache'`). */
+      revalidate?: boolean;
+    },
   ): Promise<RdfReadResult>;
   write(url: string, body: Body, opts: WriteOptions): Promise<WriteResult>;
   /** Write Turtle (default) or expanded, context-free JSON-LD with rdf-serialize. `ifMatch` mandatory. */

@@ -128,6 +128,8 @@ export const SECURING_INTERRUPTED =
   "These files were added by someone else while this folder was being secured, so they can't be kept. Remove them to continue";
 export const UNVERIFIED_UNREADABLE =
   "A file in this folder can't be read, so it can't be kept. Remove it to continue";
+export const UNVERIFIED_UNVERSIONED =
+  "A file in this folder has no exact version from your pod, so it can't be kept. Remove it to continue";
 export const UNVERIFIED_CHANGED =
   "This folder's files are not the ones you were shown, so they can't be kept. Review them again, or remove them to continue";
 export const GROUP_UNSAFE =
@@ -322,10 +324,13 @@ export class GroupDirectory {
       throw error;
     }
   }
-  /** Direct entries that are not access or metadata documents. */
+  /**
+   * Direct entries that are not access or metadata documents. Always revalidated: securing,
+   * discarding and keeping decide on this listing, so it must not come from the HTTP cache.
+   */
   private async entries(url: string) {
     const found: string[] = [];
-    for await (const entry of this.session.storage.listAll(url))
+    for await (const entry of this.session.storage.listAll(url, { revalidate: true }))
       if (!auxiliary(entry.url)) found.push(entry.url);
     return found;
   }
@@ -445,14 +450,21 @@ export class GroupDirectory {
    * What an unverified document says, for the owner's decision only: read with the same parsers
    * as the readers, but nothing is trusted, granted or written because of it.
    */
-  private async preview(kind: GroupFolder, url: string): Promise<UnverifiedContent> {
+  private async preview(
+    kind: GroupFolder,
+    url: string,
+    revalidate = false,
+  ): Promise<UnverifiedContent> {
     const { url: folder, verdict } = this.folder(kind);
     // A document whose access can't be read (one that shuts the owner out, say) never inherits.
     const inherits = await this.inherits(url, folder, verdict).catch(() => false);
     let etag: string | null = null;
     try {
       if (kind === "settings") {
-        const read = await this.session.storage.read(url, { maxBytes: SETTINGS_MAX_BYTES });
+        const read = await this.session.storage.read(url, {
+          maxBytes: SETTINGS_MAX_BYTES,
+          revalidate,
+        });
         etag = read.etag;
         const data = parseSettings(await read.text());
         return {
@@ -464,7 +476,7 @@ export class GroupDirectory {
           spaces: settingsSpaces(data.spaces),
         };
       }
-      const read = await this.session.storage.readRdf(url);
+      const read = await this.session.storage.readRdf(url, { revalidate });
       etag = read.etag;
       const data = parseGroup(url, read.dataset);
       if (data)
@@ -567,9 +579,12 @@ export class GroupDirectory {
         if (current.length !== shown.length || current.some((entry, i) => entry !== shown[i]))
           throw new Error(UNVERIFIED_CHANGED);
         for (const entry of current) {
-          const content = await this.preview(kind, entry);
+          // Revalidated: a cached copy would repeat the shown ETag after a replacement.
+          const content = await this.preview(kind, entry, true);
           if (!content.inherits) throw new Error(unsafe);
           if (content.kind === "unreadable") throw new Error(UNVERIFIED_UNREADABLE);
+          // A weak ETag does not identify exact bytes, so it cannot bind what the owner saw.
+          if (content.etag?.startsWith("W/")) throw new Error(UNVERIFIED_UNVERSIONED);
           const shownVersion = versions && Object.hasOwn(versions, entry) ? versions[entry] : null;
           if (!content.etag || content.etag !== shownVersion) throw new Error(UNVERIFIED_CHANGED);
         }

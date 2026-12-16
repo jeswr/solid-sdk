@@ -22,7 +22,8 @@ readable documents first, past failures (SECURING_RACE); a survivor withholds th
 *_UNVERIFIED and let the owner choose verifyFolder(folder, "keep" | "discard") (unverified()).
 Keep passes the previewed documents and their preview ETags (verifyFolder(folder, "keep",
 documents, versions)) and is refused (UNVERIFIED_CHANGED) unless the folder still holds exactly
-them, at most PREVIEW_LIMIT, each at its previewed version.
+them, at most PREVIEW_LIMIT, each at its previewed version. The keep pass lists and reads with
+revalidate (never from the HTTP cache) and refuses weak ETags (UNVERIFIED_UNVERSIONED).
 Exception: securing an unsafe folder marks it (setGrants securing, isSecuring) in the same rewrite
 until the seal; a still-marked folder is planted, never kept (SECURING_INTERRUPTED), and its
 readable documents go on the next pass (other leftovers stay: the owner may have added them).
