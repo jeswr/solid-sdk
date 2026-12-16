@@ -127,7 +127,12 @@ export function parseProbeHeaders(
   }
   for (const link of parseLinkHeaders(fields.get("link") ?? [], result.url)) {
     if (link.context !== result.url) continue;
-    if (link.rel.includes("acl")) result.aclLink ??= link.target;
+    if (link.rel.includes("acl")) {
+      // Several distinct ACL targets leave no single document to classify: fail closed.
+      if (result.aclLink !== undefined && result.aclLink !== link.target)
+        result.aclLinkType = "unverified";
+      result.aclLink ??= link.target;
+    }
     if (link.rel.includes(ACP.accessControl.toLowerCase())) result.acpLink ??= link.target;
   }
   return result;

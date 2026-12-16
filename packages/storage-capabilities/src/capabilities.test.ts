@@ -41,6 +41,7 @@ describe("capabilities() over the ADR-002 fixtures", () => {
       "HEAD https://css.example/alice/",
       "GET https://css.example/.well-known/solid",
       "OPTIONS https://css.example/alice/",
+      "HEAD https://css.example/alice/.acl",
     ]);
     // Description and probe are cached together: a sibling needs no network.
     fetch.calls.length = 0;
