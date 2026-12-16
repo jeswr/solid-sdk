@@ -2,13 +2,14 @@
 "use client";
 /**
  * 06-tasks §6 `liveUpdates`: watch the open project and every own shared project, reloading the
- * changed task lists in place. Off when `SUITE_TEST_CAPS.liveUpdates` is false (the background
- * poll then carries collaborators' edits) and for the demo pod, whose own change feed already
- * reaches `session.subscribe`.
+ * changed task lists in place. Opt-in, like the shell's notification provider: on only when
+ * `SUITE_TEST_CAPS.liveUpdates` is `true` (otherwise the background poll carries collaborators'
+ * edits), and never for the demo pod, whose own change feed already reaches `session.subscribe`.
+ * Watches are kept per project, so a project whose topics change restarts alone.
  */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useSuiteEnvironment } from "@/shell/environment";
-import { liveKey, liveProjects, watchLiveProjects } from "../lib/share/live";
+import { createLiveWatcher, type LiveWatcher, liveKey, liveProjects } from "../lib/share/live";
 import { useTasks } from "./tasks-context";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -17,32 +18,48 @@ export function useLiveUpdates(open: string | undefined) {
   const tasks = useTasks();
   const caps = useSuiteEnvironment().SUITE_TEST_CAPS;
   const session = tasks.groupSession;
-  const enabled = caps.liveUpdates !== false && session !== undefined && session.mode !== "demo";
+  const enabled = caps.liveUpdates === true && session !== undefined && session.mode !== "demo";
   const projects = useMemo(
     () =>
       enabled && session
-        ? liveProjects(tasks.projects, tasks.tasks, {
+        ? liveProjects(tasks.projects, {
             storageUrl: session.storageUrl,
             webId: session.webId,
             open,
           })
         : [],
-    [enabled, session, tasks.projects, tasks.tasks, open],
+    [enabled, session, tasks.projects, open],
   );
   const key = liveKey(projects);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: The key captures every watched topic; a new project array with the same topics keeps the subscriptions.
+  const latest = useRef(tasks.projects);
+  latest.current = tasks.projects;
+  const watcher = useRef<LiveWatcher | undefined>(undefined);
+  // One watcher per account session; it outlives renders and is replaced on account switch.
   useEffect(() => {
-    if (!session || !projects.length) return;
-    return watchLiveProjects({
-      projects,
+    if (!enabled || !session) return;
+    const active = () => session.active?.() !== false;
+    const live = createLiveWatcher({
       storageUrl: session.storageUrl,
       fetch: session.fetch,
       // Development pods on loopback HTTP; production storage is always HTTPS.
       allowInsecureLoopback:
         process.env.NODE_ENV !== "production" && LOOPBACK.has(new URL(session.storageUrl).hostname),
       onChange: (urls) => {
-        if (session.active?.() !== false) void tasks.cache.invalidate(urls);
+        if (active()) void tasks.cache.invalidate(urls);
+      },
+      onReconcile: (url) => {
+        const project = latest.current.find((item) => item.url === url);
+        if (project && active()) void tasks.cache.loadTasks(project, true);
       },
     });
-  }, [key, session, tasks.cache]);
+    watcher.current = live;
+    return () => {
+      watcher.current = undefined;
+      live.stop();
+    };
+  }, [enabled, session, tasks.cache]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The key captures every watched topic; a new project array with the same topics keeps the subscriptions.
+  useEffect(() => {
+    watcher.current?.update(projects);
+  }, [key, enabled, session, tasks.cache]);
 }

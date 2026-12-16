@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   tasks: undefined as unknown,
-  caps: {} as { liveUpdates?: boolean },
-  watch: vi.fn(),
+  caps: { liveUpdates: true } as { liveUpdates?: boolean },
+  create: vi.fn(),
 }));
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({ useTasks: () => mocks.tasks }));
 vi.mock("@/shell/environment", () => ({
@@ -15,7 +15,7 @@ vi.mock("@/shell/environment", () => ({
 }));
 vi.mock("../../src/apps/tasks/lib/share/live", async (original) => ({
   ...(await original<typeof import("../../src/apps/tasks/lib/share/live")>()),
-  watchLiveProjects: mocks.watch,
+  createLiveWatcher: mocks.create,
 }));
 
 const { useLiveUpdates } = await import("../../src/apps/tasks/state/live-updates");
@@ -33,18 +33,19 @@ function Probe({ open }: { open?: string }) {
 }
 function setup(mode: "solid" | "demo", active = true) {
   const invalidate = vi.fn(async () => {});
+  const loadTasks = vi.fn(async () => {});
   const session = { mode, storageUrl, webId, fetch: vi.fn(), active: () => active };
   mocks.tasks = {
     groupSession: session,
     projects: [project],
     tasks: {},
-    cache: { invalidate },
+    cache: { invalidate, loadTasks },
   };
-  return { invalidate, session };
+  return { invalidate, loadTasks, session };
 }
 afterEach(() => {
-  mocks.watch.mockReset();
-  mocks.caps = {};
+  mocks.create.mockReset();
+  mocks.caps = { liveUpdates: true };
   document.body.replaceChildren();
 });
 async function render(open?: string) {
@@ -53,45 +54,69 @@ async function render(open?: string) {
   return root;
 }
 
+function watcher() {
+  const live = { update: vi.fn(), stop: vi.fn() };
+  mocks.create.mockReturnValue(live);
+  return live;
+}
+
 describe("useLiveUpdates", () => {
   it("watches the open own project and reloads changed lists for the live account", async () => {
-    const stop = vi.fn();
-    mocks.watch.mockReturnValue(stop);
-    const { invalidate, session } = setup("solid");
+    const live = watcher();
+    const { invalidate, loadTasks, session } = setup("solid");
     const root = await render(project.url);
-    expect(mocks.watch).toHaveBeenCalledOnce();
-    const options = mocks.watch.mock.calls[0]?.[0];
+    expect(mocks.create).toHaveBeenCalledOnce();
+    const options = mocks.create.mock.calls[0]?.[0];
     expect(options).toMatchObject({
       storageUrl,
       fetch: session.fetch,
       allowInsecureLoopback: true,
-      projects: [{ url: project.url, topics: [project.url, project.tracker.stateStore] }],
     });
+    expect(live.update).toHaveBeenLastCalledWith([
+      { url: project.url, topics: [project.url, project.tracker.stateStore] },
+    ]);
     options.onChange([project.url]);
     expect(invalidate).toHaveBeenCalledWith([project.url]);
+    options.onReconcile(project.url);
+    expect(loadTasks).toHaveBeenCalledExactlyOnceWith(project, true);
+    options.onReconcile("https://elsewhere.example/gone.ttl");
+    expect(loadTasks).toHaveBeenCalledOnce();
+    // The same topics on a later render keep the watcher and its watches.
+    await act(async () => root.render(createElement(Probe, { open: project.url })));
+    expect(mocks.create).toHaveBeenCalledOnce();
     await act(async () => root.unmount());
-    expect(stop).toHaveBeenCalledOnce();
+    expect(live.stop).toHaveBeenCalledOnce();
   });
 
   it("ignores changes once the account is no longer active", async () => {
-    mocks.watch.mockReturnValue(() => {});
-    const { invalidate } = setup("solid", false);
+    watcher();
+    const { invalidate, loadTasks } = setup("solid", false);
     await render(project.url);
-    mocks.watch.mock.calls[0]?.[0].onChange([project.url]);
+    const options = mocks.create.mock.calls[0]?.[0];
+    options.onChange([project.url]);
+    options.onReconcile(project.url);
     expect(invalidate).not.toHaveBeenCalled();
+    expect(loadTasks).not.toHaveBeenCalled();
   });
 
-  it("stays off without live updates, for the demo pod and with nothing to watch", async () => {
-    mocks.caps = { liveUpdates: false };
+  it("is opt-in and stays off for the demo pod", async () => {
+    mocks.caps = {};
     setup("solid");
     await render(project.url);
-    mocks.caps = {};
+    mocks.caps = { liveUpdates: false };
+    await render(project.url);
+    mocks.caps = { liveUpdates: true };
     setup("demo");
     await render(project.url);
-    setup("solid");
-    await render();
     mocks.tasks = { ...(mocks.tasks as object), groupSession: undefined };
     await render(project.url);
-    expect(mocks.watch).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("watches nothing when no project qualifies", async () => {
+    const live = watcher();
+    setup("solid");
+    await render();
+    expect(live.update).toHaveBeenLastCalledWith([]);
   });
 });

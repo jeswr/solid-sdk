@@ -3,11 +3,11 @@ import type { InvalidationWatch, WatchInvalidationsOptions } from "@jeswr/pod-no
 import { describe, expect, it, vi } from "vitest";
 import type { StoredProject } from "../../src/apps/tasks/lib/model/store";
 import {
+  createLiveWatcher,
   LIVE_BATCH_MS,
-  LIVE_TASK_LIMIT,
   liveKey,
   liveProjects,
-  watchLiveProjects,
+  sameOrigin,
 } from "../../src/apps/tasks/lib/share/live";
 
 const storageUrl = "https://alice.example/";
@@ -31,7 +31,7 @@ function project(
 }
 
 describe("Tasks live update topics", () => {
-  it("watches the open project and own shared projects, never other people's pods", () => {
+  it("watches the tracker and folder of the open project and own shared projects only", () => {
     const open = project("open");
     const shared = project("shared", { members: [webId, bob] });
     const solo = project("solo");
@@ -42,33 +42,24 @@ describe("Tasks live update topics", () => {
       folder: "https://bob.example/folder/",
     });
     const unfiled = project("unfiled", { members: [webId, bob], folder: null });
-    const items = Array.from({ length: LIVE_TASK_LIMIT + 2 }, (_, index) => ({
-      url: `${shared.tracker.stateStore}${String(index).padStart(3, "0")}.ttl`,
-    }));
-    const result = liveProjects(
-      [open, shared, solo, archived, foreign, escaped, unfiled],
-      {
-        [shared.url]: {
-          items: [
-            ...items.reverse(),
-            { url: "https://bob.example/elsewhere.ttl" },
-            { url: `${storageUrl}tasks/projects/other/x.ttl` },
-          ],
-        },
-      },
-      { storageUrl, webId, open: open.url },
-    );
-    expect(result.map((entry) => entry.url)).toEqual([open.url, shared.url]);
-    expect(result[0]?.topics).toEqual([open.url, open.tracker.stateStore]);
-    const topics = result[1]?.topics ?? [];
-    expect(topics.slice(0, 3)).toEqual([
-      shared.url,
-      shared.tracker.stateStore,
-      `${shared.tracker.stateStore}000.ttl`,
+    const result = liveProjects([open, shared, solo, archived, foreign, escaped, unfiled], {
+      storageUrl,
+      webId,
+      open: open.url,
+    });
+    expect(result).toEqual([
+      { url: open.url, topics: [open.url, open.tracker.stateStore] },
+      { url: shared.url, topics: [shared.url, shared.tracker.stateStore] },
     ]);
-    expect(topics).toHaveLength(LIVE_TASK_LIMIT + 2);
     expect(liveKey(result)).toBe(JSON.stringify(result.map((entry) => [entry.url, entry.topics])));
-    expect(liveProjects([solo], {}, { storageUrl, webId })).toEqual([]);
+    expect(liveProjects([solo], { storageUrl, webId })).toEqual([]);
+  });
+
+  it("compares origins and refuses what is not a URL", () => {
+    const pod = "https://pods.example/alice/";
+    expect(sameOrigin(pod, "https://pods.example/.well-known/solid")).toBe(true);
+    expect(sameOrigin(pod, "https://pods.example.evil/alice/")).toBe(false);
+    expect(sameOrigin(pod, "not a url")).toBe(false);
   });
 });
 
@@ -84,93 +75,129 @@ function fakeWatch(closeFails = false) {
   return { watches, watch };
 }
 
+const a = { url: `${storageUrl}a.ttl`, topics: [`${storageUrl}a.ttl`, `${storageUrl}a/`] };
+const b = { url: `${storageUrl}b.ttl`, topics: [`${storageUrl}b.ttl`, `${storageUrl}b/`] };
+
 describe("Tasks live update watch", () => {
-  it("starts one push-only watch per project, batches changes and stops cleanly", async () => {
+  it("starts one push-only watch per project and turns the first live hint into one reload", async () => {
     vi.useFakeTimers();
     try {
       const { watches, watch } = fakeWatch();
       const onChange = vi.fn();
+      const onReconcile = vi.fn();
       const fetch = vi.fn() as unknown as typeof globalThis.fetch;
-      const stop = watchLiveProjects({
-        projects: [
-          { url: "a", topics: [`${storageUrl}a.ttl`] },
-          { url: "b", topics: [`${storageUrl}b.ttl`] },
-        ],
-        storageUrl,
-        fetch,
-        onChange,
-        watch,
-      });
+      const live = createLiveWatcher({ storageUrl, fetch, onChange, onReconcile, watch });
+      live.update([a, b]);
       expect(watches).toHaveLength(2);
       const [first, second] = watches;
       if (!first || !second) throw new Error("Expected two watches");
       expect(first.options).toMatchObject({
         fetch,
         storage: storageUrl,
-        topics: [`${storageUrl}a.ttl`],
+        topics: a.topics,
         push: true,
         pollIntervalMs: 0,
         allowInsecureLoopback: false,
       });
-      expect(first.options.scope(`${storageUrl}tasks/x.ttl`)).toBe(true);
+      expect(first.options.scope(`${storageUrl}.well-known/solid`)).toBe(true);
       expect(first.options.scope("https://bob.example/x.ttl")).toBe(false);
-      first.options.onInvalidate({ type: "Update", object: `${storageUrl}a.ttl` });
-      second.options.onInvalidate({ type: "Update", object: `${storageUrl}b.ttl` });
-      first.options.onInvalidate({ type: "Update", object: `${storageUrl}a.ttl` });
+      // First live: every topic gets an Update hint.
+      for (const topic of a.topics) first.options.onInvalidate({ type: "Update", object: topic });
+      // Hints outside the pod are dropped even when the server sends them.
+      first.options.onInvalidate({ type: "Update", object: "https://bob.example/x.ttl" });
+      // b's first batch carries a real membership change, so it is a change, not a hint.
+      second.options.onInvalidate({ type: "Update", object: `${storageUrl}b/` });
+      second.options.onInvalidate({ type: "Add", object: `${storageUrl}b/` });
+      second.options.onInvalidate({ type: "Update", object: `${storageUrl}b/` });
       expect(onChange).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(LIVE_BATCH_MS);
-      expect(onChange).toHaveBeenCalledExactlyOnceWith([
-        `${storageUrl}a.ttl`,
-        `${storageUrl}b.ttl`,
-      ]);
-      first.options.onInvalidate({ type: "Update", object: `${storageUrl}a.ttl` });
-      stop();
-      first.options.onInvalidate({ type: "Update", object: `${storageUrl}a.ttl` });
+      expect(onReconcile).toHaveBeenCalledExactlyOnceWith(a.url);
+      expect(onChange).toHaveBeenCalledExactlyOnceWith([`${storageUrl}b/`]);
+      // Later hints are changes: a reconnect gap may hide tracker edits.
+      for (const topic of a.topics) first.options.onInvalidate({ type: "Update", object: topic });
       await vi.advanceTimersByTimeAsync(LIVE_BATCH_MS);
-      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith(a.topics);
+      expect(onReconcile).toHaveBeenCalledOnce();
+      first.options.onInvalidate({ type: "Delete", object: `${storageUrl}a/1.ttl` });
+      live.stop();
+      first.options.onInvalidate({ type: "Update", object: a.url });
+      await vi.advanceTimersByTimeAsync(LIVE_BATCH_MS);
+      expect(onChange).toHaveBeenCalledTimes(2);
       expect(first.close).toHaveBeenCalledOnce();
       expect(second.close).toHaveBeenCalledOnce();
-      // Stopping with nothing queued is harmless.
-      watchLiveProjects({ projects: [], storageUrl, fetch, onChange, watch })();
+      live.update([a]);
+      expect(watches).toHaveLength(2);
+      // Stopping with nothing watched is harmless.
+      createLiveWatcher({ storageUrl, fetch, onChange, onReconcile, watch }).stop();
     } finally {
       vi.useRealTimers();
     }
   });
 
+  it("restarts only the project whose topics changed", () => {
+    const { watches, watch } = fakeWatch();
+    const live = createLiveWatcher({
+      storageUrl,
+      fetch: vi.fn() as unknown as typeof globalThis.fetch,
+      onChange: vi.fn(),
+      onReconcile: vi.fn(),
+      watch,
+    });
+    live.update([a, b]);
+    live.update([{ ...a, topics: [...a.topics] }, b]);
+    expect(watches).toHaveLength(2);
+    const moved = { ...b, topics: [b.url, `${storageUrl}moved/`] };
+    live.update([a, moved]);
+    expect(watches).toHaveLength(3);
+    expect(watches[0]?.close).not.toHaveBeenCalled();
+    expect(watches[1]?.close).toHaveBeenCalledOnce();
+    expect(watches[2]?.options.topics).toEqual(moved.topics);
+    live.update([moved]);
+    expect(watches[0]?.close).toHaveBeenCalledOnce();
+    expect(watches[2]?.close).not.toHaveBeenCalled();
+    live.stop();
+    expect(watches[2]?.close).toHaveBeenCalledOnce();
+  });
+
   it("drops a batch whose timer fires after the watch stopped", () => {
     const { watches, watch } = fakeWatch(true);
     const onChange = vi.fn();
+    const onReconcile = vi.fn();
     let fire: (() => void) | undefined;
-    const stop = watchLiveProjects({
-      projects: [{ url: "a", topics: [`${storageUrl}a.ttl`] }],
+    const cleared: unknown[] = [];
+    const live = createLiveWatcher({
       storageUrl,
       fetch: vi.fn() as unknown as typeof globalThis.fetch,
       onChange,
+      onReconcile,
       allowInsecureLoopback: true,
       watch,
       setTimer: (callback) => {
         fire = callback;
         return 1;
       },
-      clearTimer: () => {},
+      clearTimer: (timer) => cleared.push(timer),
     });
+    live.update([a]);
     expect(watches[0]?.options.allowInsecureLoopback).toBe(true);
-    watches[0]?.options.onInvalidate({ type: "Update", object: `${storageUrl}a.ttl` });
-    stop();
+    watches[0]?.options.onInvalidate({ type: "Update", object: a.url });
+    live.stop();
+    expect(cleared).toEqual([1]);
     fire?.();
     expect(onChange).not.toHaveBeenCalled();
+    expect(onReconcile).not.toHaveBeenCalled();
   });
 
   it("uses the SDK watch and real timers by default", async () => {
-    const onChange = vi.fn();
     const fetch = vi.fn(async () => new Response(null, { status: 404 }));
-    const stop = watchLiveProjects({
-      projects: [{ url: "a", topics: [`${storageUrl}a.ttl`] }],
+    const live = createLiveWatcher({
       storageUrl,
       fetch: fetch as unknown as typeof globalThis.fetch,
-      onChange,
+      onChange: vi.fn(),
+      onReconcile: vi.fn(),
     });
+    live.update([a]);
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
-    stop();
+    live.stop();
   });
 });

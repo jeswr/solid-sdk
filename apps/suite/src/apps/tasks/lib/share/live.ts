@@ -1,14 +1,25 @@
 // AUTHORED-BY Claude Opus 5.5
 /**
  * 06-tasks §6 `liveUpdates`: push change notifications for the open project and for every own
- * project shared with other people, so a collaborator's edit updates rows in place without a
- * reload. Solid container subscriptions see only membership, so each loaded task resource is a
- * topic of its own (up to {@link LIVE_TASK_LIMIT} per project).
+ * project shared with other people, so a collaborator's new, moved or deleted task shows up
+ * without a reload. Each project watches two topics only, its tracker and its task folder: on
+ * Solid servers every topic is a subscription and a socket of its own, so watching each task
+ * resource would open one socket per task. Edits to an existing task's content reach the list
+ * through the background poll of shared projects (`TasksCache.pollShared`).
  *
- * Only projects inside the signed-in account's own storage are watched: the authenticated fetch
- * then reaches nothing but that storage's notification service. Projects on other people's pods
- * keep the background poll (`TasksCache.pollShared`), which is also the fallback when the server
- * offers no push channel, so the watch itself never polls (`pollIntervalMs: 0`).
+ * Only projects inside the signed-in account's own storage are watched, and only change hints
+ * inside that storage are passed on. The discovery and subscription requests may reach any URL
+ * on the storage's own origin: a server that hosts pods under a path (`https://host/alice/`)
+ * serves its storage description (`/.well-known/solid`) and notification endpoints
+ * (`/.notifications/…`) at the server root, outside the pod. The authenticated fetch never
+ * leaves that origin. Projects on other people's pods keep the background poll, which is also
+ * the fallback when the server offers no push channel, so the watch itself never polls
+ * (`pollIntervalMs: 0`).
+ *
+ * Watches are kept per project: a change to one project's topics restarts that project's watch
+ * only. The first batch a watch delivers is the SDK's "now live" reconcile hint for every topic;
+ * it reloads that project's task list once ({@link LiveWatcherOptions.onReconcile}) instead of
+ * running full project discovery.
  */
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import {
@@ -18,8 +29,6 @@ import {
 } from "@jeswr/pod-notifications";
 import type { StoredProject } from "../model/store";
 
-/** The most task resources one project subscribes to. */
-export const LIVE_TASK_LIMIT = 100;
 /** Changes arriving together reload each project once. */
 export const LIVE_BATCH_MS = 150;
 
@@ -28,13 +37,9 @@ export interface LiveProject {
   topics: string[];
 }
 
-/**
- * The own-storage projects to watch: the open one, plus every project with other members. Topics
- * are the tracker, its task folder and the loaded task resources, in a stable order.
- */
+/** The own-storage projects to watch: the open one, plus every project with other members. */
 export function liveProjects(
   projects: readonly StoredProject[],
-  tasks: Readonly<Record<string, { items: readonly { url: string }[] } | undefined>>,
   options: { storageUrl: string; webId: string; open?: string | undefined },
 ): LiveProject[] {
   return projects.flatMap((project) => {
@@ -48,12 +53,7 @@ export function liveProjects(
       return [];
     const shared = project.tracker.groupMembers.some((member) => member !== options.webId);
     if (!shared && project.url !== options.open) return [];
-    const items = (tasks[project.url]?.items ?? [])
-      .map((task) => task.url)
-      .filter((url) => url.startsWith(folder) && isWithinPodScope(options.storageUrl, url))
-      .sort()
-      .slice(0, LIVE_TASK_LIMIT);
-    return [{ url: project.url, topics: [project.url, folder, ...items] }];
+    return [{ url: project.url, topics: [project.url, folder] }];
   });
 }
 
@@ -62,62 +62,123 @@ export function liveKey(projects: readonly LiveProject[]): string {
   return JSON.stringify(projects.map((project) => [project.url, project.topics]));
 }
 
-export interface LiveOptions {
-  projects: readonly LiveProject[];
+/** Same origin as the storage: where a path-based server keeps discovery and channel endpoints. */
+export function sameOrigin(storageUrl: string, url: string): boolean {
+  try {
+    return new URL(url).origin === new URL(storageUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
+export interface LiveWatcherOptions {
   storageUrl: string;
   fetch: typeof globalThis.fetch;
-  /** Receives each batch of changed URLs. */
+  /** Receives each batch of changed URLs of one project. */
   onChange: (urls: string[]) => void;
+  /** A watch went live: reload this project's task list once, without project discovery. */
+  onReconcile: (projectUrl: string) => void;
   allowInsecureLoopback?: boolean;
   watch?: (options: WatchInvalidationsOptions) => InvalidationWatch;
   setTimer?: (callback: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
 }
 
-/** Start one watch per project; the returned function stops them all and drops queued changes. */
-export function watchLiveProjects({
-  projects,
+export interface LiveWatcher {
+  /** Start, keep or restart watches so exactly these projects are watched. */
+  update(projects: readonly LiveProject[]): void;
+  /** Stop every watch and drop queued changes. */
+  stop(): void;
+}
+
+interface Entry {
+  key: string;
+  handle: InvalidationWatch;
+  pending: Map<string, string>;
+  timer: unknown;
+  settled: boolean;
+  stopped: boolean;
+}
+
+/** Keep one watch per project and restart only the projects whose topics changed. */
+export function createLiveWatcher({
   storageUrl,
   fetch,
   onChange,
+  onReconcile,
   allowInsecureLoopback = false,
   watch = watchInvalidations,
   setTimer = (callback, ms) => setTimeout(callback, ms),
   clearTimer = (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
-}: LiveOptions): () => void {
+}: LiveWatcherOptions): LiveWatcher {
+  const entries = new Map<string, Entry>();
   let stopped = false;
-  let timer: unknown;
-  const pending = new Set<string>();
-  const flush = () => {
-    timer = undefined;
-    const urls = [...pending];
-    pending.clear();
-    if (!stopped && urls.length) onChange(urls);
+  const close = (entry: Entry) => {
+    entry.stopped = true;
+    entry.pending.clear();
+    if (entry.timer !== undefined) clearTimer(entry.timer);
+    entry.timer = undefined;
+    void entry.handle.close().catch(() => {});
   };
-  const handles = projects.map((project) => {
-    const handle = watch({
+  const start = (project: LiveProject, key: string): Entry => {
+    const topics = new Set(project.topics);
+    const entry = {
+      key,
+      pending: new Map<string, string>(),
+      timer: undefined as unknown,
+      settled: false,
+      stopped: false,
+    } as Entry;
+    const flush = () => {
+      entry.timer = undefined;
+      const events = [...entry.pending];
+      entry.pending.clear();
+      if (!events.length) return;
+      const first = !entry.settled;
+      entry.settled = true;
+      // The first batch is the live-transition hint for every topic, not a change.
+      if (first && events.every(([url, type]) => type === "Update" && topics.has(url)))
+        onReconcile(project.url);
+      else onChange(events.map(([url]) => url));
+    };
+    entry.handle = watch({
       fetch,
       storage: storageUrl,
       topics: project.topics,
-      scope: (url) => isWithinPodScope(storageUrl, url),
+      scope: (url) => sameOrigin(storageUrl, url),
       push: true,
       pollIntervalMs: 0,
       allowInsecureLoopback,
       onInvalidate: (event) => {
-        if (stopped) return;
-        pending.add(event.object);
-        timer ??= setTimer(flush, LIVE_BATCH_MS);
+        if (entry.stopped || !isWithinPodScope(storageUrl, event.object)) return;
+        // A membership change outranks an Update hint for the same URL.
+        if (event.type !== "Update" || !entry.pending.has(event.object))
+          entry.pending.set(event.object, event.type);
+        entry.timer ??= setTimer(flush, LIVE_BATCH_MS);
       },
     });
     // Setup failures leave the background poll in charge.
-    void handle.ready.catch(() => {});
-    return handle;
-  });
-  return () => {
-    stopped = true;
-    pending.clear();
-    if (timer !== undefined) clearTimer(timer);
-    timer = undefined;
-    for (const handle of handles) void handle.close().catch(() => {});
+    void entry.handle.ready.catch(() => {});
+    return entry;
+  };
+  return {
+    update(projects) {
+      if (stopped) return;
+      const wanted = new Map(projects.map((project) => [project.url, project]));
+      for (const [url, entry] of entries) {
+        const project = wanted.get(url);
+        if (project && liveKey([project]) === entry.key) continue;
+        close(entry);
+        entries.delete(url);
+      }
+      for (const [url, project] of wanted) {
+        if (!entries.has(url)) entries.set(url, start(project, liveKey([project])));
+      }
+    },
+    stop() {
+      stopped = true;
+      for (const entry of entries.values()) close(entry);
+      entries.clear();
+    },
   };
 }
