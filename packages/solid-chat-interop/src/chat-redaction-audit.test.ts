@@ -419,7 +419,7 @@ describe("archive repair follow-ups (sst-y39x, sst-0ruv)", () => {
     const local = "2026-10-24T13:00:00+01:00";
     const dataset = await parseRdf(pod.text(legacy), "text/turtle", { baseIRI: legacy });
     const published = [...dataset].find((q) => q.predicate.value.endsWith("#published"));
-    if (!published || published.object.termType !== "Literal") throw new Error("no published");
+    if (published?.object.termType !== "Literal") throw new Error("no published");
     dataset.delete(published);
     dataset.add(
       DataFactory.quad(

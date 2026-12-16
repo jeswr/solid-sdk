@@ -133,7 +133,10 @@ describe("solid-capture redact-archive through the CLI (sst-677e)", () => {
     const before = transport.resources.get(message);
 
     const dry = await cli(["redact-archive", "--dry-run", "--verbose"]);
-    expect(dry).toMatchObject({ code: 0, stderr: `${JSON.stringify({ conversation: 1, of: 1 })}\n` });
+    expect(dry).toMatchObject({
+      code: 0,
+      stderr: `${JSON.stringify({ conversation: 1, of: 1 })}\n`,
+    });
     expect(JSON.parse(dry.stdout)).toMatchObject({
       dryRun: true,
       conversations: 1,
