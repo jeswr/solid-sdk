@@ -353,6 +353,28 @@ describe("demo attribution", () => {
     });
   });
 
+  // Review dec16-L6 finding 2: older WebViews (iOS 16) have no URL.parse.
+  it("validates the demo agent without URL.parse", async () => {
+    const parse = Object.getOwnPropertyDescriptor(URL, "parse");
+    Reflect.deleteProperty(URL, "parse");
+    try {
+      const { writer } = setup();
+      await expect(
+        runImport({
+          adapter,
+          mode: "demo",
+          podWriter: writer,
+          demoAgent: { iri: "https://[x", label: "Sample" },
+        }),
+      ).rejects.toThrow(IntegrationSyncError);
+      await expect(
+        runImport({ adapter, mode: "demo", podWriter: writer, demoAgent: agent }),
+      ).resolves.toMatchObject({ mode: "demo" });
+    } finally {
+      if (parse) Object.defineProperty(URL, "parse", parse);
+    }
+  });
+
   it("snapshots a custom agent before awaiting Pod reads", async () => {
     const { pod, writer } = setup();
     const demoAgent = { ...agent };

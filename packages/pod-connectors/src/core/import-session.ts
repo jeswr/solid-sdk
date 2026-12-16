@@ -70,9 +70,15 @@ export function createImportSession(
   if (attribution) {
     attribution = { iri: attribution.iri, label: attribution.label };
     const iri = safeIri(attribution.iri);
-    // URL.parse, not new URL: an IRI the pattern admits may still not be a WHATWG URL
-    // (for example `https://[x`), and that must be the same typed refusal.
-    const url = iri && /^https:\/\/[^/?#]/i.test(iri) ? URL.parse(iri) : null;
+    // An IRI the pattern admits may still not be a WHATWG URL (for example `https://[x`);
+    // that must be the same typed refusal. Not URL.parse: older WebViews lack it.
+    let url: URL | undefined;
+    if (iri && /^https:\/\/[^/?#]/i.test(iri))
+      try {
+        url = new URL(iri);
+      } catch {
+        url = undefined;
+      }
     if (!url) throw new IntegrationSyncError(id, "Demo agent must use an absolute HTTPS IRI.");
     if (url.username || url.password)
       throw new IntegrationSyncError(id, "Demo agent IRI must not contain credentials.");
