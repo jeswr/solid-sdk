@@ -842,6 +842,9 @@ importers:
       '@jeswr/solid-api-auth':
         specifier: workspace:*
         version: link:../../packages/solid-api-auth
+      ioredis:
+        specifier: ^5.11.1
+        version: 5.11.1
       jose:
         specifier: ^6.2.3
         version: 6.2.14
