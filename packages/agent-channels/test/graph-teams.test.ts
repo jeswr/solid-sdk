@@ -398,7 +398,9 @@ it("bounds per-call requests, per-conversation pages and queued collections even
   expect(r.requests).toHaveLength(32);
   // Message pages count per conversation, not toward the listing scan bound.
   expect(JSON.parse(result.next)).toMatchObject({ pages: 2, scan: { [chatKey]: { pages: 32 } } });
-  r.queue.push(...Array.from({ length: 40 }, (_, i) => page([], `${base}${path}?$skiptoken=b${i}`)));
+  r.queue.push(
+    ...Array.from({ length: 40 }, (_, i) => page([], `${base}${path}?$skiptoken=b${i}`)),
+  );
   const capped = await r.binding.ingest.list(account, result.next, bounds);
   expect(r.requests).toHaveLength(64);
   // The unread remainder is refused as one explicit gap, and the conversation completes.

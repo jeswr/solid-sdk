@@ -144,7 +144,7 @@ optional read-only X binding are implemented; see their sections below.
 
 | Binding | Ingest | Send | Carriage |
 | --- | --- | --- | --- |
-| `graph-teams` | Per-chat messages and joined-team channel messages | Existing pinned chats | `teams-card/0.1` |
+| `graph-teams` | Per-chat messages and joined-team channel messages, incremental from per-conversation watermarks (one-page first-run baseline) | Existing pinned chats | `teams-card/0.1` |
 | A2A (`./a2a/send`) | None (the daemon's cloud listener receives A2A) | Operator-pinned peer endpoints | `a2a-data-part/1.0` |
 | MCP (`./mcp/send`) | None | One operator-pinned remote tool server per binding | `mcp-tool/2026-07-28` |
 
@@ -382,21 +382,58 @@ and Graph-only `ORIGINS` (A-025 / sst-688). It traverses `/me/chats` →
 `ChannelMessage.Read.All`; channel access can require tenant administrator consent.
 Send grants use `ChatMessage.Send`. OAuth and tenant consent stay with the host.
 
-Account-scoped cursors retain queued collections and pending messages across
-restarts. Each call reads at most 32 collection pages, each scan at most 512 pages,
-with at most 512 queued collections or pending items. Pages and cursors cap at
+Account-scoped cursors retain queued collections, pending messages and a
+per-conversation watermark (the newest `lastModifiedDateTime` seen, as a millisecond
+UTC ISO instant) across restarts. Every chat or channel still gets one request per
+poll, but polls are incremental:
+
+- Message collections are read newest-first with `$top=50`. Chats send
+  `$orderby=lastModifiedDateTime desc` and, once a watermark exists,
+  `$filter=lastModifiedDateTime gt <watermark>`. Channel messages support neither, so
+  channel paging stops at the first row at or below the watermark. In both, rows at or
+  below the watermark are dropped locally, whatever the server returns. Channel stopping
+  assumes Graph returns root posts newest-first.
+- A conversation with no watermark (first run, or evicted, below) is read as one page
+  only: the newest 50 rows are delivered and become the baseline. Older history is not
+  read, matching the descriptor's `historyWindow: "PT0S"`.
+- A watermark is committed only after the conversation's remaining continuation jobs and
+  pending items have drained in a returned cursor, so a crash before the host saves the
+  cursor replays rather than skips. Watermarks never move backwards.
+- At most 512 watermarks are kept. Beyond that the least recently modified conversation
+  is evicted and re-baselined from one page on its next read (its newest page may be
+  delivered again; consumers deduplicate stable IDs). Accounts with more than 512 active
+  conversations therefore lose the "never skip" property for the evicted ones when more
+  than 50 messages arrive between polls.
+- One conversation reads at most 64 message pages (3,200 rows) per scan. If more remain
+  above the watermark, reading stops and the cursor carries one explicit
+  `bounds-exceeded` refusal with ID `<conversation>:gap:<watermark>` and a digest of the
+  conversation, watermark and skipped continuation; the watermark then advances to the
+  newest row read. Gaps are never skipped silently.
+
+Each call reads at most 32 collection pages and then yields its cursor, so an account of
+any size completes over several calls. Listing pages (`/me/chats`, `/me/joinedTeams`,
+`/teams/{id}/channels`) count toward a scan bound of 512; reaching it means a listing
+cycle that makes no progress, and the call refuses with `Teams scan exceeds page bound`.
+At most 512 queued collections or pending items are kept; message pages carry at most
+256 rows. Pages and cursors cap at
 1 MiB; individual messages, cards and complete local send wires cap at 64 KiB,
 with the shared depth/node/array limits. The cursor retains oversized messages as
 `bounds-exceeded` refusals with the ID and digest. Pending refusals count toward the
 caller item bound. A valid-sized message that cannot fit the caller byte bound
-alone refuses the call. Completed scans
-restart on the next poll; consumers deduplicate stable IDs. This snapshot poller
-does not provide delta synchronization or fetch channel reply collections.
+alone refuses the call. Completed scans restart on the next poll with the committed
+watermarks. Cursors saved before watermarks existed are accepted and resume with no
+watermark. Edited messages reappear with their stable ID when their
+`lastModifiedDateTime` passes the watermark. This poller does not use Graph delta
+queries or fetch channel reply collections.
 
 Continuation links must retain the current collection path on
 `https://graph.microsoft.com/v1.0`; credentials, fragments, unrelated query keys,
-duplicate query keys and immediate repeated links refuse. The scan bound also
-stops longer pagination cycles. Redirects are refused and tokens go only to Graph.
+duplicate query keys and immediate repeated links refuse. Query keys are limited to
+`$top`, `$skip`, `$skiptoken`, `$orderby` and `$filter`; the last two are accepted only
+on chat message collections and only as exactly `lastModifiedDateTime desc` and
+`lastModifiedDateTime gt <millisecond UTC instant>`, in saved cursors and provider links
+alike. A continuation may drop them but never change them. The per-conversation page
+bound stops longer pagination cycles. Redirects are refused and tokens go only to Graph.
 Read HTTP 429/503 responses with a valid `Retry-After` use at most three retries
 and 30 seconds of cumulative delay and elapsed time per collection request.
 Both seconds and HTTP dates are accepted; excessive or invalid delays stop retries.

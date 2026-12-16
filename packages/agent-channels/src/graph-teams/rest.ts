@@ -49,7 +49,7 @@ export function modified(value: unknown): number | undefined {
   )
     return undefined;
   const ms = Date.parse(value);
-  return Number.isFinite(ms) && WATERMARK.test(new Date(ms).toISOString()) ? ms : undefined;
+  return Number.isFinite(ms) ? ms : undefined;
 }
 const CHAT_MESSAGES = /^\/v1\.0\/me\/chats\/[^/]+\/messages$/;
 /** `$orderby`/`$filter` exist only on chat messages, and only in these exact forms. */
