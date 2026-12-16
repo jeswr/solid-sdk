@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5 (sst-688 watermark cursor)
 import { digestBytes } from "@jeswr/agent-model";
 import type { ChannelBinding, InboundRefusal } from "./binding.js";
 import type { InboundRawMessage } from "./channel.js";
@@ -15,9 +16,11 @@ import {
   graphTeamsRest,
   id,
   json,
+  modified,
   nextLink,
   PAGE_LIMITS,
   responseJson,
+  watermark,
 } from "./graph-teams/rest.js";
 import { htmlToText } from "./html.js";
 import type { OriginFetchOptions } from "./origins.js";
@@ -29,27 +32,64 @@ export interface GraphTeamsReaderOptions extends GraphTeamsTiming {
   readonly tokens: TokenProvider;
   readonly transport?: OriginFetchOptions;
 }
+/** Rows requested per message page; Graph's maximum for both message collections. */
+const MESSAGE_TOP = 50;
+/** Message pages read for one conversation in one scan before the rest is refused as a gap. */
+export const CONVERSATION_PAGES = 64;
+/** Conversations with a saved watermark; the least recently modified is evicted beyond this. */
+export const WATERMARK_LIMIT = 512;
+const MESSAGE_ROWS = 256;
+interface Progress {
+  pages: number;
+  mark?: string;
+}
 interface State {
   account: string;
   jobs: string[];
   pending: (InboundRawMessage | InboundRefusal)[];
+  /** Listing pages (chats, teams, channels) read in this scan. */
   pages: number;
+  /** Committed per-conversation `lastModifiedDateTime` watermarks. */
+  seen: Map<string, string>;
+  /** Conversations traversed in this scan whose watermark is not yet committed. */
+  scan: Map<string, Progress>;
 }
-const initial = (account: string): State => ({
+const initial = (account: string, seen = new Map<string, string>()): State => ({
   account,
   jobs: [`${BASE}/me/chats`, `${BASE}/me/joinedTeams`],
   pending: [],
   pages: 0,
+  seen,
+  scan: new Map(),
 });
 function pendingMessage(id: string, raw: string): State["pending"][number] {
   if (Buffer.byteLength(raw) > TEAMS_CARD.maxBytes)
     return { id, digest: digestBytes(raw), reason: "bounds-exceeded" };
   return { id, raw };
 }
+function serialize(state: State): string {
+  return JSON.stringify({
+    account: state.account,
+    jobs: state.jobs,
+    pending: state.pending,
+    pages: state.pages,
+    seen: Object.fromEntries(state.seen),
+    scan: Object.fromEntries(state.scan),
+  });
+}
+function entries(value: unknown): [string, unknown][] {
+  const map = Object.entries(record(value));
+  if (map.length > WATERMARK_LIMIT) throw new ChannelParseError("invalid Teams account cursor");
+  for (const [key] of map) conversationKey(key);
+  return map;
+}
 function saved(cursor: string, account: string): State {
   const value = json(cursor, CURSOR_LIMITS);
+  const keys = Object.keys(value).sort().join();
+  // Cursors saved before watermarks existed resume with no watermark (a one-page baseline).
+  const legacy = keys === "account,jobs,pages,pending";
   if (
-    Object.keys(value).sort().join() !== "account,jobs,pages,pending" ||
+    (!legacy && keys !== "account,jobs,pages,pending,scan,seen") ||
     value.account !== account ||
     !Array.isArray(value.jobs) ||
     value.jobs.length > 512 ||
@@ -61,7 +101,7 @@ function saved(cursor: string, account: string): State {
   )
     throw new ChannelParseError("invalid Teams account cursor");
   value.jobs.forEach(collection);
-  value.pending = value.pending.map((item) => {
+  const pending = value.pending.map((item) => {
     const row = record(item);
     if (typeof row.id === "string") {
       if (typeof row.raw === "string") {
@@ -73,11 +113,88 @@ function saved(cursor: string, account: string): State {
         typeof row.digest === "string" &&
         /^sha-256:[a-f0-9]{64}$/.test(row.digest)
       )
-        return { id: row.id, digest: row.digest, reason: row.reason };
+        return { id: row.id, digest: row.digest, reason: row.reason } as InboundRefusal;
     }
     throw new ChannelParseError("invalid Teams pending item");
   });
-  return value as unknown as State;
+  const seen = new Map<string, string>();
+  const scan = new Map<string, Progress>();
+  if (!legacy) {
+    for (const [key, mark] of entries(value.seen)) seen.set(key, watermark(mark));
+    for (const [key, item] of entries(value.scan)) {
+      const progress = record(item);
+      const fields = Object.keys(progress).sort().join();
+      if (
+        (fields !== "pages" && fields !== "mark,pages") ||
+        !Number.isSafeInteger(progress.pages) ||
+        (progress.pages as number) < 1 ||
+        (progress.pages as number) > CONVERSATION_PAGES
+      )
+        throw new ChannelParseError("invalid Teams account cursor");
+      scan.set(key, {
+        pages: progress.pages as number,
+        ...(fields === "mark,pages" ? { mark: watermark(progress.mark) } : {}),
+      });
+    }
+  }
+  return {
+    account,
+    jobs: value.jobs as string[],
+    pending,
+    pages: value.pages as number,
+    seen,
+    scan,
+  };
+}
+/** A saved conversation key must be exactly what `conversation()` derives. */
+function conversationKey(key: string): string {
+  try {
+    const part = (value: string) => {
+      if (encodeURIComponent(id(decodeURIComponent(value))) !== value) throw new Error();
+    };
+    const chat = /^teams:chat:([^:]+)$/.exec(key);
+    const channel = /^teams:channel:([^:]+):([^:]+)$/.exec(key);
+    if (chat) part(chat[1] as string);
+    else if (channel) {
+      part(channel[1] as string);
+      part(channel[2] as string);
+    } else throw new Error();
+    return key;
+  } catch {
+    throw new ChannelParseError("invalid Teams account cursor");
+  }
+}
+/** The conversation a queued messages job reads, or undefined for a listing job. */
+function jobConversation(job: string): string | undefined {
+  const { pathname } = collection(job);
+  return pathname.endsWith("/messages") ? conversation(pathname.slice("/v1.0".length)) : undefined;
+}
+/** Newest-first message job; chats also filter server-side above the saved watermark. */
+function messagesJob(pathname: string, mark: string | undefined): string {
+  const query = pathname.startsWith("/v1.0/me/chats/")
+    ? `$top=${MESSAGE_TOP}&$orderby=lastModifiedDateTime%20desc${mark ? `&$filter=lastModifiedDateTime%20gt%20${mark}` : ""}`
+    : `$top=${MESSAGE_TOP}`;
+  return collection(`https://graph.microsoft.com${pathname}?${query}`).href;
+}
+/**
+ * Commit a conversation's watermark only once no job and no pending item remain for it,
+ * so a crash before the caller saves the cursor replays rather than skips.
+ */
+function commit(state: State): void {
+  for (const [key, progress] of state.scan) {
+    if (state.jobs.some((job) => jobConversation(job) === key)) continue;
+    if (state.pending.some((item) => item.id.startsWith(`${key}:`))) continue;
+    state.scan.delete(key);
+    const current = state.seen.get(key);
+    if (progress.mark && (!current || Date.parse(progress.mark) > Date.parse(current)))
+      state.seen.set(key, progress.mark);
+  }
+  while (state.seen.size > WATERMARK_LIMIT) {
+    let oldest: [string, string] | undefined;
+    for (const entry of state.seen)
+      if (!oldest || Date.parse(entry[1]) < Date.parse(oldest[1])) oldest = entry;
+    state.seen.delete((oldest as [string, string])[0]);
+  }
 }
 function conversation(path: string): string {
   const url = collection(`${BASE}${path}`);
@@ -182,7 +299,8 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
         )
           throw new RangeError("list bounds must be positive safe integers");
         let state = cursor === undefined ? initial(ref.id) : saved(cursor, ref.id);
-        if (!state.jobs.length && !state.pending.length) state = initial(ref.id);
+        // A new scan keeps the committed watermarks; nothing else carries over.
+        if (!state.jobs.length && !state.pending.length) state = initial(ref.id, state.seen);
         const items: InboundRawMessage[] = [];
         const refusals: InboundRefusal[] = [];
         let bytes = 0;
@@ -206,56 +324,104 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
             state.pending.shift();
             continue;
           }
+          // Yield, with the remaining jobs in the cursor, after a bounded number of requests.
           if (!state.jobs.length || requests >= 32) break;
-          if (state.pages >= 512) throw new ChannelParseError("Teams scan exceeds page bound");
-          const url = collection(state.jobs.shift());
+          const url = collection(state.jobs[0]);
+          const messages = url.pathname.endsWith("/messages");
+          // Message paging is bounded per conversation; only listing pages count to the scan
+          // bound, which a listing cycle reaches without progress, so it refuses.
+          if (!messages && state.pages >= 512)
+            throw new ChannelParseError("Teams scan exceeds page bound");
+          state.jobs.shift();
           requests++;
-          state.pages++;
+          if (!messages) state.pages++;
           const response = await rest(url.href, ref, tokens, "read");
           if (response.status === 403 && !url.pathname.startsWith("/v1.0/me/chats")) {
             channelsUnavailable = true;
             continue;
           }
           if (!response.ok) throw new Error(`Graph Teams read failed: HTTP ${response.status}`);
-          const messages = url.pathname.endsWith("/messages");
           // Take the per-row decision after reading a bounded page, even for one long field.
           const page = await responseJson(response, messages ? CURSOR_LIMITS : PAGE_LIMITS);
-          if (!Array.isArray(page.value) || page.value.length > 512)
+          if (!Array.isArray(page.value) || page.value.length > (messages ? MESSAGE_ROWS : 512))
             throw new ChannelParseError("invalid Teams page");
-          const next = page["@odata.nextLink"];
-          if (next !== undefined) state.jobs.unshift(nextLink(next, url));
-          const children: string[] = [];
-          for (const value of page.value) {
-            const row = record(value);
-            if (messages) {
+          const next =
+            page["@odata.nextLink"] === undefined
+              ? undefined
+              : nextLink(page["@odata.nextLink"], url);
+          if (messages) {
+            const path = url.pathname.slice("/v1.0".length);
+            const key = conversation(path);
+            const mark = state.seen.get(key);
+            const floor = mark === undefined ? undefined : Date.parse(mark);
+            const progress = state.scan.get(key) ?? { pages: 0 };
+            progress.pages++;
+            let caughtUp = false;
+            const rows: State["pending"] = [];
+            for (const value of page.value) {
+              const row = record(value);
+              const at = modified(row.lastModifiedDateTime);
+              if (at !== undefined) {
+                // Already delivered in an earlier scan (or older than it): never re-queue.
+                if (floor !== undefined && at <= floor) {
+                  caughtUp = true;
+                  continue;
+                }
+                if (!progress.mark || at > Date.parse(progress.mark))
+                  progress.mark = new Date(at).toISOString();
+              }
               if (row.messageType !== "message" || row.deletedDateTime != null) continue;
-              const path = url.pathname.slice("/v1.0".length);
               const raw = JSON.stringify({ path, message: row });
-              let key: string;
+              let rowKey: string;
               try {
-                key = encodeURIComponent(id(row.id));
+                rowKey = encodeURIComponent(id(row.id));
               } catch {
                 // Give malformed IDs a stable identity for refusal.
-                key = digestBytes(raw);
+                rowKey = digestBytes(raw);
               }
-              state.pending.push(pendingMessage(`${conversation(path)}:${key}`, raw));
-            } else {
+              rows.push(pendingMessage(`${key}:${rowKey}`, raw));
+            }
+            state.scan.set(key, progress);
+            state.pending.push(...rows);
+            // No watermark: a one-page baseline (historyWindow PT0S). Caught up: stop.
+            if (next !== undefined && floor !== undefined && !caughtUp) {
+              if (progress.pages < CONVERSATION_PAGES) state.jobs.unshift(next);
+              else {
+                // Never skip silently: refuse the unread remainder as one bounds-exceeded gap.
+                const gap = JSON.stringify({ conversation: key, watermark: mark, next });
+                state.pending.push({
+                  id: `${key}:gap:${mark}`,
+                  digest: digestBytes(gap),
+                  reason: "bounds-exceeded",
+                });
+              }
+            }
+          } else {
+            if (next !== undefined) state.jobs.unshift(next);
+            const children: string[] = [];
+            for (const value of page.value) {
+              const row = record(value);
               const key = encodeURIComponent(id(row.id));
-              const path =
+              const child =
                 url.pathname === "/v1.0/me/chats"
                   ? `${url.pathname}/${key}/messages`
                   : url.pathname === "/v1.0/me/joinedTeams"
                     ? `/v1.0/teams/${key}/channels`
                     : `${url.pathname}/${key}/messages`;
-              children.push(`https://graph.microsoft.com${path}`);
+              children.push(
+                child.endsWith("/messages")
+                  ? messagesJob(child, state.seen.get(conversation(child.slice("/v1.0".length))))
+                  : `https://graph.microsoft.com${child}`,
+              );
             }
+            state.jobs.unshift(...new Set(children));
           }
-          state.jobs.unshift(...new Set(children));
           if (state.jobs.length > 512)
             throw new ChannelParseError("Teams scan exceeds collection bound");
-          json(JSON.stringify(state), CURSOR_LIMITS);
+          json(serialize(state), CURSOR_LIMITS);
         }
-        return { items, ...(refusals.length ? { refusals } : {}), next: JSON.stringify(state) };
+        commit(state);
+        return { items, ...(refusals.length ? { refusals } : {}), next: serialize(state) };
       },
       parse,
       threadKey(message) {

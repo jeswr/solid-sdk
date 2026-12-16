@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5 (sst-688 watermark cursor)
 import { DEFAULT_LIMITS, parseBoundedJson } from "@jeswr/agent-model";
 import { accountId, assertGrant } from "../direct/shared.js";
 import { ChannelParseError } from "../errors.js";
@@ -28,6 +29,38 @@ export function id(value: unknown): string {
     throw new ChannelParseError("invalid Teams id");
   return value;
 }
+const WATERMARK = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+/** A saved watermark: a millisecond UTC ISO instant in canonical `toISOString()` form. */
+export function watermark(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    !WATERMARK.test(value) ||
+    !Number.isFinite(Date.parse(value)) ||
+    new Date(Date.parse(value)).toISOString() !== value
+  )
+    throw new ChannelParseError("invalid Teams watermark");
+  return value;
+}
+/** Provider `lastModifiedDateTime` in milliseconds, or undefined when absent or not ISO UTC. */
+export function modified(value: unknown): number | undefined {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z$/.test(value)
+  )
+    return undefined;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && WATERMARK.test(new Date(ms).toISOString()) ? ms : undefined;
+}
+const CHAT_MESSAGES = /^\/v1\.0\/me\/chats\/[^/]+\/messages$/;
+/** `$orderby`/`$filter` exist only on chat messages, and only in these exact forms. */
+function chatQuery(key: string, value: string, pathname: string): boolean {
+  if (!CHAT_MESSAGES.test(pathname)) return false;
+  if (key === "$orderby") return value === "lastModifiedDateTime desc";
+  const match = /^lastModifiedDateTime gt (.+)$/.exec(value);
+  if (!match) return false;
+  watermark(match[1]);
+  return true;
+}
 /** Restrict both cursors and provider links to known Graph collection operations. */
 export function collection(value: unknown): URL {
   try {
@@ -51,10 +84,12 @@ export function collection(value: unknown): URL {
       parts[index] = encodeURIComponent(id(decodeURIComponent(parts[index] as string)));
     url.pathname = parts.join("/");
     for (const key of url.searchParams.keys()) {
+      const value = url.searchParams.get(key);
       if (
-        !["$top", "$skip", "$skiptoken"].includes(key) ||
+        !["$top", "$skip", "$skiptoken", "$orderby", "$filter"].includes(key) ||
         url.searchParams.getAll(key).length !== 1 ||
-        !url.searchParams.get(key)
+        !value ||
+        ((key === "$orderby" || key === "$filter") && !chatQuery(key, value, url.pathname))
       )
         throw new Error();
     }
@@ -65,7 +100,15 @@ export function collection(value: unknown): URL {
 }
 export function nextLink(value: unknown, current: URL): string {
   const url = collection(value);
-  if (url.pathname !== current.pathname || url.href === current.href)
+  if (
+    url.pathname !== current.pathname ||
+    url.href === current.href ||
+    // A continuation may drop the query into its opaque token, but never change it.
+    ["$orderby", "$filter"].some(
+      (key) =>
+        url.searchParams.has(key) && url.searchParams.get(key) !== current.searchParams.get(key),
+    )
+  )
     throw new ChannelParseError("invalid Teams continuation");
   return url.href;
 }

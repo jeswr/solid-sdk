@@ -11,7 +11,21 @@ import { htmlToText } from "../src/html.js";
 import { TEAMS_CARD } from "../src/profiles.js";
 import { fixtureTransport } from "./fixtures/graph.js";
 import { account } from "./fixtures/signed.js";
-import { base, bounds, chat, cursor, item, page, path, reader, row } from "./fixtures/teams.js";
+import {
+  base,
+  bounds,
+  channelKey,
+  chat,
+  chatKey,
+  cursor,
+  item,
+  mark,
+  page,
+  path,
+  reader,
+  row,
+  watermarked,
+} from "./fixtures/teams.js";
 
 it("traverses paged chats, teams and channels with only read grants and stable conversation IDs", async () => {
   const next = `${base}${path}?$skiptoken=page2`;
@@ -29,7 +43,13 @@ it("traverses paged chats, teams and channels with only read grants and stable c
     page(),
     page(),
   ]);
-  const result = await r.binding.ingest.list(account, undefined, bounds);
+  // Watermarked conversations follow continuations; first-run baselines are tested separately.
+  const start = watermarked({
+    jobs: [`${base}/me/chats`, `${base}/me/joinedTeams`],
+    pages: 0,
+    seen: { [chatKey]: mark, [channelKey]: mark },
+  });
+  const result = await r.binding.ingest.list(account, start, bounds);
   expect(result.items).toHaveLength(4);
   const messages = result.items.map(r.binding.ingest.parse);
   expect(messages[0]).toMatchObject({
@@ -112,7 +132,7 @@ it("retains pending messages across reader restarts and respects item and aggreg
 it("accepts Graph's raw and percent-encoded Teams IDs without widening the collection pin", async () => {
   const rawLink = `${base}/me/chats/${chat}/messages?$skiptoken=raw`;
   const r = reader([page([row()], rawLink), page([row({ id: "2" })])]);
-  const result = await r.binding.ingest.list(account, cursor(), bounds);
+  const result = await r.binding.ingest.list(account, watermarked(), bounds);
   expect(result.items).toHaveLength(2);
   expect(r.requests[1]?.url.href).toBe(`${base}${path}?$skiptoken=raw`);
   expect(collection(`${base}/me/chats/%63hat/messages`).pathname).toBe(
@@ -371,14 +391,27 @@ it("validates all saved cursor fields and bounds before credentials", async () =
   expect(r.tokens.calls).toEqual([]);
 });
 
-it("bounds total scan pages, per-call requests and queued collections even with cyclic pagination", async () => {
+it("bounds per-call requests, per-conversation pages and queued collections even with cyclic pagination", async () => {
   const pages = Array.from({ length: 32 }, (_, i) => page([], `${base}${path}?$skiptoken=${i}`));
   const r = reader(pages);
-  const result = await r.binding.ingest.list(account, cursor(), bounds);
+  const result = await r.binding.ingest.list(account, watermarked(), bounds);
   expect(r.requests).toHaveLength(32);
-  expect(JSON.parse(result.next).pages).toBe(34);
+  // Message pages count per conversation, not toward the listing scan bound.
+  expect(JSON.parse(result.next)).toMatchObject({ pages: 2, scan: { [chatKey]: { pages: 32 } } });
+  r.queue.push(...Array.from({ length: 40 }, (_, i) => page([], `${base}${path}?$skiptoken=b${i}`)));
+  const capped = await r.binding.ingest.list(account, result.next, bounds);
+  expect(r.requests).toHaveLength(64);
+  // The unread remainder is refused as one explicit gap, and the conversation completes.
+  expect(capped.refusals).toEqual([
+    expect.objectContaining({ id: `${chatKey}:gap:${mark}`, reason: "bounds-exceeded" }),
+  ]);
+  expect(JSON.parse(capped.next)).toMatchObject({ jobs: [], pending: [], scan: {} });
   await expect(
-    reader([]).binding.ingest.list(account, cursor({ pages: 512 }), bounds),
+    reader([]).binding.ingest.list(
+      account,
+      watermarked({ pages: 512, jobs: [`${base}/me/chats`] }),
+      bounds,
+    ),
   ).rejects.toThrow("page bound");
   const jobs = Array(512).fill(`${base}/me/chats`);
   await expect(
