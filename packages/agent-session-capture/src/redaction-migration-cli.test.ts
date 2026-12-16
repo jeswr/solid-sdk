@@ -135,7 +135,7 @@ describe("solid-capture redact-archive through the CLI (sst-677e)", () => {
     const dry = await cli(["redact-archive", "--dry-run", "--verbose"]);
     expect(dry).toMatchObject({
       code: 0,
-      stderr: `${JSON.stringify({ conversation: 1, of: 1 })}\n`,
+      stderr: `${JSON.stringify({ progress: { conversation: 1, of: 1 } })}\n`,
     });
     expect(JSON.parse(dry.stdout)).toMatchObject({
       dryRun: true,
@@ -183,7 +183,7 @@ describe("solid-capture redact-archive through the CLI (sst-677e)", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ failed: 1 });
     const lines = result.stderr.trim().split("\n");
     expect(lines.slice(0, -1).map((line) => JSON.parse(line))).toEqual([
-      { conversation: 1, of: 1 },
+      { progress: { conversation: 1, of: 1 } },
       { issue: "unreadable", url: message },
     ]);
     expect(lines.at(-1)).toMatch(/NOT fully redacted/);

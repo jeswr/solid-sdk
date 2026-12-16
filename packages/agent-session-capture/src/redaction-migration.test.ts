@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   REDACTION_INCOMPLETE_MESSAGE,
   REDACTION_NOT_OWNER_ONLY_MESSAGE,
+  REDACTION_TIE_DONE_MESSAGE,
   REDACTION_TIE_MESSAGE,
   REDACTION_UNVERIFIED_MESSAGE,
   runRedactionMigration,
@@ -202,7 +203,7 @@ describe("solid-capture redact-archive (sst-5ax.39)", () => {
       onProgress: expect.any(Function),
     });
     expect(details).toEqual([
-      JSON.stringify({ conversation: 1, of: 1 }),
+      JSON.stringify({ progress: { conversation: 1, of: 1 } }),
       JSON.stringify({ issue: "not-owner-only", url: chat }),
       // A control character in a listed URL stays escaped on its line.
       `{"issue":"invalid","url":"${chat}m-1.ttl\\n"}`,
@@ -283,6 +284,12 @@ describe("solid-capture redact-archive (sst-5ax.39)", () => {
     migrate.mockResolvedValueOnce({ ...base, failed: 0, unverified: 0, tieRedacted: 2 });
     expect(await exec("--dry-run")).toBe(0);
     expect(warnings).toEqual([REDACTION_TIE_MESSAGE]);
+    // After a real run the redaction is already written: the message is past tense.
+    warnings.length = 0;
+    migrate.mockResolvedValueOnce({ ...base, failed: 0, unverified: 0, tieRedacted: 2 });
+    expect(await exec()).toBe(0);
+    expect(warnings).toEqual([REDACTION_TIE_DONE_MESSAGE]);
+    expect(REDACTION_TIE_DONE_MESSAGE).not.toContain("--dry-run");
     expect(await exec("--allow-unverified", "--allow-unverified")).toBe(1);
   });
 

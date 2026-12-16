@@ -12,8 +12,10 @@ export interface RedactionMigrationOptions extends Pick<CaptureOptions, "home" |
   /** Receives a fixed, content-free warning when the archive is not fully repaired;
    * defaults to one line on stderr. */
   warn?: (message: string) => void;
-  /** With `--verbose`, receives one JSON line per counted resource, `{"issue","url"}`
-   * (sst-44ba); defaults to stderr. The URL names the owner's own pod resource. */
+  /** With `--verbose`, receives JSON lines of two shapes, told apart by their key:
+   * `{"progress":{"conversation":n,"of":total}}` before each conversation (sst-0ruv N4), and
+   * `{"issue":"…","url":"…"}` per counted resource (sst-44ba). Defaults to stderr. The URL
+   * names the owner's own pod resource. */
   detail?: (line: string) => void;
 }
 
@@ -27,9 +29,15 @@ export const REDACTION_UNVERIFIED_MESSAGE =
   "redact-archive: a conversation has too many messages with one timestamp to be checked in full. Review it by hand (--verbose names it); it is reported as unverified on every run. Once reviewed, --allow-unverified exits 0 when nothing else failed.";
 
 // AUTHORED-BY Claude Opus 5.5
-/** Printed when `tieRedacted` is above 0 (sst-0ruv N3): informational, never a failure. */
+/** Printed after a dry run when `tieRedacted` is above 0 (sst-0ruv N3): informational,
+ * never a failure. */
 export const REDACTION_TIE_MESSAGE =
-  "redact-archive: some messages sharing a timestamp are redacted beyond their stored order (counted in tieRedacted). Redaction cannot be undone: review them first with --dry-run --verbose.";
+  "redact-archive: some messages sharing a timestamp would be redacted beyond their stored order (counted in tieRedacted). Redaction cannot be undone: review them with --dry-run --verbose before a real run.";
+
+// AUTHORED-BY Claude Opus 5.5
+/** Printed after a real run when `tieRedacted` is above 0: the redaction is already written. */
+export const REDACTION_TIE_DONE_MESSAGE =
+  "redact-archive: some messages sharing a timestamp were redacted beyond their stored order (counted in tieRedacted). Redaction cannot be undone.";
 
 // AUTHORED-BY Claude Opus 5.5
 /** Printed when `notOwnerOnly` is above 0 (sst-44ba). Not a failure: those resources were
@@ -90,14 +98,17 @@ export async function runRedactionMigration(
         ? {
             onIssue: ({ issue, url }) => detail(JSON.stringify({ issue, url })),
             // One line before each conversation shows where a slow run is (sst-0ruv N4).
-            onProgress: (progress) => detail(JSON.stringify(progress)),
+            // Wrapped under "progress" so a consumer tells it from an issue line by key.
+            onProgress: ({ conversation, of }) =>
+              detail(JSON.stringify({ progress: { conversation, of } })),
           }
         : {}),
     });
     (options.report ?? ((value) => process.stdout.write(`${JSON.stringify(value)}\n`)))(report);
     const warn = options.warn ?? ((text) => process.stderr.write(`${text}\n`));
     if ((report.notOwnerOnly ?? 0) > 0) warn(REDACTION_NOT_OWNER_ONLY_MESSAGE);
-    if ((report.tieRedacted ?? 0) > 0) warn(REDACTION_TIE_MESSAGE);
+    if ((report.tieRedacted ?? 0) > 0)
+      warn(dryRun ? REDACTION_TIE_MESSAGE : REDACTION_TIE_DONE_MESSAGE);
     // The counts are printed either way. A conflict left its resource unredacted, so it is
     // a failure just like an unreadable one: a script must not read exit 0 as a clean archive.
     // Each unverified conversation is also one `failed` count (sst-0ruv N6): only other
