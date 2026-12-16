@@ -327,6 +327,39 @@ it("resolves scopes, evaluates guards, unregisters, suppresses editable targets 
   expect(document.activeElement).toBe(trigger);
 });
 
+it("lists only the app binding when it shadows a global key (#620 F8)", () => {
+  function Bindings() {
+    useShortcut({
+      id: "search",
+      keys: "/",
+      label: "Focus global search",
+      group: "Global",
+      run: vi.fn(),
+    });
+    useShortcut({
+      id: "chat.search",
+      keys: "/",
+      label: "Focus chat search",
+      group: "Chat",
+      run: vi.fn(),
+    });
+    useShortcut({ id: "help", keys: "?", label: "Show shortcuts", group: "Global", run: vi.fn() });
+    return null;
+  }
+  render(
+    h(ShortcutsProvider, {
+      children: [
+        h(Bindings, { key: "b" }),
+        h(ShortcutHelpSheet, { key: "s", open: true, onOpenChange: vi.fn() }),
+      ],
+    }),
+  );
+  const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+  expect(within(dialog).queryByText("Focus global search")).toBeNull();
+  expect(within(dialog).getByText("Focus chat search")).toBeTruthy();
+  expect(within(dialog).getByText("Show shortcuts")).toBeTruthy();
+});
+
 it("omits the sidebar shortcut from help on a page without a sidebar", () => {
   render(
     h(ShortcutsProvider, {
