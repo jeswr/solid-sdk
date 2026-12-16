@@ -255,6 +255,15 @@ describe("cell input", () => {
     rejects(() => parseCellInput("USD\u00a0- 5", "en-US"), "invalid-input");
     expect(parseCellInput("USD rate", "en-US")).toEqual({ type: "text", value: "USD rate" });
   });
+  it("keeps labels led by three capitals that are not a currency code as text (review L2)", () => {
+    for (const input of ["FAQ - 3 answers", "KPI - 2026 targets", "JAN - 5 Feb", "ROI + 3 pts"]) {
+      expect(parseCellInput(input, "en-US")).toEqual({ type: "text", value: input });
+      expect(parseCellInput(input, "en-US", "0.00")).toEqual({ type: "text", value: input });
+    }
+    // A real currency code still reaches the strict parser, and a currency cell parses strictly.
+    rejects(() => parseCellInput("EUR + 3 pts", "en-US"), "invalid-input");
+    rejects(() => parseCellInput("FAQ - 3", "en-US", "USD"), "invalid-input");
+  });
   it.each([
     "de-AT",
     "en-DE",
