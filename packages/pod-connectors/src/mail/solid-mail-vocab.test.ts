@@ -1,24 +1,23 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-
-import * as vocab from "@jeswr/solid-mail/vocab";
+// AUTHORED-BY Claude Opus 5.5
+// The literal IRIs themselves are pinned in @jeswr/solid-mail (test/vocab.test.ts); this
+// checks only the connector's own names and the two IRIs it adds.
 import { expect, it } from "vitest";
-import * as shared from "./constants.js";
+import { MAIL_CLASSES, MAIL_PREDICATES, MAIL_SCHEMA } from "./constants.js";
 
-it("keeps every app vocabulary export byte-identical to pod-connectors constants", () => {
-  expect({ ...vocab }).toEqual({
-    Classes: shared.Classes,
-    DCT: shared.DCT,
-    Flags: shared.Flags,
-    FOAF: shared.FOAF,
-    LDP: shared.LDP,
-    PIM: shared.PIM,
-    Predicates: shared.Predicates,
-    RDF: shared.RDF,
-    RDFS: shared.RDFS,
-    SCHEMA: shared.SCHEMA,
-    SIOC: shared.SIOC,
-    SOLID: shared.SOLID,
-    XSD: shared.XSD,
+it("keeps the connector's mail names on the expected IRIs", () => {
+  expect(MAIL_SCHEMA).toBe("http://schema.org/");
+  expect(MAIL_CLASSES).toEqual({
+    EmailMessage: "http://schema.org/EmailMessage",
+    Conversation: "http://schema.org/Conversation",
+    SiocThread: "http://rdfs.org/sioc/ns#Thread",
+    Folder: "http://schema.org/Collection",
+    MediaObject: "http://schema.org/MediaObject",
   });
-  expect(vocab.SCHEMA).toBe("http://schema.org/");
+  expect(MAIL_PREDICATES).toMatchObject({
+    headline: "http://schema.org/headline",
+    sender: "http://schema.org/sender",
+    container: "http://rdfs.org/sioc/ns#has_container",
+    encodingFormat: "http://schema.org/encodingFormat",
+  });
 });
