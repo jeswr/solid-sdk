@@ -456,6 +456,21 @@ it("reports an inbox with more children than the scan reads as truncated", async
   expect((await client.invitations()).truncated).toBe(true);
   const small = await inboxFixture([offer(`${FOREIGN}chat/rooms/one/`)]);
   expect((await small.client.invitations()).truncated).toBe(false);
+  expect((await small.client.invitations()).listingCut).toBeUndefined();
+});
+it("reports an inbox listing over its byte budget as a listing cut, which later scans can't pass", async () => {
+  const { client } = await inboxFixture([offer(`${FOREIGN}chat/rooms/one/`)]);
+  const transport: typeof globalThis.fetch = (input, init) =>
+    String(input) === INBOX
+      ? Promise.resolve(
+          new Response(`# ${"x".repeat(300 * 1024)}\n`, {
+            headers: { "content-type": "text/turtle" },
+          }),
+        )
+      : client.fetch(input, init);
+  const found = await new ChatClient(transport, ROOT, ME, transport).invitations();
+  expect(found.truncated).toBe(true);
+  expect(found.listingCut).toBe(true);
 });
 it("handles missing inboxes, surfaces read errors and cancels reads", async () => {
   expect(await rows(fixture().client)).toEqual([]);

@@ -71,6 +71,7 @@ import {
   deliverInvitations,
   deliveryFetch,
   INBOX_SCAN_LIMIT,
+  type InboxCut,
   type InvitationDelivery,
   type InvitationRoomCache,
   type InvitationScan,
@@ -213,7 +214,7 @@ export class ChatClient {
   private readonly profiles = new Map<string, Promise<string>>();
   private readonly resolvedNames = new Map<string, string>();
   private invitationSignal = new AbortController().signal;
-  private inboxTruncated = false;
+  private inboxTruncated: InboxCut = false;
   private invitationQueue: Promise<unknown> = Promise.resolve();
   private invitationScan:
     | {
@@ -248,10 +249,12 @@ export class ChatClient {
       fetch: withAbortSignal(sessionFetch, () => this.invitationSignal),
       maxItems: INBOX_SCAN_LIMIT,
       // Each scan reads only children this client has not read, so an inbox over the limit is
-      // read a page per scan and flooding cannot hide later invitations for good (sst-r0im).
+      // read a page per scan and flooding cannot hide later invitations for good (sst-r0im), up
+      // to the listing's byte budget: children past that cut are never listed, and the scan
+      // says so (`listingCut`) instead of promising that later scans read further.
       remember: true,
-      onTruncated: () => {
-        this.inboxTruncated = true;
+      onTruncated: (_listed, _read, cut) => {
+        this.inboxTruncated = cut;
       },
     });
     httpIri(webId);
