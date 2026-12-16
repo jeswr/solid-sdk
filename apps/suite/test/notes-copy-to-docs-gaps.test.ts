@@ -636,6 +636,22 @@ it("keeps a public note's copy without proof, since its content is already publi
   expect(f.documents().map(([url]) => url)).toEqual([document.url]);
 });
 
+it("re-checks after the write whether the note is still public (security L8)", async () => {
+  const f = await fixture();
+  let madePrivate = false;
+  f.dependencies.destinationIsOwnerOnly.mockResolvedValue(false);
+  f.dependencies.noteTreatedAsPrivate.mockImplementation(async () => madePrivate);
+  f.dependencies.confirmPrivateWrite.mockImplementation(async () => {
+    // The note is made private while the copy is in flight.
+    madePrivate = true;
+    return false;
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toBeInstanceOf(
+    CopyToDocsPrivacyError,
+  );
+  expect(f.documents()).toEqual([]);
+});
+
 it("says so when an unconfirmed copy cannot be removed again (sst-yavk)", async () => {
   const f = await fixture();
   f.dependencies.confirmPrivateWrite.mockResolvedValue(false);

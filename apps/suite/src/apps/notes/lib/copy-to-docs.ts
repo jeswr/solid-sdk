@@ -587,10 +587,13 @@ export function createNoteDocsConverter() {
           .filter((upload) => String(upload.src).startsWith(assets))
           .map((upload) => [upload.src as string, upload.created ?? undefined] as const),
       ];
+      // Decided afresh after the write, not reused from the pre-write checks: a note made
+      // private while the copy was in flight must not be confirmed as public (security L8).
+      let publicNow: boolean | undefined;
       for (const [url, etag] of written)
         if (!(await confirmPrivateWrite(url, etag).catch(() => false))) {
-          isPublic ??= await contentIsPublic();
-          if (isPublic) return;
+          publicNow ??= await contentIsPublic();
+          if (publicNow) return;
           // Not owner-only at this version: still fine when this file and its folder let in
           // nobody the note and its images do not (a read-time comparison, sst-yavk).
           if (await withinAudience([url, new URL(".", url).href])) continue;

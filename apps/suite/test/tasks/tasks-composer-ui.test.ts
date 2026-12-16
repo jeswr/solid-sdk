@@ -732,6 +732,43 @@ describe("on-device quick add", () => {
     expect(started).toBe(0);
     expect(LocalRecognition.available).toHaveBeenCalledOnce();
   });
+  it("starts nothing when Escape cancels during the language probe, and probes again next time (dec16 L7)", async () => {
+    let started = 0;
+    class BrowserRecognition extends LocalRecognition {
+      override start = vi.fn(() => {
+        started++;
+      });
+    }
+    vi.stubGlobal("SpeechRecognition", BrowserRecognition);
+    let resolve!: (state: string) => void;
+    LocalRecognition.available.mockClear();
+    LocalRecognition.available.mockImplementationOnce(
+      () => new Promise<string>((done) => (resolve = done)),
+    );
+    const onClose = vi.fn();
+    await act(async () => root.render(createElement(Composer, { project: inbox, onClose })));
+    await clickText("Dictate task");
+    await key("Escape");
+    await act(async () => resolve("available"));
+    expect(started).toBe(0);
+    expect(host.textContent).not.toContain("Finish dictation");
+    // The cancelled probe cached nothing: the next press probes again and starts.
+    await clickText("Dictate task");
+    expect(LocalRecognition.available).toHaveBeenCalledTimes(2);
+    expect(started).toBe(1);
+  });
+  it("says dictation is unavailable when finishing it throws (dec16 L7)", async () => {
+    const current = await openVoice((recognition) => {
+      recognition.stop.mockImplementationOnce(() => {
+        throw new Error("Recogniser gone");
+      });
+    });
+    const speech = current();
+    await clickText("Finish dictation");
+    expect(speech.abort).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain("Dictation is unavailable");
+    expect(host.textContent).toContain("Dictate task");
+  });
   it("checks for an on-device recogniser without probing it", () => {
     class RemoteOnly extends LocalRecognition {}
     Object.setPrototypeOf(RemoteOnly.prototype, {});

@@ -13,6 +13,17 @@ type Session = ConstructorParameters<typeof VerifiedWacSharingAdapter>[0];
  * then widens the descriptor; a revocation narrows the descriptor first, then the canvas.
  * The descriptor names its canvas and a co-editor can change it, so only a canvas file in the
  * board's own folder (not a folder, never the descriptor) is ever shared with it.
+ *
+ * Not wired to any Share button yet. Two limits must be resolved before it is (dec16 review L6
+ * and security L6):
+ * - Roles: the shell adapter grants every dependent Viewer, so an Editor of the board could
+ *   write the descriptor but not save the canvas. Boards need the dependent to follow the
+ *   target's role, which needs a per-dependent role option in `DependentSharingAdapter`.
+ * - Binding: every board's descriptor and canvas live in one folder, so "the board's own
+ *   folder" admits any other board's `.excalidraw`. A co-editor who repoints the descriptor
+ *   could make the owner's next share grant view of another board's canvas. The caller must
+ *   pass the canvas its own session created or last wrote for this board (from the owner's
+ *   board record), not the one the descriptor currently names.
  */
 export class BoardSharingAdapter extends DependentSharingAdapter {
   constructor(
