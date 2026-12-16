@@ -26,6 +26,8 @@ images that could not be updated. An unreadable image policy never blocks openin
 Share or revoking note access. It disables granting controls until all listed image
 policies can be verified; additions, role upgrades and opening general access fail closed.
 Other images, including Docs assets, are not granted access by Notes sharing.
+`NoteSharingAdapter` is the shell's `DependentSharingAdapter` (`shell/share/dependent-adapter.ts`)
+configured with the note as target and its `notes/media/` images as dependents.
 
 Labels and reminders remain in the note's RDF. On a shared note, collaborators
 can see and edit its labels and reminders. Pin and colour remain local preferences.
