@@ -33,7 +33,7 @@ export function renderSlideMarkdown(text: string): string {
   });
 }
 const META = "<!-- solid-slides ";
-const VALIDATION_URL = "https://slides.example/validation.ttl";
+const VALIDATION_URL = "https://slides.invalid/validation.ttl";
 /** Serialisable drafts are validated through generated entities, with explicit Date revival. */
 export function decodeDeck(value: string): Deck {
   const data = JSON.parse(value);
