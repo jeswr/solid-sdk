@@ -5,15 +5,21 @@ import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, deferred, h } from "./drive-ui-dom";
 
+let groupRelease: (() => void) | undefined;
 vi.mock("../src/shell/groups/group-sharing", () => ({
   // A stand-in exposing the two hooks the dialog gives GroupSharing.
-  GroupSharing: (props: { onBusyChange?(busy: boolean): void; onSaved?(): void }) =>
+  GroupSharing: (props: { hold?(): () => void; onSaved?(): void }) =>
     h(
       "div",
       {},
       h(
         "button",
-        { type: "button", onClick: () => props.onBusyChange?.(true) },
+        {
+          type: "button",
+          onClick: () => {
+            groupRelease = props.hold?.();
+          },
+        },
         "Start group save",
       ),
       h(
@@ -22,7 +28,8 @@ vi.mock("../src/shell/groups/group-sharing", () => ({
           type: "button",
           onClick: () => {
             props.onSaved?.();
-            props.onBusyChange?.(false);
+            groupRelease?.();
+            groupRelease?.();
           },
         },
         "Finish group save",
@@ -39,6 +46,7 @@ const { cleanup, fireEvent, render, screen, waitFor, within } = requireUi(
 ) as typeof import("../../../packages/suite-ui/node_modules/@testing-library/react");
 
 import type { GroupsSession } from "../src/shell/groups/client";
+import { SAVE_WRITE_TIMEOUT_MS } from "../src/shell/share/bounded";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
 import {
   SAVE_RELOAD_TIMEOUT_MS,
@@ -202,4 +210,73 @@ it("gives up on a hung confirming reload so the dialog can close", async () => {
   expect(done().disabled).toBe(false);
   fireEvent.click(done());
   expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+it("gives up on a hung write, aborts it and releases the dialog (sst-5a2f)", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const onSaved = vi.fn();
+  const onOpenChange = vi.fn();
+  render(h(ShareDialog, props(adapter, { onSaved, onOpenChange })));
+  await loaded();
+  let signal: AbortSignal | undefined;
+  vi.spyOn(adapter, "setPerson").mockImplementationOnce((_url, _webId, _role, opts) => {
+    signal = opts?.signal;
+    return new Promise(() => {});
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  chooseRole("Ash Reed", "Editor");
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(done().disabled).toBe(true);
+  expect(signal?.aborted).toBe(false);
+  await act(() => vi.advanceTimersByTimeAsync(SAVE_WRITE_TIMEOUT_MS));
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(signal?.aborted).toBe(true);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Saving is taking too long. Check who has access before trying again.",
+  );
+  // The write may still land: callers refresh as after a save.
+  expect(onSaved).toHaveBeenCalledWith({ url, change: "people" });
+  expect(done().disabled).toBe(false);
+  fireEvent.click(done());
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+it("aborts a write in flight when the dialog closes and holds until it settles", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const signals: AbortSignal[] = [];
+  vi.spyOn(adapter, "setGeneral").mockImplementationOnce(
+    (_url, _general, opts) =>
+      new Promise((_, reject) => {
+        const signal = opts?.signal as AbortSignal;
+        signals.push(signal);
+        signal.addEventListener("abort", () => reject(signal.reason));
+      }),
+  );
+  const view = render(h(ShareDialog, props(adapter)));
+  await loaded();
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "General access" }), {
+    key: "ArrowDown",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: "Anyone with the link" }));
+  await waitFor(() => expect(signals).toHaveLength(1));
+  view.rerender(h(ShareDialog, props(adapter, { open: false })));
+  expect(signals[0]?.aborted).toBe(true);
+  // The aborted write settled: reopening finds the dialog free again.
+  view.rerender(h(ShareDialog, props(adapter)));
+  await loaded();
+  await waitFor(() => expect(done().disabled).toBe(false));
+});
+
+it("releases a group hold once, only when its owner calls release", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  render(h(ShareDialog, props(adapter)));
+  await loaded();
+  fireEvent.click(screen.getByRole("button", { name: "Start group save" }));
+  await waitFor(() => expect(done().disabled).toBe(true));
+  // A content reload (Retry, another group's save) keeps the hold.
+  fireEvent.click(screen.getByRole("button", { name: "Group saved" }));
+  await loaded();
+  expect(done().disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Finish group save" }));
+  await waitFor(() => expect(done().disabled).toBe(false));
 });

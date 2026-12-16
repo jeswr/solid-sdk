@@ -194,7 +194,10 @@ export class WacSharingAdapter implements SharingAdapter {
     select: (selection: SharingSelection) => SharingSelection,
     opts?: ShareWriteOptions,
   ) {
+    const signal = opts?.signal;
     const pending = this.queue.then(async () => {
+      // A write the dialog gave up on while it waited in the queue never starts.
+      signal?.throwIfAborted();
       const snapshot = this.snapshots.get(url);
       if (!snapshot) throw new ShareError("unsupported");
       if (snapshot.state.readOnly === "offline") throw new ShareError("network");
@@ -263,10 +266,12 @@ export class WacSharingAdapter implements SharingAdapter {
       );
       try {
         for (const { doc, body } of writes) {
+          signal?.throwIfAborted();
           const response = await this.fetch(doc.source, {
             method: "PUT",
             headers: { "content-type": "text/turtle", "if-match": doc.etag as string },
             body,
+            ...(signal ? { signal } : {}),
           });
           if (response.status === 412) throw new ShareError("conflict");
           await this.check(response);

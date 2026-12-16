@@ -19,6 +19,7 @@ import { GroupSharing } from "../src/shell/groups/group-sharing";
 import { GroupsSettings } from "../src/shell/groups/groups-settings";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
+import { SAVE_WRITE_TIMEOUT_MS } from "../src/shell/share/bounded";
 
 vi.mock("../src/shell/groups/client", () => ({ groupDirectory: vi.fn() }));
 vi.mock("../src/shell/groups/family-spaces", () => ({ familySpaces: vi.fn(() => []) }));
@@ -620,4 +621,74 @@ it("lists files others left in the public groups folder and removes one on reque
   await waitFor(() =>
     expect(screen.queryByRole("region", { name: "Other files in your groups folder" })).toBeNull(),
   );
+});
+
+async function pickFamily() {
+  const input = screen.getByRole("combobox", { name: "Add groups" });
+  await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false));
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "Family" } });
+  fireEvent.click(await screen.findByRole("option", { name: /Family · 1 members/ }));
+}
+
+it("keeps the dialog's hold past unmount until the group write settles (sst-5446)", async () => {
+  const directory = setup();
+  let finish: () => void = () => {};
+  directory.share.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve([]);
+      }),
+  );
+  const release = vi.fn();
+  const hold = vi.fn(() => release);
+  const view = render(<GroupSharing session={session} url={`${root}drive/file.txt`} hold={hold} />);
+  await pickFamily();
+  fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+  await waitFor(() => expect(directory.share).toHaveBeenCalledTimes(1));
+  expect(hold).toHaveBeenCalledTimes(1);
+  view.unmount();
+  expect(release).not.toHaveBeenCalled();
+  finish();
+  await waitFor(() => expect(release).toHaveBeenCalledTimes(1));
+});
+
+it("times out a hung group write, aborts its requests and releases the hold (sst-5a2f)", async () => {
+  setup();
+  const family = `${root}groups/family.ttl#this`;
+  const target = `${root}drive/file.txt`;
+  vi.mocked(readGrants).mockResolvedValue({
+    url: target,
+    version: "test" as never,
+    grants: [
+      { agent: { type: "group", id: family }, role: "viewer", inherited: false, source: target },
+    ],
+  });
+  let fetched: Promise<unknown> | undefined;
+  vi.mocked(removeGrant).mockReset();
+  vi.mocked(removeGrant).mockImplementation(async (_urls, _agent, options) => {
+    fetched = options.fetch(target);
+    return new Promise(() => {});
+  });
+  session.fetch.mockImplementation(
+    (_input: unknown, init?: RequestInit) =>
+      new Promise((_, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+      ),
+  );
+  const release = vi.fn();
+  render(<GroupSharing session={session} url={target} hold={() => release} />);
+  const remove = await screen.findByRole("button", { name: "Remove group access" });
+  await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.click(remove);
+    await vi.advanceTimersByTimeAsync(SAVE_WRITE_TIMEOUT_MS + 10);
+  } finally {
+    vi.useRealTimers();
+  }
+  await expect(fetched).rejects.toBeDefined();
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText(/Saving group access is taking too long/)).toBeTruthy();
+  session.fetch.mockReset();
 });
