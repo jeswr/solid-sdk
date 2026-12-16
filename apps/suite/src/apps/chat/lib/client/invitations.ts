@@ -7,7 +7,7 @@ import { readContainerMembers } from "@jeswr/ldp-container";
 import {
   createNotify,
   type InboxReader,
-  readInvitations as readInboxInvitations,
+  projectInbox,
   roomInvitation,
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
@@ -135,9 +135,11 @@ function missingRoom(error: unknown): boolean {
 }
 
 /**
- * Inbox children read per scan, in listing order (the listing carries no dates, so the reader
- * cannot choose the newest before fetching). Kind filtering happens after the fetch, so this is
- * the scan's request bound, not a result cap. Children beyond it are reported as `truncated`.
+ * New inbox children read per scan, in listing order (the listing carries no dates, so the
+ * reader cannot choose the newest before fetching). Kind filtering happens after the fetch, so
+ * this is the scan's request bound, not a result cap. The client's reader remembers children it
+ * has read, so the next scan reads the next ones; until every child is read the scan reports
+ * `truncated`.
  */
 export const INBOX_SCAN_LIMIT = 300;
 /** Own-pod rooms whose index is loaded for verification in one scan. */
@@ -193,12 +195,15 @@ export async function readInvitations({
   const joined = new Set((await loadRooms(withAbortSignal(joinedFetch, signal), storage)).rooms);
   // Claims are kept per room and sender, so a forged newer Offer cannot displace another
   // sender's Offer for the same room, before membership is checked or in what is shown.
-  const items = await readInboxInvitations({
+  const items = await projectInbox({
     reader,
     webId,
     signal,
     kind: "invitation",
-    limit: INBOX_SCAN_LIMIT,
+    // No result cap: the reader returns remembered children from earlier scans as well, and a
+    // cap filled in poster-chosen date order could hide them again. The inbox listing's byte
+    // budget bounds how many there can be.
+    limit: Number.MAX_SAFE_INTEGER,
     normalise(item) {
       if (!item.object) return null;
       const room = invitationRoom(item.object, storage);

@@ -2872,6 +2872,9 @@ importers:
       jsdom:
         specifier: 29.1.1
         version: 29.1.1(@noble/hashes@2.4.0)
+      solid-agent-notify:
+        specifier: workspace:*
+        version: link:../../packages/solid-agent-notify
       tailwindcss:
         specifier: ^4
         version: 4.3.1

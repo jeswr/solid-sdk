@@ -132,6 +132,13 @@ it("tells the user when invitations were left out, in static text only", async (
   vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(scan([], true));
   const empty = await mount(content());
   expect(empty.host.textContent).toContain("The inbox scan was cut off");
+  // "Read more" runs the next scan, which reads the inbox children the last one did not.
+  vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(
+    scan([{ room: ROOM, actor: "https://sender.example/profile#me", name: "Book club" }]),
+  );
+  await click(button(empty.host, "Read more"));
+  expect(empty.host.querySelector("a")?.textContent).toBe("Book club");
+  expect(empty.host.textContent).not.toContain("The inbox scan was cut off");
   await empty.unmount();
   vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(scan([], false));
   const none = await mount(content());

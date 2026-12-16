@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { type FetchedRdf, fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { Parser, Store } from "n3";
 import { httpsIri, inboxDiscovery } from "./client-discovery.js";
@@ -31,6 +32,15 @@ export interface InboxReaderOptions extends ClientTransportOptions {
   onTruncated?: (listed: number, read: number) => void;
   /** Preserve readable documents with no identifiable activity subject. */
   includeUnknownActivities?: boolean;
+  /**
+   * Remember, per inbox, each child this reader has read, so a later listing fetches only
+   * children it has not read yet. `maxItems` then bounds new fetches per listing, and an inbox
+   * with more unread children than that is read a page at a time over successive listings, in
+   * listing order. Remembered children are returned without a request (LDN receivers create
+   * them once). A child that could not be read is retried only with budget left over after
+   * every new child. Children no longer listed are forgotten.
+   */
+  remember?: boolean;
 }
 
 /** Listing metadata remains available even when unreadable children are skipped. */
@@ -47,6 +57,9 @@ export interface InboxReader {
   listPage(inboxUrl: string, options?: { signal?: AbortSignal }): Promise<InboxPage>;
 }
 
+/** A remembered child that could not be read. */
+const FAILED = Symbol("unreadable");
+
 function checkAbort(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
 }
@@ -59,6 +72,8 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
   }
   const fetcher = clientFetch(options);
   const discover = inboxDiscovery(options);
+  /** Per inbox: each read child's notification, null (not one) or FAILED (unreadable). */
+  const memory = new Map<string, Map<string, InboxNotification | null | typeof FAILED>>();
   async function listPage(
     inboxUrl: string,
     { signal }: { signal?: AbortSignal } = {},
@@ -107,11 +122,30 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
     checkAbort(signal);
     const allMembers = containerMembers(inboxUrl, container.dataset);
     const eligible = allMembers.filter((member) => !isReadMarker(member));
-    const members = eligible.slice(0, maxItems);
-    // A byte-budget cut also leaves unread children, though `listed` is then only a lower bound.
-    if (budget.truncated || eligible.length > members.length)
-      options.onTruncated?.(eligible.length, members.length);
     const items: InboxNotification[] = [];
+    let members = eligible.slice(0, maxItems);
+    let unread = eligible.length - members.length;
+    let remembered: Map<string, InboxNotification | null | typeof FAILED> | undefined;
+    if (options.remember) {
+      remembered = memory.get(inboxUrl) ?? new Map();
+      memory.set(inboxUrl, remembered);
+      const listed = new Set(eligible);
+      for (const member of remembered.keys()) if (!listed.has(member)) remembered.delete(member);
+      const fresh: string[] = [];
+      const failed: string[] = [];
+      for (const member of eligible) {
+        const known = remembered.get(member);
+        if (known === undefined) fresh.push(member);
+        else if (known === FAILED) failed.push(member);
+        else if (known) items.push({ ...known });
+      }
+      // New children first, so unreadable ones cannot spend the budget on every listing.
+      members = [...fresh, ...failed].slice(0, maxItems);
+      unread = Math.max(0, fresh.length - maxItems);
+    }
+    // A byte-budget cut also leaves unread children, though `listed` is then only a lower bound.
+    if (budget.truncated || unread > 0)
+      options.onTruncated?.(eligible.length, eligible.length - unread);
     let next = 0;
     await Promise.all(
       Array.from({ length: Math.min(6, members.length) }, async () => {
@@ -121,13 +155,15 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
           try {
             const { dataset } = await fetchRdf(member, { fetch: fetcher, signal });
             checkAbort(signal);
-            const item = parseInboxNotification(member, dataset);
+            let item = parseInboxNotification(member, dataset);
+            if (!item && options.includeUnknownActivities && !isInboxContainer(member, dataset))
+              item = { url: member, type: "Notification" };
             if (item) items.push(item);
-            else if (options.includeUnknownActivities && !isInboxContainer(member, dataset))
-              items.push({ url: member, type: "Notification" });
+            remembered?.set(member, item ? { ...item } : null);
           } catch {
             checkAbort(signal);
             // An unreadable member must not hide other notifications.
+            remembered?.set(member, FAILED);
           }
         }
       }),
@@ -136,7 +172,7 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
     return {
       notifications: sortInboxNotifications(items),
       members: allMembers,
-      truncated: budget.truncated || eligible.length > maxItems,
+      truncated: budget.truncated || unread > 0,
     };
   }
   return {
