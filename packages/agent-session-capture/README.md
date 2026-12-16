@@ -164,7 +164,12 @@ timestamps and replay IDs. A chat with more than 64 messages sharing one timesta
 proven repaired: it is counted in `failed` and `unverified` on every run, and a line asks you
 to review it by hand (`--verbose` names it). When nothing else failed or conflicted, the
 "NOT fully redacted" line is not printed, and after your review `--allow-unverified` makes
-such a run exit 0; it never hides another failure or a conflict (sst-0ruv N6).
+such a run exit 0; it never hides another failure or a conflict (sst-0ruv N6). The flag is
+a blanket acknowledgement: it accepts every unverified conversation in that run, including
+ones that appeared after your review, so do not leave it in a script that runs unattended.
+The reminder line is still printed whenever `unverified` is above 0. A report whose
+`failed`, `unverified` or `conflicts` count is not a number exits 1 with the "NOT fully
+redacted" line.
 When `tieRedacted` is above 0, a line says some messages sharing a timestamp are redacted
 beyond their stored order (sst-0ruv N3); `--dry-run --verbose` lists them as `tie-redacted`
 before anything is written. It does not change the exit status.

@@ -102,12 +102,20 @@ export async function runRedactionMigration(
     // a failure just like an unreadable one: a script must not read exit 0 as a clean archive.
     // Each unverified conversation is also one `failed` count (sst-0ruv N6): only other
     // failures and conflicts mean resources still hold their original text.
-    const incomplete = report.failed - report.unverified > 0 || report.conflicts > 0;
+    // Fail closed: a count that is not a finite number (a missing field gives NaN, and
+    // NaN > 0 is false) must never read as a clean archive.
+    const { failed, unverified, conflicts } = report;
+    if (![failed, unverified, conflicts].every(Number.isFinite)) {
+      warn(REDACTION_INCOMPLETE_MESSAGE);
+      return 1;
+    }
+    const incomplete = failed > unverified || conflicts > 0;
     if (incomplete) warn(REDACTION_INCOMPLETE_MESSAGE);
-    if (report.unverified > 0) warn(REDACTION_UNVERIFIED_MESSAGE);
+    if (unverified > 0) warn(REDACTION_UNVERIFIED_MESSAGE);
     if (incomplete) return 1;
-    // An owner who reviewed the oversized tied runs by hand can acknowledge them.
-    return report.unverified > 0 && !flags.includes("--allow-unverified") ? 1 : 0;
+    // An owner who reviewed the oversized tied runs by hand can acknowledge them. The flag is
+    // blanket: it also accepts unverified conversations that appear after the review.
+    return unverified > 0 && !flags.includes("--allow-unverified") ? 1 : 0;
   } catch {
     return 1;
   }

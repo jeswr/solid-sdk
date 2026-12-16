@@ -286,6 +286,40 @@ describe("solid-capture redact-archive (sst-5ax.39)", () => {
     expect(await exec("--allow-unverified", "--allow-unverified")).toBe(1);
   });
 
+  // Review dec16-L6 finding 4: a missing or non-numeric count fails closed.
+  it.each([
+    "failed",
+    "unverified",
+    "conflicts",
+  ] as const)("fails closed when %s is not a number", async (field) => {
+    const warnings: string[] = [];
+    const report = {
+      dryRun: false,
+      conversations: 1,
+      titles: 0,
+      messagesRewritten: 0,
+      messagesReplaced: 0,
+      conflicts: 0,
+      failed: 1,
+      unverified: 1,
+    };
+    const migrate = vi.spyOn(ChatWriter.prototype, "migrateRedaction");
+    for (const value of [undefined, Number.NaN, "1"]) {
+      warnings.length = 0;
+      migrate.mockResolvedValueOnce({ ...report, [field]: value } as never);
+      expect(
+        await runRedactionMigration(["redact-archive", "--allow-unverified"], {
+          home,
+          env,
+          fetch: transport.fetch,
+          report: (value) => reports.push(value),
+          warn: (message) => warnings.push(message),
+        }),
+      ).toBe(1);
+      expect(warnings).toEqual([REDACTION_INCOMPLETE_MESSAGE]);
+    }
+  });
+
   it("writes the incomplete-archive warning to stderr by default, without content", async () => {
     const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     vi.spyOn(ChatWriter.prototype, "migrateRedaction").mockResolvedValueOnce({
