@@ -5,16 +5,18 @@ import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "@/shell/session/types";
 
 /** Whether a device-storage key holds an unsaved draft or reply receipt of this account. Keys:
- * Publish `publish:editor:1:[webId, "<mode>:<storage>", page]`, Slides
+ * Publish `publish:editor:1:[webId, "<mode>:<storage>", page]` and
+ * `publish:outdated:1:[webId, "<mode>:<storage>"]`, Slides
  * `solid-slides:drafts:<mode>:<webId>:<storage>[:…]`, Events `events:reply:<webId>:<event>`. */
 export function isAccountDraftKey(
   key: string,
   account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,
 ): boolean {
   const { webId, storageUrl, kind } = account;
-  if (key.startsWith("publish:editor:1:")) {
+  const publish = ["publish:editor:1:", "publish:outdated:1:"].find((p) => key.startsWith(p));
+  if (publish) {
     try {
-      const parts: unknown = JSON.parse(key.slice("publish:editor:1:".length));
+      const parts: unknown = JSON.parse(key.slice(publish.length));
       return Array.isArray(parts) && parts[0] === webId && parts[1] === `${kind}:${storageUrl}`;
     } catch {
       return false;
@@ -25,7 +27,8 @@ export function isAccountDraftKey(
   return key.startsWith(`events:reply:${webId}:`);
 }
 
-/** Remove this account's Publish and Slides drafts and Events reply receipts (sst-j25j). */
+/** Remove this account's Publish and Slides drafts, Publish's outdated-site notes and Events
+ * reply receipts (sst-j25j). */
 export function purgeAccountDrafts(
   storage: Storage | undefined,
   account: Pick<SuiteAccount, "webId" | "storageUrl" | "kind">,

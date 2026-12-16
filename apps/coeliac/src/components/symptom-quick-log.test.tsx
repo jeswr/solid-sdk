@@ -41,7 +41,9 @@ describe("SymptomQuickLog", () => {
     // The shared health-insights copy, with each emergency number callable.
     for (const number of ["999", "112", "911"])
       expect(screen.getByRole("link", { name: number })).toHaveAttribute("href", `tel:${number}`);
-    expect(screen.getByText(/adrenaline auto-injector/)).toBeInTheDocument();
+    // The reaction and the first action keep their emphasis (review L7).
+    for (const term of ["anaphylaxis", "adrenaline auto-injector"])
+      expect(screen.getByText(term).tagName).toBe("STRONG");
     // …and it explicitly refuses to "correlate" it.
     expect(screen.getByText(/will not analyse or .*correlate/i)).toBeInTheDocument();
     // No normal log flow (no severity slider / log button, nothing written).

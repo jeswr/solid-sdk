@@ -50,41 +50,135 @@ it("shows nothing while every write has synced", async () => {
   expect(screen.queryByRole("status")).toBeNull();
 });
 
-it("shows the pending count and clears it when connectivity returns and the writes sync", async () => {
-  const harness = makeSession();
-  await harness.store.putSymptom(symptom("error"));
-  render(
+function renderChrome(harness: ReturnType<typeof makeSession>) {
+  return render(
     <SessionContext.Provider value={harness.value}>
       <AppChrome>
         <p>page</p>
       </AppChrome>
     </SessionContext.Provider>,
   );
+}
+const empty = { meals: [], symptoms: [], protocols: [], conclusions: [], genetics: [] };
+
+it("shows a write still in flight as syncing, and clears it when connectivity returns", async () => {
+  const harness = makeSession();
+  await harness.store.putSymptom(symptom("pending"));
+  renderChrome(harness);
   expect(await screen.findByRole("status")).toHaveTextContent("Syncing 1 change…");
-  await harness.store.putSymptom(symptom("synced"));
+  vi.spyOn(harness.store, "pending").mockResolvedValue(empty);
   act(() => {
     window.dispatchEvent(new Event("online"));
   });
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
 });
 
-it("re-reads a non-zero count until the outbox has drained", async () => {
+it("never calls a failed write syncing: it offers Retry, which flushes the outbox (review M2)", async () => {
+  const harness = makeSession();
+  await harness.store.putSymptom(symptom("error"));
+  let finish = () => {};
+  harness.value.reconcile = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  renderChrome(harness);
+  const status = await screen.findByRole("status");
+  expect(status).toHaveTextContent(
+    "1 change couldn't be saved to your pod yet. It's safe on this device.",
+  );
+  expect(status).not.toHaveTextContent("Syncing");
+  const retry = screen.getByRole("button", { name: "Retry" });
+  act(() => retry.click());
+  expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+  expect(harness.value.reconcile).toHaveBeenCalledOnce();
+  await act(async () => {
+    await harness.store.markSymptomSync("s1", "synced");
+    finish();
+  });
+  await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+});
+
+it("counts every failed write, and keeps the banner when Retry itself fails", async () => {
+  const harness = makeSession();
+  await harness.store.putSymptom(symptom("error"));
+  await harness.store.putSymptom({ ...symptom("error"), ulid: "s2" });
+  harness.value.reconcile = vi.fn(async () => {
+    throw new Error("still offline");
+  });
+  renderChrome(harness);
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "2 changes couldn't be saved to your pod yet. They're safe on this device.",
+  );
+  await act(async () => screen.getByRole("button", { name: "Retry" }).click());
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+  expect(screen.getByRole("status")).toHaveTextContent("2 changes couldn't be saved");
+});
+
+it("shows a write that fails on the current page at once, with nothing pending before (review M3)", async () => {
+  const harness = makeSession();
+  renderChrome(harness);
+  await screen.findByText("page");
+  await act(async () => {});
+  expect(screen.queryByRole("status")).toBeNull();
+  await act(async () => {
+    await harness.store.putSymptom(symptom("pending"));
+    await harness.store.markSymptomSync("s1", "error", "403");
+  });
+  expect(await screen.findByRole("status")).toHaveTextContent("1 change couldn't be saved");
+});
+
+it("tells the person offline that their logs are safe on this device", async () => {
+  const harness = makeSession();
+  await harness.store.putSymptom(symptom("error"));
+  const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    renderChrome(harness);
+    expect(await screen.findByRole("status")).toHaveTextContent("You're offline");
+  } finally {
+    onLine.mockRestore();
+  }
+});
+
+it("re-reads a non-zero count until the outbox has drained, with one poll chain (review L1)", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const harness = makeSession();
   await harness.store.putSymptom(symptom("pending"));
-  render(
-    <SessionContext.Provider value={harness.value}>
-      <AppChrome>
-        <p>page</p>
-      </AppChrome>
-    </SessionContext.Provider>,
-  );
+  const real = harness.store.pending.bind(harness.store);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const pending = vi.spyOn(harness.store, "pending").mockImplementation(async () => {
+    await gate;
+    return real();
+  });
+  renderChrome(harness);
+  // Connectivity changes while the first read is in flight: they share one more read.
+  act(() => {
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  release();
   expect(await screen.findByRole("status")).toHaveTextContent("Syncing 1 change…");
-  await harness.store.putSymptom(symptom("synced"));
+  await waitFor(() => expect(pending).toHaveBeenCalledTimes(2));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(PENDING_POLL_MS);
   });
+  expect(pending).toHaveBeenCalledTimes(3);
+  pending.mockResolvedValue(empty);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(PENDING_POLL_MS);
+  });
+  expect(pending).toHaveBeenCalledTimes(4);
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  // Nothing outstanding: the poll stops.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(PENDING_POLL_MS * 2);
+  });
+  expect(pending).toHaveBeenCalledTimes(4);
 });
 
 it("shows no banner when the cache cannot be read", async () => {

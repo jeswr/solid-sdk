@@ -9,7 +9,13 @@ import {
   type StoredSite,
 } from "@jeswr/solid-publish";
 import { describe, expect, it, vi } from "vitest";
-import { createPublishWorkspace, STALE_ACCOUNT_FAILURE } from "../src/apps/publish/state/workspace";
+import {
+  createPublishWorkspace,
+  deviceOutdatedStore,
+  type OutdatedStore,
+  outdatedKey,
+  STALE_ACCOUNT_FAILURE,
+} from "../src/apps/publish/state/workspace";
 
 const root = "https://pod.example/";
 const at = new Date("2026-11-10T10:00:00Z");
@@ -32,7 +38,7 @@ const pageData: PageData = {
   position: 0,
   modified: at,
 };
-function fixture() {
+function fixture(remembered?: OutdatedStore) {
   let revision = 0;
   const site: StoredSite = {
     url: `${root}publish/notes/site.ttl`,
@@ -86,8 +92,8 @@ function fixture() {
     publicUrl: () => `${root}public/sites/notes/`,
   };
   const failure = vi.fn();
-  const workspace = createPublishWorkspace(repo, root, failure);
-  return { repo, workspace, site, first, second, failure };
+  const workspace = createPublishWorkspace(repo, root, failure, undefined, remembered);
+  return { repo, workspace, site, first, second, failure, sites };
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -159,6 +165,80 @@ describe("Publish optimistic workspace", () => {
     );
     await workspace.savePage(site.url, first.url, pageData, "draft");
     expect(failure).toHaveBeenLastCalledWith("Publication needs repair");
+  });
+  describe("outdated public copy across reloads (review M1)", () => {
+    function memory(initial: unknown = null) {
+      const items = new Map<string, string>();
+      if (initial !== null) items.set("k", JSON.stringify(initial));
+      return {
+        items,
+        storage: {
+          getItem: (key: string) => items.get(key) ?? null,
+          setItem: (key: string, value: string) => void items.set(key, value),
+          removeItem: (key: string) => void items.delete(key),
+        },
+      };
+    }
+    const publicSite = (site: StoredSite): StoredSite => ({
+      ...site,
+      data: { ...site.data, publicUrl: `${root}public/sites/notes/` },
+    });
+    it("names the key by account and storage", () => {
+      expect(outdatedKey("https://pod.example/me", "solid:https://pod.example/")).toBe(
+        'publish:outdated:1:["https://pod.example/me","solid:https://pod.example/"]',
+      );
+      expect(deviceOutdatedStore(undefined, "k")).toBeUndefined();
+    });
+    it("remembers saved settings across a reload until the public copy is updated", async () => {
+      const { items, storage } = memory();
+      const first = fixture(deviceOutdatedStore(storage, "k"));
+      first.sites[0] = publicSite(first.site);
+      await first.workspace.load();
+      await first.workspace.settings(first.site.url, { ...siteData, name: "Renamed" });
+      expect(JSON.parse(items.get("k") as string)).toEqual([first.site.url]);
+      // Saving again does not rewrite the same note.
+      await first.workspace.settings(first.site.url, { ...siteData, name: "Again" });
+      const reloaded = fixture(deviceOutdatedStore(storage, "k"));
+      reloaded.sites[0] = publicSite(reloaded.site);
+      await reloaded.workspace.load();
+      expect(reloaded.workspace.getSnapshot().outdated).toEqual([reloaded.site.url]);
+      await reloaded.workspace.updatePublic(reloaded.site.url);
+      expect(reloaded.workspace.getSnapshot().outdated).toEqual([]);
+      expect(items.has("k")).toBe(false);
+    });
+    it("forgets sites that are gone or no longer public, and ignores junk", async () => {
+      const { items, storage } = memory(["https://gone.example/site.ttl", 7]);
+      const { workspace, site } = fixture(deviceOutdatedStore(storage, "k"));
+      await workspace.load();
+      expect(workspace.getSnapshot().outdated).toEqual([]);
+      expect(items.has("k")).toBe(false);
+      expect(workspace.getSnapshot().sites.map((s) => s.url)).toEqual([site.url]);
+    });
+    it("treats unreadable or unwritable device storage as empty", async () => {
+      const { storage } = memory();
+      storage.getItem = () => "{not json";
+      storage.setItem = () => {
+        throw new DOMException("full", "QuotaExceededError");
+      };
+      const parsedObject = memory({ not: "a list" });
+      expect(deviceOutdatedStore(parsedObject.storage, "k")?.load()).toEqual([]);
+      const { workspace, site, sites } = fixture(deviceOutdatedStore(storage, "k"));
+      sites[0] = publicSite(site);
+      await workspace.load();
+      await workspace.settings(site.url, { ...siteData, name: "Renamed" });
+      expect(workspace.getSnapshot().outdated).toEqual([site.url]);
+    });
+    it("marks the site outdated when a reorder fails after a published page moved", async () => {
+      const { workspace, repo, site, first, second, sites } = fixture();
+      sites[0] = publicSite(site);
+      await workspace.load();
+      await workspace.savePage(site.url, first.url, pageData, "publish", true);
+      await workspace.savePage(site.url, second.url, second.data, "publish", true);
+      expect(workspace.getSnapshot().outdated).toEqual([]);
+      vi.mocked(repo.savePage).mockRejectedValueOnce(new PublicationError("Write failed"));
+      expect(await workspace.reorder(site.url, [second.url, first.url])).toBe(false);
+      expect(workspace.getSnapshot().outdated).toEqual([site.url]);
+    });
   });
   it("publishes, updates settings, reorders, and unpublishes with current records", async () => {
     const { workspace, repo, site, first, second } = fixture();

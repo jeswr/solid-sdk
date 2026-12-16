@@ -145,8 +145,19 @@ export function parseCellInput(input: string, locale: string, code = "General"):
     ) ||
     /^(?:NaN|[+-]?Infinity|∞)$/.test(text);
   if (!numericCandidate) return { type: "text", value: input };
+  const currencyCell = format.kind === "number" && format.options.style === "currency";
+  // Outside a currency cell, three capitals that are not a currency code start a label
+  // ("FAQ - 3 answers", "KPI - 2026 targets"), never a number.
+  const letters = /^[A-Z]{3}/.exec(normalized)?.[0];
+  if (
+    !currencyCell &&
+    letters !== undefined &&
+    !numericStart.test(normalized) &&
+    !Intl.supportedValuesOf("currency").includes(letters)
+  )
+    return { type: "text", value: input };
   validateDigits(text, normalized);
-  if (format.kind === "number" && format.options.style === "currency") {
+  if (currencyCell) {
     return { type: "number", value: parseNumber(text, language, format.options) };
   }
   // Percent syntax must match the locale, including its spacing and sign placement.

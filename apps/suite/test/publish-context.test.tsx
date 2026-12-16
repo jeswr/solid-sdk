@@ -107,6 +107,24 @@ describe("Publish React session context", () => {
     );
     expect(host.textContent).toBe("Robin Fiction:ready");
   });
+  it("opens without device storage when the browser blocks it", async () => {
+    vi.mocked(connectPublish).mockResolvedValue(repository());
+    const blocked = vi.spyOn(globalThis, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    try {
+      await act(async () =>
+        root.render(
+          <PublishProvider session={session} fallback={fallback}>
+            <Child />
+          </PublishProvider>,
+        ),
+      );
+      expect(host.textContent).toBe("Robin Fiction:ready");
+    } finally {
+      blocked.mockRestore();
+    }
+  });
   it("shows connection failures and retries", async () => {
     vi.mocked(connectPublish)
       .mockRejectedValueOnce(new Error("offline"))
