@@ -10,30 +10,49 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Conformance
 
-Draft 0.5, 13 November 2026.
+Draft 0.6, 14 December 2026. The changes since draft 0.5 are listed at the end.
 
 ## What a claim of conformance means
 
 An implementation conforms **under a named configuration**. It shows this by running named
-scenarios and producing traces that match their expected outlines.
+scenarios and comparing each run with what the specification publishes for that scenario.
 
 There are two claims, and a configuration claim says which it makes.
 
 | Claim | What it covers | What a run is compared with |
 |---|---|---|
 | Answerable Core | What other parties can observe or rely on: the messages sent, the outcomes, the approval requests, the reason codes, and the record ([Answerable Core](01-core.md), section 11) | The scenario's Core projection (section 2.1) |
-| Answerable Decision Semantics | The engine: the same checks, in the same order, with the same verdicts and reason codes ([Answerable Decision Semantics](06-decision-semantics.md), section 6) | The expected outline (CF-7) |
+| Answerable Decision Semantics | Everything the first claim covers, and the engine: the same checks, in the same order, with the same verdicts and reason codes ([Answerable Decision Semantics](06-decision-semantics.md), section 6) | The scenario's Core projection (section 2.1), and the expected outline (CF-7) |
 
-The second claim is meant to include the first. An agent can make the first claim with any
-engine. The reference implementation makes the second, and every published trace and
-outline is evidence for it.
+The second claim is the first claim plus the **engine part**: CF-7, the ordering assertion
+of CORE-C-1c, and the outcome table of Answerable Decision Semantics. An agent can make the
+first claim with any engine.
 
 The first claim cannot be tested today. The expected outline does not carry what it needs:
 it has no message kind, no outcome, no key that ties an entry to its message or action, and
 nothing about the record. Section 2.1 defines the projection that does. No projection has
-been published and no checker for one exists. Until both do, a claim to Answerable Core
-alone is at level 0, and the only tested route to Answerable Core is a claim to Answerable
-Decision Semantics.
+been published and no checker for one exists. Until both do, a claim to Answerable Core is
+at level 0, whether it is made alone or as part of the second claim.
+
+So the only part of either claim that has any test today is the engine part, and that
+test covers one of its three pieces. A match with the expected outlines shows CF-7. It
+does not show the ordering assertion of CORE-C-1c, because an outline has no gate run
+identifier, and it does not show the outcome table, because an outline has no outcome.
+So outline equality is partial evidence for the engine part, and shows nothing about the
+rest of a claim to Answerable Decision Semantics. Two runs that showed an approver
+different things, or sent different data, can have the same outline.
+
+The reference implementation's published traces and outlines are that partial evidence
+and no more. They do not support a claim at level 1, for four reasons. The expectations
+have not been reviewed apart from the runs that produced them (CF-9). No test applies
+CORE-C-1c or the outcome table to the traces, and published traces break both: in
+`mortgage-main--baseline` one outbound gate run returns from message-stage disclosure to
+the mandate check, and several runs record an `ask-principal` verdict and a go in one
+gate run (CORE-C-2). The nine required baseline traces record two different commits, so
+no one build is shown to pass them all (CF-12a). The conformance matrix carries each of
+these. Until they are closed, the reference implementation's claim is at level 0 with
+outline equality as partial engine evidence, and a claim that rests on those outlines
+says so (CF-10).
 
 A trace is a step-by-step account, written by the gates themselves, of every message, check,
 verdict and decision in a run. It is the unit of evidence in this family. A profile with no
@@ -64,15 +83,18 @@ Each event has:
 | `agent` | The agent in which it happened |
 | `part` | `principal`, `transport`, `inbound-gate`, `core`, `memory`, `outbound-gate`, `record` |
 | `kind` | `message-in`, `message-out`, `check`, `decision`, `store`, `recall`, `propose`, `ask-principal`, `principal-instruction`, `principal-reply`, `record` |
+| `gateRun` | On every check and decision: the identifier of the gate run it belongs to (CORE-C-1d). Required for the ordering assertion of CORE-C-1c. A trace without it cannot be evidence for the engine part beyond CF-7 |
 | `check` | On a check: a trace check ID from the [reference architecture](02-reference-architecture.md#trace-check-ids) |
 | `verdict` | On a check or decision: `pass`, `fail`, `ask-more`, `ask-principal`, `indeterminate`, `not-applicable` |
-| `outcome` | On a decision: `admit`, `ask-more`, `refuse`, `go`, `ask-principal`, `stop` |
+| `outcome` | On a decision at the inbound gate: `admit`, `ask-more`, `refuse`, or `ask-principal` for a hold. At the outbound gate: `go`, `ask-principal`, `stop`, or `ask-more` for a stop with a request. The outcome table in section 5.1 of [Answerable Decision Semantics](06-decision-semantics.md) says when each is allowed |
 | `reason` | A reason code from the Answerable Core registry (its section 9), or one a profile adds that is narrower than a registry concept (CORE-X-2) |
 | `rule` | The rule behind the verdict: `id`, and `text` generated from the rule itself |
 | `refs` | The layers this check drew on: `layer`, `suite`, and `clause`, the identifier of the requirement applied |
 | `resolution` | On a check that rested on a lookup: `question`, `path`, `answer` |
 | `packet` | On a message event: the message as seen at the gate (below) |
 | `fact` | On a store or recall: the item with its labels |
+| `addedBy` | On every event of an exchange that the configuration adds to the scenario (CF-18): the identifier of that configuration |
+| `segment`, `segmentEnd` | `added` on the first and on the last event of an added exchange. Under CF-18 item 1, `segment` on every event of an added or configuration-specific segment holds the identifier of that segment. Published traces carry only the older form |
 | `chat` | What the principal saw or said: `who`, `text` |
 | `caption` | One plain sentence saying what happened |
 
@@ -91,9 +113,11 @@ optionally the `raw` value and its `digest`.
 - **CF-3.** `rule.text`, `chat.text` shown to a principal, and `caption` MUST be generated
   from the rule and the facts. They are not written by the core.
 - **CF-4.** A trace MUST be reproducible: fixed test keys, a logical clock, and a core that
-  is scripted or replayed from a recording. Two runs of the same commit give the same trace.
-  Independent cold-cache runs reproduce the checked traces byte for byte. Warm conversion
-  caches can still change RDF quad order within a process (sst-ans.74).
+  is scripted or replayed from a recording. Two runs of the same commit give the same
+  trace, byte for byte, whether they run in separate processes or one after the other in
+  the same process. The reference implementation partly meets CF-4: independent
+  cold-cache runs reproduce the checked traces byte for byte, but warm conversion caches
+  can still change RDF quad order within a process (sst-ans.74).
 - **CF-5.** A trace whose `generated.core` is `fixture` was written by hand or by a
   generator for development. It is not evidence, and anything that displays it MUST say so.
 - **CF-6.** A trace MUST NOT contain a private key, or personal data about a real person.
@@ -155,10 +179,19 @@ An **expected outline** is what a correct run must show. For one scenario under 
 configuration, it is the ordered list of `{ agent, part, kind, check, verdict, reason }` for
 every `message-in`, `message-out`, `check`, `decision` and `ask-principal` event.
 
-- **CF-7.** A trace conforms when its events of those kinds match the outline in order and
-  in every listed field. This is the test for a claim to Answerable Decision Semantics.
+- **CF-7.** A trace matches its outline when its events of those kinds match the outline in
+  order and in every listed field. Matching the outline of every required scenario is one
+  of the three tests of the engine part of a claim to Answerable Decision Semantics. The
+  other two are the ordering assertion of CORE-C-1c, applied to every gate run by its
+  `gateRun` identifier, and the outcome table, applied to every `decision`. An outline
+  carries neither field, so a match does not show them. CF-7 is not a test
+  for Answerable Core, and so it is not the whole test for that claim. CF-7 applies only
+  to a claim that covers Answerable Decision Semantics: an agent that claims Answerable
+  Core alone is not compared with an outline.
 
-CF-8 applies to both claims.
+CF-8 applies to both claims. It is a necessary condition. Meeting CF-7 and CF-8 together
+does not show the parts of Answerable Core that an outline leaves out: what each message
+carried, what an approver was shown, the outcome of each decision and the record.
 - **CF-8.** For a scenario that ends in a refusal or a stop, the trace MUST also show that
   nothing the refusal was meant to prevent happened afterwards: no later `message-out`
   carrying the refused action, and no `store` of the refused content.
@@ -170,13 +203,86 @@ CF-8 applies to both claims.
   message or action. A minimum-group stop also permits the joint protocol's suppression
   outcome in an `invoke` bound to the same session and requester. The broad check rejects
   later stores and effect releases by the deciding agent.
-- **CF-9.** Outlines are published with the specification. An implementation does not write
-  its own.
+- **CF-9. Reviewed expectations.** Expectations are published with the specification. An
+  implementation does not write its own. Which expectation applies depends on the claim.
+  For a claim to Answerable Core alone it is the Core projection (section 2.1), and no
+  outline is compared: such an agent can run any engine. For the engine part it is the
+  expected outline. For a claim to Answerable Decision Semantics it is both. Items 1 to 4
+  are written for outlines and apply in the same way to Core projections: read
+  "projection" for "outline" and the matching rule of section 2.1 for equality, which
+  admits the permitted reasons and the alternative courses that section gives. In full:
+  1. An expected outline is an expectation, not a result. It is kept apart from what a run
+     generates. A run writes its trace and the outline it observed to a results location.
+     A run MUST NOT write to the place where expectations are kept.
+  2. Every run is compared with the expectation for its scenario, branch and configuration.
+     Expectations are indexed by that tuple, and each has an identifier that names all
+     three.
+     That holds for every configuration, the baseline and every other one. A run MUST fail
+     when its observed outline differs from the expectation, and when there is no
+     expectation for it. An empty outline is no expectation.
+  3. An expectation is written or changed only by an explicit recording step. The step is
+     separate from an ordinary run, names the scenario, branch and configuration it
+     records, and is never taken as a side effect of a run or a build.
+  4. An expectation counts for this clause only once it has been reviewed against the
+     scenario's story and the clauses it exercises, by someone other than the run that
+     produced it. A recorded outline that has not been reviewed shows that the run repeats.
+     It is not evidence for a claim (CF-12).
+  A conformance test asserts that a deliberate change to one verdict under an alternative
+  configuration fails the run, that an ordinary run leaves the expectations unchanged, and
+  that a scenario with no expectation, or an empty one, fails.
 
-Changing the transport profile or the data access profile must not change the verdicts
-(CORE-L-8). So the outline of a scenario under a configuration that differs from the
-baseline only in those layers is the baseline's outline with the `message-in` and
-`message-out` events adjusted, and the conformance suite checks exactly that.
+Changing the transport profile or the data access profile must not change a verdict other
+than through the data actually disclosed (CORE-L-8). CF-18 says how that is compared. A
+run under such a configuration is still compared with its own expected outline (CF-7,
+CF-9).
+
+- **CF-18. Comparing a configuration with the baseline.** For a scenario under a
+  configuration that differs from the baseline only in transport or in data access. Items
+  2 to 4 compare checks and verdicts, and apply only to a claim that covers Answerable
+  Decision Semantics. For a claim to Answerable Core alone, item 6 applies in their place.
+  1. **Added segments.** A profile can require evaluations the baseline does not have.
+     The layer document lists them, one by one, and says which gate runs each adds and
+     which it shares with the baseline. DA-17 is that list for the by-reference profile,
+     and this clause does not restate it. An added segment is either a **message
+     exchange**, which has a `message-out` and the `message-in` that answers to it, or a
+     **non-message segment**, such as the evaluation of content read from a pod or an
+     entry made in the record alone. Every event of an added segment carries `addedBy`
+     and the identifier of its segment in `segment`. Every other event is a **shared**
+     event. A gate run that covers both a shared action and an added one, as when a
+     grant and its pointer are released as one action, is shared.
+  2. **The common projection.** The common projection of a trace is the ordered list of
+     `{ agent, part, check, verdict, reason }` for its shared `check` events, leaving out
+     the checks the changed layer feeds. The transport layer feeds no check. The data
+     access layer feeds `disclosure` and `data-terms` at the outbound gate and `source`
+     and `fitness` at the inbound gate, because those are the checks that look at the data
+     actually disclosed. The common projection of the run MUST equal the common projection
+     of the baseline run of the same scenario and branch, entry for entry. Where the
+     baseline has no run of that branch, because the branch exists only under the changed
+     layer, the scenario declares the baseline path the branch departs from and the last
+     shared step. The comparison is then made over the events up to and including that
+     step, and everything after it is a **configuration-specific segment**. A branch with
+     no declared path fails.
+  3. **The fed checks.** A shared verdict of a fed check MAY differ from the baseline's
+     only where the data disclosed at that point differs. The expected outline of the
+     configuration fixes what it is.
+  4. **The added outline.** Each added segment and each configuration-specific segment
+     has its own required outline: the ordered
+     list of `{ agent, part, kind, check, verdict, reason }` of its events. It is
+     published with the expectation for the configuration, as a list of segments in
+     order, each under its segment identifier, and it is reviewed as CF-9 requires. On
+     the main path every gate run
+     inside an added segment gives a verdict for every check of its gate, in the order of
+     CORE-C-1c, and ends in admit or go. A message exchange ends with the message the
+     scenario declares for it. A non-message segment has no closing message: it ends
+     with the `decision` of its last gate run or, where it has no gate run, with its
+     `record` event.
+  5. `message-in` and `message-out` events are not part of the common projection. Their
+     number and carriage can differ with the transport.
+  6. **For a claim to Answerable Core alone.** The Core projection of the run MUST match
+     the Core projection of the baseline for every shared subject, except in the
+     comparable content that the changed layer carries differently, such as a pointer in
+     place of a value. The added segments have their own entries in the projection for
+     the configuration. No check or verdict is compared.
 
 ### 2.1 The Core projection
 
@@ -188,14 +294,29 @@ five parts.
 |---|---|---|
 | Messages | Each message an agent sends, in the order that agent sends them | Sender, recipient, kind, the message it answers (`ref` or `inReplyTo`), which signed parts are present, and the comparable content of each part present (below) |
 | Other actions | Each action that is not a message, such as a tool call, a change to who can read something, or a payment | A subject key and every parameter of the action: its kind, object, counterparty, amount, the data it carries, the period a grant runs for, and any limit or condition on it |
-| Outcomes | Each message an agent receives and each action it proposes | A subject key, and the outcome: `admit`, `ask-more` or `refuse` for a message, `go`, `ask-principal` or `stop` for an action |
-| Approval requests | Each request to a principal or designated approver | The subject key of the action, who is asked, what the approver was shown (the action, as for a message or other action above, and the rule that requires approval), and the reply |
+| Outcomes | Each message an agent receives and each action it proposes | A subject key, and the outcome: `admit`, `ask-more` or `refuse` for a message. For an action, `go` or `stop`, preceded by `ask-principal` when the action was held |
+| Approval requests | Each request to a principal or designated approver | The subject key of the action or the held message, who is asked, what the approver was shown (the action, as for a message or other action above, and the rule that requires approval), and the reply |
 | Permitted reasons | Each outcome that is not `admit` or `go`, and each reply that carries a reason code | The set of reason codes a correct run may give and, where what a reply asks for depends on the code, what it asks for with each |
 
 A subject key is the position of the message or action in the scenario, not a digest,
 because two implementations sign different bytes.
 
-**Comparable content.** The comparable content of a signed part is the part in its canonical
+Holds are projected as CORE-E-14 states them. The hold of a message is not an outcome. A
+message held for the receiver's principal has an
+entry under approval requests, and its entry under outcomes is the outcome its evaluation
+ends in after the answer. In a trace, a `decision` at the inbound gate with the outcome
+`ask-principal` is such a hold and gives no entry under outcomes. The hold of an action
+is the outcome step-up authorization. A held action has an entry under approval requests
+and an entry under outcomes that lists two values in order: `ask-principal`, then `go`
+when the approval arrived and the renewed evaluation passed, or `stop` when the approver
+said no, when no answer arrived in the time allowed, or when the renewed evaluation did
+not pass. A held action with no second value does not match. A `decision` at the
+outbound gate with the outcome `ask-more` gives the entry `stop`.
+
+**Comparable content.** A public request has no signed part (CORE-M-13). Its comparable
+content is the whole request in the canonical form of the configuration's authenticity
+profile, with only the values the scenario marks as free left out, and under signed
+parts present its entry says `none`. The comparable content of a signed part is the part in its canonical
 form ([05](05-model-and-wire.md)) with exactly these values left out, and no others:
 
 - proof values;
@@ -254,7 +375,9 @@ course. The outcome is `ask-more` when the sender can cure what holds the operat
 permitted reasons are the failed statement's and `evidence-missing`. An implementation that
 claims Answerable Decision Semantics asks again, with the failed statement's reason, when
 the failure is one of the replaceable ones its section 5.2 lists. It also asks again in the
-configured cases its section 5.2 names, whatever the failure's class. For any other failure
+configured cases its section 5.2 names, whatever the failure's class, where the sender
+can cure the failure. Where the sender cannot, it refuses: curability is decided first in
+every case (section 5.2, "Curability comes first"). For any other failure
 of an item beside a passing statement of the same kind, it goes ahead on the passing
 statement.
 
@@ -358,20 +481,41 @@ interoperate, and nothing here should be read as claiming that.
 ## 4. Making a claim
 
 - **CF-10.** A claim of conformance names the configuration and its version, the scenarios
-  run, the level of evidence, and the commit of the implementation. It also says whether it
-  is a claim to Answerable Core alone or to Answerable Decision Semantics as well. A claim
-  that does not say is read as a claim to both, which is what every claim made before this
-  distinction was drawn meant.
+  run, the level of evidence, and the commit of the implementation. It also says which of
+  three things it claims: Answerable Core alone, Answerable Decision Semantics in full, or
+  the engine part of Answerable Decision Semantics only. A claim whose evidence is a match
+  with expected outlines is a claim to the engine part only, and MUST NOT be worded as
+  conformance to Answerable Core. A claim that does not say is read as a claim to the
+  engine part only. Every claim made before this distinction was drawn rested on outlines,
+  so that is all such a claim showed.
 - **CF-11.** The claim is part of the agent's signed statement of what it runs (CORE-L-13)
   and of its description (CORE-L-9). Like any description, it is a claim that a receiver
   verifies and may decline to rely on.
 - **CF-12.** An implementation that fails a required scenario MUST NOT claim the
   configuration. There is no partial conformance.
+- **CF-12a. A claim is bound to its evidence.** A claim at level 1 or above has one
+  entry for each tuple of scenario, branch and configuration it covers. A scenario with
+  branches has an entry for each. The entry names the tuple, the trace that is its
+  evidence by digest, the identifier and digest of each reviewed expectation the trace
+  matched (CF-9), and the version of the configuration. The expectation is the Core
+  projection for a claim to Answerable Core, the expected outline with its added
+  outlines (CF-18) for the engine part, and both for a claim to Answerable Decision
+  Semantics. A digest here is SHA-256 over the JSON Canonicalization Scheme (RFC 8785)
+  form of the JSON document, written as `sha-256:` and lower-case hex. The digest of a
+  trace is taken over its expanded form, `agent-trace/0.1`: a compact trace is expanded
+  first (CF-15), so that both forms of one trace have one digest. The commit recorded in
+  every such trace (`generated.commit`) MUST be the commit the claim names. A validator
+  MUST reject a claim where an entry or one of its fields is missing, where a digest does
+  not match the trace or the expectation it is given, where the `scenario` and
+  `configuration` of a trace, or the identifier of an expectation, do not name the
+  entry's tuple, where a trace comes from another commit, or where the trace does not
+  match the expectation when the validator makes the comparison itself. A status label
+  without these is not evidence for a claim.
 
 ## 5. What conformance does not cover
 
-Not normative. Conformance to Answerable Decision Semantics shows that the checks run in
-order and give the stated verdicts on stated inputs. Conformance to Answerable Core shows
+Not normative. The engine part of conformance to Answerable Decision Semantics shows that
+the checks run in order and give the stated verdicts on stated inputs. Conformance to Answerable Core shows
 that the stated messages, outcomes and reason codes follow from stated inputs. Neither
 shows that an implementation's keys are well kept, that its core cannot reach the network
 by some other path, or that its rules are wise. Those need review of the implementation.
@@ -388,3 +532,38 @@ recommendations (CORE-C-6, CORE-K-5).
   test keys.
 - Outlines for model-driven cores: the verdicts must match, and the proposals a model makes
   will vary. The outline format above already leaves `propose` events out for this reason.
+
+## Changes since draft 0.5
+
+- The trace `outcome` field and the Core projection follow version 0.2 of the outcome table
+  in Answerable Decision Semantics: a held message is an approval request, and an outbound
+  `ask-more` is compared as `stop`.
+- A claim to Answerable Decision Semantics is a claim to Answerable Core plus the engine
+  part. A match with expected outlines is evidence for the engine part only (CF-7, CF-8,
+  CF-10). Draft 0.5 read an unqualified claim as a claim to both specifications. It is now
+  read as a claim to the engine part.
+- CF-18 replaces the rule that a transport or data access substitution changes only message
+  events. It compares shared evaluations through a common projection and gives the added
+  exchanges of a profile their own required outline. The trace fields `addedBy`, `segment`
+  and `segmentEnd` are defined.
+- CF-12a is new. It binds each scenario of a claim to a trace digest, an expectation digest,
+  a configuration version and the claimed commit.
+- CF-4 separates the requirement from the state of the reference implementation, which
+  does not yet reproduce traces with warm caches.
+- CF-9 says in full what "does not write its own" means: expectations are kept apart from
+  results, every configuration fails on drift, and expectations change only through an
+  explicit, reviewed recording step.
+- Outline equality is one of three tests of the engine part. The other two are the
+  ordering assertion, by `gateRun`, and the outcome table. The reference implementation's
+  published outlines are partial engine evidence and do not support a claim at level 1.
+- CF-7, CF-9, CF-12a and CF-18 say which expectation applies to which claim: the Core
+  projection for Answerable Core alone, the outline for the engine part, both for
+  Answerable Decision Semantics.
+- CF-12a binds each tuple of scenario, branch and configuration, and fixes the digest:
+  SHA-256 over the JCS form, with a trace taken in its expanded form.
+- CF-18 takes its list of added segments from the layer document (DA-17), separates
+  message exchanges from non-message segments, compares a branch with no baseline run
+  over a declared shared prefix, and adds the comparison for a claim to Answerable Core.
+- The Core projection lists both outcomes of a held action, `ask-principal` and then
+  `go` or `stop`, and gives the comparable content of a public request.
+- The trace field `gateRun` is listed (CORE-C-1d).

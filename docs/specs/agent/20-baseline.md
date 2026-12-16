@@ -6,7 +6,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b) -->
 # Baseline configuration
 
-Draft 0.5, 13 November 2026.
+Draft 0.6, 14 December 2026.
 
 ## Why there is a baseline
 
@@ -29,7 +29,7 @@ It was chosen by four rules.
 
 | Layer | Profile | Why this one |
 |---|---|---|
-| Identity | `pinned-key` | A party is named by the thumbprint of its key. No resolver to trust. |
+| Identity | `pinned-key` | A party is named by a web address, and its key by the key's thumbprint. The key is one the verifier already holds. No resolver to trust. |
 | Shared meaning | `fixed-vocabulary` | Terms are agreed before the exchange, in a published domain profile. |
 | Delegated authority | `mandate-signed` | One signed ODRL document. Stronger approval can be asked for when needed. |
 | Authenticity | `jws` | The most widely implemented signature format. |
@@ -55,7 +55,26 @@ signed statements.
 
 Lookups against public services use the public read configuration, `public-read/0.1`: the
 same profiles, with identity `anonymous` for the asker, data access `by-query`, and no
-mandate, because the request is made on no one's behalf (CORE-IN-9).
+mandate, because the request is made on no one's behalf (CORE-IN-9). A query under this
+configuration is a public catalogue query: it needs no grant and names no reader, and the
+service answers it only from what its description offers to everyone (DA-18).
+
+- **BL-14. Public requests under `public-read/0.1`.** The public read configuration lists
+  two kinds of request that may travel without a proof: `describe` and `invoke`. A request
+  of either kind with no proof is a public request (CORE-M-13) and is checked under
+  CORE-E-1a. Its integrity result is `unsigned-public-request`. The `jws` profile that the
+  configuration selects applies to every message that carries a proof, which includes
+  every answer the service gives. The asker verifies an answer with a key for the service
+  that it has pinned or found through the register chain, as under the baseline. The
+  baseline configuration lists no
+  kind: under `baseline/0.1` every message carries a proof.
+  Two things about `public-read/0.1` are known gaps, and a claim under it says so
+  (CF-10). The registry and the message context it pins do not define
+  `unsigned-public-request`, so the recording rule of CORE-E-1a cannot be met under this
+  version. The code is to be pinned by `public-read/0.2`, and `public-read/0.1` is not
+  edited (Answerable Core, section 9). And the `direct-http` binding of the reference
+  implementation rejects every message without a proof, so it does not yet carry a
+  public request.
 
 - **BL-1.** An implementation that claims to support the baseline MUST implement every profile
   in the table and the public read configuration, and MUST pass the conformance scenarios
@@ -80,8 +99,8 @@ Stated plainly, so that nobody adopts it expecting more.
 - **No privacy beyond need-to-know.** Data is copied to the receiver. A whole signed
   statement is shown or none of it, unless its source will sign a narrower answer. The
   whole mandate is shown.
-- **No unlinkability.** A party is named by a long-lived key, and receivers can compare
-  notes.
+- **No unlinkability.** A party is named by a long-lived web address, and its key by a
+  thumbprint that does not change while the key is in use. Receivers can compare notes.
 - **No enforcement inside the receiver.** Terms are known and each honest agent enforces
   them; a dishonest receiver is dealt with after the fact.
 - **No forum.** Each side holds evidence. Where to take it is left to the law that applies.

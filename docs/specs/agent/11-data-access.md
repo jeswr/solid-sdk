@@ -19,7 +19,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Data access
 
-Draft 0.5, 13 November 2026. Layer: plumbing.
+Draft 0.6, 14 December 2026. Layer: plumbing.
 
 **Question: how does the content get there?**
 
@@ -88,6 +88,40 @@ outbound checks run on both.
 - Withdrawing the grant ends access to the source. It does not undo copies the receiver was
   permitted to make, so the terms of use MUST say whether copying is allowed.
 - The pod's operator sees each read. The profile's description says so (DA-2).
+- **DA-17. The gate runs this profile shares and adds.** A disclosure under `by-value` has
+  two gate runs: the sender's outbound run that releases the message carrying the value,
+  and the receiver's inbound run on that message. Under this profile the message carries
+  a pointer in place of the value. Those two runs remain and are **shared** (CF-18): the
+  sender's outbound run that releases the pointer, and the receiver's inbound run on the
+  message that carries it. The profile adds the gate runs below, and a conforming run
+  shows each of them. This list is the one CF-18 refers to.
+  1. *The grant.* The sender's outbound gate evaluates "change who can read this resource"
+     as an action, with the resource, the reader, the period and the terms as its
+     parameters. It is one added outbound run at the sender, and a non-message segment.
+     Where the grant and the pointer are released as one action, there is no added run
+     for the grant: the shared run that releases the pointer covers both, and its
+     disclosure and conditions of use verdicts cover the resource the
+     pointer names. The entry that the grant makes in the record is then a non-message
+     segment with no gate run of its own.
+  2. *The request to the pod.* The receiver contacts the pod to read the resource. That
+     is a message to another party (CORE-OUT-13). It is one added outbound run at the
+     receiver, with the recipient, disclosure and accountability checks, before anything
+     is fetched.
+  3. *The read.* The receiver's inbound gate evaluates what the pod returns as content
+     that arrived: integrity against the digest in the signed pointer and the pod's
+     receipt, then the trust framework, mandate, conditions of use and reliance checks on
+     the statement itself. Nothing read from the pod reaches the core or memory before
+     this run admits it. It is one added inbound run at the receiver. Items 2 and 3
+     together are one non-message segment, which ends with the decision of this run.
+  4. *The receipt.* The receiver tells the sender that it read the resource, in a
+     `receipt`. It is a message exchange of two added runs: the receiver's outbound run
+     that releases the receipt, and the sender's inbound run on it.
+  So the profile adds four gate runs when the grant shares the pointer's run, and five
+  when it does not.
+  The verdicts on the messages the scenario shares with `by-value` change only in the
+  checks that look at the data disclosed (CF-18). A statement that travels by reference
+  is judged for its source and its fitness when it is read, not when the pointer arrives.
+  No other verdict changes (CORE-L-8).
 
 ### `by-query`
 
@@ -105,7 +139,8 @@ derivation record. The rule is a query in the rule language of DER-5.
   `proved` when the configuration's authenticity profile can prove it, and `attested`
   otherwise.
 
-A holder answers a query only under a grant it has signed. There are two kinds, and a
+A holder answers a query only under a grant it has signed, with the one exception of
+DA-18. There are two kinds, and a
 grant is one or the other. The holder MUST use `rule-not-accepted` on the wire for
 request-admission failures for either kind.
 
@@ -126,6 +161,20 @@ request-admission failures for either kind.
   an expiry, and it carries the subject's consent (DA-14). It has no way of selecting
   rows and no minimum. It is for represented source queries only: each rule MUST read
   only the holder's own records and be answered `by-source`.
+- **DA-18. A public catalogue query.** A holder MAY answer a query that arrives as a
+  public request (CORE-M-13) with no grant and no named reader. It MAY do so only where
+  all of the following hold. The holder's signed description names the dataset as offered
+  to everyone, and lists the rules that may be asked of it. The request names such a
+  dataset and one of those rules. Every row the dataset holds is a statement the party it
+  describes has published about itself, or the holder's own published statement, and
+  none is about a natural person. The published offer takes the place of the grant: it
+  fixes the dataset, the purpose and the rules, and DA-11 and DA-12 do not apply. The
+  holder MUST NOT answer from any other dataset, and MUST NOT give a requester that names
+  no one anything it does not offer to everyone (ID-8). A request that fails this clause
+  is refused with `rule-not-accepted`. The answer is signed and assured as the list
+  above says for an index or a catalog. A conformance test asserts that an unsigned
+  query for a dataset the description does not offer to everyone is refused, and that no
+  grant is looked up for one that it does.
 - **DA-13. One subject, fixed by the holder and the subject.** Under a subject-scoped
   grant: the request MUST name the subject and the holder MUST refuse when it differs
   from the grant's; the request MUST NOT carry a selector, and the holder MUST refuse a

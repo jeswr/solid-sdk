@@ -3,7 +3,7 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 # Transport
 
-Draft 0.5, 13 November 2026. Layer: plumbing.
+Draft 0.6, 14 December 2026. Layer: plumbing.
 
 **Question: how does a message get there?**
 
@@ -34,9 +34,18 @@ carriage, and everything that matters is inside the signed message.
 - **TR-4. Correlation.** How a reply is matched to a request, using identifiers inside the
   signed message and not channel features alone.
 - **TR-5. Failure and retry.** What a sender does when it gets no reply, and how a retry is
-  made safe. A retry MUST reuse the same message identifier so that the receiver's replay
-  check treats it as the same message. A sender MUST NOT retry in a way that could cause a
-  lasting effect twice.
+  made safe. A retry MUST resend the same message, with the same message identifier
+  and the same content, so that the receiver treats it as the message it has already
+  seen. A sender SHOULD resend the same bytes. Whether two deliveries are the same is
+  decided by the receiver's test in CORE-IN-2a: the same sender and identifier, and the
+  same digest in the canonical form of the authenticity profile. A receiver that gets the
+  same message again MUST NOT evaluate it again or
+  repeat any effect. It sends the reply it gave the first time only where its outbound
+  gate allows that reply to be sent now (CORE-IN-2a, CORE-OUT-12). A redelivery after the
+  message's time window has closed is refused with `expired`, identical or not. A message that
+  reuses an identifier with different content is refused with `replay-conflict`
+  (CORE-IN-2a in Answerable Decision Semantics gives the three cases). A sender MUST NOT
+  retry in a way that could cause a lasting effect twice.
 - **TR-6. What the channel reveals.** What the channel's operator and any intermediaries can
   see: at least who is talking to whom, and when.
 - **TR-7. Channel credentials.** Any credentials the channel itself needs, such as a mailbox
@@ -63,8 +72,9 @@ reads anything from the carriage.
 
 ### `direct-http`
 
-The sender makes an HTTPS POST to the receiver's endpoint with the signed message as the
-body. The reply is the response body, or arrives later as a POST to the sender's endpoint,
+The sender makes an HTTPS POST to the receiver's endpoint with the message as the
+body. The message is signed, or it is a public request (CORE-M-13) where the
+configuration in force lists its kind. The reply is the response body, or arrives later as a POST to the sender's endpoint,
 matched by `inReplyTo`. HTTP status codes say only whether the bytes were received. A `200`
 with a `refuse` message inside is a refusal. TLS protects the carriage in transit and is not
 relied on for anything else.
