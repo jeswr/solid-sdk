@@ -60,3 +60,34 @@ describe("confirmation record serialize/parse", () => {
     expect(parseConfirmation(store)).toBeUndefined();
   });
 });
+
+describe("dual-read of the agentic namespace (sst-ild.12 phase 1)", () => {
+  const Legacy = "https://w3id.org/jeswr/agentic#";
+  const Canonical = "https://jeswr.org/ns/agentic#";
+
+  it("parses a canonical-spelled confirmation equal to the legacy parse", async () => {
+    const ttl = await serializeConfirmation(confirmation, URL);
+    expect(ttl).toContain(Legacy);
+    const respelled = ttl.split(Legacy).join(Canonical);
+    expect(respelled).not.toContain(Legacy);
+    const legacy = parseConfirmation(await parseRdf(ttl, "text/turtle", { baseIRI: URL }));
+    const canonical = parseConfirmation(await parseRdf(respelled, "text/turtle", { baseIRI: URL }));
+    expect(legacy).toBeDefined();
+    expect(canonical).toEqual(legacy);
+  });
+
+  it("rejects a confirmation whose contentDigest differs across spellings", async () => {
+    const ttl = await serializeConfirmation(confirmation, URL);
+    const store = await parseRdf(ttl, "text/turtle", { baseIRI: URL });
+    const subject = [...store.match(null, null, null, null)].find((q) =>
+      q.predicate.value.endsWith("#contentDigest"),
+    )?.subject;
+    expect(subject?.termType).toBe("NamedNode");
+    const other = proposalContentDigest({ ...proposal, recipient: "mallory@example.com" });
+    expect(other).not.toBe(confirmation.contentDigest);
+    const forged = `${ttl}\n<${subject?.value}> <${Canonical}contentDigest> "${other}" .\n`;
+    expect(
+      parseConfirmation(await parseRdf(forged, "text/turtle", { baseIRI: URL })),
+    ).toBeUndefined();
+  });
+});

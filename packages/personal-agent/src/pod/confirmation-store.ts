@@ -8,6 +8,7 @@
  *
  * Serialised via `n3.Writer` + typed quads; parsed via `parseRdf` + `.match()`.
  */
+import { normalizeAgenticDataset } from "@jeswr/agentic-legacy-bridge";
 import { DataFactory, Writer } from "n3";
 import type { PodFetch } from "../config.js";
 import { isSafeContainer } from "../config.js";
@@ -76,10 +77,15 @@ export function serializeConfirmation(
   });
 }
 
-/** Parse a confirmation from a store, fail-closed (`undefined` unless well-formed). */
+/**
+ * Parse a confirmation from a store, fail-closed (`undefined` unless well-formed). Either
+ * agentic spelling is read (sst-ild.12); conflicting values across spellings are rejected.
+ */
 export function parseConfirmation(
-  store: import("@rdfjs/types").DatasetCore,
+  input: import("@rdfjs/types").DatasetCore,
 ): Confirmation | undefined {
+  const store = normalizeAgenticDataset(input);
+  if (store === undefined) return undefined;
   const subject = subjectsOf(store, RDF_TYPE, namedNode(AGENTIC_CONFIRMATION))[0];
   if (!subject) return undefined;
   const proposalId = firstLiteralOf(store, subject.value, AGENTIC_CONFIRMS_PROPOSAL);

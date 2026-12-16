@@ -11,7 +11,12 @@
  * recipient, the body, times) is re-validated on BOTH write and read — a proposal
  * that does not parse cleanly is dropped, never sent (fail-closed).
  */
-import { normalizeEmailAddress, safeHttpIri, sanitizeText } from "@jeswr/agentic-legacy-bridge";
+import {
+  normalizeAgenticDataset,
+  normalizeEmailAddress,
+  safeHttpIri,
+  sanitizeText,
+} from "@jeswr/agentic-legacy-bridge";
 import { ODRL_ACTIONS, type OdrlActionName } from "@jeswr/solid-odrl";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Writer } from "n3";
@@ -315,8 +320,14 @@ function safeAnchor(value: unknown): string | undefined {
  * Parse the single {@link ActionProposal} out of a store, or `undefined` if the store
  * carries no well-formed proposal. Fail-closed: an unknown status IRI reads as
  * `pending` (never `confirmed`), so a tampered status can never make the executor send.
+ *
+ * Dual-read (sst-ild.12): the record may use either agentic spelling. A record carrying one
+ * agentic predicate under both spellings with different values (for example a legacy
+ * `confirmationRequired true` beside a canonical `false`) is ambiguous and is rejected.
  */
-export function parseProposal(store: DatasetCore): ActionProposal | undefined {
+export function parseProposal(input: DatasetCore): ActionProposal | undefined {
+  const store = normalizeAgenticDataset(input);
+  if (store === undefined) return undefined;
   const subjectTerm = subjectsOf(store, RDF_TYPE, namedNode(AGENTIC_ACTION_PROPOSAL))[0];
   if (!subjectTerm) return undefined;
   const subject = subjectTerm.value;
