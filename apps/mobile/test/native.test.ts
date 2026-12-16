@@ -963,8 +963,14 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(job).toContain("version >= (16,)");
     expect(job).toContain("['simctl', 'bootstatus', udid, '-b']");
     expect(job).toContain("timeout: 240000");
-    expect(job).toContain("timeout-minutes: 6");
+    expect(job).toContain("timeout-minutes: 9");
     expect(job.indexOf("bootstatus")).toBeLessThan(job.indexOf("run sync:ios"));
+    // sst-3090: Safari's first launch happens before the fixture test, and never fails the step.
+    const warm = job.indexOf("['simctl', 'launch', udid, 'com.apple.mobilesafari']");
+    expect(warm).toBeGreaterThan(job.indexOf("bootstatus"));
+    expect(warm).toBeLessThan(job.indexOf("run sync:ios"));
+    expect(job).toContain("['simctl', 'terminate', udid, 'com.apple.mobilesafari']");
+    expect(job).toContain("Safari warm-up skipped");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
     expect(job).toContain("TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}");
   });

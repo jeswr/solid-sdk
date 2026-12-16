@@ -376,7 +376,7 @@ jobs:
               print(f"udid={udid}", file=output)
           PY
       - name: Pre-boot the iPhone simulator
-        timeout-minutes: 6
+        timeout-minutes: 9
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
@@ -389,6 +389,16 @@ jobs:
             if (!String(error.stderr).includes('current state: Booted')) throw error;
           }
           execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 240000, stdio: 'inherit' });
+          // The fixture test's foreign link opens Safari. Its first launch on a fresh simulator
+          // (data migration, first-run setup) once kept the app from reactivating within
+          // XCUITest's launch timeout (sst-3090), so pay that cost here. Best effort only.
+          try {
+            execFileSync('xcrun', ['simctl', 'launch', udid, 'com.apple.mobilesafari'], { timeout: 120000, stdio: 'inherit' });
+            execFileSync('sleep', ['10']);
+            execFileSync('xcrun', ['simctl', 'terminate', udid, 'com.apple.mobilesafari'], { timeout: 30000, stdio: 'inherit' });
+          } catch (error) {
+            console.log(`Safari warm-up skipped: ${error.message}`);
+          }
           JS
       - name: Sync the fixture origin into the Debug iOS shell
         run: pnpm --filter @jeswr/app-mobile run sync:ios

@@ -166,7 +166,12 @@ SUITE_URL=http://localhost:4173 MOBILE_DEBUG=1 pnpm --filter @jeswr/app-mobile r
 TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' node apps/mobile/e2e/ios-e2e.mjs
 ```
 
-The destination can also be the driver's first argument. Custom fixture ports use the same
+The destination can also be the driver's first argument. If XCUITest reports its own app launch
+timeout (`Failed to launch|activate org.jeswr.suite: Timed out attempting to launch app`), the
+driver reruns the test once on a fresh result bundle and records `launchRetry` in the report; any
+other failure is final. CI also launches Safari once after the simulator boots, because the
+foreign-navigation step opens it and its first launch on a fresh simulator is slow (sst-3090).
+Custom fixture ports use the same
 `E2E_PORT` / `E2E_IFRAME_PORT` settings and require syncing the matching `SUITE_URL` first.
 `sync:ios` runs `prepare-www.ts` before Capacitor sync, writes `WKAppBoundDomains` to the suite
 hostname, and generates `NSAppTransportSecurity/NSAllowsLocalNetworking` **only** when
