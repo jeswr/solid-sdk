@@ -1324,12 +1324,45 @@ function messageLiteralPredicates(): ReadonlySet<string> {
   return savedLiteralPredicates;
 }
 
-/** Every literal in a stored message document except the saved message's own fields. */
+// AUTHORED-BY Claude Opus 5.5
+const XSD = "http://www.w3.org/2001/XMLSchema#";
+// Bounded lexical forms: a long digit run could still carry part of a secret.
+const INTEGER = /^[+-]?\d{1,20}$/;
+const NUMBER = /^(?=.{1,40}$)(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d{1,4})?|[+-]?INF|NaN)$/;
+const DECIMAL = /^(?=.{1,40}$)[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+const ZONE = String.raw`(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))`;
+const DAY = String.raw`-?\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])`;
+const CLOCK = String.raw`(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?|24:00:00(?:\.0{1,9})?`;
+/** Lexical spaces too narrow to carry text, so redaction has nothing to find in them
+ * (sst-666d). Strings, language strings, unknown datatypes and ill-typed values still count. */
+const STRUCTURAL_LITERALS: ReadonlyMap<string, RegExp> = new Map([
+  [`${XSD}boolean`, /^(?:true|false|0|1)$/],
+  ...["integer", "int", "long", "short", "byte", "nonNegativeInteger", "positiveInteger"].map(
+    (name) => [`${XSD}${name}`, INTEGER] as const,
+  ),
+  [`${XSD}decimal`, DECIMAL],
+  [`${XSD}double`, NUMBER],
+  [`${XSD}float`, NUMBER],
+  [`${XSD}dateTime`, new RegExp(`^${DAY}T(?:${CLOCK})${ZONE}?$`)],
+  [`${XSD}dateTimeStamp`, new RegExp(`^${DAY}T(?:${CLOCK})${ZONE}$`)],
+  [`${XSD}date`, new RegExp(`^${DAY}${ZONE}?$`)],
+  [`${XSD}time`, new RegExp(`^(?:${CLOCK})${ZONE}?$`)],
+]);
+function structuralLiteral(term: Term): boolean {
+  return (
+    term.termType === "Literal" &&
+    STRUCTURAL_LITERALS.get(term.datatype.value)?.test(term.value) === true
+  );
+}
+
+/** Every literal in a stored message document except the saved message's own fields and
+ * well-typed structural values such as another writer's `schema:dateDeleted` (sst-666d). */
 function extraLiterals(subject: string, dataset: DatasetCore): string[] {
   const known = messageLiteralPredicates();
   return [...dataset].flatMap((quad) =>
     quad.object.termType === "Literal" &&
-    !(quad.subject.value === subject && known.has(quad.predicate.value))
+    !(quad.subject.value === subject && known.has(quad.predicate.value)) &&
+    !structuralLiteral(quad.object)
       ? [quad.object.value]
       : [],
   );

@@ -292,6 +292,72 @@ describe("archive repair follow-ups (sst-y39x, sst-0ruv)", () => {
     expect(await run(tidy)).toMatchObject({ report: { failed: 0 }, issues: [] });
   });
 
+  // AUTHORED-BY Claude Opus 5.5
+  it("rewrites a deleted message in place despite its typed tombstone literal (sst-666d)", async () => {
+    const Xsd = "http://www.w3.org/2001/XMLSchema#";
+    const Deleted = "http://schema.org/dateDeleted";
+    const withLiteral = async (
+      object: ReturnType<typeof DataFactory.literal> | "accessor",
+    ): Promise<{ pod: AuditPod; target: string }> => {
+      const pod = new AuditPod();
+      const [url] = await seed(pod, "Plain title", [
+        { id: "msg-1", role: "user", text: `Saved ${TOKEN} later`, createdAt: DAY1 },
+      ]);
+      const target = url as string;
+      const dataset = await parseRdf(pod.text(target), "text/turtle", { baseIRI: target });
+      if (object === "accessor")
+        new As2MessageDoc(`${target}#it`, dataset, DataFactory).deletedAt = new Date(DAY2);
+      else
+        dataset.add(
+          DataFactory.quad(
+            DataFactory.namedNode(`${target}#it`),
+            DataFactory.namedNode(Deleted),
+            object,
+          ),
+        );
+      pod.set(target, await storeToTurtle(dataset));
+      return { pod, target };
+    };
+    // Another writer's soft delete, written through the typed accessor (xsd:dateTime).
+    const { pod, target } = await withLiteral("accessor");
+    expect(pod.text(target)).toContain("dateTime");
+    const { report, issues } = await run(pod);
+    expect(issues).toEqual([]);
+    expect(report).toMatchObject({ messagesRewritten: 1, messagesReplaced: 0, failed: 0 });
+    expect(pod.text(target)).not.toContain(TOKEN);
+    const after = new As2MessageDoc(
+      `${target}#it`,
+      await parseRdf(pod.text(target), "text/turtle", { baseIRI: target }),
+      DataFactory,
+    );
+    expect(after.content).toBe("Saved [REDACTED TOKEN] later");
+    expect(after.deletedAt?.toISOString()).toBe(DAY2);
+    // Other well-typed structural values are excluded too.
+    for (const literal of [
+      DataFactory.literal("true", DataFactory.namedNode(`${Xsd}boolean`)),
+      DataFactory.literal("42", DataFactory.namedNode(`${Xsd}integer`)),
+      DataFactory.literal("2026-10-25", DataFactory.namedNode(`${Xsd}date`)),
+    ]) {
+      const typed = await withLiteral(literal);
+      expect((await run(typed.pod)).report).toMatchObject({ messagesRewritten: 1, failed: 0 });
+    }
+    // Strings, language strings, ill-typed, over-long and unknown-datatype values still refuse.
+    for (const literal of [
+      DataFactory.literal(DAY2),
+      DataFactory.literal(DAY2, DataFactory.namedNode(`${Xsd}string`)),
+      DataFactory.literal(DAY2, "en"),
+      DataFactory.literal(`${DAY2} ${OTHER_TOKEN}`, DataFactory.namedNode(`${Xsd}dateTime`)),
+      DataFactory.literal("not a date", DataFactory.namedNode(`${Xsd}dateTime`)),
+      DataFactory.literal("1".repeat(64), DataFactory.namedNode(`${Xsd}integer`)),
+      DataFactory.literal(DAY2, DataFactory.namedNode("https://example.org/when")),
+    ]) {
+      const refused = await withLiteral(literal);
+      const snapshot = refused.pod.everything();
+      expect((await run(refused.pod)).issues).toEqual([{ url: refused.target, issue: "invalid" }]);
+      expect(refused.pod.everything()).toBe(snapshot);
+    }
+  });
+
   it("counts two legacy messages that differ only in a secret as merged (F8)", async () => {
     const pod = new AuditPod();
     const urls = await seed(pod, "Plain title", [

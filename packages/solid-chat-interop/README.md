@@ -530,7 +530,11 @@ What the repair guarantees, and what it does not:
   literal (a task title, a summary a later writer added) is not written by either path: when
   its content would change, or when that literal holds a secret on its own, the whole
   conversation is left as it is and the message is counted in `failed` as `invalid`, so
-  the owner can clean it by hand.
+  the owner can clean it by hand. Well-typed structural literals are not counted, because
+  their lexical forms cannot hold text (sst-666d): `xsd:boolean`, bounded integers and
+  numbers, `xsd:date`, `xsd:time`, `xsd:dateTime` and `xsd:dateTimeStamp`, such as another
+  writer's `schema:dateDeleted` tombstone, which the in-place rewrite keeps. `xsd:string`,
+  `rdf:langString`, other datatypes and ill-typed values still count.
 - A conversation whose metadata is missing still has its messages repaired. So does one
   whose metadata is unreadable or fails validation (wrong identifier, invalid title): that is
   counted in `failed`, the metadata is left as it is and its messages are redacted anyway. An
