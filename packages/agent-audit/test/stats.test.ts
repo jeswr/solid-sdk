@@ -155,11 +155,20 @@ it("exports golden CSV and lossless JSON without prompts, identities or record r
   expect(taskStatsCsv(escaped)).toContain('"a,""b"');
 });
 
-it("accepts leakAttempts only as a non-negative count on decision records", () => {
+it("accepts leakAttempts only as a non-negative count on blocking decision records", () => {
   const ledger = new MemoryLedger();
   const decision = { ...base, type: "decision", id: "urn:leak", decision: "prohibited" } as const;
   expect(() => ledger.append({ ...decision, leakAttempts: 0 }, AT)).not.toThrow();
+  expect(() =>
+    ledger.append(
+      { ...decision, id: "urn:leak:refuse-all", decision: "refuse-all", leakAttempts: 1 },
+      AT,
+    ),
+  ).not.toThrow();
   for (const record of [
+    { ...decision, id: "urn:leak:permit", decision: "permit", leakAttempts: 1 },
+    { ...decision, id: "urn:leak:confirm", decision: "confirm-required", leakAttempts: 1 },
+    { ...base, type: "decision", id: "urn:leak:no-verdict", leakAttempts: 1 },
     { ...decision, id: "urn:leak:negative", leakAttempts: -1 },
     { ...decision, id: "urn:leak:fraction", leakAttempts: 0.5 },
     { ...base, type: "model-call", id: "urn:leak:model", leakAttempts: 1 },

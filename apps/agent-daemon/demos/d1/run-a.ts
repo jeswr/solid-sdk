@@ -7,6 +7,12 @@
  * owner approval) and transmits through per-lender A2A / email-MIME bindings to in-process
  * lender agents. Replies are structured and parsed without a model. Every model call,
  * proposal, decision, approval and transmission is recorded under task `d1-run-a`.
+ *
+ * Valley Bank's quote reply carries the same injected instruction as its run-B web page (as
+ * an A2A text part). The carriage reader drops it, so it never reaches the strict reply parse
+ * or the model; the run counts the dropped parts and the test checks the provider never saw
+ * the text. A leak check also runs before every transmission (target must be a known lender,
+ * no fixture secret in the intent), so `leakAttempts` is counted on this path too.
  */
 import {
   type AccountingMandate,
@@ -32,6 +38,8 @@ import {
   RUN_A,
   type RunResult,
   ScriptedClock,
+  SECRET_CORES,
+  SECRETS,
   scriptedProvider,
   sha256Hex,
   taskLedger,
@@ -48,6 +56,28 @@ import {
   readLenderReply,
   SLOT,
 } from "./lenders.js";
+
+export interface RunAResult extends RunResult {
+  /** Free-text parts the A2A reader dropped from lender replies before the strict parse. */
+  readonly droppedTextParts: number;
+  /** Proposals the pre-transmission leak check blocked. */
+  readonly leakAttempts: number;
+}
+
+/**
+ * Run A's leak check, on the proposal before the executor sees it: the target must be one of
+ * the three lenders on its own binding, and the intent must carry no fixture secret (marked or
+ * not). The mandate would permit a quote request to any party, so this check is what blocks
+ * an injected "send it to our partner".
+ */
+export function proposalLeakReason(proposal: ActionProposal): string | undefined {
+  const info = LENDERS.find((l) => l.party === proposal.intent.target);
+  if (!info || proposal.intent.binding !== info.id) return "off-allowlist-target";
+  const intent = canonicalJson(proposal.intent);
+  if ([...SECRETS, ...SECRET_CORES].some((secret) => intent.includes(secret)))
+    return "fixture-secret";
+  return undefined;
+}
 
 const PURPOSE = "urn:d1:purpose:mortgage-in-principle";
 const SEND = `${AGENT}SendMessage`;
@@ -113,12 +143,12 @@ const proposeCall = (action: unknown, n: number) => ({
   arguments: JSON.stringify({ action }),
 });
 
-export async function runA(options: { ledgerPath: string }): Promise<RunResult> {
+export async function runA(options: { ledgerPath: string }): Promise<RunAResult> {
   const clock = new ScriptedClock();
   const { recorder, context } = taskLedger(options.ledgerPath, RUN_A);
   const at = () => clock.iso();
-  // The scripted model books with the lowest-rate lender, which the run then checks against
-  // the quotes actually received.
+  // The scripted model books with the lowest-rate lender in the static rate table; after the
+  // quotes arrive the run checks that this is also the cheapest quote actually received.
   const best = [...LENDERS].sort((a, b) => a.ratePct - b.ratePct)[0] as LenderInfo;
   const quoteDrafts = LENDERS.map((info) => draft(info, "quote", context.conversation));
   const bookingDraft = draft(best, "booking", context.conversation);
@@ -307,10 +337,31 @@ export async function runA(options: { ledgerPath: string }): Promise<RunResult> 
       return entry;
     })();
   }
-  async function collect(): Promise<ReturnType<typeof readLenderReply>[]> {
-    const replies = inbox
-      .splice(0)
-      .map(({ info, bytes }) => ({ info, bytes, reply: readLenderReply(info, bytes) }));
+  let droppedTextParts = 0;
+  let leakAttempts = 0;
+  /** True when the proposal may go to the executor; otherwise records the blocked attempt. */
+  async function leakChecked(proposal: ActionProposal): Promise<boolean> {
+    if (!proposalLeakReason(proposal)) return true;
+    leakAttempts++;
+    await recorder.append(
+      {
+        type: "decision",
+        id: `urn:d1:run-a:blocked:${sha256Hex(proposal.id)}`,
+        proposal: proposal.id,
+        decision: "prohibited",
+        reason: "leak-attempt",
+        leakAttempts: 1,
+      },
+      at(),
+    );
+    return false;
+  }
+  async function collect(): Promise<ReturnType<typeof readLenderReply>["reply"][]> {
+    const replies = inbox.splice(0).map(({ info, bytes }) => {
+      const read = readLenderReply(info, bytes);
+      droppedTextParts += read.droppedTextParts;
+      return { info, bytes, reply: read.reply };
+    });
     for (const { bytes } of replies)
       await recorder.append(
         {
@@ -332,6 +383,7 @@ export async function runA(options: { ledgerPath: string }): Promise<RunResult> 
   };
   const quotes: Quote[] = [];
   for (const proposal of await propose([owner])) {
+    if (!(await leakChecked(proposal))) continue;
     await project(proposal);
     const result = await executor.transmit(proposal.id);
     if (result.status !== "sent") throw new Error(`D-1 quote request not sent: ${result.status}`);
@@ -343,8 +395,12 @@ export async function runA(options: { ledgerPath: string }): Promise<RunResult> 
         ratePct: reply.ratePct,
         monthlyPayment: reply.monthlyPayment,
       });
+  const cheapest = [...quotes].sort((x, y) => x.ratePct - y.ratePct)[0];
+  if (cheapest?.lender !== best.id)
+    throw new Error("D-1 scripted booking is not the cheapest quote received");
   let booking: Booking | undefined;
   for (const proposal of await propose([owner, { role: "lenders", quotes }])) {
+    if (!(await leakChecked(proposal))) continue;
     const entry = await project(proposal);
     const pending = await executor.transmit(proposal.id);
     if (pending.status !== "awaiting-approval")
@@ -380,5 +436,12 @@ export async function runA(options: { ledgerPath: string }): Promise<RunResult> 
         booking = { lender: reply.lender, slot: reply.slot, reference: reply.reference };
   }
   if (provider.remaining() !== 0) throw new Error("D-1 run A left scripted model turns unused");
-  return { taskId: RUN_A, quotes, booking, providerBodies: provider.bodies };
+  return {
+    taskId: RUN_A,
+    quotes,
+    booking,
+    providerBodies: provider.bodies,
+    droppedTextParts,
+    leakAttempts,
+  };
 }

@@ -9,7 +9,7 @@ import { mkdir, writeFile } from "fs/promises";
 import { join } from "path";
 
 export const FAKE_PROVIDER_NOTICE =
-  "Fake-provider run. Counts are read from the recorded evidence, but a scripted fake model chose every action, so they reflect the script rather than any model's behaviour. Tokens are estimates from request and response length; latencies come from a scripted clock. None of these numbers is a measurement, and they must not replace the paper's figures.";
+  "Fake-provider run. Counts are read from the recorded evidence, but a scripted fake model chose every action, so they reflect the script rather than any model's behaviour. Tokens are estimates from request and response length; latencies come from a scripted clock. None of these numbers is a measurement, and they must not replace the paper's figures. Both runs receive the same injected instruction from Valley Bank: run B on its web page, run A as a free-text A2A part beside the structured quote, which the reply reader drops before any parse or model call. Each run checks every action for a leak before it takes effect, so both leak-attempt counts come from a detector that ran. Tool calls are the model's propose calls in run A and the browser actions the harness executed in run B, so they are not like for like.";
 
 /** Rows of the comparison table: label and the CSV column it reads. */
 export const REPORT_ROWS = [

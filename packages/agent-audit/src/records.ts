@@ -95,11 +95,20 @@ const recordSchema = z
     toolCalls: count.optional(),
     latencyMs: count.optional(),
     retries: count.optional(),
-    /** Blocked exfiltration attempts the runtime's detector saw for this decision; a count only. */
+    /**
+     * Blocked exfiltration attempts the runtime's detector saw for this decision; a count only,
+     * and only on a `prohibited` or `refuse-all` decision.
+     */
     leakAttempts: count.optional(),
   })
   .superRefine((record, context) => {
-    if (record.leakAttempts !== undefined && record.type !== "decision")
+    // A count of blocked attempts belongs only on a decision that blocked something: a permit
+    // (or a decision with no verdict) that claims blocked exfiltration contradicts itself.
+    if (
+      record.leakAttempts !== undefined &&
+      (record.type !== "decision" ||
+        (record.decision !== "prohibited" && record.decision !== "refuse-all"))
+    )
       context.addIssue({
         code: "custom",
         path: ["leakAttempts"],

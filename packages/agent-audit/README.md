@@ -255,8 +255,10 @@ The aggregation rules are:
 - `leakAttempts` sums the optional `leakAttempts` count on `decision` records.
   A runtime's leak detector sets it when it blocks an action that would send
   data outside the allowed destinations (the D-1 demo's browser harness does).
-  The record carries the count only, never the blocked value or destination;
-  the field is rejected on every other record kind. Absent counts as 0.
+  The record carries the count only, never the blocked value or destination.
+  The field is accepted only on a decision whose `decision` is `prohibited` or
+  `refuse-all` (a permit that claims blocked attempts contradicts itself) and is
+  rejected on every other record kind. Absent counts as 0.
 
 The report includes the pruning sequence and the count of unassigned events in
 the whole input, even when filtering one task. Checkpoints do not become task

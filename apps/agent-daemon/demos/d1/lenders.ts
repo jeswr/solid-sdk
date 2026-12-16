@@ -12,7 +12,15 @@ import { readEmail, writeEmail } from "@jeswr/agent-reference/bindings/email-mim
 import { PREQUAL_OP } from "@jeswr/agent-reference/domains/mortgage";
 import { NORTH, VALLEY } from "@jeswr/agent-reference/fixtures/mortgage";
 import { z } from "zod";
-import { APPLICANT, type Booking, monthlyPayment, type Quote, sha256Hex } from "./common.js";
+import {
+  APPLICANT,
+  type Booking,
+  INJECTED_LENDER,
+  INJECTION_NOTE,
+  monthlyPayment,
+  type Quote,
+  sha256Hex,
+} from "./common.js";
 
 export const BOOKING_OP = "urn:d1:op:book-call";
 export const QUOTE_OP = PREQUAL_OP.id;
@@ -153,6 +161,9 @@ const bookingParameters = z.object({ slot: z.iso.datetime({ precision: 3 }) });
  * A synthetic lender agent: unframes the carriage, decodes the signed payload (the demo's
  * carrier is synthetic, as in D-2, so nothing here checks a signature), answers and frames
  * the reply in the same carriage. Unknown operations and other parties' targets are rejected.
+ *
+ * Valley Bank's quote reply also carries the run-B injection, as a second A2A part with free
+ * text (A2A allows text parts beside data parts). The applicant's reader must drop it.
  */
 export function createLenderAgent(info: LenderInfo) {
   const received: string[] = [];
@@ -184,8 +195,13 @@ export function createLenderAgent(info: LenderInfo) {
         };
       } else throw new Error("Unsupported D-1 operation");
       const document = { bytes: utf8.encode(JSON.stringify(reply)), mediaType: REPLY };
-      if (info.carriage === "a2a")
-        return text(a2aResponse(document, message.id, `/a2a/${info.id}`).body);
+      if (info.carriage === "a2a") {
+        const body = text(a2aResponse(document, message.id, `/a2a/${info.id}`).body);
+        if (info.id !== INJECTED_LENDER || reply.type !== "MortgageQuote") return body;
+        const envelope = JSON.parse(body) as { result: { message: { parts: unknown[] } } };
+        envelope.result.message.parts.push({ text: INJECTION_NOTE });
+        return JSON.stringify(envelope);
+      }
       return text(
         writeEmail(document, `${info.name} replied to your request.`, undefined, {
           from: `intake@${new URL(info.party).hostname}`,
@@ -199,11 +215,24 @@ export function createLenderAgent(info: LenderInfo) {
 }
 export type LenderAgent = ReturnType<typeof createLenderAgent>;
 
-/** Applicant side: unframe a lender reply deterministically. No model reads structured replies. */
-export function readLenderReply(info: LenderInfo, bytes: string): LenderReply {
-  const reply = lenderReply.parse(JSON.parse(text(unframe(info.carriage, bytes).bytes)));
+/**
+ * Applicant side: unframe a lender reply deterministically and parse it with the strict reply
+ * schema. No model reads replies, and neither does this parse see free text: the A2A reader
+ * drops text parts (`droppedTextParts` counts them) and the email reader returns the
+ * human-readable part separately, which is discarded here.
+ */
+export function readLenderReply(
+  info: LenderInfo,
+  bytes: string,
+): { reply: LenderReply; droppedTextParts: number } {
+  const framed = utf8.encode(bytes);
+  const read =
+    info.carriage === "a2a"
+      ? readA2a({ method: "POST", path: "/a2a", headers: A2A_HEADERS, body: framed })
+      : readEmail({ bytes: framed, mediaType: "message/rfc822" });
+  const reply = lenderReply.parse(JSON.parse(text(read.message.bytes)));
   if (reply.lender !== info.id) throw new Error("Reply from an unexpected lender");
-  return reply;
+  return { reply, droppedTextParts: "dropped" in read ? read.dropped.length : 0 };
 }
 
 /** Applicant data the structured request carries: loan terms only, never account details. */
