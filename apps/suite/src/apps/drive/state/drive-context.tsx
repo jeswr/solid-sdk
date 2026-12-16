@@ -44,7 +44,12 @@ import { useAccessConfirmation } from "./access-confirmation";
 import { useDriveReplay } from "./outbox";
 import { type DrivePreferences, useDrivePreferences } from "./prefs";
 import { type UploadQueue, useUploadQueue } from "./uploads";
-import { keepVersionBeforeReplace } from "./versions";
+import {
+  type KeptVersion,
+  keepVersionAgainst,
+  keepVersionBeforeReplace,
+  reportVersionLost,
+} from "./versions";
 
 export interface DriveContextValue {
   readonly session: PodSession;
@@ -68,6 +73,8 @@ export interface DriveContextValue {
    * storage keeps versions itself. Never throws; tells the user when no copy was kept.
    */
   readonly keepVersion: (url: string) => Promise<void>;
+  /** Keep the version a conditional save replaces; the caller reports a lost copy (M4). */
+  readonly keepVersionAgainst: (url: string, ifMatch: string) => Promise<KeptVersion>;
 }
 
 const DriveContext = createContext<DriveContextValue | undefined>(undefined);
@@ -277,10 +284,13 @@ export function DriveProvider({
   const keepVersion = useCallback(
     async (url: string) => {
       if (!(await keepVersionBeforeReplace({ client, driveRoot, session }, url)))
-        toast.error(`Couldn't keep the previous version of ${nameOf(url)}`, {
-          description: "The file was still replaced. Its version history has no copy of it.",
-        });
+        reportVersionLost(url);
     },
+    [client, driveRoot, session],
+  );
+  const keepAgainst = useCallback(
+    (url: string, ifMatch: string) =>
+      keepVersionAgainst({ client, driveRoot, session }, url, ifMatch),
     [client, driveRoot, session],
   );
   const uploads = useUploadQueue(
@@ -303,6 +313,7 @@ export function DriveProvider({
       invalidate,
       changes,
       keepVersion,
+      keepVersionAgainst: keepAgainst,
     }),
     [
       session,
@@ -316,6 +327,7 @@ export function DriveProvider({
       invalidate,
       changes,
       keepVersion,
+      keepAgainst,
     ],
   );
   return (

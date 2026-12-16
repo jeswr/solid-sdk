@@ -47,6 +47,7 @@ it.each([
     rootError: undefined,
     retryRoot: vi.fn(),
     keepVersion: vi.fn(async () => {}),
+    keepVersionAgainst: vi.fn(async () => "kept" as const),
     session: {
       mode: "demo",
       webId: OWNER,

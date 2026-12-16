@@ -14,6 +14,7 @@ import { isNetworkFailure } from "../lib/offline/network";
 import { useDrive } from "../state/drive-context";
 import { useDriveOutbox } from "../state/outbox";
 import { useDriveUi } from "../state/ui";
+import { type KeptVersion, reportVersionLost } from "../state/versions";
 
 export interface PreviewText {
   text: string;
@@ -44,7 +45,7 @@ export function TextPreview({
   onEditingChange?: (editing: boolean) => void;
   resourceChanged?: boolean;
 }) {
-  const { client, session, invalidate, keepVersion } = useDrive();
+  const { client, session, invalidate, keepVersionAgainst } = useDrive();
   const { registerPreviewGuard } = useDriveUi();
   const storage = useDriveOutbox(session);
   const [local, setLocal] = useState<PreviewText>();
@@ -174,10 +175,13 @@ export function TextPreview({
         };
       };
       let result: { etag?: string | undefined; queued: boolean };
+      let kept: KeptVersion = "kept";
       if (offline) result = await queue();
       else {
-        // The content this save replaces stays in Version history (DRV-13, sst-0435).
-        await keepVersion(item.url);
+        // The content this save replaces stays in Version history (DRV-13, sst-0435): read
+        // once and kept only when it is the version this save's If-Match names (M4).
+        kept = await keepVersionAgainst(item.url, etag as string);
+        if (kept === "conflict") throw new DriveError("conflict", 412, item.url);
         try {
           result = {
             ...(await client.write(
@@ -205,7 +209,10 @@ export function TextPreview({
       toast.success(
         result.queued ? "Saved on this device. It will sync when you're back online." : "Saved",
       );
-      if (!result.queued) invalidate(item.url);
+      if (!result.queued) {
+        invalidate(item.url);
+        if (kept === "lost") reportVersionLost(item.url);
+      }
     } catch (cause) {
       if (!live.current) return;
       // Delivered through the outbox, Drive's 412 arrives as the outbox's own classification.

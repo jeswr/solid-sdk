@@ -23,6 +23,7 @@ import { docsHref } from "../src/apps/drive/lib/open-with/docs";
 import type { DriveContextValue } from "../src/apps/drive/state/drive-context";
 import { type OpenWithDocsControl, useOpenWithDocs } from "../src/apps/drive/state/open-with-docs";
 import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
+import { keepVersionAgainst } from "../src/apps/drive/state/versions";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, deferred, h, key, mount } from "./drive-ui-dom";
 
@@ -123,6 +124,7 @@ async function setup(
     invalidate: vi.fn(),
     changes: { subscribe: () => () => {}, subscribeSubtree: () => () => {} },
     keepVersion: vi.fn(async () => {}),
+    keepVersionAgainst: vi.fn(async () => "kept"),
   } as unknown as DriveContextValue;
   // Deliberately disagree with the GET: saves must use the GET's validator.
   const item: DriveItem = { ...(await client.stat(FILE)), etag: '"head-only-hint"' };
@@ -311,9 +313,10 @@ test("Save uses Drive's guarded conditional write and survives reopening", async
   const write = vi.spyOn(drive.client, "write");
   await editText(get);
   await save(get);
-  // sst-0435: the replaced content is kept as a version before the write.
-  expect(drive.keepVersion).toHaveBeenCalledWith(FILE);
-  expect(vi.mocked(drive.keepVersion).mock.invocationCallOrder[0]).toBeLessThan(
+  // sst-0435: the replaced content is kept as a version before the write, checked against
+  // the same validator the write sends (review dec16 M4).
+  expect(drive.keepVersionAgainst).toHaveBeenCalledWith(FILE, opened.etag);
+  expect(vi.mocked(drive.keepVersionAgainst).mock.invocationCallOrder[0]).toBeLessThan(
     write.mock.invocationCallOrder[0] as number,
   );
   expect(write).toHaveBeenCalledWith(
@@ -1251,4 +1254,83 @@ test("a conflict found while delivering a fallback save shows the conflict state
   await editText(get);
   await save(get);
   expect(get.getByRole("alert").textContent).toBe("This file changed since you opened it");
+});
+
+// Review dec16 M4: the version a save keeps is read once and tied to the save's If-Match.
+test("a file changed since it was opened keeps no version and is never written", async () => {
+  const { get, pod } = await setup({ preview: true });
+  vi.mocked(drive.keepVersionAgainst).mockImplementation((url, ifMatch) =>
+    keepVersionAgainst(drive, url, ifMatch),
+  );
+  const write = vi.spyOn(drive.client, "write");
+  await editText(get);
+  await pod.fetch(FILE, {
+    method: "PUT",
+    headers: { "content-type": "text/plain" },
+    body: "Their version",
+  });
+  await save(get);
+  expect(get.getByRole("alert").textContent).toBe("This file changed since you opened it");
+  // Neither the version copy nor the save was written.
+  expect(write).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+test("the version kept before a save is the opened content", async () => {
+  const { get } = await setup({ preview: true });
+  vi.mocked(drive.keepVersionAgainst).mockImplementation((url, ifMatch) =>
+    keepVersionAgainst(drive, url, ifMatch),
+  );
+  const write = vi.spyOn(drive.client, "write");
+  await editText(get);
+  await save(get);
+  await vi.waitFor(() => expect(toast.success).toHaveBeenCalledWith("Saved"));
+  expect(toast.error).not.toHaveBeenCalled();
+  const [copy] = write.mock.calls;
+  const saved = write.mock.calls.at(-1);
+  expect(copy?.[0]).toMatch(/\/\.versions\//);
+  expect((copy as unknown[])[1]).toBeInstanceOf(Blob);
+  expect(await ((copy as unknown[])[1] as Blob).text()).toBe("Original text");
+  expect(saved?.[0]).toBe(FILE);
+});
+
+test("a lost version is reported only after the save is written", async () => {
+  const { get } = await setup({ preview: true });
+  vi.mocked(drive.keepVersionAgainst).mockResolvedValue("lost");
+  const write = vi.spyOn(drive.client, "write").mockResolvedValue({ etag: '"next"' });
+  await editText(get);
+  await save(get);
+  expect(toast.success).toHaveBeenCalledWith("Saved");
+  expect(toast.error).toHaveBeenCalledWith(
+    "Couldn't keep the previous version of note.txt",
+    expect.anything(),
+  );
+  expect(vi.mocked(toast.error).mock.invocationCallOrder[0]).toBeGreaterThan(
+    write.mock.invocationCallOrder[0] as number,
+  );
+});
+
+test("a lost version is not reported when the save then fails with 412", async () => {
+  const { get } = await setup({ preview: true });
+  vi.mocked(drive.keepVersionAgainst).mockResolvedValue("lost");
+  vi.spyOn(drive.client, "write").mockRejectedValue(new DriveError("conflict", 412, FILE));
+  await editText(get);
+  await save(get);
+  expect(get.getByRole("alert").textContent).toBe("This file changed since you opened it");
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+test("a lost version is not reported when the connection fails and the save is queued", async () => {
+  const outbox = queueing();
+  const { get } = await setup({ preview: true });
+  vi.mocked(drive.keepVersionAgainst).mockResolvedValue("lost");
+  vi.spyOn(drive.client, "write").mockRejectedValue(new TypeError("Failed to fetch"));
+  await editText(get);
+  await save(get);
+  expect(outbox.write).toHaveBeenCalledOnce();
+  expect(toast.success).toHaveBeenCalledWith(
+    "Saved on this device. It will sync when you're back online.",
+  );
+  expect(toast.error).not.toHaveBeenCalled();
 });
