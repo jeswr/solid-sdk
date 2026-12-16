@@ -337,7 +337,7 @@ it("refuses cross-origin, cross-operation and repeated paging without leaking to
     current.href,
   ]) {
     await expect(
-      reader([page([], next)]).binding.ingest.list(account, cursor(), bounds),
+      reader([page([], next)]).binding.ingest.list(account, watermarked(), bounds),
     ).rejects.toThrow(/invalid Teams/);
   }
   const r = reader([new Response("secret envelope", { status: 500 }), page()]);

@@ -4,7 +4,7 @@ import { digestBytes } from "@jeswr/agent-model";
 import type { ChannelBinding, InboundRefusal } from "./binding.js";
 import type { InboundRawMessage } from "./channel.js";
 import { accountId } from "./direct/shared.js";
-import { ChannelParseError } from "./errors.js";
+import { ChannelParseError, ResponseSizeRefusedError } from "./errors.js";
 import { record } from "./graph-mail/rest.js";
 import { envelopes } from "./graph-teams/card.js";
 import {
@@ -16,6 +16,7 @@ import {
   graphTeamsRest,
   id,
   json,
+  MESSAGE_PAGE_LIMITS,
   modified,
   nextLink,
   PAGE_LIMITS,
@@ -32,8 +33,13 @@ export interface GraphTeamsReaderOptions extends GraphTeamsTiming {
   readonly tokens: TokenProvider;
   readonly transport?: OriginFetchOptions;
 }
-/** Rows requested per message page; Graph's maximum for both message collections. */
+/** Rows requested per chat message page: Graph's maximum. */
 const MESSAGE_TOP = 50;
+/**
+ * Root posts requested per channel page: Graph's default. Channel pages expand each root's
+ * reply chain, so they are larger per row; an over-size page is retried with fewer rows.
+ */
+const CHANNEL_TOP = 20;
 /** Message pages read for one conversation in one scan before the rest is refused as a gap. */
 export const CONVERSATION_PAGES = 64;
 /** Conversations with a saved watermark; the least recently modified is evicted beyond this. */
@@ -169,12 +175,51 @@ function jobConversation(job: string): string | undefined {
   const { pathname } = collection(job);
   return pathname.endsWith("/messages") ? conversation(pathname.slice("/v1.0".length)) : undefined;
 }
-/** Newest-first message job; chats also filter server-side above the saved watermark. */
+const isChat = (pathname: string) => /^\/v1\.0\/(?:me\/)?chats(?:\/|$)/.test(pathname);
+/**
+ * Newest-first message job. Chats are ordered by each message's `lastModifiedDateTime` and
+ * also filter server-side above the saved watermark. Channel roots are ordered by the last
+ * modification of their whole reply chain, so channel jobs expand the replies that make up
+ * that sort key.
+ */
 function messagesJob(pathname: string, mark: string | undefined): string {
-  const query = pathname.startsWith("/v1.0/me/chats/")
+  const query = isChat(pathname)
     ? `$top=${MESSAGE_TOP}&$orderby=lastModifiedDateTime%20desc${mark ? `&$filter=lastModifiedDateTime%20gt%20${mark}` : ""}`
-    : `$top=${MESSAGE_TOP}`;
+    : `$top=${CHANNEL_TOP}&$expand=replies`;
   return collection(`https://graph.microsoft.com${pathname}?${query}`).href;
+}
+/** The same page with `$top` set (or replaced), or with `$expand` removed. */
+function withQuery(url: URL, top: number | undefined): string {
+  const href =
+    top === undefined
+      ? url.href.replace(/([?&])\$expand=replies(&|$)/, (_, lead, tail) => (tail ? lead : ""))
+      : /[?&]\$top=[^&]*/.test(url.href)
+        ? url.href.replace(/([?&])\$top=[^&]*/, `$1$top=${top}`)
+        : `${url.href}${url.search ? "&" : "?"}$top=${top}`;
+  return collection(href).href;
+}
+/**
+ * The key a message page is sorted by, when it is fully visible: a chat row's own
+ * `lastModifiedDateTime`, or the newest `lastModifiedDateTime` of a channel root and every
+ * expanded reply. A chain whose replies are absent, truncated or untimed gives no key.
+ */
+function sortKey(row: Record<string, unknown>, chat: boolean): number | undefined {
+  let key = modified(row.lastModifiedDateTime);
+  if (chat || key === undefined) return key;
+  if (!Array.isArray(row.replies) || row["replies@odata.nextLink"] !== undefined) return undefined;
+  for (const reply of row.replies) {
+    const at = modified(record(reply).lastModifiedDateTime);
+    if (at === undefined) return undefined;
+    if (at > key) key = at;
+  }
+  return key;
+}
+/** A delivered row never carries its expanded reply chain (replies are not delivered). */
+function rootOnly(row: Record<string, unknown>): Record<string, unknown> {
+  const copy: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row))
+    if (key !== "replies" && !key.startsWith("replies@")) copy[key] = value;
+  return copy;
 }
 /**
  * Commit a conversation's watermark only once no job and no pending item remain for it,
@@ -196,9 +241,18 @@ function commit(state: State): void {
     state.seen.delete((oldest as [string, string])[0]);
   }
 }
+/** Refuse a conversation's unread remainder as one explicit `bounds-exceeded` gap. */
+function gap(state: State, key: string, mark: string | undefined, next: string): void {
+  const value = JSON.stringify({ conversation: key, watermark: mark ?? null, next });
+  state.pending.push({
+    id: `${key}:gap:${mark ?? "baseline"}`,
+    digest: digestBytes(value),
+    reason: "bounds-exceeded",
+  });
+}
 function conversation(path: string): string {
   const url = collection(`${BASE}${path}`);
-  const chat = /^\/v1\.0\/me\/chats\/([^/]+)\/messages$/.exec(url.pathname);
+  const chat = /^\/v1\.0\/(?:me\/)?chats\/([^/]+)\/messages$/.exec(url.pathname);
   const channel = /^\/v1\.0\/teams\/([^/]+)\/channels\/([^/]+)\/messages$/.exec(url.pathname);
   if (chat) return `teams:chat:${chat[1]}`;
   if (channel) return `teams:channel:${channel[1]}:${channel[2]}`;
@@ -264,6 +318,7 @@ function parse(item: InboundRawMessage) {
 export function createGraphTeamsReader(options: GraphTeamsReaderOptions): ChannelBinding {
   const tokens = options.tokens;
   const rest = graphTeamsRest(options.transport, options);
+  const now = options.now ?? Date.now;
   let channelsUnavailable = false;
   return {
     id: "graph-teams",
@@ -335,43 +390,73 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
           state.jobs.shift();
           requests++;
           if (!messages) state.pages++;
-          const response = await rest(url.href, ref, tokens, "read");
-          if (response.status === 403 && !url.pathname.startsWith("/v1.0/me/chats")) {
+          const path = url.pathname.slice("/v1.0".length);
+          const key = messages ? conversation(path) : "";
+          const mark = state.seen.get(key);
+          // A message page too large for the 1 MiB bound is retried with half the rows, then
+          // (channels) without reply expansion; a single row still too large is refused as an
+          // explicit gap so one conversation can never stall the account.
+          const oversize = () => {
+            const top = Number(
+              url.searchParams.get("$top") ?? (isChat(url.pathname) ? MESSAGE_TOP : CHANNEL_TOP),
+            );
+            if (top > 1) state.jobs.unshift(withQuery(url, Math.floor(top / 2)));
+            else if (url.searchParams.has("$expand")) state.jobs.unshift(withQuery(url, undefined));
+            else gap(state, key, mark, url.href);
+          };
+          let response: Response;
+          try {
+            response = await rest(url.href, ref, tokens, "read");
+          } catch (error) {
+            if (!messages || !(error instanceof ResponseSizeRefusedError)) throw error;
+            oversize();
+            continue;
+          }
+          if (response.status === 403 && !isChat(url.pathname)) {
             channelsUnavailable = true;
+            // Never commit a watermark past pages a refused continuation left unread.
+            if (messages) state.scan.delete(key);
             continue;
           }
           if (!response.ok) throw new Error(`Graph Teams read failed: HTTP ${response.status}`);
           // Take the per-row decision after reading a bounded page, even for one long field.
-          const page = await responseJson(response, messages ? CURSOR_LIMITS : PAGE_LIMITS);
+          let page: Record<string, unknown>;
+          try {
+            page = await responseJson(response, messages ? MESSAGE_PAGE_LIMITS : PAGE_LIMITS);
+          } catch (error) {
+            if (!messages) throw error;
+            oversize();
+            continue;
+          }
           if (!Array.isArray(page.value) || page.value.length > (messages ? MESSAGE_ROWS : 512))
             throw new ChannelParseError("invalid Teams page");
-          const next =
-            page["@odata.nextLink"] === undefined
-              ? undefined
-              : nextLink(page["@odata.nextLink"], url);
           if (messages) {
-            const path = url.pathname.slice("/v1.0".length);
-            const key = conversation(path);
-            const mark = state.seen.get(key);
+            const chat = isChat(url.pathname);
             const floor = mark === undefined ? undefined : Date.parse(mark);
+            const ceiling = now();
             const progress = state.scan.get(key) ?? { pages: 0 };
             progress.pages++;
             let caughtUp = false;
             const rows: State["pending"] = [];
             for (const value of page.value) {
               const row = record(value);
+              const sorted = sortKey(row, chat);
+              // The page is sorted by this key, newest first: nothing later is above the floor.
+              if (floor !== undefined && sorted !== undefined && sorted <= floor) caughtUp = true;
               const at = modified(row.lastModifiedDateTime);
-              if (at !== undefined) {
-                // Already delivered in an earlier scan (or older than it): never re-queue.
-                if (floor !== undefined && at <= floor) {
-                  caughtUp = true;
-                  continue;
-                }
-                if (!progress.mark || at > Date.parse(progress.mark))
-                  progress.mark = new Date(at).toISOString();
+              // A channel's chain key covers its replies; a root is delivered on its own time.
+              // A watermark never passes the reader clock: a far-future provider timestamp would
+              // otherwise silence every later row (such a row is re-delivered until then).
+              const newest = sorted ?? at;
+              if (newest !== undefined) {
+                const capped = Math.min(newest, ceiling);
+                if (!progress.mark || capped > Date.parse(progress.mark))
+                  progress.mark = new Date(capped).toISOString();
               }
+              // Already delivered in an earlier scan (or older than it): never re-queue.
+              if (floor !== undefined && at !== undefined && at <= floor) continue;
               if (row.messageType !== "message" || row.deletedDateTime != null) continue;
-              const raw = JSON.stringify({ path, message: row });
+              const raw = JSON.stringify({ path, message: chat ? row : rootOnly(row) });
               let rowKey: string;
               try {
                 rowKey = encodeURIComponent(id(row.id));
@@ -383,20 +468,19 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
             }
             state.scan.set(key, progress);
             state.pending.push(...rows);
-            // No watermark: a one-page baseline (historyWindow PT0S). Caught up: stop.
-            if (next !== undefined && floor !== undefined && !caughtUp) {
+            // No watermark: a one-page baseline (historyWindow PT0S); its continuation is never
+            // followed, so it is not validated. Caught up: stop.
+            if (page["@odata.nextLink"] !== undefined && floor !== undefined && !caughtUp) {
+              const next = nextLink(page["@odata.nextLink"], url);
               if (progress.pages < CONVERSATION_PAGES) state.jobs.unshift(next);
-              else {
-                // Never skip silently: refuse the unread remainder as one bounds-exceeded gap.
-                const gap = JSON.stringify({ conversation: key, watermark: mark, next });
-                state.pending.push({
-                  id: `${key}:gap:${mark}`,
-                  digest: digestBytes(gap),
-                  reason: "bounds-exceeded",
-                });
-              }
+              // Never skip silently: refuse the unread remainder as one bounds-exceeded gap.
+              else gap(state, key, mark, next);
             }
           } else {
+            const next =
+              page["@odata.nextLink"] === undefined
+                ? undefined
+                : nextLink(page["@odata.nextLink"], url);
             if (next !== undefined) state.jobs.unshift(next);
             const children: string[] = [];
             for (const value of page.value) {

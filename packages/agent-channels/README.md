@@ -387,12 +387,22 @@ per-conversation watermark (the newest `lastModifiedDateTime` seen, as a millise
 UTC ISO instant) across restarts. Every chat or channel still gets one request per
 poll, but polls are incremental:
 
-- Message collections are read newest-first with `$top=50`. Chats send
-  `$orderby=lastModifiedDateTime desc` and, once a watermark exists,
-  `$filter=lastModifiedDateTime gt <watermark>`. Channel messages support neither, so
-  channel paging stops at the first row at or below the watermark. In both, rows at or
-  below the watermark are dropped locally, whatever the server returns. Channel stopping
-  assumes Graph returns root posts newest-first.
+- Chats are read newest-first with `$top=50`, `$orderby=lastModifiedDateTime desc` and,
+  once a watermark exists, `$filter=lastModifiedDateTime gt <watermark>`; paging stops at
+  the first row at or below the watermark.
+- Channel messages support neither. Graph documents channel roots as "sorted by the last
+  modified date of the entire reply chain", so channels are read with `$top=20&$expand=replies`
+  and each root's sort key is the newest `lastModifiedDateTime` of the root and its expanded
+  replies. Paging stops only at a root whose key is at or below the watermark. A root whose
+  key is not fully visible (no `replies` array, a `replies@odata.nextLink`, or an untimed
+  reply) is no evidence of being caught up, so paging continues, up to the page bound.
+  Replies only make up the sort key: they are stripped from the delivered root and are not
+  delivered. The channel watermark is the newest chain key read. This design assumes the
+  documented sort key is the maximum `lastModifiedDateTime` over the chain; Graph's channel
+  `messages/delta` is not used because its v1.0 reference no longer documents it.
+- In both, a root or chat row is delivered only when its own `lastModifiedDateTime` is above
+  the watermark, whatever the server returns. A watermark never passes the reader's
+  `now()`: a row stamped in the future is delivered again on each poll until then.
 - A conversation with no watermark (first run, or evicted, below) is read as one page
   only: the newest 50 rows are delivered and become the baseline. Older history is not
   read, matching the descriptor's `historyWindow: "PT0S"`.
@@ -400,8 +410,9 @@ poll, but polls are incremental:
   pending items have drained in a returned cursor, so a crash before the host saves the
   cursor replays rather than skips. Watermarks never move backwards.
 - At most 512 watermarks are kept. Beyond that the least recently modified conversation
-  is evicted and re-baselined from one page on its next read (its newest page may be
-  delivered again; consumers deduplicate stable IDs). Accounts with more than 512 active
+  is evicted and re-baselined from one page on its next read. The evicted conversations
+  are the oldest, so they are evicted again on every scan and their newest page is
+  delivered again on every scan (consumers deduplicate stable IDs). Accounts with more than 512 active
   conversations therefore lose the "never skip" property for the evicted ones when more
   than 50 messages arrive between polls.
 - One conversation reads at most 64 message pages (3,200 rows) per scan. If more remain
@@ -409,6 +420,15 @@ poll, but polls are incremental:
   `bounds-exceeded` refusal with ID `<conversation>:gap:<watermark>` and a digest of the
   conversation, watermark and skipped continuation; the watermark then advances to the
   newest row read. Gaps are never skipped silently.
+- A message page over the 1 MiB response cap, or one that does not parse within the page
+  bounds, is retried with half its `$top` (added to a continuation that has none), down
+  to one row, and then, for a channel page that names `$expand=replies`, once without
+  the expansion. A page still too large is refused as the same explicit gap (ID
+  `<conversation>:gap:<watermark>`, or `:gap:baseline` with no watermark), so one
+  conversation never stalls the account. A listing page over the cap refuses the call.
+- An HTTP 403 on a channel message page (first or continuation) marks channels
+  unavailable and discards that conversation's progress for the scan, so its watermark
+  stays where it was and the unread pages are read again on the next scan.
 
 Each call reads at most 32 collection pages and then yields its cursor, so an account of
 any size completes over several calls. Listing pages (`/me/chats`, `/me/joinedTeams`,
@@ -424,15 +444,20 @@ alone refuses the call. Completed scans restart on the next poll with the commit
 watermarks. Cursors saved before watermarks existed are accepted and resume with no
 watermark. Edited messages reappear with their stable ID when their
 `lastModifiedDateTime` passes the watermark. This poller does not use Graph delta
-queries or fetch channel reply collections.
+queries, fetch channel reply collections or deliver channel replies.
 
 Continuation links must retain the current collection path on
-`https://graph.microsoft.com/v1.0`; credentials, fragments, unrelated query keys,
+`https://graph.microsoft.com/v1.0`. The one exception is Graph's documented chat form:
+a continuation of `/me/chats/{id}/messages` may be on `/chats/{id}/messages` for the
+same chat ID (and back), and is read as the same conversation. A baseline's unfollowed
+continuation is not validated. Otherwise credentials, fragments, unrelated query keys,
 duplicate query keys and immediate repeated links refuse. Query keys are limited to
-`$top`, `$skip`, `$skiptoken`, `$orderby` and `$filter`; the last two are accepted only
-on chat message collections and only as exactly `lastModifiedDateTime desc` and
-`lastModifiedDateTime gt <millisecond UTC instant>`, in saved cursors and provider links
-alike. A continuation may drop them but never change them. The per-conversation page
+`$top`, `$skip`, `$skiptoken`, `$orderby`, `$filter` and `$expand`. `$orderby` and
+`$filter` are accepted only on chat message collections and only as exactly
+`lastModifiedDateTime desc` and `lastModifiedDateTime gt <millisecond UTC instant>`;
+`$expand` only on channel message collections and only as `replies`; in saved cursors and
+provider links alike. A continuation may drop them but never change them. Message pages
+parse with node and array bounds sized to the 1 MiB byte bound. The per-conversation page
 bound stops longer pagination cycles. Redirects are refused and tokens go only to Graph.
 Read HTTP 429/503 responses with a valid `Retry-After` use at most three retries
 and 30 seconds of cumulative delay and elapsed time per collection request.

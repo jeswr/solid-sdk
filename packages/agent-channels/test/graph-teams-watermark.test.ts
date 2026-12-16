@@ -21,7 +21,7 @@ import {
 
 const chatFirst = `${base}${path}?$top=50&$orderby=lastModifiedDateTime%20desc`;
 const chatAfter = (at: string) => `${chatFirst}&$filter=lastModifiedDateTime%20gt%20${at}`;
-const channelJob = `${base}${channelPath}?$top=50`;
+const channelJob = `${base}${channelPath}?$top=20&$expand=replies`;
 const at = (minute: number) => `2026-10-26T12:${String(minute).padStart(2, "0")}:00.000Z`;
 const ids = (items: { id: string }[]) => items.map((i) => i.id.split(":").at(-1));
 const state = (next: string) => JSON.parse(next);
@@ -44,7 +44,7 @@ it("baselines each conversation from one newest-first page, then reads only rows
   ]);
   const first = await r.binding.ingest.list(account, undefined, bounds);
   expect(ids(first.items)).toEqual(["3", "2", "c1"]);
-  // The continuation is validated but never followed on a first run (historyWindow PT0S).
+  // A first-run continuation is neither validated nor followed (historyWindow PT0S).
   expect(r.requests.map((request) => request.url.href)).toEqual([
     `${base}/me/chats`,
     chatFirst,
@@ -78,30 +78,61 @@ it("baselines each conversation from one newest-first page, then reads only rows
   expect(state(second.next).seen).toEqual({ [chatKey]: at(5), [channelKey]: at(1) });
 });
 
-it("pages channel messages newest-first and stops at the first row at or below the watermark", async () => {
+it("pages channel roots in reply-chain order and stops only at a fully visible chain at or below the watermark", async () => {
   const seen = { [channelKey]: at(10) };
   const start = watermarked({ jobs: [channelJob], seen });
-  const page2 = `${base}${channelPath}?$top=50&$skiptoken=2`;
-  const page3 = `${base}${channelPath}?$top=50&$skiptoken=3`;
+  const page2 = `${base}${channelPath}?$skiptoken=2`;
+  const page3 = `${base}${channelPath}?$skiptoken=3`;
+  const reply = (minute: number) => ({ id: `r${minute}`, lastModifiedDateTime: at(minute) });
   const r = reader([
-    page([row({ id: "13", lastModifiedDateTime: at(13) })], page2),
     page(
       [
-        row({ id: "12", lastModifiedDateTime: at(12) }),
-        row({ id: "10", lastModifiedDateTime: at(10) }),
-        row({ id: "11", lastModifiedDateTime: at(11) }),
+        // An old root with a new reply sorts first; its own time is below the watermark.
+        row({ id: "old", lastModifiedDateTime: at(5), replies: [reply(14)] }),
+        row({ id: "13", lastModifiedDateTime: at(13), replies: [] }),
+      ],
+      page2,
+    ),
+    page(
+      [
+        row({ id: "12", lastModifiedDateTime: at(12), replies: [reply(11)] }),
+        row({ id: "8", lastModifiedDateTime: at(8), replies: [reply(9)] }),
+        row({ id: "7", lastModifiedDateTime: at(7), replies: [] }),
       ],
       page3,
     ),
   ]);
   const result = await r.binding.ingest.list(account, start, bounds);
-  expect(ids(result.items)).toEqual(["13", "12", "11"]);
+  expect(ids(result.items)).toEqual(["13", "12"]);
+  // Replies only make up the sort key; delivered roots never carry the expansion.
+  expect(result.items.every((i) => !("replies" in JSON.parse(i.raw as string).message))).toBe(true);
   expect(r.requests.map((request) => request.url.href)).toEqual([channelJob, page2]);
   expect(r.tokens.calls.every((call) => call.access === "read")).toBe(true);
-  expect(state(result.next)).toMatchObject({ jobs: [], seen: { [channelKey]: at(13) }, scan: {} });
+  expect(state(result.next)).toMatchObject({ jobs: [], seen: { [channelKey]: at(14) }, scan: {} });
 });
 
-it("commits a watermark only once that conversation's pending items drain, so a replay never skips", async () => {
+it("keeps paging a channel past old roots whose reply chain is not fully visible", async () => {
+  // Review repro R1: an old root first, a new root on the next page.
+  const start = watermarked({ jobs: [channelJob], seen: { [channelKey]: at(10) } });
+  const next = (n: number) => `${base}${channelPath}?$skiptoken=${n}`;
+  const r = reader([
+    // No expansion returned: no sort key, so no evidence that the channel is caught up.
+    page([row({ id: "old", lastModifiedDateTime: at(5) })], next(2)),
+    page(
+      [row({ id: "t", lastModifiedDateTime: at(4), replies: [], "replies@odata.nextLink": "x" })],
+      next(3),
+    ),
+    page([row({ id: "u", lastModifiedDateTime: at(3), replies: [{ id: "r" }] })], next(4)),
+    page([row({ id: "new", lastModifiedDateTime: at(12), replies: [] })], next(5)),
+    page([row({ id: "older", lastModifiedDateTime: at(2), replies: [] })], next(6)),
+  ]);
+  const result = await r.binding.ingest.list(account, start, bounds);
+  expect(ids(result.items)).toEqual(["new"]);
+  expect(r.requests).toHaveLength(5);
+  expect(state(result.next).seen).toEqual({ [channelKey]: at(12) });
+});
+
+it("commits a watermark only once that conversation's pending items drain, and a replay repeats rows", async () => {
   const r = reader([
     page([
       row({ id: "3", lastModifiedDateTime: at(3) }),
@@ -117,6 +148,9 @@ it("commits a watermark only once that conversation's pending items drain, so a 
     scan: { [chatKey]: { pages: 1, mark: at(3) } },
   });
   const restarted = reader([]);
+  // Replaying the same uncommitted cursor yields the same rows.
+  const replay = await restarted.binding.ingest.list(account, first.next, bounds);
+  expect(ids(replay.items)).toEqual(["2", "1"]);
   const second = await restarted.binding.ingest.list(account, first.next, {
     ...bounds,
     maxItems: 1,
@@ -197,6 +231,9 @@ it("refuses tampered $filter and $orderby in a saved cursor before any credentia
     `${channelJob}&$orderby=lastModifiedDateTime%20desc`,
     `${channelJob}&$filter=lastModifiedDateTime%20gt%20${mark}`,
     `${base}/me/chats?$filter=lastModifiedDateTime%20gt%20${mark}`,
+    `${chatFirst}&$expand=replies`,
+    `${channelJob.replace("replies", "hostedContents")}`,
+    `${base}/teams/team/channels?$expand=replies`,
   ])
     await expect(
       r.binding.ingest.list(account, watermarked({ jobs: [job] }), bounds),
