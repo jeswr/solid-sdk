@@ -63,7 +63,15 @@ export class WacSharingAdapter implements SharingAdapter {
   /** The comments ACL belongs to one document, so an adapter with one serves only that URL. */
   private boundUrl: string | undefined;
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(private options: { fetch?: typeof fetch; webId: string; commentsUrl?: string }) {
+  constructor(
+    private options: {
+      fetch?: typeof fetch;
+      webId: string;
+      commentsUrl?: string;
+      /** Credential-free reads of an owner profile or inbox outside the resource's storage. */
+      publicFetch?: typeof fetch | undefined;
+    },
+  ) {
     this.fetch = refuseRedirects(options.fetch ?? globalThis.fetch);
     // Commenter Append is safe only on a container whose members inherit Read alone.
     if (options.commentsUrl !== undefined && !isContainerUrl(this.url(options.commentsUrl)))
@@ -80,6 +88,7 @@ export class WacSharingAdapter implements SharingAdapter {
     return createAccessRequestSender({
       fetch: this.fetch,
       webId: this.options.webId,
+      publicFetch: this.options.publicFetch,
     })(url, req);
   }
   private url(value: string) {
