@@ -59,7 +59,7 @@ export {
 
 // --- Stores (CRUD + list + type-index) ---
 export type { StoredItem, StoreConfig } from './photos/store.js';
-export { createStore, PodStore } from './photos/store.js';
+export { createStore, PodStore, type StoreOptions } from './photos/store.js';
 export {
   ALBUMS_CONFIG,
   albumsStore,
@@ -73,7 +73,13 @@ export {
 export { normalizePodBase, podScopedUrl } from '@jeswr/guarded-fetch';
 export type { ContainerEntry } from './pod/container.js';
 export { listContainer } from './pod/container.js';
-export { OutOfScopeError, ResourceDeleteError, ResourceWriteError } from './pod/errors.js';
+export {
+  OutOfScopeError,
+  ResourceDeleteError,
+  ResourceWriteError,
+  TypeIndexNotPrivateError,
+} from './pod/errors.js';
+export { ownerOnlyVerifier, type VerifyOwnerOnly } from './pod/owner-only.js';
 export type { WriteResourceOptions } from './pod/rdf.js';
 export {
   deleteResource,
