@@ -122,6 +122,7 @@ async function setup(
     updatePrefs: vi.fn(),
     invalidate: vi.fn(),
     changes: { subscribe: () => () => {}, subscribeSubtree: () => () => {} },
+    keepVersion: vi.fn(async () => {}),
   } as unknown as DriveContextValue;
   // Deliberately disagree with the GET: saves must use the GET's validator.
   const item: DriveItem = { ...(await client.stat(FILE)), etag: '"head-only-hint"' };
@@ -310,6 +311,11 @@ test("Save uses Drive's guarded conditional write and survives reopening", async
   const write = vi.spyOn(drive.client, "write");
   await editText(get);
   await save(get);
+  // sst-0435: the replaced content is kept as a version before the write.
+  expect(drive.keepVersion).toHaveBeenCalledWith(FILE);
+  expect(vi.mocked(drive.keepVersion).mock.invocationCallOrder[0]).toBeLessThan(
+    write.mock.invocationCallOrder[0] as number,
+  );
   expect(write).toHaveBeenCalledWith(
     FILE,
     "Changed text",

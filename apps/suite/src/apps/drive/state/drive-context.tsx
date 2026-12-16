@@ -63,6 +63,11 @@ export interface DriveContextValue {
   };
   /** Revalidate a resource, its parent and any open descendant listings/metadata. */
   readonly invalidate: (url: string) => void;
+  /**
+   * Keep the current content as a version before Drive replaces it (DRV-13), unless the
+   * storage keeps versions itself. Never throws; tells the user when no copy was kept.
+   */
+  readonly keepVersion: (url: string) => Promise<void>;
 }
 
 const DriveContext = createContext<DriveContextValue | undefined>(undefined);
@@ -297,6 +302,7 @@ export function DriveProvider({
       uploads,
       invalidate,
       changes,
+      keepVersion,
     }),
     [
       session,
@@ -309,6 +315,7 @@ export function DriveProvider({
       uploads,
       invalidate,
       changes,
+      keepVersion,
     ],
   );
   return (

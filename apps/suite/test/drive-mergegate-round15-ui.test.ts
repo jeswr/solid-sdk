@@ -46,6 +46,7 @@ it.each([
     driveRoot: DRIVE,
     rootError: undefined,
     retryRoot: vi.fn(),
+    keepVersion: vi.fn(async () => {}),
     session: {
       mode: "demo",
       webId: OWNER,

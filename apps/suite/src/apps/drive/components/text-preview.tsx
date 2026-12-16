@@ -44,7 +44,7 @@ export function TextPreview({
   onEditingChange?: (editing: boolean) => void;
   resourceChanged?: boolean;
 }) {
-  const { client, session, invalidate } = useDrive();
+  const { client, session, invalidate, keepVersion } = useDrive();
   const { registerPreviewGuard } = useDriveUi();
   const storage = useDriveOutbox(session);
   const [local, setLocal] = useState<PreviewText>();
@@ -176,6 +176,8 @@ export function TextPreview({
       let result: { etag?: string | undefined; queued: boolean };
       if (offline) result = await queue();
       else {
+        // The content this save replaces stays in Version history (DRV-13, sst-0435).
+        await keepVersion(item.url);
         try {
           result = {
             ...(await client.write(
