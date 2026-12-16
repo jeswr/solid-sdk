@@ -15,12 +15,13 @@ import {
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
-import { entities } from "../src/model.js";
+import { entities, type PlaceData } from "../src/model.js";
 import {
   createPlacesRepository,
   importId,
   openPlacesRepository,
   PlacesPrivacyError,
+  sameImportedRecord,
 } from "../src/repository.js";
 import { parseGoogleTimeline } from "../src/timeline.js";
 
@@ -1229,6 +1230,32 @@ describe("documents name the server-assigned location (C18)", () => {
     });
     await expect(f.repo.importTimeline(input)).rejects.toThrow("version");
   });
+  // sst-5o1d: the derived name is not found on a renaming server, so re-import matches the
+  // server-named records by their import fields instead of duplicating them.
+  it("does not duplicate records when the same timeline is imported again", async () => {
+    const f = await renamed();
+    await f.repo.importTimeline(input);
+    const first = await f.repo.load();
+    await f.repo.importTimeline(input);
+    const again = await f.repo.load();
+    expect(again.places.map((p) => p.url)).toEqual(first.places.map((p) => p.url));
+    expect(again.visits.map((p) => p.url)).toEqual(first.visits.map((p) => p.url));
+    expect(again.journeys.map((p) => p.url)).toEqual(first.journeys.map((p) => p.url));
+    expect(again.skipped).toBe(0);
+  });
+  it("ignores unreadable and foreign files while looking for server-named records", async () => {
+    const f = await renamed();
+    const parent = `${root}places/places/`;
+    await f.memory.create(parent, "not turtle", { name: "stray.ttl", contentType: "text/turtle" });
+    await f.memory.create(parent, "<#a> <#b> <#c> .", {
+      name: "other.ttl",
+      contentType: "text/turtle",
+    });
+    await f.memory.create(parent, "x", { name: "note.txt", contentType: "text/plain" });
+    await f.repo.importTimeline(input);
+    await f.repo.importTimeline(input);
+    expect((await f.repo.load()).places).toHaveLength(1);
+  });
   // sst-5o1d: a failed rewrite leaves no misnamed document behind.
   it("removes the server-named document when rewriting it against its location fails", async () => {
     const f = await renamed();
@@ -1632,5 +1659,66 @@ describe("trusted access configuration", () => {
     });
     await expect(f.repo.initialize()).rejects.toThrow(PlacesPrivacyError);
     expect(policyPuts(f)).toEqual([]);
+  });
+});
+
+describe("sameImportedRecord (sst-5o1d)", () => {
+  const at = new Date("2026-11-11T09:00:00Z");
+  const later = new Date("2026-11-11T10:00:00Z");
+  const place = {
+    name: "Park",
+    latitude: 50.1,
+    longitude: -1.2,
+    category: "other",
+    saved: false,
+  } as PlaceData;
+  it("matches places by external id, else by rounded coordinates and name", () => {
+    expect(
+      sameImportedRecord("Place", { ...place, externalId: "a" }, { ...place, externalId: "a" }),
+    ).toBe(true);
+    expect(sameImportedRecord("Place", { ...place, externalId: "a" }, place)).toBe(false);
+    expect(
+      sameImportedRecord("Place", place, { ...place, name: "PARK", latitude: 50.100001 }),
+    ).toBe(true);
+    expect(sameImportedRecord("Place", place, { ...place, longitude: -1.3 })).toBe(false);
+    expect(sameImportedRecord("Place", place, { ...place, latitude: 51 })).toBe(false);
+    expect(sameImportedRecord("Place", place, { ...place, name: "Pond" })).toBe(false);
+  });
+  it("matches visits and journeys by their import fields", () => {
+    const visit = { place: "https://p/x#it", startTime: at, endTime: later, source: "manual" };
+    expect(sameImportedRecord("Visit", visit as never, { ...visit } as never)).toBe(true);
+    expect(
+      sameImportedRecord("Visit", visit as never, { ...visit, place: "https://p/y#it" } as never),
+    ).toBe(false);
+    expect(
+      sameImportedRecord("Visit", visit as never, { ...visit, startTime: later } as never),
+    ).toBe(false);
+    expect(sameImportedRecord("Visit", visit as never, { ...visit, endTime: at } as never)).toBe(
+      false,
+    );
+    const journey = {
+      startTime: at,
+      endTime: later,
+      startLatitude: 1,
+      startLongitude: 2,
+      endLatitude: 3,
+      endLongitude: 4,
+      activityType: "walking",
+      distance: 1,
+      source: "manual",
+    };
+    expect(sameImportedRecord("Journey", journey as never, { ...journey } as never)).toBe(true);
+    for (const change of [
+      { startTime: later },
+      { endTime: at },
+      { activityType: "cycling" },
+      { startLatitude: 9 },
+      { startLongitude: 9 },
+      { endLatitude: 9 },
+      { endLongitude: 9 },
+    ])
+      expect(
+        sameImportedRecord("Journey", journey as never, { ...journey, ...change } as never),
+      ).toBe(false);
   });
 });
