@@ -31,6 +31,7 @@ import {
   Skeleton,
   toast,
 } from "@jeswr/suite-ui";
+import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
 import {
   ArrowDownUp,
   FolderPlus,
@@ -547,6 +548,8 @@ export function FileBrowser(props: FileBrowserProps) {
       }
       case event.key === "." && !mod && !event.altKey && targets.length === 1:
         event.preventDefault();
+        // 04-drive §6: Share needs a connection.
+        if (navigator.onLine === false) return void toast(OFFLINE_REASON);
         return ui.openDialog({ kind: "share", item: targets[0] as DriveItem });
       case (event.key === "Delete" || event.key === "Backspace") && selected.length > 0:
         event.preventDefault();

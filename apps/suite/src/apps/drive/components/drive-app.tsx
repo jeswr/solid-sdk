@@ -72,7 +72,8 @@ function DriveChrome({ children }: { children: ReactNode }) {
 
   // Once per session: purge trash older than 30 days (04-drive §4.9).
   useEffect(() => {
-    if (!driveRoot || !claimPurge(driveRoot)) return;
+    // Never while offline (requiresOnline): the next online load of the session purges.
+    if (!driveRoot || navigator.onLine === false || !claimPurge(driveRoot)) return;
     void purgeExpired(client, driveRoot)
       .then(
         (result) => {
