@@ -534,6 +534,9 @@ test.each([
   ["a scheme downgrade on the same host", "http://8.8.8.8/profile"],
   ["a private address", "https://10.0.0.1/profile"],
   ["the same URL", "https://8.8.8.8/profile"],
+  // dec16 review L3: the guard replaces these with a placeholder, which is never followed.
+  ["a malformed URL", "http://[bad"],
+  ["a non-HTTP(S) scheme", "ftp://8.8.8.8/profile"],
 ])("does not follow a profile redirect to %s", async (_label, location) => {
   const fetch = transport().mockResolvedValueOnce(
     new Response(null, { status: 303, headers: { location } }),
@@ -594,11 +597,8 @@ test("recipient inboxes on a non-443 port stay refused (615-F5 decision)", async
   const fetch = transport().mockResolvedValueOnce(
     profile(`<${webId}> <http://www.w3.org/ns/ldp#inbox> <https://8.8.4.4:8443/inbox/>.`),
   );
-  const result = await createNotifyClient({
-    webId: activity.actor,
-    fetch,
-    ownStorageRoots: ["https://8.8.4.4:8443/"],
-  })(webId, activity);
+  // No ownStorageRoots: the refusal must come from the transport's port gate.
+  const result = await createNotifyClient({ webId: activity.actor, fetch })(webId, activity);
   expect(result).toMatchObject({ delivered: false, reason: "invalid-target" });
   expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 });
@@ -631,6 +631,55 @@ test("refuses another agent's inbox inside the sender's storage, but allows noti
       ownStorageRoots: ["https://8.8.4.4/alice/"],
     })(webId, activity),
   ).toEqual({ delivered: true, inbox });
+});
+
+// dec16 review L1: the own-storage refusal is a deny-list, so every doubt refuses.
+test.each([
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/alice/tracker/"],
+  ["https://8.8.4.4/alice/", "https://8.8.4.4:443/alice/tracker/"],
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/bob/../alice/tracker/"],
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/alice"],
+  ["https://8.8.4.4/alice", "https://8.8.4.4/alice/tracker/"],
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/%61lice/tracker/"],
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/%61%6C%69%63%65/tracker/"],
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/alice/a%2Fb/"],
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/alice/a%5cb/"],
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/bob/..%2Falice/tracker/"],
+  // Any encoded delimiter on the storage's origin refuses, even one that decodes outside it.
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/bob/a%2Fb/"],
+  ["https://8.8.4.4/alice/", "https://8.8.4.4//alice/tracker/"],
+  ["https://8.8.4.4/%C3%A9/", "https://8.8.4.4/%c3%a9/tracker/"],
+  ["https://8.8.4.4./alice/", "https://8.8.4.4/alice/tracker/"],
+  ["https://pod.example./alice/", "https://pod.example/alice/tracker/"],
+  ["not a url", "https://8.8.4.4/inbox/"],
+])("refuses the inbox when storage %s may hold %s", async (root, target) => {
+  const fetch = transport().mockResolvedValueOnce(
+    profile(`<${webId}> <http://www.w3.org/ns/ldp#inbox> <${target}>.`),
+  );
+  const result = await createNotifyClient({
+    webId: activity.actor,
+    fetch,
+    ownStorageRoots: [root],
+  })(webId, activity);
+  expect(result).toMatchObject({ delivered: false, reason: "invalid-target" });
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+
+test.each([
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/alicex/tracker/"],
+  ["https://8.8.4.4/alice/", "https://8.8.4.4/%62ob/tracker/"],
+  ["https://8.8.4.4:8443/", "https://8.8.4.4/inbox/"],
+  ["https://8.8.8.8/alice/", "https://8.8.4.4/alice/"],
+])("delivers when storage %s certainly does not hold %s", async (root, target) => {
+  const fetch = transport().mockResolvedValueOnce(
+    profile(`<${webId}> <http://www.w3.org/ns/ldp#inbox> <${target}>.`),
+  );
+  const result = await createNotifyClient({
+    webId: activity.actor,
+    fetch,
+    ownStorageRoots: [root],
+  })(webId, activity);
+  expect(result).toEqual({ delivered: true, inbox: target });
 });
 
 // int10 615-F4: the discovery cache cannot outlive an account switch.

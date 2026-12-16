@@ -36,7 +36,9 @@ export function httpsIri(value: string, devLoopback = false): string {
 /**
  * A refused redirect that may be followed: it names a `Location` on the same origin as the
  * request (so the hop cannot reach a host the request could not) and passes the same scheme
- * rules. Browser opaque redirects carry no Location and are never followed.
+ * rules. Browser opaque redirects carry no Location and are never followed. The Location is the
+ * guard's sanitised copy: its query and fragment are dropped, so a redirect to `/card?v=2` is
+ * followed to `/card`.
  */
 function sameOriginRedirect(error: unknown, from: string, devLoopback?: boolean): string | null {
   // fetch-rdf wraps every transport failure, keeping the refusal as its cause.
@@ -44,7 +46,9 @@ function sameOriginRedirect(error: unknown, from: string, devLoopback?: boolean)
     error instanceof RdfFetchError && error.cause instanceof RedirectRefusedError
       ? error.cause
       : null;
-  if (!refused?.location) return null;
+  // The guard replaces a malformed or non-HTTP(S) Location with a placeholder such as
+  // `(invalid URL)`; resolving that would request a literal path, so it is never followed.
+  if (!refused?.location || refused.location.startsWith("(")) return null;
   let target: URL;
   try {
     target = new URL(refused.location, from);
