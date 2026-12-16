@@ -45,7 +45,7 @@ For nominal Solid document destinations whose parents may be missing, use root
 `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })` (without
 `acpDialect` ACP pods always refuse; `'detect'` uses `checkOwnerOnlyAuto`; a refusal or a rejection other than a
 guard refusal removes the empty containers it created). Opt-in `checkPresetAccess` (judged under the pod's own
-model) and root `checkAudienceWithin` (a source container's members-only grants never count) only add refusals
+model) and root `checkAudienceWithin` (members-only source grants never count; non-CSS source denials stay undecided) only add refusals
 (README). It returns an async boolean verifier, lazily opens the selected storage, and may create empty parents
 at exact URLs before checking each parent and an existing target's own policy. For a session guard, use the
 verifier's `beforeWrite(url, guard)` variant. It checks the guard immediately before each missing container is
@@ -496,5 +496,4 @@ nobody. Dropped WAC rules (here and in `replaceWac`) take the blank nodes only t
 referenced rule keeps its non-WAC statements, the document's own subject (seal, securing mark) is never removed, and only
 IRIs count as principals. In `commentsContainer` a seal removes only the Append of commenters it drops. Conditional or conjoined rules are refused unchanged. Every call then returns
 `checkOwnerOnly`'s verdict on the effective policy, so inherited owner-only ACP member policies
-pass and any other grant, untyped rule or unknown model refuses. Existing members keep their
-own ACL/ACR: write only new member names. The dialect defaults to CSS (ESS fails closed).
+pass and any other grant, untyped rule or unknown model refuses. Existing members keep their own ACL/ACR: write only new member names. The dialect defaults to CSS (ESS fails closed).

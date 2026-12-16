@@ -182,7 +182,7 @@ interface Audience {
    */
   own?: boolean;
   /** The ACP dialect the audience was read in; absent for WAC. Only CSS denials are decided. */
-  dialect?: "css" | "ess";
+  dialect?: "css" | "ess" | undefined;
 }
 
 interface Inspection {
