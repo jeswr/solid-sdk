@@ -5,7 +5,11 @@ import type { guardedFetch } from "@jeswr/guarded-fetch";
 export { createGuardedFetch } from "@jeswr/guarded-fetch";
 
 import { vi } from "vitest";
-import { createMatrixReader } from "../../src/matrix.js";
+import {
+  createMatrixReader,
+  type MatrixOutgoingRequest,
+  type MatrixOutgoingType,
+} from "../../src/matrix.js";
 import { RecordingTokenProvider } from "../../src/testing.js";
 import { account } from "./signed.js";
 
@@ -69,6 +73,28 @@ export function reader(replies: unknown[], overrides: Record<string, unknown> = 
       type: "m.room.message",
       content: { msgtype: "m.text", body: "decrypted fixture" },
     })),
+    outgoing: vi.fn(async (): Promise<readonly MatrixOutgoingRequest[]> => []),
+    markSent: vi.fn(async (_id: string, _type: MatrixOutgoingType, _response: string) => {}),
+    shareRoomKey: vi.fn(
+      async (
+        _roomId: string,
+        _members: readonly string[],
+        _send: (request: MatrixOutgoingRequest) => Promise<string>,
+      ) => {},
+    ),
+    encrypt: vi.fn(
+      async (
+        _roomId: string,
+        _type: string,
+        _content: Record<string, unknown>,
+      ): Promise<Record<string, unknown>> => ({
+        algorithm: "m.megolm.v1.aes-sha2",
+        ciphertext: "U3ludGhldGljQ2lwaGVydGV4dA",
+        sender_key: "synthetic",
+        device_id: "SYNTHETIC",
+        session_id: "synthetic",
+      }),
+    ),
   };
   const config = {
     account,

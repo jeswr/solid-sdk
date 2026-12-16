@@ -93,8 +93,10 @@ A read-only Matrix room-state preflight is not a send dispatch; errors after an 
 send dispatch retain their provider/uncertain meaning. Read-only ingest needs no fence.
 Credential release alone is not continuing send authority.
 Matrix transmit's room-state preflight also uses only the executor's io.tokens.send;
-the construction-time read provider is exclusively for lookup. Refuse encrypted or
-unreadable rooms. Export typed provider refusals through ./provider/send so the executor
+the construction-time read provider is exclusively for lookup. Refuse unreadable rooms,
+and encrypted rooms when no crypto adapter is configured; with one, send only a
+validated Megolm m.room.encrypted under the same txnId, never plaintext. Matrix key
+requests (keys upload/query/claim, sendToDevice) are not send dispatch. Export typed provider refusals through ./provider/send so the executor
 can preserve definitive non-delivery without importing any reader.
 Exception: the read-only GitHub binding (A-033) delegates authentication entirely
 to `gh auth` and never consumes a TokenProvider. Keep its executable, host, GET

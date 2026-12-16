@@ -269,6 +269,7 @@ it.each(
     structuredPayload: false,
     endToEndEncrypted: false,
     sendSupported: true,
+    description: expect.stringContaining("Megolm-encrypted when the sender has a crypto adapter"),
     credentialState: "connected",
     rateLimit: { perRecipient: 0, perDay: 0 },
   });
@@ -290,6 +291,8 @@ function sender(
     userId,
     recipients: new Map([[message.to?.actor as string, roomId]]),
     bridgeRooms: new Map([[roomId, channel]]),
+    // These portals are unencrypted fixtures; the default encrypted pin is tested elsewhere.
+    encryptedRooms: new Set(),
     tokens,
     transport: fake.options,
     verify: verifyMessage,
