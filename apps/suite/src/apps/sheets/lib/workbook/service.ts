@@ -50,6 +50,9 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
   const register = registration(options, root);
   const checked = (container: string) => assertWorkbook(root, container);
   const collaborations = new Map<string, WorkbookCollaboration>();
+  // Every collaboration this service opened, by its log container, until it is destroyed:
+  // discardLog closes this browser's writers on a superseded log before deleting it.
+  const writers = new Map<string, Set<WorkbookCollaboration>>();
   // What each owner pod said about being a storage root (sst-57a3), or undefined for no
   // typed answer. Asked once, when a shared workbook is first opened; later checks for that
   // pod (log, history, grants, reopening) reuse the answer.
@@ -448,7 +451,12 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     // current, or a workbook that cannot be read, keeps its log.
     const current = await storage.loadSnapshot(container);
     if (current.value.id === instanceId) return;
-    await descend(new URL(`collab/${encodeURIComponent(instanceId)}/`, container).href);
+    const log = new URL(`collab/${encodeURIComponent(instanceId)}/`, container).href;
+    // Close this browser's writers on the old log first, as remove() does: their teardown
+    // flushes, then finds the log replaced and deletes its own unverified appends, so no
+    // append lands after (or inside) the deletion below (sst-kk7a, review M5).
+    await Promise.allSettled([...(writers.get(log) ?? [])].map((writer) => writer.destroy()));
+    await descend(log);
   }
 
   async function remove(container: string): Promise<void> {
@@ -527,9 +535,12 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       // The ETag of the last snapshot that named this instance: a HEAD that still answers
       // it skips the full GET, parse and validation (sst-yb8x D3).
       let currentEtag: string | null = null;
+      const log = new URL(
+        instanceId ? `collab/${encodeURIComponent(instanceId)}/` : "collab/",
+        container,
+      ).href;
       const collaboration = new WorkbookCollaboration(
-        new URL(instanceId ? `collab/${encodeURIComponent(instanceId)}/` : "collab/", container)
-          .href,
+        log,
         transport,
         readOnly || !own,
         undefined,
@@ -557,10 +568,18 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       );
       await collaboration.open(snapshot);
       collaborations.set(container, collaboration);
+      const onLog = writers.get(log) ?? new Set();
+      writers.set(log, onLog.add(collaboration));
       const destroy = collaboration.destroy.bind(collaboration);
-      collaboration.destroy = async () => {
+      // One teardown, however many callers: a remount and discardLog both await it.
+      let closing: Promise<void> | undefined;
+      collaboration.destroy = () => {
         if (collaborations.get(container) === collaboration) collaborations.delete(container);
-        await destroy();
+        closing ??= destroy().finally(() => {
+          onLog.delete(collaboration);
+          if (!onLog.size && writers.get(log) === onLog) writers.delete(log);
+        });
+        return closing;
       };
       if (typeof window !== "undefined") collaboration.watch(options.subscribe ?? (() => () => {}));
       return collaboration;

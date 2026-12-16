@@ -118,3 +118,48 @@ it("discards the superseded log after a restore, never the current one (sst-kk7a
     h.service.discardLog?.("https://pod.example/bob/sheets/x/", oldId),
   ).rejects.toThrow();
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("closes this browser's live writer on the old log before discarding it, and a peer's late append retires and cleans up (review M5)", async () => {
+  const h = await harness();
+  const book = await h.service.create({ title: "Live", snapshot: base });
+  const oldId = book.snapshot.id as string;
+  const oldLog = `${book.container}collab/${oldId}/`;
+  const head = async (url: string) => (await h.options.fetch(url, { method: "HEAD" })).status;
+  // A peer tab (its own service over the same pod) also writes the old log.
+  const { createWorkbookService } = await import("../src/apps/sheets/lib/workbook");
+  const peerService = createWorkbookService(h.options);
+  const live = (await h.service.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  const peer = (await peerService.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  edit(live, "Before");
+  await live.flush();
+
+  const restored = { ...book.snapshot, id: crypto.randomUUID() };
+  await h.service.save(book.container, restored, book.version, { force: true });
+  // Both writers append inside their currency cache period, so neither checks first.
+  edit(live, "Unsaved");
+  edit(peer, "Peer");
+  await peer.flush();
+  // The live writer is still open: discardLog closes it before deleting its log.
+  await h.service.discardLog?.(book.container, oldId);
+  expect(live.isRetired).toBe(true);
+  expect(await head(oldLog)).toBe(404);
+  // The peer's next append recreates the old log; its currency check finds the workbook
+  // replaced and deletes what it wrote, then the empty log folder.
+  edit(peer, "Late");
+  await peer.flush().catch(() => {});
+  await peer.destroy().catch(() => {});
+  expect(peer.isRetired).toBe(true);
+  expect(await head(oldLog)).toBe(404);
+  // The live writer's teardown is idempotent: a remount's destroy awaits the same close.
+  await expect(live.destroy()).resolves.toBeUndefined();
+  expect(await head(`${book.container}collab/`)).toBe(200);
+});

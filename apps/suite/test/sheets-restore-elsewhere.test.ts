@@ -465,7 +465,11 @@ it("deletes workbook.json first, so other tabs retire from the deletion's first 
   expect(deletes.filter((url) => url.endsWith("workbook.json"))).toHaveLength(1);
 });
 
-it("never removes a replaced workbook's log, even after a raced append", async () => {
+// AUTHORED-BY Claude Opus 5.5
+// Since sst-kk7a a superseded log is discarded after a restore, so a raced append into it is
+// an orphan (review M5): the tab deletes its own append, then tries the log folder, which a
+// DELETE refuses while other members remain. The workbook and collab/ are never touched.
+it("removes only its own raced append from a replaced workbook's log, never the workbook", async () => {
   const pod = await setup();
   const { book } = pod;
   const other = createWorkbookService(pod.options);
@@ -485,7 +489,13 @@ it("never removes a replaced workbook's log, even after a raced append", async (
   await tab.flush();
   await vi.waitFor(() => expect(tab.isRetired).toBe(true), { timeout: 5000 });
   const log = new URL(`collab/${book.snapshot.id}/`, book.container).href;
-  expect(pod.calls.filter((call) => call.method === "DELETE")).toEqual([]);
+  const deletes = pod.calls.filter((call) => call.method === "DELETE").map((call) => call.url);
+  expect(deletes.length).toBeGreaterThan(1);
+  expect(deletes.at(-1)).toBe(log);
+  for (const url of deletes.slice(0, -1)) expect(url.startsWith(log)).toBe(true);
+  expect(deletes).not.toContain(book.container);
+  expect(deletes).not.toContain(new URL("collab/", book.container).href);
+  // Earlier members remain, so the log folder itself stays until the discard.
   expect((await pod.pod.fetch(log, {})).status).toBe(200);
 });
 
