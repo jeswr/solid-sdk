@@ -9,12 +9,14 @@
 
 import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
 import { Alert, AlertDescription, Button, FileTypeIcon, IconButton } from "@jeswr/suite-ui";
+import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { Clock, FolderOpen, HardDrive, Search, Star, Trash2, Users } from "lucide-react";
 import { notFound, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { decodeRef, InvalidRefError } from "@/lib/refs";
 import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { AppHeading } from "@/shell/app-frame";
+import { useOnline } from "@/shell/lib/use-online";
 import { usePageRouteParams } from "../../../lib/route-params";
 import { workbookHref } from "../../sheets/lib/routes";
 import { groupRecentByDay } from "../lib/activity";
@@ -37,6 +39,7 @@ import { pruneDeleted } from "../state/prefs";
 import { withHydratedMetadata } from "../state/resource";
 import { latestShared, sharedContentType, useRecordSharedOpen } from "../state/shared";
 import { useSharedInbox } from "../state/shared-inbox";
+import { listAllTrash, recentWithServices } from "../state/storage-services";
 import { useDriveActions, useDriveUi } from "../state/ui";
 import { Breadcrumbs } from "./breadcrumbs";
 import { type BrowserItem, FileBrowser } from "./file-browser";
@@ -146,7 +149,7 @@ export function FolderRefView() {
 
 /** A cancellable tree scan; results are tied to the root, query and request generation. */
 function useTreeFiles(query?: string) {
-  const { client, driveRoot, changes, updatePrefs } = useDrive();
+  const { client, driveRoot, changes, updatePrefs, session } = useDrive();
   const [snapshot, setSnapshot] = useState<{
     client: DriveClient;
     root: string;
@@ -200,7 +203,12 @@ function useTreeFiles(query?: string) {
     };
     const result =
       query === undefined
-        ? recentFiles(scoped, [driveRoot])
+        ? recentWithServices(
+            session,
+            () => recentFiles(scoped, [driveRoot]),
+            driveRoot,
+            controller.signal,
+          )
         : searchByName(scoped, driveRoot, query);
     result.then(
       (items) => {
@@ -213,7 +221,7 @@ function useTreeFiles(query?: string) {
       },
     );
     return () => controller.abort();
-  }, [client, driveRoot, query, tick, updatePrefs]);
+  }, [client, driveRoot, query, tick, updatePrefs, session]);
   useEffect(
     () => (driveRoot ? changes.subscribeSubtree(driveRoot, load) : undefined),
     [driveRoot, changes, load],
@@ -544,12 +552,15 @@ function WorkbookRedirect({ url }: { url: string }) {
 }
 
 export function TrashView() {
-  const { client, driveRoot, changes } = useDrive();
+  const { client, driveRoot, changes, session } = useDrive();
   const ui = useDriveUi();
+  const online = useOnline();
   const [snapshot, setSnapshot] = useState<{
     client: DriveClient;
     root: string;
     entries?: TrashEntry[];
+    /** The storage's own TrashService lists (and keeps) some entries. */
+    server?: boolean;
     failed?: boolean;
   }>();
   const generation = useRef(0);
@@ -559,21 +570,22 @@ export function TrashView() {
   const load = useCallback(() => {
     const request = ++generation.current;
     if (!driveRoot) return;
-    const accept = (entries: TrashEntry[]) => {
-      if (request === generation.current) setSnapshot({ client, root: driveRoot, entries });
+    const accept = ({ entries, server }: { entries: TrashEntry[]; server: boolean }) => {
+      if (request === generation.current)
+        setSnapshot({ client, root: driveRoot, entries, ...(server ? { server } : {}) });
     };
-    listTrash(client, driveRoot).then(accept, () => {
+    listAllTrash(session, () => listTrash(client, driveRoot)).then(accept, () => {
       if (request !== generation.current) return;
       setSnapshot((previous) => ({
         client,
         root: driveRoot,
         ...(previous?.client === client && previous.root === driveRoot && previous.entries
-          ? { entries: previous.entries }
+          ? { entries: previous.entries, ...(previous.server ? { server: true } : {}) }
           : {}),
         failed: true,
       }));
     });
-  }, [client, driveRoot]);
+  }, [client, driveRoot, session]);
   useEffect(() => {
     load();
     return () => {
@@ -591,6 +603,8 @@ export function TrashView() {
   const focusAfterRemoval = (removedUrls: readonly string[]) => {
     const removed = new Set(removedUrls);
     if (removed.size === 0) return;
+    // The server's trash sends Drive no change events: list it again.
+    if (current?.server) load();
     setSelected((current) => new Set([...current].filter((url) => !removed.has(url))));
     listingFocus.focusAfterRemoval(removedUrls);
   };
@@ -611,7 +625,11 @@ export function TrashView() {
       </div>
       <Alert className="drv-banner">
         <Trash2 aria-hidden="true" size={16} />
-        <AlertDescription>Items in the trash are deleted for ever after 30 days.</AlertDescription>
+        <AlertDescription>
+          {current?.server
+            ? "Your storage decides how long items stay in the trash."
+            : "Items in the trash are deleted for ever after 30 days."}
+        </AlertDescription>
       </Alert>
       <div
         className="drv-toolbar"
@@ -632,14 +650,17 @@ export function TrashView() {
           </>
         ) : null}
         <div className="drv-toolbar-end">
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={!entries || entries.length === 0}
-            onClick={() => entries && confirmDelete(entries, true)}
-          >
-            Empty trash
-          </Button>
+          {/* 04-drive §6: Empty trash is requiresOnline. */}
+          <OnlineGate online={online}>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={!entries || entries.length === 0}
+              onClick={() => entries && confirmDelete(entries, true)}
+            >
+              Empty trash
+            </Button>
+          </OnlineGate>
         </div>
       </div>
       <div
