@@ -531,6 +531,35 @@ describe("native Solid shell over pod-auth", () => {
         expect(nativeBindings.secureStore.setUnlockPreference).not.toHaveBeenCalled();
       });
 
+      it.each([
+        [
+          "no screen lock",
+          async () => ({ available: true, userPresence: false, hardwareBacked: true }),
+        ],
+        [
+          "no secure store",
+          async () => ({ available: false, userPresence: true, hardwareBacked: false }),
+        ],
+        [
+          "an unreadable status",
+          async () => {
+            throw new Error("status failed");
+          },
+        ],
+      ])("reports unlock unavailable on a device with %s (sst-e090)", async (_label, status) => {
+        vi.stubGlobal("window", {});
+        nativeBindings.secureStore.status.mockImplementationOnce(status);
+        nativeBindings.preference.enabled = true;
+        try {
+          await expect(nativeHarness().backend.nativeUnlock()).resolves.toEqual({
+            enabled: true,
+            available: false,
+          });
+        } finally {
+          nativeBindings.preference.enabled = false;
+        }
+      });
+
       it("turning unlock on re-gates the tokens this run holds, without a prompt", async () => {
         vi.stubGlobal("window", {});
         nativeBindings.secureItems.clear();
@@ -539,11 +568,11 @@ describe("native Solid shell over pod-auth", () => {
         await tokens.set(grant, "refresh-token");
         const key = await refreshTokenGrantKey(grant);
         expect(nativeBindings.secureItems.get(key)?.userPresence).toBe(false);
-        expect(await h.backend.nativeUnlock()).toBe(false);
+        expect(await h.backend.nativeUnlock()).toEqual({ enabled: false, available: true });
         const reads = nativeBindings.secureStore.get.mock.calls.length;
         try {
           await h.backend.setNativeUnlock(true);
-          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(await h.backend.nativeUnlock()).toEqual({ enabled: true, available: true });
           expect(nativeBindings.secureItems.get(key)).toMatchObject({
             value: "refresh-token",
             userPresence: true,
@@ -570,7 +599,7 @@ describe("native Solid shell over pod-auth", () => {
           );
           const error = await h.backend.setNativeUnlock(false).catch((caught: unknown) => caught);
           expect(isUnlockRefused(error)).toBe(true);
-          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(await h.backend.nativeUnlock()).toEqual({ enabled: true, available: true });
           expect(
             nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence,
           ).toBe(true);
@@ -589,7 +618,7 @@ describe("native Solid shell over pod-auth", () => {
         );
         try {
           await expect(h.backend.setNativeUnlock(true)).resolves.toBeUndefined();
-          expect(await h.backend.nativeUnlock()).toBe(true);
+          expect(await h.backend.nativeUnlock()).toEqual({ enabled: true, available: true });
         } finally {
           nativeBindings.preference.enabled = false;
         }

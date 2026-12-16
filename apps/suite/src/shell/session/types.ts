@@ -72,17 +72,29 @@ export interface SessionBackend {
   onExpired(cb: (accountId?: string) => void): () => void;
   /**
    * Whether this device gates sign-ins behind Face ID, a fingerprint or the passcode (MOB-P4
-   * S12, sst-72th); undefined where the backend has no native secure store.
+   * S12, sst-72th), and whether this device can (a screen lock or biometrics is set up);
+   * undefined where the backend has no native secure store.
    */
-  nativeUnlock?(): Promise<boolean | undefined>;
+  nativeUnlock?(): Promise<NativeUnlockState | undefined>;
   /** Change that preference; turning it off asks the device owner to confirm. */
   setNativeUnlock?(enabled: boolean): Promise<void>;
 }
 
+/** The native unlock preference and whether the device can honour it (sst-e090). */
+export interface NativeUnlockState {
+  /** The stored preference. */
+  enabled: boolean;
+  /**
+   * Whether the device can check user presence (a screen lock or biometrics is set up). When it
+   * cannot, nothing is gated whatever the preference holds, so Settings offers no toggle.
+   */
+  available: boolean;
+}
+
 /** The native unlock preference as Settings sees it (sst-e090). */
 export interface NativeUnlockControl {
-  /** The stored preference, or undefined outside the native app. */
-  get(): Promise<boolean | undefined>;
+  /** The stored preference and device support, or undefined outside the native app. */
+  get(): Promise<NativeUnlockState | undefined>;
   /** Rejects, changing nothing, when the device owner refuses to confirm. */
   set(enabled: boolean): Promise<void>;
 }

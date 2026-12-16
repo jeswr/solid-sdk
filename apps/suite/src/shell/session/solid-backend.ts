@@ -41,6 +41,7 @@ import { DataFactory } from "n3";
 import { CLIENT_ID_URL } from "@/lib/urls";
 import { openSolidLoginPopup, type SolidLoginPopup } from "./solid-popup";
 import {
+  type NativeUnlockState,
   type SessionBackend,
   type SessionResourceGrant,
   SignInError,
@@ -439,12 +440,23 @@ export class SolidBackend implements SessionBackend {
 
   /**
    * Whether refresh tokens are gated behind Face ID, a fingerprint or the passcode, as the
-   * native preference holds it (sst-72th); undefined outside the native app.
+   * native preference holds it (sst-72th), and whether the device can check user presence at all
+   * (`status().userPresence`, sst-e090): without a screen lock nothing is gated whatever the
+   * preference says. A status that cannot be read counts as unavailable. Undefined outside the
+   * native app.
    */
-  async nativeUnlock(): Promise<boolean | undefined> {
+  async nativeUnlock(): Promise<NativeUnlockState | undefined> {
     if (!this.#native) return undefined;
     this.#accounts();
-    return await (this.#secureStore as SecureStore).unlockPreference();
+    const store = this.#secureStore as SecureStore;
+    const [enabled, available] = await Promise.all([
+      store.unlockPreference(),
+      store.status().then(
+        (status) => status.available && status.userPresence,
+        () => false,
+      ),
+    ]);
+    return { enabled, available };
   }
 
   /**

@@ -177,10 +177,10 @@ it("hands Settings the native unlock preference of the Solid backend (sst-e090)"
   const view = await mount(h(AccountsProvider, { backends: [backend], children: h(Probe) }));
   const control = accounts.nativeUnlock;
   if (!control) throw new Error("Expected the native unlock control");
-  await expect(control.get()).resolves.toBe(true);
+  await expect(control.get()).resolves.toEqual({ enabled: true, available: true });
   await control.set(false);
   expect(store.plugin.setUnlockPreference).toHaveBeenCalledWith({ enabled: false });
-  await expect(control.get()).resolves.toBe(false);
+  await expect(control.get()).resolves.toEqual({ enabled: false, available: true });
   await view.unmount();
 });
 
