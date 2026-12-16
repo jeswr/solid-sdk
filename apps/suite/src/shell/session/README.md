@@ -32,12 +32,12 @@ Lifecycle:
   active-account pointer.
 - `signIn({ webId })` for an account with a live session returns it without authorization
   (switching). A grant the manager already holds for that WebID is accepted without
-  authorization. When no account is live, a remembered account that did not restore at
-  start-up (offline, say) is restored again before any window opens. While another account is
-  live this retry does not run: the manager restores every remembered core at once, and
-  restoring a live core starts a new session epoch for it, which fails its in-flight and
-  relay-scoped requests. Signing in then authorizes again. A relay-scoped handle that fails is
-  rebuilt on its next request. Any other sign-in adds an account in a fresh scope; a failed or cancelled attempt
+  authorization. A remembered account that did not restore at start-up (offline, say) is
+  restored again, alone, before any window opens: pod-auth's `AccountManager.restore(webId)`
+  leaves every other core untouched (sst-ab8d). With a manager that lacks it, the retry runs
+  only while no account is live, because `restoreAll()` would start a new session epoch for
+  every live core and fail their in-flight and relay-scoped requests; signing in then
+  authorizes again. A relay-scoped handle that fails is rebuilt on its next request. Any other sign-in adds an account in a fresh scope; a failed or cancelled attempt
   leaves the other accounts alone. Switching accounts while the window is open does not discard
   the sign-in: the backend has already committed the session, so the shell records it and makes
   it active. A sign-out during the attempt still discards it, and so does a newer sign-in that
@@ -114,8 +114,9 @@ dismisses its repeated unlock prompt, and a platform lockout fails with `locked-
 A refused unlock (`cancelled`, `background`, `lockout`) during a restore is swallowed by
 pod-auth's account manager, so that account stays remembered but not live and nothing is signed
 out. The backend records the refusal per WebID. "Sign in again" for that account first retries
-the restore (when no other account is live) and otherwise asks to unlock the recorded grant
-again; a refusal rejects with `cancelled` and never falls through to a login over the stored
-grant. A provider-address sign-in that races a refused start-up restore is cancelled too. While
-another account is live, an unlocked account still needs a new login, because the manager can
-only restore every core at once.
+its restore, which asks to unlock again, and otherwise asks to unlock the recorded grant; a
+refusal rejects with `cancelled` (or `locked-out`) and never falls through to a login over the
+stored grant. Once unlocked, the stored grant is restored alone (sst-ab8d) instead of being
+replaced by a new login; only a manager without single-account restore, while another account
+is live, still needs one. A provider-address sign-in that races a refused start-up restore is
+cancelled too.

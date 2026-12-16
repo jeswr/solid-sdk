@@ -396,11 +396,12 @@ export class SolidBackend implements SessionBackend {
    * so), so a refused unlock never leads to a login over that grant. Any other storage failure
    * reports the store as unavailable once and forgets the record, so the next attempt can sign
    * in. Cancelling the attempt dismisses the prompt (sst-nmgf): pod-auth's token seam carries
-   * no signal, so the native store's own cancel ends the pending read.
+   * no signal, so the native store's own cancel ends the pending read. True when a recorded
+   * grant was read (unlocked) now, false when none was recorded.
    */
-  async #unlock(webId: string, signal: AbortSignal): Promise<void> {
+  async #unlock(webId: string, signal: AbortSignal): Promise<boolean> {
     const grant = this.#locked.get(webId);
-    if (!grant || !this.#tokens) return;
+    if (!grant || !this.#tokens) return false;
     const store = this.#secureStore;
     let stop = () => {};
     const aborted = new Promise<never>((_resolve, reject) => {
@@ -412,6 +413,7 @@ export class SolidBackend implements SessionBackend {
     });
     try {
       await Promise.race([this.#tokens.get(grant), aborted]);
+      return true;
     } catch (error) {
       if (error instanceof SignInError) throw error;
       const refusal = unlockRefusal(error);
@@ -734,18 +736,34 @@ export class SolidBackend implements SessionBackend {
       );
     const held = manager.accounts();
     let identity = find(held);
-    // The manager can only restore every remembered core at once, and restoring a live core
-    // starts a new session epoch for it: in-flight and relay-scoped requests of that account
-    // fail, and a failed restore releases it. So the retry runs only while no core is live,
-    // and never for a WebID whose session ended in this tab.
-    if (!identity && held.length === 0 && this.#live.size === 0 && !this.#ended.has(webId)) {
+    // Never retried for a WebID whose session ended in this tab. pod-auth's single-account
+    // restore (sst-ab8d) leaves every other core alone, so it runs whatever else is live. A
+    // manager without it can only restore every remembered core at once, and restoring a live
+    // core starts a new session epoch for it: in-flight and relay-scoped requests of that
+    // account fail, and a failed restore releases it. So that retry runs only while no core is.
+    const restore = manager.restore?.bind(manager);
+    const single = restore
+      ? async () => {
+          const restored = await restore(webId);
+          return restored ? [restored] : [];
+        }
+      : held.length === 0 && this.#live.size === 0
+        ? () => manager.restoreAll()
+        : undefined;
+    if (!identity && single && !this.#ended.has(webId)) {
+      const store = this.#secureStore;
       let stop = () => {};
       const aborted = new Promise<never>((_resolve, reject) => {
-        stop = () => reject(new SignInError("cancelled"));
+        stop = () => {
+          reject(new SignInError("cancelled"));
+          // The restore may be asking to unlock this account's grant: dismiss that prompt, as
+          // `#unlock` does (sst-nmgf). A dismissed read is a refusal and keeps the grant.
+          void store?.cancel().catch(() => undefined);
+        };
         signal.addEventListener("abort", stop, { once: true });
       });
       try {
-        identity = find(await Promise.race([manager.restoreAll(), aborted]));
+        identity = find(await Promise.race([single(), aborted]));
       } catch (error) {
         if (error instanceof SignInError) throw error;
         return undefined;
@@ -878,10 +896,15 @@ export class SolidBackend implements SessionBackend {
         if (revived) return revived;
         attempt.signal.throwIfAborted();
         refused();
-        // #revive cannot restore one core while another is live (pod-auth's manager restores
-        // every core at once), so an account whose unlock was refused earlier asks again here.
-        // Even once unlocked, it then needs a new login, which replaces its stored grant.
-        await this.#unlock(target.webId, attempt.signal);
+        // An account whose unlock was refused earlier asks again here. Once unlocked, its stored
+        // grant restores (sst-ab8d) instead of being replaced by a new login; only a manager
+        // without single-account restore, while another account is live, still needs one.
+        if (await this.#unlock(target.webId, attempt.signal)) {
+          attempt.signal.throwIfAborted();
+          const unlocked = await this.#revive(target.webId, attempt.signal);
+          if (unlocked) return unlocked;
+          refused();
+        }
         attempt.signal.throwIfAborted();
       }
       // A provider-address sign-in is an explicit new login: it may land in an account whose
