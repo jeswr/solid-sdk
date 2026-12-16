@@ -15,8 +15,8 @@ interface FigureShape {
 }
 type FigureRole = "figure" | "link" | "caption" | "inside";
 interface OpenTag {
-  figure?: FigureShape;
-  role?: FigureRole;
+  figure?: FigureShape | undefined;
+  role?: FigureRole | undefined;
 }
 
 /**
