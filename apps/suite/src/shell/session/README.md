@@ -124,7 +124,9 @@ again; a refusal rejects with `cancelled` and never falls through to a login ove
 grant. A provider-address sign-in that races a refused start-up restore is cancelled too. Only a
 refusal during the attempt for the account it may land in cancels it: the WebID being signed in,
 or for a provider address any account that was not live when the attempt began. A refused
-refresh of a live account prompts for that account, not for the sign-in (sst-c9cf). While
+refresh of a live account prompts for that account, not for the sign-in (sst-c9cf), unless the
+provider login then lands in that same account: a refusal during the attempt for the WebID the
+login returns cancels it before the session is accepted. While
 another account is live, an unlocked account still needs a new login, because the manager can
 only restore every core at once. A recorded grant that another tab has since replaced reads as
 missing on its next read, and that read clears the record.

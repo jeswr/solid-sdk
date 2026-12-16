@@ -919,6 +919,11 @@ export class SolidBackend implements SessionBackend {
       // Display metadata is best effort and cannot abandon an already committed session.
       options.signal?.removeEventListener("abort", onAbort);
       this.#authorizing = undefined;
+      // A provider address could not know its account in advance, so an account that was live
+      // when the attempt began was exempt above. If the login landed in an account whose unlock
+      // the user refused during this attempt, that refusal still wins: the sign-in reports it
+      // instead of surfacing a session over the grant the user just declined to unlock.
+      if (target.kind === "issuer" && identity.webId) refused(identity.webId);
       return await this.#accept(identity, this.#epoch(identity.webId ?? ""));
     } catch (error) {
       throw signInFailure(error);
