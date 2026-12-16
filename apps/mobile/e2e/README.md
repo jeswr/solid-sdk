@@ -348,13 +348,12 @@ Scenarios 8 to 14 cover bundled mode, hostile local files and PDF handoff (P3 E4
     `adb reverse --list`), enable airplane mode (confirmed by `airplane_mode_on`), clear the
     app's data and launch it. From `/` the bundle must reach the native entry, `/drive/my/`
     (the native build's `/` redirects there; see `apps/suite/scripts/build-native.mjs`), and
-    render its signed-out state. That page has no sign-in link, so the driver then loads
-    `/signin`, which must show the WebID sign-in card (its form present) with no update screen
-    and no CSP violation. The WebView must report `navigator.onLine === false`, and
-    `no-cors` fetches of `https://example.com/` and the pod origin must both fail. The driver
-    then turns airplane mode off, restores the reverse and returns to `/signin` before sign-in.
-    The spec's "You're offline. Connect to sign in." copy is not implemented in the suite yet, so
-    the card itself is the evidence.
+    render its signed-out state with a link to `/signin` and the spec's "You're offline. Connect
+    to sign in." copy. The driver then loads `/signin`, which must show the WebID sign-in card
+    (its form present) and the same offline copy, with no update screen and no CSP violation.
+    The WebView must report `navigator.onLine === false`, and `no-cors` fetches of
+    `https://example.com/` and the pod origin must both fail. The driver then turns airplane
+    mode off, restores the reverse and returns to `/signin` before sign-in.
 11. **Client navigation from the Drive deep link** (after the Drive read, whose
     `Page.navigate` to `/drive/p/<ref>` stands in for a deep link): mark the document, follow the
     preview's back link (a Next `Link`), then `history.back()`. Both must change the route in the

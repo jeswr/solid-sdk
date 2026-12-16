@@ -577,6 +577,10 @@ export interface OfflineStart {
   updateScreen: boolean;
   /** The cold-start page rendered its signed-out state from the bundle. */
   startRendered: boolean;
+  /** The cold-start page links to /signin, so a first launch is no dead end (sst-94cf). */
+  signInLink: boolean;
+  /** Both pages say "You're offline. Connect to sign in." (MOB-P3 §4, sst-3b9o). */
+  offlineNotice: boolean;
 }
 
 /**
@@ -593,6 +597,8 @@ export function checkOfflineStart(value: OfflineStart): string[] {
     failures.push("A network fetch succeeded during the offline cold start");
   if (!/^\/drive\/my\/?$/.test(value.startPath) || !value.startRendered)
     failures.push("Cold start did not render the native entry page");
+  if (!value.signInLink) failures.push("The native entry page has no sign-in link");
+  if (!value.offlineNotice) failures.push("Offline cold start did not say it needs a connection");
   if (!/^\/signin\/?$/.test(value.signInPath) || !value.webIdForm)
     failures.push("Offline cold start did not reach the sign-in card");
   if (value.updateScreen) failures.push("Startup check showed the update screen");

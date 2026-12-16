@@ -1047,20 +1047,32 @@ async function trustedRun(tlsDir) {
         app.evaluate(`(() => {
           if (!/^\\/drive\\/my\\/?$/.test(location.pathname)) return false;
           const rendered = [...document.querySelectorAll('h1')].some((h) => h.textContent.trim() === 'Sign in to open your Drive');
-          return rendered && { path: location.pathname, rendered, online: navigator.onLine };
+          const offlineNotice = [...document.querySelectorAll('p')].some((p) => p.textContent.trim() === "You're offline. Connect to sign in.");
+          // The heading renders only once the client session settles, after hydration has read
+          // navigator.onLine, so the notice is checked (not waited for) here.
+          return rendered && {
+            path: location.pathname,
+            rendered,
+            offlineNotice,
+            signInLink: !!document.querySelector('a[href="/signin"]'),
+            online: navigator.onLine,
+          };
         })()`),
       60000,
     ).finally(() => clearInterval(trailProbe));
     report.offlineTrail = undefined;
-    // The native entry has no sign-in link of its own; the sign-in route must also load offline.
+    // The entry's sign-in link (checked below) leads here; the sign-in route must also load offline.
     await navigate("/signin");
     const signIn = await poll(
-      "offline sign-in card",
+      // The static card precedes hydration; wait for the offline notice hydration adds.
+      "offline sign-in card and offline notice",
       () =>
         app.evaluate(`(() => {
           const form = document.querySelector('form[aria-label="Sign in with your WebID"]');
-          return /^\\/signin\\/?$/.test(location.pathname) && !!form && {
+          const offlineNotice = [...document.querySelectorAll('[role="status"]')].some((p) => p.textContent.trim() === "You're offline. Connect to sign in.");
+          return /^\\/signin\\/?$/.test(location.pathname) && !!form && offlineNotice && {
             form: !!form,
+            offlineNotice,
             path: location.pathname,
             updateScreen: !!document.querySelector('.native-update'),
             violations: window.__mob07bCsp ?? null,
@@ -1091,6 +1103,8 @@ async function trustedRun(tlsDir) {
         webIdForm: signIn.form === true,
         updateScreen: signIn.updateScreen,
         startRendered: start.rendered === true,
+        signInLink: start.signInLink === true,
+        offlineNotice: start.offlineNotice === true && signIn.offlineNotice === true,
       }),
       ...checkNoViolations(signIn.violations, "the offline cold start"),
     ];
