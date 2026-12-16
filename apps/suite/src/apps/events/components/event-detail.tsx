@@ -453,6 +453,7 @@ export function OrganiserDetail({ event, onBack }: { event: Invitation; onBack()
   );
   const [editing, setEditing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [unsharing, setUnsharing] = useState(false);
   const [invitees, setInvitees] = useState<InviteeData[]>([]);
   useEffect(() => {
     let live = true;
@@ -510,15 +511,7 @@ export function OrganiserDetail({ event, onBack }: { event: Invitation; onBack()
               }
             : undefined
         }
-        onUnshare={
-          event.publication === "published"
-            ? () => {
-                void controller.unshare(event).then((done) => {
-                  if (done) toast.success("Invitation is now a private draft");
-                });
-              }
-            : undefined
-        }
+        onUnshare={event.publication === "published" ? () => setUnsharing(true) : undefined}
       />
       <EventForm
         key={editing ? "edit" : "closed"}
@@ -553,6 +546,33 @@ export function OrganiserDetail({ event, onBack }: { event: Invitation; onBack()
               }}
             >
               Confirm cancellation
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={unsharing} onOpenChange={setUnsharing}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Stop sharing {event.name}?</DialogTitle>
+            <DialogDescription>
+              Everyone you invited loses access to the invitation, and it becomes a private draft
+              that only you can see.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="ev-actions">
+            <Button variant="outline" onClick={() => setUnsharing(false)}>
+              Keep sharing
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setUnsharing(false);
+                void controller.unshare(event).then((done) => {
+                  if (done) toast.success("Invitation is now a private draft");
+                });
+              }}
+            >
+              Stop sharing
             </Button>
           </div>
         </DialogContent>
