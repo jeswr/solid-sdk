@@ -30,8 +30,8 @@ public class MainActivity extends BridgeActivity {
 
     /**
      * Set as the last step of load(), once the shell is hardened. Capacitor's own load step ends
-     * by calling onNewIntent before the hardening below runs, and a refused shell keeps its bridge and WebView, so a
-     * deep link navigates only when this is set (sst-gths review finding 2)..
+     * by calling onNewIntent before the hardening below runs, and a refused shell keeps its bridge
+     * and WebView, so a deep link navigates only when this is set (sst-gths review finding 2).
      */
     private boolean ready;
 
