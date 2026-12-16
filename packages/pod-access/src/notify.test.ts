@@ -370,6 +370,26 @@ test("surfaces forbidden marker writes and notification deletes", async () => {
   expect(fetch.mock.calls.slice(1).map(([, init]) => init?.method)).toEqual(["PUT", "DELETE"]);
 });
 
+test("the manager's discovery cache is partitioned by the session WebID", async () => {
+  const { createInboxManager } = await import("./notify.js");
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(async () =>
+      rdf(`<${owner}> <http://www.w3.org/ns/ldp#inbox> <${ownInbox}>.`),
+    );
+  vi.stubGlobal("fetch", fetch);
+  try {
+    // The bare global fetch names no session, so only the forwarded WebID lets two managers
+    // for the same account share discovery; without it each would read the profile again.
+    const options = { fetch: globalThis.fetch, webId: owner, storageRoots: ["https://8.8.8.8/"] };
+    expect(await createInboxManager(options)).not.toBeNull();
+    expect(await createInboxManager(options)).not.toBeNull();
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test("pins the owner's storage roots and transport before async discovery", async () => {
   const { createInboxManager } = await import("./notify.js");
   let release: (response: Response) => void = () => {};
