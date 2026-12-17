@@ -138,17 +138,19 @@ it("keeps store/v1 byte-identical for views written before store/v1.1", async ()
   }
 });
 
-it("reads a committed view written under store/v1 to the same RDF as its Turtle", async () => {
-  const table = JSON.parse(
-    readFileSync(new URL("../traces/linked/age-check--baseline.json", import.meta.url), "utf8"),
-  ) as Record<string, { context: unknown; jsonld: string; turtle: string }>;
-  const views = Object.values(table).filter(({ context }) => context === STORE_CONTEXT_V1);
-  expect(views.length).toBeGreaterThan(0);
-  for (const view of views.slice(0, 5)) {
+it("reads committed views written under store/v1 to the same RDF as their Turtle", async () => {
+  // Copied from a linked table written before store/v1.1; CI shards regenerate the tables.
+  const { views } = JSON.parse(
+    readFileSync(new URL("./fixtures/legacy/store-v1-views.json", import.meta.url), "utf8"),
+  ) as { views: Record<string, { context: unknown; jsonld: string; turtle: string }> };
+  expect(Object.keys(views).length).toBeGreaterThan(0);
+  for (const view of Object.values(views)) {
+    expect(view.context).toBe(STORE_CONTEXT_V1);
     const fromJson = await parseRdf(view.jsonld, "application/ld+json", {
       documentLoader: storeDocumentLoader,
     });
     const fromTurtle = await parseRdf(view.turtle, "text/turtle");
+    expect(fromJson.size).toBeGreaterThan(0);
     expect(fromJson.size).toBe(fromTurtle.size);
   }
 });

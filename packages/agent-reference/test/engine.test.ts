@@ -316,11 +316,26 @@ describe("data contracts", () => {
 // PR 885 review L3: an outline whose path no longer runs is never read, so nothing else fails.
 it("commits an outline for exactly the paths the manifest records as runs", () => {
   const manifest = JSON.parse(readFileSync(join(root, "scenario-runs.json"), "utf8")) as {
-    paths: { status: string; trace?: string }[];
+    paths: {
+      scenario: string;
+      path: string;
+      configuration?: string;
+      status: string;
+      trace?: string;
+    }[];
   };
+  // Without the proof adapters the listed ZK paths come out blocked but keep their outlines.
+  const listed: string[] = JSON.parse(
+    readFileSync(join(root, "scripts", "blocked-adapter-paths.json"), "utf8"),
+  ).paths;
   const runs = manifest.paths
-    .filter(({ status }) => status === "runs")
-    .map(({ trace }) => required(trace))
+    .flatMap(({ scenario, path, configuration = "baseline", status, trace }) =>
+      status === "runs"
+        ? [required(trace)]
+        : status === "blocked" && listed.includes(`${scenario}/${path} (${configuration})`)
+          ? [`${path === "main" ? scenario : `${scenario}--${path}`}--${configuration}.json`]
+          : [],
+    )
     .sort();
   const outlines = readdirSync(join(root, "outlines")).sort();
   expect(outlines.filter((file) => !runs.includes(file))).toEqual([]);

@@ -34,10 +34,11 @@ export const SCENARIO_CONTEXT_SHA256 =
   "8f471c4472c2fbefa8d0fc39b6788cf7f681c440bbdbba97291b6b9d68c3a663";
 
 const storeContexts = new Map<string, Record<string, unknown>>();
-const STORE_FILES = new Map<string, readonly [string, string]>([
-  [STORE_CONTEXT_V1, ["vocab/context/store-v1.jsonld", STORE_CONTEXT_V1_SHA256]],
-  [STORE_CONTEXT, ["vocab/context/store-v1.1.jsonld", STORE_CONTEXT_SHA256]],
-] as const);
+// packageText takes literal names so the embed list provably holds both files.
+const STORE_FILES = new Map<string, readonly [() => string, string]>([
+  [STORE_CONTEXT_V1, [() => packageText("vocab/context/store-v1.jsonld"), STORE_CONTEXT_V1_SHA256]],
+  [STORE_CONTEXT, [() => packageText("vocab/context/store-v1.1.jsonld"), STORE_CONTEXT_SHA256]],
+]);
 let scenario: Record<string, unknown> | undefined;
 
 export function scenarioContext(iri: string): Record<string, unknown> {
@@ -69,8 +70,8 @@ export const storeDocumentLoader: DocumentLoader = {
   async load(iri) {
     const pinned = STORE_FILES.get(iri);
     if (pinned) {
-      const [file, hash] = pinned;
-      const context = storeContexts.get(iri) ?? readPinnedContext(packageText(file), hash);
+      const [read, hash] = pinned;
+      const context = storeContexts.get(iri) ?? readPinnedContext(read(), hash);
       storeContexts.set(iri, context);
       return structuredClone(context);
     }

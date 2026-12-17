@@ -59,6 +59,7 @@ it("compares the selected alternative to its committed outline without rewriting
     "publish-scenario-runs.mjs",
     "recorded-joint.mjs",
     "write-scenario-traces.mjs",
+    "blocked-adapter-paths.json",
   ])
     copyFileSync(join(source, "scripts", file), join(root, "scripts", file));
   for (const directory of ["dist", "profiles", "scenarios"])
