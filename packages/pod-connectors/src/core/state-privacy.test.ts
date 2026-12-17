@@ -136,7 +136,8 @@ describe("private connector state writes (scheduler path)", () => {
     expect(verify).toHaveBeenCalledWith(SPOTIFY_STATE);
     await store.write(base);
     expect(verify).toHaveBeenCalledTimes(2);
-    expect(confirm).toHaveBeenCalledWith(SPOTIFY_STATE, { etag: '"v1"' }, expect.any(Function));
+    // No ETag observer: a refused create is only ever deleted under the write's own ETag.
+    expect(confirm).toHaveBeenCalledWith(SPOTIFY_STATE, { etag: '"v1"' }, undefined);
     await store.read();
     await store.write({ ...base, cursor: "next" });
     expect(verify).toHaveBeenCalledTimes(3);

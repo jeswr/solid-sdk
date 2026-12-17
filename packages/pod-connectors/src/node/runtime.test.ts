@@ -2415,7 +2415,7 @@ describe("CLI owner-only import destinations", () => {
     }
   });
 
-  it("uses the confirmation HEAD ETag to delete a refused create whose PUT returned none", async () => {
+  it("leaves a refused create whose PUT returned no ETag, never deleting under the HEAD ETag", async () => {
     const { pod, transport, requests } = fixturePod();
     const path = await configPath();
     const file = join(path, "..", "bank.csv");
@@ -2438,12 +2438,11 @@ describe("CLI owner-only import destinations", () => {
       }),
     ).toBe(EXIT_CODES.import);
     expect(stderr).toHaveBeenCalledExactlyOnceWith(
-      `${new PrivateDestinationError("bank-statements", { url: statementUrl, removed: true }).message} ${statementUrl}\n`,
+      `${new PrivateDestinationError("bank-statements", { url: statementUrl, removed: false }).message} ${statementUrl}\n`,
     );
-    const deletion = requests.find(({ method }) => method === "DELETE");
-    expect(deletion?.url).toBe(statementUrl);
-    expect(deletion?.headers.get("if-match")).toBe('"v1"');
-    expect(pod.get(statementUrl)).toBeUndefined();
+    // The confirmation HEAD's ETag may name another writer's version: no conditional DELETE.
+    expect(requests.some(({ method }) => method === "DELETE")).toBe(false);
+    expect(pod.get(statementUrl)).toBeDefined();
   });
 
   it.each([

@@ -109,14 +109,17 @@ it("the Shared view requests an opened URL on its own only if it was not announc
 });
 
 it("an announced row never opened shows the sender's host without owner discovery (sst-a2d0)", async () => {
+  // A pod no other test in this file touches: on a loaded CI shard an earlier test's settling
+  // capability probe can still reach its own sender's root after that test has unmounted.
+  const sender = "https://carol.example/pod/";
   mocks.inbox = {
     items: [
       {
-        url: `${SENDER}launch.ttl`,
+        url: `${sender}launch.ttl`,
         name: "Launch plan",
         app: "docs",
         kind: "document",
-        sharedBy: `${SENDER}profile#me`,
+        sharedBy: `${sender}profile#me`,
         role: "Editor",
         source: "inbox",
         announced: true,
@@ -126,14 +129,12 @@ it("an announced row never opened shows the sender's host without owner discover
   const fetch = vi.spyOn(globalThis, "fetch");
   try {
     const view = await mount(wrap(h(SharedView)));
-    const row = view.host.querySelector(`[data-url="${SENDER}launch.ttl"]`);
-    expect(row?.textContent).toContain("bob.example");
+    const row = view.host.querySelector(`[data-url="${sender}launch.ttl"]`);
+    expect(row?.textContent).toContain("carol.example");
     expect(row?.textContent).toContain("Editor");
-    // Nothing reaches the sender's pod (the item, or its folder for owner lookup). On a loaded
-    // CI shard an earlier test's settling work can still hit the origin root, so only
-    // requests into the pod count.
+    // Nothing reaches the sender's pod (the item, or its folder for owner lookup).
     expect(
-      fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith(SENDER)),
+      fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith(sender)),
     ).toEqual([]);
     expect(mocks.client.stat).not.toHaveBeenCalled();
     await view.unmount();

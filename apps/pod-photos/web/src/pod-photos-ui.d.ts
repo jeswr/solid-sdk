@@ -75,6 +75,17 @@ declare module "@jeswr/pod-photos" {
   ): string | undefined;
 
   /**
+   * guarded-fetch's strict pod-root check for an absolute address read from pod data: `true`
+   * when `url` is `podRoot` or below it, with no relative reference, slashless root,
+   * percent-encoded dot or delimiter, credentials, or other origin. Fail-closed.
+   */
+  export function isWithinPodRoot(
+    podRoot: string,
+    url: string,
+    options?: { readonly allowRoot?: boolean },
+  ): boolean;
+
+  /**
    * Fetch + parse a pod RDF document, always revalidating any cached copy.
    * Pass the session's authenticated `fetchImpl` for private reads; omit for public fetch.
    */

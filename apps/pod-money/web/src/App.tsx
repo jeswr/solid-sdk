@@ -7,7 +7,7 @@
 // discovery and the view; global fetch stays public.
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
 import { AppHeader } from "@jeswr/app-shell";
-import { normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
+import { isWithinPodRoot, normalizePodBase } from "@jeswr/guarded-fetch";
 import { MoneyStore } from "@jeswr/pod-money";
 import { AccountsView } from "@jeswr/pod-money/ui";
 // SOLID-ELEMENTS (#115 / D-parity rollout #67/#68/#70): the framework-agnostic W3C
@@ -96,26 +96,15 @@ function useLedgerUrl(podRoot: string, fetch: typeof globalThis.fetch): LedgerRe
 }
 
 /**
- * Whether a ledger URL belongs to the pod at `podRoot`. The decision is guarded-fetch's
- * `podScopedUrl` (same HTTP(S) origin, path prefix on a segment boundary after dot segments are
- * resolved, no credentials, no percent-encoded separator). Three refusals are kept on top of it:
- * a relative reference, the root written without its trailing slash, and a percent-encoded dot
- * left in the path. Exported for unit testing.
+ * Whether a ledger URL belongs to the pod at `podRoot`. The decision is
+ * guarded-fetch's `isWithinPodRoot`, the suite's one strict pod-root check for an absolute
+ * address read from pod data: same HTTP(S) origin, path prefix on a segment boundary after dot
+ * segments are resolved, no credentials, no percent-encoded separator or dot, no relative
+ * reference, no slashless root, and the address parsed alone must be the address checked.
+ * Exported for unit testing.
  */
 export function ledgerInPod(ledgerUrl: string, podRoot: string): boolean {
-  const scoped = URL.canParse(ledgerUrl) ? podScopedUrl(podRoot, ledgerUrl) : undefined;
-  if (scoped === undefined) return false;
-  // `https:other.example/x` parses alone as another host but resolves against the root as a
-  // relative path. The address callers go on to use is the one parsed alone, so it must be the
-  // address that was checked.
-  const given = new URL(ledgerUrl);
-  const { origin, pathname } = new URL(scoped);
-  return (
-    given.origin === origin &&
-    given.pathname === pathname &&
-    pathname.startsWith(new URL(normalizePodBase(podRoot)).pathname) &&
-    !/%2e/i.test(pathname)
-  );
+  return isWithinPodRoot(podRoot, ledgerUrl);
 }
 
 /**

@@ -103,6 +103,7 @@ export interface Features {
     realtimeCollab: Feature<{
         endpoint?: string;
         protocols: string[];
+        roomTemplate?: string;
     }>;
     recursiveDelete: Feature;
     // (undocumented)
@@ -185,6 +186,7 @@ export interface ProbeResult {
     readonly acceptPatch?: readonly string[];
     readonly acceptPost?: readonly string[];
     readonly aclLink?: string;
+    readonly aclLinkType?: "acr" | "acl" | "unverified" | "ambiguous";
     readonly acpLink?: string;
     readonly allow?: readonly string[];
     readonly evidence: readonly ProbeEvidence[];

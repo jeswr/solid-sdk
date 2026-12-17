@@ -35,8 +35,20 @@ export interface RefreshTokenGrant {
  * unlock during replacement defers retirement of the displaced grant until retry or logout. `get`
  * resolving `null` means the token is gone, so pod-auth discards that grant.
  */
+/** Options pod-auth passes to {@link RefreshTokenStore.get}. */
+export interface RefreshTokenReadOptions {
+  signal?: AbortSignal;
+}
+
 export interface RefreshTokenStore {
-  get(grant: RefreshTokenGrant): Promise<string | null>;
+  /**
+   * During `restore()`, `options.signal` is the restore's cancellation signal: it aborts once every
+   * caller waiting on the restore has cancelled, or the instance is disposed or signs out. A store
+   * that shows an unlock prompt should dismiss it and reject when it aborts. Other reads (refresh
+   * on a request, revocation at logout) pass no options. Ignoring it is safe: a cancelled restore
+   * publishes no identity whatever the read returns.
+   */
+  get(grant: RefreshTokenGrant, options?: RefreshTokenReadOptions): Promise<string | null>;
   set(grant: RefreshTokenGrant, token: string): Promise<void>;
   delete(grant: RefreshTokenGrant): Promise<void>;
 }

@@ -38,7 +38,7 @@ function tokenStore() {
   let failGet: Error | undefined;
   let failSet: Error | undefined;
   const store = {
-    get: vi.fn(async (grant: RefreshTokenGrant) => {
+    get: vi.fn(async (grant: RefreshTokenGrant, _options?: { signal?: AbortSignal }) => {
       grants.push(grant);
       if (failGet) throw failGet;
       return values.get(grant.grant) ?? null;
@@ -482,6 +482,59 @@ test.each([
   f.tokens.failGet();
   expect((await auth.restore())?.webId).toBe(f.op.webId);
   expect(f.op.stats.refreshes).toBe(1);
+});
+
+test("restore hands its cancellation signal to the token read, so an unlock prompt can be dismissed", async () => {
+  // sst-8769 / sst-nmgf: the restore's AbortSignal reaches the secure-store read.
+  const f = fixture();
+  await f.load().login();
+  const auth = f.load();
+  let seen: AbortSignal | undefined;
+  let prompt!: () => void;
+  const shown = new Promise<void>((resolve) => {
+    prompt = resolve;
+  });
+  f.tokens.store.get.mockImplementationOnce(
+    async (_grant: RefreshTokenGrant, options?: { signal?: AbortSignal }) => {
+      seen = options?.signal;
+      prompt();
+      // A store that honours the signal dismisses its prompt and rejects.
+      return await new Promise<string | null>((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(new Locked("cancelled")), {
+          once: true,
+        });
+      });
+    },
+  );
+  const controller = new AbortController();
+  const restoring = auth.restore({ signal: controller.signal }).catch((error: unknown) => error);
+  await shown;
+  expect(seen).toBeInstanceOf(AbortSignal);
+  expect(seen!.aborted).toBe(false);
+  controller.abort(new Error("user cancelled"));
+  expect(await restoring).toEqual(new Error("user cancelled"));
+  expect(seen!.aborted).toBe(true);
+  // Nothing was wiped: the next restore reads the token again and succeeds.
+  expect(f.records()).toHaveLength(1);
+  expect(f.tokens.store.delete).not.toHaveBeenCalled();
+  expect((await auth.restore())?.webId).toBe(f.op.webId);
+  // Reads outside a restore (logout's revocation read) carry no options.
+  f.tokens.store.get.mockClear();
+  await auth.logout();
+  for (const call of f.tokens.store.get.mock.calls) expect(call).toHaveLength(1);
+});
+
+test("a token read during an uncancellable restore still receives the restore's signal", async () => {
+  const f = fixture();
+  await f.load().login();
+  const auth = f.load();
+  expect((await auth.restore())?.webId).toBe(f.op.webId);
+  const [, options] = f.tokens.store.get.mock.calls[0] as unknown as [
+    RefreshTokenGrant,
+    { signal?: AbortSignal } | undefined,
+  ];
+  expect(options?.signal).toBeInstanceOf(AbortSignal);
+  expect(options?.signal?.aborted).toBe(false);
 });
 
 test("a rotation the token store cannot write ends the session, as a failed IndexedDB write does", async () => {

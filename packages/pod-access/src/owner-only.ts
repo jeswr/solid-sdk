@@ -17,6 +17,7 @@ import {
   shownModel,
   withSignal,
 } from "./access-detect.js";
+import { assertNotWider } from "./policy.js";
 import { ACL, ACP, modeIri, parent, RDF, RdfNode, safeIri } from "./rdf.js";
 import { scoped } from "./roles/http.js";
 import { readAcp } from "./systems/acp.js";
@@ -169,13 +170,19 @@ export type OwnerOnlyAutoResult = OwnerOnlyResult & {
 /** The applicable grants an inspection collected, and whether any document held a denial. */
 interface Audience {
   grants: Grant[];
-  denials: boolean;
+  /**
+   * Every denial in an evaluated document, whatever its scope. More denials can only narrow a
+   * source, so over-collecting them errs toward "wider", never toward "within".
+   */
+  denials: Grant[];
   /**
    * Collect only grants that apply to the url itself: a container's own members-only grants
    * (WAC `acl:default`-only rules, ACP `acp:memberAccessControl`) are left out. Set for a
    * source, whose audience must never be overstated; a destination keeps them (erring wider).
    */
   own?: boolean;
+  /** The ACP dialect the audience was read in; absent for WAC. Only CSS denials are decided. */
+  dialect?: "css" | "ess" | undefined;
 }
 
 interface Inspection {
@@ -299,7 +306,7 @@ async function inspect(
           });
         }
       }
-      if (audience && parsed.denials.length) audience.denials = true;
+      audience?.denials.push(...parsed.denials);
       // An audience is every applicable grant: on ACP that means every ancestor's member policies
       // too, so the walk goes on to the root. A WAC audience, like a WAC verdict, also needs the
       // server's evidence that WAC is enforced.
@@ -529,9 +536,11 @@ function covers(source: Subject, target: Subject): boolean {
  * names, or per URL as detected (`acpDialect: "detect"`, as `checkOwnerOnlyAuto` does). The
  * comparison is conservative in both directions: the source counts only unconditional
  * single-principal grants (public, authenticated agents, a WebID, a group IRI) without
- * exclusions, and any source denial makes it `undecided`; each destination grant counts in full,
- * and a destination clause is covered when one of its principals is (a conjunction admits no
- * more than any of its parts). Groups match only the same group IRI: membership is never read.
+ * exclusions; each destination grant counts in full, and a destination clause is covered when
+ * one of its principals is (a conjunction admits no more than any of its parts). Groups match
+ * only the same group IRI: membership is never read. A source with denials is decided by the
+ * symbolic `assertNotWider` proof (sst-c8a7) only in the CSS ACP dialect; with any other dialect
+ * (ESS) it is `undecided`.
  * Anything that cannot be read to a verdict, including an owner-only check's refusals such as a
  * missing WAC-Allow, is `undecided`. A read-time comparison, not a lock; it never throws except
  * with an aborted `signal`'s reason.
@@ -547,8 +556,14 @@ export async function checkAudienceWithin(options: {
   return withSignal(options.storage, options.signal, async (storage) => {
     const read = (url: string, own: boolean) => audienceOf({ ...options, storage, url }, own);
     const source = await read(options.source, true);
-    const destination = source && !source.denials && (await read(options.destination, false));
+    const destination = source && (await read(options.destination, false));
     if (!destination) return { within: false, reason: "undecided" };
+    if (source.denials.length)
+      // ESS deny semantics are not established (sst-c8a7 proved only the CSS engine's), so an
+      // ESS or other non-CSS source with denials stays undecided.
+      return source.dialect === "css"
+        ? proveWithin(source, destination, options.ownerWebId)
+        : { within: false, reason: "undecided" };
     const certain = source.grants.filter((grant) => !grant.except.length);
     for (const grant of destination.grants)
       for (const clause of grant.who) {
@@ -569,6 +584,28 @@ export async function checkAudienceWithin(options: {
       }
     return { within: true };
   });
+}
+
+/**
+ * A source with denials (ACP `acp:deny`): decide with the symbolic proof instead of the
+ * single-principal comparison. The source keeps its grants and every collected denial; the
+ * destination keeps every grant and drops its denials (erring wider). The exact owner is excluded
+ * on both sides. A proof too complex to finish also reads as wider.
+ */
+function proveWithin(source: Audience, destination: Audience, owner: string): AudienceResult {
+  const resource = (rules: Grant[]) =>
+    rules.map((rule) => ({ ...rule, appliesTo: "resource" as const }));
+  try {
+    assertNotWider(
+      { grants: resource(source.grants), denials: resource(source.denials) },
+      { grants: resource(destination.grants), denials: [] },
+      { sourceOwner: owner, targetOwner: owner },
+    );
+    return { within: true };
+  } catch {
+    // A counterexample, or a proof too complex to finish: either way not shown within.
+    return { within: false, reason: "wider" };
+  }
 }
 
 async function audienceOf(
@@ -595,7 +632,7 @@ async function audienceOf(
         : "none";
   if (storage.protocol !== "solid" || (model !== "wac" && model !== "acp")) return undefined;
   if (model === "acp" && !dialect) return undefined;
-  const audience: Audience = { grants: [], denials: false, own };
+  const audience: Audience = { grants: [], denials: [], own, ...(model === "acp" && { dialect }) };
   try {
     const { result } = await inspect(options, model, dialect, acpDialect === "detect", audience);
     if (!result.private && result.reasons.some((entry) => entry.reason !== "non-owner"))

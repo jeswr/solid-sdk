@@ -72,6 +72,7 @@ export const ACL = {
 /** ACP vocabulary IRIs recognised by ADR-002. */
 export const ACP = {
   accessControl: "http://www.w3.org/ns/solid/acp#accessControl",
+  AccessControlResource: "http://www.w3.org/ns/solid/acp#AccessControlResource",
 } as const;
 
 /** SSD vocabulary IRIs recognised by ADR-002. */

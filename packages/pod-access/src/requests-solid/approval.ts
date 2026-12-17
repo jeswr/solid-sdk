@@ -137,9 +137,9 @@ export interface RecordedChoices {
 }
 
 /** A readable request, as decide() projects it. */
-type RequestEntry = Exclude<AccessRequestEntry, { status: "unreadable" }>;
+export type RequestEntry = Exclude<AccessRequestEntry, { status: "unreadable" }>;
 
-interface Snapshot {
+export interface Snapshot {
   grantId: string;
   targets: string[];
   agent: string;
@@ -201,7 +201,7 @@ export function recordsFolder(storage: string): string {
   return new URL("settings/access-records/", storage).href;
 }
 
-function urls(storage: string, id: string) {
+export function urls(storage: string, id: string) {
   const base = recordsFolder(storage);
   return {
     grantUrl: scoped(storage, `${base}grant-${id}.ttl`),
@@ -211,7 +211,7 @@ function urls(storage: string, id: string) {
 
 type Outcome = "approving" | "approved" | "denied";
 const OUTCOME = `${ACCM.ns}outcome`;
-const MAX_SLOTS = 32;
+export const MAX_SLOTS = 32;
 
 interface DecisionRecord {
   outcome: Outcome;
@@ -223,6 +223,29 @@ interface DecisionRecord {
 interface Slot {
   url: string;
   record?: DecisionRecord;
+}
+
+/** The address of generation `n`'s decision record for what a request asked (`asked`). */
+export async function slotUrl(
+  storage: string,
+  key: string,
+  entry: Pick<RequestEntry, "id" | "requester">,
+  asked: Record<string, RequestMode[]>,
+  owner: string,
+  n: number,
+): Promise<string> {
+  const name = await deriveGrantId(
+    entry.id,
+    [
+      `key ${key}`,
+      `agent ${entry.requester}`,
+      `generation ${n}`,
+      ...Object.entries(asked).map(([type, modes]) => `${type} ${[...modes].sort().join(",")}`),
+    ],
+    owner,
+    "decision-1",
+  );
+  return scoped(storage, `${recordsFolder(storage)}decision-${name}.ttl`);
 }
 
 /**
@@ -243,17 +266,8 @@ async function findSlot(
   fetchFn: typeof fetch,
 ): Promise<Slot | undefined> {
   if (key === undefined) return undefined;
-  const asked = Object.entries(entry.modesByType).map(
-    ([type, modes]) => `${type} ${[...modes].sort().join(",")}`,
-  );
   for (let n = 0; n < MAX_SLOTS; n++) {
-    const name = await deriveGrantId(
-      entry.id,
-      [`key ${key}`, `agent ${entry.requester}`, `generation ${n}`, ...asked],
-      owner,
-      "decision-1",
-    );
-    const url = scoped(storage, `${recordsFolder(storage)}decision-${name}.ttl`);
+    const url = await slotUrl(storage, key, entry, entry.modesByType, owner, n);
     const record = await readRecord(url, entry.id, fetchFn);
     if (!record) return { url };
     if (record.outcome === "approving" || record.outcome === entry.status) return { url, record };
@@ -458,7 +472,7 @@ function recordedChoices(snapshot: Snapshot): RecordedChoices {
   };
 }
 
-async function validateSnapshot(
+export async function validateSnapshot(
   snapshot: Snapshot,
   entry: RequestEntry,
   slotUrl: string,
@@ -612,7 +626,7 @@ function assertExpected(actual: DecisionPreview, expected: DecisionPreview | und
  * The owner's own records say this approval was withdrawn (History marks the grant and the receipt
  * when it removes access). Finishing it would apply the pinned snapshot again, so refuse.
  */
-async function isRevoked(
+export async function isRevoked(
   locations: { grantUrl: string; receiptUrl: string },
   fetchFn: typeof fetch,
   receiptToo: boolean,

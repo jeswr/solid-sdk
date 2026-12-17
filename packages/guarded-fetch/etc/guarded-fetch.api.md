@@ -65,6 +65,9 @@ export function isLoopbackAddress(address: string): boolean;
 export function isPublicAddress(address: string, allowLoopback: boolean): boolean;
 
 // @public
+export function isWithinPodRoot(podRoot: string, url: string, options?: PodScopeOptions): boolean;
+
+// @public
 export function isWithinPodScope(base: string, url: string, options?: PodScopeOptions): boolean;
 
 // @public

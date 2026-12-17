@@ -90,7 +90,7 @@ describe("public export boundary", () => {
       assert.deepEqual(Object.keys(requests).sort(), [
         "ACCM", "ACL", "DCT", "DPV", "FOAF", "LDP", "ODRL", "PIM", "PROV", "RDF", "RDFS", "SOLID", "XSD",
         "AccessRequestError", "ApprovalRevokedError", "DecisionPreviewConflictError", "MAX_MEMBERS", "MAX_NOTIFICATION_BYTES", "MAX_REQUEST_TEXT", "RequestConflictError",
-        "UnsupportedAccessModelError", "accessModel", "accmAliases", "accmTerm", "canonicalizeAccmDataset",
+        "UnsupportedAccessModelError", "accessModel", "accmAliases", "auditClassApprovals", "MAX_AUDIT_RECORDS", "accmTerm", "canonicalizeAccmDataset",
         "decide", "denyUnreadable", "deriveGrantId", "listRequests", "previewDecision", "requestsInbox",
         "publicHttpsUrl", "publicTransport", "requireStrongEtag", "roleFor",
         "MAX_PURPOSE_LENGTH", "MAX_RECEIPT_RECORDS", "MAX_RECORD_READS", "MAX_REQUEST_TARGETS",

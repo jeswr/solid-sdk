@@ -32,12 +32,12 @@ Lifecycle:
   active-account pointer.
 - `signIn({ webId })` for an account with a live session returns it without authorization
   (switching). A grant the manager already holds for that WebID is accepted without
-  authorization. When no account is live, a remembered account that did not restore at
-  start-up (offline, say) is restored again before any window opens. While another account is
-  live this retry does not run: the manager restores every remembered core at once, and
-  restoring a live core starts a new session epoch for it, which fails its in-flight and
-  relay-scoped requests. Signing in then authorizes again. A relay-scoped handle that fails is
-  rebuilt on its next request. Any other sign-in adds an account in a fresh scope; a failed or cancelled attempt
+  authorization. A remembered account that did not restore at start-up (offline, say) is
+  restored again, alone, before any window opens: pod-auth's `AccountManager.restore(webId)`
+  leaves every other core untouched (sst-ab8d). With a manager that lacks it, the retry runs
+  only while no account is live, because `restoreAll()` would start a new session epoch for
+  every live core and fail their in-flight and relay-scoped requests; signing in then
+  authorizes again. A relay-scoped handle that fails is rebuilt on its next request. Any other sign-in adds an account in a fresh scope; a failed or cancelled attempt
   leaves the other accounts alone. Switching accounts while the window is open does not discard
   the sign-in: the backend has already committed the session, so the shell records it and makes
   it active. A sign-out during the attempt still discards it, and so does a newer sign-in that
@@ -53,7 +53,12 @@ Lifecycle:
   there, and tries its removal again. Where `localStorage` is blocked the removal is best
   effort, as before. A pointer pod-auth cannot restore (offline, say) keeps its record until a
   start that restores it; the list is capped at 32.
-- `signOut(account)` removes that account's scope (revocation, credentials, key) only.
+- `signOut(account)` removes that account's scope (revocation, credentials, key) only. An
+  account that is not live here (another tab signed it in, or it did not restore) is restored
+  alone with `restore(webId)` and removed; one that still cannot restore is ended with
+  `forget(webId)`, which revokes and purges its remembered scope and drops its pointer
+  (sst-cf30). A manager without these falls back to `restoreAll()` and `remove`, and a pointer
+  it cannot restore keeps its record.
 - Expiry is per account: `onExpired(accountId)` reports the account whose grant pod-auth
   dropped, or whose own storage answered its credentials with 401. The reauthentication dialog
   signs in again with that account's WebID, never a provider hint, so it cannot land in a
@@ -66,6 +71,11 @@ Lifecycle:
   storage is that resource's answer and ends nothing.
 - An identity without exactly one verified storage is refused, and only its new grant is
   removed.
+- `grantResource(account, url)` returns a handle over pod-auth's resource grant. pod-auth
+  returns the same grant object for any URL an existing grant covers, and revoking it ends it
+  for every holder, so the backend counts open handles per core and grant (sst-3f71). Each
+  handle's `revoke()` lets go once; the grant is revoked only when the last handle lets go and
+  the core still holds it.
 
 Sessions from the earlier single-account backend are in pod-auth's unscoped namespace, which
 the account manager does not read: after this change each person signs in once more. On the
@@ -115,18 +125,22 @@ Signing out of an account whose grant stayed locked asks to unlock it first, bec
 purges a grant it cannot read without revoking it at the issuer. A refused unlock keeps the
 grant and returns a persistent notice (`lockedSignOut`, sst-htgg). Cancelling a sign-in
 dismisses its repeated unlock prompt, and a platform lockout fails with `locked-out` (sst-nmgf).
+Token reads pass on pod-auth's signal (and the unlock read the sign-in's), so the native store
+dismisses a prompt whose read was abandoned; an abandoned read is not counted as a refusal, and
+its grant still asks to unlock before a login of that WebID.
 
 A refused unlock (`cancelled`, `background`, `lockout`) during a restore is swallowed by
 pod-auth's account manager, so that account stays remembered but not live and nothing is signed
 out. The backend records the refusal per WebID. "Sign in again" for that account first retries
-the restore (when no other account is live) and otherwise asks to unlock the recorded grant
-again; a refusal rejects with `cancelled` and never falls through to a login over the stored
-grant. A provider-address sign-in that races a refused start-up restore is cancelled too. Only a
-refusal during the attempt for the account it may land in cancels it: the WebID being signed in,
-or for a provider address any account that was not live when the attempt began. A refused
-refresh of a live account prompts for that account, not for the sign-in (sst-c9cf), unless the
-provider login then lands in that same account: a refusal during the attempt for the WebID the
-login returns cancels it before the session is accepted. While
-another account is live, an unlocked account still needs a new login, because the manager can
-only restore every core at once. A recorded grant that another tab has since replaced reads as
-missing on its next read, and that read clears the record.
+its restore, which asks to unlock again, and otherwise asks to unlock the recorded grant; a
+refusal rejects with `cancelled` (or `locked-out`) and never falls through to a login over the
+stored grant. Once unlocked, the stored grant is restored alone (sst-ab8d) instead of being
+replaced by a new login; only a manager without single-account restore, while another account
+is live, still needs one. A provider-address sign-in that races a refused start-up restore is
+cancelled too. Only a refusal during the attempt for the account it may land in cancels it: the
+WebID being signed in, or for a provider address any account that was not live when the attempt
+began. A refused refresh of a live account prompts for that account, not for the sign-in
+(sst-c9cf), unless the provider login then lands in that same account: a refusal during the
+attempt for the WebID the login returns cancels it before the session is accepted. A recorded
+grant that another tab has since replaced reads as missing on its next read, and that read
+clears the record.

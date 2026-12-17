@@ -41,6 +41,7 @@ describe("capabilities() over the ADR-002 fixtures", () => {
       "HEAD https://css.example/alice/",
       "GET https://css.example/.well-known/solid",
       "OPTIONS https://css.example/alice/",
+      "HEAD https://css.example/alice/.acl",
     ]);
     // Description and probe are cached together: a sibling needs no network.
     fetch.calls.length = 0;
@@ -114,6 +115,58 @@ describe("capabilities() probing policy", () => {
     expect(features.patch.state).toBe("unknown");
     fetch.mockImplementation(replay);
     expect((await capabilities(cssStorage.resource, opts)).accessControl.state).toBe("available");
+  });
+
+  test("CSS 7.2 ACP whose ACR HEAD fails once: unknown, cached with the description until it expires", async () => {
+    // dec16 delta N2. OPTIONS carries no Link or WAC-Allow; only the root HEAD links the ACR.
+    const root = cssStorage.root;
+    const fixture = {
+      ...cssStorage,
+      responses: {
+        ...cssStorage.responses,
+        [`OPTIONS ${root}`]: {
+          status: 204,
+          headers: { allow: "OPTIONS, HEAD, GET, PATCH", "accept-patch": "text/n3" },
+        },
+        [`HEAD ${root}`]: {
+          status: 200,
+          headers: {
+            link: `${cssStorage.responses[`HEAD ${root}`]?.headers?.link}, <${root}.acr>; rel="acl"`,
+          },
+        },
+      },
+    };
+    const replay = fixtureFetch(fixture);
+    let failures = 1;
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (init?.method === "HEAD" && String(input) === `${root}.acr` && failures-- > 0)
+        return new Response(null, { status: 503 });
+      if (init?.method === "HEAD" && String(input) === `${root}.acr`)
+        return new Response(null, {
+          status: 401,
+          headers: { link: '<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel="type"' },
+        });
+      return replay(input, init);
+    });
+    let now = 1000;
+    const opts = { fetch, cache: createMemoryCache(), now: () => now };
+    const features = await capabilities(cssStorage.resource, opts);
+    expect(features.accessControl).toEqual({
+      state: "unknown",
+      evidence: "header:none",
+      detail: { model: "none" },
+    });
+    expect(features.patch.state).toBe("available");
+    // The probe is cached with the description: no retry while the description is fresh.
+    const calls = fetch.mock.calls.length;
+    expect((await capabilities(cssStorage.resource, opts)).accessControl.state).toBe("unknown");
+    expect(fetch.mock.calls.length).toBe(calls);
+    // Once the description (default one hour) has expired and is fetched anew, the probe reruns.
+    now += 3_600_000;
+    expect((await capabilities(cssStorage.resource, opts)).accessControl).toMatchObject({
+      state: "available",
+      detail: { model: "acp" },
+    });
   });
 
   test("an aborted probe rethrows", async () => {
