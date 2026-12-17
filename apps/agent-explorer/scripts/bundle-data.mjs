@@ -4,10 +4,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (L1 train 1: outline check reads contextReason)
+// AUTHORED-BY Claude Opus 5.5 (L1 fix-apps: source digests, empty and fixture refusals)
 // Bundles data/model.json, data/scenarios.json, data/roadmap.json (if present), traces/*.json,
 // tours/*.json, media/chapters.json and the optional spec and conformance documents into
 // data/bundle.js (metadata and summaries), plus fetchable traces and their shared tables.
 // Usage: node scripts/bundle-data.mjs
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -64,6 +66,8 @@ const linkedTables = new Map();
 const outlines = new Map();
 const stories = new Map();
 const seen = new Set();
+// A public build (AX_PUBLIC=1) leaves out the roadmap and refuses development fixtures.
+const isPublic = process.env.AX_PUBLIC === "1";
 const outPath = process.env.AX_BUNDLE_OUT ?? join(root, "data/bundle.js");
 const traceDir = join(dirname(outPath), "traces");
 const MAX_TRACE_BYTES = 12_000_000;
@@ -128,6 +132,26 @@ function verifyReferenceOutline(file, events) {
     throw new Error(`${file}: recording differs from the reference outline`);
   }
 }
+// Each reference recording must come from the reference trace (and linked table) now
+// committed: the importer records their sha-256 in the run index, and a regenerated trace
+// whose outline did not change is still caught here (PR #882 review, M2).
+const REIMPORT =
+  "cd apps/agent-explorer && python3 scripts/import-engine-runs.py ../../packages/agent-reference/traces ../../packages/agent-reference/scenario-runs.json";
+const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+function sourceProblem(file, row, linkedTable) {
+  const source = join(referenceRoot, "traces", file);
+  if (!existsSync(source)) return "reference trace is missing";
+  if (typeof row?.sourceSha256 !== "string") return "run index records no source digest";
+  if (linkedTable !== undefined && typeof row.linkedSha256 !== "string")
+    return "run index records no source digest for its linked table";
+  if (sha256(source) !== row.sourceSha256) return "imported from a different reference trace";
+  if (linkedTable === undefined) return undefined;
+  const table = join(referenceRoot, "traces", linkedTable);
+  if (!existsSync(table) || sha256(table) !== row.linkedSha256)
+    return "imported from a different reference linked table";
+  return undefined;
+}
+const staleSources = [];
 // Compare what the run does, ignoring changes in the number and wording of routine checks.
 // Keep event positions so Explore can use the recorded language and reasons when it renders.
 function storyEvent(e, i) {
@@ -157,6 +181,16 @@ const runnableFiles = (index) =>
   new Set(index.paths.filter(({ status }) => status !== "blocked").map(({ trace }) => trace));
 const indexedFiles = runnableFiles(runIndex);
 const referenceFiles = runnableFiles(referenceIndex);
+const indexRows = new Map(
+  runIndex.paths.filter(({ status }) => status !== "blocked").map((row) => [row.trace, row]),
+);
+// Empty manifests would make every coverage check below pass vacuously. Fixture
+// repositories in the tests opt out with AX_ALLOW_EMPTY_REFERENCE=1.
+if (referenceFiles.size === 0 && process.env.AX_ALLOW_EMPTY_REFERENCE !== "1") {
+  throw new Error(
+    "packages/agent-reference/scenario-runs.json: the reference lists no runnable path, so nothing can be checked",
+  );
+}
 function requireReferenceRuns(files, location) {
   const missing = referenceFiles.difference(files);
   if (missing.size) {
@@ -198,9 +232,13 @@ for (const file of readdirSync(join(root, "traces"))
         `${file}: fixture trace uses the name of a reference run; replace it with the reference recording or rename the fixture`,
       );
     }
+    if (isPublic) throw new Error(`${file}: fixture traces are not published (AX_PUBLIC=1)`);
     fixtureFiles.add(file);
   } else if (referenceFiles.has(file)) {
-    verifyReferenceOutline(file, t.events);
+    const table = t.linkedTable === undefined ? undefined : linked.tablePath(t);
+    const problem = sourceProblem(file, indexRows.get(file), table);
+    if (problem) staleSources.push(`${file}: ${problem}`);
+    else verifyReferenceOutline(file, t.events);
     verifiedFiles.add(file);
   }
   if (t.linkedTable !== undefined) {
@@ -257,6 +295,11 @@ for (const file of readdirSync(join(root, "traces"))
   index.traceUrl = "data/traces/" + key + ".json";
   index.summary = summary;
   traces.push(index);
+}
+if (staleSources.length) {
+  throw new Error(
+    `${staleSources.length} recording(s) do not match the committed reference traces:\n  ${staleSources.join("\n  ")}\nRe-import them: ${REIMPORT}`,
+  );
 }
 requireReferenceRuns(verifiedFiles, "recordings");
 // And the other way: every runnable path in the explorer index is a reference run or a
@@ -330,7 +373,6 @@ const tours = readDir("tours").map(({ data }) => data);
 const roadmapPath = join(root, "data/roadmap.json");
 // The roadmap is a working plan for the project's own team. A public build (AX_PUBLIC=1)
 // leaves it out, and the Roadmap tab then does not appear.
-const isPublic = process.env.AX_PUBLIC === "1";
 const roadmap = !isPublic && existsSync(roadmapPath) ? readJson(roadmapPath) : null;
 
 function readSpecs() {
@@ -391,6 +433,11 @@ const catalogueFiles = new Set(
   ),
 );
 requireReferenceRuns(catalogueFiles, "catalogue");
+// And the other way: a runnable catalogue run must open a recording, not a dead link.
+const unrecorded = catalogueFiles.difference(verifiedFiles).difference(fixtureFiles);
+if (unrecorded.size) {
+  throw new Error(`${[...unrecorded].join(", ")}: catalogue lists runs with no recording`);
+}
 const evalPath = join(root, "data/eval-agentdojo.json");
 if (existsSync(evalPath)) payload.evalAgentDojo = readJson(evalPath);
 const evalE2Path = join(root, "data/eval-agentdojo-e2.json");
